@@ -1,0 +1,11 @@
+{
+  "question": "Is a recursive call on a part of a part structural?",
+  "spec": [
+    "logic.fn.total.prop"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn le2(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a <= b) {\n    match ab {\n        Reachable::Same @ eq => _,\n        Reachable::Via(m) @ (s, rest) => match rest {\n            Reachable::Same @ eq2 => _,\n            Reachable::Via(m2) @ (s2, rest2) => { let h = le2(m2, b, rest2); _ }\n        },\n    }\n}\n\nfn main() {}\n"
+  }
+}

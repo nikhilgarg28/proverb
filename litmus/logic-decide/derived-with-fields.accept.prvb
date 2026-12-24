@@ -1,0 +1,18 @@
+//~ question: Does a derived decider compare the fields, and leave out a proof?
+//~ spec: gen.derive.decidable-eq
+//~ rfc: 0113
+use std::logical::DecidableEq;
+
+#[derive(Logical, Copy, DecidableEq)]
+enum Shape { Dot, Circle(Nat), Rect(Nat, Nat) }
+
+#[derive(Logical, Copy, DecidableEq)]
+struct Small { n: Nat, h: @(n < 10) }
+
+#[derive(Logical, DecidableEq)]
+enum Tree { Leaf, Node(Tree, Shape, Tree) }
+
+logic fn is_leaf(t: Tree) -> bool { decide!(t === Tree::Leaf) }
+logic fn known() -> @(decide!(Shape::Rect(1, 2) === Shape::Rect(1, 3)) === false) { _ }
+
+fn main() {}

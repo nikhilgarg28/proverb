@@ -73,9 +73,9 @@ pub fn erased_sig(k: &Kernel<'_>, st: &mut Store, fs: &FnSig) -> Chk<()> {
         "the result has a runtime type"
     );
     need!(
-        !fs.c_abi && fs.scope_enter.is_none() && !fs.scope_exit && !fs.drop_def,
+        !fs.c_abi && !fs.drop_def,
         Rule::FnEraseSignature,
-        "an erased function has no C ABI and implements no scope or drop"
+        "an erased function has no C ABI and implements no drop"
     );
     Ok(())
 }

@@ -1,0 +1,43 @@
+// A `gives` proved in each branch, a link after `let` and the guard of an
+// arm know what the `&&` and `||` of a condition came to
+// (`logic.facts.flow`).
+//~ exit 42
+fn capped(x: u32, lo: u32, hi: u32) -> (r: u32) needs(@(lo <= hi)) gives(@(r <= hi), @(lo <= r)) {
+    if x < lo || x > hi { let m = lo; m } else { let m = x; m }
+}
+
+fn capped2(x: u32, lo: u32, hi: u32) -> (r: u32) needs(@(lo <= hi)) gives(@(r <= hi), @(lo <= r)) {
+    if x >= lo && x <= hi { let m = x; m } else { let m = lo; m }
+}
+
+fn opt(o: Option<u32>, y: u32) -> u32 {
+    if let Some(x) = o && (x > 3u32 || y > 3u32) && x < 100u32 {
+        prove!(x > 3u32 || y > 3u32);
+        prove!(x < 100u32);
+        x + 1u32
+    } else { let k = y; k }
+}
+
+fn subtracted(x: u32, y: u32) -> u32 {
+    if (h: 3u32 <= x) && y < ((x - 3u32) by h) {
+        x - y
+    } else { let k = 0u32; k }
+}
+
+fn guards(o: Option<u32>, y: u32) -> u32 {
+    match o {
+        Some(x) if x > 3u32 && x < y => { prove!(x > 3u32); prove!(x < y); let z = y - x; z }
+        Some(x) if x == 1u32 || x == y => { prove!(x == 1u32 || x == y); let z = 5u32; z }
+        Some(x) => { let z = x; z }
+        None => 9u32,
+    }
+}
+
+fn main() -> u32 {
+    if capped(5u32, 1u32, 9u32) != 5u32 || capped2(15u32, 1u32, 9u32) != 1u32 { return 1u32; }
+    if opt(Some(5u32), 0u32) != 6u32 || opt(Some(1u32), 0u32) != 0u32 || opt(None, 8u32) != 8u32 { return 2u32; }
+    if subtracted(9u32, 2u32) != 7u32 { return 3u32; }
+    if guards(Some(5u32), 9u32) != 4u32 || guards(Some(1u32), 9u32) != 5u32 { return 4u32; }
+    if guards(Some(9u32), 9u32) != 5u32 || guards(Some(2u32), 9u32) != 2u32 || guards(None, 1u32) != 9u32 { return 5u32; }
+    42u32
+}

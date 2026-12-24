@@ -128,7 +128,7 @@ def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
 /-- Evidence as it is at run time: the frame's type parameters replaced,
 each bound of one becoming the frame's evidence for it. -/
 def closeEv (P : Kernel.Program) (fr : Frame) (e : Kernel.Ev) : Kernel.Ev :=
-  (P.substEv fr.types [] fr.evidence e).getD e
+  (P.substEv fr.types [] fr.evidence fr.params e).getD e
 
 /-- The frame a function runs in at type arguments and the evidence for
 its bounds there. -/
@@ -374,7 +374,7 @@ def constCells : Const → List Cell
 callee (a share rule, an erased function, a step of a permission record) is
 erased. -/
 def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
-  match P.fns.lookup g with
+  match P.fnSig g with
   | some s => if s.erased then none else some s
   | none => none
 
@@ -399,7 +399,7 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
       let some i := P.implNamed name | stuck s!"no implementation {name}"
       let some t := P.traits.find? (·.name == I) | stuck s!"no trait {I}"
       match i.members.lookup m with
-      | some g => pure ((runtimeSig P g).map fun _ => (g, ps ++ types, reqs ++ t.ownEv m evs))
+      | some g => pure ((runtimeSig P g).map fun _ => (g, ps.map (normTy P) ++ types, reqs ++ t.ownEv m evs))
       | none =>
         let some g := t.defaults.lookup m | stuck "a member its implementation does not name"
         pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs))
@@ -671,7 +671,7 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
     return .ret (← prim i R ins (← args.mapM (read P)))
-  let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
+  let some body := P.bodyOf g | stuck s!"{g} has no body to run"
   let fr : Frame := { frameAt sig types evs with names := (sig.params.map Prod.fst).zip args }
   exec P fr body
 
@@ -772,11 +772,15 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
+  -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
+  -- local of the result's type. `&` and `&mut` pass the same place.
   | .enter v f x _ _ _ s => do
-    let b ← place P fr (.loc v)
-    let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
-    if !cs.isEmpty then write P b cs
-    exec P fr s
+    let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
+    let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+    let .owned T := sig.ret | stuck "enter returns no value"
+    let T := close P (frameAt sig types evs) T
+    let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
+    exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
   -- `core.any.held`: opening a logical trait value has no run-time effect.

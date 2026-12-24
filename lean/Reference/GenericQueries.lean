@@ -35,6 +35,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .int name => require (.atom name); return .named (atomName name)
   | .float width => require (.atom s!"f{width}"); return .named (atomName s!"f{width}")
   | .char => require (.atom "char"); return .named (atomName "char")
+  -- Core's own `str`, which has no fields and is not `Copy`
+  | .str => require (.atom "str"); return .named (atomName "str")
   | .never => require (.atom "!"); return .named (atomName "!")
   -- the logic's own types, as atoms (`types.logical`)
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
@@ -77,7 +79,11 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
   let tf := w.files[fi]!
   let f := tf.src
   gs.toList.zipIdx |>.mapM fun (g,i) => do
-    if g.kind != .type then throw "logical or constant parameters are not represented in this source query"
+    if g.kind == .const then throw "logical or constant parameters are not represented in this source query"
+    -- a logical parameter (`k: Lifetime`) stands where a type argument
+    -- does in this reference's types; its values are copied and dropped
+    -- freely
+    if g.kind == .logical then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
     let mut discard := true
     for b in g.boundNodes do
@@ -119,6 +125,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
 private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
   let mut result := []
   for i in [:sc.generics.size] do
+    -- a logical parameter's type (`k: Lifetime`) is no requirement
     if sc.generics[i]!.kind == .logical then continue
     result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope)
   return result
@@ -368,7 +375,7 @@ private partial def finish (w : World) : Build Unit := do
     | .trait key => readTrait w key
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
-        s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+        s.program.structs ++ [{name := atomName name,fields := [],copy := name != "str",plain := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -437,6 +444,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
   | .unit => return .tuple []
@@ -665,6 +673,10 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  -- a logical argument (`k` of `Alive<k>`) is not a type whose classes
+  -- this check reads, at a call or in a written type
+  if calleeScope.generics.any (·.kind == .logical) then
+    throw "logical parameters are not represented in this source query"
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run {}
   let ps ← parameters w calleeScope.file calleeScope.generics

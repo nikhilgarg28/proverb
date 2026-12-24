@@ -770,33 +770,46 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
+/// `a === c` through one middle value (`logic.hole.fact`), each equation
+/// read either way. The step does not chain: through two, only `linear`
+/// proves it, and only for numbers.
 #[test]
-fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+fn equality_goes_through_one_middle_value() {
+    let abstract_type = |source: &str| {
+        source
+            .replace("fn chain", "fn chain<A: Logical + Copy>")
+            .replace(": Nat", ": A")
+    };
     for second in ["b === c", "c === b"] {
-        let source = format!(
-            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        let one = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
         );
-        let report = litmus::report(&source);
-        let error = report.all().next().expect("inferred abstract transitivity");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        let arithmetic = source
-            .replace("<A: Logical + Copy>", "")
-            .replace(": A", ": Nat");
-        if let Some(error) = litmus::report(&arithmetic).all().next() {
-            panic!("{}", error.rendered);
+        let two = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
+        );
+        for source in [&one, &abstract_type(&one), &two] {
+            if let Some(error) = litmus::report(source).all().next() {
+                panic!("{}", error.rendered);
+            }
         }
+        let report = litmus::report(&abstract_type(&two));
+        let error = report.all().next().expect("a chain of three equations");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
+/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
+/// put in its place: each goal would then need one middle value and not two.
 #[test]
 fn an_opaque_application_is_not_a_match_pattern() {
-    for (left, right, goal) in [
-        ("a === opaque(b)", "opaque(b) === c", "a === c"),
-        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    for (facts, goal) in [
+        (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
+        (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
+        let [first, second, third] = facts;
         let source = format!(
             "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
         );
         let report = litmus::report(&source);
         let error = report
@@ -1840,6 +1853,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     expect_source_error(&stronger, "P0312");
 }
 
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
@@ -2864,5 +2938,157 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
             "prove(x === Reading::Empty) by h;\n",
             "prove(x === Reading::Sample(n)) by h;\n",
         ));
+    }
+}
+
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
+/// A `?` that leaves to a `try` block inside a scope leaves the scope
+/// entered, so its place is still held (`ops.try.cleanup`).
+#[test]
+fn a_try_block_does_not_leave_the_scope_around_it() {
+    expect_source_error(
+        "use std::lifetime::LendMut;
+         fn f(input: Option<()>) -> Option<u32> {
+             let mut n = 1u32;
+             using n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; r.deref_mut() };
+                 n = 2u32;
+                 got
+             }
+         }",
+        "P0307",
+    );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
     }
 }

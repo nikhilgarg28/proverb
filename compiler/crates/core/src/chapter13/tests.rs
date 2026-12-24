@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 848;
+const CORPUS_SIZE: usize = 907;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -71,6 +71,22 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     }
 
     assert_eq!(count, CORPUS_SIZE);
+}
+
+/// Whether the compiler's error is the model's. Where the model's detail is
+/// only that Lean's kernel rejected a declaration, the compiler's kernel
+/// says why in its own words; the declaration and the rule are the same.
+fn same_error(
+    model: Option<&super::error::CoreError>,
+    compiler: Option<&super::error::CoreError>,
+) -> bool {
+    const LEAN_REJECTS: &str = "Lean kernel rejected the declaration, term, or type";
+    match (model, compiler) {
+        (Some(m), Some(c)) if m.detail.ends_with(LEAN_REJECTS) => {
+            (&m.decl, m.rule, &m.path) == (&c.decl, c.rule, &c.path)
+        }
+        _ => model == compiler,
+    }
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -170,7 +186,7 @@ fn check_corpus(parallel: bool) {
             }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
-                Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
+                Err(e) => same_error(fixture.error.as_ref(), Some(e)) && want.is_empty(),
             };
             if !same {
                 disagreements.push(format!(
@@ -203,7 +219,7 @@ fn check_corpus(parallel: bool) {
                 fixture.name
             );
         }
-        if verdict.as_ref().err() != fixture.error.as_ref() {
+        if !same_error(fixture.error.as_ref(), verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
                 fixture.name, fixture.error, verdict
@@ -404,7 +420,7 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     p.definitions.push(Definition {
         name: "ok".into(),
         r#type: Term::Sort { level: 0 },
-        value: k("Bool.true"),
+        value: k("Bool.true").into(),
         opaque_body: false,
     });
     let e = super::check::check_program(&mut super::new_store(), &p).expect_err("not admitted");
@@ -565,6 +581,7 @@ fn models_of_struct_and_enum_values_reduce() {
                 ),
             },
         ],
+        after: None,
     });
     p.inductives.push(Inductive {
         name: "Pair.model".into(),
@@ -574,6 +591,7 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Pair.model.mk".into(),
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
+        after: None,
     });
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
@@ -585,6 +603,7 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Grid.model.mk".into(),
             r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
         }],
+        after: None,
     });
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, &p);
@@ -802,7 +821,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": [], "needs": [],
             "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": true,
         }),
     );
@@ -928,7 +947,7 @@ fn transport_program(
             "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
                        "ty": {"ty": {"type": eq_json(nat_json(), var_json(ha), var_json(hb))}}}],
             "ret": {"owned": {"ty": named_json(s, to)}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["f", {"var": {"x": "r", "ty": named_json(s, to), "rest": {"assign": {
@@ -994,7 +1013,7 @@ fn seal_program_alone(st: &mut Store, decl: serde_json::Value, module: Option<&s
         "fns": [["make", {
             "typeParams": [], "generic": [], "params": [], "needs": [],
             "ret": {"owned": {"ty": s}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false, "module": module,
         }]],
         "bodies": [["make", {"var": {"x": "r", "ty": s, "rest": {"assign": {
@@ -1085,7 +1104,7 @@ fn ghost_program(
         "typeParams": [{"name": "T", "bounds": [], "phantom": phantom}],
         "generic": [], "params": [["x", ["val", t]]], "needs": [],
         "ret": {"owned": {"ty": t}},
-        "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+        "result": "result", "gives": [],
         "cAbi": false, "dropDef": false, "erased": true,
     }]]);
     let body = serde_json::json!([["ghost",
@@ -1160,7 +1179,7 @@ fn bind_program(
         "fns": [["g", {
             "typeParams": [], "generic": [],
             "params": [["x", ["val", l]]], "needs": [], "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["g", between(after)]],
@@ -1203,7 +1222,7 @@ fn logical_result_program(st: &mut Store, given: &str) -> Program {
             "params": [], "needs": [],
             "ret": {"owned": {"ty": tag("k")}},
             "result": "result", "gives": [["k", {"ty": {"type": nat_json()}}]], "results": 1,
-            "scopeEnter": false, "scopeExit": false,
+
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["make", {"var": {"x": "r", "ty": tag("a"), "rest": {"assign": {
@@ -1247,7 +1266,7 @@ fn an_ill_formed_entry_is_named_in_the_error() {
             "needs": [{"name": "h", "mode": "val", "perm": false, "after": null,
                        "ty": {"ty": {"type": {"app": {"f": var_json("a"), "a": var_json("a")}}}}}],
             "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["g", {"letE": {"x": "e",
@@ -1288,7 +1307,7 @@ fn bind_index_program(st: &mut Store, proofs: Vec<serde_json::Value>) -> Program
             "typeParams": [], "generic": [["a", {"ty": {"type": nat_json()}}]],
             "params": [["p", ["val", named_json("Pair", "a")]]], "needs": [],
             "ret": {"owned": {"ty": {"tuple": {"elems": []}}}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false,
         }]],
         "bodies": [["g", {"destruct": {"p": {"loc": {"x": "p"}}, "rest":
@@ -1316,7 +1335,7 @@ fn abort_takes_one_lent_authority_and_returns_never() {
             "typeParams": [], "generic": [],
             "params": [["a", [mode, {"tuple": {"elems": []}}]]], "needs": [],
             "ret": {"owned": {"ty": ret}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false, "intrinsic": "abort",
         });
         from_json::<super::FnSig>(&mut st, json)
@@ -1368,7 +1387,6 @@ fn scope_program(
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
             "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-            "scopeEnter": false, "scopeExit": false,
             "cAbi": false, "dropDef": false, "erased": false,
         })
     };
@@ -1380,16 +1398,32 @@ fn scope_program(
     );
     begin["gives"] = serde_json::json!([["key", {"ty": {"type": nat_json()}}]]);
     begin["results"] = serde_json::json!(1);
-    begin["scopeEnter"] = serde_json::json!("end");
     let mut end = sig(
         serde_json::json!([["x", [exit_mode, "bool"]], ["a", ["val", a("k")]]]),
         unit.clone(),
     );
     end["generic"] = serde_json::json!([["k", {"ty": {"type": nat_json()}}]]);
-    end["scopeExit"] = serde_json::json!(true);
+    // `begin` and `end` are `enter` and `exit` of the implementation of the
+    // language item `scope` for `bool` (`core.check.enter`)
+    let on_self = |s: &serde_json::Value| {
+        let mut s = s.clone();
+        s["params"][0][1][1] = serde_json::json!({"param": {"name": "Self"}});
+        s
+    };
+    let scope = serde_json::json!({
+        "name": "Scope", "params": [], "indices": [], "assocs": [], "supers": [], "defaults": [],
+        "interface": {"lam": {"body": {"const": {"levels": [], "name": "Bool"}},
+                              "domain": {"sort": {"u": 1}}}},
+        "members": [["enter", on_self(&begin)], ["exit", on_self(&end)]],
+    });
+    let scope_impl = serde_json::json!({
+        "typeParams": [], "args": [], "assocTys": [], "indices": [], "traitIndices": [],
+        "ty": "bool", "trait": "Scope", "members": [["enter", "begin"], ["exit", "end"]],
+        "witness": {"const": {"levels": [], "name": "Bool.true"}},
+    });
     let json = serde_json::json!({
-        "definitions": [], "enums": [], "traits": [], "impls": [],
-        "erasedFns": [],
+        "definitions": [], "enums": [], "traits": [scope], "impls": [scope_impl],
+        "scopeTrait": "Scope", "erasedFns": [],
         "structs": [{"name": "A", "typeParams": [], "indices": ["i"],
                      "fields": [["_seal", unit]], "plain": true, "phantom": true}],
         "fns": [["begin", begin], ["end", end],
@@ -1507,7 +1541,7 @@ fn tuple_program_at(
             "typeParams": [],
             "generic": [["a", {"ty": {"type": nat_json()}}], ["c", {"ty": {"type": nat_json()}}]],
             "params": params, "needs": [], "ret": {"owned": {"ty": ret}},
-            "result": "result", "gives": [], "scopeEnter": false, "scopeExit": false,
+            "result": "result", "gives": [],
             "cAbi": false, "dropDef": false, "erased": false,
         })
     };
@@ -1752,6 +1786,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         name: "Family".into(),
         interface: mk::var(st, "interface"),
         assocs: vec!["First".into(), "Second".into()],
+        assoc_params: vec![],
         params: vec![],
         indices: vec![],
         maybe_linear_assocs: vec![],

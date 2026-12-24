@@ -52,6 +52,7 @@ predate numbered RFCs without changing their status.
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
+| [70-proposed-inductive-propositions](70-proposed-inductive-propositions.md) | Declared propositions: arms and their parts, recursion on a proof, `Or`, the core's declaration (RFC 0070, accepted, being built) |
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
@@ -64,7 +65,9 @@ predate numbered RFCs without changing their status.
 | [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
 | [99-proposed-projected-bounds](99-proposed-projected-bounds.md) | Bounds on associated types in implementations (RFC 0099, proposed) |
-| [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, proposed) |
+| [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, accepted, being built) |
+| [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
+| [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 
 ## Conventions
 

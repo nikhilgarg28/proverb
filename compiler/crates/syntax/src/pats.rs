@@ -71,10 +71,24 @@ impl P<'_> {
             }
             self.close(m, BindPat)
         } else {
-            if !self.eat(Ident) && !self.eat(Underscore) {
-                self.expected("a name for the proof");
-            }
+            self.proof_names();
             self.close(m, WitnessPat)
+        }
+    }
+
+    /// What follows `@` after a proposition's arm: a name or `_` for the
+    /// proof of its condition, or `(h1, .., hn)`, one for the proof of each
+    /// of the condition's parts (`logic.prop.match.parts`).
+    fn proof_names(&mut self) {
+        if self.at(LParen) && self.nth(1) != RParen {
+            self.list_here(
+                RParen,
+                "the names of the proofs",
+                |p| p.at_any(&[Ident, Underscore]),
+                |p| p.bump(),
+            );
+        } else if !self.eat(Ident) && !self.eat(Underscore) {
+            self.expected("a name for the proof");
         }
     }
 

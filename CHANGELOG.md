@@ -5,6 +5,59 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### `decide!` works as in Lean (RFC 0113, accepted, not built)
+
+- Before, `decide!` took comparisons of numbers and `bool`s and their
+  connectives. It now takes every proposition with a decider: `===` at a type
+  that derives `DecidableEq`, a logic fn marked `#[decidable]`, `match`,
+  `matches!`, `if` and a `forall` over a bounded `Nat` (`logic.decide.forms`).
+- A branch of `if decide!(P)` knows `P` or `!P` for each of them
+  (`logic.decide.facts`).
+- `classical!(P)` splits on a proposition that has no decider. It never
+  computes, and rests on a new assumption, `assumed.classical`.
+
+### Proofs are found by strategies (RFC 0101, accepted, being built)
+
+- A proof strategy is a `logic fn` from `Goal` to `Option<Proof>`, and
+  `prove!(P) by s` runs it (`logic.prove.strategy`). `std::proof` has the steps to
+  compose, `names!(..)` gives them the definitions and lemmas they may use, and the
+  kernel checks the proof that comes back.
+- `compute` and `linear` are strategies and no longer named procedures, so a
+  parameter or fn of that name hides them (`logic.prove.procedure` is removed).
+
+### What `_` does by itself (RFC 0104, accepted, being built)
+
+- `_` means `prove!(_) by check`. It takes only steps that need no input and that
+  prove nothing twice (`logic.hole.principle`).
+- It no longer proves a goal once in each case of a fact `p || q`, or of a fact that
+  is an `if`. It uses such a fact where the other facts rule one side out
+  (`logic.hole.ruled-out`). Otherwise write the two cases.
+- It now proves `f(a) === f(b)` from `a === b`, `a === c` from `a === b` and
+  `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
+  (`logic.hole.goal`, `logic.hole.fact`).
+
+### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
+
+- A `prop` with arms, recursive ones included, is a declaration of the logic
+  that proofs are built for and matched on (`core.decl.prop`). A lemma may
+  recurse on a smaller proof (`logic.fn.total.prop`).
+- `Arm @ (h1, .., hn)` proves or names each part of an arm's condition
+  (`logic.prop.build.parts`, `logic.prop.match.parts`).
+- `p || q` is the library proposition `Or(p, q)`, split by a match on
+  `Or::Left @ a` and `Or::Right @ b` (`logic.prop.or`). `Or` and `Exists`
+  join the names of `mod.prelude`.
+- A proposition refers to itself only as a whole part of a condition,
+  possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
+
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
+
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
 - A function's named results are the parts of one dependent tuple in every

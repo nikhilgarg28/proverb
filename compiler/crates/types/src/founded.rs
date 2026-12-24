@@ -77,7 +77,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             }
         }
         Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
         }
@@ -304,7 +304,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
         let structural = reader.resolved().world.is_model_relation(*interface)
-            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args)
+            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args, _)
             if Some(tr) == sigs.model_trait && store.len(args) == 1
             && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
                 if sigs.adts.get(&id).is_some_and(|a| !a.logical))
@@ -520,7 +520,7 @@ fn definition(
             .collect::<Vec<_>>()
     };
     match store.kind(value) {
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             let goal = list(store, l);
             let shown = crate::show_in(reader, store, generics, value);
             // a parameter that only a binding fixes stands for one
@@ -662,6 +662,29 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
     None
 }
 
+/// The bound `b` of a trait or of one of its associated types, for the
+/// trait at `args`, its `Self` first. The receiver of an associated type's
+/// bound is the member with no arguments for its own parameters, since the
+/// bound holds at every one; here it is at `own` (`gen.assoc`).
+fn bound_at(
+    store: &mut crate::ty::Types<'_>,
+    b: &TraitApplication,
+    args: &[Ty],
+    own: crate::ty::List,
+) -> TraitApplication {
+    let receiver = match store.kind(b.receiver) {
+        Kind::Associated(owner, token, parts, _) if store.len(own) > 0 => {
+            store.mk(Kind::Associated(owner, token, parts, own))
+        }
+        _ => b.receiver,
+    };
+    TraitApplication {
+        interface: b.interface,
+        receiver: store.subst(receiver, args),
+        arguments: b.arguments.iter().map(|&t| store.subst(t, args)).collect(),
+    }
+}
+
 /// Each requirement of an implementation's trait, its supertraits and the
 /// bounds of its `where` clause, met where the implementation is declared
 /// (`core.check.trait.acyclic`): by the implementation's own bounds and
@@ -681,7 +704,12 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let mut requirements = tr
             .bounds
             .iter()
-            .chain(tr.associated.iter().flat_map(|a| &a.bounds))
+            .map(|r| (r, None))
+            .chain(
+                tr.associated
+                    .iter()
+                    .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
+            )
             .peekable();
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
@@ -697,12 +725,16 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         // An associated bound has the projection as its receiver.
         // Substitution followed by normalization in the implementation's
         // scope checks its actual output, even if the trait is never used.
-        for r in requirements {
-            let goal = TraitApplication {
-                interface: r.interface,
-                receiver: store.subst(r.receiver, &head),
-                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
-            };
+        for (r, member) in requirements {
+            // a member with parameters of its own meets its bounds at any
+            // arguments for them (`gen.assoc`): at the parameters themselves
+            let own: Vec<Ty> = member
+                .into_iter()
+                .flat_map(|a| &a.indices)
+                .map(|i| store.mk(Kind::LocalTerm(i.decl)))
+                .collect();
+            let own = store.mk_list(&own);
+            let goal = bound_at(&mut store, r, &head, own);
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
@@ -860,12 +892,17 @@ impl<'s> Solver<'s> {
             store.mk_list(&ts)
         };
         let kind = match store.kind(t) {
-            Kind::Associated(owner, token, l) => {
+            // one with logical arguments of its own is left to Core, which
+            // puts them in for the definition's parameters
+            Kind::Associated(owner, token, l, own) if store.len(own) != 0 => {
+                Kind::Associated(owner, token, each(store, l), own)
+            }
+            Kind::Associated(owner, token, l, own) => {
                 let l = each(store, l);
                 let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
                 match self.output(store, owner, token, &parts, depth) {
                     Some(value) => return self.resolve(store, value, depth + 1),
-                    None => Kind::Associated(owner, token, l),
+                    None => Kind::Associated(owner, token, l, own),
                 }
             }
             Kind::Tuple(l) => Kind::Tuple(each(store, l)),
@@ -1023,7 +1060,7 @@ impl<'s> Solver<'s> {
         if self.assumed.contains(goal) {
             return true;
         }
-        let Kind::Associated(owner, token, parts) = store.kind(goal.receiver) else {
+        let Kind::Associated(owner, token, parts, own) = store.kind(goal.receiver) else {
             return false;
         };
         let Some(member) = self
@@ -1046,11 +1083,7 @@ impl<'s> Solver<'s> {
         self.assumed_bound(store, &parent)
             && member.bounds.iter().any(|b| {
                 b.interface == goal.interface && {
-                    let bound = TraitApplication {
-                        interface: b.interface,
-                        receiver: store.subst(b.receiver, &args),
-                        arguments: b.arguments.iter().map(|&t| store.subst(t, &args)).collect(),
-                    };
+                    let bound = bound_at(store, b, &args, own);
                     self.normal(store, &bound) == *goal
                 }
             })
@@ -1184,7 +1217,7 @@ fn fits(store: &impl Store, t: Ty, left: &mut usize) -> bool {
     *left = rest;
     let each = |l, left: &mut usize| (0..store.len(l)).all(|i| fits(store, store.at(l, i), left));
     match store.kind(t) {
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             each(l, left)
         }
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => fits(store, e, left),
@@ -1306,7 +1339,10 @@ pub(crate) fn assoc_evidence(
         if a.bounds.is_empty() || a.logical {
             continue;
         }
-        let Some(value) = imp.associated_value(&a.name) else {
+        // one with its own logical parameters is met at each of them
+        let own = imp.associated.iter().find(|v| v.name == a.name);
+        let value = own.and_then(|v| v.indexed_value);
+        let Some(value) = value.or_else(|| imp.associated_value(&a.name)) else {
             continue;
         };
         let met = a
@@ -1421,7 +1457,7 @@ pub(crate) fn member_evidence(
     // the projection's trait, receiver and arguments, where it is of an
     // associated type of the head
     let of_head = |store: &crate::ty::Types<'_>, t: Ty| {
-        let Kind::Associated(item, _, args) = store.kind(t) else {
+        let Kind::Associated(item, _, args, _) = store.kind(t) else {
             return None;
         };
         let parts = store.list(args).to_vec();
@@ -1429,7 +1465,7 @@ pub(crate) fn member_evidence(
         if matches!(store.kind(root), Kind::Param(_)) {
             return None;
         }
-        while let Kind::Associated(_, _, args) = store.kind(root) {
+        while let Kind::Associated(_, _, args, _) = store.kind(root) {
             root = *store.list(args).first()?;
         }
         match store.kind(root) {
@@ -1536,8 +1572,8 @@ pub(crate) fn matches(
     match (store.kind(pattern), store.kind(actual)) {
         (Kind::Tuple(p), Kind::Tuple(a)) => lists(p, a, subst),
         (Kind::Adt(x, p), Kind::Adt(y, a)) if x == y => lists(p, a, subst),
-        (Kind::Associated(x, m, p), Kind::Associated(y, n, a)) if x == y && m == n => {
-            lists(p, a, subst)
+        (Kind::Associated(x, m, p, po), Kind::Associated(y, n, a, ao)) if x == y && m == n => {
+            lists(p, a, subst) && lists(po, ao, subst)
         }
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
         (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),

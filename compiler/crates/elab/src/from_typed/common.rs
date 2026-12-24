@@ -26,7 +26,7 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const PLACEHOLDER: &str = "$common";
 
@@ -85,6 +85,24 @@ pub(super) fn mark(st: &mut Store, body: &mut c::Stmt, next_id: &mut u32) {
             });
         }
         _ => {}
+    });
+}
+
+/// Write what each jump of `body` passes for the kept bindings
+/// (`elab.join`), `args` by the hole that stands for it.
+pub(super) fn pass_kept(st: &Store, body: &mut c::Stmt, args: &mut BTreeMap<u32, Vec<c::LArg>>) {
+    if args.is_empty() {
+        return;
+    }
+    body.each_mut(&mut |s| {
+        if let c::Stmt::Jump { args: passed, .. } = s
+            && let Some(c::LArg::Term { t }) = passed.last()
+            && let View::Hole { id } = st.tm_view(*t)
+            && let Some(kept) = args.remove(&id)
+        {
+            passed.pop();
+            passed.extend(kept);
+        }
     });
 }
 

@@ -18,6 +18,8 @@ pub const BORROW_AS_VALUE: Code = Code(211);
 pub const OUTSIDE_LOOP: Code = Code(212);
 pub const LOGICAL_IN_RUNTIME: Code = Code(213);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const WITNESS_ESCAPES: Code = Code(232);
+pub const PROOF_PARTS: Code = Code(293);
 pub const COPY_FIELD: Code = Code(215);
 pub const LINEAR_FIELD: Code = Code(216);
 pub const MODE_IN_TYPE: Code = Code(217);
@@ -30,6 +32,8 @@ pub const FOREIGN_TYPE: Code = Code(222);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const SCOPE_CALLED: Code = Code(229);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
@@ -40,8 +44,6 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
-/// Scope entry and exit must be paired by using (ops.using.only).
-pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -143,13 +145,13 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
+    SCOPE_CALLED,
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
-    DIRECT_SCOPE_CALL,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
@@ -184,4 +186,6 @@ pub const ALL: &[Code] = &[
     DROP_HEAD,
     ENDLESS_SEARCH,
     TRY_CARRIER,
+    WITNESS_ESCAPES,
+    PROOF_PARTS,
 ];

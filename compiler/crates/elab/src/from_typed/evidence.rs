@@ -10,12 +10,20 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 impl Types<'_> {
-    /// The evidence for a requirement the type checker met as `r`: an
-    /// implementation by its path, at its type arguments and its opaque
+    /// The evidence for a requirement on `recv` the type checker met as
+    /// `r`: an implementation by its path, at its type arguments and its
     /// indices, with the evidence of its own bounds; or a bound in scope.
-    /// What the compiler provides (`ImplRef::Builtin`) has no evidence in
-    /// Core, and a requirement Core sees is not met that way here.
-    pub(super) fn evidence(&self, st: &mut Store, node: t::NodeId, r: &t::ImplRef) -> R<c::Ev> {
+    /// The checker names an implementation's opaque indices; the others are
+    /// those of `recv` ([`super::IndexSlot`]).
+    /// The compiler's implementation of `Scope` for a tuple has a name of
+    /// its own in Core (`gen.scope.tuple`).
+    pub(super) fn evidence(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        r: &t::ImplRef,
+        recv: Option<&c::Ty>,
+    ) -> R<c::Ev> {
         match r {
             t::ImplRef::Impl {
                 path,
@@ -25,8 +33,22 @@ impl Types<'_> {
             } => {
                 let name = self.d.path_of(*path).to_string();
                 let types = self.tys(st, node, args)?;
-                let indices = self.index_ids(st, node, indices)?;
-                let reqs = self.evidence_for_bounds(st, node, &name, impls)?;
+                let mut indices = self.index_ids(st, node, indices)?;
+                if let Some(slots) = self.env.index_slots.get(&name) {
+                    let mut opaque = indices.into_iter();
+                    let read = slots.iter().map(|slot| match slot {
+                        Some(slot) => slot.read(recv?),
+                        None => opaque.next(),
+                    });
+                    let Some(all) = read.collect::<Option<_>>() else {
+                        return unsupported(
+                            node,
+                            "an implementation whose logical parameters its type does not fix",
+                        );
+                    };
+                    indices = all;
+                }
+                let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
                     name,
                     types,
@@ -41,8 +63,16 @@ impl Types<'_> {
                 };
                 Ok(c::Ev::Bound { recv, k, via })
             }
-            t::ImplRef::Builtin { .. } => {
-                unsupported(node, "a bound met by a class the compiler provides")
+            t::ImplRef::Builtin { elems, impls, .. } => {
+                let types = self.tys(st, node, elems)?;
+                Ok(c::Ev::Impl {
+                    name: c::kernel::tuple_scope_impl_name(elems.len()),
+                    reqs: (impls.iter().zip(&types))
+                        .map(|(r, ty)| self.evidence(st, node, r, Some(ty)))
+                        .collect::<R<Vec<_>>>()?,
+                    types,
+                    indices: vec![],
+                })
             }
         }
     }
@@ -50,23 +80,26 @@ impl Types<'_> {
     /// The evidence for each bound Core sees of the type parameters of the
     /// function or implementation at `path`, from what the type checker met
     /// each of its bounds with, in order: a `Model` bound is the type's
-    /// structure, and Core sees none.
+    /// structure, and Core sees none. `types` are its type arguments.
     pub(super) fn evidence_for_bounds(
         &self,
         st: &mut Store,
         node: t::NodeId,
         path: &str,
         impls: &[t::ImplRef],
+        types: &[c::Ty],
     ) -> R<Vec<c::Ev>> {
         let bounds = self.env.bound_traits.get(path);
         let mut met = impls.iter();
         let mut out = vec![];
-        for tr in bounds.iter().flat_map(|ps| ps.iter().flatten()) {
-            let Some(r) = met.next() else {
-                return unsupported(node, "a call that meets fewer bounds than its callee has");
-            };
-            if tr != MODEL {
-                out.push(self.evidence(st, node, r)?);
+        for (i, q) in bounds.into_iter().flatten().enumerate() {
+            for tr in q {
+                let Some(r) = met.next() else {
+                    return unsupported(node, "a call that meets fewer bounds than its callee has");
+                };
+                if tr != MODEL {
+                    out.push(self.evidence(st, node, r, types.get(i))?);
+                }
             }
         }
         Ok(out)
@@ -75,16 +108,18 @@ impl Types<'_> {
     /// The evidence of a call: for a trait member, the receiver's first,
     /// then that of each bound of the member's own type parameters, after
     /// the trait's (`Target.evidence`); for a function, each of its bounds'.
+    /// `types` are the call's type arguments, the trait's first.
     pub(super) fn call_evidence(
         &self,
         st: &mut Store,
         node: t::NodeId,
         callee: &t::Callee,
         trait_arity: Option<usize>,
+        types: &[c::Ty],
     ) -> R<Vec<c::Ev>> {
         let path = self.d.path_of(callee.item);
         let Some(arity) = trait_arity else {
-            return self.evidence_for_bounds(st, node, path, &callee.impls);
+            return self.evidence_for_bounds(st, node, path, &callee.impls, types);
         };
         let Some(bounds) = self.env.bound_traits.get(path) else {
             return unsupported(node, "a trait member call without its receiver's bound");
@@ -99,7 +134,7 @@ impl Types<'_> {
                 // the receiver's `Self: I` first; the trait's other
                 // parameters have no bounds Core sees; then the member's own
                 if (i == 0 || i >= arity) && tr != MODEL {
-                    out.push(self.evidence(st, node, r)?);
+                    out.push(self.evidence(st, node, r, types.get(i))?);
                 }
             }
         }
@@ -110,7 +145,7 @@ impl Types<'_> {
     /// function the implementation the receiver selects gives for the
     /// member: that of the bounds `f` itself has, the implementation's
     /// first. What only the default asks (of `Self`, or of a `$where`
-    /// parameter) `f` does not.
+    /// parameter) `f` does not. `types` are the call's type arguments.
     pub(super) fn override_evidence(
         &self,
         st: &mut Store,
@@ -118,6 +153,7 @@ impl Types<'_> {
         callee: &t::Callee,
         arity: usize,
         f: &str,
+        types: &[c::Ty],
     ) -> R<Vec<c::Ev>> {
         let member = self.env.bound_traits.get(self.d.path_of(callee.item));
         let own = self.env.bound_traits.get(f);
@@ -128,7 +164,8 @@ impl Types<'_> {
         else {
             return unsupported(node, "a call of a function no implementation gives");
         };
-        let mut out = self.evidence_for_bounds(st, node, self.d.path_of(*path), impls)?;
+        let at = self.tys(st, node, args)?;
+        let mut out = self.evidence_for_bounds(st, node, self.d.path_of(*path), impls, &at)?;
         for (i, q) in member.into_iter().flatten().enumerate() {
             let asked = i
                 .checked_sub(arity)
@@ -139,7 +176,7 @@ impl Types<'_> {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
                 if asked && tr != MODEL {
-                    out.push(self.evidence(st, node, r)?);
+                    out.push(self.evidence(st, node, r, types.get(i))?);
                 }
             }
         }

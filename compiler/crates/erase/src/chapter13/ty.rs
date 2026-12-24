@@ -9,6 +9,7 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use std::borrow::Cow;
 use std::fmt;
 
 use super::{Cx, unsupported};
@@ -168,7 +169,7 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
 pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
 
-impl Cx<'_> {
+impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -190,7 +191,7 @@ impl Cx<'_> {
 
     /// `t` with the type parameters `params` replaced as `s` says, each
     /// carrying the evidence `evs` gives its bounds, then normalized under
-    /// `scope` (`Kernel.Program.substTyEv`; Erase.lean `closeTy`). Only
+    /// `scope` (Erase.lean `closeTy`). Only
     /// types are replaced: erasure makes no term, and indices are erased.
     pub(crate) fn close_ev(
         &self,
@@ -200,20 +201,32 @@ impl Cx<'_> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
-        let u = self
-            .impls()
-            .annotate_ev(params, evs, t)
+        self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+    }
+
+    /// [`Cx::close_ev`] before it normalizes
+    /// (`Kernel.Program.substTyEv`).
+    fn subst_ty_ev(&self, t: &Ty, s: &Subst, evs: &EvSubst, params: &[c::TyParam]) -> Ty {
+        self.impls()
+            .annotate_ev(&mut |u| self.norm(u, params, &[]), params, evs, t)
             .map_ev(&mut (), &mut |_, e| {
-                self.subst_ev(s, evs, e).unwrap_or_else(|| e.clone())
-            });
-        self.norm(&u.subst_types(s), scope, &[])
+                self.subst_ev(s, evs, params, e)
+                    .unwrap_or_else(|| e.clone())
+            })
+            .subst_types(s)
     }
 
     /// Evidence with the type parameters of `s` replaced, a bound of one
     /// becoming the evidence `evs` gives it, followed along the bound's
     /// path (`Kernel.Program.substEv`, types only as in [`Cx::close_ev`]).
     /// `None` where a replaced parameter has no evidence for the bound.
-    pub(crate) fn subst_ev(&self, s: &Subst, evs: &EvSubst, e: &c::Ev) -> Option<c::Ev> {
+    pub(crate) fn subst_ev(
+        &self,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+        e: &c::Ev,
+    ) -> Option<c::Ev> {
         match e {
             c::Ev::Impl {
                 name,
@@ -222,11 +235,14 @@ impl Cx<'_> {
                 reqs,
             } => Some(c::Ev::Impl {
                 name: name.clone(),
-                types: types.iter().map(|t| t.subst_types(s)).collect(),
+                types: types
+                    .iter()
+                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .collect(),
                 indices: indices.clone(),
                 reqs: reqs
                     .iter()
-                    .map(|r| self.subst_ev(s, evs, r))
+                    .map(|r| self.subst_ev(s, evs, params, r))
                     .collect::<Option<Vec<_>>>()?,
             }),
             c::Ev::Bound {
@@ -244,7 +260,7 @@ impl Cx<'_> {
                 Some(e)
             }
             c::Ev::Bound { recv, k, via } => {
-                let substituted = recv.subst_types(s);
+                let substituted = self.subst_ty_ev(recv, s, evs, params);
                 let kept = c::Ev::Bound {
                     recv: substituted.clone(),
                     k: *k,
@@ -286,7 +302,7 @@ impl Cx<'_> {
                             bindings: vec![],
                         };
                         let at = |c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
-                        let (_, path) = impls.path_to(t, &[b], &at)?;
+                        let (_, path) = impls.path_to(t, &[b], &mut { at })?;
                         let mut e = e.clone();
                         for step in path {
                             e = self.follow_ev(&e, step)?;
@@ -297,7 +313,7 @@ impl Cx<'_> {
                     return Some(kept);
                 };
                 let given = c::kernel::lookup(&m.assoc_evidence, n.as_str())?.get(*k)?;
-                let mut e = self.subst_ev(&si, &ei, given)?;
+                let mut e = self.subst_ev(&si, &ei, &m.type_params, given)?;
                 for &step in via {
                     e = self.follow_ev(&e, step)?;
                 }
@@ -308,21 +324,22 @@ impl Cx<'_> {
 
     /// The implementation the evidence names, the types its parameters
     /// take, and the evidence for their bounds.
-    fn named_impl(&self, e: &c::Ev) -> Option<(&c::Impl, Subst, EvSubst)> {
+    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
         let c::Ev::Impl {
             name, types, reqs, ..
         } = e
         else {
             return None;
         };
-        let m = self.impls().impl_named(name)?;
+        let m = self.impl_named(name)?;
         let s = m
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        Some((m, s, c::kernel::evidence_for(&m.type_params, reqs)))
+        let evs = c::kernel::evidence_for(&m.type_params, reqs);
+        Some((m, s, evs))
     }
 
     /// Evidence for the supertrait at position `j` of the trait `e` proves
@@ -336,7 +353,7 @@ impl Cx<'_> {
             });
         }
         let (m, s, evs) = self.named_impl(e)?;
-        self.subst_ev(&s, &evs, m.supers.get(j)?)
+        self.subst_ev(&s, &evs, &m.type_params, m.supers.get(j)?)
     }
 
     /// The type the implementation evidence `e` names defines its
@@ -358,7 +375,7 @@ impl Cx<'_> {
         };
         let at =
             |c: &c::Bound| c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args;
-        let (k, via) = self.impls().path_to(&me, &p.bounds, &at)?;
+        let (k, via) = self.impls().path_to(&me, &p.bounds, &mut { at })?;
         let mut e = es.get(k)?.clone();
         for j in via {
             e = self.follow_ev(&e, j)?;
@@ -370,7 +387,7 @@ impl Cx<'_> {
     /// receiver, and for one of a type parameter the type a bound in
     /// `scope` fixes, `seen` the projections being replaced now
     /// (`Kernel::norm_ty`, without the logic the kernel carries).
-    fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+    pub(super) fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
         let all = |ts: &[Ty]| {
             ts.iter()
                 .map(|t| self.norm(t, scope, seen))

@@ -30,10 +30,10 @@ pub(crate) use constraints::Constraints;
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
-fn shared_sig(cx: &Cx<'_>, sig: Option<&c::FnSig>) -> Result<c::FnSig> {
+fn shared_sig(cx: &Cx<'_>, sig: Option<std::borrow::Cow<'_, c::FnSig>>) -> Result<c::FnSig> {
     let sig =
         sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
+    Ok(close_sig_in(cx, &sig, &Subst::new(), &sig.type_params))
 }
 
 /// Each open snapshots the package's static addresses at that program
@@ -847,7 +847,9 @@ impl Fx<'_, '_> {
                     ));
                 }
                 let layout = self.layout(t)?;
-                for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
+                // the operands are the run-time components' (`core.syntax.rvalues`)
+                let runtime = (variants[vi].1.iter().enumerate()).filter(|(_, t)| !t.is_logical());
+                for ((j, ft), o) in runtime.zip(fields) {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
@@ -858,7 +860,8 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a tuple value of another type"));
                 };
                 let layout = self.layout(t)?;
-                for (i, (et, o)) in ts.iter().zip(elems).enumerate() {
+                let runtime = ts.iter().enumerate().filter(|(_, t)| !t.is_logical());
+                for ((i, et), o) in runtime.zip(elems) {
                     if let Some(at) = layout.fields[i].clone() {
                         self.write_part(l, at, et, o)?;
                     }
@@ -1131,6 +1134,31 @@ impl Fx<'_, '_> {
                 .map(Some)
             }
         }
+    }
+
+    /// The signature of a scope's `enter`. Where the scope is a type
+    /// parameter a shared body keeps, no implementation is chosen yet: it
+    /// is the one the trait declares, as for any member called through a
+    /// bound ([`Self::call_shared`]).
+    pub(super) fn enter_sig(&mut self, f: &c::Target) -> Result<Option<c::FnSig>> {
+        if let Callee::Member {
+            r#trait, args, m, ..
+        } = &f.callee
+        {
+            let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
+            if matches!(args.first(), Some(Ty::Param { .. })) {
+                let members = runtime_members(self.cx, r#trait)?;
+                let (_, sig) = members
+                    .iter()
+                    .find(|(n, _)| n == m)
+                    .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+                let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+                let mut s = trait_subst(self.cx, r#trait, &args)?;
+                s.extend(bind(&sig.type_params, &types)?);
+                return Ok(Some(close_sig_in(self.cx, sig, &s, &self.scope)));
+            }
+        }
+        Ok(self.target(f)?.map(|(_, _, _, sig)| sig))
     }
 
     /// The arguments of a call of `sig`'s shared body at `types`: their
@@ -1508,6 +1536,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
@@ -1520,6 +1549,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -1535,6 +1565,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -1547,6 +1578,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -1576,7 +1608,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     }
     let result_id = fx.type_id(result);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => fx.block(b)?,
+        Some(b) => fx.block(&b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
     let mut all = fx.sh().prologue.clone();
@@ -2236,6 +2268,7 @@ pub(crate) fn lower_thunk(
             .map(|(i, (mode, ty))| Param {
                 local: fx.new_local(&format!("arg{i}"), ty),
                 mode,
+                limits: None,
             })
             .collect();
         let result = fx.type_id(*output);
@@ -2275,6 +2308,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         let rt = fx.rty(ct)?;
         if !rt.is_runtime() {
@@ -2319,6 +2353,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: out,
             mode: Mode::Value,
+            limits: None,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -2464,6 +2499,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
@@ -2476,6 +2512,7 @@ fn lower_generic_thunk(
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -2494,6 +2531,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         if mentions_param(ct) {
             binds.push((x.clone(), Bind::Dyn(l, ct.clone())));
@@ -2518,6 +2556,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         Some(l)
     } else {
@@ -2705,6 +2744,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());
@@ -2782,13 +2822,21 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
+/// A signature's type parameters, borrowed where the signature is.
+fn type_params<'p>(sig: std::borrow::Cow<'p, c::FnSig>) -> std::borrow::Cow<'p, [c::TyParam]> {
+    match sig {
+        std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(&s.type_params),
+        std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.type_params),
+    }
+}
+
 /// What a call target calls, for [`requirement`].
 struct Called<'p> {
     /// The function; none for a member called through its receiver's table.
     g: Option<String>,
     types: Vec<Ty>,
     /// The type parameters whose bounds the call needs met.
-    params: &'p [c::TyParam],
+    params: std::borrow::Cow<'p, [c::TyParam]>,
     /// The substitution those bounds are read under, and the evidence for
     /// them.
     subst: Subst,
@@ -2804,9 +2852,9 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
             Some(Called {
                 g: Some(g.clone()),
                 types,
-                params: &sig.type_params,
                 subst,
                 evs: c::kernel::evidence_for(&sig.type_params, &f.evidence),
+                params: type_params(sig),
             })
         }
         Callee::Member {
@@ -2824,7 +2872,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 Some(Called {
                     g: None,
                     types,
-                    params: &msig.type_params,
+                    params: std::borrow::Cow::Borrowed(&msig.type_params),
                     subst,
                     evs: c::kernel::evidence_for(
                         &msig.type_params,
@@ -2839,9 +2887,9 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 Some(Called {
                     g: Some(g),
                     types,
-                    params: &sig.type_params,
                     subst,
                     evs: c::kernel::evidence_for(&sig.type_params, &evidence),
+                    params: type_params(sig),
                 })
             }
         }
@@ -2885,7 +2933,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
     let mut targets = vec![];
     let mut concrete = false;
-    instance_uses(body, |request, _| match request {
+    instance_uses(&body, |request, _| match request {
         InstanceUse::Call(target) => targets.push(target),
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.
@@ -2927,7 +2975,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             !matches!(u, Ty::Param { .. })
                 && bound_refs(cx, p).iter().any(|b| {
                     mentions_param(u)
-                        || bound_at(cx, b, params, &subst, &evs, &[])
+                        || bound_at(cx, b, &params, &subst, &evs, &[])
                             .args
                             .iter()
                             .any(mentions_param)

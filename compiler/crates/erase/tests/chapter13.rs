@@ -783,7 +783,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true"),
+            value: term("Bool.true").into(),
             opaque_body: false,
         });
     }
@@ -799,7 +799,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         ("alias", 1),
         ("Bool.true", 0),
     ] {
-        p.definitions[1].value = term(value);
+        p.definitions[1].value = term(value).into();
         let mut input = p.clone().after(c::prelude());
         let mut clean = input.clone();
         let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);
@@ -1557,7 +1557,7 @@ fn phantom_values_erase_to_nothing() {
             serde_json::json!({
                 "typeParams": tps, "generic": [], "params": params, "needs": [],
                 "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-                "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+                "cAbi": false, "dropDef": false,
                 "erased": erased,
             })
         };
@@ -1869,7 +1869,7 @@ fn an_abort_call_ends_the_run() {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
             "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-            "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+            "cAbi": false, "dropDef": false,
             "erased": false, "intrinsic": intrinsic,
         })
     };

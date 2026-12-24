@@ -52,6 +52,7 @@ def prelude : List (String × String) :=
    ("assert", "ops"), ("unreachable", "ops"),
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
+   ("Or", "logical"), ("Exists", "logical"),
    ("snap", "logical"), ("final", "logical"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
@@ -444,10 +445,14 @@ def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool 
   if f.kind p == "ConstParam" then false else
   let names := outer ++ (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
   !((f.child p "Bounds").map fun bs => (f.nodes bs).any fun b =>
-    (f.nodes b).any fun path =>
+    f.isTypeBound b || (f.nodes b).any fun path =>
       let words := headerSegments f path
       match words with
       | [n] => names.contains n || ((w.headerName fi words).map w.logicalType).getD false
+      -- `Self::Key` or `T::Key`: an associated type, never a trait, so a
+      -- parameter it bounds is a value of it
+      | n :: _ :: _ => n == "Self" || names.contains n ||
+          ((w.headerName fi words).map w.logicalType).getD false
       | _ => ((w.headerName fi words).map w.logicalType).getD false).getD false
 
 def argumentSpaces (w : World) (d : Def) : Array Bool :=
@@ -909,7 +914,17 @@ partial def calleePath (n : Nat) : M Unit := do
 partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
   let f := (← read).f
   for (arg, index) in (f.nodes n).zipIdx do
-    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
+    if f.kind arg == "PathType" then
+      let ty ← match spaces[index]? with
+        | some space => pure space
+        -- a member only types can find: one name that is a value and no
+        -- type is a logical argument (`types.param.index`)
+        | none => do
+          let segs := ((f.nodes arg).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+            (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+          if segs.size != 1 then pure true else
+          pure ((← probe segs true) != .unresolved || (← probe segs false) == .unresolved)
+      segPath arg ty
     else visit arg
 
 /-- The one type argument of `Any`: `<|S: B, ..| -> Body>`
@@ -1144,7 +1159,9 @@ partial def generics (n : Nat) : M Unit := do
         let saved ← get
         let d ← path heads true
         set saved
-        ty := !c.w.logicalType d
+        -- `Self::Key` or `T::Key`: an associated type, never a trait, so
+        -- a parameter it bounds is a value of it
+        ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
   -- later one, and none is missing after the first
@@ -1544,6 +1561,9 @@ partial def visit (n : Nat) : M Unit := do
   | "CallExpr" =>
     for c in f.nodes n do
       if f.kind c == "PathExpr" then calleePath c else visit c
+  | "MethodCall" =>
+    for c in f.nodes n do
+      if f.kind c == "GenericArgs" then genericArguments c #[] else visit c
   | "QualifiedExpr" | "QualifiedType" =>
     let mut interface := Def.unresolved
     let mut member := none

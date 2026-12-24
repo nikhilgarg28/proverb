@@ -136,37 +136,37 @@ fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:58 P0224: reported
 fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:87 P0224: reported
-fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: a permission the compiler could not type
-fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: a permission the compiler could not type
-fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: not yet: a permission the compiler could not type
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: reported
 fn-contract/two-mutable-outputs-order-variant-2.reject.prvb:14 P0312: reported
 fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: not yet: `final!` outside the signature that borrows the place
 fn-contract/unit-empty-contracts-variant-2.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-5.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-6.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-7.reject.prvb:4 P0312: reported
-fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: not yet: a permission the compiler could not type
+fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: not yet: a permission argument other than a local
 fn-contract/unprovable-postcondition.reject.prvb:5 P0312: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
 fn-result/index-own-names.reject.prvb:16 P0200: reported
-fn-result/key-beside-place.reject.prvb:7 P0211: not yet: a non-integer numeric literal
-fn-result/key-function-pointer.reject.prvb:10 P0226: wrong: reports P0200
-fn-result/key-gives-not-held.reject.prvb:8 P0224: stopped: P0200 on line 7
-fn-result/key-leaves-block.reject.prvb:8 P0224: wrong: reports P0200, P0234
+fn-result/key-beside-place.reject.prvb:7 P0211: reported
+fn-result/key-function-pointer.reject.prvb:10 P0226: reported
+fn-result/key-gives-not-held.reject.prvb:8 P0224: reported
+fn-result/key-leaves-block.reject.prvb:8 P0224: reported
 fn-result/key-left-out.reject.prvb:8 P0200: reported
 fn-result/key-of-member-left-out.reject.prvb:19 P0200: reported
-fn-result/key-of-other-call.reject.prvb:14 P0200: wrong: reported on line 8
+fn-result/key-of-other-call.reject.prvb:14 P0200: reported
 fn-result/key-swapped-names.reject.prvb:12 P0200: reported
-fn-result/scope-own-false-fact.reject.prvb:15 P0312: wrong: reports P0112
+fn-result/scope-own-false-fact.reject.prvb:15 P0312: reported
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/assoc-copy-and-discard-evidence-variant-2.reject.prvb:6 P0311: reported
 gen-assoc/assoc-outputs-logical-witness.reject.prvb:21 P0312: reported
 gen-assoc/copy-item-not-copy.reject.prvb:15 P0225: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
-gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: stopped: P0100 on line 7
+gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb:14 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
@@ -297,7 +297,7 @@ life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-2.reject.prvb:14 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-3.reject.prvb:11 P0307: reported
 life-lend/mut-lend-fact-after-block.reject.prvb:10 P0312: reported
-life-lend/mut-model-after-write.reject.prvb:9 P0312: wrong: reports P0200
+life-lend/mut-model-after-write.reject.prvb:9 P0312: reported
 life-lend/shared-reads-export-model-variant-2.reject.prvb:21 P0312: reported
 life-lend/shared-reads-export-model-variant-3.reject.prvb:22 P0312: reported
 life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
@@ -310,7 +310,25 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
 logic-call-infer/written-form-only.reject.prvb:9 P0281: reported
+logic-decide/bare-decider-is-not-read.reject.prvb:17 P0312: stopped: P0020 on line 5
+logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
+logic-decide/classical-does-not-compute.reject.prvb:6 P0312: not yet: this logical expression (BangExpr)
+logic-decide/classical-in-a-decider.reject.prvb:7 P0325: wrong: reports P0020
+logic-decide/decider-of-itself.reject.prvb:10 P0326: stopped: P0100 on line 4
+logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: stopped: P0100 on line 4
+logic-decide/else-knows-the-negation.reject.prvb:8 P0312: reported
+logic-decide/enum-without-the-derive.reject.prvb:8 P0325: reported
+logic-decide/generic-without-the-bound.reject.prvb:5 P0325: reported
+logic-decide/handwritten-is-closed.reject.prvb:26 P0312: stopped: P0100 on line 4
+logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
+logic-decide/proof-of-something-else.reject.prvb:5 P0200: wrong: reports P0020
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
+logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
+logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
+logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
+logic-decide/undecidable-body.reject.prvb:6 P0325: stopped: P0020 on line 5
+logic-decide/unmarked-fn.reject.prvb:7 P0325: reported
+logic-decide/wrong-decider.reject.prvb:13 P0312: stopped: P0100 on line 4
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
@@ -404,6 +422,8 @@ logic-fn/helper-cycles-across-files.reject.prvb:6 P0312: reported
 logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb:4 P0300: reported
 logic-fn/higher-order-calls-not-cycles.reject.prvb:4 P0300: reported
 logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: reported
+logic-fn/lemma-by-measure-variant-2.reject.prvb:6 P0312: reported
+logic-fn/lemma-by-measure.reject.prvb:10 P0312: reported
 logic-fn/logical-body-abstract-type.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-2.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb:4 P0200: reported
@@ -465,6 +485,8 @@ logic-kept/kept-assignments-current-values-variant-4.reject.prvb:4 P0312: report
 logic-kept/kept-assignments-current-values-variant-5.reject.prvb:4 P0200: reported
 logic-kept/kept-assignments-current-values-variant-6.reject.prvb:4 P0200: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
+logic-kept/kept-in-match-arms.reject.prvb:11 P0200: reported
+logic-kept/kept-in-range-loop.reject.prvb:7 P0312: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported
@@ -486,16 +508,16 @@ logic-prop/biconditional-both-directions-variant-2.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-3.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-4.reject.prvb:4 P0200: reported
 logic-prop/biconditional-both-directions-variant-5.reject.prvb:4 P0312: reported
-logic-prop/declared-props-arm-evidence-variant-10.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-2.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-3.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-4.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-5.reject.prvb:27 P0312: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-6.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-7.reject.prvb:27 P0201: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-8.reject.prvb:31 P0201: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence-variant-9.reject.prvb:4 P0214: not yet: a proposition with its ways to prove it
-logic-prop/declared-props-arm-evidence.reject.prvb:30 P0214: not yet: a proposition with its ways to prove it
+logic-prop/declared-props-arm-evidence-variant-10.reject.prvb:4 P0232: reported
+logic-prop/declared-props-arm-evidence-variant-2.reject.prvb:4 P0200: reported
+logic-prop/declared-props-arm-evidence-variant-3.reject.prvb:4 P0239: reported
+logic-prop/declared-props-arm-evidence-variant-4.reject.prvb:4 P0200: reported
+logic-prop/declared-props-arm-evidence-variant-5.reject.prvb:27 P0312: reported
+logic-prop/declared-props-arm-evidence-variant-6.reject.prvb:4 P0232: reported
+logic-prop/declared-props-arm-evidence-variant-7.reject.prvb:27 P0201: reported
+logic-prop/declared-props-arm-evidence-variant-8.reject.prvb:31 P0201: reported
+logic-prop/declared-props-arm-evidence-variant-9.reject.prvb:4 P0214: reported
+logic-prop/declared-props-arm-evidence.reject.prvb:30 P0214: reported
 logic-prop/implications-in-contracts-variant-2.reject.prvb:13 P0312: reported
 logic-prop/implications-in-contracts-variant-3.reject.prvb:26 P0312: reported
 logic-prop/implications-in-contracts-variant-4.reject.prvb:16 P0312: reported
@@ -504,15 +526,15 @@ logic-prop/quantified-result-instantiation.reject.prvb:4 P0312: reported
 logic-prop/quantified-signatures-variant-2.reject.prvb:4 P0312: reported
 logic-prop/quantified-signatures-variant-3.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-prop/quantified-signatures.reject.prvb:34 P0312: reported
-logic-prop/recursive-props-positive-variant-2.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
-logic-prop/recursive-props-positive-variant-3.reject.prvb:4 P0312: not yet: a proposition with its ways to prove it
-logic-prop/recursive-props-positive-variant-4.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive-variant-5.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive-variant-6.reject.prvb:4 P0300: reported
-logic-prop/recursive-props-positive.reject.prvb:4 P0200: not yet: a proposition with its ways to prove it
+logic-prop/recursive-props-positive-variant-2.reject.prvb:4 P0239: reported
+logic-prop/recursive-props-positive-variant-3.reject.prvb:4 P0312: reported
+logic-prop/recursive-props-positive-variant-4.reject.prvb:4 P0239: reported
+logic-prop/recursive-props-positive-variant-5.reject.prvb:4 P0239: reported
+logic-prop/recursive-props-positive-variant-6.reject.prvb:4 P0239: reported
+logic-prop/recursive-props-positive.reject.prvb:4 P0239: reported
 logic-prop/std-propositions.reject.prvb:4 P0103: reported
 logic-prop/visible-proposition-arms-variant-2.reject.prvb:8 P0102: reported
-logic-prop/witness-leaves-proof.reject.prvb:11 P0232: not yet: a proposition with its ways to prove it
+logic-prop/witness-leaves-proof.reject.prvb:11 P0232: reported
 logic-rewrite/different-value.reject.prvb:9 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:4 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
@@ -676,13 +698,13 @@ ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
-ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: not yet: an index that is not a parameter in scope
-ops-using/exclusive-entered-twice.reject.prvb:11 P0307: not yet: a borrow of a value that is not a place
-ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: wrong: reports P0203
-ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: wrong: reports P0211
-ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: not yet: a user-defined scope
-ops-using/exclusive-same-place.reject.prvb:10 P0307: not yet: a borrow of a value that is not a place
-ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: not yet: an index that is not a parameter in scope
+ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
+ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
+ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
+ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
+ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
+ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
+ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
@@ -752,7 +774,7 @@ perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb:88 P0200: repor
 perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb:88 P0200: not yet: a result part a later one names, after a part it does not
 perm-deed/deed-call-with-data-variant-2.reject.prvb:55 P0224: wrong: reports P0310
 perm-deed/deed-calls-data-effects-variant-2.reject.prvb:62 P0312: reported
-perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:50 P0200: core rejects
+perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:50 P0200: reported
 perm-deed/deed-calls-logical-results-variant-2.reject.prvb:50 P0300: reported
 perm-deed/deed-calls-logical-results-variant-3.reject.prvb:54 P0200: reported
 perm-deed/deed-calls-logical-results-variant-4.reject.prvb:47 P0200: not yet: returning a standalone logical value from a runtime function is not supported yet
@@ -816,9 +838,9 @@ perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: wrong: re
 perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:73 P0312: wrong: reports P0200
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:54 P0200: reported
 perm-fungible/concrete-fungible-law-records.reject.prvb:71 P0200: wrong: reported on line 79
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reported on line 75
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: wrong: reported on line 77
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0200 on line 77
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reports P0266
+perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: not yet: a result part a later one names, after a part it does not
+perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: not yet: a result part a later one names, after a part it does not
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
@@ -837,7 +859,7 @@ perm-record/constructed-nominal-permission.reject.prvb:59 P0312: not yet: a logi
 perm-record/contract-output-rebinds-record-variant-2.reject.prvb:102 P0224: not yet: a logical member at a type without a model
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: an index that is not a parameter in scope
+perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: a logical member at a type without a model
 perm-record/declared.reject.prvb:10 P0017: reported
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0200 on line 57
@@ -864,8 +886,8 @@ perm-record/owned-wrapper-identity-variant-2.reject.prvb:65 P0311: not yet: a lo
 perm-record/owned-wrapper-identity-variant-3.reject.prvb:66 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:72 P0200: reported
 perm-record/owned-wrapper-identity-variant-5.reject.prvb:66 P0310: not yet: a logical value of this type
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: stopped: P0200 on line 56
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:68 P0224: stopped: P0200 on line 56
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: not yet: a logical member at a type without a model
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:68 P0224: wrong: reports P0200
 perm-record/requirements-shared-permission-values-variant-3.reject.prvb:79 P0200: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: not yet: a logical member at a type without a model
@@ -1208,7 +1230,7 @@ values-match/nested-arm-equation-variant-3.reject.prvb:47 P0200: reported
 values-match/nested-arm-equation.reject.prvb:47 P0200: reported
 values-match/nested-constructor-not-binding-variant-2.reject.prvb:7 P0300: reported
 values-match/nested-constructor-not-binding-variant-3.reject.prvb:6 P0241: reported
-values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0300: wrong: reported on line 4
+values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0200: reported
 values-match/nested-enum-reference-capability.reject.prvb:12 P0224: reported
 values-match/nested-linear-transfers-once-variant-2.reject.prvb:44 P0310: reported
 values-match/nested-linear-transfers-once-variant-3.reject.prvb:44 P0311: reported
