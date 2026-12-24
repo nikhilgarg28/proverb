@@ -1,7 +1,7 @@
 # RFC 0118: A Corp says who owns each stored value
 
-- **Status:** draft
-- **Issue:** issues/a-corp-can-lose-a-linear-value.md
+- **Status:** proposed
+- **Issue:** issues/a-corp-names-the-owner-of-each-value.md
 - **Supersedes:** none
 
 ## Summary
@@ -210,7 +210,7 @@ trait of the same shape.
 | Contracts, logic and proofs | `stores`, `writes` and `replaces` say more. Code that gets them from the Heap does not change. Code that proves them for a Corp of its own proves `alone` too. |
 | Ownership and permissions | Point 4 of `core.sound.statement` now holds for values stored in a program's own memory too. |
 | Erasure and runtime behavior | None. |
-| Modules, compilation and caching | std has about 320 more lines of proof about the Heap, and `foundation::corp` about 190. @@TIME@@ |
+| Modules, compilation and caching | std has about 320 more lines of proof about the Heap, and `foundation::corp` about 190. On the branch with typed memory, a cold check of std takes 31 to 34 s with and without them, and 4.3 instead of 4.0 GB. That needs [PR 621](https://github.com/nikhilgarg28/proverb/pull/621): before it, the four members cost 8 s, because each call of a trait's logic fn copied the whole trait. |
 | C interoperability | None. A C allocator binds to a Corp as before. |
 | Diagnostics | None new. A missing law is P0225, a missing proof P0312. |
 | Trust model and Lean model | No new trusted function and no new axiom. The trusted store and write have a stronger premise. The model proves that it is enough. |
