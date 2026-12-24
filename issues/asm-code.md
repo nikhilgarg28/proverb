@@ -172,3 +172,8 @@ block, that an early return under `cfg!` would have made the code after it an er
 accepted examples lacked the fact that a `bool` counts as at most 1. An unrelated kept binding
 refused jumps, and the end of a part was unclear in a block without a value. All are fixed, with the
 examples that failed for another reason than the one given.
+
+The twelfth, by one more, looked only at those fixes. The rules for registers, parts and memory
+held. The rule for code after an early return under `cfg!` did not: a function declared there was
+called without having been checked. It is gone. Only the branch itself is left out, and all other
+code is checked as usual.

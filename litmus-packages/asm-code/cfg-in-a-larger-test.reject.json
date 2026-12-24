@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cannot resolve missing"
+    "contains": "nothing named `missing` is in scope"
   }
 }

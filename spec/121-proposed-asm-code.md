@@ -17,7 +17,7 @@ r[syntax.asm]
 
 ```
 asm-block   = `asm` name `{` statement* expr? part* `}`
-part        = lifetime parameters? needs? block
+part        = attr* lifetime parameters? needs? block
             | lifetime `[` name `]` parameters? needs? `=` `[` target,* `]` `;`
 jump        = `jump` lifetime (`[` expr `]`)? args? hints? (`using` expr)? `;`
 target      = lifetime args? hints?
@@ -71,7 +71,9 @@ The name after `asm` is that of one of these modules, and says which architectur
 It selects nothing. In a build for another architecture the code is an error, reported at the name,
 unless `cfg` leaves it out as it does any other code: `#[cfg(target_arch = "x86_64")]` on an
 `asm fn`, a module or a block, or an `if` whose test is `cfg!(..)`, which leaves out the branch that
-is not selected (`cfg.helpers`).
+is not selected (`cfg.helpers`). Code after such an `if` is not left out, so the versions for
+several architectures stand in its branches. A build for one of these architectures whose `usize`
+has 4 bytes has no such module, and the error says that.
 
 ```
 if cfg!(target_arch = "x86_64") {
@@ -644,6 +646,8 @@ A *condition* is an instruction declared with a result, `-> (b: bool)`: a
 conditional jump, which reads flags or a register, and whose opposite the architecture has too. It
 stands only as the whole test of an `if` or a `while`, or there after one `!`. In a branch its
 `gives` is known, with `true` or `false` in place of `b`. `if h: c()` names that proof.
+A test on `cfg!` (`cfg.helpers`) is no condition and emits nothing: `if cfg!(p) { A }`, where `p`
+holds, becomes `A`. After `cfg!(p) &&` a condition stands as the whole test.
 
 ```
 cmp(rdi, rsi);
@@ -708,7 +712,8 @@ is a signature for `unfold!` (`logic.unfold.scope`). Neither emits anything. A p
 part under the name that it has outside the part (`asm.label.check`). The labels of a block are
 distinct from each other and from those of its loops and blocks. They are in scope in the whole
 block and nowhere else. A part that no path from the start of the block reaches, by jumps and
-tables, is an error (`ops.reachable`).
+tables, is an error (`ops.reachable`). A jump in code that `cfg` leaves out is no path, so a part
+that only such code reaches has the same `#[cfg]`.
 
 `jump 'l(e, ..);` goes to the part `'l`. It proves the `needs` of `'l` for these arguments, as a
 call does, with `_` or a list after `#`. No path goes on after it. It may stand in an `if`, a loop
@@ -884,17 +889,22 @@ Accepting the RFC changes these rules in their own chapters:
   `needs` is a word after a part's label and parameters too. `syntax.fn`: the productions of
   `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a statement may be a
   `jump`.
-- `cfg.helpers`, in all code: "An `if` whose test is `cfg!(p)`, or a chain of `&&` that begins with
-  it, is selected as by `#[cfg]`. Where `p` is false, the test and the first branch are left out,
-  and what is left is the `else`, or `()`. Where `p` is true, `cfg!(p)` is left out of the test. If
-  no other condition is left, the first branch stands as a block and the `else` is left out. A test
-  with a name (`if h: cfg!(p)`) is not selected so. In any other place `cfg!` is a Boolean, and
-  leaves out nothing. What left-out code uses counts as used for the compiler's warnings." The
+- `cfg.helpers`, in all code: "An `if` expression whose test is `cfg!(p)`, or a chain of `&&` that
+  begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is false, it is
+  its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if` with an `else`
+  is its first branch, as a block. One without an `else`, and one with a longer test, stays and is
+  checked as any `if`. So code after an `if cfg!(p) { return a; }` is reached, and is checked in
+  every build. More `cfg!`s after the first in such a chain count as parts of `p`, and parentheses
+  change nothing. An `if` with a named test, `if h: cfg!(p)`, is not selected, and in any other
+  place `cfg!` is a Boolean. No warning says that a name is unused which left-out code uses." The
   sentences that `cfg!` removes no source, and that both branches of an `if` are checked, go.
+  `cfg.selection`: such an `if` is one of the forms that are selected.
 - `cfg.placement`, in all code: "`cfg!` is an error in a declaration's own types, parameters,
-  bounds, `needs` and `gives`, and in the conditions of a `prop`. In the contents of a body it
-  stands wherever an expression does." So the text of a signature says the same in every
-  configuration, as far as the declarations that it names do.
+  bounds, `needs` and `gives`, and in the conditions of a `prop`. In the contents of a body, outside
+  the signature of a declaration nested there, and in the value of a `const` or a `static` it is a
+  Boolean like another. A part of asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains
+  `cfg!`. So the text of a signature says the same in every configuration, as far as the
+  declarations that it names do.
 - `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
   stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
@@ -943,9 +953,6 @@ Accepting the RFC changes these rules in their own chapters:
 - `mem.no-local-ptr`: "`p.ptr()` is a pointer without a permission (`asm.mem.address`)."
 - `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
   and the facts that `asm.mem.address` states about every address join what is trusted.
-- `ops.reachable`: a `jump` joins the statements that cannot finish. "An `if` that `cfg!` selects
-  counts as one whose test may go either way, and a `break` or a `jump` in the code that it leaves
-  out counts too. Code that is reached only so is no error. Its names are looked up, and then it is
-  left out." So `if cfg!(p) { return a; }` may stand before the code for all other builds.
+- `ops.reachable`: a `jump` joins the statements that cannot finish.
 - `fn.erase`: the body of an erased function has no `asm` block, and an `asm fn` is never erased.
 - the optimization hints RFC: no hint stands in asm code or before an `asm fn`.

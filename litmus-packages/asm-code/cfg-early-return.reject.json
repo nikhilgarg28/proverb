@@ -1,6 +1,7 @@
 {
   "question": "May code follow an `if` on `cfg!` whose branches all return?",
   "spec": [
+    "cfg.helpers",
     "ops.reachable"
   ],
   "rfc": "0121",
