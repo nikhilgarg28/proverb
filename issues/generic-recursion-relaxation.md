@@ -1,7 +1,8 @@
 # Investigate relaxing the generic recursion restriction
 
 - **Kind:** design
-- **Status:** later
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0124
 - **Rules:** `gen.compile`
 
 ## Scope
@@ -49,3 +50,16 @@ The owner accepted conservative static rejection for the current milestone
 and asked to create an issue about potentially relaxing it someday.
 Recorded this as unscheduled design work, without adopting a relaxation or
 delaying the current generic-core section.
+
+### 2026-12-24, a proposal
+
+The owner chose iterator adapters that pass their inner iterator's `fold` a closure
+of their own, as in Rust, and today's rule rejects them.
+[RFC 0124](../design/rfcs/0124-growing-generic-calls.md) proposes to
+limit how deep the types that a program needs may nest instead. Its choices are in
+[growing-generic-calls](growing-generic-calls.md). This issue closes if the owner
+accepts it.
+
+### 2026-12-24, closed
+
+The owner accepted RFC 0124.

@@ -1,0 +1,12 @@
+//~ question: Does taking the address of a function count, as calling it does?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+fn deep<T>(more: u32, _x: Option<T>) -> u32 {
+    if more == 0 { return 0; }
+    let again: fn(u32, Option<Wrap<T>>) -> u32 = deep; //~ error[P0237]: deep<T> needs deep<Wrap<T>>, which needs deep<Wrap<Wrap<T>>>, without end
+    let none: Option<Wrap<T>> = None;
+    again(more.wrapping_sub(1), none)
+}
