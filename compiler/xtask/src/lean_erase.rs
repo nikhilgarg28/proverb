@@ -510,7 +510,7 @@ impl Objects {
             let plan = request
                 .plan()
                 .ok_or_else(|| format!("cannot localize {name}"))?;
-            let unit = plan.unpack(&plan.pack()?)?;
+            let unit = plan.unit();
             for backend in &self.backends {
                 let out = backend
                     .emit_unit(&unit, false)

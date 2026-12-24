@@ -387,11 +387,11 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
             if args.check_lazy_llvm and not i:
-                # Check the coordinator after a real result. The ORC worker
-                # has its own address space and may load LLVM there.
+                # Check the compiler after a real result. Only the LLVM
+                # backend is to load LLVM.
                 mappings = Path(f"/proc/{process.pid}/maps").read_bytes()
-                if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so", b"/libjitter-orc-")):
-                    raise RuntimeError(f"{mode} coordinator loaded LLVM")
+                if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so")):
+                    raise RuntimeError(f"{mode} session loaded LLVM")
             if args.fresh and args.ranges and not i:
                 snapshot = row["snapshot"]
                 if not snapshot:
@@ -522,7 +522,7 @@ def main():
                         help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--check-lazy-llvm", action="store_true",
-                        help="require an LLVM-free coordinator on Linux (Cranelift fixtures)")
+                        help="require on Linux that a Cranelift session does not load LLVM")
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)

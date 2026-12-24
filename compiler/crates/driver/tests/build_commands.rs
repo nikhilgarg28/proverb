@@ -6079,7 +6079,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let warm = run();
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
-    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
     let resolved = text(&warm);
     let fields: Vec<_> = resolved
         .lines()
@@ -9679,10 +9678,10 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 // functions stand where the image before had them.
                 2 | 5 => assert_eq!(plans, [(1, 1)], "{i}"),
                 // The new report also reaches the success path for the
-                // first time. Both its new plans require native objects.
+                // first time. Only its two new plans require native objects.
                 6 => {
                     assert!(plans[0].0 > 0 && plans[0].1 == 2, "{i} {plans:?}");
-                    assert_eq!(plans, native);
+                    assert_eq!(native, [(0, 2)]);
                 }
                 _ => unreachable!(),
             }
@@ -9692,11 +9691,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                     objects = native[0].1;
                     assert!(objects >= 3);
                 }
-                1 | 4 => assert_eq!(
-                    native,
-                    [(0, 0)],
-                    "a retained image must avoid object reads"
-                ),
+                1 | 4 => assert_eq!(native, [(0, 0)], "a retained image must avoid object reads"),
                 2 => assert_eq!(native, [(0, 1)]),
                 // The return to an earlier leaf needs no object at all.
                 5 => assert_eq!(native, [(0, 0)]),
@@ -9864,7 +9859,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1, "{stages:?}");
-            assert!(native[0].0 > 0);
+            // New data has another address, which is linked into the stored
+            // object of its reader. The third value is where the first was.
+            assert_eq!(native[0].0, u64::from(i != 3), "{i} {native:?}");
             if i != 4 {
                 assert_eq!(native[0].1, 0, "{native:?}");
             }

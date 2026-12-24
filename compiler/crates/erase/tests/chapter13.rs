@@ -5,6 +5,7 @@
 use proverb_core::chapter13::{self as c, Fixture, Program};
 use proverb_erase::chapter13::{Checked13, erase};
 use proverb_store::terms::Store;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 fn corpus() -> PathBuf {
@@ -50,8 +51,8 @@ enum Selection {
     Missing(String),
     Aot,
     Native {
-        packed: Vec<Vec<u8>>,
-        data: std::collections::BTreeMap<String, proverb_codegen::ImageDefinition>,
+        units: BTreeMap<String, proverb_codegen::Unit>,
+        data: BTreeMap<String, proverb_codegen::ImageDefinition>,
     },
 }
 
@@ -79,7 +80,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
         }
         Err(e) => return Err(e.to_string()),
     };
-    let mut data = std::collections::BTreeMap::new();
+    let mut data = BTreeMap::new();
     let selected = UnitRequest::selected_with_data(&verified, &input, |name, d| {
         assert!(data.insert(name, d.definition()).is_none());
         Some(())
@@ -98,7 +99,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
         requests.iter().any(UnitRequest::uses_slot_stack)
     );
     assert_eq!(requests.len(), input.emitted_functions().count());
-    let mut packed = Vec::new();
+    let mut units = BTreeMap::new();
     for request in &requests {
         let name = &request.function().name;
         let lazy = catalog.request(&request.symbol()).unwrap();
@@ -107,9 +108,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
         let plan = request
             .plan()
             .ok_or_else(|| format!("cannot localize {name}"))?;
-        let bytes = plan.pack()?;
-        let unit = plan.unpack(&bytes)?;
-        packed.push(bytes);
+        let unit = plan.unit();
         let p = unit.program();
         assert_eq!(p.functions[0].name, *name);
         assert!(
@@ -118,11 +117,11 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
                 .all(|f| f.body.is_none() && f.statements.is_empty())
         );
         unit.verify(1).map_err(|e| format!("{name}: {e}"))?;
+        assert!(units.insert(request.symbol(), unit).is_none());
     }
     totals.eligible += 1;
     totals.units += requests.len();
-    packed.sort_unstable();
-    Ok(Selection::Native { packed, data })
+    Ok(Selection::Native { units, data })
 }
 
 #[test]
@@ -153,12 +152,10 @@ fn every_accepted_program_erases_to_verified_ir() {
                     if eager != demand {
                         let why = match (&eager, &demand) {
                             (
-                                Selection::Native { packed: a, .. },
-                                Selection::Native { packed: b, .. },
+                                Selection::Native { units: a, .. },
+                                Selection::Native { units: b, .. },
                             ) if a == b => "initializer layout, content or import differs",
-                            (Selection::Native { .. }, Selection::Native { .. }) => {
-                                "packed units differ"
-                            }
+                            (Selection::Native { .. }, Selection::Native { .. }) => "units differ",
                             _ => "entry, binding or eligibility differs",
                         };
                         return Err(why.into());

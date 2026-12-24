@@ -5,7 +5,7 @@ use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
 use jitter::{
     Client, Function,
-    isolate::{Image, Limits, Pool},
+    isolate::{Image, ImageFactory},
 };
 use jitter_store::{Memory, Store};
 use proverb_backend_cranelift::{self as native, NativeOptions};
@@ -55,7 +55,6 @@ impl Compiler {
 
 struct View(Arc<Compiler>);
 
-#[async_trait::async_trait]
 impl jitter::Revision for View {
     fn zeroed(&self) -> &[jitter::Zeroed] {
         &self.0.storage
@@ -65,11 +64,8 @@ impl jitter::Revision for View {
         &self.0.data
     }
 
-    async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        Ok(names
-            .iter()
-            .map(|name| self.0.catalog.contains(name))
-            .collect())
+    fn declares(&self, name: &str) -> Result<bool> {
+        Ok(self.0.catalog.contains(name))
     }
 
     fn retained(&self, name: &str) -> Option<Function> {
@@ -77,7 +73,7 @@ impl jitter::Revision for View {
         Function::new(name, digest.into(), self.0.environment).ok()
     }
 
-    async fn resolve(&self, name: &str) -> Result<Option<Function>> {
+    fn resolve(&self, name: &str) -> Result<Option<Function>> {
         let Some(item) = self.0.item(name) else {
             return Ok(None);
         };
@@ -123,16 +119,29 @@ struct DataRecipe {
     functions: Vec<(u32, String)>,
 }
 
-/// The last image of a session, for a request that needs no other. The
-/// session fixes native options, worker limits and runtime. Only the single
-/// coordinator takes this slot.
-#[derive(Default)]
+/// What a session keeps from one request to the next. It fixes the native
+/// options. Only the single coordinator takes the image in `idle`, for a
+/// request that needs no other.
 pub struct Resources {
     idle: Mutex<Option<Box<Runner>>>,
-    pub(super) factory: Option<jitter::isolate::ImageFactory>,
+    pub(super) factory: ImageFactory,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
     runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
+}
+
+impl Default for Resources {
+    fn default() -> Self {
+        // What a test can map beyond what the compiler starts with.
+        const MEMORY: u64 = 1 << 30;
+        Self {
+            idle: Mutex::default(),
+            factory: ImageFactory::new("/proc/self/exe", MEMORY),
+            memory: Arc::default(),
+            recipes: Mutex::default(),
+            runtime: OnceLock::new(),
+        }
+    }
 }
 
 impl Drop for Resources {
@@ -177,10 +186,11 @@ pub struct Runner {
     reused: bool,
     factory_hit: Option<bool>,
     entries: BTreeMap<String, String>,
-    image: Arc<Image>,
+    image: Image,
     client: Client,
     compiler: Arc<Compiler>,
-    runtime: Arc<Runtime>,
+    // The client works in it.
+    _runtime: Arc<Runtime>,
 }
 
 impl Runner {
@@ -190,7 +200,6 @@ impl Runner {
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
         options: &NativeOptions,
-        (jobs, timeout): (usize, Duration),
         timings: &mut Timings,
     ) -> Result<Option<Self>> {
         let mut entries = BTreeMap::new();
@@ -293,43 +302,24 @@ impl Runner {
         timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
         let trace = trace_objects().then(jitter::Timings::default);
-        let (client, image, factory_hit) = runtime.block_on(async {
-            let client = Client::new(store, compiler.clone())?;
-            let traced = match &trace {
-                Some(log) => client.with_timings(log.clone()),
-                None => client.clone(),
-            };
-            let pool = Pool::new(traced, "/proc/self/exe", jobs)?;
-            let limits = Limits {
-                test: timeout,
-                ..Default::default()
-            };
-            let prepared =
-                match &resources.factory {
-                    Some(factory) => factory.prepare(&pool, program, &[], &limits).await.map(
-                        |(image, worker)| {
-                            timings.stages.push(serde_json::json!({
-                                "stage":"jitter-worker", "ms":0.0, "prestarted":worker.prestarted,
-                                "acquire_ns":worker.acquire.as_nanos(),
-                                "start_ns":worker.start.map(|d| d.as_nanos()),
-                            }));
-                            (image, Some(worker.reused))
-                        },
-                    ),
-                    None => pool
-                        .prepare(program, &[], limits)
-                        .await
-                        .map(|image| (image, None)),
-                };
-            prepared.map(|(image, hit)| (client, image, hit))
-        })?;
+        let client = Client::new(runtime.handle().clone(), store, compiler.clone())?;
+        let traced = match &trace {
+            Some(log) => client.with_timings(log.clone()),
+            None => client.clone(),
+        };
+        let (image, worker) = resources.factory.prepare(&traced, program, &[])?;
+        timings.stages.push(serde_json::json!({
+            "stage":"jitter-worker", "ms":0.0, "prestarted":worker.prestarted,
+            "acquire_ns":worker.acquire.as_nanos(),
+            "start_ns":worker.start.map(|d| d.as_nanos()),
+        }));
         timings.mark("jitter-image");
         *resources.recipes.lock().expect("data recipes") = recipes;
         Ok(Some(Self {
             trace,
             reused: false,
-            factory_hit,
-            runtime,
+            factory_hit: Some(worker.reused),
+            _runtime: runtime,
             client,
             compiler,
             image,
@@ -337,10 +327,8 @@ impl Runner {
         }))
     }
 
-    pub fn run(&self, entry: &str) -> Result<Option<u32>> {
-        let run = self
-            .runtime
-            .block_on(self.image.run(&self.entries[entry], 0))?;
+    pub fn run(&self, entry: &str, timeout: Duration) -> Result<Option<u32>> {
+        let run = self.image.run(&self.entries[entry], 0, timeout)?;
         Ok(match run.value as u32 {
             0 => None,
             1 => Some((run.value >> 32) as u32),
@@ -349,10 +337,12 @@ impl Runner {
     }
 
     fn close(self) {
-        self.runtime.block_on(self.client.saved());
+        self.client.saved();
     }
 
-    pub fn finish(self, resources: &Resources, timings: &mut Timings) {
+    /// Report what the tests needed, and keep the image if there are
+    /// requests to come.
+    pub fn finish(self, session: Option<&Resources>, timings: &mut Timings) {
         if let Some(log) = &self.trace {
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-materializations", "ms":0.0, "events":log.take()
@@ -425,7 +415,9 @@ impl Runner {
             "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
             "resolved":demanded,"digest_only":digest_only
         }));
-        if resources.factory.is_some() && self.image.is_live() {
+        if let Some(resources) = session
+            && self.image.is_live()
+        {
             self.client.save();
             *resources.idle.lock().expect("idle runner") = Some(Box::new(self));
         } else {

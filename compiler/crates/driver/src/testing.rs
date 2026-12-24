@@ -639,11 +639,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--" => break,
             "--std" => standard = true,
             "--no-run" => flags.no_run = true,
-            "--session" => {
-                flags.session = true;
-                #[cfg(feature = "jitter")]
-                flags.resources.factory.get_or_insert_default();
-            }
+            "--session" => flags.session = true,
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
             "--test" => {
@@ -1443,7 +1439,7 @@ fn run_target(
                         let outcome = match &runner {
                             #[cfg(feature = "jitter")]
                             Runner::Jitter(image) => {
-                                let result = match image.run(&test_names[id].bridge) {
+                                let result = match image.run(&test_names[id].bridge, timeout) {
                                     Ok(code) => Ok(code.map(TestFailure::Code)),
                                     Err(e) if e.is::<jitter::isolate::TestTimeout>() => {
                                         Ok(Some(TestFailure::Process("timeout".into())))
@@ -1497,7 +1493,7 @@ fn run_target(
         Runner::Aot(_) => !flags.nocapture,
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
-            image.finish(&flags.resources, timings);
+            image.finish(flags.session.then_some(&flags.resources), timings);
             false // isolated diagnostics arrive with the outcome
         }
     };
@@ -1638,10 +1634,6 @@ fn build(
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
     if use_jitter {
-        let jobs = _flags
-            .jobs
-            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
-        let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
         let wanted: std::collections::BTreeSet<_> = tests
             .iter()
             .map(|&i| loaded.tests[i].bridge.as_str())
@@ -1653,7 +1645,6 @@ fn build(
             &prepared,
             &wanted,
             &native,
-            (jobs, timeout),
             timings,
         );
         timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);

@@ -288,8 +288,8 @@ cargo build --release -p proverb-driver --features jitter
 ```
 
 The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
-without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
-on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
+alone. The second also includes the [Jitter runtime](../../../jitter/README.md)
+on Linux x86-64. Set `PROVERB_KV_DIR` to a trusted, private
 directory on a local filesystem to persist intermediate and native artifacts.
 The default for an enabled persistent cache is [Gravel](../../../jitter/store/README.md#gravel-artifacts).
 One host owns the cache, sharing it across compiler workers and Jitter.
@@ -343,7 +343,7 @@ proverb test --jitter --release --timings
 policy and requests optimized code. An existing matching executable normally
 takes precedence. For an AOT and Jitter comparison, use
 `--jitter --verify-incremental` to bypass that executable and exercise
-demand on eligible tests. Object and packed IR hits remain available.
+demand on eligible tests. Stored objects remain available.
 The driver checks the selected closure before it creates an image. Direct calls, unit, boolean, character, signed and unsigned
 integers through 128 bits, and struct and enum values are supported
 for a subset of operations. Internal callbacks can also take or return
@@ -354,36 +354,31 @@ the selected initializers up front. The `jitter-data` row counts previously
 validated and freshly checked nonempty initializers. A verified selection
 with unchanged static inputs can reuse byte offsets and gate names.
 Each image gets its own deferred loaders and addresses.
-A plain initializer retains the verified
+An initializer retains the verified
 program and shared layouts. Its first reader triggers the AOT byte writer.
-The first import of a table with function pointers binds its lazy call
-gates. Tables with alignment above 4096 bytes bind gates at image setup
-to accommodate the ORC segment alignment limit. The image provides the
-three [memory helpers](../../../jitter/README.md#embedding) used for bulk
-operations. The isolated image also supplies the slot stack and abort
-handler. A target with an external runtime binding or an unsupported
+Function pointers in a table are the addresses of gates, so placing it
+compiles nothing. The image provides the
+[memory and division helpers](../../../jitter/README.md#embedding), the slot
+stack and the abort handler. A target with an external runtime binding or an unsupported
 instruction uses AOT. So does
 `--no-run`. A failure after launch never causes an AOT retry.
 
-Look for `jitter-object` and `jitter-ir` in the timing report.
-`jitter-fallback` indicates selection of AOT before execution. A native
-hit skips the IR lookup. Checking and batch erasure still precede launch.
+In the timing report, `jitter-link` counts the functions that an earlier
+image already linked and those linked for this one, and `jitter-object`
+the objects that were stored and compiled for that.
+`jitter-fallback` indicates selection of AOT before execution.
+Checking and batch erasure still precede launch.
 The compiler supplies a pinned revision. Import checks use its declaration
 index. Only first demand constructs the local signature, type and import
-tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
-[packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
-decodes one record on an IR hit or after a cold compile. A native hit
-skips both packing and decoding. The `jitter-unit` counters distinguish
-eligible functions from the subset requested, and show the bytes packed
-and decoded. `jitter-directory` counts reuse of the selected symbol
+tables of a [unit](../codegen/README.md#units) and fingerprints them with
+the instructions. The `jitter-unit` counters distinguish
+eligible functions from the subset requested. `jitter-directory` counts reuse of the selected symbol
 index. `jitter-qualification` counts individual bodies whose eligibility
 survived verification. The driver creates request handles only for
 symbols resolved in this image. The `jitter-plan` row separates reused and newly localized
 functions on this request. The `digest_only` field of `jitter-unit` counts
 the subset resolved using a retained fingerprint without binding a plan
-to the request. This includes packed hits validated against a retained
-header and digest after a native miss. If the record is missing or fails
-validation, the compiler binds the plan to pack the current statements.
+to the request.
 Reusing the exact verified revision preserves
 the local signatures, relocations and fingerprints for previously requested
 functions. After a verified local patch, unchanged functions can reuse
@@ -747,32 +742,19 @@ current dependency answers, then decodes in the test namespace. The
 sibling supplies no numbered exports, source positions, signature tables
 or proof decisions. Once initialized, each target advances independently.
 
-A session keeps one idle Jitter template after flushing promotions.
-The session fixes the runtime, native options, worker count and limits.
-A hit requires the same immutable published program, the same selection,
-identical test bridges and a live template. Each test still forks a new
-child. A changed publication releases the old runner before patching
-the program so a retained reference cannot force a full program copy.
-An execution failure never triggers a retry. A failed promotion barrier
-or dead template prevents reuse.
+A session keeps the last Jitter image, with everything that was linked for
+it. A request for the same immutable published program, the same selection and
+identical test bridges uses it again while its worker is alive. Each test
+still has a process of its own. A changed publication releases the old image
+before patching the program so a retained reference cannot force a full
+program copy. An execution failure never triggers a retry.
 
-`jitter-template` counts full template reuse. On a miss the driver can
-still fork a new image from the blank worker, which initializes LLVM
-once and never receives revision data or guest objects. `jitter-factory`
-counts those worker lookups. `jitter-plan` and `jitter-object` count
-work for this request only. Previously promoted functions can execute
-without a lookup. A one-shot invocation starts its image directly.
-
-Across different publications the old runner can detach a
-[base](../../../jitter/src/isolate/base.rs) before releasing its program.
-The next service consults only previously linked symbols in its selected
-directory. A fingerprint survives only under a verified patch with stable
-imports and an unchanged body. The new service rechecks imports, storage
-and materialized data before using the base. Otherwise the factory builds
-a new template. When some bindings survived, promotion is restricted to
-those symbols so the next edit to a volatile function can use a fresh
-child gate. `jitter-base` counts inherited and discarded bindings.
-`jitter-template` continues to count exact image hits.
+`jitter-runner` counts reuse of the whole image and `jitter-factory` reuse
+of its worker. `jitter-plan` and `jitter-object` count work for this request
+only. For a changed program, the image starts with new slots in the memory
+of the same worker. A function whose fingerprint is as before needs no
+object, because its body is still there. New data has a new address, so its
+readers are linked again, from stored objects.
 
 Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to

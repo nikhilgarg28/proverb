@@ -23,18 +23,18 @@ def measurements(row):
         if name == "jitter-prestart":
             prestart += stage["ms"]
         if name == "jitter-worker" and "acquire_ns" in stage:
-            # Initialization runs in the worker and may largely overlap
+            # The worker starts in its own process and may largely overlap
             # the compiler. Only acquisition is on the coordinator clock.
-            if stage["orc_ns"] is not None:
-                yield "jitter.worker_orc", stage["orc_ns"] / 1e6
+            if stage["start_ns"] is not None:
+                yield "jitter.worker_start", stage["start_ns"] / 1e6
             acquire = stage["acquire_ns"] / 1e6
             yield "jitter.acquire", acquire
             yield "jitter.after_acquire", row["phases_ms"]["jitter-image"] - acquire
         if name == "jitter-materializations":
-            for origin in ("lazy", "promotion", "prelink"):
+            for origin in ("lazy", "prelink"):
                 events = [e for e in stage["events"] if e["origin"] == origin]
                 if events:
-                    for field in ("total_ns", "object_ns", "orc_ns"):
+                    for field in ("total_ns", "object_ns", "link_ns"):
                         yield f"jitter.{origin}.{field[:-3]}", sum(e[field] or 0 for e in events) / 1e6
                     for field in events[0]["stages"]:
                         yield f"jitter.{origin}.{field[:-3]}", sum(e["stages"][field] for e in events) / 1e6
@@ -52,7 +52,7 @@ def measurements(row):
                 yield "startup." + span["name"], (span["end_ns"] - span["start_ns"]) / 1e6
     if row["mode"] == "jitter":
         # Both run on the coordinator, on opposite sides of checking.
-        # The worker's concurrent initialization is never added to them.
+        # The worker's concurrent start is never added to them.
         yield "jitter.prestart", prestart
         yield "jitter.prepare", prepare
         yield "jitter.prepare_total", prestart + prepare
@@ -78,7 +78,7 @@ def report_tails(rows):
                 "startup.completion_gap_ms", "request.production-load", "request.production-check",
                 "request.test-load", "request.test-check", "request.aot-objects",
                 "request.aot-link", "jitter.prestart", "jitter.prepare_total", "request.jitter-image",
-                "jitter.worker_orc", "jitter.acquire", "jitter.after_acquire", "request.children",
+                "jitter.worker_start", "jitter.acquire", "jitter.after_acquire", "request.children",
                 "cache.open", "cache.prepare", "cache.read", "cache.response",
                 "cache.first_response", "cache.decode")
             if key in sample))

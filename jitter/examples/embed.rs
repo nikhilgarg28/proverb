@@ -3,27 +3,24 @@
 use anyhow::Result;
 use jitter::{
     Client, demo,
-    isolate::{Limits, Pool, worker_main},
+    isolate::{ImageFactory, worker_main},
     store::Memory,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 fn main() -> Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some("--image-worker".as_ref()) {
-        // SAFETY: reserved for Pool below. The just-execed worker is single
-        // threaded and receives the trusted host socket on stdin.
+        // SAFETY: Nothing has run in this process yet, and the factory below
+        // that started it is at the other end of stdin.
         return unsafe { worker_main() };
     }
-    tokio::runtime::Runtime::new()?.block_on(host())
-}
-
-async fn host() -> Result<()> {
-    let client = Client::new(Arc::new(Memory::default()), Arc::new(demo::Native))?;
-    let pool = Pool::new(client, "/proc/self/exe", 2)?;
-    let program = demo::program(demo::EXAMPLE)?;
-    let image = pool.prepare(program, &[], Limits::default()).await?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let store = Arc::new(Memory::default());
+    let client = Client::new(runtime.handle().clone(), store, Arc::new(demo::Native))?;
+    let factory = ImageFactory::new("/proc/self/exe", 512 << 20);
+    let (image, _) = factory.prepare(&client, demo::program(demo::EXAMPLE)?, &[])?;
     for input in [20, 0] {
-        let run = image.run("main", input).await?;
+        let run = image.run("main", input, Duration::from_secs(1))?;
         println!("main({input}) = {}", run.value);
     }
     Ok(())

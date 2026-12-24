@@ -351,10 +351,14 @@ pub fn emit_address_table(
 
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
+    // It looks for mistakes of this crate, not of the program, and takes a
+    // third of Cranelift's time. The tests are built with debug assertions,
+    // so they run it.
+    let verifier = cfg!(debug_assertions).to_string();
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
         ("is_pic", "true"),
-        ("enable_verifier", "true"),
+        ("enable_verifier", &verifier),
         ("enable_llvm_abi_extensions", "true"),
         ("preserve_frame_pointers", "true"),
         ("unwind_info", "false"),

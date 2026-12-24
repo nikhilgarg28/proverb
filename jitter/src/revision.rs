@@ -1,7 +1,6 @@
 //! Immutable compiler inputs, pinned until the last user of an image exits.
 use crate::{Function, Program, valid_name};
 use anyhow::{Context, Result, ensure};
-use async_trait::async_trait;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -96,9 +95,8 @@ impl Initializer {
 /// A revision must keep answering from the same inputs after subsequent edits.
 /// Include all codegen dependencies in the function environment when
 /// constructing Function values.
-#[async_trait]
 pub trait Revision: Send + Sync + 'static {
-    async fn resolve(&self, name: &str) -> Result<Option<Function>>;
+    fn resolve(&self, name: &str) -> Result<Option<Function>>;
 
     /// Optional cheap positive evidence for a previously linked body.
     /// Some must agree with resolve. With None a run asks for the body when
@@ -119,26 +117,22 @@ pub trait Revision: Send + Sync + 'static {
         &EMPTY
     }
 
-    /// Adapters with a declaration index can batch this without loading bodies.
-    async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        let mut found = Vec::with_capacity(names.len());
-        for name in names {
-            found.push(self.resolve(name).await?.is_some());
-        }
-        Ok(found)
+    /// Whether it has a function of this name. Override it where that takes
+    /// less than its input.
+    fn declares(&self, name: &str) -> Result<bool> {
+        Ok(self.resolve(name)?.is_some())
     }
 }
 
-#[async_trait]
 impl Revision for Program {
     fn retained(&self, name: &str) -> Option<Function> {
         self.functions.get(name).cloned()
     }
-    async fn resolve(&self, name: &str) -> Result<Option<Function>> {
+    fn resolve(&self, name: &str) -> Result<Option<Function>> {
         Ok(self.retained(name))
     }
-    async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        Ok(names.iter().map(|n| self.contains(n)).collect())
+    fn declares(&self, name: &str) -> Result<bool> {
+        Ok(self.contains(name))
     }
 }
 
@@ -161,12 +155,11 @@ impl Snapshot {
         self.0.initialized()
     }
 
-    pub async fn get(&self, name: &str) -> Result<Function> {
+    pub fn get(&self, name: &str) -> Result<Function> {
         ensure!(valid_name(name), "invalid symbol {name:?}");
         let f = self
             .0
-            .resolve(name)
-            .await?
+            .resolve(name)?
             .with_context(|| format!("unknown symbol {name}"))?;
         ensure!(
             f.name() == name,
@@ -178,7 +171,7 @@ impl Snapshot {
 
     /// Check the declared storage. That a table names a function which does
     /// not exist is an error even when no run reads it.
-    pub(crate) async fn check_storage(&self) -> Result<()> {
+    pub(crate) fn check_storage(&self) -> Result<()> {
         let mut names = BTreeSet::new();
         for region in self.zeroed() {
             ensure!(valid_name(&region.name), "invalid image data name");
@@ -203,18 +196,13 @@ impl Snapshot {
                 names.insert(name.as_str());
             }
         }
-        self.check_functions(&names.into_iter().collect::<Vec<_>>())
-            .await
+        names
+            .into_iter()
+            .try_for_each(|name| self.check_function(name))
     }
 
-    pub(crate) async fn check_functions(&self, names: &[&str]) -> Result<()> {
-        if !names.is_empty() {
-            let found = self.0.declared(names).await?;
-            ensure!(found.len() == names.len(), "invalid declaration response");
-            for (name, exists) in names.iter().zip(found) {
-                ensure!(exists, "missing import jitter_call_{name}");
-            }
-        }
+    pub(crate) fn check_function(&self, name: &str) -> Result<()> {
+        ensure!(self.0.declares(name)?, "missing import jitter_call_{name}");
         Ok(())
     }
 }
@@ -225,25 +213,20 @@ mod tests {
 
     struct Tables(BTreeMap<String, Initializer>);
 
-    #[async_trait]
     impl Revision for Tables {
         fn initialized(&self) -> &BTreeMap<String, Initializer> {
             &self.0
         }
-        async fn resolve(&self, _: &str) -> Result<Option<Function>> {
+        fn resolve(&self, _: &str) -> Result<Option<Function>> {
             panic!("checking relocations must not resolve a body")
         }
-        async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-            if names == ["first", "second"] {
-                return Ok(vec![true; 2]);
-            }
-            assert_eq!(names, ["first", "missing"]);
-            Ok(vec![true, false])
+        fn declares(&self, name: &str) -> Result<bool> {
+            Ok(name == "first")
         }
     }
 
-    #[tokio::test]
-    async fn image_bytes_are_shared_only_after_a_request() {
+    #[test]
+    fn image_bytes_are_shared_only_after_a_request() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
@@ -252,7 +235,7 @@ mod tests {
             Ok(vec![1, 2, 3])
         });
         let snapshot = Snapshot::from(Tables(BTreeMap::from([("plain".into(), init)])));
-        snapshot.check_storage().await.unwrap();
+        snapshot.check_storage().unwrap();
         assert!(!snapshot.initialized()["plain"].is_materialized());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         std::thread::scope(|scope| {
@@ -268,8 +251,8 @@ mod tests {
         assert!(short.bytes().is_err());
     }
 
-    #[tokio::test]
-    async fn unused_plain_data_still_requires_a_valid_layout_and_symbol() {
+    #[test]
+    fn unused_plain_data_still_requires_a_valid_layout_and_symbol() {
         for (name, size, align) in [
             ("empty", 0, 1),
             ("bad", 1, 3),
@@ -278,23 +261,23 @@ mod tests {
         ] {
             let init = Initializer::deferred(size, align, || panic!("unused data was loaded"));
             let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init)])));
-            assert!(snapshot.check_storage().await.is_err(), "{name}");
+            assert!(snapshot.check_storage().is_err(), "{name}");
         }
     }
 
-    #[tokio::test]
-    async fn unused_tables_are_checked_without_loading_their_bytes() {
+    #[test]
+    fn unused_tables_are_checked_without_loading_their_bytes() {
         for offsets in [vec![17], vec![8, 12], vec![8, 0], vec![u32::MAX]] {
             let mut init = Initializer::deferred(24, 8, || panic!("unused table loaded"));
             init.functions = offsets.into_iter().map(|at| (at, "first".into())).collect();
             let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
-            let error = snapshot.check_storage().await.unwrap_err();
+            let error = snapshot.check_storage().unwrap_err();
             assert!(error.to_string().contains("invalid image relocation"));
         }
     }
 
-    #[tokio::test]
-    async fn missing_table_targets_are_rejected_before_launch() {
+    #[test]
+    fn missing_table_targets_are_rejected_before_launch() {
         let init = Initializer::new(
             8,
             vec![0; 24],
@@ -305,7 +288,7 @@ mod tests {
             ],
         );
         let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
-        let error = snapshot.check_storage().await.unwrap_err();
+        let error = snapshot.check_storage().unwrap_err();
         assert!(error.to_string().contains("jitter_call_missing"));
     }
 }

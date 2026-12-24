@@ -44,7 +44,7 @@ proverb-testkit = { path = "../testkit" }
 
 [features]
 kv = ["dep:jitter-store", "dep:tokio"]
-jitter = ["kv", "dep:jitter", "dep:anyhow", "dep:async-trait"]
+jitter = ["kv", "dep:jitter", "dep:anyhow"]
 
 [dependencies.jitter-store]
 features = ["gravel"]
@@ -62,10 +62,6 @@ optional = true
 
 [dependencies.anyhow]
 version = "1"
-optional = true
-
-[dependencies.async-trait]
-version = "0.1"
 optional = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

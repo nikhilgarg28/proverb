@@ -25,16 +25,6 @@ fork. Child processes request artifacts from the host.
 Run `cargo test --locked -p jitter-store` for the LMDB tests. Adapt the
 [conformance tests](tests/kv.rs) to another backend by replacing `open`.
 
-## Publishing erased IR
-
-The compiler chooses a versioned format, supplies the instance name, immutable
-input bytes and environment digest, and returns one complete packed record.
-During execution Jitter owns lookup, coalescing and publication. Its compiler
-callback never writes a second copy. An eager build can call
-`IrSlot::new(compiler, name, input, environment).publish(store, bytes)`
-directly without a JIT service. Use the same compiler identity and inputs
-as the lazy path. A native backend change leaves this slot reusable.
-
 ## Gravel artifacts
 
 Enable the `gravel` feature to use [Gravel](src/gravel.rs). See the
@@ -83,8 +73,8 @@ to point reads. A batch provides no shared snapshot.
 
 `Gravel::publish` uses `put_many` with independent acknowledgements by
 shard. Each typed entry has its own key and dependency validation. Proof
-plans are hints replayed against current inputs. Packed IR and native
-objects each have a complete artifact key. An absent row costs reuse.
+plans are hints replayed against current inputs. Native objects have a
+complete artifact key. An absent row costs reuse.
 A failed batch may leave successful rows in the cache. This is a
 `Store` implementation. Guarded writes and atomic multi-key snapshots
 still require a compatible `Kv` implementation.
@@ -101,10 +91,3 @@ A crash can lose recent entries. Keep the database out of guest processes.
 Run `cargo test --locked -p jitter-store --features gravel` from `jitter/`
 for lock contention, partial batches, record validation, process exit
 and WAL recovery with a different number of owners.
-
-`Store::preload` is optional. Return matching positions, including misses
-and duplicates, for independent native keys. Gravel filters large objects
-before copying them into retained buffers. It may still read their full
-records. The separate `jitter/start/v1` key is a replaceable list of read
-hints with no authority over artifact selection. Writes may race or be
-lost. No snapshot or transaction ties a hint to the immutable objects.

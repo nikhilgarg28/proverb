@@ -139,18 +139,18 @@ def check_timeline(row):
         lookup, = records(row, "runner-lookup", 1)
         if lookup["toolchain_probed"]:
             raise RuntimeError("probed host tools without any AOT runner")
-        template, = records(row, "jitter-template", 1)
-        if template["reused"]:
+        runner, = records(row, "jitter-runner", 1)
+        if runner["reused"]:
             required.add("jitter-image-reuse")
         else:
             worker, = records(row, "jitter-worker", 1)
             if worker["prestarted"] != starts:
                 raise RuntimeError(f"unexpected blank worker startup {worker}")
-            if ((worker["orc_ns"] is not None) != starts
-                    or (starts and worker["orc_ns"] < 0)
+            if ((worker["start_ns"] is not None) != starts
+                    or (starts and worker["start_ns"] < 0)
                     or not 0 <= worker["acquire_ns"] <= round(phases["jitter-image"] * 1e6)):
                 raise RuntimeError(f"inconsistent worker attribution {worker}")
-            required.update(("jitter-service", "jitter-image", "jitter-catalog"))
+            required.update(("jitter-image", "jitter-catalog"))
     elif "aot-reuse" not in phases:
         required.update(("aot-objects", "aot-link"))
     if required - phases.keys() or row["outside_ms"] < 0:
@@ -179,15 +179,6 @@ def check(row, workload, full):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
-        preload_batches = 0
-        if cache["backend"] == "gravel" and row["mode"] == "jitter":
-            hint, = records(row, "jitter-preload", 1)
-            objects, = records(row, "jitter-object", 1)
-            if not (0 <= hint["requested"] <= 16 and 0 <= hint["hits"] <= objects["reused"]):
-                raise RuntimeError(f"invalid native preload work {hint} {objects}")
-            if n == 10000 and row.get("ranges") and not hint["requested"]:
-                raise RuntimeError(f"lost native startup batch {hint}")
-            preload_batches = int(hint["requested"] > 0)
         if cache["backend"] == "gravel" and not row.get("verify_incremental"):
             # Two independent processes, one checked source base per target.
             # Only the active method, test, helpers and fixed headers survive.
@@ -264,7 +255,7 @@ def check(row, workload, full):
             observed = production["record_bytes"] + tests["record_bytes"] - shared
             if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
                 raise RuntimeError(f"lost pinned archive views {observed} {cache}")
-            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2 + preload_batches:
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
@@ -277,12 +268,10 @@ def check(row, workload, full):
             if (production["restart_matches"] != n - 2 or production["restart_writes"]
                     or production["restart_pages"] != pages):
                 raise RuntimeError(f"unexpected restart coverage {production}")
-            # Audit runs still allow no compiler batches. Charge one
-            # hint lookup and only speculative keys unused by demands.
-            extra = 0
-            if row["mode"] == "jitter":
-                extra = 1 + max(0, hint["requested"] - hint["hits"])
-            if not (cache["read_batches"] == preload_batches and cache["hits"] >= pages
+            # Audit runs still allow no compiler batches. Jitter asks once
+            # whether an earlier process stored any object.
+            extra = int(row["mode"] == "jitter")
+            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
                     and cache["reads"] <= pages + 24 + extra):
                 raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
             # The many literal functions share one portable payload per
@@ -326,32 +315,28 @@ def check(row, workload, full):
     for stage in ("erased-instance", "linked-instance", "verified-ir-body"):
         budget(row, stage, erased)
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
-        # A retiring template must release the old snapshot before patching.
+        # A retiring runner must release the old snapshot before patching.
         budget(row, "published-function", (0, int(workload != "unchanged")))
     if row["mode"] == "jitter":
         if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
             hit = int(workload == "unchanged")
-            template, = records(row, "jitter-template", 1)
-            if (template["reused"], template["recomputed"]) != (hit, 1-hit):
-                raise RuntimeError(f"wrong template reuse {template}")
+            runner, = records(row, "jitter-runner", 1)
+            if (runner["reused"], runner["recomputed"]) != (hit, 1-hit):
+                raise RuntimeError(f"wrong runner reuse {runner}")
             if hit:
                 budget(row, "jitter-object", (0,), "reused")
                 budget(row, "jitter-plan", (0,), "reused")
         if workload in ("edit-static", "edit-method", "edit-body", "check-leaf"):
-            base, = records(row, "jitter-base", 1)
-            # First edit replaces a linked function. Later edits must
-            # inherit all stable callers, leaving only private misses.
-            if workload == "edit-static" or row["sample"] == 1:
-                if base["reused"]:
-                    raise RuntimeError(f"unexpected inherited bindings {base}")
-            else:
-                if base["reused"] < 1 or base["recomputed"]:
-                    raise RuntimeError(f"lost linked base {base}")
-                hits, = records(row, "jitter-object", 1)
-                if hits["reused"] + hits["recomputed"] > 1 + int(edge):
-                    raise RuntimeError(f"reloaded stable callers {hits}")
-        for stage in ("jitter-object", "jitter-ir"):
-            budget(row, stage, (native,))
+            # The worker keeps every linked body. Only the edited function
+            # and a helper that it calls for the first time need an object.
+            # New data has a new address, which its reader is linked to.
+            links, = records(row, "jitter-link", 1)
+            objects, = records(row, "jitter-object", 1)
+            if links["reused"] < 1:
+                raise RuntimeError(f"lost linked functions {links}")
+            if objects["reused"] + objects["recomputed"] > 1 + int(edge):
+                raise RuntimeError(f"reloaded stable callers {objects}")
+        budget(row, "jitter-object", (native,))
     if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",
                     "call-chain", "edit-caller", "unchanged"):
         budget(row, "declaration-validation", zero)

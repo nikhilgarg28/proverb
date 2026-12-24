@@ -1,8 +1,8 @@
 //! Differential check for collecting only selected report bridges.
-//! Use fresh verification state on both sides. Comparing every packed
-//! body must not populate the live session's lazy plan or artifact caches.
+//! Use fresh verification state on both sides. Comparing every body must
+//! not populate the live session's lazy plan or artifact caches.
 use super::{Failure, HarnessOptions, Options, Result, Test, Timings, publish_reports};
-use proverb_codegen::{ImageDefinition, Prepared, UnitRequest, VerifiedProgram};
+use proverb_codegen::{ImageDefinition, Prepared, Unit, UnitRequest, VerifiedProgram};
 use proverb_erase::{
     Program,
     chapter13::{Checked13, Entries, Erasure, Policy},
@@ -14,7 +14,7 @@ enum Selection {
     Unavailable(String),
     Aot,
     Native {
-        functions: BTreeMap<String, Vec<u8>>,
+        functions: BTreeMap<String, Unit>,
         data: BTreeMap<String, ImageDefinition>,
     },
 }
@@ -46,11 +46,8 @@ fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
     };
     let mut functions = BTreeMap::new();
     for unit in units {
-        let bytes = unit
-            .plan()
-            .and_then(|plan| plan.pack().ok())
-            .ok_or_else(|| Failure::mismatch("projected packed unit"))?;
-        if functions.insert(unit.symbol(), bytes).is_some() {
+        let plan = (unit.plan()).ok_or_else(|| Failure::mismatch("projected unit"))?;
+        if functions.insert(unit.symbol(), plan.unit()).is_some() {
             return Err(Failure::mismatch("projected function symbols"));
         }
     }

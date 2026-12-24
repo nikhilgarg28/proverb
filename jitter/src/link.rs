@@ -103,7 +103,7 @@ impl<'a> Object<'a> {
                 bail!("not an ELF section")
             };
             let name = section.name()?;
-            let has = |flag: elf::SectionFlags| sh_flags.0 & u64::from(flag.0) != 0;
+            let has = |flag: elf::SectionFlags| sh_flags.0 & flag.0 != 0;
             // Nothing unwinds through compiled code.
             if !has(elf::SHF_ALLOC) || section.size() == 0 || name.starts_with(".eh_frame") {
                 continue;

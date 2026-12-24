@@ -1,18 +1,15 @@
 //! The process that every test is forked from. It has the space's memory
 //! mapped, runs on one thread and never calls compiled code itself, so each
 //! test starts from the same state.
-use super::wire::{self, Event};
+use super::wire::{Event, Socket};
 use crate::link::RUNTIME;
 use crate::space::{Addresses, map_slots, map_space};
 use anyhow::{Context, Result, ensure};
 use rustix::process::{self, Resource, Rlimit, Signal};
 use std::{
-    cell::RefCell,
+    cell::OnceCell,
     io,
-    os::{
-        fd::{AsFd, AsRawFd, OwnedFd},
-        unix::net::UnixStream,
-    },
+    os::fd::{AsFd, AsRawFd, OwnedFd},
 };
 
 // The Linux x86-64 compiler runtime supplies the same 128-bit division
@@ -43,26 +40,28 @@ fn addresses() -> Addresses {
 }
 
 thread_local! {
-    /// The socket of this run.
-    static HOST: RefCell<Option<UnixStream>> = const { RefCell::new(None) };
+    /// The connection of this run.
+    static HOST: OnceCell<Socket> = const { OnceCell::new() };
 }
 
-/// Tell the compiler something, and wait for `N` words. A run without a
-/// compiler has nothing left to do.
-fn tell<const N: usize>(event: Event) -> [u64; N] {
-    HOST.with_borrow_mut(|host| {
-        let host = host.as_mut().expect("the socket of a run");
-        let answer = wire::send(host, &event.words()).and_then(|()| wire::recv(host));
+/// Tell the compiler something. A run without a compiler has nothing left to
+/// do.
+fn with_host<T>(tell: impl FnOnce(&Socket) -> io::Result<T>) -> T {
+    HOST.with(|host| {
+        let host = host.get().expect("the connection of a run");
         // SAFETY: Ends this process at once.
-        answer.unwrap_or_else(|_| unsafe { libc::_exit(1) })
+        tell(host).unwrap_or_else(|_| unsafe { libc::_exit(1) })
     })
 }
 
 /// Where a function is that had no address when it was called. The compiler
 /// ends this process when there is none.
 extern "C" fn find(function: u32) -> u64 {
-    let [address] = tell(Event::Need(function));
-    address
+    with_host(|host| {
+        host.send(&Event::Need(function).words(), &[])?;
+        let ([address], []) = host.recv()?;
+        Ok(address)
+    })
 }
 
 /// What the gate of a function without an address jumps to, with its number
@@ -118,24 +117,25 @@ unsafe extern "C" fn missing() {
 /// An abort that the program asked for, with what its compiler wants to
 /// know about it.
 extern "C" fn abort_guest(payload: u64) -> ! {
-    tell::<0>(Event::Abort(payload));
+    with_host(|host| host.send(&Event::Abort(payload).words(), &[]));
     std::process::abort()
 }
 
 /// Run one function in a process of its own.
-fn guest(parent: process::Pid, socket: UnixStream, slots: &OwnedFd) -> Result<()> {
+fn guest(parent: process::Pid, host: Socket, slots: &OwnedFd, call: [u64; 2]) -> Result<()> {
     process::set_parent_process_death_signal(Some(Signal::KILL))?;
     ensure!(process::getppid() == Some(parent), "the worker stopped");
     let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
-    wire::pass(&socket, &[pid.as_fd()], wire::PID)?;
+    // Whoever may have to end this process can do so from now on.
+    host.send(&[0], &[pid.as_fd()])?;
     // SAFETY: The worker leaves these addresses free.
     unsafe { map_slots(slots)? };
-    let mut socket = socket;
-    let [entry, argument] = wire::recv(&mut socket)?;
-    HOST.set(Some(socket));
+    HOST.with(|cell| cell.set(host).is_ok());
+    let [entry, argument] = call;
     // SAFETY: The compiler linked a function of this type at that address.
     let entry = unsafe { std::mem::transmute::<u64, extern "C" fn(u64) -> u64>(entry) };
-    tell::<0>(Event::Return(entry(argument)));
+    let result = Event::Return(entry(argument));
+    with_host(|host| host.send(&result.words(), &[]));
     Ok(())
 }
 
@@ -168,14 +168,13 @@ fn mapped() -> Result<u64> {
 /// Must run immediately after exec, on the only thread, with the trusted
 /// host connected to stdin. Never invoke from an async runtime.
 pub unsafe fn worker_main() -> Result<()> {
-    let mut socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let host = Socket::from(io::stdin().as_fd().try_clone_to_owned()?);
     let null = std::fs::File::open("/dev/null")?;
     if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
         return Err(io::Error::last_os_error().into());
     }
     drop(null);
-    let [text] = wire::receive(&socket, wire::START)?;
-    let [memory_bytes] = wire::recv(&mut socket)?;
+    let ([memory_bytes], [text]) = host.recv()?;
     // SAFETY: Nothing in this process has asked for these addresses.
     unsafe { map_space(&text)? };
     drop(text);
@@ -190,13 +189,12 @@ pub unsafe fn worker_main() -> Result<()> {
         "a worker has one thread"
     );
     let Addresses { missing, runtime } = addresses();
-    wire::send(&mut socket, &[&[missing][..], &runtime].concat())?;
+    host.send(&[&[missing][..], &runtime].concat(), &[])?;
 
     let parent = process::getpid();
     loop {
-        let [peer, slots] = match wire::receive(&socket, wire::FORK) {
-            Ok(fds) => fds,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+        let (call, [peer, slots]) = match host.recv() {
+            Ok(request) => request,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e).context("receiving a request"),
         };
@@ -206,7 +204,7 @@ pub unsafe fn worker_main() -> Result<()> {
             // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = guest(parent, peer.into(), &slots);
+                let result = guest(parent, peer.into(), &slots, call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => {}

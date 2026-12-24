@@ -825,7 +825,6 @@ name = "jitter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "blake3",
  "jitter-store",
  "libc",
@@ -1202,7 +1201,6 @@ name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
  "blake3",
- "postcard",
  "proverb-core",
  "proverb-erase",
  "proverb-target",
@@ -1237,7 +1235,6 @@ name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "blake3",
  "glob",
  "jitter",

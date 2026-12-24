@@ -721,8 +721,7 @@ production comparison above uses the linked release series.
 
 ## Development session comparison
 
-Build the release driver with the Jitter feature on Linux x86-64 with
-LLVM 19. From the repository root, run both commands with that binary.
+Build the release driver with the Jitter feature on Linux x86-64. From the repository root, run both commands with that binary.
 
 ```sh
 python3 perf/session.py /path/to/proverb > resident.jsonl
@@ -783,13 +782,12 @@ For older compilers use the original `session.py` client timings alone.
   on each last request, including the WAL drain. Individual phase medians
   need not add up to the median total.
 * `aot-link` includes lookup, linking and publication. The existing
-  `test-link` stage narrows this down. `jitter-catalog`, `jitter-service`
-  and `jitter-image` split preparation. `children` includes guest work and
-  on-demand compilation. `jitter-image-reuse` replaces all three
-  preparation phases on a template hit. The `runner-lookup` stage
+  `test-link` stage narrows this down. `jitter-catalog` and `jitter-image`
+  split preparation. `children` includes guest work and
+  on-demand compilation. `jitter-image-reuse` replaces both
+  preparation phases when the last image is used again. The `runner-lookup` stage
   reports whether a host toolchain probe was needed. Jitter sessions
-  without a linked runner receipt must skip that probe. `runner-finish` includes the
-  promotion barrier. An idle runner retires during publication of a
+  without a linked runner receipt must skip that probe. An idle runner retires during publication of a
   changed program or at session exit.
 * `session-startup` in the first stage report times the combined library
   load, prefix preparation, compiler identity and session setup before
@@ -1000,8 +998,7 @@ Core. Use at least six functions. By default the compiler reads the file from di
 
 ## Incremental regression suite
 
-Run from the repository root on Linux x86-64 with LLVM 19 on the linker
-and loader paths. The Rust integration tests also build the command used
+Run from the repository root on Linux x86-64. The Rust integration tests also build the command used
 by the Python checks.
 
 ```sh
@@ -1120,17 +1117,15 @@ Missing pages batch historical reads. A stale row on a present page
 uses a point lookup without prefetching its neighbors. The sibling test target and
 warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its
-template without object or plan lookups on unchanged requests and must
+image without object or plan lookups on unchanged requests and must
 replace the revision-specific runner when the method or leaf changes.
-The first runtime edit must discard the changed binding. Later edits to
-the same leaf or method must inherit stable callers, requesting at most
-the edited object and a newly selected helper. A changed static must
-invalidate the base. The restart budget counts production reads and
-the test target's validated sibling hits separately. Run the standalone tests for
-promotion and store lifetimes with the same LLVM library path as above.
+Every edit must find the stable callers linked, requesting at most
+the edited object and a newly selected helper. The restart budget counts production reads and
+the test target's validated sibling hits separately. Run the standalone tests of
+Jitter and its store as well.
 
 ```sh
-(cd jitter && cargo test --release --locked --lib -p jitter)
+(cd jitter && cargo test --release --locked -p jitter)
 (cd jitter && cargo test --release --locked -p jitter-store --features gravel)
 ```
 
@@ -1179,11 +1174,11 @@ switch count alone cannot explain a stall. Compare paired CPU and
 wall times. Client latency still ends at the first result. These fields
 are absent from live requests because two sessions can overlap.
 
-The blank Jitter factory auto-reaps its template. Child accounting
-can miss that template's faults. For a Linux memory comparison, keep
-the same test session open after the revision completes. Follow the
-coordinator's child and its child with `ps --ppid`. Read field 10 of
-`/proc/<template-pid>/stat` for minor faults and `Private_Dirty` in
+A Jitter worker reaps the processes that it forks. Child accounting
+can miss their faults. For a Linux memory comparison, keep
+the same test session open after the revision completes. Find the
+worker with `ps --ppid`. Read field 10 of
+`/proc/<worker-pid>/stat` for minor faults and `Private_Dirty` in
 `smaps_rollup` for private dirty pages. Compare the same workload,
 page size and allocator. The large slot stack should use demand-zero
 pages where the allocator supports them.
@@ -1401,14 +1396,7 @@ binaries and other platforms keep the aggregate measurement.
 
 The incremental suite passes `--check-lazy-llvm` on the Linux unchanged
 fixture. After each runner's first result the harness inspects the living
-coordinator's mappings. Neither Cranelift AOT nor isolated Jitter needs
-LLVM in the coordinator. The separate ORC worker loads it at initialization.
-The check covers both system LLVM and the [optional ORC runtime](../jitter/README.md#optional-smaller-orc-runtime).
-Record which runtime is installed for fresh comparisons. To measure the
-packaged runtime, build it as documented and set the loader path before
-running the suite. Confirm the change in `jitter.worker_orc`. Both sides
-of a paired benchmark inherit the same loader path, so a baseline built
-before support for this runtime still uses system LLVM.
+session's mappings. Neither Cranelift AOT nor Jitter needs LLVM.
 The check runs outside the timed request. Benchmarks omit this flag.
 
 On the first valid request of a Jitter session, `jitter.prestart` measures
@@ -1416,35 +1404,27 @@ dispatch of the blank worker inside the request phase. Worker setup
 overlaps compilation. `request.jitter-image` includes the remaining wait
 for readiness plus image preparation. `jitter.prepare_total` adds early
 dispatch and the entire later `jitter.prepare` call per sample, including
-service startup, catalog setup and the image phase. It excludes background
+catalog setup and the image phase. It excludes background
 work overlapping compilation. The incremental suite checks that
 the first acquisition consumed the early worker, subsequent revisions
 never launch speculatively again, and AOT never launches it. Compare
 process-tree CPU alongside elapsed time to account for overlap.
 
-The initial factory handshake reports `jitter.worker_orc` measured
-inside the worker. It includes dynamic library loading and ORC session
-setup, and excludes process launch and the following fork. A reused
-factory has no new ORC startup. Split `request.jitter-image` into
-`jitter.acquire` (acquiring the factory, including residual wait for
-readiness) and `jitter.after_acquire` (everything else in that phase,
-including any inherited binding checks or new template setup). Neither
-part should be added to the worker's concurrent timer. Reusing an
+`jitter.worker_start` is the time from the start of the worker until the
+first image has it, which is mostly compilation where it was started early.
+Split `request.jitter-image` into
+`jitter.acquire` (acquiring the worker, including residual wait for
+readiness) and `jitter.after_acquire` (everything else in that phase).
+Neither part should be added to the worker's concurrent timer. Reusing an
 entire image bypasses acquisition and has no such breakdown.
 
 For a separate diagnostic run set `PROVERB_JITTER_TIMINGS=1` in the
 environment of `perf/session.py`. Use `perf/startup.py` on its JSONL
-output to see sums per revision for lazy loads, template promotion
-and prelinking. The `jitter-materializations` record contains individual
+output to see sums per revision for lazy loads and prelinking. The `jitter-materializations` record contains individual
 events with function identities and timing fields in nanoseconds.
-On successful lazy calls, object delivery plus ORC linking equals total
-time. Queue, lookup, compiler, codegen and write times are components
-of delivery. The remainder includes request transport, scheduling,
-resolution and import validation. During promotion the template receives
-the object before the ORC callback. Its object timer measures taking the
-staged bytes only. Use the host's `Promotions.elapsed_ns` for the full
-promotion interval. Promotion can overlap guest execution,
-and different tests can run concurrently. Never add event totals to
+On successful lazy calls, `object` plus `link` equals total
+time. Lookup and codegen are components of `object`.
+Different tests can run concurrently. Never add event totals to
 the coordinator clock. Omit this variable from latency comparisons
 because tracing increases traffic on each materialization.
 
@@ -1479,14 +1459,10 @@ suite also compares a new generic import with independent rooted
 collection and then requests the complete program in the same session.
 
 For fresh projected Gravel edits the compiler has two read batches.
-Jitter may additionally request one native batch of up to 16 keys for
-a new image. The total read limit still includes the hint and every
-speculative key. The 10K method fixture checks that the batch starts.
-Inspect `jitter-preload` requested and hits alongside `jitter-object`
-reused. Hit counts depend on how early the batch completes.
-For full replay under `--verify-incremental`, no compiler batch is
-allowed. Beyond the existing replay budget, allow the hint lookup and
-only the requested keys that did not replace a demand read.
+Jitter reads each object when a test needs it.
+For full replay under `--verify-incremental`, no batch is allowed. Beyond
+the existing replay budget, allow Jitter one lookup that tells whether
+this compiler stored any object.
 
 On the fresh two-module method edit the two targets have identical
 logical declarations. `primitive-bound` counts library and client
