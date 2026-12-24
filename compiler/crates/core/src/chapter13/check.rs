@@ -8881,14 +8881,14 @@ fn check_local(
                     let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
                         let Some(i) = i.checked_sub(first) else {
-                            kernel.scope.clear();
+                            kernel.rescope(vec![]);
                             impl_ok(&kernel, &mut local, impls[i])?;
                             // Only bodies record what they read.
                             kernel.take_signatures();
                             return Ok(None);
                         };
                         let job = &jobs[i];
-                        kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
+                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.sig, job.body, search)?;
                         if fills.is_empty() {
@@ -8951,7 +8951,7 @@ fn check_local(
         if checked {
             continue;
         }
-        k.scope = super::any::fn_scope(st, sig, body);
+        k.rescope(super::any::fn_scope(st, sig, body));
         match check_job(&k, st, sig, body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);

@@ -170,7 +170,7 @@ pub enum ShapeTree {
 
 /// A logical type (`Kernel.KTy`): a kernel type, the snapshot type of a
 /// runtime type, or a permission type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
     Ty {
@@ -189,7 +189,7 @@ pub enum LogicalTy {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
     Val,
@@ -198,7 +198,7 @@ pub enum Mode {
 }
 
 /// The length of an array type: a literal or a const parameter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
     Lit { n: u64 },
@@ -206,7 +206,7 @@ pub enum Len {
 }
 
 /// `T` of `core.syntax.types`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Ty {
     Int {
@@ -851,7 +851,7 @@ pub struct NeedsParam {
 /// `I<U.., N = V>` (`core.ty.assoc`). One with no arguments, indices or
 /// bindings is written as the trait's name; an empty list of any of them is
 /// left out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
@@ -1011,7 +1011,7 @@ impl<'de> Deserialize<'de> for Bound {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,

@@ -1367,7 +1367,44 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
-    pub scope: Vec<TyParam>,
+    /// What the types met so far are in the logic. That depends on `scope`,
+    /// so it is not shared.
+    types: RefCell<KnownTypes>,
+    scope: Vec<TyParam>,
+}
+
+/// The types met so far as the logic sees them, in the store numbered
+/// `store`. A call puts the same arguments into each type and term of a
+/// signature, and a body uses few types many times.
+#[derive(Default)]
+struct KnownTypes {
+    store: u64,
+    /// The snapshots, by the hash of the fuel and the type
+    /// ([`Kernel::shape_of_ty_fuel`]).
+    shapes: crate::intern::FxMap<u64, Vec<(u32, Ty, Option<Shape>)>>,
+    /// By the hash of the types and the parameters.
+    args: crate::intern::FxMap<u64, Vec<KnownArgs>>,
+}
+
+impl KnownTypes {
+    /// The table for the store `st`, empty if it was for another one.
+    fn within(&mut self, st: &Store) -> &mut Self {
+        if self.store != st.serial() {
+            *self = Self {
+                store: st.serial(),
+                ..Self::default()
+            };
+        }
+        self
+    }
+}
+
+/// The terms of the logical variables of `params` at `types`
+/// ([`Kernel::type_terms`]).
+struct KnownArgs {
+    types: Vec<(String, Ty)>,
+    params: Vec<TyParam>,
+    terms: Rc<Vec<(String, Tm)>>,
 }
 
 /// The snapshots of the scalar constants met so far, each built once in the
@@ -2624,6 +2661,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            types: RefCell::default(),
             scope: vec![],
         }
     }
@@ -2675,6 +2713,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            types: RefCell::default(),
             scope: vec![],
         }
     }
@@ -2690,8 +2729,15 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            types: RefCell::default(),
             scope,
         }
+    }
+
+    /// Go on under the type parameters `scope`.
+    pub fn rescope(&mut self, scope: Vec<TyParam>) {
+        self.scope = scope;
+        self.types = RefCell::default();
     }
 
     /// Why the program's logical declarations are not admitted, and the
@@ -3127,6 +3173,23 @@ impl<'p> Kernel<'p> {
     }
 
     fn shape_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. } | Ty::Any { .. }) {
+            return self.find_shape(st, fuel, t);
+        }
+        let hash = crate::intern::hash_of(&(fuel, t));
+        if let Some(rows) = self.types.borrow_mut().within(st).shapes.get(&hash)
+            && let Some((.., shape)) = rows.iter().find(|(f, u, _)| *f == fuel && u == t)
+        {
+            return *shape;
+        }
+        let shape = self.find_shape(st, fuel, t);
+        let mut known = self.types.borrow_mut();
+        let rows = known.within(st).shapes.entry(hash).or_default();
+        rows.push((fuel, t.clone(), shape));
+        shape
+    }
+
+    fn find_shape(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
         let scalar = |st: &mut Store, t: Tm| Some(mk::scalar(st, t));
         match t {
             Ty::Bool => {
@@ -4104,10 +4167,34 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    fn terms_of(&self, st: &mut Store, s: &Inst) -> Vec<(String, Tm)> {
-        let mut out = self.type_terms(st, &|st, t| self.image(st, t), &s.types, &s.params, true);
-        out.extend(s.terms.iter().cloned());
-        out
+    fn terms_of(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
+        let types = self.terms_of_types(st, s);
+        if s.terms.is_empty() {
+            return types;
+        }
+        Rc::new(types.iter().chain(&s.terms).cloned().collect())
+    }
+
+    fn terms_of_types(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
+        if s.types.is_empty() {
+            return Rc::default();
+        }
+        let hash = crate::intern::hash_of(&(&s.types, &s.params));
+        if let Some(rows) = self.types.borrow_mut().within(st).args.get(&hash)
+            && let Some(row) = (rows.iter()).find(|r| r.types == s.types && r.params == s.params)
+        {
+            return row.terms.clone();
+        }
+        let image = |st: &mut Store, t: &Ty| self.image(st, t);
+        let terms = Rc::new(self.type_terms(st, &image, &s.types, &s.params, true));
+        let mut known = self.types.borrow_mut();
+        let rows = known.within(st).args.entry(hash).or_default();
+        rows.push(KnownArgs {
+            types: s.types.clone(),
+            params: s.params.clone(),
+            terms: terms.clone(),
+        });
+        terms
     }
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {

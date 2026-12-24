@@ -3390,7 +3390,7 @@ fn fill_definitions(
     for PendingSig { slot, file, holes } in sigs {
         let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
-        k.scope = sig.type_params.clone();
+        k.rescope(sig.type_params.clone());
         fill_sig(&k, st, sig).map_err(|e| match e {
             holes::Unfilled::Unproved { id, why, .. } => {
                 let h = holes.iter().find(|h| h.id == id);
