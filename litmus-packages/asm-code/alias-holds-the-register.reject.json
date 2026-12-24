@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may `mul`, which changes `rdx`, be called while a shared alias holds `rdx`?",
   "spec": [
-    "asm.cpu",
+    "asm.reg",
     "asm.fn.needs"
   ],
   "rfc": "0121",
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64, y: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        cpu.rdx = y;\n        let keep = &cpu.rdx;\n        mul(keep);\n        keep\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        rdx.set(y);\n        let keep = &rdx;\n        mul(keep);\n        keep.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -1,14 +1,16 @@
 {
-  "question": "On x86-64, does a run-time test prove that an instruction's feature is there?",
+  "question": "Does `cfg!(p) && c` leave out `c` with its branch, and does a test at run time prove that an instruction's feature is there?",
   "spec": [
-    "asm.arch.has"
+    "asm.arch.has",
+    "asm.arch",
+    "cfg.helpers"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::has_popcnt;\nfn ones(x: u64) -> u64 {\n    if has_popcnt() {\n        return asm {\n            cpu.rcx = x;\n            popcnt(&mut cpu.rax, cpu.rcx);\n            cpu.rax\n        };\n    }\n    0\n}\n"
+    "app/src/lib.prvb": "fn ones(x: u64) -> u64 {\n    if cfg!(target_arch = \"x86_64\") && std::arch::x86_64::has_popcnt() {\n        asm x86_64 { rcx.set(x); popcnt(&mut rax, rcx); rax.get() }\n    } else {\n        0\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

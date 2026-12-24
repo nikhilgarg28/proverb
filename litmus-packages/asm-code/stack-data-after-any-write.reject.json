@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is an element of stack data still known after a write at an index that may be the same?",
+  "spec": [
+    "asm.stack"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(i: u64) -> (r: u64)\n    needs(@(i < 2))\n    gives(@(r === 1))\n{\n    asm x86_64 {\n        let mut s: [u64; 2];\n        mov_mem(&mut s[0], 1);\n        rdi.set(s.ptr().addr());\n        rcx.set(i);\n        mov_mem(rdi.index(rcx, 8).mem(&mut s[i]), 9);\n        mov(&mut rax, s[0]);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove `r === 1`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

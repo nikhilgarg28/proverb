@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn add128(a: u64, b: u64, c: u64, d: u64) -> (lo: u64, hi: u64)\n    gives(@((lo + hi * 18446744073709551616) % 340282366920938463463374607431768211456\n        === (a + c + (b + d) * 18446744073709551616) % 340282366920938463463374607431768211456))\n{\n    asm {\n        cpu.rax = a;\n        add(&mut cpu.rax, c);\n        cpu.rdx = b;\n        adc(&mut cpu.rdx, d);\n        (cpu.rax, cpu.rdx)\n    }\n}\n"
+    "app/src/lib.prvb": "fn add128(a: u64, b: u64, c: u64, d: u64) -> (lo: u64, hi: u64)\n    gives(@((lo + hi * 18446744073709551616) % 340282366920938463463374607431768211456\n        === (a + c + (b + d) * 18446744073709551616) % 340282366920938463463374607431768211456))\n{\n    asm x86_64 {\n        rax.set(a);\n        add(&mut rax, c);\n        rdx.set(b);\n        adc(&mut rdx, d);\n        (rax.get(), rdx.get())\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

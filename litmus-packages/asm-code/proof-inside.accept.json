@@ -1,14 +1,15 @@
 {
   "question": "On x86-64, may a logical variable and a proof about a register stand between two instructions?",
   "spec": [
-    "asm.proof"
+    "asm.proof",
+    "logic.hole.goal"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn keep(x: u64) -> (r: u64)\n    gives(@(r === x))\n{\n    asm {\n        cpu.rax = x;\n        let before: Nat = cpu.rax;\n        mov(&mut cpu.rcx, cpu.rax);\n        prove!(cpu.rcx === before);\n        cpu.rcx\n    }\n}\n"
+    "app/src/lib.prvb": "fn keep(x: u64) -> (r: u64)\n    gives(@(r === x))\n{\n    asm x86_64 {\n        rax.set(x);\n        let before: Nat = rax.get();\n        mov(&mut rcx, rax);\n        prove!(rcx === Set(before));\n        rcx.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

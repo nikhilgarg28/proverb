@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a block have a part that only the part itself jumps to?",
+  "spec": [
+    "asm.label"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        jump 'end;\n\n        'end needs(@(matches!(rax, Set(_)))) { rax.get() }\n\n        'round { jump 'round; }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no path from the start of the block reaches `'round`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

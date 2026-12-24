@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is a jump refused whose part asks for something that does not hold there?",
+  "spec": [
+    "asm.label"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u64) -> u64\n    needs(@(0 < n), @(n < 1000000))\n{\n    asm x86_64 {\n        rax.set(0);\n        rcx.set(n);\n        jump 'top(0, n);\n\n        'top(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))\n        {\n            add(&mut rax, 3);\n            dec(&mut rcx);\n            if not_equal() { jump 'top(a + 3, c - 1); }\n            rax.get()\n        }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

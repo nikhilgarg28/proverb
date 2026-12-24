@@ -3,18 +3,19 @@
   "spec": [
     "asm.operand.order",
     "values.exclusive",
-    "values.exclusive.extent"
+    "values.exclusive.extent",
+    "asm.fn"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn add_twice(d: &mut Gpr<u64>, s: Gpr<u64>)\n    needs(f: &mut Flags)\n{\n    add(&mut d, s);\n    add(&mut d, s);\n}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        add_twice(&mut cpu.rax, cpu.rax);\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "asm x86_64 fn add_twice(d: &mut Gpr, s: &Gpr)\n    needs(f: &mut Flags, @(matches!(d, Set(_))))\n    gives(@(matches!(final!(d), Set(_))))\n{\n    add(&mut d, s);\n    add(&mut d, s);\n}\nfn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        add_twice(&mut rax, &rax);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`add_twice` reads `rax` as `s` while it changes it as `d`"
+    "contains": "`add_twice` takes `rax` by `&` as `s` and by `&mut` as `d`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

@@ -1,14 +1,15 @@
 {
   "question": "On x86-64, may a store leave the byte 1 in a `bool`?",
   "spec": [
-    "asm.mem.right"
+    "asm.mem.right",
+    "asm.operand.memory"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn set(b: &mut bool)\n    gives(@(final!(b) === true))\n{\n    let set: @(b === true) = asm {\n        cpu.rdi = b.ptr();\n        mov8(cpu.rdi.mem(&mut b), 1);\n        _\n    };\n}\n"
+    "app/src/lib.prvb": "fn set(b: &mut bool)\n    gives(@(final!(b) === true))\n{\n    let set: @(b === true) = asm x86_64 {\n        rdi.set(b.ptr().addr());\n        mov8_mem(rdi.mem(&mut b), 1);\n        _\n    };\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

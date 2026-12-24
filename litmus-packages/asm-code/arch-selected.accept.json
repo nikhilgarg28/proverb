@@ -1,7 +1,9 @@
 {
-  "question": "Does `cfg` select the asm code of the build's architecture, whose instructions need no `use`?",
+  "question": "Does an `if` over `cfg!` keep the version for the build's architecture, whose instructions need no `use`?",
   "spec": [
     "asm.arch",
+    "syntax.asm",
+    "cfg.helpers",
     "mod.names.lookup",
     "mod.prelude",
     "mod.use.glob"
@@ -11,7 +13,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn next(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === x + 1))\n{\n    #[cfg(target_arch = \"x86_64\")]\n    return asm { cpu.rax = x; add(&mut cpu.rax, 1); cpu.rax };\n    #[cfg(target_arch = \"aarch64\")]\n    return asm { cpu.x0 = x; add(&mut cpu.x0, cpu.x0, 1); cpu.x0 };\n    #[cfg(not(any(target_arch = \"x86_64\", target_arch = \"aarch64\")))]\n    x + 1\n}\n"
+    "app/src/lib.prvb": "fn next(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === x + 1))\n{\n    if cfg!(target_arch = \"x86_64\") {\n        asm x86_64 {\n            rax.set(x);\n            add(&mut rax, 1);\n            rax.get()\n        }\n    } else if cfg!(target_arch = \"aarch64\") {\n        asm aarch64 {\n            x0.set(x);\n            add(&mut x0, x0, 1);\n            x0.get()\n        }\n    } else {\n        x + 1\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

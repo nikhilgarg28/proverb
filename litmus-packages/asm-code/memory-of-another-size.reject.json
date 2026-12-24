@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may a store of 8 bytes go to a place of 4?",
+  "spec": [
+    "asm.mem.right",
+    "asm.operand.memory"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(y: &mut u32) {\n    asm x86_64 {\n        rdi.set(y.ptr().addr());\n        mov_mem(rdi.mem(&mut y), 7);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`y` has 4 bytes, and `mov_mem` writes 8"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

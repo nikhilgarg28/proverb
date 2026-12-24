@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is an `asm` block for aarch64 that no `cfg` leaves out an error?",
+  "spec": [
+    "asm.arch"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn five() -> u64 {\n    asm aarch64 { x0.set(5); x0.get() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this code is for aarch64, and this build is for x86_64"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

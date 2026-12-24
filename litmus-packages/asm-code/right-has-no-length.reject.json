@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn count(d: &mut Gpr, xs: &[u64])\n    gives(d: Gpr<usize>)\n{\n    d = xs.len();\n}\n"
+    "app/src/lib.prvb": "asm x86_64 fn count(d: &mut Gpr, xs: &[u64])\n    gives(@(matches!(final!(d), Set(_))))\n{\n    d.set(xs.len() as u64);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may an argument of a jump through a table be a proof about the register that the jump uses?",
+  "spec": [
+    "asm.label.table"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn run(x: u64) -> u64\n    needs(@(x < 2))\n{\n    asm x86_64 {\n        rdi.set(x);\n        r8.set(5);\n        jump 'op[rdi](_) using r8;\n\n        'op[i](h: @(r8 === Set(5))) = ['a(h), 'b(h)];\n\n        'a(h: @(r8 === Set(5))) { r8.get() }\n\n        'b(h: @(r8 === Set(5))) { r8.get() }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the jump uses `r8`, so nothing is known of it when this argument is checked"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

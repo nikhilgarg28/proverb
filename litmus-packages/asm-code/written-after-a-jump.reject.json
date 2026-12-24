@@ -1,19 +1,19 @@
 {
-  "question": "On x86-64, is a register unreadable after a labeled block when one jump leaves the block before the register is written?",
+  "question": "On x86-64, may a register be read after a labeled block when one jump leaves the block before it is written?",
   "spec": [
     "asm.flow",
-    "asm.reg.join"
+    "asm.reg.facts"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm {\n        cpu.rcx = x;\n        'done: {\n            cmp(cpu.rcx, 10);\n            if above() { break 'done; }\n            mov(&mut cpu.rdx, 1);\n        }\n        cpu.rdx\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        'done: {\n            cmp(rcx, 10);\n            if above() { break 'done; }\n            mov(&mut rdx, 1);\n        }\n        rdx.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`rdx` holds nothing on the path from `break 'done`"
+    "contains": "nothing here proves that `rdx` is `Set`: the path from `break 'done` does not write it"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

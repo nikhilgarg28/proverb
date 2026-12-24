@@ -1,0 +1,22 @@
+{
+  "question": "On x86-64, may a part read stack data that only one of the jumps to it has written?",
+  "spec": [
+    "asm.label.check",
+    "asm.stack",
+    "values.open.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 {\n        let mut s: u64;\n        rax.set(x);\n        cmp(rax, 0);\n        if equal() { jump 'end; }\n        mov_mem(&mut s, rax);\n        jump 'end;\n\n        'end { mov(&mut rcx, s); rcx.get() }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`s` has no value here: the first `jump 'end` does not write it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

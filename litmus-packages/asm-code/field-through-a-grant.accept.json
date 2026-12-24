@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use foundation::mem::{Frac, Loc};\nuse std::heap::{Grant, Slot};\n#[repr(C)]\nstruct Pair { x: u64, y: u64 }\nfn load<l: Loc, f: Frac>(p: Ptr<Pair>, g: &Grant<Pair, l, f>, v: Pair) -> (r: u64)\n    needs(@(p.loc() === l), @(g.slot() === Slot::Init(v)))\n    gives(@(r === v.y))\n{\n    asm {\n        cpu.rdi = p;\n        mov(&mut cpu.rax, cpu.rdi.at(8).mem(&g.get(p).y));\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "use foundation::mem::{Frac, Loc};\nuse std::heap::{Grant, Slot};\n#[repr(C)]\nstruct Pair { x: u64, y: u64 }\nfn load<l: Loc, f: Frac>(p: Ptr<Pair>, g: &Grant<Pair, l, f>, v: Pair) -> (r: u64)\n    needs(@(p.loc() === l), @(g.slot() === Slot::Init(v)))\n    gives(@(r === v.y))\n{\n    asm x86_64 {\n        rdi.set(p.addr());\n        mov(&mut rax, rdi.at(8).mem(&g.get(p).y));\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, is an `asm fn` for aarch64 that no `cfg` leaves out an error?",
+  "spec": [
+    "asm.arch",
+    "asm.fn"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm aarch64 fn next(d: &mut Gpr, s: &Gpr) { add(&mut d, s, 1); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this code is for aarch64, and this build is for x86_64"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

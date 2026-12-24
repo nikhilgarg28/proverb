@@ -1,17 +1,18 @@
 {
-  "question": "On x86-64, does a parameter of class `Gpr` take any general register, a different one at each call?",
+  "question": "On x86-64, does a parameter of type `&mut Gpr` take any general register, a different one at each call?",
   "spec": [
-    "asm.reg.type",
+    "asm.reg",
     "asm.fn",
     "syntax.fn",
-    "asm.operand.order"
+    "asm.operand.order",
+    "values.exclusive.extent"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn twice(d: &mut Gpr<u64>)\n    needs(f: &mut Flags)\n{\n    add(&mut d, d);\n}\nfn f(x: u64, y: u64) -> (u64, u64) {\n    asm {\n        cpu.rax = x;\n        cpu.r9 = y;\n        twice(&mut cpu.rax);\n        twice(&mut cpu.r9);\n        (cpu.rax, cpu.r9)\n    }\n}\n"
+    "app/src/lib.prvb": "asm x86_64 fn twice(d: &mut Gpr)\n    needs(f: &mut Flags, @(matches!(d, Set(_))))\n    gives(@(matches!(final!(d), Set(_))))\n{\n    add(&mut d, d);\n}\nfn f(x: u64, y: u64) -> (u64, u64) {\n    asm x86_64 {\n        rax.set(x);\n        r9.set(y);\n        twice(&mut rax);\n        twice(&mut r9);\n        (rax.get(), r9.get())\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

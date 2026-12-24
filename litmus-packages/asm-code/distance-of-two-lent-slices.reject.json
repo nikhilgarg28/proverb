@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn split(p: &[u64], k: usize) -> (a: &[u64], b: &[u64])\n    needs(@(k <= p.len()))\n{\n    (p[0..k], p[k..])\n}\nfn second(t: &([u64], [u64])) -> (r: usize)\n    gives(@(r === addr!(t.1)))\n{\n    asm {\n        cpu.rax = t.1.ptr();\n        cpu.rax.read<usize>()\n    }\n}\nfn f(v: &[u64])\n    needs(@(4 <= v.len()))\n{\n    let a = second(&split(&v, 1));\n    let b = second(&split(&v, 2));\n    prove!(a === b);\n}\n"
+    "app/src/lib.prvb": "fn split(p: &[u64], k: usize) -> (a: &[u64], b: &[u64])\n    needs(@(k <= p.len()))\n{\n    (p[0..k], p[k..])\n}\nfn second(t: &([u64], [u64])) -> (r: usize)\n    gives(@(r === addr!(t.1)))\n{\n    asm x86_64 {\n        rax.set(t.1.ptr().addr());\n        rax.usize()\n    }\n}\nfn f(v: &[u64])\n    needs(@(4 <= v.len()))\n{\n    let a = second(&split(&v, 1));\n    let b = second(&split(&v, 2));\n    prove!(a === b);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

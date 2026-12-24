@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, may a block give back a number as a pointer?",
+  "question": "On x86-64, may a block give back a number as a pointer that it has no proof about?",
   "spec": [
     "asm.reg.read",
     "types.ptr",
@@ -10,11 +10,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64) -> Ptr<u64> {\n    asm {\n        cpu.rax = x;\n        cpu.rax.read<Ptr<u64>>()\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64, p: Ptr<u64>) -> Ptr<u64> {\n    asm x86_64 { rax.set(x); rax.ptr(snap!(p)) }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing but a `Ptr` is read as a `Ptr`"
+    "contains": "nothing here proves `rax === Set(p.addr())`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

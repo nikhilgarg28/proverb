@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an alias by `&mut` name a register that nothing has written, before and after its use?",
+  "spec": [
+    "asm.reg",
+    "asm.fn"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nfn high(x: u64, y: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm x86_64 {\n        let scratch = &mut r8;\n        rdx.set(x);\n        mulx(&mut r9, &mut scratch, y);\n        r9.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

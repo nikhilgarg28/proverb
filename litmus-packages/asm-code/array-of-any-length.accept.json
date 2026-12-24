@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn get<const N: usize>(xs: &[u64; N], i: usize) -> u64\n    needs(@(i < N))\n{\n    asm {\n        cpu.rdi = xs.ptr();\n        cpu.rcx = i;\n        mov(&mut cpu.rax, cpu.rdi.index(cpu.rcx, 8).mem(&xs[i]));\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "fn get<const N: usize>(xs: &[u64; N], i: usize) -> u64\n    needs(@(i < N))\n{\n    asm x86_64 {\n        rdi.set(xs.ptr().addr());\n        rcx.set(i as u64);\n        mov(&mut rax, rdi.index(rcx, 8).mem(&xs[i]));\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

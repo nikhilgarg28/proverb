@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a store fill the cell of a `Grant` that has no value yet?",
+  "spec": [
+    "asm.operand.memory",
+    "asm.mem.right",
+    "heap.grant"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::mem::{Loc, FULL};\nuse std::heap::{Grant, Slot};\nfn fill<l: Loc>(p: Ptr<u64>, g: &mut Grant<u64, l, FULL>)\n    needs(@(p.loc() === l), @(g.slot() === Slot::Uninit))\n    gives(@(final!(g).slot() === Slot::Init(5)))\n{\n    let filled: @(g.slot() === Slot::Init(5)) = asm x86_64 {\n        rdi.set(p.addr());\n        mov_mem(rdi.mem(&mut g), 5);\n        _\n    };\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

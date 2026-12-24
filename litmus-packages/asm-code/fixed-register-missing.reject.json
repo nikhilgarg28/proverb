@@ -11,7 +11,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn f(b: Gpr<u64>)\n    needs(a: &mut Rax<u64>, g: &mut Flags)\n{\n    mul(b);\n}\n"
+    "app/src/lib.prvb": "asm x86_64 fn f(b: &Gpr)\n    needs(a: &mut Rax, g: &mut Flags, @(matches!(a, Set(_))))\n{\n    mul(b);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

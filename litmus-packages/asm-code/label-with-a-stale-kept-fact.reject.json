@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a jump leave a kept binding that no longer speaks of what the register holds?",
+  "spec": [
+    "asm.label.check"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u64 {\n    asm x86_64 {\n        rax.set(0);\n        let mut nought: @(rax === Set(0)) = _;\n        jump 'a;\n\n        'a {\n            nought = _;\n            mov(&mut rax, 7);\n            jump 'b;\n        }\n\n        'b { rax.get() }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`nought` is a proof about what `rax` held before: assign it again before this jump"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

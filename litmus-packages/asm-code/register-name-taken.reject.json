@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may asm code read a parameter that has the name of a register?",
+  "spec": [
+    "asm.reg"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(rax: u64) -> u64 {\n    asm x86_64 { rcx.set(rax); rcx.get() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`rax` is a register here, and also a parameter of `f`: rename the parameter"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

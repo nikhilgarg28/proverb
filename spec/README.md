@@ -70,7 +70,7 @@ predate numbered RFCs without changing their status.
 | [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
-| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as fields of unions, instructions as functions with contracts, labels (RFC 0121, proposed) |
+| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as unions, instructions as functions with contracts, labels (RFC 0121, proposed) |
 
 ## Conventions
 

@@ -5,7 +5,7 @@
     "asm.flow",
     "asm.mem.right",
     "asm.mem.address",
-    "asm.reg.join",
+    "asm.reg.facts",
     "logic.hole.linear.method",
     "logic.hole.linear.facts"
   ],
@@ -14,7 +14,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)\n    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))\n{\n    asm {\n        cpu.rsi = a.ptr();\n        cpu.rdi = r.ptr();\n        cpu.rdx = b.ptr();\n        cpu.rcx = n;\n        lea(&mut cpu.rsi, cpu.rsi.index(cpu.rcx, 8));\n        lea(&mut cpu.rdi, cpu.rdi.index(cpu.rcx, 8));\n        lea(&mut cpu.rdx, cpu.rdx.index(cpu.rcx, 8));\n        neg(&mut cpu.rcx);\n        zero(&mut cpu.rax);\n        let mut i: Nat = 0;\n        let mut at: @(cpu.rcx + n === 18446744073709551616 + i) = _;\n        loop {\n            mov(&mut cpu.rax, cpu.rsi.index(cpu.rcx, 8).mem(&a[i]));\n            mov(&mut cpu.r10, cpu.rdx.index(cpu.rcx, 8).mem(&b[i]));\n            adc(&mut cpu.rax, cpu.r10);\n            mov(cpu.rdi.index(cpu.rcx, 8).mem(&mut r[i]), cpu.rax);\n            inc(&mut cpu.rcx);\n            if equal() { break; }\n            let on: @(cpu.rcx !== 0) = _;\n            i = i + 1;\n            at = _;\n        }\n        mov(&mut cpu.rax, cpu.rcx);\n        adc(&mut cpu.rax, cpu.rax);\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)\n    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))\n{\n    asm x86_64 {\n        rsi.set(a.ptr().addr());\n        rdi.set(r.ptr().addr());\n        rdx.set(b.ptr().addr());\n        rcx.set(n);\n        lea(&mut rsi, rsi.index(rcx, 8));\n        lea(&mut rdi, rdi.index(rcx, 8));\n        lea(&mut rdx, rdx.index(rcx, 8));\n        neg(&mut rcx);\n        zero(&mut rax);\n        let mut i: Nat = 0;\n        let mut c: Nat = rcx.get();\n        let mut regs: @(rcx === Set(c) && matches!(flags.carry, Set(_))) = _;\n        let mut at: @(c + n === 18446744073709551616 + i) = _;\n        loop {\n            mov(&mut rax, rsi.index(rcx, 8).mem(&a[i]));\n            mov(&mut r10, rdx.index(rcx, 8).mem(&b[i]));\n            adc(&mut rax, r10);\n            mov_mem(rdi.index(rcx, 8).mem(&mut r[i]), rax);\n            inc(&mut rcx);\n            c = rcx.get();\n            regs = _;\n            if equal() { break; }\n            let on: @(0 < c) = _;\n            i = i + 1;\n            at = _;\n        }\n        mov(&mut rax, rcx);\n        adc(&mut rax, rax);\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

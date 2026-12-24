@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, may `=` move an array into a vector register?",
+  "question": "On x86-64, may `set` move an array into a vector register?",
   "spec": [
     "asm.move"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: [u32; 4]) -> u64 {\n    asm {\n        cpu.xmm0 = x;\n        movq(&mut cpu.rax, cpu.xmm0.read<[u64; 1]>());\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: [u32; 4]) -> u64 {\n    asm x86_64 {\n        xmm0.set(x);\n        movq(&mut rax, xmm0);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm {\n        cpu.rdx = x;\n        mulx(&mut cpu.r8, &mut cpu.r8, cpu.rdx);\n        cpu.r8\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm x86_64 {\n        rdx.set(x);\n        mulx(&mut r8, &mut r8, rdx);\n        r8.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

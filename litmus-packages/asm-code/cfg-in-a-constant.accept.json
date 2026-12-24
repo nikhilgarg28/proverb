@@ -1,0 +1,13 @@
+{
+  "question": "May a guarantee name a constant that differs between configurations?",
+  "spec": [
+    "cfg.placement"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(debug_assertions)]\nconst LIMIT: u32 = 4;\n#[cfg(not(debug_assertions))]\nconst LIMIT: u32 = 8;\n\nfn small() -> (r: u32)\n    gives(@(r < LIMIT))\n{\n    3\n}\n"
+  }
+}

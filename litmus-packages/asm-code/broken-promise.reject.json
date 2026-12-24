@@ -1,19 +1,18 @@
 {
   "question": "On x86-64, must an `asm fn` leave a register with what its `gives` says?",
   "spec": [
-    "asm.fn.gives",
-    "fn.contract.scope"
+    "asm.fn"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn f(d: &mut Gpr)\n    gives(d: Gpr<u64>)\n{\n}\n"
+    "app/src/lib.prvb": "asm x86_64 fn f(d: &mut Gpr)\n    gives(@(matches!(final!(d), Set(_))))\n{\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`gives` says that `d` holds a `u64`, and nothing has written it"
+    "contains": "cannot prove the function's guarantee"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

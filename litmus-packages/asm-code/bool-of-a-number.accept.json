@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn truth(x: u8) -> bool\n    needs(@(x < 2))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rax.read<bool>()\n    }\n}\n"
+    "app/src/lib.prvb": "fn truth(x: u8) -> bool\n    needs(@(x < 2))\n{\n    asm x86_64 { rax.set(x as u64); rax.bool() }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

@@ -1,18 +1,19 @@
 {
   "question": "On x86-64, may a caller read a register that the function it called used as scratch?",
   "spec": [
-    "asm.fn.gives"
+    "asm.fn",
+    "asm.reg.read"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nasm fn mul_add(acc: &mut Gpr<u64>, hi: &mut Gpr, t: &mut Gpr, b: Gpr<u64>)\n    needs(a: Rdx<u64>, f: &mut Flags, @Has(Bmi2))\n    gives(hi: Gpr<u64>)\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rdx = x;\n        cpu.rcx = x;\n        mul_add(&mut cpu.rax, &mut cpu.r9, &mut cpu.r8, cpu.rcx);\n        cpu.r8\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nasm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)\n    needs(a: &Rdx, f: &mut Flags, @Has(Bmi2), @(matches!(acc, Set(_))))\n    gives(@(matches!(final!(acc), Set(_))), @(matches!(final!(hi), Set(_))))\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm x86_64 {\n        rax.set(x);\n        rdx.set(x);\n        rcx.set(x);\n        mul_add(&mut rax, &mut r9, &mut r8, &rcx);\n        r8.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`t` of `mul_add` says nothing about what `r8` holds afterwards"
+    "contains": "nothing here proves that `r8` is `Set`: `mul_add` says nothing of `t`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

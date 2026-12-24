@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a part read a register that every jump leaves `Set`, if its `needs` does not say so?",
+  "spec": [
+    "asm.label.check"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        jump 'next;\n\n        'next {\n            add(&mut rax, 1);\n            rax.get()\n        }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that `rax` is `Set`: `'next` does not ask for it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

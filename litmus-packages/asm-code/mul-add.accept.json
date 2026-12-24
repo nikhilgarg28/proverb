@@ -1,8 +1,8 @@
 {
-  "question": "On x86-64, does a function over register classes prove its contract once, for every choice of registers?",
+  "question": "On x86-64, does a function over any registers prove its contract once, for every choice of them?",
   "spec": [
     "asm.fn",
-    "asm.fn.gives",
+    "asm.fn.needs",
     "asm.fn.expand",
     "asm.operand.order"
   ],
@@ -11,7 +11,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nasm fn mul_add(acc: &mut Gpr<u64>, hi: &mut Gpr, t: &mut Gpr, b: Gpr<u64>)\n    needs(a: Rdx<u64>, f: &mut Flags, @Has(Bmi2), @(a * b + acc < 18446744073709551616))\n    gives(hi: Gpr<u64>, @(final!(acc) === acc + a * b))\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64, y: u64, z: u64) -> (r: u64)\n    needs(@Has(Bmi2), @(x * y + z < 18446744073709551616))\n    gives(@(r === z + x * y))\n{\n    asm {\n        cpu.rdx = x;\n        cpu.rcx = y;\n        cpu.rax = z;\n        mul_add(&mut cpu.rax, &mut cpu.r9, &mut cpu.r8, cpu.rcx);\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nasm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)\n    needs(a: &Rdx, f: &mut Flags, @Has(Bmi2), @(matches!(acc, Set(_))),\n          @(a.get() * b.get() + acc.get() < 18446744073709551616))\n    gives(@(matches!(final!(hi), Set(_))), @(final!(acc) === Set(acc.get() + a.get() * b.get())))\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64, y: u64, z: u64) -> (r: u64)\n    needs(@Has(Bmi2), @(x * y + z < 18446744073709551616))\n    gives(@(r === z + x * y))\n{\n    asm x86_64 {\n        rdx.set(x);\n        rcx.set(y);\n        rax.set(z);\n        mul_add(&mut rax, &mut r9, &mut r8, &rcx);\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
