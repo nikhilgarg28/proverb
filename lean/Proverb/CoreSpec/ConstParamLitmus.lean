@@ -292,6 +292,30 @@ def cases : List (TraitCase × Option Int) := [
     [("size", { typeParams := [{ name := "N" }], params := [("b", .shr, buf (lit 4))], ret := .owned u8 }, some (ret 4))])
     "core.check.trait", none)]
 
+/-- `At<T, 100>`, whose number is no alignment. -/
+def odd : Ty := at_ T (lit 100)
+/-- `struct Behind<T> { p: Ptr<At<T, 100>> }` -/
+def behindDecl : StructDecl :=
+  { name := "Behind", typeParams := [{ name := "T" }], fields := [("p", .ptr odd)], plain := true }
+
+/-- `fn holds<T>(x: T) -> T { let p: <type>; x }`, called at `u8`. -/
+def oddCase (name : String) (type : Ty) : TraitCase :=
+  case_ name (structs := [atDecl, behindDecl])
+    (let_ "r" u8 (call "holds" [u8] [.val (int 9 8 false)]) <| .ret (.copy (loc "r")) [])
+    (more := [("holds", { typeParams := [{ name := "T" }], params := [("x", .val, T)], ret := .owned T },
+      some <| .var "p" type <| .ret (.move (loc "x")) [])])
+
+/-- Accepted by Core and not built: a run-time type is declared with a number
+that is no alignment. -/
+def oddCases : List TraitCase := [
+  oddCase "a struct aligned to no alignment" odd,
+  oddCase "a pointer to a struct aligned to no alignment" (.ptr odd),
+  oddCase "a pointer in a struct to one aligned to no alignment" (.ptr (.named "Behind" [T] [])),
+  case_ "a borrowed struct aligned to no alignment" (structs := [atDecl])
+    (let_ "r" u8 (call "holds" [] [.val (int 9 8 false)]) <| .ret (.copy (loc "r")) [])
+    (more := [("holds", { params := [("x", .val, u8)], ret := .owned u8 },
+      some <| .var "p" (.ptr (at_ u8 (lit 0))) <| .ret (.copy (loc "x")) [])])]
+
 /-- For a target whose `usize` has 32 bits. -/
 def narrowCases : List (TraitCase × Option Int) :=
   [(case_ "a number that does not fit usize"
@@ -303,6 +327,6 @@ def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   let of (P : Program) (cases : List (TraitCase × Option Int)) : List (String × Program) :=
     cases.map fun (t, _) => (s!"const parameters, {t.name}", traitProgram P t)
-  of P cases ++ of (narrow P) narrowCases
+  of P cases ++ of P (oddCases.map (·, none)) ++ of (narrow P) narrowCases
 
 end Proverb.CoreSpec.Kernel.ConstParamLitmus

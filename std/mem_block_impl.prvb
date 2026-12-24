@@ -1,10 +1,10 @@
 // Blocks of bytes that lie in the value itself: the implementation of
-// inline.prvb. A block is made only by `new`, so its fields always hold what
+// mem_block.prvb. A block is made only by `new`, so its fields always hold what
 // `enter_inline` needs.
 use foundation::mem::{layout_align_is_pow2, pow2_same};
 use std::heap::Slot;
 
-struct InlineBlock<const N: usize, const ALIGN: usize> {
+struct MemBlock<const N: usize, const ALIGN: usize> {
     bytes: Slot<[u8; N]>,
     fits: @(N > 0 && is_pow2(ALIGN)),
 }
@@ -13,15 +13,15 @@ logic fn origin() -> AllocId {
     AllocId::named(1)
 }
 
-impl<const N: usize, const ALIGN: usize> InlineBlock<N, ALIGN> {
-    fn new() -> Self needs(@(N > 0), same: @(layout_align<InlineBlock<N, ALIGN>>() === ALIGN)) {
+impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
+    fn new() -> Self needs(@(N > 0), same: @(layout_align<MemBlock<N, ALIGN>>() === ALIGN)) {
         let power: @(is_pow2(ALIGN)) =
             pow2_same(layout_align<Self>(), ALIGN, same, layout_align_is_pow2<Self>());
-        InlineBlock { bytes: Slot::Uninit, fits: _ }
+        MemBlock { bytes: Slot::Uninit, fits: _ }
     }
 }
 
-impl<const N: usize, const ALIGN: usize> ScopeMut for InlineBlock<N, ALIGN> {
+impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
     fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
         gives(
             Fresh<a, N, ALIGN, INLINE>,
@@ -39,7 +39,7 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for InlineBlock<N, ALIGN> {
 }
 
 #[attr(Lang { item: "mem.enter_inline" })]
-fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut InlineBlock<N, ALIGN>) -> (
+fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut MemBlock<N, ALIGN>) -> (
     a: Loc,
     p: Ptr<u8>,
     block: Fresh<a, N, ALIGN, INLINE>,
@@ -48,6 +48,6 @@ fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut InlineBlock<N, A
 
 #[attr(Lang { item: "mem.leave_inline" })]
 fn leave_inline<a: Loc, const N: usize, const ALIGN: usize>(
-    place: &mut InlineBlock<N, ALIGN>,
+    place: &mut MemBlock<N, ALIGN>,
     block: Fresh<a, N, ALIGN, INLINE>,
 );

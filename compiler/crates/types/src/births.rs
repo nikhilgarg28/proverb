@@ -18,7 +18,7 @@ use proverb_syntax::{Diagnostic, Kind as K, Span};
 /// The language items of the types the rules name (`mod.std.lang`).
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
-/// The origin of an `InlineBlock`'s bytes, which no allocator takes back.
+/// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
 /// `trust.import.roots.give` says who may give and change these.
 const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
@@ -136,7 +136,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
         Open::Inline => {
             return Diagnostic::new(
                 codes::FOREIGN_PERMISSION,
-                "a trusted declaration cannot take the bytes of an `InlineBlock`",
+                "a trusted declaration cannot take the bytes of a `MemBlock`",
                 at,
                 "`INLINE` is not an allocator",
             )
@@ -244,7 +244,7 @@ enum Open {
     Name(String),
     /// a term that is no name
     Term,
-    /// an `InlineBlock`'s
+    /// a `MemBlock`'s
     Inline,
 }
 

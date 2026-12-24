@@ -95,7 +95,7 @@ structure Heap where
   /-- The blocks of `machine` that are static blocks (`static.mut.block`):
   they live as long as the program, so nothing frees them. -/
   fixed : List Nat := []
-  /-- The places entered as inline blocks and not left (`mem.inline-block`),
+  /-- The places entered as mem blocks and not left (`mem.block`),
   each with its block of `machine`. Its bytes are a block of their own here,
   since a place has one cell per scalar and a block one per byte. -/
   entered : List (Loc × Nat) := []
@@ -649,15 +649,15 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     writeCells ⟨flag, 0⟩ [.bool false]
     return .ret []
   if op matches .enterInline | .leaveInline then
-    let .at l T _ :: _ := args | stuck "an inline block operation without its place"
+    let .at l T _ :: _ := args | stuck "a mem block operation without its place"
     if op == .enterInline then
-      if (← get).entered.any (·.1 == l) then stuck "an inline block entered twice"
+      if (← get).entered.any (·.1 == l) then stuck "a mem block entered twice"
       let (size, align) ← bytesM P T
       writeCells l (List.replicate (← sizeM P T) .empty)
       let b := (← alloc (List.replicate size .empty)).block
       modify fun h => { h with machine := (b, align) :: h.machine, entered := (l, b) :: h.entered }
       return .ret [.ptr b 0]
-    let some (_, b) := (← get).entered.find? (·.1 == l) | stuck "an inline block left that was not entered"
+    let some (_, b) := (← get).entered.find? (·.1 == l) | stuck "a mem block left that was not entered"
     modify fun h => { h with entered := h.entered.filter (·.1 != l) }
     free ⟨b, 0⟩
     return .ret []

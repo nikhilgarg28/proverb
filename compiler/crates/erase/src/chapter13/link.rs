@@ -916,7 +916,7 @@ const ARGUMENT_SIZE: usize = 1 << 16;
 
 /// Whether a type argument is over either limit. It visits no more types
 /// than the limits allow.
-fn too_large(args: &[Ty]) -> bool {
+pub(super) fn too_large(args: &[Ty]) -> bool {
     /// Whether `t` is within `depth`, taking the types it is made of from
     /// `size`.
     fn fits(t: &Ty, depth: usize, size: &mut usize) -> bool {

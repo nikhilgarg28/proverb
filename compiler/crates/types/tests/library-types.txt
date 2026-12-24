@@ -6953,8 +6953,8 @@ std/iter/api.prvb:
   2512:9 a: <FiniteRepeat<I, A> as Model>::M
   2513:9 w: @(..)
   2514:9 s: @(..)
-std/inline.prvb:
-  41:30 s: <InlineBlock<N, ALIGN> as Model>::M
+std/mem_block.prvb:
+  41:30 s: <MemBlock<N, ALIGN> as Model>::M
   41:48 p: <Ptr<u8> as Model>::M
 std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
@@ -15695,10 +15695,10 @@ std/iter/body.prvb:
   2117:274 x: <I as Iterator>::Item
   2132:16 n: usize
   2132:26 step: usize
-std/inline_impl.prvb:
+std/mem_block_impl.prvb:
   17:38 same: @(..)
   18:13 power: @(..)
-  25:19 self: InlineBlock<N, ALIGN>, held by `&mut`
+  25:19 self: MemBlock<N, ALIGN>, held by `&mut`
   25:29 a: Loc
   25:37 p: Ptr<u8>
   31:13 fits: @(..)
@@ -15706,7 +15706,7 @@ std/inline_impl.prvb:
   32:17 p: Ptr<u8>
   32:20 block: Fresh<a, N, ALIGN, INLINE>
   32:27 at: @(..)
-  36:26 self: InlineBlock<N, ALIGN>, held by `&mut`
+  36:26 self: MemBlock<N, ALIGN>, held by `&mut`
   36:38 block: Fresh<a, N, ALIGN, INLINE>
 std/loans_impl.prvb:
   1:15 a: Book

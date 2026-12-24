@@ -3924,7 +3924,8 @@ structure Machine where
 
 /-- `fn main() -> usize gives(@(layout_size::<A>() === n)) { size_of::<A>() }`
 on `machine`, or the same of the alignment: `n` is what the proof is told and
-what a run gives, where it is accepted. -/
+what a run gives, where it is accepted. One that is not `built` has a run-time
+type that is declared with a number that is no alignment. -/
 structure MachineCase where
   name : String
   machine : Machine
@@ -3933,6 +3934,7 @@ structure MachineCase where
   n : Nat
   structs : List StructDecl := []
   expect : String := "ok"
+  built : Bool := true
 
 /-- `struct After<T> { a: u8, b: T }`: `b` starts at `T`'s alignment. -/
 def afterDecl : StructDecl :=
@@ -4009,7 +4011,8 @@ def atDecl : StructDecl :=
 def lineDecl : StructDecl := { name := "Line", fields := [("n", .int 32 false false)], align := some (.lit 64) }
 
 /-- A declared alignment raises a struct's and rounds its size up, where it is
-a power of two over what its fields ask for and the struct has bytes. -/
+a power of two over what its fields ask for and the struct has bytes. A number
+that is no alignment changes nothing in a proof, and is not built. -/
 def alignCases : List MachineCase :=
   let u8 : Ty := .int 8 false false
   let ptr : Ty := .ptr u8
@@ -4022,6 +4025,8 @@ def alignCases : List MachineCase :=
   let both (type : String) (A : Ty) (size align : Nat) (machine : Machine := { word := 64 }) : List MachineCase :=
     [{ name := s!"the size of {type}", machine, A, op := .sizeOf, n := size, structs },
      { name := s!"the alignment of {type}", machine, A, op := .alignOf, n := align, structs }]
+  let unbuilt (type : String) (n : Nat) : List MachineCase :=
+    (both type (at_ u8 n) 1 1).map ({ · with built := false })
   let wrong (type : String) (A : Ty) (op : MemOp) (n : Nat) : MachineCase :=
     { name := s!"{if op == .sizeOf then "the size" else "the alignment"} of {type} is not {n}"
       machine := { word := 64 }, A, op, n, structs, expect := "core.check.join" }
@@ -4029,10 +4034,10 @@ def alignCases : List MachineCase :=
   both "17 bytes aligned to 16" (at_ (bytes 17) 16) 32 16 ++
   both "a u32 aligned to 64" line 64 64 ++
   both "a pointer aligned to 4" (at_ ptr 4) 8 8 ++
-  both "a byte aligned to 3" (at_ u8 3) 1 1 ++
-  both "a byte aligned to 0" (at_ u8 0) 1 1 ++
+  unbuilt "a byte aligned to 3" 3 ++
+  unbuilt "a byte aligned to 0" 0 ++
   both "a byte aligned to the most there is" (at_ u8 (2 ^ 28)) (2 ^ 28) (2 ^ 28) ++
-  both "a byte aligned to more than there is" (at_ u8 (2 ^ 29)) 1 1 ++
+  unbuilt "a byte aligned to more than there is" (2 ^ 29) ++
   both "no bytes aligned to 16" (at_ (bytes 0) 16) 0 1 ++
   both "an aligned struct after a byte" (.named "After" [at_ u8 16] []) 32 16 ++
   both "three aligned structs" (.array line (.lit 3)) 192 64 ++
