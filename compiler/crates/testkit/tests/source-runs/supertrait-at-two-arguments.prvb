@@ -57,6 +57,7 @@ fn item_two<T: Holds>(t: &T) -> u32 {
     <T::Item as Pick<(u32, u32)>>::pick(&item, (90u32, 8u32))
 }
 
+//~ exit 42
 fn main() -> u32 {
     let s = One {};
     let o = Outer {};
