@@ -799,7 +799,7 @@ fn search(
             }
         }
         rows = best.into_values().collect();
-        if p.steps.len() > ROWS {
+        if rows.len() > ROWS {
             return Err(GaveUp::Cap("rows", ROWS));
         }
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
@@ -886,7 +886,7 @@ fn search(
         }
         for u in &ups {
             for d in &downs {
-                if p.steps.len() > ROWS {
+                if next.len() > ROWS {
                     return Err(GaveUp::Cap("rows", ROWS));
                 }
                 let row = p
@@ -2256,6 +2256,36 @@ mod tests {
         };
         marked.mark(st, t);
         assert_eq!(marked.used, [true; 3]);
+    }
+
+    #[test]
+    fn equations_solved_one_after_another_do_not_use_up_the_rows() {
+        // `x1 = x0 + 1, .., x15 = x14 + 1`, as straight-line code leaves
+        // them, and 15 facts that name every `x`. Each equation solved
+        // replaces an unknown in all of those: more than `ROWS` steps, with
+        // no more than 45 rows at any time.
+        let st = &mut c::new_store();
+        let xs: Vec<_> = (0..16).map(|i| var(&format!("x{i}"))).collect();
+        let mut facts = vec![];
+        for (i, pair) in xs.windows(2).enumerate() {
+            let next = add(pair[0].clone(), nat(1));
+            facts.push(fact(st, &pair[1], &next, &format!("up{i}")));
+            facts.push(fact(st, &next, &pair[1], &format!("down{i}")));
+        }
+        for k in 1..=15 {
+            let all = (xs.iter().cloned()).fold(apps(konst("Nat.mul"), [nat(k), var("x0")]), add);
+            // at least 120, the sum of `0..16`
+            facts.push(fact(
+                st,
+                &all,
+                &nat(if k == 15 { 119 } else { 1000 }),
+                &format!("sum{k}"),
+            ));
+        }
+        for compact in [true, false] {
+            let proof = one_case(st, &facts, None, compact);
+            assert!(names(st, proof, "sum15"));
+        }
     }
 
     #[test]
