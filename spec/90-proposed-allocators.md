@@ -17,15 +17,14 @@ alignment are the block's. A trusted declaration in any module may give a
 by value, and its type must then name the origin with a declared constant. No
 trusted declaration takes a `&mut Fresh`.
 
-r[mem.stack-block]
-`foundation::mem::StackBlock<N, ALIGN>` is `N` uninitialized bytes, aligned
-to `ALIGN`, in the frame of the function that declares it. It implements
-`ScopeMut`. Entering it gives a pointer to the bytes, a new location `a`
-that is the pointer's, and a `Fresh<a, N, ALIGN, STACK>`; leaving it takes
-a `Fresh` of that type. No trusted C declaration takes a `Fresh` whose
-origin is `STACK`. A function whose frame is larger than a page writes to
-each page of it in order before its body runs, so a frame that does not fit
-reaches the guard page.
+r[mem.block]
+`std::mem::MemBlock<N, ALIGN>` is `N` uninitialized bytes, aligned to
+`ALIGN`, that lie in the value itself. It implements `ScopeMut`. Entering it
+gives a pointer to the bytes, a new location `a` that is the pointer's, and
+a `Fresh<a, N, ALIGN, INLINE>`; leaving it takes a `Fresh` of that type. No
+trusted C declaration takes a `Fresh` whose origin is `INLINE`. A function
+whose frame is larger than a page writes to each page of it in order before
+its body runs, so a frame that does not fit reaches the guard page.
 
 r[static.mut.block]
 A `static mut` of type `foundation::mem::StaticBlock<N, ALIGN>` declares

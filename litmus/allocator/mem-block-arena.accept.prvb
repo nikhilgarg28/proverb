@@ -1,8 +1,8 @@
-//~ question: May a stack block be an arena's first page, with later pages from Global, and be whole again when its block ends?
-//~ spec: mem.stack-block, mem.alloc.arena
+//~ question: May a mem block be an arena's first page, with later pages from Global, and be whole again when its block ends?
+//~ spec: mem.block, mem.alloc.arena
 //~ rfc: 0090
 
-use foundation::mem::{StackBlock};
+use std::mem::MemBlock;
 use std::alloc::{Allocator, Arena, Global, Raw};
 use std::ops::assert;
 use std::perm::{Abort, Heap};
@@ -17,7 +17,7 @@ fn fill<A: Allocator>() -> u32 needs(&Heap, &mut A) {
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut page = StackBlock<64, 16>::new();
+    let mut page = MemBlock<64, 16>::new();
     using<a> &mut page as p {
         let (k, mut arena) = Arena::new(Raw::adopt(p));
         let sum = fill<Arena<k, a, 64>>();
