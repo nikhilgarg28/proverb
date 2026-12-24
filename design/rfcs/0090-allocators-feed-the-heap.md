@@ -273,6 +273,7 @@ pub struct Receipt<a: Loc, n: Nat> { ... }   // private return authority
 impl<a: Loc, n: Nat> Receipt<a, n> {
     pub logic fn issuer(self: Snap<Self>) -> Issuer;       // who takes the bytes back
     pub logic fn align(self: Snap<Self>) -> Nat;           // of the block the bytes are in
+    pub logic fn issued(t: Snap<Self>) -> @(Self::issuer(t) !== Issuer::Nobody);
 }
 impl<a: Loc, n: Nat> Bytes<a, n> {
     pub logic fn align(self: Snap<Self>) -> Nat;           // of the first byte
@@ -323,6 +324,7 @@ public. A `Receipt` says who takes the bytes back:
 pub enum Issuer {
     Direct(AllocId),         // the source that a `Fresh` names
     Ledger(Asset<Loans>),    // an allocator written in Proverb, by the ledger of its loans
+    Nobody,                  // hands out nothing, so no receipt names it
 }
 ```
 
@@ -411,55 +413,99 @@ only `A: Allocator` refuses it.
 pub struct ArenaKey {              // which arena
     loans: Asset<Loans>,           // the ledger of its loans
     state: Asset<ArenaBook>,       // the Share of its own state
-    pub source: Issuer,            // who takes the first page back
-    pub align: Nat,                // the alignment of the block that page is in
+    pub page: Loc, pub room: Nat,  // the first page its caller gave: `room` bytes at `page`
+    pub source: Issuer,            // who takes that page back
+    pub align: Nat,                // the alignment of the block it is in
 }
 
 #[derive(!Discard)]
-pub struct Arena<k: ArenaKey, page: Loc, room: Nat> { ... }   // `room` bytes at `page`
+pub struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> { ... }
 
-impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
+impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     pub logic fn live(self: Snap<Self>) -> Nat;               // how many loans are out
-    pub fn new(first: Raw<page, room>, size: usize, align: usize)
-        -> (key: ArenaKey, arena: Arena<key, page, room>)
+
+    // every page comes from `pages`, the first one with the first allocation
+    pub fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
+        gives(@(key.room === 0), @(arena.live() === 0));
+    // starts in a page of the caller's
+    pub fn start_in<page: Loc, room: Nat>(first: Raw<page, room>, size: usize, align: usize, pages: B)
+        -> (key: ArenaKey, arena: Arena<key, B>)
         needs(@(room > 0 && size === room), @(align <= first.bytes.align()))
-        gives(@(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
+        gives(@(key.page === page && key.room === room),
+              @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
               @(arena.live() === 0));
+
     pub fn is_unused(&self) -> (unused: bool)                 // reads the count
         gives(@(unused === true ==> self.live() === 0));
-    pub fn finish(self) -> (first: Raw<page, room>)
-        needs(@(self.live() === 0))
+    // empties it, for the next request or frame
+    pub fn reset(&mut self)
+        needs(@(self.live() === 0)) gives(@(final!(self).live() === 0));
+
+    // ends it
+    pub fn finish(self) -> (pages: B)
+        needs(@(k.room === 0), @(self.live() === 0));
+    pub fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
+        needs(@(room > 0 && k.page === page && k.room === room), @(self.live() === 0))
         gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align));
 }
-impl<k: ArenaKey, page: Loc, room: Nat> Allocator for Arena<k, page, room> {
+impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
     logic fn id() -> Issuer { Issuer::Ledger(k.loans) }
     ..
 }
+
+// An allocator that never has a page.
+pub struct NoPages {}
+impl Allocator for NoPages { logic fn id() -> Issuer { Issuer::Nobody } .. }
 ```
 
-The first page is whatever the caller has: a stack block, a static, pages
-from `mmap`, or a block from another allocator, which may be an arena. Its
-size and alignment are erased in `Raw`, so `new` takes them as numbers.
-When a page is full, the
-arena takes the next from `Global`, of twice the size or more and at least
-as large as the request. An
-allocation moves the arena's position in its page past the bytes it gives; a
-return subtracts one from the count of loans, and no
-memory is used again before the end. `finish` frees the later pages and
-gives the first one back whole, so the caller can end the `using` block it
-came from, release the static, or unmap it.
+**Where pages come from.** An arena takes its pages from an allocator `B`
+that its caller gives it, and does not know what it is: the heap, `mmap`,
+another arena, or a pool of the program's own. An allocation moves the
+arena's position in its page past the bytes it gives. When the page is full,
+the arena asks `B` for the next, of twice the size or, if a request needs
+more, of that size. If `B` has no room for that, it asks for what the request
+needs. If `B` has none either, the allocation fails and the arena is as
+before. The arena keeps its full pages in a list whose own memory comes from
+`B` too (`Vec`'s `Parts`, below).
 
-Code that is generic over `A: Allocator` cannot say what it leaves in an
-arena, because it does not know that `A` is one. Its caller learns that
-nothing is left from `is_unused`, a test of the count at run time, and so
-can prove what `finish` needs.
+**A first page of the caller's.** `start_in` begins in a page the caller has:
+a stack block, a static, pages from `mmap`, or a block from another allocator.
+The arena never frees that page. `finish_in` gives it back whole, so the
+caller can end the `using` block it came from, release the static, or unmap
+it. The page's size and alignment are erased in `Raw`, so `start_in` takes
+them as numbers. The key says which page it was, and `finish` is refused for
+an arena that has one, so the page is never lost.
 
-The arena needs no record at run time of where a page goes back: the first
-page has its own field, and every later one goes to `Global`. The key says it to
-proofs: `k.source` is the issuer that the caller's page came with. Later pages
-come from an *ambient* allocator only, because `Allocator::alloc` has one
-contract for every allocator and an arena cannot add a need to it. An arena
-that grows from another arena waits for a way to state that.
+**A fixed size.** `start_in(page, size, align, NoPages {})` is an arena that
+never grows and never touches the heap. `NoPages` answers each request with
+none. Nothing is ever issued by `Issuer::Nobody`, so its `free` cannot be
+called.
+
+**One lifetime.** A return subtracts one from the count of loans, and no
+memory is used again before the arena is reset or ends. `reset` empties the
+arena: it keeps the page it lends from now, which is the newest and as a rule
+the largest, and starts again at that page's beginning. It frees every other
+page it took from `B`. An arena that is reset once per request therefore soon
+has one page that holds a whole request, and calls `B` no more. `finish` frees
+every page it took from `B`, and gives `B` back.
+
+Both need a proof that nothing is lent. Code that is generic over
+`A: Allocator` cannot say what it leaves in an arena, because it does not
+know that `A` is one. Its caller learns that nothing is left from
+`is_unused`, a test of the count at run time.
+
+**The arena owns `B`.** `Allocator::alloc` has one contract for every
+allocator, so an arena cannot ask its caller for `B` there. The trait would
+have to name an inner allocator, and all code generic over `A` would need
+`&mut A` and `&mut A::Inner`, and one more for each arena inside an arena.
+Containers do not store their allocator because many of them share one. An
+arena has its own `B`, and an arena over `Global` stores nothing for it. While
+an arena takes pages from another arena, nothing else can allocate from that
+one. An allocator that borrows its parent can lift that later without a change
+to `Arena`.
+
+Two arenas of one key hold equal values of `B`, because `B` is `Fungible`
+too. So an arena is `Fungible` whatever `B` is.
 
 ### Two values held at once (`perm.fungible`)
 
@@ -557,7 +603,7 @@ The Lean model of the ledger is `lean/Proverb/Machine/Arena.lean`.
 
 ### Members that name their type's indices (`core.check.trait`)
 
-`Arena<k, page, room>::id()` is `Issuer::Ledger(k.loans)`: it names `k`, an
+`Arena<k, B>::id()` is `Issuer::Ledger(k.loans)`: it names `k`, an
 index of the implementation. `core.check.trait` rejected that, because a
 logical member is checked once as a term over types alone. It now says (the
 owner's decision, 2026-12-23): a logical member may name an index that the
@@ -582,6 +628,7 @@ sources that `System` and `Pages` name in `id()`: an opaque type has no
 complete constant to write in a spec. An allocator over a C source has the
 identity `Issuer::Direct(..)` of that source, and `Global::id()` is
 `System::id()` unless the program names another.
+No receipt has the issuer `Issuer::Nobody`, which `NoPages` names.
 An allocator written in Proverb has the identity `Issuer::Ledger(k)`, where
 `k` is a ledger it creates, so two arenas never share one and neither is ever
 taken for a C allocator.
@@ -722,6 +769,28 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
 
 ```
 
+An arena keeps a list of its full pages, in memory from `B`. Its state and the
+proofs about it know `B` only by its identity, so they are written and checked
+once for every `B`. `Parts` is a vector in that form, without its allocator's
+type:
+
+```
+pub struct Parts<T: ?Discard> { .. }              // linear
+impl<T: ?Discard> Parts<T> {
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
+    pub logic fn is_from(p: Snap<Self>, id: Issuer) -> Prop;   // its block, if any, is from `id`
+    pub fn new(id: Issuer) -> (p: Self);                       // no elements, no block
+}
+impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
+    pub fn into_parts(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(@(p.elems() === self.elems()), @(Parts::is_from(snap!(p), id)));
+    pub fn from_parts(p: Parts<T>, id: Issuer, kept: @(Parts::is_from(snap!(p), id)), named: @(A::id() === id))
+        -> (v: Self) gives(@(v.elems() === p.elems()));
+}
+```
+
+Only as a `Vec` over the same allocator can it grow or give its block back.
+
 Growing splits both runs at `len`, moves the two equal-length prefixes
 with the machine's typed `move` (`mach.model`), then rejoins each suffix
 unchanged. It returns the old block to `A` after every source slot is empty. A zero-sized `T` uses no
@@ -852,7 +921,7 @@ carries the Corp too.
 | `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
 | `mem.stack-block` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/stack-block-in-use.reject.prvb`, `litmus/allocator/stack-block-early-return.reject.prvb` |
 | `static.mut.block` | `litmus/allocator/static-block-arena.accept.prvb`, `litmus/allocator/static-block-other-static.reject.prvb` |
-| `mem.alloc.arena` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
+| `mem.alloc.arena` | `litmus/allocator/arena-from-allocator.accept.prvb`, `litmus/allocator/arena-in-arena.accept.prvb`, `litmus/allocator/arena-fixed-size.accept.prvb`, `litmus/allocator/arena-reset.accept.prvb`, `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb`, `litmus/allocator/arena-reset-in-use.reject.prvb`, `litmus/allocator/arena-finish-keeps-page.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb`, `litmus/allocator/birth-claim-from-c.reject.prvb` |
 | `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb`, `litmus/allocator/bytes-too-large.reject.prvb`, `litmus/allocator/zero-release.reject.prvb`, `litmus/allocator/zero-split.reject.prvb` |
@@ -889,7 +958,7 @@ shown here.
 | `heap.grant` | A Grant is made from Heap `Bytes` (`into_grant`) and given back to them (`from_grant`); `try_alloc`, `alloc` and `free` become `Box`'s and the allocators' business. Allocation still needs the root permission `Heap`. |
 | `perm.rules.validate-two.borrowed` | The sixth trusted step is One-or-two: from `&Share<C>(asset, a)` and `&Share<C>(asset, b)` it gives `@(a === b \|\| valid(join(a, b)))`, with no condition. Validate-two for borrowed shares follows from it, and still needs `a !== b`. |
 | `core.check.trait` | A generic implementation's witness may also mention each of its indices that an index of its receiver or arguments fixes. Selecting the implementation at types instantiates the witness with them. An index that only the trait's indices fix is not known where the implementation is selected, and a witness that mentions one is rejected. |
-| `mem.alloc.id` | An allocator's identity is an `Issuer`: `Direct(id)` for a C source, whose `AllocId` is a constant such as `SYS`, or `Ledger(k)` for an allocator written in Proverb, where `k` is the asset of the ledger it creates. |
+| `mem.alloc.id` | An allocator's identity is an `Issuer`: `Direct(id)` for a C source, whose `AllocId` is a constant such as `SYS`, or `Ledger(k)` for an allocator written in Proverb, where `k` is the asset of the ledger it creates. `Nobody` issues nothing: it is the identity of an allocator that never has memory. |
 | `mem.alloc.block` | An allocator written in Proverb gives `Lent<k, i, at, len, align>` in place of `Block`: loan `i` of its ledger. A C allocator's entry is the origin of its `Fresh`. The borrower holds either one in a `Receipt`. |
 | `mem.alloc.ledger` | The record maps serial numbers to loans, each a location, a length and the alignment of its block. The allocator holds `Ledger<k, out>`; `lend` adds an entry and `settle` removes it. |
 | `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
@@ -938,6 +1007,13 @@ shown here.
 - **State the law over `&mut Self` and `&Self`.** The two arguments could
   not be one value, but a caller that holds two shared borrows could not
   use it.
+- **An arena over `Global` only, with a page of the caller's first.** The first
+  version of this section. An arena could then not grow from `mmap`ed pages or
+  from another arena, and none had a fixed size.
+- **An arena that never allocates, and is handed each page.** When a `Vec`
+  inside a library call fills the last page, nobody there can hand over
+  another, so the call fails.
+- **An arena that takes `B` through `needs`.** See "The arena owns `B`".
 - **Two forms, as Zig's `ArrayList` and `ArrayListUnmanaged`.** A linear
   allocator-taking form ended by hand, plus a `Global`-only wrapper with
   `Drop`. Two types for one thing; with `drop` able to need the
@@ -955,6 +1031,12 @@ shown here.
 - Zig passes an allocator to every allocating call (`ArrayListUnmanaged`),
   and stores it only in managed containers; the unmanaged form is the
   one this RFC keeps, with Proverb's `needs` finding the allocator.
+- Arenas: Zig's `ArenaAllocator` grows from any allocator it is given and
+  can keep its memory on a reset, and `FixedBufferAllocator` never grows. C++'s
+  `monotonic_buffer_resource` starts in a buffer of the caller's and then asks
+  an upstream resource, which may be one that always fails. Odin's `Arena` has
+  the same three kinds. Rust's `bumpalo` grows from the global heap, and its
+  `reset` keeps the newest chunk.
 - Odin's implicit `context.allocator` is an ambient allocator found at
   the call, as `Global` is here, though Odin's can be swapped at run
   time.

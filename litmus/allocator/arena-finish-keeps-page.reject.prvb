@@ -1,0 +1,18 @@
+//~ question: Is ending an arena without taking back the page it was given rejected?
+//~ spec: mem.alloc.arena
+//~ rfc: 0090
+
+use foundation::mem::Loc;
+use std::alloc::{Arena, NoPages, Raw};
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+
+fn lose<a: Loc>(page: Raw<a, 64>, big: @(16 <= page.bytes.align())) needs(&Heap, &Abort) {
+    let (k, arena) = Arena::start_in(page, 64, 16, NoPages {});
+    if !arena.is_unused() { abort() }
+    let _none = arena.finish(); //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: nobody would hold the page any more, so it could never go back to where it came from

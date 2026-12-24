@@ -58,7 +58,7 @@ are read through logic accessors. `Heap::adopt` needs the root permission
 the interval and a sealed linear `Receipt<a, n>` holding the unsplit `Born`
 record. A receipt's `issuer` says who takes the bytes back: `Direct(from)`,
 the source that the `Fresh` names, or `Ledger(k)`, an allocator written in
-Proverb. `Heap::release<a, n, al, from>` consumes a receipt whose issuer is
+Proverb; never `Nobody`. `Heap::release<a, n, al, from>` consumes a receipt whose issuer is
 `Direct(from)` and the matching whole uncarved interval, both of block
 alignment `al`, to restore the `Fresh<a, n, al, from>`.
 A prefix or interior interval cannot release the backing allocation.
@@ -81,14 +81,22 @@ gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
 
 r[mem.alloc.arena]
-`std::alloc::Arena<k, page, room>` is a linear allocator made from a
-`Raw<page, room>` that its caller gives it, its first page. Its identity is
-`Ledger(k.loans)`, the ledger it creates. When its current page cannot hold a
-request, it takes another from `Global` that can. A returned allocation is
-not reused. `is_unused` tests at run time that no allocation is still out,
-`live() === 0`. `finish` needs that fact; it
-returns every later page to `Global` and gives back the `Raw<page, room>`
-whole, with a receipt whose issuer is `k.source`, the one it came with.
+`std::alloc::Arena<k, B>` is a linear allocator that owns the allocator `B`
+its pages come from. Its identity is `Ledger(k.loans)`, the ledger it
+creates. `new` starts it without a page. `start_in` starts it in a
+`Raw<page, room>` of its caller's, whose place, size, issuer and block
+alignment are `k.page`, `k.room`, `k.source` and `k.align`; `k.room` is 0 for
+an arena from `new`. When its current page cannot hold a request, it takes
+another from `B` that can, and the request fails, with the arena unchanged, if
+`B` has none. A returned allocation is not reused before a reset. `is_unused`
+tests at run time that no allocation is still out, `live() === 0`. `reset`,
+`finish` and `finish_in` need that fact. `reset` keeps the current page and the
+caller's, returns every other page to `B`, and lends the kept memory again.
+`finish` needs `k.room === 0`; it returns every page to `B` and gives back `B`.
+`finish_in` does the same for an arena from `start_in`, and also gives back its
+`Raw<page, room>` whole, with a receipt whose issuer is `k.source`.
+`std::alloc::NoPages` is an allocator whose every request fails; its identity
+is `Nobody`, which no receipt names.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only

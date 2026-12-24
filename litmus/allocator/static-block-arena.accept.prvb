@@ -3,7 +3,7 @@
 //~ rfc: 0090
 
 use foundation::logical::trans;
-use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
 use std::mem::StaticBlock;
 use std::ops::assert;
 use std::perm::{Abort, Globals, Heap};
@@ -30,12 +30,12 @@ fn main() -> u32 needs(Heap, Abort, Globals) {
             let page = snap!(first);
             let from: @(page.ticket.issuer() === Issuer::Direct(POOL.id())) = _;
             let of: @(page.bytes.block_align() === 4096) = _;
-            let (k, mut arena) = Arena::new(first, 4096, 4096);
+            let (k, mut arena) = Arena::start_in(first, 4096, 4096, Global {});
             let source: @(k.source === Issuer::Direct(POOL.id())) = trans(_, from);
             let whole: @(k.align === 4096) = trans(_, of);
-            let sum = fill<Arena<k, a, 4096>>();
+            let sum = fill<Arena<k>>();
             assert(arena.is_unused());
-            let first = arena.finish();
+            let (first, _global) = arena.finish_in<a, 4096>();
             let issued: @(first.ticket.issuer() === Issuer::Direct(POOL.id())) = trans(_, source);
             let aligned: @(first.bytes.block_align() === 4096) = trans(_, whole);
             let (p, block) = first.release<4096, {POOL.id()}>();

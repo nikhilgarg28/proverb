@@ -1,21 +1,23 @@
-//~ question: Is ending an arena rejected while a box is still in it?
+//~ question: Is ending an arena rejected while a list still holds memory of it?
 //~ spec: mem.alloc.arena
 //~ rfc: 0090
 
-use foundation::mem::Loc;
-use std::alloc::Raw;
+use std::alloc::Global;
 use std::arena::{Arena, ArenaKey};
-use std::boxed::Box;
-use std::perm::Heap;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
 
-fn end<k: ArenaKey, a: Loc>(mut arena: Arena<k, a, 64>)
-    -> (first: Raw<a, 64>, b: Result<Box<u32, Arena<k, a, 64>>, u32>)
-    needs(&Heap)
+fn end<k: ArenaKey>(arena: Arena<k>, own: @(k.room === 0))
+    -> (list: Vec<u32, Arena<k>>, pages: Global)
+    needs(&Heap, &Abort)
 {
-    let b = Box<u32, Arena<k, a, 64>>::try_new_in(7);
-    (arena.finish(), b) //~ error[P0312]: cannot prove
+    let mut arena = arena;
+    let mut list: Vec<u32, Arena<k>> = Vec::new();
+    let kept = list.try_push(7).is_ok();
+    let pages = arena.finish(); //~ error[P0312]: no fact in scope proves what this needs
+    (list, pages)
 }
 
 fn main() -> u32 { 0 }
 
-//~ if-run: the box would point into a page its owner has taken back
+//~ if-run: the list would point into a page that went back to the heap
