@@ -1,3 +1,4 @@
+//~ exit 42
 // A law of a trait may say more about a member than that it holds: that it
 // does not, or what follows from it for every value.
 
