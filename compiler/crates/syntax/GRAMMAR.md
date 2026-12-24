@@ -25,8 +25,8 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `_`. `_` alone is not a name.
 - Keywords: `as break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted type unfold union use using
-  where while`.
+  rewrite self Self static struct trait true trusted try type unfold union use
+  using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
@@ -132,7 +132,8 @@ also describe a hidden type with bounds. Resolution distinguishes these.
 
 ```
 pattern     = alternative (`|` alternative)*
-alternative = name `@` alternative | pattern1 (`@` (name | `_`))?
+alternative = name `@` alternative | pattern1 (`@` proof-names)?
+proof-names = name | `_` | `(` list(name | `_`) `)`                   -- at least one
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? alternative
             | `(` list(pattern | `..`) `)`
@@ -168,7 +169,7 @@ rewrite's, even when the right side ends in a `prove!`, a quantifier or a
 closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
-`loop`, `for`, `using .. { }`, a block) needs no `;` as a statement.
+`loop`, `for`, `using .. { }`, `try`, a block) needs no `;` as a statement.
 
 ## Expressions
 
@@ -222,6 +223,7 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `loop` gives? block
             | `for` pattern bindings? `in` expr gives? block (`else` block)?
             | `using` (`<` alternative `>`)? expr (`as` alternative)? block
+            | `try` block                    -- where the `?`s in it go
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
@@ -461,6 +463,10 @@ fn walk(xs: Items) {
     loop gives(@(true)) {
         break # (proof);
     }
+    let sum: Option<u32> = try {
+        let x # known = first(xs)?;
+        x + second(xs)?
+    };
     if ok: (h: valid(x)) && ready {
         return x;
     } else {
@@ -524,6 +530,7 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
+    prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;

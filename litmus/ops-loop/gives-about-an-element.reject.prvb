@@ -1,0 +1,11 @@
+//~ question: Is a loop that gives a proof about `xs[at]` refused where a `break` leaves `at` out of range?
+//~ spec: ops.loop.gives
+
+fn find(xs: &[u32]) needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let _ # (same) = loop gives(@(xs[at] === xs[at])) {
+        at = xs.len();
+        break; //~ error[P0312]: no fact in scope proves what this needs
+    };
+}
+//~ if-run: gives a fact about an element that `xs` does not have

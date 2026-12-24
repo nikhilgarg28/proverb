@@ -1,0 +1,15 @@
+//~ question: Does a hole replace along the equation of the models inside what is to be proved?
+//~ spec: logic.hole.fact, logic.eq.replace
+//~ rfc: 0110
+
+use std::logical::ModelOf;
+
+logic fn weight<T>(_m: ModelOf<T>) -> Nat {
+    7
+}
+
+fn inside<T>(a: &T, b: &T)
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(weight<T>(a) <= weight<T>(b)); //~ error[P0312]: cannot prove
+}

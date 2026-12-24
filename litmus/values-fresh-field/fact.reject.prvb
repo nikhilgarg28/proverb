@@ -1,0 +1,12 @@
+//~ question: Is only what the call promises known of a field read straight off it?
+//~ spec: values.place.fresh.known
+//~ rfc: 0100
+
+struct Count { n: u32, m: u32 }
+
+fn make(k: u32) -> (c: Count) gives(@(c.n === k)) { Count { n: k, m: k } }
+
+fn held(k: u32) needs(@(k < 10)) {
+    let x = make(k).m;
+    prove!(x < 10); //~ error[P0312]: nothing says what `m` is
+}

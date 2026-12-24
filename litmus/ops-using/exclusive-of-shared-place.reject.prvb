@@ -1,0 +1,13 @@
+//~ question: Can a `ScopeMut` held by `&` be entered?
+//~ spec: ops.using.exclusive
+//~ rfc: 0087
+
+use std::lifetime::LendingMut;
+
+fn enter(s: &LendingMut<u32>) {
+    using s as mut r { //~ error[P0210]: `s` is held by `&`
+        r.deref_mut() = 1u32;
+    }
+}
+
+fn main() {}

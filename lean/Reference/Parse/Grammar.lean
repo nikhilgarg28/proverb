@@ -322,13 +322,13 @@ def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
       "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
-      "Forall", "Exists", "Prove", "Unfold", "Using", "SelfLower", "SelfUpper", "Lt"])
+      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try"]
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
@@ -426,6 +426,8 @@ def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   -- counted where the names are resolved (`logic.strategy.names`)
+   ("names", "NamesExpr", .exprs 0 1000000000),
    ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
    ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
@@ -491,18 +493,6 @@ def cfgArguments (text : ByteArray) : Bool :=
     let j := if kind j == "Comma" then j + 1 else j
     kind j == "Eof"
 
-
-/-- Whether the proof after `by` starts with the name of a procedure,
-`compute` or `linear` (`logic.prove`). -/
-def atProcedure : P Bool := do
-  return (← atWord 0 "compute") || (← atWord 0 "linear")
-
-/-- A proof that is a procedure's name alone, one word with nothing after
-it, is a `ComputeProof`. -/
-def procedure (named : Bool) (start : Nat) (proof : Nat) : P Unit := do
-  if named && (← get).pos == start + 1 then
-    let p ← openBefore proof
-    discard <| close p "ComputeProof"
 
 mutual
 
@@ -1239,7 +1229,11 @@ partial def pat : P Nat := do
     if ← atPatStart then discard pat else expected
     close m "BindPat"
   else
-    if !(← eat "Ident") then
+    -- one name for the proof, or `(h1, .., hn)`, one for each part
+    -- (`logic.prop.match.parts`)
+    if (← at_ "LParen") && (← nth 1) != "RParen" then
+      listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+    else if !(← eat "Ident") then
       if !(← eat "Underscore") then expected
     close m "WitnessPat"
 
@@ -1482,15 +1476,11 @@ partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
     fail PROOF_ENDS (← tok 0).start
   return done
 
-/-- The proof after a `by` (`ops.by`): a postfix expression, `_`, `compute`
-or `linear`. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
+/-- The proof or strategy after a `by` (`ops.by`): `_` or a postfix
+expression. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
 partial def proofAfterBy : P Unit := do
   if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
-  else
-    let start := (← get).pos
-    let named ← atProcedure
-    let proof ← withOuterBy postfixExpr
-    procedure named start proof
+  else discard <| withOuterBy postfixExpr
 
 /-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
 nothing for a hole. `using` there is a spelling Proverb no longer has. -/
@@ -1760,6 +1750,11 @@ partial def atom : P Nat := do
     if ← at_ "Semi" then expected
     body
     close m "UsingExpr"
+  -- `try { body }`: the local destination of the `?`s in it (`ops.try.block`)
+  | "Try" =>
+    bump
+    body
+    close m "TryBlockExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
     bump
@@ -1776,10 +1771,7 @@ partial def atom : P Nat := do
     -- `by`, leaves the `by` after it to that construct
     if !(← outerBy) && (← atWord 0 "by") then
       bump
-      let start := (← get).pos
-      let named ← atProcedure
-      let witness ← exprBp 0
-      procedure named start witness
+      discard <| exprBp 0
     close m "ProveExpr"
   | _ => abandon; expected
 

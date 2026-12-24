@@ -37,6 +37,7 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and to logical indices, which are terms. `logical` is a logical
 type in a field or parameter position. -/
@@ -57,12 +58,18 @@ inductive CTy (Tm LT : Type) where
   types are propositions, ascending, as a struct's `proofs`
   (`types.tuple.dependent`). -/
   | tuple (elems : List (CTy Tm LT)) (proofs : List Nat := [])
-  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- A struct, enum or union applied to types and indices, with the
+  evidence of the declaration's bounds at those types, bound by bound
+  (`core.check.evidence`, RFC 0089). -/
+  | named (name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   /-- `fn(M T, ..) -> T`; the modes and the types are lists of one length. -/
   | fnPtr (modes : List Mode) (params : List (CTy Tm LT)) (ret : CTy Tm LT)
   | externFn (params : List (CTy Tm LT)) (ret : CTy Tm LT)
-  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`). -/
-  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm)
+  /-- `I::N<T, U..; u..; t..>`, with the receiver first (`core.ty.assoc`),
+  and at a receiver that is not a type parameter or an associated type of
+  one, the receiver's evidence for the trait, `<X as I>::N[e]`, by which
+  it normalizes (`core.check.evidence`, RFC 0089). -/
+  | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT))
   | never
   | param (name : String)
   | logical (ty : LT)
@@ -75,7 +82,23 @@ inductive CTy (Tm LT : Type) where
   variable `anyLogical d j` (`d = 0` for the innermost). -/
   | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
       (body : CTy Tm LT)
-  deriving Inhabited
+
+/-- Evidence that a requirement `X: I<B..; t..>` holds
+(`core.check.evidence`): an implementation by name, at its type parameters'
+types and its logical indices, with the evidence of its requirements (each
+bound of each of its type parameters, in declaration order); or a bound in
+scope, `k`-th of those its receiver has (a type parameter, or an associated
+type of one), followed along `via`, each step the position of a supertrait
+in the trait's list. Elaboration writes it; Core checks it and selects
+nothing. -/
+inductive Ev (Tm LT : Type) where
+  | impl (name : String) (types : List (CTy Tm LT)) (indices : List Tm) (reqs : List (Ev Tm LT))
+  | bound (recv : CTy Tm LT) (k : Nat) (via : List Nat)
+end
+
+instance {Tm LT : Type} : Inhabited (CTy Tm LT) := ⟨.never⟩
+instance {Tm LT : Type} : Inhabited (Ev Tm LT) := ⟨.bound .never 0 []⟩
+
 
 /-- The name by which a trait value type's body writes its type binder `i`,
 `d` trait value types out (`core.any.type`). No source name has this form. -/
@@ -164,7 +187,7 @@ inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
   | move (p : Place Tm LT)
   | const (c : Const)
-  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
+  | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
 
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
@@ -216,6 +239,10 @@ structure Target (Tm LT : Type) where
   callee : Callee Tm LT
   types : List (CTy Tm LT) := []
   indices : List Tm := []
+  /-- The evidence for each bound of the callee's type parameters at
+  `types`, in declaration order, after, for a trait member, the receiver's
+  `Self: I` (`core.check.call`, `core.check.evidence`). -/
+  evidence : List (Ev Tm LT) := []
 
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where
@@ -244,9 +271,12 @@ inductive RVal (Tm LT : Type) where
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
   (`core.check.replace`). -/
   | replace (p : Place Tm LT) (o : Operand Tm LT)
-  /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
-  witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
-  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
+  /-- `Any<|..| T>[C..; t..; e..](o)`: a trait value of type `ty` with its
+  type witnesses `C..`, logical witnesses `t..` and the evidence `e..` that
+  each type witness meets each bound of its binder, binder by binder
+  (`core.any.construct`, `core.check.evidence`). -/
+  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (evidence : List (Ev Tm LT))
+      (o : Operand Tm LT)
   /-- `o by (t..)` at `ty` (`logic.transport`): `o`, moved, at a type that is
   `o`'s but for its logical indices; each index that differs is equal by
   one of the proofs, in order. -/
@@ -321,10 +351,9 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..) pin q; s`: the place `q` of the
-  result (`v` or one of its fields) stays held by `&` until the exit call
-  moves it (`core.check.enter.pinned`, RFC 0080 D8). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (pin : Place Tm LT) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -454,9 +483,10 @@ def Intrinsic.proved : Intrinsic → Bool
   | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
-(`core.syntax.functions`). A function that implements `Scope::enter` or
-`Scope::exit` says so (`core.check.enter`), and so does a function with the
-C ABI (`core.check.fn-address`, `core.check.foreign`). -/
+(`core.syntax.functions`). A function with the C ABI says so
+(`core.check.fn-address`, `core.check.foreign`); whether it implements
+`Scope::enter` or `Scope::exit` comes from the implementations
+(`core.check.enter`). -/
 structure FnSig (Tm LT : Type) where
   typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
@@ -470,10 +500,6 @@ structure FnSig (Tm LT : Type) where
   them before the result, whose type may name them
   (`core.check.call`). Only a function with no body has any. -/
   results : Nat := 0
-  /-- An entry names its matching exit. The exit is instantiated with
-  the entry's arguments and the freshly bound key. -/
-  scopeEnter : Option String := none
-  scopeExit : Bool := false
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false
@@ -493,6 +519,17 @@ structure FnSig (Tm LT : Type) where
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
+
+/-- What the type of a struct's field calls an earlier field `f`, or a
+component of a tuple an earlier one, outside the struct
+(`core.syntax.decls`): no program binds a name spelled so
+(`core.syntax.functions`), and an argument put in for a parameter of the
+struct is never taken for a field. -/
+def fieldName (f : String) : String := "field " ++ f
+
+/-- A name kept for what `finalName` and `fieldName` name. -/
+def reservedName (x : String) : Bool :=
+  x.startsWith (finalName "") || x.startsWith (fieldName "")
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

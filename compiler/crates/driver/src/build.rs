@@ -611,11 +611,12 @@ fn emit(
                         source
                     } else {
                         let optimize = if options.release { "-O2" } else { "-O0" };
+                        let [standard, probes] = proverb_backend_c::COMPILER_FLAGS;
                         if pinned_exe {
                             let executable = scratch.path.join("program");
                             timings.measure("c-compile-and-link", || {
                                 gcc(
-                                    &["-std=c11", optimize, "-fPIC"],
+                                    &[standard, probes, optimize, "-fPIC"],
                                     &source,
                                     &executable,
                                     "C compilation and linking",
@@ -626,7 +627,7 @@ fn emit(
                             let object = scratch.path.join("program.o");
                             timings.measure("c-compile", || {
                                 gcc(
-                                    &["-std=c11", optimize, "-fPIC", "-c"],
+                                    &[standard, probes, optimize, "-fPIC", "-c"],
                                     &source,
                                     &object,
                                     "C compilation",
@@ -640,6 +641,7 @@ fn emit(
                     let native = proverb_backend_llvm::NativeOptions {
                         optimize: options.release,
                         retain_ir: options.emit == Emit::LlvmIr,
+                        cpu: options.target_cpu.unwrap_or_default(),
                     };
                     let started = std::time::Instant::now();
                     let result = match entry {

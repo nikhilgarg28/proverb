@@ -84,8 +84,15 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv};\n\
-         use std::option::Option;\n",
+         use std::logical::{PartialEquiv, Equiv, ExactEquiv};\n\
+         use std::option::Option;\n\
+         use std::proof::Goal;\n\
+         \n\
+         // `&&` taken apart and put together. The laws below name each part\n\
+         // with these: a `_` for each would read every fact before it.\n\
+         logic fn init<p: Prop, q: Prop>(h: @(p && q)) -> @(p) { _ }\n\
+         logic fn last<p: Prop, q: Prop>(h: @(p && q)) -> @(q) { _ }\n\
+         logic fn both<p: Prop, q: Prop>(x: @(p), y: @(q)) -> @(p && q) { _ }\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
@@ -186,12 +193,88 @@ fn tuple_impls(n: usize) -> String {
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
     };
+    // the laws (`gen.std.logical.laws`): open the relation on each side,
+    // then each component's own law
+    let by_search =
+        "        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))\n";
+    let open = |x: &str, y: &str| format!("unfold!(<Self as PartialEquiv>::equiv({x}, {y}))");
+    // the first `k` components of `x` and `y`, each equal
+    let chain = |x: &str, y: &str, k: usize| {
+        let terms: Vec<_> = (0..k).map(|i| format!("{x}.{i} == {y}.{i}")).collect();
+        terms.join(" && ")
+    };
+    // `h : x == y` opened, as `{h}{n}`
+    let opened = |h: &str, x: &str, y: &str| {
+        format!(
+            "        let {h}_open: @({}) = {h};\n        let {h}{n}: @({}) = {h}_open;\n",
+            open(x, y),
+            chain(x, y, n)
+        )
+    };
+    // `{h}{n}` as a fact `{h}_{i}` for each component
+    let parts = |h: &str, x: &str, y: &str| -> String {
+        let mut out = String::new();
+        for k in (0..n).rev() {
+            if k == 0 {
+                out.push_str(&format!("        let {h}_0: @({x}.0 == {y}.0) = {h}1;\n"));
+                break;
+            }
+            out.push_str(&format!(
+                "        let {h}_{k}: @({x}.{k} == {y}.{k}) = last({h}{});\n\
+                 \x20       let {h}{k}: @({}) = init({h}{});\n",
+                k + 1,
+                chain(x, y, k),
+                k + 1
+            ));
+        }
+        out
+    };
+    // `x == y` from each component's own law, `law(i)`, over the facts
+    // `known`. Those facts end with their block: the last step, which
+    // closes the relation, reads only what it needs.
+    let whole = |known: &[(&str, &str, &str)], x: &str, y: &str, law: &dyn Fn(usize) -> String| {
+        if n == 0 {
+            return by_search.to_string();
+        }
+        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
+        out.push_str(&format!("        let r: @({}) = {{\n", chain(x, y, n)));
+        out.extend(known.iter().map(|(h, x, y)| parts(h, x, y)));
+        for i in 0..n {
+            out.push_str(&format!(
+                "        let e{i}: @({x}.{i} == {y}.{i}) = {};\n",
+                law(i)
+            ));
+        }
+        out.push_str(&format!("        let r1: @({}) = e0;\n", chain(x, y, 1)));
+        for k in 1..n {
+            out.push_str(&format!(
+                "        let r{}: @({}) = both(r{k}, e{k});\n",
+                k + 1,
+                chain(x, y, k + 1)
+            ));
+        }
+        out + &format!(
+            "        r{n}\n        }};\n        prove!({}) by r\n",
+            open(x, y)
+        )
+    };
+    let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
+        format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
+    });
+    let trans = whole(&[("h1", "a", "b"), ("h2", "b", "c")], "a", "c", &|i| {
+        format!("A{i}::trans(a.{i}, b.{i}, c.{i}, h1_{i}, h2_{i})")
+    });
+    let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
         "{relation_head}\n\
          \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
          \x20   {{\n{relation}    }}\n\
+         \n\
+         \x20   logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {{\n{symm}    }}\n\
+         \n\
+         \x20   logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {{\n{trans}    }}\n\
          }}\n\
          \n\
          {eq_head}\n\
@@ -200,7 +283,14 @@ fn tuple_impls(n: usize) -> String {
          \x20   {{\n{eq_body}    }}\n\
          }}\n\
          \n\
-         {reflexive_head}}}\n\
+         {reflexive_head}\n\
+         \x20   logic fn refl(a: Self) -> @(a == a) {{\n{refl_body}    }}\n\
+         }}\n\
+         \n\
+         {exact_head}\n\
+         \x20   logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {{\n{exact_body}    }}\n\
+         }}\n\
+         \n\
          {eqv_head}}}\n\
          \n\
          {po_head}\n\
@@ -216,6 +306,32 @@ fn tuple_impls(n: usize) -> String {
         relation_head = head("PartialEquiv", "PartialEquiv"),
         eq_head = head("PartialEq", "PartialEq"),
         reflexive_head = head("Equiv", "Equiv"),
+        exact_head = head("ExactEquiv", "ExactEquiv"),
+        refl_body = refl,
+        exact_body = if n == 0 {
+            by_search.to_string()
+        } else {
+            // each component's law, then the tuple of the components, which
+            // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
+            let tuple = |x: &str| {
+                let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
+                if n == 1 {
+                    format!("({},)", xs[0])
+                } else {
+                    format!("({})", xs.join(", "))
+                }
+            };
+            format!(
+                "{}{}{}        let g: @({} === {}) = _;\n        g\n",
+                opened("h", "a", "b"),
+                parts("h", "a", "b"),
+                (0..n)
+                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, h_{i});\n"))
+                    .collect::<String>(),
+                tuple("a"),
+                tuple("b")
+            )
+        },
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
@@ -289,38 +405,67 @@ pub fn stale(root: &Path) -> Vec<String> {
     }
 }
 
+/// Names of the prelude, each with its module of `std`.
+type Names = std::collections::BTreeSet<(String, String)>;
+
+/// The names of a row "names | module", which a third cell may follow, and
+/// whether one does.
+fn prelude_row(row: &str) -> Option<(Names, bool)> {
+    let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+    let (names, module, rfc) = match cells.as_slice() {
+        [names, module] => (names, module, false),
+        [names, module, _rfc] => (names, module, true),
+        _ => return None,
+    };
+    let module = module.strip_prefix("`std::")?.strip_suffix('`')?;
+    let names = names.split(',').map(|n| n.trim().trim_matches('`'));
+    let names = names.map(|n| (n.to_string(), module.to_string()));
+    Some((names.collect(), rfc))
+}
+
+/// The rows that `chapter`, which states the rules of an RFC until they are
+/// built, says the table of `mod.prelude` gains, each in quotes.
+fn prelude_gains(chapter: &str) -> Names {
+    chapter
+        .split("\n\n")
+        .filter(|p| p.starts_with("`mod.prelude`"))
+        .flat_map(|p| p.split('"').skip(1).step_by(2))
+        .filter_map(prelude_row)
+        .flat_map(|(names, _)| names)
+        .collect()
+}
+
 /// Where the compiler's table of the prelude and the specification's
 /// (`mod.prelude`) differ: a name each has that the other has not, or has
-/// in another module.
+/// in another module. The compiler may have the names that an accepted RFC
+/// adds when its build lands, or not have them yet: those of the rule's
+/// second table, whose rows also name an RFC, and those that the RFC's own
+/// chapter says the table gains.
 pub fn prelude_differs(root: &Path) -> Vec<String> {
     let spec = fs::read_to_string(root.join("spec/16-modules.md")).unwrap_or_default();
-    let mut lines = spec.lines().skip_while(|l| l.trim() != "r[mod.prelude]");
-    let mut written = std::collections::BTreeSet::new();
-    let mut in_table = false;
-    for line in lines.by_ref().skip(1) {
-        let line = line.trim();
-        if !line.starts_with('|') {
-            if in_table {
-                break;
-            }
-            continue;
-        }
-        in_table = true;
-        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let [names, module] = cells.as_slice() else {
-            continue;
-        };
-        let Some(module) = module
-            .strip_prefix("`std::")
-            .and_then(|m| m.strip_suffix('`'))
-        else {
-            continue;
-        };
-        for name in names.split(',').map(|n| n.trim().trim_matches('`')) {
-            written.insert((name.to_string(), module.to_string()));
+    let mut written = Names::new();
+    let mut being_built = Names::new();
+    let rule = spec.lines().map(str::trim);
+    let rule = rule.skip_while(|l| *l != "r[mod.prelude]").skip(1);
+    for line in rule.take_while(|l| !l.starts_with("r[")) {
+        match line.starts_with('|').then(|| prelude_row(line)).flatten() {
+            Some((names, false)) => written.extend(names),
+            Some((names, true)) => being_built.extend(names),
+            None => {}
         }
     }
-    let compiler: std::collections::BTreeSet<(String, String)> = proverb_resolve::names::PRELUDE
+    let rfcs = crate::rfc::read(root, &mut crate::Report::default());
+    for path in crate::repo::files(&root.join("spec"), "md") {
+        let chapter = fs::read_to_string(path).unwrap_or_default();
+        let title = chapter.lines().next().unwrap_or_default();
+        let accepted = |r: &crate::rfc::Rfc| {
+            r.status == "accepted" && title.ends_with(&format!("(RFC {})", r.number))
+        };
+        if rfcs.iter().any(accepted) {
+            being_built.extend(prelude_gains(&chapter));
+        }
+    }
+    let compiler: Names = proverb_resolve::names::PRELUDE
         .iter()
         .map(|(n, m)| (n.to_string(), m.to_string()))
         .collect();
@@ -333,12 +478,26 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
             "`mod.prelude` has `{n}` in `std::{m}`, and the compiler's prelude (compiler/crates/resolve/src/names.rs) does not"
         ));
     }
-    for (n, m) in compiler.difference(&written) {
+    for (n, m) in compiler
+        .difference(&written)
+        .filter(|name| !being_built.contains(*name))
+    {
         out.push(format!(
             "the compiler's prelude has `{n}` in `std::{m}`, and `mod.prelude` does not"
         ));
     }
     out
+}
+
+#[test]
+fn a_chapter_says_what_the_prelude_gains() {
+    let chapter = "# 9. Proposed: x (RFC 0009)\n\n`mod.prelude`: the table gains the row \
+        \"`check`, `compute` | `std::proof`\".\n\n`mod.check` gains \"`other` | `std::x`\".\n";
+    let name = |n: &str| (n.to_string(), "proof".to_string());
+    assert_eq!(
+        prelude_gains(chapter),
+        Names::from([name("check"), name("compute")])
+    );
 }
 
 #[test]

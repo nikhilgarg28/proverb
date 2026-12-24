@@ -176,7 +176,11 @@ r[perm.tuple]
 Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and
 a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty
 tuple and is always satisfied. One shared permission may satisfy several
-positions of a tuple. A tuple of permissions is needed shared only.
+positions of a tuple. A tuple of permissions that a tuple scope's `enter`
+gives is owned: each component is a permission of its own, which the
+component's `exit` consumes ([ops.using.deed](06-operations.md),
+[core.check.enter.tuple](13-core.md)). Any other tuple of permissions is
+needed shared only.
 
 r[perm.lookup.normalize]
 When a call needs a permission whose type is an associated type of a known

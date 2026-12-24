@@ -1,6 +1,7 @@
 name: runtime benchmarks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -8,14 +9,15 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request's branch supersedes the run in progress.
-# Runs on main are never cancelled.
+# As in ci.yml: a newer push to a pull request's branch, or closing or
+# merging it, supersedes the run in progress. One on main is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 jobs:
   correctness:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,8 +26,8 @@ jobs:
         with:
           workspaces: compiler
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install LLVM
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Test benchmark tooling and negative controls
         run: python3 -m unittest discover -s perf/runtime -p 'test_*.py'
       - name: Build compiler
@@ -47,9 +49,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - name: Install measurement dependencies on hosted runner
         if: vars.RUNTIME_BENCH_RUNNER == ''
-        run: sudo apt-get update && sudo apt-get install -y libllvm19 valgrind linux-tools-generic
+        run: sudo apt-get update && sudo apt-get install -y valgrind linux-tools-generic
       - name: Build compiler
         working-directory: compiler
         run: cargo build --release -p proverb-driver

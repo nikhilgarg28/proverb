@@ -15,10 +15,10 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod growth;
 pub mod identity;
 pub mod items;
 pub mod keys;
-mod lending;
 pub mod logical_access;
 mod members;
 mod projection;
@@ -31,10 +31,11 @@ pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
+pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
@@ -434,13 +435,13 @@ fn body_context<'r>(
     foreign: &'r foreign::Values<'r>,
     locals: bool,
 ) -> check::Cx<'r> {
-    let resolved = reader.resolved();
-    let protocols = ["lend", "lend_mut"].map(|name| lending::protocol(resolved, sigs, name));
+    let world = &reader.resolved().world;
     check::Cx {
+        shared_reference: world.lang_item("ref"),
+        mutable_reference: world.lang_item("ref_mut"),
         foreign,
         reader,
         sigs,
-        protocols,
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
@@ -548,6 +549,12 @@ fn run(
             .iter()
             .filter(|(_, s)| !skipped(s.file))
             .map(|(&id, _)| id)
+            .chain(
+                sigs.props
+                    .iter()
+                    .filter(|&(&id, p)| p.arms.is_some() && !skipped(resolved.world.item(id).file))
+                    .map(|(&id, _)| id),
+            )
             .collect();
         struct_items.sort_by_key(|id| id.0);
         jobs.extend(struct_items.into_iter().map(Job::Struct));
@@ -560,7 +567,7 @@ fn run(
             Job::Struct(id) => {
                 return identities
                     .item_identity(id)
-                    .unwrap_or_else(|| identities.file(sigs.adts[&id].file));
+                    .unwrap_or_else(|| identities.file(resolved.world.item(id).file));
             }
         };
         identities
@@ -660,6 +667,7 @@ fn run(
                 let mut associated = Vec::new();
                 match header {
                     typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
+                    typed_out::Header::Prop(id) => result = check::props::check_prop(&cx, id),
                     typed_out::Header::Impl(i) => {
                         for k in 0..sigs.impls[i].associated.len() {
                             let r = check::check_associated(&cx, ImplId(i as u32), k);
@@ -683,6 +691,16 @@ fn run(
             Job::Associated(i, k) => {
                 return (
                     check::check_associated(&cx, ImplId(i as u32), k),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            Job::Struct(id) if sigs.props.contains_key(&id) => {
+                return (
+                    check::props::check_prop(&cx, id),
                     None,
                     None,
                     None,
@@ -1219,6 +1237,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
+    let growing = growth::check(reader, sigs);
+    sigs.diags.extend(growing);
     let (mut finite, inline) = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner
@@ -1285,7 +1305,7 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
                 }
                 continue;
             }
-            let Kind::Associated(owner, token, _) = sigs.interner.global_kind(entry.ty) else {
+            let Kind::Associated(owner, token, ..) = sigs.interner.global_kind(entry.ty) else {
                 continue;
             };
             let Some(member) = sigs
@@ -1437,7 +1457,7 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Adt(id, _) if logical_adt(id) => Some(arg),
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
-        Kind::Associated(tr, _, _) if Some(tr) == model_trait => Some(arg),
+        Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
         _ => None,
     }
 }
@@ -1790,23 +1810,19 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                     format!("`{}` must be used exactly once", shown(*ty)),
                 )
                 .note("a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields");
-                // with no class written, the change is mechanical
-                let d = if adt.class_span == name_span(reader, adt) {
-                    d.fix(
-                        format!("declare `{}` linear too", adt.name),
-                        Span::at(adt_name_end(reader, adt)),
-                        ": !Discard",
-                    )
-                } else {
+                let d = if adt.copy {
                     d.help(format!(
-                        "declare `{}` linear too, with `!Discard` in its class",
+                        "remove `Copy` from `{}` first: a `Copy` type can be neither",
                         adt.name
                     ))
+                } else {
+                    let (at, written) = declare_discard(reader, adt);
+                    d.fix(format!("declare `{}` linear too", adt.name), at, written)
+                        .help(format!(
+                            "or implement `Drop` for `{}` and consume `{name}` there",
+                            adt.name
+                        ))
                 };
-                let d = d.help(format!(
-                    "or implement `Drop` for `{}` and consume `{name}` there",
-                    adt.name
-                ));
                 out.push((adt.file, d));
             }
             (_, true, Some(imp)) => {
@@ -2186,16 +2202,28 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     out
 }
 
-fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
-    reader.resolved().world.item(adt.item).name_span
-}
-
-/// Where a class would be written: after the name and its generics.
-fn adt_name_end(reader: &Reader<'_>, adt: &AdtSig) -> u32 {
+/// The edit that adds `!Discard` to a declaration: first in its derive list,
+/// or in a list of its own above it (`types.class.derive`).
+fn declare_discard(reader: &Reader<'_>, adt: &AdtSig) -> (Span, String) {
+    use proverb_syntax::Kind as K;
     let item = reader.resolved().world.item(adt.item);
     let decl = reader.node(item.file, item.node);
-    decl.child(proverb_syntax::Kind::Generics)
-        .map_or(item.name_span.end, |g| g.span().end)
+    let list = decl
+        .child(K::Bounds)
+        .filter(|b| b.child(K::Hash).is_some())
+        .and_then(|b| b.child(K::LParen));
+    if let Some(open) = list {
+        return (Span::at(open.span().end), "!Discard, ".into());
+    }
+    let start = decl.span().start;
+    let before = &reader.resolved().world.file(item.file).text[..start as usize];
+    let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
+    let gap = if line.trim().is_empty() {
+        format!("\n{line}")
+    } else {
+        " ".into()
+    };
+    (Span::at(start), format!("#[derive(!Discard)]{gap}"))
 }
 
 fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> String {
@@ -2260,7 +2288,7 @@ pub(crate) fn show_in(
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
         // `<X as Tr<B..>>::N`
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, own) => {
             let parts = list(l);
             let world = &reader.resolved().world;
             let item = world.item(tr);
@@ -2273,7 +2301,13 @@ pub(crate) fn show_in(
             } else {
                 format!("{}<{}>", item.name, args.join(", "))
             };
-            format!("<{receiver} as {tr}>::{name}")
+            let own = list(own);
+            let own = if own.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", own.join(", "))
+            };
+            format!("<{receiver} as {tr}>::{name}{own}")
         }
         _ => "_".to_string(),
     }

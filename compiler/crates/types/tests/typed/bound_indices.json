@@ -3,7 +3,7 @@
   "paths": [
     "bound_indices::Proved"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 98,
   "tys": [],
@@ -29,7 +29,7 @@
     "bound_indices::Sure",
     "bound_indices::Sure::weaken"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 1,
   "tys": [
@@ -69,12 +69,12 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1",
+    "bound_indices::impl#1f64c21083613daff9fad5f0ade837bc76052967e7b204d4e862cc64d316ede9",
     "bound_indices::Sure",
     "bound_indices::Proved",
-    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
+    "bound_indices::impl#1f64c21083613daff9fad5f0ade837bc76052967e7b204d4e862cc64d316ede9::weaken"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 106,
   "tys": [
@@ -141,22 +141,13 @@
     "bound_indices::Sure::weaken",
     "bound_indices::Sure"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 23,
   "tys": [
     "prop",
     {
       "param": "Self"
-    },
-    {
-      "assoc": {
-        "trait": 1,
-        "name": "Bound",
-        "args": [
-          1
-        ]
-      }
     },
     {
       "assoc": {
@@ -171,7 +162,19 @@
       }
     },
     {
-      "proof": 1
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          1
+        ]
+      }
+    },
+    {
+      "proof": 2
     },
     {
       "assoc": {
@@ -181,12 +184,32 @@
           1
         ],
         "indices": [
-          2
+          3
+        ]
+      }
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          4
         ]
       }
     }
   ],
   "terms": [
+    {
+      "node": 30,
+      "ty": 0,
+      "role": "term",
+      "kind": {
+        "local": 0
+      }
+    },
     {
       "node": 60,
       "ty": 0,
@@ -221,6 +244,14 @@
             }
           ]
         }
+      }
+    },
+    {
+      "node": 39,
+      "ty": 0,
+      "role": "term",
+      "kind": {
+        "local": 1
       }
     },
     {
@@ -271,7 +302,7 @@
         }
       ],
       "needs": [],
-      "ret": 5,
+      "ret": 6,
       "result": null,
       "gives": [],
       "attrs": {
@@ -313,9 +344,9 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
+    "bound_indices::impl#1f64c21083613daff9fad5f0ade837bc76052967e7b204d4e862cc64d316ede9::weaken"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 138,
   "tys": [
@@ -486,7 +517,7 @@
   "paths": [
     "bound_indices::main"
   ],
-  "file": 26,
+  "file": 27,
   "module": "bound_indices",
   "node": 212,
   "tys": [

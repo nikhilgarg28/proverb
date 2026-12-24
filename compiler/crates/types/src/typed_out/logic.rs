@@ -14,6 +14,13 @@ use proverb_resolve::Def;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 
+/// What follows `by` (`logic.prove.strategy`).
+pub(super) enum Evidence {
+    Proof(Box<t::Expr>),
+    /// None for std's `check`.
+    Strategy(Option<t::Strategy>),
+}
+
 impl<'a> Emit<'a> {
     /// `@( P )`: the type of a proof of `P`, its proposition in the term
     /// table.
@@ -59,10 +66,10 @@ impl<'a> Emit<'a> {
         if let Some(e) = self.prop_lit(path) {
             return Ok(e);
         }
-        if let Some(Def::Item(item)) = self.def_of_path(path)
+        if let Some(Def::Item(item)) = self.variant_def(path)
             && self.resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop
         {
-            return self.prop_app(path, item);
+            return self.prop_app(path, item, path.child(K::ValueArgs));
         }
         let Some(Def::Local(l)) = self.def_of_path(path) else {
             return unsupported(path, "a proposition named by its declaration");
@@ -96,28 +103,6 @@ impl<'a> Emit<'a> {
             })),
         };
         Ok(self.as_expected(path, read))
-    }
-
-    /// `Dead(k)` of a declared `prop Dead(k: Lifetime)`: the proposition
-    /// at its arguments, each a term (`logic.prop.decl`).
-    fn prop_app(&mut self, path: Node<'a>, item: proverb_resolve::ItemId) -> R<t::Expr> {
-        let mut args = Vec::new();
-        if let Some(written) = path.child(K::ValueArgs) {
-            for arg in written.children().filter(|c| !c.is_token()) {
-                let was = std::mem::replace(&mut self.logic, true);
-                let term = self.term(arg);
-                self.logic = was;
-                args.push(term?);
-            }
-        }
-        let prop = self.path(super::item_path(self.resolved, self.sigs, item));
-        let ty = self.intern(t::Ty::Prop);
-        Ok(t::Expr {
-            node: t::NodeId(path.index()),
-            ty,
-            role: t::Role::Prop,
-            kind: t::ExprKind::PropApp { prop, args },
-        })
     }
 
     /// The tuple type written at `syntax` with named components, which
@@ -271,6 +256,38 @@ impl<'a> Emit<'a> {
                     indices: vec![],
                 }));
             }
+        }
+        // `ModelOf<X>`: `X` as written, so an indexed projection inside
+        // (`ModelOf<Self::Inside<{k}>>`) keeps its index terms
+        if syntax.kind() == K::PathType
+            && let Kind::Associated(tr, _, l, _) = self.view.kind(ty)
+            && Some(tr) == self.sigs.model_trait
+            && let Some(Def::Planned(i)) = self.def_of_path(syntax)
+            && proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf"
+            && let [inner] = self.view.list(l)[..]
+            && let Some(args) = crate::items::last_args(syntax)
+            && let [arg] = args
+                .children()
+                .filter(|c| c.kind().is_type_node())
+                .collect::<Vec<_>>()[..]
+        {
+            let id = self.ty(syntax, ty)?;
+            if let t::Ty::Assoc {
+                r#trait,
+                name,
+                indices,
+                ..
+            } = self.tys[id.0 as usize].clone()
+            {
+                let inner = self.written_ty(arg, inner)?;
+                return Ok(self.intern(t::Ty::Assoc {
+                    r#trait,
+                    name,
+                    args: vec![inner],
+                    indices,
+                }));
+            }
+            return Ok(id);
         }
         if let Some(id) = self.written_logical_args(syntax, ty)? {
             return Ok(id);
@@ -645,9 +662,19 @@ impl<'a> Emit<'a> {
             {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
+            K::PathExpr | K::CallExpr if self.applied_prop(n).is_some() => {
+                let item = self.applied_prop(n).expect("checked above");
+                return self.prop_app(n, item, n.child(K::Args));
+            }
+            K::WitnessExpr => return self.build_proof(n),
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
-                None => return self.read(n),
+                None => {
+                    if let Some(Def::Variant(id, v)) = self.variant_def(n) {
+                        self.enum_variant(n, id, v)?;
+                    }
+                    return self.read(n);
+                }
             },
             K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
@@ -702,6 +729,16 @@ impl<'a> Emit<'a> {
                     .map(|c| self.term(c))
                     .collect::<R<Vec<_>>>()?,
             ),
+            // `()` written as a logical argument reads as the unit type,
+            // and is its value (`types.param.index`)
+            K::TupleType if n.children().all(Node::is_token) => {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Tuple(Vec::new())),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Tuple(Vec::new()),
+                });
+            }
             // a form whose value is a proof, as the block after `by`, is
             // that proof: a term of logical code
             K::MatchExpr | K::IfExpr | K::Block => {
@@ -717,6 +754,7 @@ impl<'a> Emit<'a> {
                 Some(p) => t::ExprKind::Decide(Box::new(self.term(p)?)),
                 None => return unsupported(n, "`decide!` without a proposition"),
             },
+            K::NamesExpr => self.names(n)?,
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
@@ -750,11 +788,12 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n` applies a term of a logical function type.
-    fn applies_function(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| super::is_expr(c.kind()))
-            .and_then(|callee| self.body.exprs.get(&callee.index()))
-            .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
+    pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
+        n.kind() == K::CallExpr
+            && n.children()
+                .find(|c| super::is_expr(c.kind()))
+                .and_then(|callee| self.body.exprs.get(&callee.index()))
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
     }
 
     /// `p(a, ..)` where `p` is a function of the logic.
@@ -882,6 +921,11 @@ impl<'a> Emit<'a> {
         {
             return unsupported(n, "`_` where no proof is expected");
         }
+        Ok(self.open_proof(n))
+    }
+
+    /// A proof at `n` that is found later.
+    pub(super) fn open_proof(&mut self, n: Node<'a>) -> t::Expr {
         let prop = self.intern(t::Ty::Prop);
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(t::Expr {
@@ -891,62 +935,124 @@ impl<'a> Emit<'a> {
             kind: t::ExprKind::Hole,
         });
         let ty = self.intern(t::Ty::Proof(id));
-        Ok(t::Expr {
+        t::Expr {
             node: t::NodeId(n.index()),
             ty,
             role: t::Role::Proof,
             kind: t::ExprKind::Hole,
-        })
+        }
     }
 
-    pub(super) fn procedure(&self, proc: Node<'a>) -> R<t::Procedure> {
-        match proc.text(self.text) {
-            "compute" => Ok(t::Procedure::Compute),
-            "linear" => Ok(t::Procedure::Linear),
-            _ => unsupported(proc, "a named proof procedure"),
+    /// What follows `by`, `e` (`logic.prove.strategy`).
+    pub(super) fn evidence(&mut self, mut e: Node<'a>) -> R<Evidence> {
+        while e.kind() == K::ParenExpr
+            && let Some(inner) = e.children().find(|c| !c.is_token())
+        {
+            e = inner;
         }
+        let strategy = self
+            .body
+            .exprs
+            .get(&e.index())
+            .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)));
+        let was = std::mem::replace(&mut self.logic, true);
+        let term = self.term(e);
+        self.logic = was;
+        let term = term?;
+        if !strategy {
+            return match term.role {
+                t::Role::Proof => Ok(Evidence::Proof(Box::new(term))),
+                _ => unsupported(e, "a proof after `by` that is not a proof"),
+            };
+        }
+        // std's own `check`, `compute` and `linear` by themselves are run
+        // without an evaluation
+        let std = &self.resolved.world;
+        let named = match self.body.calls.get(&e.index()) {
+            Some(call) if matches!(term.kind, t::ExprKind::FnItem(_)) => {
+                let f = call.function;
+                ["check", "compute", "linear"].into_iter().find(|name| {
+                    std.lang_item(&format!("proof.{name}"))
+                        .and_then(|item| self.sigs.fn_of_item.get(&item))
+                        == Some(&f)
+                })
+            }
+            _ => None,
+        };
+        Ok(Evidence::Strategy(match named {
+            Some("check") => None,
+            Some("compute") => Some(t::Strategy::Compute),
+            Some(_) => Some(t::Strategy::Linear),
+            None => Some(t::Strategy::Run(Box::new(term))),
+        }))
+    }
+
+    /// Records what finds the proof at `n`; nothing for `check`.
+    pub(super) fn found_by(&mut self, n: Node<'a>, strategy: Option<t::Strategy>) -> t::NodeId {
+        let node = t::NodeId(n.index());
+        if let Some(strategy) = strategy {
+            self.strategies.insert(node, strategy);
+        }
+        node
+    }
+
+    /// `names!(f, ..)` (`logic.strategy.names`). A strategy opens the
+    /// definitions it names, as `unfold!` does.
+    fn names(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let mut names = Vec::new();
+        for name in n.children().filter(|c| !c.is_token()) {
+            let Some(&f) = self.body.names.get(&name.index()) else {
+                return unsupported(name, "a name that is not of a logic fn");
+            };
+            let lemma = self.view.kind(self.sigs.fns[f.0 as usize].ret) == Kind::Proof;
+            let path = self.path(fn_path(self.resolved, self.sigs, f));
+            if !lemma && !self.opened_bodies.contains(&path) {
+                self.opened_bodies.push(path);
+            }
+            names.push(t::StrategyName { path, lemma });
+        }
+        Ok(t::ExprKind::Names(names))
     }
 
     /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
     /// The proof `prove!` stands for is found later, as for `_`, unless
-    /// `by e` gives it.
+    /// `by e` gives it. `prove!(_) by e` is of what is due where it stands.
     pub(super) fn prove(&mut self, n: Node<'a>) -> R<t::Expr> {
         let mut parts = n.children().filter(|c| !c.is_token());
         let Some(p) = parts.next() else {
             return unsupported(n, "a proof form with no proposition");
         };
-        let by = parts.next().filter(|by| by.kind() != K::Hole);
-        let (procedure, explicit) = match by {
-            Some(proc) if proc.kind() == K::ComputeProof => (Some(self.procedure(proc)?), None),
-            term => (None, term),
+        let by = match parts.next().filter(|by| by.kind() != K::Hole) {
+            Some(by) => Some(self.evidence(by)?),
+            None => None,
         };
+        if crate::check::strategy::proves_due(n) {
+            return match by {
+                Some(Evidence::Proof(proof)) => Ok(*proof),
+                Some(Evidence::Strategy(strategy)) => {
+                    self.found_by(n, strategy);
+                    self.hole(n)
+                }
+                None => unsupported(n, "`prove!(_)` with nothing after `by`"),
+            };
+        }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
-        let proof = explicit.map(|proof| self.term(proof));
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(prop.clone());
         let ty = self.intern(t::Ty::Proof(id));
-        // `prove!(P) by e`: `e` is the proof, at `P`; nothing is searched
-        // (`logic.prove`), and Core checks that `e` proves `P`.
-        if let Some(proof) = proof {
-            let proof = proof?;
-            if proof.role != t::Role::Proof {
-                return unsupported(n, "a proof after `by` that is not a proof");
+        let kind = match (n.kind(), by) {
+            // `prove!(P) by e`: `e` is the proof, at `P`; nothing is
+            // searched (`logic.prove`), and Core checks that `e` proves `P`.
+            (_, Some(Evidence::Proof(proof))) => t::ExprKind::ByProof(proof),
+            (K::ProveExpr, by) => {
+                if let Some(Evidence::Strategy(strategy)) = by {
+                    self.found_by(n, strategy);
+                }
+                t::ExprKind::Prove(Box::new(prop))
             }
-            return Ok(t::Expr {
-                node: t::NodeId(n.index()),
-                ty,
-                role: t::Role::Proof,
-                kind: t::ExprKind::ByProof(Box::new(proof)),
-            });
-        }
-        let kind = match n.kind() {
-            K::ProveExpr if let Some(proc) = procedure => {
-                t::ExprKind::ByProcedure(proc, Box::new(prop))
-            }
-            K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
             _ => t::ExprKind::Assume(Box::new(prop)),
         };
         Ok(t::Expr {
@@ -1048,7 +1154,7 @@ impl<'a> Emit<'a> {
         let Some(Def::Variant(id, v)) = self.variant_def(n) else {
             return None;
         };
-        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let variant = &self.sigs.adts.get(&id)?.variants[v as usize];
         variant.payload.is_empty().then(|| t::ExprKind::Variant {
             variant: variant.name.clone(),
             fields: Vec::new(),
@@ -1071,7 +1177,7 @@ impl<'a> Emit<'a> {
     /// payload the terms written (`types.logical.model.structural`).
     fn logic_variant(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (id, v) = self.variant_callee(n).expect("a variant callee");
-        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let variant = self.enum_variant(n, id, v)?;
         let name = variant.name.clone();
         let arity = variant.payload.len();
         let written: Vec<Node<'a>> = match n.child(K::Args) {
@@ -1260,6 +1366,12 @@ impl<'a> Emit<'a> {
         let e = self.expr(n);
         self.logic = was;
         let mut e = e?;
+        // A local is read at its declared type, which keeps what the
+        // compact type forgets, such as an indexed member's index terms
+        // (`x: Self::Inside<{k}>`).
+        if let t::ExprKind::Local(id) = e.kind {
+            e.ty = self.locals[id.0 as usize].ty;
+        }
         // a logical value, of a built-in or a declared logical type
         let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
@@ -1316,6 +1428,15 @@ impl<'a> Emit<'a> {
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
+            // a member bounded by `Logical` names a logical type, as a
+            // scope's `Key` (`types.logical.opaque`)
+            Kind::Associated(id, token, ..)
+                if self.sigs.traits.get(&id).is_some_and(|tr| {
+                    tr.associated.iter().any(|a| a.token == token && a.logical)
+                }) =>
+            {
+                return Ok(None);
+            }
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
@@ -1354,8 +1475,6 @@ impl<'a> Emit<'a> {
             .is_some_and(|base| self.place_expr(base))
     }
 
-    /// A field of a logical value that is not a place, as of `final!(x)`:
-    /// the field of the term, at its model type.
     /// Field `field` of the value at `base`, of type `ty` there, as a
     /// term (`types.param.index`): another field of a value whose field
     /// type writes it.
@@ -1378,6 +1497,7 @@ impl<'a> Emit<'a> {
                 .get(&item)
                 .and_then(|a| a.fields.get(field as usize))
                 .map(|f| f.name.clone()),
+            Some(Kind::Tuple(_)) => Some(field.to_string()),
             _ => None,
         };
         let Some(name) = name else {
@@ -1398,6 +1518,8 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A field of a logical value that is not a place, as of `final!(x)`:
+    /// the field of the term, at its model type.
     fn logic_field(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(base) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "a field with no value");

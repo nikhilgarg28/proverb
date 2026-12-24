@@ -1,0 +1,107 @@
+//~ question: Does a loan from one field of a wrapper let it promise a change of another?
+//~ spec: ptr.borrow
+//~ rfc: 0107
+
+use std::proof::Goal;
+use foundation::corp::{borrow_mut, may_read, may_read_of, may_write, may_write_of, reads, writes, Claim, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use foundation::typed::copyable;
+use std::heap::{cell_of, cell_reads, cell_writes, filled, Heap, HeapStake};
+
+// What the claim says: the cell at the index holds this value.
+#[derive(Phantom)]
+pub struct Value<T: ?Discard> { pub now: Snap<T> }
+
+pub logic fn holding<T: ?Discard>(now: Snap<T>) -> Snap<Value<T>> { Value { now } }
+
+impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { a === a }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<T>(a, filled<T>(self.now)) }
+}
+
+logic fn holding_is<T: ?Discard>(now: Snap<T>) -> @(holding<T>(now).now === now) {
+    prove!(_) by |g: Goal| g.open(names!(holding)).check()
+}
+
+impl<T: ?Discard> Value<T> {
+    logic fn valid(self: Snap<Self>, a: Loc) -> @(Self::holds(self, a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::holds)).check()
+    }
+
+    logic fn stake_is(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
+        -> @(Self::stake(self, a) === cell_of<T>(a, filled<T>(now)))
+    {
+        prove!(_) by |g: Goal| g.open(names!(Self::stake)).check()
+    }
+
+    logic fn is_stake(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
+        -> @(cell_of<T>(a, filled<T>(now)) === Self::stake(self, a))
+    {
+        let known = Self::stake_is(self, a, now, at);
+        _
+    }
+
+    logic fn reads(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now))
+        -> @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now))
+    {
+        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
+            let known = Self::stake_is(self, a, now, at);
+            cell_reads<T>(a, now)
+        };
+        may_read_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now, ok)
+    }
+
+    logic fn write(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old), v: Snap<T>, next: Snap<Self>, to: @(next.now === v))
+        -> @(writes<Heap, T>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a)))
+    {
+        let known = Self::stake_is(self, a, old, at);
+        let known2 = Self::stake_is(next, a, v, to);
+        cell_writes<T>(a, old, v)
+    }
+
+    logic fn writes(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old))
+        -> @(may_write<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, old, |v: Snap<T>| holding<T>(v)))
+    {
+        may_write_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, old, |v: Snap<T>| holding<T>(v),
+            |v: Snap<T>| Self::valid(holding<T>(v), a),
+            |v: Snap<T>| Self::write(self, a, old, at, v, holding<T>(v), holding_is<T>(v)))
+    }
+}
+
+logic fn holding_all<T: ?Discard>() -> @(forall |v: Snap<T>| holding<T>(v).now === v) {
+    |v: Snap<T>| holding_is<T>(v)
+}
+
+// A cell and a count of the writes made to it.
+#[derive(!Discard)]
+pub struct Counted<T: ?Discard, a: Loc> {
+    pub writes: u32,
+    pub cell: Claim<Heap, Loc, Value<T>, a>,
+}
+
+impl<T: ?Discard, a: Loc> Counted<T, a> {
+    pub fn get_mut(&mut self, p: Ptr<T>, old: Snap<T>) -> (e: &mut T)
+        needs(@(p.loc() === a), at: @(self.cell.state.now === old))
+        gives(
+            @(snap!(e) === old),
+            @(final!(self).cell.state.now === snap!(final!(e))),
+            @(final!(self).writes === 0),
+        )
+    {
+        let ok: @(may_write<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, p.loc(), old, |v: Snap<T>| holding<T>(v))) = {
+            let there: @(may_write<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, a, old, |v: Snap<T>| holding<T>(v))) =
+                Value::writes(self.cell.state, a, old, at);
+            prove!(_) by |g: Goal| g.substitute().check()
+        };
+        let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
+            |v: Snap<T>| holding<T>(v), |s: Snap<Value<T>>, v: Snap<T>| s.now === v) # (ok, holding_all<T>());
+        out //~ error[P0312]: cannot prove
+    }
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the count would be wrong after a write

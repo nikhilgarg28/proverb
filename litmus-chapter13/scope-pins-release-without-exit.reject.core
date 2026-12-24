@@ -26,10 +26,22 @@ trait Flag {
     fn get(x: &Self) -> (result: val bool);
 }
 
+trait Scope {
+    interface := fun _: Sort 1 => Bool;
+    fn enter(x: &Self) -> (result: val (Tag<; k>, Pin); k: Nat, b: Bool);
+    fn exit<; k: Nat>(x: &Self, p: Pin) -> (result: val bool; done: Bool);
+}
+
 impl Flag for Pair {
     witness := Bool.true;
     type Out = bool;
     get = pair_get;
+}
+
+impl Scope for bool {
+    witness := Bool.true;
+    enter = begin;
+    exit = begin_exit;
 }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -52,20 +64,20 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-#[scope_enter(begin_exit)]
 fn begin(x: &bool) -> (result: val (Tag<; k>, Pin); k: Nat, b: Bool);
 
-#[scope_exit]
 fn begin_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
-#[scope_exit]
 fn other_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
 fn consume<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
+fn issue() -> (result: val Pin);
+
 fn main(x: bool) -> (result: val bool) {
     hold held = &x;
-    enter tag := begin(&held) -> (key, fact) pin tag.1;
+    enter tag := begin(&held) -> (key, fact);
+    unpack tag;
     release held;
     return (true)
 }

@@ -3,7 +3,7 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 56,
   "tys": [
@@ -41,7 +41,7 @@
     "std::perm::Fungible",
     "call_projections::Step::step"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 9,
   "tys": [],
@@ -79,12 +79,14 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a",
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step"
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
+    "std::perm::Fungible",
+    "std::perm::impl#09897fefe4a7494a100e8b603617101e760673bb2b51c2841dc16058e73c3493"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 71,
   "tys": [
@@ -103,6 +105,23 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "assoc_impls": [
+        [
+          "Needs",
+          [
+            [
+              4,
+              {
+                "impl": {
+                  "path": 5,
+                  "args": [],
+                  "impls": []
+                }
+              }
+            ]
+          ]
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
@@ -129,7 +148,7 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 26,
   "tys": [
@@ -212,10 +231,10 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step",
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
     "call_projections::Counter"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 90,
   "tys": [
@@ -300,9 +319,9 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a"
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd"
   ],
-  "file": 26,
+  "file": 27,
   "module": "call_projections",
   "node": 122,
   "tys": [

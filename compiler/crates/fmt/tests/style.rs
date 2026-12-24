@@ -1,4 +1,4 @@
-use proverb_fmt::{SourceKind, format_source};
+use proverb_fmt::{FormatError, SourceKind, format_source};
 
 fn golden(input: &str, expected: &str) {
     let format = |s: &str| format_source(s, SourceKind::Module).unwrap();
@@ -79,6 +79,44 @@ fn f() {
 ");
 }
 
+/// A strategy after `by` is a closure like any other, and `names!` a call
+/// (`logic.prove.strategy`).
+#[test]
+fn strategies() {
+    golden(
+        "logic fn f(a:Nat,b:Nat)->@(a<=max(a,b)){prove!(_)by|g:Goal|g.open(names!(max,m::min)).linear()}
+logic fn g(a:Nat,b:Nat)->@(a<=max(a,b)){prove!(_)by|g:Goal|g.open(names!(max)).split(|yes|yes.linear(),|no|no.linear())}",
+        "logic fn f(a: Nat, b: Nat) -> @(a <= max(a, b)) {
+    prove!(_) by |g: Goal| g.open(names!(max, m::min)).linear()
+}
+
+logic fn g(a: Nat, b: Nat) -> @(a <= max(a, b)) {
+    prove!(_) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear())
+}
+",
+    );
+}
+
+/// `try` breaks as any block, and an empty one closes on its line.
+#[test]
+fn try_blocks() {
+    golden(
+        "fn f(a:Option<u32>)->Option<u32>{let r:Option<u32>=try{let x#(h)=a  ?;x};let s:Option<()>=try{};r?;try{1u32}}",
+        r"fn f(a: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try {
+        let x # (h) = a?;
+        x
+    };
+    let s: Option<()> = try {};
+    r?;
+    try {
+        1u32
+    }
+}
+",
+    );
+}
+
 /// A rewrite that fits stays on one line; one that does not breaks before
 /// `=>` and before the `by` of its proof (`logic.rewrite.by`).
 #[test]
@@ -96,6 +134,22 @@ fn rewrite_proof_after_by() {
 }
 ",
     );
+}
+
+/// The formatter does not touch a rewrite still written with `using`, and
+/// says so first, whether or not a proof follows it.
+#[test]
+fn rewrite_proof_after_using_is_reported() {
+    for proof in ["h", ""] {
+        let input = format!("fn f(){{rewrite a=>b using {proof};}}");
+        let Err(FormatError::Syntax(diags)) = format_source(&input, SourceKind::Module) else {
+            panic!("formatted {input}");
+        };
+        assert_eq!(
+            diags[0].message, "a rewrite takes its proof after `by`",
+            "{input}"
+        );
+    }
 }
 
 #[test]
@@ -214,11 +268,12 @@ fn canonical_commas_keep_singletons_and_comments() {
 #[test]
 fn nested_permissions_and_witnesses() {
     golden(
-        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,None=>fallback()#(h)}}",
+        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,Via(m)@(a,_,)=>k(a),None=>fallback()#(h)}}",
         "fn run() {
     let v # { own: h } = get<T>(xs[i]) # { own: p };
     match v {
         Some(x) => Ctor(x) @ h,
+        Via(m) @ (a, _) => k(a),
         None => fallback() # (h),
     }
 }

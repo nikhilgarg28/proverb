@@ -520,13 +520,59 @@ impl Tm {
         }
     }
 
+    /// The hole that `self` is, alone or applied to its request: what the
+    /// search is asked to find a proof with (`logic.prove.strategy`).
+    pub fn hole(&self) -> Option<u32> {
+        match self {
+            Tm::Hole { id } => Some(*id),
+            Tm::App { f, .. } => f.hole(),
+            _ => None,
+        }
+    }
+
+    /// Whether `found` holds of a constant the term names, at any depth,
+    /// the types its shapes are made of included. Stops at the first.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Tm::Const { name, .. } => found(name),
+            Tm::App { f, a } => f.any_const(found) || a.any_const(found),
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.any_const(found) || body.any_const(found)
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.any_const(found) || value.any_const(found) || body.any_const(found)
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_const(found),
+            Tm::SetField { t, v, .. } => t.any_const(found) || v.any_const(found),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_const(found) || values.iter().any(|v| v.any_const(found))
+            }
+            Tm::ShapeTy { s } => s.any_const(found),
+            Tm::Cases { s, t, r, arms, .. } => {
+                s.any_const(found)
+                    || t.any_const(found)
+                    || r.any_const(found)
+                    || arms.iter().any(|a| a.any_const(found))
+            }
+            Tm::Model { t, r } => t.any_const(found) || r.any_const(found),
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => false,
+        }
+    }
+
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
-    /// (`elab.hole`).
+    /// (`elab.hole`). A hole goes with its request ([`Self::hole`]).
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
         let b = |t: &Tm| Box::new(t.fill(fs));
         let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
         match self {
             Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
+            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| find(&id)) => t,
             Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
@@ -577,7 +623,8 @@ impl Tm {
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
-    /// id, in order.
+    /// id, in order. A hole in the request of another is the search's to
+    /// fill, and is not listed ([`Self::hole`]).
     pub fn holes(&self) -> Vec<(u32, Option<String>)> {
         let mut out = vec![];
         self.holes_into(&mut out);
@@ -588,6 +635,11 @@ impl Tm {
         match self {
             Tm::Hole { id } => out.push((*id, None)),
             Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } if self.hole().is_some() => {
+                f.holes_into(out);
+                let request = a.holes().into_iter();
+                out.extend(request.filter(|(_, x)| x.is_some()));
+            }
             Tm::App { f, a } => {
                 f.holes_into(out);
                 a.holes_into(out);
@@ -627,6 +679,19 @@ impl Tm {
 }
 
 impl Shape {
+    /// [`Tm::any_const`] of the types and propositions the shape is made
+    /// of. The names of its structs, enums, fields and variants are not
+    /// constants.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().any(|(_, x)| x.any_const(found)),
+        }
+    }
+
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
@@ -749,7 +814,7 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     let mut st = super::new_store();
     let t = intern(&mut st, t)?;
-    super::kernel::lower_under(&st, names, t)
+    super::kernel::lower_under(&mut st, names, t)
 }
 
 /// [`lower_under`] with no binder in scope.

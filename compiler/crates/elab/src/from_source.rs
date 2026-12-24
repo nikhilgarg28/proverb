@@ -4,11 +4,14 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
-use crate::from_typed::{Env, FnOrigins, after_with_workers, elaborate_program_with_origins};
+use crate::from_typed::{
+    Env, FnOrigins, after_with_workers, elaborate_program_over, elaborate_program_with_origins,
+};
 
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
@@ -109,6 +112,7 @@ pub fn foreign_declarations(
                         name: item_path(resolved, sigs, a),
                         args: vec![],
                         indices: vec![],
+                        evidence: Default::default(),
                     },
                     _ => {
                         return Err(Box::new((
@@ -263,12 +267,15 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// The standard library's declarations form one checked program,
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
-/// (`core.syntax.decls`).
+/// (`core.syntax.decls`). `threads` workers elaborate and check bodies
+/// (0 uses every core). The library does not depend on how many. The
+/// admitted logic is for [`c::Program::stored_library`].
 pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-) -> Result<(c::Program, Env), String> {
+    threads: usize,
+) -> Result<(c::Program, Env, CheckedLogicEnv), String> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
@@ -277,7 +284,16 @@ pub fn std_library(
         let source = f.source();
         proverb_syntax::render_text(&source, &diagnostic)
     };
-    let (program, origins) = elaborate_program_with_origins(st, &env, &std).map_err(|e| {
+    let (program, origins, logic) = elaborate_program_over(
+        st,
+        &env,
+        &std,
+        c::prelude(),
+        threads.into(),
+        Some(&checked.sigs.identities),
+        None,
+    )
+    .map_err(|e| {
         let stop = elaboration_stop(e);
         let detail = crate::diagnostics::elaboration(&stop, resolved)
             .map(render)
@@ -285,16 +301,18 @@ pub fn std_library(
         format!("the standard library does not elaborate: {detail}")
     })?;
     let mut program = program.after(c::prelude());
-    crate::from_typed::fill_holes(st, &mut program).map_err(|e| {
-        let detail = crate::diagnostics::rejection(&e, &origins, |file| {
-            let f = resolved.world.files.get(file as usize)?;
-            Some((&f.parsed.tree, &f.text))
-        })
-        .map(render)
-        .unwrap_or_else(|_| e.to_string());
-        format!("the standard library does not check: {detail}")
-    })?;
-    Ok((program, env))
+    let search = crate::from_typed::FactSearch;
+    let logic = c::check::check_and_fill_library(st, &mut program, &search, threads, logic)
+        .map_err(|e| {
+            let detail = crate::diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            })
+            .map(render)
+            .unwrap_or_else(|_| e.to_string());
+            format!("the standard library does not check: {detail}")
+        })?;
+    Ok((program, env, logic))
 }
 
 /// [`chapter13_program`] against the library and view made by
@@ -464,38 +482,41 @@ mod tests {
 
     #[test]
     fn locate_only_the_failed_certificate_in_a_rejected_definition() {
-        // Both definitions are rejected. In the second, the computation
-        // succeeds but proves a proposition other than the declared one.
-        for (rhs, blame) in [(3, true), (2, false)] {
-            let text = format!("logic fn bad() -> @(2 === 3) {{ prove!(2 === {rhs}) by compute }}");
+        // In the first the computation fails. In the others it succeeds, but
+        // proves a proposition other than the declared one: that is the
+        // program's error also where the definition leaves proofs to find.
+        let other = "this proof could not be checked against the declared result";
+        for (text, expected) in [
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 3) by compute }",
+                "cannot prove 2 === 3 by compute",
+            ),
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 2) by compute }",
+                other,
+            ),
+            (
+                "logic fn bad(n: Nat, h: @(n < 1)) -> @(2 === 3) { let k = prove!(n < 1); prove!(2 === 2) }",
+                other,
+            ),
+        ] {
             let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
             let checked = proverb_types::check_with_locals(&resolved, 1);
-            let own = own_trees(&resolved, &checked).expect(&text);
+            let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let result = elaborate_program_with_origins(st, &env, &own);
-            let diagnostic = if blame {
-                result
-                    .expect_err("false computation")
-                    .diagnostic
-                    .expect("source diagnostic")
-            } else {
-                let (p, origins) = result.expect(&text);
-                let mut program = p.after(c::prelude());
-                let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
-                assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
-                let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
-                origin.rejected_proof().expect("a rejected proof result").0
-            };
-            assert_eq!(diagnostic.code, 312);
-            assert_eq!(
-                diagnostic.message.render("goal").contains("by compute"),
-                blame
-            );
+            let error = elaborate_program_with_origins(st, &env, &own).expect_err(text);
+            assert!(!error.internal, "{text}: {error:?}");
+            let diagnostic = error.diagnostic.expect(text);
+            assert_eq!(diagnostic.code, 312, "{text}");
+            assert_eq!(diagnostic.message.render(), expected, "{text}");
         }
     }
 
+    /// Whether `text` checks: a proof of another proposition is found where
+    /// its definition is admitted, which elaboration does itself when the
+    /// definition leaves proofs to find.
     fn check_logical_definition(text: &str, valid: bool) {
         let r = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         assert_eq!(r.errors(), 0, "{}", r.render());
@@ -504,9 +525,14 @@ mod tests {
         let own = own_trees(&r, &checked).expect(text);
         let st = &mut c::new_store();
         let env = Env::empty(64).source(&own).with(st, &own);
-        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(text);
-        let mut program = p.after(c::prelude());
-        let result = crate::from_typed::fill_holes(st, &mut program);
+        let result = match elaborate_program_with_origins(st, &env, &own) {
+            Ok((p, _)) => crate::from_typed::fill_holes(st, &mut p.after(c::prelude()))
+                .map_err(|e| format!("{e:?}")),
+            Err(e) => {
+                assert!(!e.internal, "{text}: {e:?}");
+                Err(format!("{e:?}"))
+            }
+        };
         assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
     }
 
@@ -966,11 +992,11 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_rewrite_survives_renaming_the_predicate_to_equiv() {
+    fn an_opened_predicate_may_be_named_equiv() {
         let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
 fn identity(x: u32) -> (r: u32)
     gives(@(relation(x))) {
-    rewrite relation(x) => x === x by prove!(relation(x) === unfold!(relation(x)));
+    let known: @(relation(x)) = prove!(unfold!(relation(x)));
     x
 }"#;
         for name in ["relation", "equiv"] {
@@ -978,7 +1004,7 @@ fn identity(x: u32) -> (r: u32)
             check_example(&named).unwrap();
             let closed = named
                 .lines()
-                .filter(|line| !line.contains("rewrite"))
+                .filter(|line| !line.contains("let known"))
                 .collect::<Vec<_>>()
                 .join("\n");
             assert!(check_example(&closed).is_err());
@@ -1017,7 +1043,7 @@ fn identity(x: u32) -> (r: u32)
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {
-    rewrite same(n) => n === n by prove!(same(n) === unfold!(same(n)));
+    let known: @(same(n)) = prove!(unfold!(same(n)));
     n
 }
 fn example(stop: bool) {
@@ -1281,8 +1307,7 @@ trait Family {
 impl Family for u32 {
     logic fn pred(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::pred(n)) {
-        rewrite Self::pred(n) => (n === n) by prove!(Self::pred(n) === unfold!(Self::pred(n)));
-        _
+        prove!(unfold!(Self::pred(n)))
     }
 }
 "#;
@@ -1341,6 +1366,82 @@ fn inspect(x: u8) {
             "fn f(mut x: bool) { { while x { x = false; }; } prove(x === false); }",
         ] {
             assert!(check_example(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    /// The branches of a compound condition know what it came to
+    /// (`logic.facts.flow`, `testkit/tests/source-runs/condition-*.prvb`),
+    /// and nothing about which test decided it.
+    #[test]
+    fn a_branch_knows_no_more_than_its_condition_says() {
+        for (right, wrong) in [
+            ("if a || b { prove!(a || b); }", "if a || b { prove!(a); }"),
+            ("if a || b { prove!(a || b); }", "if a || b { prove!(b); }"),
+            (
+                "if a && b { } else { prove!(!(a && b)); }",
+                "if a && b { } else { prove!(!a); }",
+            ),
+            (
+                "if !(a || b) { } else { prove!(a || b); }",
+                "if !(a || b) { } else { prove!(a && b); }",
+            ),
+            (
+                "if x > 3 || y > 3 { prove!(x > 3 || y > 3); }",
+                "if x > 3 || y > 3 { prove!(x > 4 || y > 4); }",
+            ),
+            (
+                "if a && b { return; } prove!(!(a && b));",
+                "if a && b { return; } prove!(!a);",
+            ),
+            (
+                "if a || b { return; } prove!(!a && !b);",
+                "if a || b { } prove!(!a && !b);",
+            ),
+            // a place written since then is no longer the one tested
+            (
+                "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
+                "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
+            ),
+            // so also of a value computed from places
+            (
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { prove!(z + 1 > 3 || y > 3); z = 0; }",
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { z = 0; prove!(z + 1 > 3 || y > 3); }",
+            ),
+            (
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 1)); }",
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 2)); }",
+            ),
+            (
+                "if h: x / 2 < 4 { let k: @(x / 2 < 4) = h; }",
+                "if h: x / 2 < 4 { let k: @(x / 2 < 3) = h; }",
+            ),
+            // a name proves in the other branch that the condition is false
+            (
+                "if h: x < 4 { } else { let g = h; let k: @(!(x < 4)) = g; }",
+                "if h: x < 4 { } else { let g = h; let k: @(x < 4) = g; }",
+            ),
+            (
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(x < 4 && a)) = h; }",
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(z < 4 && a)) = h; }",
+            ),
+            // a proof a branch or a test assigns goes on with the paths that
+            // ran it, and one that writes what it reads assigns it again
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 2; h = _; } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 4; } let k: @(z < 3) = h;",
+            ),
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 2; h = _; z }) > y { } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 4; z }) > y { } let k: @(z < 3) = h;",
+            ),
+        ] {
+            let program = |body| format!("fn f(a: bool, b: bool, x: u32, y: u32) {{ {body} }}");
+            check_example(&program(right)).expect(right);
+            assert!(check_example(&program(wrong)).is_err(), "{wrong}");
         }
     }
 

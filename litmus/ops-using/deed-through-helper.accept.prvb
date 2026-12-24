@@ -1,0 +1,16 @@
+//~ question: May a helper take a scope's permission by value and give it back?
+//~ spec: ops.using.deed, core.check.enter.pinned
+//~ rfc: 0109
+
+use std::lifetime::{Alive, Lend, Lifetime};
+
+fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
+
+fn ok(n: &u32) -> u32 {
+    using<k> n.lend() as r {
+        let went = relay<k>(true);
+        r.get()
+    }
+}
+
+fn main() {}

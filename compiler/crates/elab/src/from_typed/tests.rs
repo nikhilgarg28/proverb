@@ -240,9 +240,11 @@ impl B {
             })
             .collect();
         t::TypedDecl {
+            type_impls: Vec::new(),
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
+            strategies: vec![],
             path: me,
             paths: b.paths,
             file: 0,
@@ -660,9 +662,11 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         public: true,
     };
     let p = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: point,
         paths: b.paths.clone(),
         file: 0,
@@ -690,9 +694,11 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let i32 = b.i32();
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: shape,
         paths: b.paths,
         file: 0,
@@ -1176,9 +1182,11 @@ fn generic_opt() -> t::TypedDecl {
     let tp = b.ty(t::Ty::Param("T".into()));
     let opt = b.path("app::Opt");
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: opt,
         paths: b.paths.clone(),
         file: 0,
@@ -1278,9 +1286,11 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         logical: false,
     };
     let st = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: slot,
         paths: b.paths.clone(),
         file: 0,
@@ -1488,9 +1498,11 @@ fn moving_a_struct_field_out_drops_the_others() {
         logical: false,
     };
     let st = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: two,
         paths: b.paths.clone(),
         file: 0,
@@ -1557,9 +1569,11 @@ fn generic_choice() -> t::TypedDecl {
         ("Neither".into(), vec![]),
     ];
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -1831,9 +1845,11 @@ fn a_trait_and_its_implementation_reach_core() {
     let me = b.path("app::Size");
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1860,9 +1876,11 @@ fn a_trait_and_its_implementation_reach_core() {
     let i32 = b.i32();
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1913,9 +1931,11 @@ fn a_trait_and_its_implementation_reach_core() {
     let point = b.adt("app::Point");
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1929,6 +1949,9 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
+            assoc_impls: vec![],
+            member_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: size_trait,
@@ -1961,9 +1984,18 @@ fn a_trait_and_its_implementation_reach_core() {
             place: Box::new(place),
         },
     );
+    let me = b.path("app::impl#1");
     let mut call = b.call("app::Size::size", i32, vec![arg]);
     if let K::Call { callee, .. } = &mut call.kind {
         callee.types = vec![point];
+        // the type checker's choice, which elaboration writes as evidence
+        // (`elab.evidence`)
+        callee.impls = vec![t::ImplRef::Impl {
+            path: me,
+            args: vec![],
+            indices: vec![],
+            impls: vec![],
+        }];
     }
     let body = b.block(i32, vec![], Some(call));
     decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
@@ -2393,9 +2425,11 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let me = b.path("app::Eqish");
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2424,9 +2458,11 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let eqish = b.path("app::Eqish");
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2440,6 +2476,9 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
+            super_impls: vec![],
+            assoc_impls: vec![],
+            member_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: eqish,
@@ -2764,7 +2803,7 @@ fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
@@ -2835,6 +2874,7 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
             )),
         })
         .unwrap()
+        .into()
     );
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let want = k::eq(
@@ -2861,7 +2901,9 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
         .expect("defined");
     assert_eq!(
         d.value,
-        c::tree::lower_closed(&c::tree::c("pow2", &[])).unwrap()
+        c::tree::lower_closed(&c::tree::c("pow2", &[]))
+            .unwrap()
+            .into()
     );
     let unknown = [logic_fn("app::mystery", Some("mystery"))];
     let e = elab_program(&env(&unknown), &unknown).unwrap_err();
@@ -3095,9 +3137,11 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         )
     };
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path,
         paths: b.paths,
         file: 0,
@@ -3140,6 +3184,7 @@ fn logical_types_are_inductive_types() {
                     name: "app::Credits.mk".into(),
                     r#type: pi(ty("Nat"), ty("app::Credits")),
                 }],
+                after: None,
             },
             Inductive {
                 name: "app::Opt".into(),
@@ -3155,6 +3200,7 @@ fn logical_types_are_inductive_types() {
                         r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
                     },
                 ],
+                after: None,
             },
         ]
     );
@@ -3256,7 +3302,7 @@ fn a_logical_field_is_its_recursors_projection() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let made = k::app(k::c("app::Credits.mk", &[]), k::nat(4));
     let want = k::eq(
@@ -3341,7 +3387,7 @@ fn a_logic_match_is_the_recursor() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
@@ -3361,9 +3407,11 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         public: true,
     };
     let decl = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3435,7 +3483,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
@@ -3449,9 +3497,11 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let credits = b.adt("app::Credits");
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3534,9 +3584,11 @@ fn nats_decl() -> t::TypedDecl {
         public: true,
     };
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        strategies: vec![],
         path,
         paths: b.paths,
         file: 0,
@@ -3647,7 +3699,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.

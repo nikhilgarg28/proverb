@@ -27,7 +27,14 @@ fn marked(name: &str) -> bool {
         "core-case-consume/linear-payload-not-dropped.reject.prvb"
             | "core-semantics/linear-double-move.reject.prvb"
             | "core-semantics/plain-join-read.reject.prvb"
+            | "fn-accessor/accessor-result-and-its-argument.reject.prvb"
+            | "fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb"
             | "fn-accessor/alias-of-local-returned.reject.prvb"
+            | "fn-accessor/alias-part-and-held-part.reject.prvb"
+            | "fn-accessor/dependent-field-through-alias.reject.prvb"
+            | "fn-accessor/exclusive-alias-and-held-place.reject.prvb"
+            | "fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb"
+            | "fn-accessor/shared-alias-and-exclusive-place.reject.prvb"
             | "gen-impl/member-contract-matching.reject.prvb"
             | "gen-impl/member-contract-matching-variant-3.reject.prvb"
             | "life-lend/captured-model.reject.prvb"
@@ -324,6 +331,23 @@ fn a_failed_arithmetic_proof_says_why_it_stopped() {
         ),
         (
             "fn f(a: u32, b: u32) { let h = prove!(a * b < 1); }\nfn main() {}".to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let h = prove!(a * b < 1) by linear; }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // an index names the access, and still says why
+        (
+            "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(0 < j)) { a[i / j] }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // a proof in a logic fn is checked on another path
+        (
+            "logic fn f(x: Nat, y: Nat, h: @(x < y)) -> @(x * y < 5) { _ }\nfn main() {}"
+                .to_owned(),
             "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
         ),
     ];

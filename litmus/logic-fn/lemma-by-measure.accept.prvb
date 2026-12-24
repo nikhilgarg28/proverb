@@ -1,0 +1,57 @@
+//~ question: Does a lemma by a measure have its own statement at the smaller arguments, in every place a proof may stand?
+//~ spec: logic.fn.total, logic.fn.lemma
+
+// under its own name, and then as the reader writes it
+use std::proof::Goal;
+
+#[decreases(m)]
+logic fn named(m: Nat) -> @(0 <= m) {
+    if decide!(m === 0) {
+        _
+    } else {
+        let before = named(m - 1);
+        let written: @(0 <= m - 1) = _;
+        _
+    }
+}
+
+logic fn step(n: Nat, before: @(0 <= n)) -> @(0 <= n + 1) { _ }
+
+// as an argument
+#[decreases(m)]
+logic fn passed(m: Nat) -> @(0 <= m) {
+    if decide!(m === 0) {
+        _
+    } else {
+        let after = step(m - 1, passed(m - 1));
+        _
+    }
+}
+
+logic fn times_zero(k: Nat, m: Nat, zero: @(m === 0)) -> @(k * m === 0) { _ }
+
+logic fn times_next(k: Nat, n: Nat) -> @(k * (n + 1) === k * n + k) { _ }
+
+logic fn grow(k: Nat, q: Nat, n: Nat, m: Nat, next: @(m === n + 1), less: @(k <= q), before: @(k * n <= q * n))
+    -> @(k * m <= q * m)
+{
+    let left = times_next(k, n);
+    let right = times_next(q, n);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// as the result, with proofs among the arguments
+#[decreases(m)]
+logic fn times_le(k: Nat, q: Nat, m: Nat, less: @(k <= q)) -> @(k * m <= q * m) {
+    if decide!(m === 0) {
+        let zero: @(m === 0) = _;
+        let none = times_zero(k, m, zero);
+        _
+    } else {
+        grow(k, q, m - 1, m, _, less, times_le(k, q, m - 1, less))
+    }
+}
+
+logic fn used(m: Nat) -> @(2 * m <= 5 * m) { times_le(2, 5, m, _) }
+
+fn main() {}

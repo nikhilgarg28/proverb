@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the first memory slice (RFC 0082's phase 1), and through it `Box` and `Vec`
-- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `place.trait`, `ptr.via`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
+- **Rules:** `mach.model`, `mach.value`, `corp.trait`, `corp.claim`, `ptr.borrow`, `heap.grant`, `env.birth`, `mem.deeds`, `mem.trusted`, `perm.root`
 
 RFC 0082 was accepted on 2026-12-19. Q4 remains open.
 
@@ -51,7 +51,8 @@ Order: up to Heap first, then transmute, then threads.
   dropped (`books_drop`); a Corp that needs its stakes back wraps them in a
   `!Discard` permission, as `Grant` does. Alternative: a separate sealed
   `foundation` type, which could be linear, but adds a second family of
-  split/join rules. Blocks step 1c.
+  split/join rules. Blocks step 1c. Changed since: RFC 0107 made the claims
+  linear, and RFC 0116 removed `books_drop`.
 - **Q6. The root `Heap` and the Heap Corp as one type.** Decided 2026-12-18 21:26Z (card, D169): the recommendation. Was recommended: yes;
   the root already means "may obtain a block from the system allocator".
   Alternative: keep the root and name the Corp differently. Blocks step 1f.

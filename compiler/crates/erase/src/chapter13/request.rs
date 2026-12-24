@@ -31,7 +31,8 @@ pub struct LocalBody<'e, 'p> {
 /// in this revision. Its method addresses are resolved by the collector.
 pub enum DataRef<'a> {
     Static(&'a str),
-    Members(&'a c::Bound, &'a c::Ty),
+    /// A member table, with the type's evidence for the bound's trait.
+    Members(&'a c::Bound, &'a c::Ty, &'a [c::Ev]),
     Record(&'a c::Ty),
 }
 
@@ -68,6 +69,7 @@ impl Instance {
             name: name.into(),
             types: vec![],
             key: InstanceKey::root(name),
+            evidence: vec![],
         })
     }
 }
@@ -127,7 +129,7 @@ impl<'p> Erasure<'p> {
         let sig = self.cx.signature(name)?;
         Some(Request {
             plan: self,
-            instance: Instance::root(name, sig)?,
+            instance: Instance::root(name, &sig)?,
         })
     }
 
@@ -220,8 +222,8 @@ impl<'e, 'p> LocalBody<'e, 'p> {
         self.body.slots.data.iter().map(|data| match data {
             body::Data::Static(name) => DataRef::Static(name),
             body::Data::Table(k) => match &self.body.slots.tables[*k] {
-                (Table::Members(b), t) => DataRef::Members(b, t),
-                (Table::Record, t) => DataRef::Record(t),
+                (Table::Members(b), t, e) => DataRef::Members(b, t, e),
+                (Table::Record, t, _) => DataRef::Record(t),
             },
         })
     }
@@ -299,7 +301,7 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
             DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
-            DataRef::Members(bound, t) => DataKey::members(cx.st, cx.rty(t)?, bound),
+            DataRef::Members(bound, t, _) => DataKey::members(cx.st, cx.rty(t)?, bound),
         }
     }
 
@@ -307,9 +309,9 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
             DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
-            DataRef::Members(bound, t) => {
-                super::data::table(cx, &Table::Members(bound.clone()), t, cx.rty(t)?)?
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, &[], cx.rty(t)?)?,
+            DataRef::Members(bound, t, e) => {
+                super::data::table(cx, &Table::Members(bound.clone()), t, e, cx.rty(t)?)?
             }
         };
         Ok(LocalData {

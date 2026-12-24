@@ -80,6 +80,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
             p.functions[0].params.push(Param {
                 local: LocalId(99),
                 mode: Mode::Value,
+                limits: None,
             });
             let ty = TypeId(p.types.len());
             p.types
@@ -237,6 +238,17 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         "case binding count differs from variant",
     );
     statement(
+        Stmt::Case(
+            Operand::Read(Place::local(LocalId(3))),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0), LocalId(1)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
+    statement(
         Stmt::CasePlace(
             Place::local(LocalId(3)),
             vec![Arm {
@@ -282,6 +294,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
             p.functions[0].params = vec![Param {
                 local: LocalId(0),
                 mode: Mode::Shared,
+                limits: None,
             }];
             p.functions[0].statements[0] = Stmt::Assign(
                 Place::local(LocalId(0)),
@@ -295,6 +308,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
             p.functions[0].params = vec![Param {
                 local: LocalId(99),
                 mode: Mode::Value,
+                limits: None,
             }]
         },
         "unknown local",
@@ -304,13 +318,41 @@ fn diagnoses_call_signatures_and_parameter_storage() {
             p.functions[0].params = vec![
                 Param {
                     local: LocalId(0),
-                    mode: Mode::Value
+                    mode: Mode::Value,
+                    limits: None,
                 };
                 2
             ]
         },
         "duplicate parameter",
     );
+}
+#[test]
+fn a_parameter_s_limits_fit_its_type() {
+    let with = |mode, least, most| {
+        let mut p = program();
+        p.functions[0].params = vec![Param {
+            local: LocalId(0),
+            mode,
+            limits: Some(Limits { least, most }),
+        }];
+        let options = Options::default();
+        let error = Prepared::new(&p, &options).err();
+        error.unwrap_or_default()
+    };
+    let error = "limits do not fit";
+    let max = u32::MAX.into();
+    assert!(!with(Mode::Value, 1, max).contains(error));
+    assert!(!with(Mode::Value, 7, 7).contains(error));
+    for (mode, least, most) in [
+        (Mode::Shared, 1, max),
+        (Mode::Value, 0, max),
+        (Mode::Value, 1, max + 1),
+        (Mode::Value, 8, 7),
+    ] {
+        let found = with(mode, least, most);
+        assert!(found.contains(error), "{mode:?} {least} {most}: {found}");
+    }
 }
 #[test]
 fn shared_preparation_rechecks_runtime_foreign_representation() {
@@ -320,6 +362,7 @@ fn shared_preparation_rechecks_runtime_foreign_representation() {
     p.functions[0].params = vec![Param {
         local: LocalId(2),
         mode: Mode::Value,
+        limits: None,
     }];
     assert!(
         Prepared::new(&p, &Options::default())
@@ -553,6 +596,7 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
     p.functions[0].params.push(Param {
         local: LocalId(0),
         mode: Mode::Mutable,
+        limits: None,
     });
     p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
     p.functions[0].statements[0] = Stmt::Assign(
@@ -777,6 +821,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
     callee.params.push(Param {
         mode: Mode::Value,
         local: LocalId(0),
+        limits: None,
     });
     p.functions.push(callee);
     p.statics.push(Static {
@@ -860,6 +905,7 @@ fn relink_retains_only_bodies_with_stable_imports() {
     changed.functions[1].params.push(Param {
         mode: Mode::Value,
         local: LocalId(0),
+        limits: None,
     });
     reject(changed.clone());
     changed.functions.pop();
@@ -881,5 +927,23 @@ fn parallel_body_errors_keep_the_first_invalid_declaration() {
     assert!(serial.contains("first"), "{serial}");
     for threads in [2, 4, 8] {
         assert_eq!(verify(&p, threads).unwrap_err(), serial);
+    }
+}
+
+/// An arm that leaves the value alone (`core.check.case`, `V => s`) binds
+/// nothing, whatever its payload holds.
+#[test]
+fn accepts_a_case_arm_that_binds_none_of_its_payload() {
+    for binds in [vec![], vec![LocalId(0)]] {
+        let mut p = program();
+        p.functions[0].statements[1] = Stmt::Case(
+            Operand::Read(Place::local(LocalId(3))),
+            vec![Arm {
+                variant: 0,
+                binds,
+                body: StmtId(0),
+            }],
+        );
+        verify(&p, 1).unwrap();
     }
 }

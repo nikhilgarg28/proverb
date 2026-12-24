@@ -455,6 +455,36 @@ pub trait IndexMut<I>: Index<I> {
 // `Range<T>` and its `Iterator` for each integer type (`ops.range`) are in
 // range.prvb, which `cargo xtask std` makes from range.template.
 
+// Which way a `?` goes: on with the value, or out with the rest
+// (`ops.try.trait`).
+pub enum Branch<T: ?Discard, R: ?Discard> {
+    Continue(T),
+    Break(R),
+}
+
+// A carrier that `?` takes apart and a `try` block builds
+// (`ops.try.trait`). Each type states its own laws, which its three members
+// are checked against (`ops.try.laws`).
+#[attr(Lang { item: "try" })]
+pub trait Try {
+    type Output: ?Discard;
+
+    type Residual: ?Discard;
+
+    // What is known of a value `s` that `?` took apart as `b`: where `?`
+    // continues with `x`, that is `took(s, Branch::Continue(x))`.
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<Self::Output, Self::Residual>>) -> Prop;
+
+    // What is known of the value `r` built from `b`.
+    logic fn made(b: ModelOf<Branch<Self::Output, Self::Residual>>, r: ModelOf<Self>) -> Prop;
+
+    fn branch(self) -> (b: Branch<Self::Output, Self::Residual>) gives(@(Self::took(self, b)));
+
+    fn from_output(x: Self::Output) -> (r: Self) gives(@(Self::made(Branch::Continue(x), r)));
+
+    fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
+}
+
 // Shared calling conventions for closure-typed parameters.
 pub trait Invoke<R> {
     fn invoke(&mut self) -> R;

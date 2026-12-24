@@ -1,0 +1,13 @@
+{
+  "question": "Does `by_cases` settle every `if` on the condition it is given?",
+  "spec": [
+    "logic.strategy.steps",
+    "logic.strategy.term"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof, Term};\n\n/// Splits on the condition of the left side.\nlogic fn on_the_left(g: Goal) -> Option<Proof> {\n    match g.want() {\n        Term::Same(Term::If(c, _, _), _) => g.by_cases(c, |yes| yes.check(), |no| no.check()),\n        _ => Option::None,\n    }\n}\n\nlogic fn moved_out(c: bool, a: Nat, b: Nat)\n    -> @((if c { a + 1 } else { b + 1 }) === (if c { a } else { b }) + 1)\n{\n    prove!(_) by on_the_left\n}\n"
+  }
+}

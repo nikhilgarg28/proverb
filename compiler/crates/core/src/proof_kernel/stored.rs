@@ -95,7 +95,7 @@ mod tests {
         for (_, r, _) in corpus::requests(50) {
             for d in &r.definitions {
                 terms.push(d.r#type.clone());
-                terms.push(d.value.clone());
+                terms.push((*d.value).clone());
             }
             terms.push(r.term);
             terms.push(r.r#type);

@@ -1,0 +1,12 @@
+{
+  "question": "Does `decided` give the value that the facts give a condition?",
+  "spec": [
+    "logic.strategy.steps"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof, Term};\n\nlogic fn known_branch(g: Goal) -> Option<Proof> {\n    match g.want() {\n        Term::Same(Term::If(c, _, _), _) => match g.decided(c) {\n            Option::Some(e) => g.swap(e).check(),\n            Option::None => Option::None,\n        },\n        _ => Option::None,\n    }\n}\n\nlogic fn taken(c: bool, a: Nat, b: Nat, h: @(c)) -> @((if c { a } else { b }) === a) {\n    prove!(_) by known_branch\n}\n"
+  }
+}

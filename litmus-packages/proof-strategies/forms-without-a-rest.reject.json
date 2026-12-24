@@ -1,0 +1,17 @@
+{
+  "question": "Is a `match` on a `Term` with no arm for the other forms rejected?",
+  "spec": [
+    "logic.strategy.term",
+    "ops.match.exhaustive"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Term;\n\nlogic fn is_equation(t: Term) -> bool {\n    match t {\n        Term::Local(_n) => false,\n        Term::Bound(_n) => false,\n        Term::Number(_n) => false,\n        Term::Name(_n) => false,\n        Term::Call(_f, _a) => false,\n        Term::Same(_a, _b) => true,\n        Term::If(_c, _a, _b) => false,\n        Term::Both(_p, _q) => false,\n        Term::Forall(_a, _p) => false,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Term` has other forms"
+  }
+}

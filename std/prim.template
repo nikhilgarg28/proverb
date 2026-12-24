@@ -8,7 +8,7 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, remainder_is, ModelOf};
 use std::ops::{
     Assurance,
     Truncate,
@@ -112,6 +112,23 @@ impl {T} {
     pub fn saturating_neg(self) -> (r: {T})
         gives(@(r === 0))
     { 0{T} }
+
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: {T}) -> (r: {T})
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
+    }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
@@ -491,7 +508,6 @@ impl Shr<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        rewrite Self::shr_ok(self, rhs) => unfold!(Self::shr_ok(self, rhs)) by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -502,7 +518,6 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        rewrite Self::shr_assign_ok(self, rhs) => unfold!(Self::shr_assign_ok(self, rhs)) by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -514,7 +529,6 @@ impl BitAnd<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        rewrite Self::bitand_ok(self, rhs) => unfold!(Self::bitand_ok(self, rhs)) by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -525,7 +539,6 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        rewrite Self::bitand_assign_ok(self, rhs) => unfold!(Self::bitand_assign_ok(self, rhs)) by prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -537,7 +550,6 @@ impl BitOr<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        rewrite Self::bitor_ok(self, rhs) => unfold!(Self::bitor_ok(self, rhs)) by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -548,7 +560,6 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        rewrite Self::bitor_assign_ok(self, rhs) => unfold!(Self::bitor_assign_ok(self, rhs)) by prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -560,7 +571,6 @@ impl BitXor<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        rewrite Self::bitxor_ok(self, rhs) => unfold!(Self::bitxor_ok(self, rhs)) by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -571,7 +581,6 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        rewrite Self::bitxor_assign_ok(self, rhs) => unfold!(Self::bitxor_assign_ok(self, rhs)) by prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -585,7 +594,6 @@ impl Not for {T} {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        rewrite Self::not_ok(self) => unfold!(Self::not_ok(self)) by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }
@@ -726,7 +734,6 @@ impl Shr<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
         gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
     {
-        rewrite Self::shr_ok(self, rhs) => unfold!(Self::shr_ok(self, rhs)) by prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
         self >> rhs
     }
 }
@@ -737,7 +744,6 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        rewrite Self::shr_assign_ok(self, rhs) => unfold!(Self::shr_assign_ok(self, rhs)) by prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
         self = self >> rhs;
     }
 }
@@ -749,7 +755,6 @@ impl BitAnd<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
         gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
     {
-        rewrite Self::bitand_ok(self, rhs) => unfold!(Self::bitand_ok(self, rhs)) by prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
         self & rhs
     }
 }
@@ -760,7 +765,6 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        rewrite Self::bitand_assign_ok(self, rhs) => unfold!(Self::bitand_assign_ok(self, rhs)) by prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
         self = self & rhs;
     }
 }
@@ -772,7 +776,6 @@ impl BitOr<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
         gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
     {
-        rewrite Self::bitor_ok(self, rhs) => unfold!(Self::bitor_ok(self, rhs)) by prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
         self | rhs
     }
 }
@@ -783,7 +786,6 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        rewrite Self::bitor_assign_ok(self, rhs) => unfold!(Self::bitor_assign_ok(self, rhs)) by prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
         self = self | rhs;
     }
 }
@@ -795,7 +797,6 @@ impl BitXor<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
         gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
     {
-        rewrite Self::bitxor_ok(self, rhs) => unfold!(Self::bitxor_ok(self, rhs)) by prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
         self ^ rhs
     }
 }
@@ -806,7 +807,6 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        rewrite Self::bitxor_assign_ok(self, rhs) => unfold!(Self::bitxor_assign_ok(self, rhs)) by prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
         self = self ^ rhs;
     }
 }
@@ -828,7 +828,6 @@ impl Not for {T} {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        rewrite Self::not_ok(self) => unfold!(Self::not_ok(self)) by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
         let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
         !self
     }

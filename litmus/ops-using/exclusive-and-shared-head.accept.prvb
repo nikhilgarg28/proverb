@@ -1,0 +1,13 @@
+//~ question: Can one head lend one place exclusively and another shared?
+//~ spec: ops.using.exclusive, ops.using.head, core.check.enter.exclusive
+//~ rfc: 0087
+
+use std::lifetime::LendMut;
+
+fn copy(to: &mut u32, from: &u32) {
+    using (to.lend_mut(), from.lend()) as (mut a, b) {
+        a.deref_mut() = b.get();
+    }
+}
+
+fn main() {}

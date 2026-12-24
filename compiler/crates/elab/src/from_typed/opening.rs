@@ -52,21 +52,21 @@ pub(super) fn one_layer(
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(t: c::TmTree) -> c::TmTree {
-    let mut t = t;
+fn beta_head(mut t: c::TmTree) -> c::TmTree {
+    // the arguments not taken yet, the first on top
+    let mut args = vec![];
     loop {
-        let c::TmTree::App { f, a } = &t else {
-            return t;
-        };
-        match beta_head((**f).clone()) {
-            c::TmTree::Lam { body, .. } => t = instantiate(&body, a),
-            f => {
-                return c::TmTree::App {
-                    f: Box::new(f),
-                    a: a.clone(),
-                };
+        t = match t {
+            c::TmTree::App { f, a } => {
+                args.push(*a);
+                *f
             }
-        }
+            c::TmTree::Lam { domain, body } => match args.pop() {
+                Some(a) => instantiate(&body, &a),
+                None => return c::TmTree::Lam { domain, body },
+            },
+            head => return apps(head, args.into_iter().rev()),
+        };
     }
 }
 
@@ -220,10 +220,22 @@ fn matches(
                 && matches(b, y, arity, e, found)
                 && matches(c, z, arity, e + 1, found)
         }
+        // what an `if` in the body knows in each branch
+        (c::TmTree::IsBool { t: a, value: v }, c::TmTree::IsBool { t: b, value: w }) => {
+            v == w && matches(a, b, arity, e, found)
+        }
         (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
         _ => p == t && unshift(p, e + arity).as_ref() == Some(p),
     }
+}
+
+/// What the recursive calls of a layer call, for [`recursive_equation`]:
+/// a call of the function in one of the arguments is not one of them.
+const RECURSION: &str = "$recursion";
+
+pub(super) fn recursion() -> c::TmTree {
+    c::tree::var(RECURSION)
 }
 
 /// The kernel equation for a structural definition relates the whole
@@ -231,19 +243,23 @@ fn matches(
 /// holds by reduction. Transport that proof back to P(f) so recursive
 /// calls in the exposed arm stay closed. This proof never enters search
 /// as a general equation about f.
+///
+/// `arm` calls [`recursion`] for g. The result is arm[f] and the proof.
 pub(super) fn recursive_equation(
     def: &super::LogicDef,
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
     result: c::TmTree,
-    body: &c::TmTree,
-) -> Option<c::TmTree> {
+    arm: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
     use c::tree::{app, c, eq, lam, pi};
-    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
-    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let equal = eq(result.clone(), apps(recursion(), args.clone()), arm.clone());
+    let at_g = super::trees::abstract_term(&shift(&equal, 2), &recursion(), 1)?;
+    let at_f = [(RECURSION.to_string(), f.clone())];
+    let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
         def.ty.clone(),
@@ -262,12 +278,15 @@ pub(super) fn recursive_equation(
             f.clone(),
             motive,
             identity,
-            def.value.clone(),
+            (*def.value).clone(),
             equation,
         ],
     );
-    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
-    Some(app(back, refl))
+    let refl = apps(
+        c("Eq.refl", &[1]),
+        [result, apps((*def.value).clone(), args)],
+    );
+    Some((arm.subst(&at_f), app(back, refl)))
 }
 
 /// Evidence for a single explicit instance of a definition equation.
@@ -277,7 +296,25 @@ pub(super) fn recursive_equation(
 pub(super) struct Opening {
     pub call: c::TmTree,
     pub body: c::TmTree,
+    /// The type of both, where it is known.
+    pub ty: Option<c::TmTree>,
     pub proof: c::TmTree,
+}
+
+/// `goal` with each of `sites` it contains written back as its call: one
+/// opening per step, from `goal` to the proposition with every one folded.
+pub(super) fn folds<'s>(
+    goal: &c::TmTree,
+    sites: impl IntoIterator<Item = &'s Opening>,
+) -> Vec<Opening> {
+    let mut steps: Vec<Opening> = vec![];
+    for site in sites {
+        let at = steps.last().map_or(goal, |s| &s.call);
+        if let Some(step) = site.within(at) {
+            steps.push(step);
+        }
+    }
+    steps
 }
 
 // Each occurrence of a read has a different fill slot. Within one
@@ -295,6 +332,17 @@ pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
 }
 
 impl Opening {
+    /// This opening read under `n` more binders.
+    pub fn shift(&self, n: u32) -> Opening {
+        let at = |t: &c::TmTree| super::holes::shift(t, n);
+        Opening {
+            call: at(&self.call),
+            body: at(&self.body),
+            ty: self.ty.as_ref().map(at),
+            proof: at(&self.proof),
+        }
+    }
+
     pub fn fold_argument(&self, expected: &c::TmTree, proof: &c::TmTree) -> Option<c::TmTree> {
         if spine(expected)?.0 != spine(&self.call)?.0 {
             return None;
@@ -318,18 +366,62 @@ impl Opening {
         (same_site(a, &self.call) && same_site(b, &self.body)).then(|| self.proof.clone())
     }
 
-    /// A concrete law may expose f(x) === unfold!(f(x)). Through the
-    /// interface both sides are opaque. Only the exact opening folds to
-    /// reflexivity. The concrete definition and the dictionary are checked
-    /// independently, so a different law must still fail.
-    pub fn fold_equation(&self, goal: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
-        self.equation(goal)?;
-        let (_, _, args) = spine(goal)?;
-        let ty = (*args.first()?).clone();
-        Some((
-            c::tree::eq(ty.clone(), self.call.clone(), self.call.clone()),
-            apps(c::tree::c("Eq.refl", &[1]), [ty, self.call.clone()]),
-        ))
+    /// This opening at a proposition that contains the body: `P[call]`
+    /// opens to `P[body]`, by congruence. `None` where `goal` does not
+    /// contain the body outside a binder of its own.
+    fn within(&self, goal: &c::TmTree) -> Option<Opening> {
+        use super::holes::shift;
+        use super::trees::abstract_term;
+        use c::TmTree::{Bound, Sort};
+        use c::tree::{c, eq, lam};
+        if same_site(goal, &self.body) {
+            return Some(self.clone());
+        }
+        let ty = self.ty.as_ref()?;
+        let at = |n: u32| abstract_term(&shift(goal, n), &shift(&self.body, n), n - 1);
+        let hole = at(1)?;
+        if hole == shift(goal, 1) {
+            return None;
+        }
+        let call = instantiate(&hole, &self.call);
+        let prop = Sort { u: 0 };
+        let motive = lam(
+            ty.clone(),
+            lam(
+                eq(shift(ty, 1), shift(&self.call, 1), Bound { i: 0 }),
+                eq(prop.clone(), shift(&call, 2), at(2)?),
+            ),
+        );
+        let refl = apps(c("Eq.refl", &[1]), [prop.clone(), call.clone()]);
+        let proof = apps(
+            c("Eq.rec", &[0, 1]),
+            [
+                ty.clone(),
+                self.call.clone(),
+                motive,
+                refl,
+                self.body.clone(),
+                self.proof.clone(),
+            ],
+        );
+        Some(Opening {
+            call,
+            body: goal.clone(),
+            ty: Some(prop),
+            proof,
+        })
+    }
+
+    /// A proof of the call, as one of the body.
+    pub fn open(&self, proof: &c::TmTree) -> c::TmTree {
+        self.cast(&self.call, &self.body, proof)
+            .expect("an opening casts between its own two sides")
+    }
+
+    /// A proof of the body, as one of the call.
+    pub fn fold(&self, proof: &c::TmTree) -> c::TmTree {
+        self.cast(&self.body, &self.call, proof)
+            .expect("an opening casts between its own two sides")
     }
 
     /// Transport a proof across an explicitly opened proposition. The

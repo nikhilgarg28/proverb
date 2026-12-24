@@ -2,10 +2,11 @@
 //! selected graph before replay, so changed and newly missing bindings are
 //! observable even when the function's text is identical.
 
-use crate::check::{Body, BodyCall, BodyLocal, FnResult, Lending};
+use crate::check::{Body, BodyCall, BodyLocal, FnResult};
 use crate::identity::{Identities, Identity};
+use crate::queries::ScopeEntry;
 use crate::ty::{FastMap, Interner, Ty, Types, View, import_type};
-use crate::{FnId, ImplId, Mode, Sigs};
+use crate::{FnId, ImplId, Sigs};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved, Use, World};
 use proverb_syntax::{Kind, Node, Span};
 use serde::{Deserialize, Serialize};
@@ -1031,14 +1032,19 @@ struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    scopes: Vec<(u32, ScopeEntry)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
-    lends: Vec<(u32, u32, Mode, ItemId)>,
+    /// each name of a `names!`, by position among the names
+    strategy_names: Vec<(u32, FnId)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    models: Vec<u32>,
+    to_int: Vec<u32>,
+    prop_types: Vec<(u32, Vec<Ty>)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
     summaries: Vec<(Span, String, String)>,
@@ -1114,6 +1120,10 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
+    let scopes: Vec<(u32, ScopeEntry)> = sorted(&body.scopes)
+        .into_iter()
+        .map(|(&index, entry)| Some((node(index)?, entry.map_types(&mut |t| Some(ty(t)))?)))
+        .collect::<Option<_>>()?;
     let props = body
         .props
         .iter()
@@ -1140,6 +1150,20 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
+    let models = body
+        .models
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let to_int = body
+        .to_int
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let prop_types = sorted(&body.prop_types)
+        .into_iter()
+        .map(|(&index, types)| Some((node(index)?, types.iter().copied().map(&mut ty).collect())))
+        .collect::<Option<_>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -1218,17 +1242,6 @@ pub(crate) fn encode_body(
             .name(identities.of(f.file, f.node))
             .map(FnId)
     };
-    let lends = sorted(&body.lends)
-        .into_iter()
-        .map(|(&index, lending)| {
-            Some((
-                node(index)?,
-                node(lending.place)?,
-                lending.mode,
-                item(lending.token)?,
-            ))
-        })
-        .collect::<Option<_>>()?;
     let impl_name = |id: ImplId| {
         let d = sigs.impls.get(id.0 as usize)?;
         naming
@@ -1267,6 +1280,20 @@ pub(crate) fn encode_body(
             },
         )
         .collect::<Option<_>>()?;
+    let strategy_names = sorted(&body.names)
+        .into_iter()
+        .map(|(&index, &f)| Some((node(index)?, fn_name(f)?)))
+        .collect::<Option<_>>()?;
+    let scopes: Vec<(u32, ScopeEntry)> = scopes
+        .into_iter()
+        .map(|(node, mut entry)| {
+            if let Some(found) = entry.evidence {
+                entry.evidence =
+                    Some(found.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
+            }
+            Some((node, entry))
+        })
+        .collect::<Option<_>>()?;
     let implementations = body
         .implementations
         .iter()
@@ -1283,14 +1310,18 @@ pub(crate) fn encode_body(
         arena,
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         implementations,
         call_input_indices,
         builtins,
-        lends,
+        strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
+        prop_types,
         unwritten,
         opened,
         summaries,
@@ -1319,13 +1350,17 @@ pub(crate) fn decode_body(
         mut arena,
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         call_input_indices,
         builtins,
-        lends,
+        strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
+        prop_types,
         unwritten,
         opened,
         summaries,
@@ -1374,6 +1409,8 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let models = models.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let to_int = to_int.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let unwritten = unwritten
         .into_iter()
         .map(node)
@@ -1388,9 +1425,28 @@ pub(crate) fn decode_body(
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let prop_types = prop_types
+        .into_iter()
+        .map(|(index, types)| {
+            Some((
+                node(index)?,
+                types.into_iter().map(&mut ty).collect::<Option<_>>()?,
+            ))
+        })
+        .collect::<Option<_>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let scopes = scopes
+        .into_iter()
+        .map(|(index, entry)| {
+            let mut entry: ScopeEntry = entry;
+            if let Some(found) = entry.evidence {
+                entry.evidence = Some(found.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
+            }
+            Some((node(index)?, entry.map_types(&mut ty)?))
+        })
         .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()
@@ -1459,18 +1515,9 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(call, (op, arg))| Some((node(call)?, (op, node(arg)?))))
         .collect::<Option<_>>()?;
-    let lends = lends
+    let strategy_names = strategy_names
         .into_iter()
-        .map(|(index, place, mode, token)| {
-            Some((
-                node(index)?,
-                Lending {
-                    token: item(token)?,
-                    place: node(place)?,
-                    mode,
-                },
-            ))
-        })
+        .map(|(index, f)| Some((node(index)?, fn_of(f)?)))
         .collect::<Option<_>>()?;
     let summaries = summaries
         .into_iter()
@@ -1484,14 +1531,18 @@ pub(crate) fn decode_body(
         local: into.into_local(),
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         implementations,
         call_input_indices,
         builtins,
-        lends,
+        names: strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
+        prop_types,
         unwritten,
         opened,
     });

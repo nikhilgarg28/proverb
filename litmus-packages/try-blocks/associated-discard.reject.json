@@ -6,10 +6,11 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "trait Slot { type Item; }\nstruct Holder {}\n#[derive(!Discard)]\nstruct Ticket {}\nimpl Slot for Holder { type Item = Ticket; }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "Ticket does not satisfy the Discard requirement of Item"
+    "contains": "`Ticket` is linear, and `Item` is not declared `?Discard`"
   }
 }

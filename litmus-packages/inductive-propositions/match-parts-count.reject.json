@@ -1,0 +1,18 @@
+{
+  "question": "Is a proof pattern with a number of names other than the arm's parts rejected?",
+  "spec": [
+    "logic.prop.match.parts",
+    "logic.prop.match",
+    "syntax.pattern",
+    "ops.pat.bind"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn refl_any(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a === a) {\n    match ab {\n        Reachable::Same @ _ => _,\n        Reachable::Via(m) @ (s, rest, extra) => _,\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Via` has 2 parts, and 3 names are given"
+  }
+}

@@ -8,6 +8,11 @@ use proverb_codegen::{
 };
 use proverb_erase::*;
 use std::collections::HashMap;
+/// On every function. `probe-stack` makes a function with a frame of a page or
+/// more touch each page of it in order, so that a stack overflow always faults
+/// on the guard page and never lands beyond it.
+const ATTRIBUTES: &str = "\"frame-pointer\"=\"all\" \"probe-stack\"=\"inline-asm\"";
+
 #[derive(Clone)]
 struct Val {
     ty: TypeId,
@@ -18,6 +23,8 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    /// Whether to tell LLVM that borrowed slices can be read in full.
+    readable: bool,
     abi: Abi,
     allocas: String,
     body: String,
@@ -75,7 +82,11 @@ impl Lower<'_> {
         Val {
             ty: t,
             v: if let Some(s) = scalar(self.p, t) {
-                self.expr(format!("load {s}, ptr {p}, align 1"))
+                let values = match self.p.types[t.0] {
+                    Type::Bool => ", !range !0",
+                    _ => "",
+                };
+                self.expr(format!("load {s}, ptr {p}, align 1{values}"))
             } else {
                 p.into()
             },
@@ -169,6 +180,26 @@ impl Lower<'_> {
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
         )
+    }
+    /// Store the value into each element of a nonempty array, one at a time.
+    /// LLVM turns the loop into a memset or vector stores, and unrolls a short
+    /// one. Copying a filled prefix onto the rest instead makes LLVM track
+    /// each element as a value of its own, which takes it 30 seconds for
+    /// 65,536 elements.
+    fn fill(&mut self, base: &str, elem: &Val, count: u64, stride: u32) {
+        let [before, body, done, next] = [(); 4].map(|_| self.id());
+        self.jump(&before);
+        self.label(&before);
+        self.jump(&body);
+        self.label(&body);
+        let i = self.expr(format!("phi i64 [0, %{before}], [%{next}, %{body}]"));
+        let offset = self.expr(format!("mul i64 {i}, {stride}"));
+        let element = self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}"));
+        self.store(&element, elem);
+        self.ins(format!("%{next} = add i64 {i}, 1"));
+        let last = self.expr(format!("icmp eq i64 %{next}, {count}"));
+        self.ins(format!("br i1 {last}, label %{done}, label %{body}"));
+        self.label(&done);
     }
     /// The address of a place and its type.
     fn place(&mut self, p: &Place) -> (String, TypeId) {
@@ -649,9 +680,21 @@ impl Lower<'_> {
                 let v = if tb == fb {
                     x.v.clone()
                 } else if tb < fb {
-                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                    // A proved conversion keeps the value, so the bits it
+                    // drops are zeros or copies of the sign.
+                    let fits = match (*mode == Overflow::Proved, fs, ts) {
+                        (false, ..) => "",
+                        (true, true, true) => " nsw",
+                        (true, false, true) => " nuw nsw",
+                        (true, _, false) => " nuw",
+                    };
+                    self.expr(format!("trunc{fits} {from} {} to {target}", x.v))
                 } else {
-                    let ext = if fs { "sext" } else { "zext" };
+                    let ext = match (*mode == Overflow::Proved, fs, ts) {
+                        (true, true, false) => "zext nneg",
+                        (_, true, _) => "sext",
+                        (_, false, _) => "zext",
+                    };
                     self.expr(format!("{ext} {from} {} to {target}", x.v))
                 };
                 let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
@@ -705,19 +748,9 @@ impl Lower<'_> {
                 };
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
-                    self.store(&ptr, &elem);
-                    let mut filled = 1;
-                    while filled < count {
-                        let copy = filled.min(count - filled);
-                        let dst = self.offset(&ptr, filled as u32 * stride);
-                        let size = copy as u32 * stride;
-                        self.ins(format!(
-                            "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {ptr}, i64 {size}, i1 false)"
-                        ));
-                        filled += copy;
-                    }
+                    self.fill(&ptr, &elem, count, stride);
                 }
                 Val {
                     ty: expected,
@@ -852,9 +885,19 @@ impl Lower<'_> {
                     .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
                     .collect::<Vec<_>>()
                     .join(" ");
-                self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                // The tag is checked apart from the choice of an arm, so an
+                // arm proved impossible leaves no test behind.
+                let (dispatch, never) = (self.id(), self.id());
+                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
+                self.ins(format!(
+                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                ));
                 self.label(&invalid);
                 self.abort(6);
+                self.label(&dispatch);
+                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                self.label(&never);
+                self.ins("unreachable");
                 let mut falls = false;
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);
@@ -973,7 +1016,13 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                self.locals[a.local.0] = format!("%a{next}");
+                let place = format!("%a{next}");
+                if self.readable
+                    && let Type::Slice(element) = self.p.types[ty.0]
+                {
+                    self.readable(&place, element);
+                }
+                self.locals[a.local.0] = place;
                 next += 1;
                 continue;
             }
@@ -999,6 +1048,27 @@ impl Lower<'_> {
             }
         }
     }
+    /// Tells LLVM that every element of a borrowed slice can be read, so that
+    /// it may load several elements before a loop knows it needs them all.
+    ///
+    /// Only a function that runs a loop says so. A small one such as `get`
+    /// has no use for it, and once inlined into the loop of its caller it
+    /// would repeat the statement in every iteration. LLVM takes that for a
+    /// write, and does not vectorize a loop that writes and can stop early.
+    fn readable(&mut self, slice: &str, element: TypeId) {
+        let size = self.layouts[element.0].size;
+        if size == 0 {
+            return;
+        }
+        let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
+        let len = self.offset(slice, 8);
+        let len = self.expr(format!("load i32, ptr {len}, align 4"));
+        let len = self.expr(format!("zext i32 {len} to i64"));
+        let bytes = self.expr(format!("mul nuw nsw i64 {len}, {size}"));
+        self.ins(format!(
+            "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr {elements}, i64 {bytes}) ]"
+        ));
+    }
     fn finish(self, name: &str, linkage: &str) -> String {
         let params = self
             .abi
@@ -1009,7 +1079,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
             self.abi.ret(),
             self.allocas,
             self.body
@@ -1020,6 +1090,7 @@ pub(crate) fn function(
     prepared: &Prepared<'_>,
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
+    readable: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1032,6 +1103,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
+        readable,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

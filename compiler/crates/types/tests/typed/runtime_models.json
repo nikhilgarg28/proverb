@@ -3,7 +3,7 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 9,
   "tys": [
@@ -52,7 +52,7 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 31,
   "tys": [
@@ -101,7 +101,7 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 354,
   "tys": [
@@ -149,11 +149,11 @@
   "path": 0,
   "paths": [
     "runtime_models::step",
-    "std::logical::Model",
     "runtime_models::R",
+    "std::logical::Model",
     "runtime_models::Opt"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 55,
   "tys": [
@@ -162,7 +162,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -171,7 +171,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -189,7 +189,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           3
@@ -356,16 +356,46 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ],
+    [
+      4,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            3
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
   "paths": [
     "runtime_models::get",
-    "std::logical::Model",
-    "runtime_models::Opt"
+    "runtime_models::Opt",
+    "std::logical::Model"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 146,
   "tys": [
@@ -374,7 +404,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -383,7 +413,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -441,19 +471,9 @@
               "scrutinee": {
                 "node": 181,
                 "ty": 2,
-                "role": "runtime",
+                "role": "term",
                 "kind": {
-                  "use": {
-                    "mode": "move",
-                    "place": {
-                      "node": 181,
-                      "ty": 2,
-                      "role": "term",
-                      "kind": {
-                        "local": 0
-                      }
-                    }
-                  }
+                  "local": 0
                 }
               },
               "arms": [
@@ -487,7 +507,7 @@
                     "role": "runtime",
                     "kind": {
                       "use": {
-                        "mode": "move",
+                        "mode": "copy",
                         "place": {
                           "node": 195,
                           "ty": 3,
@@ -529,16 +549,32 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
   "paths": [
     "runtime_models::make",
-    "std::logical::Model",
-    "runtime_models::R"
+    "runtime_models::R",
+    "std::logical::Model"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 210,
   "tys": [
@@ -548,7 +584,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           1
         ],
@@ -557,7 +593,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           2
@@ -657,7 +693,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      3,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            2
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -668,7 +720,7 @@
     "runtime_models::get",
     "std::logical::Model"
   ],
-  "file": 26,
+  "file": 27,
   "module": "runtime_models",
   "node": 267,
   "tys": [
@@ -913,4 +965,172 @@
   }
 }
 no tree: node 408: a call the compiler could not resolve to a function
-no tree: node 457: a struct pattern of a value that is not a struct
+{
+  "path": 0,
+  "paths": [
+    "runtime_models::first",
+    "runtime_models::Pair",
+    "std::logical::Model"
+  ],
+  "file": 27,
+  "module": "runtime_models",
+  "node": 423,
+  "tys": [
+    {
+      "int": "u8"
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [
+          0
+        ],
+        "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          1
+        ]
+      }
+    },
+    "nat"
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 2
+        }
+      ],
+      "needs": [],
+      "ret": 3,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "p",
+          "ty": 2,
+          "mutable": false,
+          "node": 430
+        },
+        {
+          "name": "a",
+          "ty": 3,
+          "mutable": false,
+          "node": 461
+        }
+      ],
+      "body": {
+        "node": 453,
+        "ty": 3,
+        "stmts": [
+          {
+            "let": {
+              "pat": {
+                "node": 457,
+                "ty": 2,
+                "kind": {
+                  "struct": {
+                    "fields": [
+                      [
+                        "0",
+                        {
+                          "node": 460,
+                          "ty": 3,
+                          "kind": {
+                            "bind": {
+                              "local": 1,
+                              "mode": "byValue",
+                              "sub": null
+                            }
+                          }
+                        }
+                      ],
+                      [
+                        "1",
+                        {
+                          "node": 463,
+                          "ty": 3,
+                          "kind": "wild"
+                        }
+                      ]
+                    ],
+                    "rest": false
+                  }
+                }
+              },
+              "init": {
+                "node": 467,
+                "ty": 2,
+                "role": "runtime",
+                "kind": {
+                  "use": {
+                    "mode": "move",
+                    "place": {
+                      "node": 467,
+                      "ty": 2,
+                      "role": "term",
+                      "kind": {
+                        "local": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "els": null
+            }
+          }
+        ],
+        "tail": {
+          "node": 472,
+          "ty": 3,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 472,
+                "ty": 3,
+                "role": "term",
+                "kind": {
+                  "local": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
+}

@@ -208,6 +208,9 @@ pub fn one(args: &[String]) -> bool {
     if which == "types" {
         return one_types(Path::new(file), threads, runs);
     }
+    if which == "std" {
+        return one_std(threads);
+    }
     if which == "imports" {
         return one_imports(Path::new(file), threads, runs);
     }
@@ -614,7 +617,7 @@ fn bench_imports(dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "threads": 1,
             "check_ms": round(ms),
             "rss_kb": m["rss_kb"],
-            "instructions": instructions(exe, dir, &package, "imports"),
+            "instructions": instructions(exe, &package, "imports"),
         }));
     }
     println!(
@@ -662,6 +665,38 @@ fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
         // some litmus programs are rejected: errors are expected
         "accepted": true,
         "errors": errors,
+    });
+    println!("{out}");
+    true
+}
+
+/// The standard library's measured call; see `measured`.
+#[inline(never)]
+fn measured_std(threads: usize) -> Result<proverb_sysroot::Library, String> {
+    proverb_sysroot::make(proverb_target::Target::host(), threads)
+}
+
+/// One measurement of making the standard library this program carries:
+/// resolving, type checking, elaborating and checking all of it. `per` is
+/// its lines of code, so that the gate can compare the cost of a line.
+fn one_std(threads: usize) -> bool {
+    let lines = proverb_resolve::with_std(vec![])
+        .iter()
+        .flat_map(|package| &package.files)
+        .flat_map(|(_, text)| text.lines())
+        .map(str::trim_start)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .count();
+    let t = Instant::now();
+    if let Err(e) = measured_std(threads) {
+        eprintln!("error: the standard library does not check: {e}");
+        return false;
+    }
+    let out = json!({
+        "check_ms": t.elapsed().as_secs_f64() * 1e3,
+        "rss_kb": peak_rss_kb(),
+        "accepted": true,
+        "per": lines,
     });
     println!("{out}");
     true
@@ -841,7 +876,7 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "lines_per_s": rate.round(),
             "rss_kb": m["rss_kb"],
             "instructions": (threads == 1)
-                .then(|| instructions(exe, dir, package, stage))
+                .then(|| instructions(exe, package, stage))
                 .flatten(),
         }));
     }
@@ -917,7 +952,7 @@ fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
         "lines_per_s": rate.round(),
         "mb_per_s": round(text.len() as f64 / 1e6 / (ms / 1e3)),
         "rss_kb": m["rss_kb"],
-        "instructions": instructions(exe, dir, &file, "parse"),
+        "instructions": instructions(exe, &file, "parse"),
     }))
 }
 
@@ -925,13 +960,11 @@ fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
 /// valgrind is not installed or the program could not make the measurement.
 /// Unlike a time, the count is the same from one
 /// run to the next on one machine and one build.
-fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64> {
+fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
     let out = Command::new("valgrind")
         .arg("--tool=callgrind")
-        .arg(format!(
-            "--callgrind-out-file={}",
-            dir.join("callgrind.out").display()
-        ))
+        // only the total is read, and two counts can run at once
+        .arg("--callgrind-out-file=/dev/null")
         // Filling prepares its input with measured_elab outside the timer.
         .arg(if which == "fill" {
             "--toggle-collect=*bench*measured_fill*"
@@ -949,10 +982,15 @@ fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64>
     if !out.status.success() {
         return None;
     }
+    let per = serde_json::from_slice::<Value>(&out.stdout)
+        .ok()
+        .and_then(|m| m["per"].as_u64())
+        .unwrap_or(1);
     String::from_utf8_lossy(&out.stderr)
         .lines()
         .find_map(|l| l.split("Collected :").nth(1))
-        .and_then(|n| n.trim().parse().ok())
+        .and_then(|n| n.trim().parse::<u64>().ok())
+        .map(|n| n / per)
         .filter(|n| *n > 0)
 }
 
@@ -1073,7 +1111,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
             );
             // counted for the compiler's checker on one thread
             let instrs = (*which == "chapter13" && *threads == 1)
-                .then(|| instructions(&exe, &dir, &file, which))
+                .then(|| instructions(&exe, &file, which))
                 .flatten();
             results.push(json!({
                 "stage": match *which { "erase" => "erase", "backend-c" => "backend-c", "backend-prepare" => "backend-prepare", _ => "core-check" },
@@ -1163,9 +1201,17 @@ pub fn launch_gate(root: &Path, args: &[String]) -> bool {
 }
 
 /// Compare the instructions the checker executes here with what it executes
-/// at `base`, both built and counted on this machine. Fails if any program
+/// at the commit of `base` that this tree contains, both built and counted
+/// on this machine. What `base` gained since then is not here, so counting
+/// it would lay its changes to the cost on this tree. Fails if any program
 /// costs more than `limit` percent more.
 pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
+    let start = sh(root, "git", &["merge-base", base, "HEAD"]);
+    if start.is_empty() {
+        eprintln!("error: {base} and this tree share no commit; fetch the history");
+        return false;
+    }
+    let base = start.as_str();
     let dir = root.join("compiler/target/bench");
     let _ = fs::create_dir_all(&dir);
     let exe = std::env::current_exe().expect("this program has a path");
@@ -1189,9 +1235,17 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     // Count one complete rotation of the templates. Proof search on
     // 1,000 functions under Callgrind would dominate the entire gate.
     files.push(("fill", elab_package(&dir, UNITS.len()).0, "fill"));
-    let Some(here): Option<Vec<u64>> = files
+    // Counting the standard library takes minutes, so it runs beside the
+    // rest. The program carries the library, and no file is read.
+    let std_row = ("std/line", PathBuf::new(), "std");
+    let count_std = |exe: &Path| {
+        let exe = exe.to_owned();
+        std::thread::spawn(move || instructions(&exe, Path::new(""), "std"))
+    };
+    let std_here = count_std(&exe);
+    let Some(mut here): Option<Vec<u64>> = files
         .iter()
-        .map(|(_, f, which)| instructions(&exe, &dir, f, which))
+        .map(|(_, f, which)| instructions(&exe, f, which))
         .collect()
     else {
         eprintln!("error: instructions could not be counted; is valgrind installed?");
@@ -1220,15 +1274,19 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
         .is_ok_and(|s| s.success());
     let base_exe = target.join("release/xtask");
     // what the base cannot measure, because it has no such stage, is not compared
-    let there: Vec<Option<u64>> = files
+    let std_there = built.then(|| count_std(&base_exe));
+    let mut there: Vec<Option<u64>> = files
         .iter()
-        .map(|(_, f, which)| {
-            built
-                .then(|| instructions(&base_exe, &dir, f, which))
-                .flatten()
-        })
+        .map(|(_, f, which)| built.then(|| instructions(&base_exe, f, which)).flatten())
         .collect();
     sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
+    let Some(count) = std_here.join().expect("counting does not panic") else {
+        eprintln!("error: checking the standard library could not be counted");
+        return false;
+    };
+    files.push(std_row);
+    here.push(count);
+    there.push(std_there.and_then(|t| t.join().expect("counting does not panic")));
     if there.iter().all(Option::is_none) {
         // a base from before the bench existed, or one that reads another
         // serialized form: there is nothing to compare with

@@ -138,10 +138,10 @@ partial def ty : CTy KTm KTy → String
   | .str => "str"
   | .tuple [t] .. => "(" ++ ty t ++ ",)"
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
-  | .named n args is => n ++ generics (args.map ty) (is.map term)
+  | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
-  | .assoc i n args is => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
+  | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
   | .logical A => kty A
@@ -179,7 +179,7 @@ partial def operand : Operand KTm KTy → String
   | .copy p => "copy " ++ place p
   | .move p => "move " ++ place p
   | .const c => const c
-  | .fnAddr g tys is => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -234,7 +234,7 @@ def rval : RVal KTm KTy → String
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
-  | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
+  | .anyMk t Cs ts _ o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
 
 /-- `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
 when nothing is listed. -/
@@ -294,9 +294,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
-  | .enter v f x k p facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ") pin " ++
-        place p ++ ";") s
+  | .enter v f x k facts s =>
+      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -357,8 +356,6 @@ def flags (s : CoreSpec.FnSig KTm KTy) : String :=
   String.join ([
     (s.erased, "#[erased]"),
     (s.intrinsic.isSome, "#[intrinsic(" ++ (s.intrinsic.map intrinsic).getD "" ++ ")]"),
-    (s.scopeEnter.isSome, "#[scope_enter(" ++ s.scopeEnter.getD "" ++ ")]"),
-    (s.scopeExit, "#[scope_exit]"),
     (s.cAbi, "#[c_abi]"),
     (s.dropDef, "#[drop_def]")].filterMap fun (b, a) => if b then some (a ++ "\n") else none)
 

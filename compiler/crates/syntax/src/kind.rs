@@ -171,6 +171,7 @@ kinds! {
         Type "type",
         Union "union",
         Using "using",
+        Try "try",
         Where "where",
         While "while",
     }
@@ -311,6 +312,7 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        TryBlockExpr,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,
@@ -323,6 +325,8 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        // `names!(f, ..)`: what a strategy may use
+        NamesExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,
@@ -346,7 +350,6 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
-        ComputeProof,
         NamedPerms,
         PermEntry,
         CaptureList,

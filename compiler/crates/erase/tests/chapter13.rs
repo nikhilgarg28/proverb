@@ -783,7 +783,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true"),
+            value: term("Bool.true").into(),
             opaque_body: false,
         });
     }
@@ -799,7 +799,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         ("alias", 1),
         ("Bool.true", 0),
     ] {
-        p.definitions[1].value = term(value);
+        p.definitions[1].value = term(value).into();
         let mut input = p.clone().after(c::prelude());
         let mut clean = input.clone();
         let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);
@@ -1277,7 +1277,9 @@ fn opened_witnesses_reuse_static_data_when_hidden_again() {
         for import in main.data() {
             match import {
                 DataRef::Record(c::Ty::Int { width, .. }) => records.push(*width),
-                DataRef::Members(bound, c::Ty::Int { width, .. }) if bound.r#trait == "Named" => {
+                DataRef::Members(bound, c::Ty::Int { width, .. }, _)
+                    if bound.r#trait == "Named" =>
+                {
                     tables.push(*width)
                 }
                 _ => panic!("unexpected witness"),
@@ -1334,6 +1336,12 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     };
     f.callee = c::Callee::Fn { g: "inner".into() };
     f.types = vec![c::Ty::Param { name: "T".into() }];
+    // `inner`'s bound on `T` is met by `pair_sum`'s own
+    f.evidence = vec![c::Ev::Bound {
+        recv: c::Ty::Param { name: "T".into() },
+        k: 0,
+        via: vec![],
+    }];
     args.truncate(1);
 
     let mut session = LiveSession::default();
@@ -1549,7 +1557,7 @@ fn phantom_values_erase_to_nothing() {
             serde_json::json!({
                 "typeParams": tps, "generic": [], "params": params, "needs": [],
                 "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-                "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+                "cAbi": false, "dropDef": false,
                 "erased": erased,
             })
         };
@@ -1861,7 +1869,7 @@ fn an_abort_call_ends_the_run() {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
             "ret": {"owned": {"ty": ret}}, "result": "result", "gives": [],
-            "scopeEnter": false, "scopeExit": false, "cAbi": false, "dropDef": false,
+            "cAbi": false, "dropDef": false,
             "erased": false, "intrinsic": intrinsic,
         })
     };

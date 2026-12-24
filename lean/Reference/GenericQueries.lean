@@ -35,6 +35,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .int name => require (.atom name); return .named (atomName name)
   | .float width => require (.atom s!"f{width}"); return .named (atomName s!"f{width}")
   | .char => require (.atom "char"); return .named (atomName "char")
+  -- Core's own `str`, which has no fields and is not `Copy`
+  | .str => require (.atom "str"); return .named (atomName "str")
   | .never => require (.atom "!"); return .named (atomName "!")
   -- the logic's own types, as atoms (`types.logical`)
   | .nat => require (.atom "Nat"); return .named (atomName "Nat")
@@ -77,7 +79,11 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
   let tf := w.files[fi]!
   let f := tf.src
   gs.toList.zipIdx |>.mapM fun (g,i) => do
-    if g.kind != .type then throw "logical or constant parameters are not represented in this source query"
+    if g.kind == .const then throw "logical or constant parameters are not represented in this source query"
+    -- a logical parameter (`k: Lifetime`) stands where a type argument
+    -- does in this reference's types; its values are copied and dropped
+    -- freely
+    if g.kind == .logical then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
     let mut discard := true
     for b in g.boundNodes do
@@ -119,8 +125,28 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
 private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
   let mut result := []
   for i in [:sc.generics.size] do
+    -- a logical parameter's type (`k: Lifetime`) is no requirement
     if sc.generics[i]!.kind == .logical then continue
     result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope)
+  return result
+
+/-- The trait bounds of a declaration's `where` clause, whatever their
+receivers. A class there has no trait application, so it stops the
+component. -/
+private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Proverb.TraitApplication) := do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let mut result := []
+  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | throw "unrepresented where predicate"
+    let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
+    for b in nodes do
+      let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
+      match name with
+      | some (.builtin ..) | some (.planned ..) => throw "unrepresented class requirement in a where clause"
+      | _ => pure ()
+    result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
 private def associatedClass (w : World) (fi n : Nat) : Bool × Bool := Id.run do
@@ -284,26 +310,28 @@ private def readData (w : World) (key : String) : Build Unit := do
     modify fun s => {s with program := {s.program with genericPermissions :=
       s.program.genericPermissions ++ [{name := dataName key,parameters := ps,bounds := requirements}]}}
     return
-  -- a logical value field (`captured: ModelOf<T>`) holds nothing at run
-  -- time and is copied and dropped freely: it adds no class requirement;
-  -- a permission or proof field is not represented
+  -- a proof or a logical value field (`captured: ModelOf<T>`) holds nothing
+  -- at run time and is copied and dropped freely: it adds no class
+  -- requirement; a permission field is not represented
   let holdsNothing (fl : Field) : Bool := fl.logical && match fl.ty with
-    | .nat | .logicInt | .prop | .arrow .. | .snap _ => true
+    | .nat | .logicInt | .prop | .arrow .. | .snap _ | .proof => true
     | .assoc k _ _ => w.lang.get? "model" == some k
     | .adt k _ => (w.adts[k]?).any fun d => hasClass w d.file d.node "Logical"
     | _ => false
   if a.kind == "UnionItem" || a.fields.any (fun fl => fl.logical && !holdsNothing fl) then
     throw "unrepresented data class dependencies"
-  if let some drop := w.lang.get? "drop" then
-    for (fi,n) in w.implSites.getD drop #[] do
-      let f := w.files[fi]!.src
-      let ts := (f.nodes n).filter (fun c => isType (f.kind c))
-      let some selfNode := ts[1]? | continue
-      let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
-      if let .adt owner _ := readTy w sc selfNode then
-        if owner == key then throw "unrepresented Drop implementation"
+  -- a type that implements `Drop` is `Discard` whatever its fields are
+  -- (`values.drop.discharges`); its `Drop` holds at every instance, since it
+  -- is written at the type's own parameters and bounds
+  let drops := (w.lang.get? "drop").any fun drop => (w.implSites.getD drop #[]).any fun (fi,n) =>
+    let f := w.files[fi]!.src
+    let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
+    ((f.nodes n).filter (fun c => isType (f.kind c)))[1]?.any fun selfNode =>
+      match readTy w sc selfNode with
+      | .adt owner _ => owner == key
+      | _ => false
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
-  if (f.child a.node "WhereClause").isSome || (f.child a.node "Params").isSome then throw "unrepresented data requirements"
+  if (f.child a.node "Params").isSome then throw "unrepresented data requirements"
   -- `Phantom` is a structural class checked on the declaration itself
   -- (`types.class.phantom`): it asks nothing of the data's other classes
   let written := (((f.child a.node "Bounds").map f.nodes).getD #[]).filter fun b =>
@@ -321,11 +349,12 @@ private def readData (w : World) (key : String) : Build Unit := do
     | _ => throw "unrepresented data class requirement"
   let (ps,indices) ← binders w a.file a.generics
   let requirements ← genericBounds w sc false
+  let requirements := requirements ++ (← whereBounds w sc a.node)
   let fields := (a.fields.toList.filter (!·.logical)).map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
   let fields ← fields.mapM fun (n,t) => do return (n,← encode false t)
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
-    parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear}}]}}
+    parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
 private partial def finish (w : World) : Build Unit := do
   let s ← get
@@ -337,7 +366,7 @@ private partial def finish (w : World) : Build Unit := do
     | .trait key => readTrait w key
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
-        s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+        s.program.structs ++ [{name := atomName name,fields := [],copy := name != "str",plain := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -406,6 +435,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "Nat" => return .nat
     | "Int" => return .logicInt
     | "Prop" => return .prop
+    | "str" => return .str
     | _ => throw "unknown source atom"
   | .bool => return .bool
   | .unit => return .tuple []
@@ -632,6 +662,10 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
+  -- a logical argument (`k` of `Alive<k>`) is not a type whose classes
+  -- this check reads, at a call or in a written type
+  if calleeScope.generics.any (·.kind == .logical) then
+    throw "logical parameters are not represented in this source query"
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run {}
   let ps ← parameters w calleeScope.file calleeScope.generics

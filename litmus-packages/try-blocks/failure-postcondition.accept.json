@@ -1,0 +1,13 @@
+{
+  "question": "Does the failure ? returns prove the function's guarantee?",
+  "spec": [
+    "ops.try.fact",
+    "ops.try.standard"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn same(input: Result<u32, u32>) -> (r: Result<u32, u32>) gives(@(r === input)) {\n    let x = input?;\n    Ok(x)\n}\n\nfn absent(input: Option<u32>) -> (r: Option<u32>) gives(@(input === None ==> r === None)) {\n    let x = input?;\n    Some(x)\n}\n"
+  }
+}

@@ -12,7 +12,8 @@ use proverb_core::intern::FxMap;
 
 mod shared;
 
-use super::ty::{RTy, Subst, bind};
+use super::limits::limits;
+use super::ty::{EvSubst, RTy, Subst, bind};
 use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
@@ -47,8 +48,9 @@ pub(crate) struct LocalSlots {
     pub(crate) data: Vec<Data>,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
-    /// The member tables it refers to, by trait and concrete type.
-    pub(crate) tables: Vec<(super::Table, Ty)>,
+    /// The member tables it refers to, by trait and concrete type, each
+    /// with the type's evidence for its trait (`core.check.evidence`).
+    pub(crate) tables: Vec<(super::Table, Ty, Vec<c::Ev>)>,
 }
 
 /// What a name stands for.
@@ -116,8 +118,12 @@ struct Fx<'a, 'p> {
     /// The type parameters a shared body keeps, whose bounds may fix their
     /// associated types; none in a body at closed types.
     scope: Vec<c::TyParam>,
+    /// The type parameters `s` replaces, and the evidence for each one's
+    /// bounds at its type (`core.check.evidence`).
+    params: Vec<c::TyParam>,
+    evs: EvSubst,
     data: Vec<Data>,
-    tables: Vec<(super::Table, Ty)>,
+    tables: Vec<(super::Table, Ty, Vec<c::Ev>)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -150,7 +156,16 @@ impl Fx<'_, '_> {
     }
 
     fn close(&self, t: &Ty) -> Ty {
-        self.cx.close_in(t, &self.s, &self.scope)
+        self.cx
+            .close_ev(t, &self.s, &self.evs, &self.params, &self.scope)
+    }
+
+    /// Evidence with the function's type parameters replaced, a bound of
+    /// one becoming the evidence for it (Erase.lean `closeEv`).
+    fn close_evidence(&self, e: &c::Ev) -> c::Ev {
+        self.cx
+            .subst_ev(&self.s, &self.evs, &self.params, e)
+            .unwrap_or_else(|| e.clone())
     }
 
     fn new_local(&mut self, name: &str, t: RTy) -> LocalId {
@@ -169,7 +184,7 @@ impl Fx<'_, '_> {
 
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
-    fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
+    fn callee(&mut self, name: &str, types: Vec<Ty>, evidence: Vec<c::Ev>) -> Result<usize> {
         if self.read_sig(name).is_some_and(|s| s.intrinsic.is_some()) {
             return Err(unsupported(
                 "a primitive operation used as a function value",
@@ -190,6 +205,7 @@ impl Fx<'_, '_> {
             name: name.to_string(),
             types,
             key: key.clone(),
+            evidence,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -509,9 +525,12 @@ impl Fx<'_, '_> {
                 }
                 Some(constant(c)?)
             }
-            c::Operand::FnAddr { g, types, .. } => {
+            c::Operand::FnAddr {
+                g, types, evidence, ..
+            } => {
                 let types = types.iter().map(|t| self.close(t)).collect();
-                Some(Operand::Function(self.callee(g, types)?))
+                let evidence = evidence.iter().map(|e| self.close_evidence(e)).collect();
+                Some(Operand::Function(self.callee(g, types, evidence)?))
             }
         })
     }
@@ -526,25 +545,28 @@ impl Fx<'_, '_> {
 
     // ---- calls ----
 
-    /// The function a target names, its type arguments, and its signature
-    /// at them, or nothing for an erased function.
-    fn target(&mut self, f: &c::Target) -> Result<Option<(String, Vec<Ty>, c::FnSig)>> {
+    /// The function a target names, its type arguments and the evidence
+    /// for its bounds there, and its signature at them, or nothing for an
+    /// erased function.
+    fn target(&mut self, f: &c::Target) -> Result<Option<Resolved>> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
-        let (g, types) = match &f.callee {
-            Callee::Fn { g } => (g.clone(), types),
+        let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
+        let (g, types, evs) = match &f.callee {
+            Callee::Fn { g } => (g.clone(), types, evs),
             Callee::Member {
                 r#trait, args, m, ..
             } => {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
-                member_fn(self.cx, r#trait, &args, m, types)?
+                member_fn(self.cx, r#trait, &args, m, types, evs)?
             }
         };
         let Some(sig) = self.read_sig(&g) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
-        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
-        Ok(Some((g, types, sig)))
+        let es = c::kernel::evidence_for(&sig.type_params, &evs);
+        let sig = close_sig_ev(self.cx, &sig, &s, &es, &self.scope);
+        Ok(Some((g, types, evs, sig)))
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -730,7 +752,7 @@ impl Fx<'_, '_> {
         if let Some(v) = self.call_shared(f, args, None)? {
             return Ok(Some(v));
         }
-        let Some((g, types, sig)) = self.target(f)? else {
+        let Some((g, types, evs, sig)) = self.target(f)? else {
             return Ok(None);
         };
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
@@ -766,7 +788,7 @@ impl Fx<'_, '_> {
             let ins: Vec<Ty> = sig.params.iter().map(|q| q.1.1.clone()).collect();
             return self.intrinsic(i, &ins, &sig.ret, args).map(Some);
         }
-        Ok(Some(Value::Call(self.callee(&g, types)?, args)))
+        Ok(Some(Value::Call(self.callee(&g, types, evs)?, args)))
     }
 
     /// `drop<T>(move p)` at a concrete `T` (`core.ctx.drop`): a call of
@@ -809,6 +831,7 @@ impl Fx<'_, '_> {
             name: crate::chapter13::GLUE.to_string(),
             types: vec![t.clone()],
             key: key.clone(),
+            evidence: vec![],
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -842,7 +865,12 @@ impl Fx<'_, '_> {
             Ok::<_, crate::Error>(out)
         };
         let decl_drop = match t {
-            Ty::Named { name, args, .. } => self
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => self
                 .cx
                 .p
                 .structs
@@ -858,11 +886,13 @@ impl Fx<'_, '_> {
                         .map(|d| &d.drop)
                 })
                 .and_then(|d| d.clone())
-                .map(|f| (f, args.clone())),
+                .map(|f| (f, args.clone(), evidence.0.clone())),
             _ => None,
         };
-        if let Some((f, args)) = decl_drop {
-            let id = self.callee(&f, args)?;
+        // the type's own evidence for its bounds, which its drop function's
+        // match (`core.check.drop-def`)
+        if let Some((f, args, evidence)) = decl_drop {
+            let id = self.callee(&f, args, evidence)?;
             return Ok(call(self, id, p));
         }
         if let Ty::Array { elem, len } = t {
@@ -1352,7 +1382,12 @@ impl Fx<'_, '_> {
 
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
-            c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
+            c::RVal::AnyMk {
+                witnesses,
+                evidence,
+                o,
+                ..
+            } => return self.package(t, witnesses, evidence, o),
             c::RVal::Term { .. } => None,
             // the type a transport changes differs only in logical
             // indices, which erasure drops: the value is the same
@@ -1667,7 +1702,7 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
-                    let Some((_, _, sig)) = self.target(f)? else {
+                    let Some(sig) = self.enter_sig(f)? else {
                         return Err(unsupported("an erased entry"));
                     };
                     let FnResult::Owned {ty} = sig.ret else {
@@ -1759,10 +1794,9 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                // An absurd statement is unreachable (its proof of `False`):
-                // it runs as an abort would, which no run reaches.
+                // An absurd statement is unreachable (its proof of `False`).
                 c::Stmt::Absurd { .. } => {
-                    let id = self.emit(Stmt::Abort);
+                    let id = self.emit(Stmt::Unreachable);
                     out.push(id);
                     return Ok(None);
                 }
@@ -1847,7 +1881,7 @@ impl Fx<'_, '_> {
             return Ok(());
         }
         let start = self.stmts.len();
-        let Some((g, types, sig)) = self.target(f)? else {
+        let Some((g, types, evs, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
         let FnResult::Places { components } = &sig.ret else {
@@ -1868,7 +1902,7 @@ impl Fx<'_, '_> {
                 _ => return Err(unsupported("via without its pointer")),
             }
         } else {
-            Value::Call(self.callee(&g, types)?, args)
+            Value::Call(self.callee(&g, types, evs)?, args)
         };
         self.emit(Stmt::Assign(Place::local(tmp), v));
         self.flush(start, out);
@@ -2120,33 +2154,57 @@ pub(crate) fn member_fn(
     args: &[Ty],
     m: &str,
     types: Vec<Ty>,
-) -> Result<(String, Vec<Ty>)> {
-    let (recv, rest) = args
-        .split_first()
-        .ok_or_else(|| unsupported("a member call with no receiver"))?;
-    let (i, s) = cx
-        .impl_at(recv, r#trait, rest)
-        .ok_or_else(|| unsupported("a member call with no implementation"))?;
-    if let Some(g) = c::kernel::lookup(&i.members, m) {
-        let mut all = i
-            .type_params
-            .iter()
-            .map(|q| c::kernel::lookup(&s, q.name.as_str()).cloned())
-            .collect::<Option<Vec<Ty>>>()
-            .ok_or_else(|| unsupported("an implementation parameter its head does not fix"))?;
-        all.extend(types);
-        return Ok((g.clone(), all));
+    evs: Vec<c::Ev>,
+) -> Result<Resolved3> {
+    if args.is_empty() {
+        return Err(unsupported("a member call with no receiver"));
     }
+    // the implementation the receiver's evidence names: nothing is
+    // selected (`core.check.evidence`)
+    let e = evs
+        .first()
+        .ok_or_else(|| unsupported("a member call without its receiver's evidence"))?;
+    let c::Ev::Impl {
+        name,
+        types: ps,
+        reqs,
+        ..
+    } = e
+    else {
+        return Err(unsupported(
+            "a member call whose receiver's evidence names no implementation",
+        ));
+    };
+    let i = cx.impl_named(name).ok_or_else(|| {
+        unsupported("a member call of an implementation the program does not declare")
+    })?;
     let decl = trait_decl(cx, r#trait)?;
+    if let Some(g) = c::kernel::lookup(&i.members, m) {
+        // evidence names its types as substitution leaves them
+        let all = ps
+            .iter()
+            .map(|t| cx.norm(t, &[], &[]))
+            .chain(types)
+            .collect();
+        let own = c::kernel::lookup(&decl.members, m)
+            .map_or(&[][..], |sig| c::member_evidence(&evs, &sig.type_params));
+        let evs = reqs.iter().chain(own).cloned().collect();
+        return Ok((g.clone(), all, evs));
+    }
     let g = c::kernel::lookup(&decl.defaults, m)
         .ok_or_else(|| unsupported("a member its implementation does not name"))?;
-    let mut all = args.to_vec();
-    all.extend(types);
-    Ok((g.clone(), all))
+    let all = args.iter().cloned().chain(types).collect();
+    Ok((g.clone(), all, evs))
 }
 
-pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst) -> c::FnSig {
-    close_sig_in(cx, sig, s, &[])
+/// What a call runs: the function, its type arguments, the evidence for
+/// its bounds there, and its signature at them.
+pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, c::FnSig);
+/// [`Resolved`] without the signature.
+pub(crate) type Resolved3 = (String, Vec<Ty>, Vec<c::Ev>);
+
+pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst, evs: &EvSubst) -> c::FnSig {
+    close_sig_ev(cx, sig, s, evs, &[])
 }
 
 /// [`close_sig`] under the type parameters `scope` ([`Cx::close_in`]).
@@ -2156,19 +2214,41 @@ pub(crate) fn close_sig_in(
     s: &Subst,
     scope: &[c::TyParam],
 ) -> c::FnSig {
+    close_sig_ev(cx, sig, s, &EvSubst::new(), scope)
+}
+
+/// A signature's types with its type parameters replaced as `s` says,
+/// each carrying the evidence `evs` gives its bounds ([`Cx::close_ev`]),
+/// under the type parameters `scope`.
+pub(crate) fn close_sig_ev(
+    cx: &Cx<'_>,
+    sig: &c::FnSig,
+    s: &Subst,
+    evs: &EvSubst,
+    scope: &[c::TyParam],
+) -> c::FnSig {
+    close_sig_ev_over(cx, sig, &sig.type_params, s, evs, scope)
+}
+
+/// [`close_sig_ev`] where `s` replaces the type parameters `params`, not
+/// the signature's own: a trait member's, written over its trait's.
+pub(crate) fn close_sig_ev_over(
+    cx: &Cx<'_>,
+    sig: &c::FnSig,
+    params: &[c::TyParam],
+    s: &Subst,
+    evs: &EvSubst,
+    scope: &[c::TyParam],
+) -> c::FnSig {
+    let close = |t: &Ty| cx.close_ev(t, s, evs, params, scope);
     let mut out = sig.clone();
     for p in &mut out.params {
-        p.1.1 = cx.close_in(&p.1.1, s, scope);
+        p.1.1 = close(&p.1.1);
     }
     out.ret = match &sig.ret {
-        FnResult::Owned { ty } => FnResult::Owned {
-            ty: cx.close_in(ty, s, scope),
-        },
+        FnResult::Owned { ty } => FnResult::Owned { ty: close(ty) },
         FnResult::Places { components } => FnResult::Places {
-            components: components
-                .iter()
-                .map(|(m, t)| (*m, cx.close_in(t, s, scope)))
-                .collect(),
+            components: components.iter().map(|(m, t)| (*m, close(t))).collect(),
         },
     };
     out
@@ -2201,12 +2281,19 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
 impl<'a, 'p> Fx<'a, 'p> {
     // Track even calls with no relocation (erased targets and intrinsics).
     // The instance's own declaration is checked separately by name.
-    fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
+    /// A declared signature, or the built-in tuple scope's.
+    fn read_sig(&mut self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         let i = self.cx.fn_id(name);
         if self.cx.track_reads && self.reads.last() != Some(&i) {
             self.reads.push(i);
         }
-        self.cx.runtime_signature(i?)
+        match i {
+            Some(i) => self.cx.runtime_signature(i).map(std::borrow::Cow::Borrowed),
+            None => self
+                .cx
+                .tuple_scope_fn(name)
+                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
     }
 
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
@@ -2226,6 +2313,8 @@ impl<'a, 'p> Fx<'a, 'p> {
             shared: None,
             opened: vec![],
             scope: vec![],
+            params: vec![],
+            evs: EvSubst::new(),
             tables: vec![],
             data: vec![],
         }
@@ -2249,6 +2338,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         params.push(Param {
             local,
             mode: super::link::mode(CMode::Shr),
+            limits: None,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
     }
@@ -2281,6 +2371,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                         params.push(Param {
                             local,
                             mode: ir_mode,
+                            limits: None,
                         });
                         parts.push(Some(Place::local(local)));
                     } else {
@@ -2295,6 +2386,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 params.push(Param {
                     local,
                     mode: ir_mode,
+                    limits: None,
                 });
                 self.names
                     .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
@@ -2367,16 +2459,34 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
+    let closed = close_sig(cx, &sig, &s, &evs);
     let mut fx = Fx::new(cx, s);
+    fx.params = sig.type_params.clone();
+    fx.evs = evs;
     let mut params = vec![];
+    let limits = limits(cx.st, &sig.needs);
     for (x, (mode, t)) in &closed.params {
+        let first = params.len();
         fx.param(x, *mode, t, &mut params)?;
+        if *mode == CMode::Val
+            && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
+            && let RTy::Int {
+                bits,
+                signed: false,
+            }
+            | RTy::Size {
+                bits,
+                signed: false,
+            } = cx.rty(t)?
+        {
+            params[first].limits = limits.within(IntegerValue::unsigned_max(bits));
+        }
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => Some(fx.block(&b)?),
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
@@ -2406,6 +2516,30 @@ impl Fx<'_, '_> {
         const END_MUT: &str = "std::lifetime::end_mutable";
         const DEREF_MUT: &str = "$ref_mut.deref_mut";
         const FREEZE: &str = "$ref_mut.freeze";
+        if self.lend_view(name)? {
+            // `Lend::lend` and `LendMut::lend_mut`: the held place itself,
+            // seen as a `Lending` of it at the same address (`life.lend`)
+            let [param] = params else {
+                return Err(unsupported("a lent place with no run-time value"));
+            };
+            let start = self.stmts.len();
+            let pointer = RTy::Ptr(Box::new(self.rty(&sig.params[0].1.1)?));
+            let ptr = Place::local(self.temp(pointer));
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Address(Place::local(param.local)),
+            ));
+            // the same address, as a pointer to the view
+            let view = Place::local(self.temp(self.types[result.0].clone()));
+            self.emit(Stmt::Assign(
+                view.clone(),
+                Value::PointerCast(Operand::Read(ptr), result),
+            ));
+            self.emit(Stmt::Return(Operand::Read(view)));
+            return Ok(Some(self.emit(Stmt::Block(
+                (start..self.stmts.len()).map(StmtId).collect(),
+            ))));
+        }
         let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
         let deref = matches!(name, DEREF | DEREF_MUT);
         if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
@@ -2441,15 +2575,12 @@ impl Fx<'_, '_> {
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
             | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
-                if sig.scope_exit
-                    && alive(a)
-                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+                if alive(a) && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
             (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
-                if sig.scope_enter.as_deref() == Some(if exclusive { END_MUT } else { END })
-                    && sig.results == 1 =>
+                if sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());
@@ -2470,6 +2601,7 @@ impl Fx<'_, '_> {
                     name,
                     args,
                     indices,
+                    ..
                 } = output
                 else {
                     return Err(invalid());
@@ -2548,6 +2680,58 @@ impl Fx<'_, '_> {
     }
 }
 
+impl Fx<'_, '_> {
+    /// Whether `name` is std's trusted view of a held place as a lending of
+    /// itself: a bodyless function of `std::lifetime` with one type
+    /// parameter `T`, taking `&T` and yielding `&Lending<T>`, or `&mut T`
+    /// and `&mut LendingMut<T>` (the derived `Lend` and `LendMut`). The
+    /// declaration selects it, by its module and signature.
+    fn lend_view(&self, name: &str) -> Result<bool> {
+        let Some(sig) = self.cx.signature(name) else {
+            return Ok(false);
+        };
+        if !name.starts_with("std::lifetime::")
+            || sig.c_abi
+            || sig.erased
+            || sig.intrinsic.is_some()
+            || !sig.needs.is_empty()
+            // what it gives is a fact (`view.value === self`), erased; a
+            // logical result would be no view
+            || sig.results != 0
+        {
+            return Ok(false);
+        }
+        let ([t], [(_, (mode, Ty::Param { name: x, .. }))]) =
+            (sig.type_params.as_slice(), sig.params.as_slice())
+        else {
+            return Ok(false);
+        };
+        let FnResult::Places { components } = &sig.ret else {
+            return Ok(false);
+        };
+        let [
+            (
+                exclusive,
+                Ty::Named {
+                    name: view, args, ..
+                },
+            ),
+        ] = components.as_slice()
+        else {
+            return Ok(false);
+        };
+        let wanted = match mode {
+            CMode::Shr => "std::lifetime::Lending",
+            CMode::Mut => "std::lifetime::LendingMut",
+            CMode::Val => return Ok(false),
+        };
+        Ok(view == wanted
+            && *exclusive == (mode == &CMode::Mut)
+            && *x == t.name
+            && matches!(args.as_slice(), [Ty::Param { name: a, .. }] if *a == t.name))
+    }
+}
+
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body
 /// [`Fx::glue_body`] followed by a return.
 fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
@@ -2560,6 +2744,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let params = vec![Param {
         local: x,
         mode: super::link::mode(CMode::Mut),
+        limits: None,
     }];
     let result = fx.type_id(RTy::Tuple(vec![]));
     let work = fx.glue_body(Place::local(x), t)?;
@@ -2586,6 +2771,7 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let result = fx.type_id(RTy::Tuple(vec![]));

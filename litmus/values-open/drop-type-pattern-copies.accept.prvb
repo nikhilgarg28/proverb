@@ -1,0 +1,26 @@
+//~ question: Does a value whose type implements `Drop` stay whole when a nested pattern only copies its fields?
+//~ spec: values.open.owned, values.open.close
+
+struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Doc { seal: Seal, pages: u32 }
+impl Drop for Doc {
+    fn drop(&mut self) { }
+}
+
+fn doc(k: u32) -> Doc { Doc { seal: Seal { n: k }, pages: k } }
+
+fn read(k: u32) -> u32 {
+    let Doc { seal: Seal { n, .. }, pages } = doc(k);
+    n ^ pages ^ k
+}
+fn overwritten(k: u32) -> u32 {
+    let mut d = doc(k);
+    let Doc { seal: Seal { n, .. }, .. } = d;
+    d = doc(8);
+    n ^ d.pages
+}
+//~ run: read(5) => 5
+//~ run: overwritten(3) => 11

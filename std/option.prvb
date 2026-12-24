@@ -1,7 +1,9 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
 use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::ops::{Branch, Try};
 
 #[attr(Lang { item: "option" })]
 pub enum Option<T: ?Discard> {
@@ -74,6 +76,66 @@ impl<T: ?Discard + PartialEq> PartialEquiv for ModelOf<Option<T>> {
             },
         }
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        match a {
+            None => match b {
+                None => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Some(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Some(y) => {
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<T> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                },
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        match a {
+            None => match b {
+                None => match c {
+                    None => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                    Some(_) => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                },
+                Some(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Some(y) => match c {
+                    None => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                    Some(z) => {
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                    },
+                },
+            },
+        }
+    }
 }
 
 impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
@@ -91,7 +153,19 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
     }
 }
 
-impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {}
+impl<T: ?Discard + Eq> Equiv for ModelOf<Option<T>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            None => {
+                prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+            }
+            Some(x) => {
+                let r = <ModelOf<T> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            },
+        }
+    }
+}
 
 impl<T: ?Discard + Eq> Eq for Option<T> {}
 
@@ -131,5 +205,46 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
                 Some(b) => a.cmp(&b),
             },
         }
+    }
+}
+
+// What `?` on a `None` passes on: nothing, under its own name, so that
+// `?` never turns an absent value into an error (`ops.try.standard`).
+pub struct NoneResidual {}
+
+impl<T: ?Discard> Try for Option<T> {
+    type Output = T;
+
+    type Residual = NoneResidual;
+
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, NoneResidual>>) -> Prop {
+        match b {
+            Branch::Continue(x) => s === Some(x),
+            Branch::Break(_) => s === None,
+        }
+    }
+
+    logic fn made(b: ModelOf<Branch<T, NoneResidual>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r === Some(x),
+            Branch::Break(_) => r === None,
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, NoneResidual>) gives(@(unfold!(Self::took(self, b)))) {
+        match self {
+            Some(x) => Branch::Continue(x),
+            None => Branch::Break(NoneResidual {}),
+        }
+    }
+
+    fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
+        Some(x)
+    }
+
+    fn from_residual(x: NoneResidual) -> (r: Self)
+        gives(@(unfold!(Self::made(Branch::Break(x), r))))
+    {
+        None
     }
 }

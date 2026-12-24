@@ -18,6 +18,8 @@ pub const BORROW_AS_VALUE: Code = Code(211);
 pub const OUTSIDE_LOOP: Code = Code(212);
 pub const LOGICAL_IN_RUNTIME: Code = Code(213);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const WITNESS_ESCAPES: Code = Code(232);
+pub const PROOF_PARTS: Code = Code(293);
 pub const COPY_FIELD: Code = Code(215);
 pub const LINEAR_FIELD: Code = Code(216);
 pub const MODE_IN_TYPE: Code = Code(217);
@@ -30,15 +32,18 @@ pub const FOREIGN_TYPE: Code = Code(222);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const SCOPE_CALLED: Code = Code(229);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
+/// a contract entry named that the called function does not have, or named
+/// twice (`fn.contract.explicit`)
+pub const NO_ENTRY: Code = Code(224);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
-/// Scope entry and exit must be paired by using (ops.using.only).
-pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -48,6 +53,9 @@ pub const UNTRUSTED_FOREIGN: Code = Code(231);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+/// `names!` outside the strategy after `by`, or with too many names
+/// (`logic.strategy.names`)
+pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
@@ -61,6 +69,9 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 /// (`types.logical.recursive`, RFC 0031)
 pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `gen.recursion`: a declared type that uses itself at ever larger types;
+/// elaboration reports the calls that do
+pub const GROWING_RECURSION: Code = Code(237);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
@@ -98,6 +109,8 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// A try block whose carrier type nothing says (`ops.try.target`).
+pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -136,16 +149,18 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
+    SCOPE_CALLED,
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
+    NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
-    DIRECT_SCOPE_CALL,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    NAMES_PLACE,
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
@@ -156,6 +171,7 @@ pub const ALL: &[Code] = &[
     TRAIT_REQUIRES_ITSELF,
     RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
     SPEC_RESTATE,
@@ -174,4 +190,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     DROP_HEAD,
+    TRY_CARRIER,
+    WITNESS_ESCAPES,
+    PROOF_PARTS,
 ];

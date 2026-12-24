@@ -73,9 +73,9 @@ pub fn erased_sig(k: &Kernel<'_>, st: &mut Store, fs: &FnSig) -> Chk<()> {
         "the result has a runtime type"
     );
     need!(
-        !fs.c_abi && fs.scope_enter.is_none() && !fs.scope_exit && !fs.drop_def,
+        !fs.c_abi && !fs.drop_def,
         Rule::FnEraseSignature,
-        "an erased function has no C ABI and implements no scope or drop"
+        "an erased function has no C ABI and implements no drop"
     );
     Ok(())
 }
@@ -86,7 +86,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Term { .. } => Ok(()),
         RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
         RVal::Call { f, args, .. } => {
-            let Some(fs) = k.sig(st, &f.callee) else {
+            let Some(fs) = k.sig(st, &f.callee, &f.evidence) else {
                 return Err(super::check::no_sig(&f.callee));
             };
             need!(

@@ -276,6 +276,13 @@ fn verify_program(
             if !params.insert(a.local) {
                 return Err(format!("{}: duplicate parameter local", f.name));
             }
+            if let Some(limits) = a.limits {
+                let bits = p.types[f.locals[a.local.0].ty.0].unsigned_bits();
+                let max = bits.map(IntegerValue::unsigned_max);
+                if a.mode != Mode::Value || max.and_then(|max| limits.within(max)) != Some(limits) {
+                    return Err(format!("{}: limits do not fit the parameter", f.name));
+                }
+            }
         }
         if f.body.is_none()
             && f.statements
@@ -893,14 +900,10 @@ impl Verify<'_> {
                                 return Err("duplicate case variant".into());
                             }
                             matched[arm.variant] = true;
-                            let hidden = matches!(s, Stmt::CaseMove(..) | Stmt::CaseShared(..))
-                                && arm.binds.is_empty();
-                            let bind_count = if tag_only || hidden {
-                                0
-                            } else {
-                                v.fields.len()
-                            };
-                            if arm.binds.len() != bind_count {
+                            // An arm binds its whole payload, or leaves the
+                            // scrutinee alone and binds nothing.
+                            let whole = !tag_only && arm.binds.len() == v.fields.len();
+                            if !arm.binds.is_empty() && !whole {
                                 return Err("case binding count differs from variant".into());
                             }
                             let mut binds = HashSet::new();

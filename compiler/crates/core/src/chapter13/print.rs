@@ -305,6 +305,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => {
             format!(
                 "{name}{}",
@@ -375,6 +376,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => format!(
             "{}::{name}{}",
             r#trait,
@@ -436,7 +438,9 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
-        Operand::FnAddr { g, types, indices } => format!(
+        Operand::FnAddr {
+            g, types, indices, ..
+        } => format!(
             "fn {g}{}",
             generics(
                 types.iter().map(|x| ty(st, x)).collect(),
@@ -605,6 +609,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             witnesses,
             logical,
             o,
+            ..
         } => format!(
             "{}({})",
             any_built(st, t, witnesses, logical),
@@ -867,19 +872,17 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 f,
                 x,
                 key,
-                pin,
                 facts,
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({}) pin {};",
+                    "enter {v} := {}(&{x}) -> ({});",
                     target(st, f),
                     std::iter::once(key)
                         .chain(facts)
                         .cloned()
                         .collect::<Vec<_>>()
                         .join(", "),
-                    place(st, pin)
                 ),
                 rest,
             ),
@@ -1047,14 +1050,6 @@ fn flags(s: &FnSig) -> String {
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
-        (
-            s.scope_enter.is_some(),
-            format!(
-                "#[scope_enter({})]",
-                s.scope_enter.as_deref().unwrap_or_default()
-            ),
-        ),
-        (s.scope_exit, "#[scope_exit]".into()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
     ] {

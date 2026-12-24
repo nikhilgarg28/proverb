@@ -40,7 +40,7 @@ pub struct TermId(pub u32);
 pub struct LocalId(pub u32);
 
 /// A syntax node of the declaration's file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
 
 /// One declaration with its tables. The crate holds no hash map, so the
@@ -72,6 +72,17 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// For each instance in `tys` of a struct or enum whose type parameters
+    /// have trait bounds, what meets each bound, in the order of the
+    /// parameters and then of the bounds on each, where this declaration
+    /// writes it (`core.check.instance`, `core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
+    /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
+    /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
+    /// `check` finds every proof whose node has no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategies: Vec<(NodeId, Strategy)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,14 +100,48 @@ pub enum DeclKind {
     Struct(StructDecl),
     Enum(EnumDecl),
     Perm(PermDecl),
-    /// A declared proposition with no ways to prove it written,
-    /// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, in
-    /// order. It holds where a rule that gives it says so.
-    Prop {
-        params: Vec<LogicalParam>,
-    },
+    Prop(PropDecl),
     Trait(TraitDecl),
     Impl(ImplDecl),
+}
+
+/// A declared proposition (`logic.prop.decl`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropDecl {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_params: Vec<TyParam>,
+    pub params: Vec<LogicalParam>,
+    /// One local per parameter, in order, then those of the arms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
+    /// Its ways to be proved, in order. `None` for one declared with `;`
+    /// (`logic.prop.opaque`), `prop Dead(k: Lifetime);`: it holds where a
+    /// rule that gives it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arms: Option<Vec<PropArm>>,
+}
+
+/// `Via(middle: State) => { .. }`: a way to prove a proposition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropArm {
+    pub name: String,
+    pub witnesses: Vec<LocalId>,
+    /// What its block binds before the condition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stmts: Vec<Stmt>,
+    /// The operands of the `&&` that is its condition, in order, or the
+    /// condition alone (`logic.prop.decl.parts`).
+    pub parts: Vec<PropPart>,
+}
+
+/// A part of an arm's condition; `(h: c)` names its proof for the parts
+/// after it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<LocalId>,
+    pub prop: Expr,
 }
 
 /// How a parameter or a borrow holds its place.
@@ -388,6 +433,9 @@ pub struct AssocDecl {
     pub indices: Vec<(String, TyId)>,
     /// Declared `Copy`.
     pub copy: bool,
+    /// Declared `Logical`: its values have no run-time representation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
     /// Its trait bounds; `Self::Name` is the receiver of each.
@@ -395,14 +443,22 @@ pub struct AssocDecl {
 }
 
 /// An implementation's value of an associated type with indices,
-/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value, after
+/// the implementation's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssocValue {
     pub name: String,
     pub indices: Vec<LocalId>,
     pub locals: Vec<LocalDecl>,
     pub value: TyId,
+    /// What meets each bound the trait declares on it, as in
+    /// [`ImplDecl::assoc_impls`], over the indices as the value is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<TraitMet>,
 }
+
+/// A bound's trait and what meets it, none where that is structural.
+pub type TraitMet = (PathId, Option<ImplRef>);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
@@ -421,6 +477,26 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// What meets each supertrait with logical members of the implemented
+    /// trait at this implementation's type and arguments, by the
+    /// supertrait's path: the witness of an interface that takes its
+    /// dictionary takes it too (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_impls: Vec<(PathId, ImplRef)>,
+    /// What meets each bound the implemented trait declares on each of its
+    /// associated types without indices, at the type this implementation gives it: each
+    /// such associated type with each bound's trait and evidence, in the
+    /// trait's order, none where what meets it is structural (a permission
+    /// class, say) and has no evidence (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_impls: Vec<(String, Vec<TraitMet>)>,
+    /// For each member whose default asks more of an associated type and
+    /// which this implementation gives its own function: what meets the
+    /// trait of each projection a hidden type parameter `$whereN` of the
+    /// member is fixed to, by N, where its receiver is not `Self`
+    /// (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_impls: Vec<(String, Vec<(u32, ImplRef)>)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -549,9 +625,13 @@ pub enum ImplRef {
     /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
     /// trait has `Ord` as a supertrait).
     Bound(TraitRef, TyId),
-    /// One the compiler provides: a tuple's classes, a tuple scope
-    /// (RFC 0030), a closure type's trait (RFC 0024).
-    Builtin { r#trait: PathId, ty: TyId },
+    /// The one the compiler provides for a tuple of scopes
+    /// (`gen.scope.tuple`), with what meets the trait at each component.
+    Builtin {
+        r#trait: PathId,
+        elems: Vec<TyId>,
+        impls: Vec<ImplRef>,
+    },
 }
 
 /// A called function or trait member, with every argument the source left
@@ -649,16 +729,31 @@ pub enum Link {
 #[serde(rename_all = "camelCase")]
 pub enum PrimProof {
     Term(Box<Expr>),
-    By(Procedure),
+    /// Found by the strategy at this node ([`TypedDecl::strategies`]).
+    By(NodeId),
 }
 
-/// Select only this procedure for an obligation. Search for an ordinary
-/// proof hole may use more facts than a named procedure admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What finds a proof (`logic.prove.strategy`), other than `check` of
+/// `std::proof`, which finds each that no entry of
+/// [`TypedDecl::strategies`] is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Procedure {
+pub enum Strategy {
+    /// `std::proof::compute`, by itself.
     Compute,
+    /// `std::proof::linear`, by itself.
     Linear,
+    /// A logical value of type `Goal -> Option<Proof>`, run on the goal.
+    Run(Box<Expr>),
+}
+
+/// A name in `names!(..)` (`logic.strategy.names`): a logic fn, whose
+/// result is a proof where it is a lemma.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrategyName {
+    pub path: PathId,
+    pub lemma: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -708,6 +803,14 @@ pub enum ExprKind {
     Use {
         mode: UseMode,
         place: Box<Expr>,
+    },
+    /// The field at `path` read straight off `value`, which is not a place:
+    /// it is moved or copied out and the value ends at once
+    /// (`values.place.fresh`).
+    FreshField {
+        mode: UseMode,
+        value: Box<Expr>,
+        path: Vec<String>,
     },
     /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
@@ -909,23 +1012,27 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// Compiler-selected lending. The key and its capability
-    /// are distinct locals even when the key has no source name.
-    Lend {
-        #[serde(default)]
-        exclusive: bool,
-        place: Box<Expr>,
-        key: LocalId,
-        pin: LocalId,
-        reference: LocalId,
+    /// `try { body }` (`ops.try.block`): the body runs once; its tail is
+    /// already the carrier's `Try::from_output` of the written tail, and
+    /// each `?` that fails inside leaves to it as a `break` with `label`,
+    /// which no source label can be. An unlabeled `break` or `continue`
+    /// in the body is of the loop around the block, not of it.
+    TryBlock {
+        label: String,
         body: Block,
     },
-    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    /// The proof `let x # known = e?;` binds (`ops.try.fact`): the local's,
+    /// which the `gives` of `Try::branch` proves of the branch it returned,
+    /// read where that branch is known to be `Continue(x)`.
+    Continued(LocalId),
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several,
+    /// each a place entered as a scope (`std::lifetime::Scope`, the
+    /// language item `scope`); a tuple of them is entered part by part,
+    /// left to right, and exited right to left (`gen.scope.tuple`). `P`
+    /// binds what is inside: the one head's, or the tuple of each head's.
     Using {
-        key: Option<Pat>,
-        heads: Vec<Expr>,
+        heads: Vec<UsingHead>,
         pat: Option<Pat>,
-        scope: ImplRef,
         body: Block,
     },
     Break {
@@ -947,11 +1054,6 @@ pub enum ExprKind {
     Giving {
         value: Box<Expr>,
         entries: Vec<Entry>,
-    },
-    /// `e?` with the `Try` protocol's members.
-    Try {
-        value: Box<Expr>,
-        protocol: Callee,
     },
     Abort,
 
@@ -1001,7 +1103,19 @@ pub enum ExprKind {
     /// each a term of its parameter's type; the role is `Prop`.
     PropApp {
         prop: PathId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<TyId>,
         args: Vec<Expr>,
+    },
+    /// `P::Arm(w, ..) @ h` or `P::Arm(w, ..) @ (h1, .., hn)`
+    /// (`logic.prop.build`): a proof of `P` from the witnesses of an arm
+    /// and the proof of its condition, or one proof per part. Which
+    /// proposition it proves is the one due where it stands.
+    PropBuild {
+        prop: PathId,
+        arm: String,
+        witnesses: Vec<Expr>,
+        proofs: Vec<Expr>,
     },
     Assume(Box<Expr>),
     /// `decide!(p)` (`logic.decide`): the `bool` that decides the
@@ -1009,23 +1123,29 @@ pub enum ExprKind {
     /// connective of such; `true` exactly when `p` holds.
     Decide(Box<Expr>),
     Model(Box<Expr>),
+    /// A `Nat` where run-time code takes an `Int`: that `Int`.
+    ToInt(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
     Final(LocalId),
     Take(Box<Expr>),
     /// `_` where a proof is expected: the proof is found later (the
-    /// kernel fills it). Its type is the proof type expected.
+    /// kernel fills it), by the strategy at its node. Its type is the
+    /// proof type expected.
     Hole,
+    /// `names!(f, ..)`, a `List<Name>` of what a strategy may use.
+    Names(Vec<StrategyName>),
+    /// In the type of a call or of a permission it gives: the call's own
+    /// logical result at this position (`fn.result.logical`), which has a
+    /// name only where a binding takes the result.
+    CallResult(u32),
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {
         name: String,
         args: Vec<Expr>,
     },
-    /// `prove!(p) by procedure` requires that procedure's certificate.
-    /// It cannot fall back to the search for an ordinary proof hole.
-    ByProcedure(Procedure, Box<Expr>),
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
     ByProof(Box<Expr>),
@@ -1090,6 +1210,33 @@ pub enum PrimOp {
     Neg,
 }
 
+impl PrimOp {
+    /// The operation of logic on the models of two numbers that this one is
+    /// on the numbers. `!` is none: it is another operation on a `bool`.
+    pub fn in_logic(self) -> Option<LogicOp> {
+        Some(match self {
+            PrimOp::Add => LogicOp::Add,
+            PrimOp::Sub => LogicOp::Sub,
+            PrimOp::Mul => LogicOp::Mul,
+            PrimOp::Div => LogicOp::Div,
+            PrimOp::Rem => LogicOp::Rem,
+            PrimOp::Shl => LogicOp::Shl,
+            PrimOp::Shr => LogicOp::Shr,
+            PrimOp::BitAnd => LogicOp::BitAnd,
+            PrimOp::BitOr => LogicOp::BitOr,
+            PrimOp::BitXor => LogicOp::BitXor,
+            PrimOp::Eq => LogicOp::Eq,
+            PrimOp::Ne => LogicOp::Ne,
+            PrimOp::Lt => LogicOp::Lt,
+            PrimOp::Le => LogicOp::Le,
+            PrimOp::Gt => LogicOp::Gt,
+            PrimOp::Ge => LogicOp::Ge,
+            PrimOp::Neg => LogicOp::Neg,
+            PrimOp::Not => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BindMode {
@@ -1130,6 +1277,15 @@ pub enum PatKind {
         variant: String,
         fields: Vec<Pat>,
     },
+    /// `P::Arm(w, ..) @ h` or `P::Arm(w, ..) @ (h1, .., hn)` on a proof of
+    /// `P` (`logic.prop.match`): one name for the condition, or one per
+    /// part, each `None` where `_` is written.
+    Proof {
+        prop: PathId,
+        arm: String,
+        witnesses: Vec<Pat>,
+        names: Vec<Option<LocalId>>,
+    },
     Slice {
         prefix: Vec<Pat>,
         rest: Option<Box<Pat>>,
@@ -1162,6 +1318,38 @@ pub enum Stmt {
         to: Box<Expr>,
         proof: Option<Box<Expr>>,
     },
+}
+
+/// One place a `using` block enters (`ExprKind::Using`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingHead {
+    /// The place: a written `&p` or `&mut p` stands for `p`.
+    pub place: Expr,
+    /// What makes the place's type a scope: `Scope`, or `ScopeMut` where
+    /// it is entered by `&mut`.
+    pub scope: ImplRef,
+    /// The scope is entered by `&mut`, as `std::lifetime::ScopeMut`, not
+    /// by `&`, as `Scope` (`ops.using.exclusive`).
+    #[serde(default)]
+    pub exclusive: bool,
+    /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
+    /// at its key (`ops.using.head`).
+    pub inside: TyId,
+    /// What is held while inside: `<S as Scope>::Held<k>` at its key
+    /// (`ops.using.deed`).
+    pub held: TyId,
+    /// The local that is the scope's key: named by `using<k>`, or by a
+    /// type that mentions it (`ops.using.key`).
+    pub key: LocalId,
+    /// The local that is what is held while inside, which calls in the body
+    /// that need it are passed (`ops.using.deed`).
+    pub pin: LocalId,
+    /// A tuple of scopes is entered as its components, left to right
+    /// (`gen.scope.tuple`): each one's head, with its own key and held
+    /// value, `key` being the tuple of their keys. Empty for any other
+    /// scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<UsingHead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1295,6 +1483,12 @@ impl TypedDecl {
     pub fn path_of(&self, id: PathId) -> &str {
         &self.paths[id.0 as usize]
     }
+
+    /// What finds the proof at `node`; none for `check`.
+    pub fn strategy(&self, node: NodeId) -> Option<&Strategy> {
+        let at = self.strategies.binary_search_by_key(&node, |(n, _)| *n);
+        at.ok().map(|i| &self.strategies[i].1)
+    }
 }
 
 #[cfg(test)]
@@ -1309,6 +1503,7 @@ mod tests {
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
+            strategies: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
@@ -1316,6 +1511,7 @@ mod tests {
             node: NodeId(3),
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
+            type_impls: vec![],
             kind: DeclKind::Fn(FnDecl {
                 wheres: vec![],
                 type_params: vec![],
