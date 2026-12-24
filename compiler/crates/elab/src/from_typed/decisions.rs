@@ -312,30 +312,33 @@ impl Reader<'_, '_> {
             Form::Same(..) | Form::NotDiffer(..) | Form::Differ(..) => (Role::Fact, Role::Fact),
             _ => (role, role),
         };
+        let two = |reader: &mut Self, a: Tm, b: Tm, open: &mut Open| {
+            Some((reader.read(a, left, open)?, reader.read(b, right, open)?))
+        };
         Some(match form {
             Form::Not(a) => {
                 let a = self.read(a, left, open)?;
                 Decision::not(self.st, a)
             }
             Form::And(a, b) => {
-                let (a, b) = (self.read(a, left, open)?, self.read(b, right, open)?);
+                let (a, b) = two(self, a, b, open)?;
                 Decision::and(self.st, a, b)
             }
             Form::Or(a, b) => {
-                let (a, b) = (self.read(a, left, open)?, self.read(b, right, open)?);
+                let (a, b) = two(self, a, b, open)?;
                 Decision::or(self.st, a, b)
             }
             Form::Implies(a, b) => {
-                let (a, b) = (self.read(a, left, open)?, self.read(b, right, open)?);
+                let (a, b) = two(self, a, b, open)?;
                 Decision::implies(self.st, a, b)
             }
             Form::Same(a, b) => {
-                let (a, b) = (self.read(a, left, open)?, self.read(b, right, open)?);
+                let (a, b) = two(self, a, b, open)?;
                 self.same(a, b)
             }
             Form::NotDiffer(a, b) | Form::Differ(a, b) => {
                 let differ = matches!(form, Form::Differ(..));
-                let (a, b) = (self.read(a, left, open)?, self.read(b, right, open)?);
+                let (a, b) = two(self, a, b, open)?;
                 let Decision { prop, proof, .. } = self.same(a, b);
                 let (st, a, b) = (&mut *self.st, a.bool, b.bool);
                 if differ {
