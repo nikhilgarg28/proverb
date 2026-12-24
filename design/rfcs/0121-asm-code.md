@@ -374,7 +374,7 @@ Only the branch is left out. What stands after an `if cfg!(..) { return ..; }` i
 build, as today, so asm code for another architecture belongs in an `else`. Where the selected
 branch of a chain returns, code after the chain is an error, as nothing reaches it. So is code after
 a `loop` whose only `break` is left out. In asm code no path goes round a selected `return;`, so
-what stands after it is an error too.
+what stands after it is an error too, unless a label stands before it.
 
 A form that leaves out code must not reach a signature, which RFC 0050 keeps the same in every
 configuration. So `cfg!` becomes an error there, where today a contract may contain it: then
@@ -572,9 +572,9 @@ exist then.
 
 **What it showed about proof search.**
 
-- Each instruction adds the facts of its contract, flags included. Today's search stops at 32 facts
-  and 32 unknowns, which a loop of 13 instructions reaches. The RFC raises both to 96, and the
-  inequalities that it may keep from 256 to 4096. Checking an empty program with `std` took the same
+- Each instruction adds the facts of its contract, flags included. When this was tried, the
+  search stopped at 32 facts and 32 unknowns, which a loop of 13 instructions reached. It has 64 of
+  each today. The RFC raises both to 96, and the inequalities that it may keep from 256 to 4096. Checking an empty program with `std` took the same
   time with either limit. In straight-line code with the higher limits, 50 pairs of a load and an
   addition from one slice took 0.6 seconds, 100 took 2 and 200 took 8.
 - After a loop's round, today's search has forgotten facts about parts of a struct that the round

@@ -17,8 +17,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - instructions are emitted exactly as written, and as many as possible are offered;
 - an instruction is an `asm fn`, and asm code calls nothing but `asm fn`s;
 - `asm` is a keyword and needs no permission;
-- each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods that
-  set it and that read it as a signed number, a pointer and so on;
+- each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods
+  that read it as a signed number, a pointer and so on;
 - in asm code a register is a place with its bare name, `rax`. Instructions and register types are
   imported as any other item (choice A2);
 - `cfg` selects the code for an architecture. `asm x86_64` names it for the reader, and is an error
@@ -221,3 +221,6 @@ The sixteenth review, by another reviewer, read those fixes. It found the rule f
 again and four sentences around it too loose: stack data that a path wrote and then spoiled, a base
 register that an address writes back, a permission that has to be used up and is used up on one path
 only, and code after an `if cfg!` that returns. They are fixed, with four more examples.
+
+The seventeenth review, by a third reviewer, read the rules for labels and these last fixes and
+found nothing serious.
