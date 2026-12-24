@@ -13,6 +13,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
+#[test]
 fn a_loop_indexes_beside_its_counter() {
     assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
 }
@@ -20,6 +25,11 @@ fn a_loop_indexes_beside_its_counter() {
 #[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }
 
 #[test]
@@ -307,13 +317,33 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 }
 
 #[test]
+fn facts_that_a_proof_does_not_need_do_not_slow_it() {
+    assert_source_returns_42(include_str!("source-runs/many-conditional-facts.prvb"));
+}
+
+#[test]
+fn a_match_on_two_enums_proves_each_answer() {
+    assert_source_returns_42(include_str!("source-runs/match-on-two-enums.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
 
 #[test]
+fn a_tuple_type_names_a_local() {
+    assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
+}
+
+#[test]
 fn generic_while_conditions_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
+}
+
+#[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
 }
 
 #[test]
@@ -372,13 +402,153 @@ fn a_remainder_by_one_subtraction_is_the_remainder() {
 }
 
 #[test]
+fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
+    assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
+}
+
+#[test]
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
 }
 
 #[test]
+fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
+    assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
+}
+
+/// A definition adds only what it says: the bound is exact, and a variable
+/// says nothing of the value that another one with its name had.
+#[test]
+fn a_fact_about_a_variable_tells_no_more_than_its_definition() {
+    for source in [
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; if q < 7 { prove!(v < 5); } }",
+        "fn f(v: u32) { let h = v / 2; if h >= 7 { prove!(v >= 15); } }",
+        "fn f(v: i32) needs(@(-100 < v), @(v < 100)) { let q = v + 1; prove!(q < 100); }",
+        "fn f(v: u32) needs(@(v < 100)) { let mut q = v + 1; q = 3; if q < 7 { prove!(v < 7); } }",
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; let q = 3u32; if q < 7 { prove!(v < 7); } }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_disequality_no_proof_takes_uses_up_no_split() {
+    assert_source_returns_42(include_str!("source-runs/linear-unequal.prvb"));
+}
+
+/// A `!=` fact excludes one value and no other, and at most three are used.
+#[test]
+fn a_disequality_excludes_only_its_value() {
+    for source in [
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28)) { prove!(i < n); }",
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != n)) { prove!(i + 1 < n); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 2)) { prove!(2 <= i); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 1), @(i != 2), @(i != 3)) { prove!(4 <= i); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn a_search_reads_no_more_than_the_slice_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/slice-search.prvb"));
+}
+
+/// A use of a place that holds no value says so, whatever the use is
+/// (`values.local`, `values.element.move`): the program is at fault, and not
+/// the compiler.
+#[test]
+fn a_use_of_a_place_with_no_value_says_so() {
+    const TYPES: &str = "enum E { A(u64), B }
+        struct N { k: u64 }
+        struct S { a: u64, b: [N; 2] }
+        fn read(x: &u64) { }
+        fn write(x: &mut u64) { }
+        fn all(x: &[u64]) { }
+        fn eat(x: [N; 2]) { }
+        fn fold(x: E) { }";
+    // of a type that is `Copy`, whose value is never moved out
+    for (ty, uses) in [
+        (
+            "u64",
+            &["read(&s);", "write(&mut s);", "let t = &s;"] as &[&str],
+        ),
+        (
+            "[u64; 2]",
+            &[
+                "s[0] = 5;",
+                "s[0] += 1;",
+                "let y = s[0];",
+                "read(&s[0]);",
+                "let t = &mut s[0];",
+                "all(&s[0..1]);",
+                "let t = &s;",
+                "let n = s.len();",
+                "if n > 3 { s = [1, 2]; } let y = s[0];",
+            ],
+        ),
+        (
+            "[[u64; 2]; 2]",
+            &["s[0][1] = 5;", "s[0] = [1, 2];", "let y = s[0][1];"],
+        ),
+        ("(u64, [u64; 2])", &["let y = s.0;", "s.1[0] = 5;"]),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(n: u64) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0303", "{ty}: {body}");
+        }
+    }
+    // of any other type: moved out, or never given
+    for (ty, uses) in [
+        (
+            "[N; 2]",
+            &[
+                "s[0] = N { k: 1 };",
+                "let n = s.len();",
+                "s = v; eat(s); let y = s[0].k;",
+                "s = v; eat(s); let t = &s;",
+            ] as &[&str],
+        ),
+        (
+            "S",
+            &[
+                "let y = s.a;",
+                "s.b[0].k = 5;",
+                "let t = &s;",
+                "read(&s.a);",
+            ],
+        ),
+        (
+            "E",
+            &[
+                "match s { E::A(x) => { }, E::B => { } }",
+                "if let E::A(x) = &s { }",
+                "s = E::B; fold(s); if matches!(s, E::B) { }",
+            ],
+        ),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(v: [N; 2]) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0310", "{ty}: {body}");
+        }
+    }
+    let partly = format!("{TYPES} fn f(s: S) {{ eat(s.b); let t = &s; }}");
+    assert_eq!(first_code(&partly), "P0304");
+}
+
+fn first_code(source: &str) -> String {
+    let report = proverb_testkit::litmus::report(source);
+    let error = report.all().next().expect(source);
+    error.code.to_string()
 }
 
 #[test]
@@ -389,6 +559,47 @@ fn array_fills_store_the_value_in_every_element() {
 #[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
+
+#[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
+}
+
+#[test]
+fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
+    assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
+}
+
+/// `h` proves what the `matches!` says, and nothing of a local that has the
+/// name of a binding.
+#[test]
+fn a_named_matches_states_no_more_than_its_guard() {
+    for (condition, body, code) in [
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "let g: @(matches!(o, Option::Some(n) if n < 4)) = h;",
+            "P0200",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "prove!(k < 5);",
+            "P0312",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "} else { let g: @(!matches!(o, Option::Some(_))) = h;",
+            "P0200",
+        ),
+        ("matches!(o, Option::Some(k) if small(k))", "", "P0300"),
+    ] {
+        let source = format!(
+            "use std::option::Option;\nfn small(x: u32) -> bool {{ x < 5 }}\nfn f(o: Option<u32>, k: u32) {{ if h: {condition} {{ {body} }} }}"
+        );
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
 }
 
 #[test]
@@ -435,5 +646,33 @@ fn an_assert_form_proves_only_its_condition() {
         let report = proverb_testkit::litmus::report(source);
         let error = report.all().next().expect(source);
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_loop_s_exit_knows_what_its_condition_came_to() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
+}
+
+/// What a loop's exit knows of its condition is about the values the
+/// condition read, and is known only where every exit knows it
+/// (`logic.facts.loop-exit`, `logic.version`).
+#[test]
+fn a_loop_s_exit_knows_only_its_condition() {
+    const SMALL: &str = "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) { x < 7 }\n";
+    const AT: &str = "fn f(xs: &[u32]) needs(@(0 < xs.len())) { let mut at = 0usize; \
+        let mut h: @(at < xs.len()) = _; while xs[at] != 7 { at = 0; h = _; } ";
+    for source in [
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ if v == 9 {{ break; }} v = 0; }} prove!(v < 7); }}"
+        ),
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ v = 0; }} v = 9; prove!(v < 7); }}"
+        ),
+        format!("{AT}at = 0; h = _; prove!(xs[at] === 7); }}"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
 }

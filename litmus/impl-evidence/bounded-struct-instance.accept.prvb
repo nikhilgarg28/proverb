@@ -1,0 +1,19 @@
+//~ question: Can an enum whose parameter has a trait bound be used at a type that implements it?
+//~ spec: core.check.instance
+//~ rfc: 0089
+
+use std::marker::{Logical};
+pub trait Measure: Logical {
+    logic fn measure(a: Self) -> Nat;
+}
+#[derive(Logical)]
+pub struct Box2 { n: Nat }
+impl Measure for Box2 {
+    logic fn measure(a: Self) -> Nat { a.n }
+}
+#[derive(Logical)]
+pub enum Tagged<T: Measure + Logical> {
+    Item(T),
+    Empty,
+}
+logic fn tag(b: Box2) -> Tagged<Box2> { Tagged::Item(b) }

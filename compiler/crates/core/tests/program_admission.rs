@@ -53,7 +53,7 @@ fn inline_and_ordinary_functions_share_lookup_but_not_body_slots() {
     let kernel = c::kernel::Kernel::new(&mut st, &program);
     for (name, erased) in [("worker", true), ("main", false)] {
         let sig = kernel
-            .sig(&mut st, &c::Callee::Fn { g: name.into() })
+            .sig(&mut st, &c::Callee::Fn { g: name.into() }, &[])
             .unwrap();
         assert_eq!(sig.erased, erased, "{name}");
     }
@@ -199,6 +199,7 @@ fn cached_library_requires_its_declarations_and_store() {
     // library functions. It still has to name an actual trait.
     let mut client = p;
     client.impls.push(c::Impl {
+        name: "client_impl".into(),
         r#trait: "UnknownTrait".into(),
         ty: c::Ty::Bool,
         members: vec![("run".into(), "main".into())],
@@ -208,6 +209,9 @@ fn cached_library_requires_its_declarations_and_store() {
         args: vec![],
         trait_indices: vec![],
         assoc_tys: vec![],
+        supers: vec![],
+        assoc_evidence: vec![],
+        member_evidence: vec![],
         assoc_binders: vec![],
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
@@ -616,7 +620,7 @@ fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let scoped = context.kernel.scoped(vec![]);
-            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() })?;
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() }, &[])?;
             if sig.gives.is_empty() {
                 Intro.solve(context, st, l, goal)
             } else {
@@ -650,6 +654,69 @@ fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
         assert_eq!(fresh.is_ok(), enabled, "{fresh:?}");
         let actual = live.check_and_fill(&mut st, &mut current, threads);
         if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+/// `logic.strategy.crate`: a declaration that runs a strategy is checked
+/// again when a body that the run read changes, and only then.
+#[test]
+fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    struct Runs;
+    impl c::check::Search for Runs {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let body = scoped.body_of(st, "strategy")?;
+            if body == lower_closed(&constant("Bool.true", &[])).unwrap() {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["gives"] =
+        json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let truth = |b: bool| term(if b { "Bool.true" } else { "Bool.false" });
+    let mut live = c::check::FillingSession::new(Runs, None);
+    for (finds, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, false, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        let mut current = read(&mut st, p.clone());
+        for (name, value) in [("strategy", finds), ("other", other)] {
+            current.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: truth(value).into(),
+                opaque_body: true,
+            });
+        }
+        let mut current = current.after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Runs, None, 1);
+        assert_eq!(fresh.is_ok(), finds, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if finds {
             assert_eq!(actual.as_ref().copied(), Ok(reuse));
         }
         assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));

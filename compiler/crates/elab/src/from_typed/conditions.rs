@@ -103,9 +103,9 @@ struct Condition<'e> {
 }
 
 enum Form<'e> {
-    /// A single test and the proposition it states, written out; its value,
-    /// where that is made already ([`Body::first_test`]).
-    Test(&'e t::Expr, Option<TmTree>, Option<c::Operand>),
+    /// A single test and the proposition it states; its value, where that
+    /// is made already ([`Body::first_test`]).
+    Test(&'e t::Expr, Option<c::Tm>, Option<c::Operand>),
     Not(Box<Condition<'e>>),
     Pair {
         and: bool,
@@ -192,40 +192,42 @@ impl Condition<'_> {
         let Form::Test(_, Some(states), _) = &self.form else {
             return None;
         };
-        let proof = tested(states, value, tr::var(h))?;
-        Some(tr::id(st, &proof))
+        let h = mk::var(st, h);
+        tested(st, *states, value, h)
     }
 }
 
 /// That the single test which states `states` came to `value`, by `h`, that
 /// its `bool` did.
-fn tested(states: &TmTree, value: bool, h: TmTree) -> Option<TmTree> {
+fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
     // `x != y` states `!(x === y)`, and its `bool` is `!` of the one of `x == y`
-    let (compared, negated) = match search::negation(states) {
-        Some(equal) => (equal, true),
-        None => (states, false),
+    let (compared, negated) = match term::pi(st, states) {
+        Some((equal, never)) if term::is_const(st, never, "False") => (equal, true),
+        _ => (states, false),
     };
-    let Some(decider) = deciders::of(compared) else {
-        let [_, b, _] = search::equation_of(states)?;
+    let Some(decider) = deciders::of(st, compared) else {
+        let [_, b, _] = term::eq_parts(st, states)?;
         return Some(match value {
             true => h,
-            false => tr::apps(tr::c("Bool.eq_false.ne", &[]), [b.clone(), h]),
+            false => lemma(st, "Bool.eq_false.ne", &[b, h]),
         });
     };
     if !negated {
         return Some(match value {
-            true => decider.sound(h),
-            false => decider.refute(h),
+            true => decider.sound(st, h),
+            false => decider.refute(st, h),
         });
     }
-    let h = tr::apps(
-        tr::c(&format!("Bool.not.{value}"), &[]),
-        [decider.term(), h],
-    );
+    let h = lemma(st, &format!("Bool.not.{value}"), &[decider.term(), h]);
     Some(match value {
-        true => decider.refute(h),
+        true => decider.refute(st, h),
         // `!(x != y)` is `!!(x === y)`
-        false => tr::lam(states.clone(), tr::app(tr::bound(0), decider.sound(h))),
+        false => {
+            let whole = mk::bound(st, 0);
+            let equal = decider.sound(st, h);
+            let never = mk::app(st, whole, equal);
+            mk::lam(st, states, never)
+        }
     })
 }
 
@@ -343,8 +345,9 @@ impl Body<'_> {
     fn condition<'e>(&mut self, e: &'e t::Expr, wanted: bool) -> Condition<'e> {
         let Some(parts) = parts(e) else {
             let states = if wanted { self.states(e) } else { None };
+            let states = states.map(|p| self.id(&p));
             return Condition {
-                states: states.as_ref().map(|p| self.id(p)),
+                states,
                 form: Form::Test(e, states, None),
             };
         };
@@ -393,15 +396,19 @@ impl Body<'_> {
         }
     }
 
-    /// The proposition a single test states: a comparison of numbers read
-    /// from places, or a `bool` place. Reading it runs nothing, so it says
-    /// the same wherever those places keep their values.
+    /// The proposition a single test states: a comparison of numbers that the
+    /// code computes from places ([`Self::number`]), or a `bool` place.
+    /// Reading it runs nothing, so it says the same wherever those places keep
+    /// their values.
     fn states(&mut self, e: &t::Expr) -> Option<TmTree> {
         use t::PrimOp as P;
-        if let t::ExprKind::Prim { op, args, .. } = &e.kind {
-            let (P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge, [a, b]) = (op, &args[..]) else {
-                return None;
-            };
+        if let t::ExprKind::Prim {
+            op: op @ (P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge),
+            args,
+            ..
+        } = &e.kind
+        {
+            let [a, b] = &args[..] else { return None };
             let (sort, a) = self.number(a)?;
             let (other, b) = self.number(b)?;
             return (sort == other).then(|| logic::compared(*op, sort, a, b))?;
@@ -410,12 +417,20 @@ impl Body<'_> {
         (sort == Sort::Bool).then(|| tr::eq(tr::bool_ty(), b, tr::c("Bool.true", &[])))
     }
 
-    /// The model of a literal, or of a local or a field of one.
+    /// The model of a literal, of a local or a field of one, of a length, and
+    /// of what primitive operations and casts make of those. Core gives the
+    /// result of each as the term that logic writes for it, so a test of these
+    /// values proves what it states by conversion. Two do not: a `-` of
+    /// unsigned numbers, which in logic is an `Int`, and a cast from a signed
+    /// type to an unsigned one.
     fn number(&mut self, e: &t::Expr) -> Option<(Sort, TmTree)> {
+        use t::ExprKind as K;
         fn place(e: &t::Expr) -> bool {
             match &e.kind {
-                t::ExprKind::Local(_) => true,
-                t::ExprKind::Use { place: p, .. } | t::ExprKind::Field { base: p, .. } => place(p),
+                K::Local(_) => true,
+                K::Use { place: p, .. }
+                | K::Field { base: p, .. }
+                | K::Deref { base: p, via: None } => place(p),
                 _ => false,
             }
         }
@@ -424,7 +439,24 @@ impl Body<'_> {
             return None;
         }
         let model = match &e.kind {
-            t::ExprKind::Lit(l) => self.tys.lit_at(e.node, e.ty, l).ok()?,
+            K::Lit(l) => self.tys.lit_at(e.node, e.ty, l).ok()?,
+            K::Len { base } if place(base) => self.read_logic(|tys, s| tys.term(e, s)).ok()?.0,
+            K::Prim { op, args, .. } => match &args[..] {
+                [a] if *op == t::PrimOp::Neg && sort == Sort::Int => {
+                    let (_, a) = self.number(a)?;
+                    tr::app(tr::c("Int.neg", &[]), a)
+                }
+                [a, b] => {
+                    let ((_, a), (_, b)) = (self.number(a)?, self.number(b)?);
+                    logic::arithmetic(op.in_logic()?, sort, a, b)?
+                }
+                _ => return None,
+            },
+            K::Cast { value, .. } => match (self.number(value)?, sort) {
+                ((from, x), _) if from == sort => x,
+                ((Sort::Nat, x), Sort::Int) => tr::int_of_nat(x),
+                _ => return None,
+            },
             _ if place(e) => self.read_logic(|tys, s| tys.model(e, s)).ok()?.0,
             _ => return None,
         };
@@ -677,13 +709,15 @@ impl Body<'_> {
                 cond.outcome(self.st, !to).map(Carried::Came)
             }
         };
-        let params = match name {
-            Some(h) => self.named_params(Some((h, !on)), node)?,
-            None => self.carry(carried.as_ref()),
-        };
+        let params = self.carry(carried.as_ref());
         let common = asked.knows == Knows::Outcome;
         let (proof, mut decided) =
-            self.gather(cond, to, carried, params, common, &mut |fx, _| other(fx))?;
+            self.gather(cond, to, carried, params, common, &mut |fx, came| {
+                if let Some(h) = name {
+                    fx.named_fact_by(h, node, !on, came)?;
+                }
+                other(fx)
+            })?;
         if let Some(h) = name
             && !decided.tests.ended()
         {
