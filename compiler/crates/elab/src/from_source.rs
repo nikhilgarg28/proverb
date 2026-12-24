@@ -563,7 +563,7 @@ mod tests {
             .map(|(name, _)| *name)
             .filter(|name| name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
             .collect();
-        assert_eq!(wanted.len(), 2);
+        assert_eq!(wanted.len(), 3);
         loop {
             let before = wanted.len();
             for (name, d) in &std_part {
