@@ -327,10 +327,10 @@ pub(super) fn prove(
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
-        // an answer about the program's own definitions is a guess of
-        // `by_compute`, for the kernel to judge
+        // computation does not look at the scope, and proves nothing in one
+        // with a `let` that is wrong: the error is of that `let`
         Some(COMPUTE) => {
-            match by_compute(st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
+            match by_compute(k, st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
                 Some(proof) => return Ok(proof),
                 None => Some(("compute", None)),
             }
@@ -1617,10 +1617,8 @@ impl Host<'_, '_> {
         let want = self.goals[goal.0].want;
         let (step, proof) = match step {
             "check" => ("check", self.check(&l, want)),
-            // an answer about the program's own definitions is a guess of
-            // `by_compute`, for the kernel to judge
             "compute" => {
-                let proof = by_compute(self.logic.st, want);
+                let proof = by_compute(self.logic.k, self.logic.st, want);
                 let proof = proof.filter(|p| self.logic.has_type(&l, *p, want));
                 ("compute", proof)
             }

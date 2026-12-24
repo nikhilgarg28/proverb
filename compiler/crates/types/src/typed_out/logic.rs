@@ -715,7 +715,7 @@ impl<'a> Emit<'a> {
                         kind,
                     });
                 }
-                kind
+                self.decided_call(n, kind)?
             }
             K::StructExpr => self.logic_struct(n)?,
             K::TupleExpr => t::ExprKind::Tuple(
@@ -748,6 +748,10 @@ impl<'a> Emit<'a> {
             K::DecideExpr => match n.children().find(|c| !c.is_token()) {
                 Some(p) => t::ExprKind::Decide(Box::new(self.term(p)?)),
                 None => return unsupported(n, "`decide!` without a proposition"),
+            },
+            K::ClassicalExpr => match n.children().find(|c| !c.is_token()) {
+                Some(p) => t::ExprKind::Classical(Box::new(self.term(p)?)),
+                None => return unsupported(n, "`classical!` without a proposition"),
             },
             K::NamesExpr => self.names(n)?,
             K::UnfoldExpr => return self.unfold(n),
@@ -1777,6 +1781,27 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// `call`, the call at `n`, with the decider that `decide!` takes for it
+    /// where its fn has `#[decidable(p)]` (`logic.decide.fn.proof`).
+    fn decided_call(&mut self, n: Node<'a>, call: t::ExprKind) -> R<t::ExprKind> {
+        let site = crate::check::decider_site(n).filter(|s| self.body.calls.contains_key(s));
+        let Some(site) = site else {
+            return Ok(call);
+        };
+        let tree = &self.resolved.world.file(self.file).parsed.tree;
+        let (_, by) = self.any_callee(tree.node(site))?;
+        let call = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: self.intern(t::Ty::Prop),
+            role: t::Role::Prop,
+            kind: call,
+        };
+        Ok(t::ExprKind::Decided {
+            call: Box::new(call),
+            by,
+        })
+    }
+
     fn logic_binary(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         use t::LogicOp as L;
         let mut operands = n.children().filter(|c| !c.is_token());
@@ -1784,17 +1809,23 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an operator with a missing operand");
         };
         // an operator on operands other than numbers: its trait's member
-        // (`ops.trait.logic`)
+        // (`ops.trait.logic`), or what decides an equation in `decide!`
+        // (`logic.decide.forms`)
         if self.body.calls.contains_key(&n.index()) {
             let (sig, callee) = self.any_callee(n)?;
             let args = vec![self.term(a)?, self.term(b)?];
-            let needs = self.call_needs(n, sig, &callee.types)?;
-            let call = t::ExprKind::Call {
-                callee,
-                args,
-                needs,
+            let token = self.operator_token(n);
+            let call = if matches!(token, Some("===" | "!==")) {
+                t::ExprKind::Same { callee, args }
+            } else {
+                let needs = self.call_needs(n, sig, &callee.types)?;
+                t::ExprKind::Call {
+                    callee,
+                    args,
+                    needs,
+                }
             };
-            if self.operator_token(n) == Some("!=") {
+            if matches!(token, Some("!=" | "!==")) {
                 return Ok(t::ExprKind::LogicOp {
                     op: L::Not,
                     args: vec![t::Expr {
@@ -1944,11 +1975,15 @@ impl<'a> Emit<'a> {
                     .tree
                     .node(link.key);
                 let (sig, callee) = self.any_callee(site)?;
-                let needs = self.call_needs(site, sig, &callee.types)?;
-                t::ExprKind::Call {
-                    callee,
-                    args,
-                    needs,
+                if link.op == "===" {
+                    t::ExprKind::Same { callee, args }
+                } else {
+                    let needs = self.call_needs(site, sig, &callee.types)?;
+                    t::ExprKind::Call {
+                        callee,
+                        args,
+                        needs,
+                    }
                 }
             } else {
                 let op = match link.op.as_str() {

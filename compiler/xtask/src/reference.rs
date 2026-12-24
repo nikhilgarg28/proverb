@@ -1036,7 +1036,7 @@ mod tests {
             .world
             .files
             .iter()
-            .find(|f| f.expansion.is_some())
+            .find(|f| f.expansion.is_some() && f.text.starts_with(source))
             .expect("the fixture should expand an implementation");
         let cases = [Case {
             name: "derived".into(),

@@ -627,6 +627,30 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
         if f.kind t == "GenericArgs" then args := some t
   return (segs, args)
 
+/-- Whether the entry `b` of a `derive` stands for implementations written
+beside the declaration, or for the model that every type has. Either asks
+nothing of the classes of the type itself (`gen.derive.impl`). -/
+def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let names (b : Nat) : Array Nat := ((f.child b "PathType").map fun p => (segments f p).1).getD #[]
+  let some name := (names b).back? | return false
+  let some (.item key) := tf.names[name]? | return false
+  let isAny (items : List String) := items.any (w.lang.get? · == some key)
+  let some args := f.child b "DeriveArgs" |
+    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+  -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
+  let relations := modelRelations.filterMap fun item => do
+    let (file, decl) ← w.locate (← w.lang.get? item)
+    let source := w.files[file]!.src
+    return source.text (← source.child decl "Ident")
+  return isAny ["model"] && (f.nodes args).all fun a =>
+    let nested := (f.nodes a).filter (f.kind · == "Bound")
+    (f.child a "Ident").any (f.text · == "derive") && !nested.isEmpty &&
+      nested.all fun r => match (names r).toList with
+        | [name] => relations.contains (f.text name)
+        | _ => false
+
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
 def argNodes (f : SFile) (args : Option Nat) : Array Nat :=

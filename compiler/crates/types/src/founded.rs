@@ -249,7 +249,18 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
         let head_params = params(store, &imp.generics, &head);
         for b in &imp.bounds {
-            if let Some(d) = bound(reader, sigs, imp, b, &head, &head_params, &shown_head, at) {
+            // A bound on `ModelOf<P>`, for the structural model of S<P..>,
+            // is on a part of that model as `P: Tr` is on a part of S<P..>.
+            let mut b = b.clone();
+            if structural
+                && let Kind::Associated(tr, _, args, _) = store.kind(b.receiver)
+                && Some(tr) == sigs.model_trait
+                && store.len(args) == 1
+                && matches!(store.kind(store.at(args, 0)), Kind::Param(_))
+            {
+                b.receiver = store.at(args, 0);
+            }
+            if let Some(d) = bound(reader, sigs, imp, &b, &head, &head_params, &shown_head, at) {
                 out.push((imp.file, d));
             }
         }

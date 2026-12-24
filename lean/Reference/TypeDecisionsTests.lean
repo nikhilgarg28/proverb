@@ -217,9 +217,9 @@ def checkStructuralHeads : IO Unit := do
     let row := Ty.adt (keyOf f (f.src.nodes 0)[1]!) []
     let w := build #[f]
     let w := {w with lang := w.lang.insert "model" model}
-    let head := implementationReceiver w (.assoc model "M" [row])
+    let head := headPattern w (.assoc model "M" [row])
     assertThat "only a structural projection is rigid" (head.isSome == !custom)
-    assertThat "an unrelated projection stays abstract" (implementationReceiver w (.assoc model "Other" [row])).isNone
+    assertThat "an unrelated projection stays abstract" (headPattern w (.assoc model "Other" [row])).isNone
 
 def run : IO Unit := do
   checkDeclaredEvidence

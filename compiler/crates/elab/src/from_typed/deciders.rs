@@ -19,6 +19,11 @@ use proverb_store::terms::Store;
 pub(super) struct Decider(Tm);
 
 impl Decider {
+    /// The call `d` of a decider.
+    pub fn call(st: &Store, d: Tm) -> Option<Decider> {
+        super::term::head_const(st, d).map(|_| Decider(d))
+    }
+
     /// The proposition it decides, from `h : d === true`.
     pub fn sound(self, st: &mut Store, h: Tm) -> Tm {
         self.lemma(st, "sound", h)

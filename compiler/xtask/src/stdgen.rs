@@ -70,7 +70,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 /// type checker gives no comparisons past it either.
 const TUPLE_ARITY: usize = 12;
 
-/// `std/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
+/// `std/tuple.prvb`: the comparison traits and `DecidableEq` for `()`
 /// and for each tuple of 1 to [`TUPLE_ARITY`] components. Equality compares
 /// the components in order; the orders are lexicographic, stopping at the
 /// first component that is not equal.
@@ -84,7 +84,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv, ExactEquiv};\n\
+         use std::logical::{DecidableEq, PartialEquiv, Equiv, ExactEquiv};\n\
          use std::option::Option;\n\
          \n\
          // `&&` taken apart and put together. The laws below name each part\n\
@@ -191,6 +191,34 @@ fn tuple_impls(n: usize) -> String {
             .map(|i| format!("a.{i} == b.{i}"))
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
+    };
+    // what `decide!` computes of `a === b` (`gen.std.decidable-eq`): the
+    // law is proved of components that are variables, where a projection
+    // from a tuple of `n` is a term `n` long
+    let conjunction = |of: &dyn Fn(usize) -> String| {
+        let terms: Vec<_> = (0..n).map(of).collect();
+        format!("decide!({})", terms.join(" && "))
+    };
+    let (decided, decides) = if n == 0 {
+        ("true".to_string(), "        _\n".to_string())
+    } else {
+        let list = |of: &dyn Fn(usize) -> String| (0..n).map(of).collect::<Vec<_>>().join(", ");
+        let tuple = |x: &str| {
+            let comma = if n == 1 { "," } else { "" };
+            format!("({}{comma})", list(&|i| format!("{x}{i}")))
+        };
+        let decides = format!(
+            "        let law: @(\n\
+             \x20           forall|{binders}| {same} === true <==> {a} === {b}\n\
+             \x20       ) = _;\n\
+             \x20       law({components})\n",
+            binders = list(&|i| format!("a{i}: A{i}, b{i}: A{i}")),
+            same = conjunction(&|i| format!("a{i} === b{i}")),
+            a = tuple("a"),
+            b = tuple("b"),
+            components = list(&|i| format!("a.{i}, b.{i}")),
+        );
+        (conjunction(&|i| format!("a.{i} === b.{i}")), decides)
     };
     // the laws (`gen.std.logical.laws`): open the relation on each side,
     // then each component's own law
@@ -300,6 +328,17 @@ fn tuple_impls(n: usize) -> String {
          \n\
          {eqv_head}}}\n\
          \n\
+         {decide_head}\n\
+         \x20   logic fn same(a: Self, b: Self) -> bool\n\
+         \x20   {{\n        {decided}\n    }}\n\
+         \x20   logic fn decides(a: Self, b: Self)\n\
+         \x20       -> @(<Self as DecidableEq>::same(a, b) === true <==> a === b)\n\
+         \x20   {{\n\
+         \x20       rewrite <Self as DecidableEq>::same(a, b)\n\
+         \x20           => unfold!(<Self as DecidableEq>::same(a, b));\n\
+         {decides}    }}\n\
+         }}\n\
+         \n\
          {po_head}\n\
          \x20   fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)\n\
          \x20   {{\n{po_body}    }}\n\
@@ -340,6 +379,7 @@ fn tuple_impls(n: usize) -> String {
             )
         },
         eqv_head = head("Eq", "Eq"),
+        decide_head = head("DecidableEq", "DecidableEq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
         eq_body = body(eq, "&self", "&other"),

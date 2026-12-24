@@ -493,7 +493,11 @@ fn comparison_derives_do_not_depend_on_file_order() {
             .world
             .files
             .iter()
-            .filter(|file| file.expansion.is_some())
+            // std's files have derives of their own
+            .filter(|file| {
+                let own = file.path.ends_with("a.prvb") || file.path.ends_with("b.prvb");
+                own && file.expansion.is_some()
+            })
             .map(|file| (&file.path, &file.text))
             .collect::<Vec<_>>();
         generated.sort();
