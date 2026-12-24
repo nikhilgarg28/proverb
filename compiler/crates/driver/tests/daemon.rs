@@ -1,0 +1,275 @@
+//! The process that all commands of a workspace compile in.
+#![cfg(unix)]
+use std::{
+    fs,
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[path = "common/workspace.rs"]
+mod workspace;
+
+/// A package whose daemon stays until the test ends.
+struct Workspace(workspace::Workspace);
+
+impl Workspace {
+    fn new(main: &str) -> Self {
+        let w = workspace::Workspace::new();
+        fs::create_dir_all(w.0.join("src/inner")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+        w.write("src/main.prvb", main);
+        Self(w)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.0.command(args);
+        command.env("PROVERB_DAEMON_IDLE", "600");
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn start(&self, args: &[&str]) -> Child {
+        let mut command = self.command(args);
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
+    }
+
+    fn status(&self) -> String {
+        String::from_utf8(self.run(&["daemon", "status"]).stdout).unwrap()
+    }
+
+    /// The process that serves this workspace.
+    fn daemon(&self) -> Option<rustix::process::Pid> {
+        let status = self.status();
+        let id = status.strip_prefix("daemon ")?.split(' ').next()?;
+        rustix::process::Pid::from_raw(id.parse().unwrap())
+    }
+
+    /// The process that serves this workspace once it is busy with a command.
+    fn busy(&self, but: Option<rustix::process::Pid>) -> rustix::process::Pid {
+        eventually(|| {
+            let daemon = self.daemon().filter(|daemon| Some(*daemon) != but)?;
+            self.status().contains("busy with").then_some(daemon)
+        })
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.run(&["daemon", "stop"]);
+    }
+}
+
+fn eventually<T>(mut found: impl FnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "it never comes");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn success(out: &Output) {
+    assert!(out.status.success(), "{}", said(out));
+}
+
+fn said(out: &Output) -> String {
+    let [out, err] = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
+    format!("{out}{err}")
+}
+
+const HANGS: &str = "#[test] fn hangs() { while true {} }\nfn main() {}";
+
+#[test]
+fn one_daemon_serves_a_workspace_until_it_is_stopped() {
+    let w = Workspace::new("fn main() {}");
+    assert!(w.status().starts_with("no daemon runs for "));
+    success(&w.run(&["check"]));
+    let daemon = w.daemon().expect("a daemon that stays");
+    let mut inner = w.command(&["check"]);
+    success(&inner.current_dir(w.0.0.join("src/inner")).output().unwrap());
+    let mut outside = w.command(&["check", "--manifest-path"]);
+    let outside = outside.arg(w.0.0.join("Proverb.toml")).current_dir("/");
+    success(&outside.output().unwrap());
+    assert_eq!(w.daemon(), Some(daemon));
+    assert!(w.status().contains(" 3 commands"), "{}", w.status());
+
+    success(&w.run(&["daemon", "stop"]));
+    assert!(w.status().starts_with("no daemon runs for "));
+    success(&w.run(&["daemon", "stop"]));
+    assert_eq!(w.run(&["daemon", "restart"]).status.code(), Some(2));
+}
+
+#[test]
+fn a_command_that_compiles_nothing_starts_the_daemon_for_the_next() {
+    let w = Workspace::new("fn main() {}\n");
+    success(&w.run(&["fmt", "--check"]));
+    assert!(w.status().contains(" 0 commands"), "{}", w.status());
+    let none = workspace::Workspace::new();
+    success(&none.run(&["explain", "P0903"]));
+    let status = said(&none.run(&["daemon", "status"]));
+    assert!(status.starts_with("no daemon runs for "), "{status}");
+}
+
+#[test]
+fn commands_that_start_together_share_a_daemon() {
+    let w = Workspace::new("fn main() {}");
+    let commands: Vec<_> = (0..6).map(|_| w.start(&["check"])).collect();
+    for command in commands {
+        success(&command.wait_with_output().unwrap());
+    }
+    assert!(w.status().contains(" 6 commands"), "{}", w.status());
+}
+
+#[test]
+fn other_settings_or_another_compiler_replace_the_daemon() {
+    let w = Workspace::new("fn main() {}");
+    success(&w.run(&["check"]));
+    let first = w.daemon().unwrap();
+    // Not one of ours, so the daemon only passes it on.
+    success(&w.command(&["check"]).env("OTHER", "1").output().unwrap());
+    assert_eq!(w.daemon(), Some(first));
+    let settings =
+        |command: &mut Command| success(&command.env("PROVERB_X", "1").output().unwrap());
+    settings(&mut w.command(&["check"]));
+    let second = w.daemon().unwrap();
+    assert_ne!(second, first);
+    settings(&mut w.command(&["check"]));
+    assert_eq!(w.daemon(), Some(second));
+
+    let upgraded = w.0.0.join("proverb");
+    fs::copy(env!("CARGO_BIN_EXE_proverb"), &upgraded).unwrap();
+    let mut command = Command::new(&upgraded);
+    let command = command.arg("check").current_dir(&w.0.0);
+    let command = command.env("PROVERB_CACHE_DIR", w.0.cache());
+    settings(command.env("PROVERB_DAEMON_IDLE", "600"));
+    let third = w.daemon().unwrap();
+    assert_ne!(third, second);
+}
+
+#[test]
+fn a_command_has_its_own_environment_streams_and_exit_code() {
+    let w = Workspace::new("fn main() {}");
+    success(&w.run(&["check"]));
+    let daemon = w.daemon();
+    let build = |cc: &str| {
+        let mut command = w.command(&["build", "--backend", "c"]);
+        command.env("CC", cc).output().unwrap()
+    };
+    let missing = build("no-such-compiler");
+    assert!(!missing.status.success());
+    assert!(
+        said(&missing).contains("no-such-compiler"),
+        "{}",
+        said(&missing)
+    );
+    success(&build("cc"));
+    w.0.write("src/main.prvb", "fn main() { missing(); }");
+    let broken = w.run(&["check"]);
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(said(&broken).contains("missing"), "{}", said(&broken));
+    assert_eq!(w.daemon(), daemon);
+}
+
+#[test]
+fn a_program_runs_as_the_command_and_not_in_the_daemon() {
+    let w = Workspace::new("fn main() { while true {} }");
+    let mut command = w.start(&["run"]);
+    let id = command.id();
+    let program = format!("/proc/{id}/exe");
+    if cfg!(target_os = "linux") {
+        eventually(|| {
+            let program = fs::read_link(&program).ok()?;
+            program.starts_with(&w.0.0).then_some(())
+        });
+        // The daemon is free meanwhile.
+        success(&w.run(&["check"]));
+        assert!(!w.status().contains("busy"), "{}", w.status());
+    }
+    command.kill().unwrap();
+    command.wait().unwrap();
+}
+
+#[test]
+fn ctrl_c_ends_the_tests_and_keeps_the_daemon() {
+    let w = Workspace::new(HANGS);
+    let mut command = w.start(&["test"]);
+    let daemon = w.busy(None);
+    // Not the same moment each time, so not always before the test runs.
+    thread::sleep(Duration::from_millis(u64::from(std::process::id() % 700)));
+    let id = rustix::process::Pid::from_child(&command);
+    rustix::process::kill_process(id, rustix::process::Signal::INT).unwrap();
+    command.wait().unwrap();
+    let start = Instant::now();
+    success(&w.run(&["check"]));
+    assert!(
+        start.elapsed() < Duration::from_secs(30),
+        "the test went on"
+    );
+    assert_eq!(w.daemon(), Some(daemon));
+}
+
+#[test]
+fn a_crash_is_tried_once_more_and_stop_ends_a_command() {
+    let w = Workspace::new(HANGS);
+    let command = w.start(&["test"]);
+    let first = w.busy(None);
+    let kill = |daemon| {
+        rustix::process::kill_process(daemon, rustix::process::Signal::KILL).unwrap();
+    };
+    kill(first);
+    let second = w.busy(Some(first));
+    success(&w.run(&["daemon", "stop"]));
+    let out = command.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = said(&out);
+    assert!(text.contains("daemon crashed; starting it again"), "{text}");
+    assert!(
+        text.contains("`proverb daemon stop` ended this command"),
+        "{text}"
+    );
+
+    let command = w.start(&["test"]);
+    let third = w.busy(Some(second));
+    kill(third);
+    kill(w.busy(Some(third)));
+    let out = command.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(said(&out).contains("it crashed twice"), "{}", said(&out));
+}
+
+#[test]
+fn a_command_waits_its_turn() {
+    let w = Workspace::new(HANGS);
+    let hanging = w.start(&["test", "--", "--timeout", "3s"]);
+    w.busy(None);
+    let out = w.run(&["check"]);
+    success(&out);
+    assert!(
+        said(&out).contains("Waiting for another command"),
+        "{}",
+        said(&out)
+    );
+    let hanging = hanging.wait_with_output().unwrap();
+    assert!(said(&hanging).contains("timeout"), "{}", said(&hanging));
+}
+
+#[test]
+fn an_idle_daemon_leaves() {
+    let w = Workspace::new("fn main() {}");
+    let idle = |seconds: &str| {
+        let mut command = w.command(&["check"]);
+        command.env("PROVERB_DAEMON_IDLE", seconds);
+        success(&command.output().unwrap());
+    };
+    idle("0");
+    eventually(|| w.daemon().is_none().then_some(()));
+    idle("1");
+    eventually(|| w.daemon().is_none().then_some(()));
+}

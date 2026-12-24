@@ -46,6 +46,33 @@ are applied to the supplied declarations. The expected verdict and error
 play no role in admission. For example, changing a rejection fixture's
 `accept` field cannot make it pass.
 
+## The daemon
+
+Everything that compiles does so in a daemon, because what makes the next
+build fast lives in memory. The first command in a workspace starts it, and
+there is no other way to compile, so continuous integration uses the same one.
+A command sends its arguments, folder, environment and standard streams, and
+ends with the exit code that the daemon answers. `proverb run` hands only the
+building over: the command itself goes on as the program, with its terminal.
+
+The outermost folder with a `Proverb.toml` has the daemon, so all members of a
+workspace share it. It works for one command at a time; another one waits and
+says so. Ctrl-C ends the tests of a command at once, and what it compiles by
+then is still finished and kept for the next one. If the daemon crashes, the
+command starts another and tries once more.
+
+```sh
+proverb daemon status        # its process, age, memory and current command
+proverb daemon stop          # also ends the command that it works for
+```
+
+A daemon belongs to one compiler and one set of `PROVERB_*` variables. A
+command from another compiler, or with other settings, replaces it. It leaves
+after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
+of seconds, and with 0 it leaves after each command, as tests and measurements
+want it. Its socket, and a log with its last words, are in
+`/tmp/proverb-<user id>`.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,

@@ -2,6 +2,7 @@
 
 use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
+use crate::exit::ExitCode;
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
@@ -18,7 +19,7 @@ use std::io::Read;
 pub(crate) const ROOTS_HELP: &str =
     "List each required root once by value in `needs`. Construct other resources in the test.";
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 #[path = "testing_artifacts.rs"]
 mod artifacts;
@@ -1431,7 +1432,7 @@ fn run_target(
                     let mut timings = ChildTimings::default();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= tests.len() {
+                        if i >= tests.len() || crate::abandoned() {
                             break;
                         }
                         let id = tests[i];
@@ -1498,6 +1499,9 @@ fn run_target(
         }
     };
     timings.mark("runner-finish");
+    if crate::abandoned() {
+        return Ok(false);
+    }
     results.sort_by_key(|(i, _, _)| *i);
     let mut failures = 0;
     for (i, outcome, duration) in results {

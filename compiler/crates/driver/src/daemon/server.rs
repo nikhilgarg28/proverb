@@ -1,0 +1,374 @@
+//! The daemon: one command after another, each as if in its own process.
+use super::wire::{self, Environment, Identity, Reply, Request};
+use crate::exit::{ExitCode, Outcome};
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    io::Errno,
+    process::{Signal, kill_process},
+};
+use std::{
+    fmt,
+    fs::File,
+    io::{self, Write},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::{UnixListener, UnixStream},
+    },
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Whether the command that the daemon works for went away.
+static ABANDONED: AtomicBool = AtomicBool::new(false);
+
+/// Whether nobody waits for the current command any more, so that its tests
+/// need not go on.
+pub fn abandoned() -> bool {
+    ABANDONED.load(Ordering::Relaxed)
+}
+
+/// How long a daemon stays without a command, in seconds from
+/// `PROVERB_DAEMON_IDLE`. With 0 it ends after the command that started it.
+pub(super) fn idle_limit() -> Duration {
+    let given = std::env::var("PROVERB_DAEMON_IDLE").ok();
+    let seconds = given.and_then(|s| s.parse().ok()).unwrap_or(3 * 60 * 60);
+    Duration::from_secs(seconds)
+}
+
+/// Start a daemon that is no child of the command: the command may go on as
+/// the user's program, which would have it to wait for.
+pub fn detach(socket: &str) -> ExitCode {
+    // Ctrl-C and a closing terminal are for the command.
+    let _ = rustix::process::setsid();
+    let started = std::env::current_exe().and_then(|compiler| {
+        let mut daemon = Command::new(compiler);
+        daemon.args([super::STAY, socket]).spawn()
+    });
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: cannot start the daemon: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub fn serve(socket: &str) -> ExitCode {
+    let run = || {
+        let (daemon, listener) = Daemon::new(socket.into())?;
+        let (door, queue) = (Arc::new(daemon), mpsc::channel());
+        let daemon = door.clone();
+        thread::Builder::new().spawn(move || door.open(&listener, &queue.0))?;
+        daemon.run(&queue.1)
+    };
+    run().map_or_else(
+        |e: io::Error| {
+            eprintln!("error: the daemon cannot go on: {e}");
+            ExitCode::FAILURE
+        },
+        |()| ExitCode::SUCCESS,
+    )
+}
+
+struct Daemon {
+    place: super::Place,
+    identity: Identity,
+    idle: Duration,
+    /// Its own streams, between commands.
+    own: [OwnedFd; 3],
+    since: Instant,
+    served: AtomicUsize,
+    current: Mutex<Option<Current>>,
+}
+
+/// The command that it works for.
+struct Current {
+    name: String,
+    since: Instant,
+    command: UnixStream,
+}
+
+enum Job {
+    Work(UnixStream, Request, [OwnedFd; 3]),
+    Stop(UnixStream),
+}
+
+impl Daemon {
+    fn new(socket: PathBuf) -> io::Result<(Self, UnixListener)> {
+        let listener = above(io::stdin())?.into();
+        let null = File::options().read(true).write(true).open("/dev/null")?;
+        rustix::stdio::dup2_stdin(&null)?;
+        let environment: Environment = std::env::vars_os().collect();
+        let daemon = Self {
+            place: super::Place { socket },
+            identity: Identity::of(&environment)?,
+            idle: idle_limit(),
+            own: [null.into(), above(io::stdout())?, above(io::stderr())?],
+            since: Instant::now(),
+            served: AtomicUsize::new(0),
+            current: Mutex::new(None),
+        };
+        Ok((daemon, listener))
+    }
+
+    /// Take commands in, also while it works for one.
+    fn open(&self, listener: &UnixListener, queue: &Sender<Job>) {
+        loop {
+            let received = listener.accept().and_then(|(command, _)| {
+                command.set_read_timeout(Some(Duration::from_secs(10)))?;
+                Ok((Request::receive(&command)?, command))
+            });
+            let ((request, streams), command) = match received {
+                Ok(received) => received,
+                Err(e) => {
+                    // To start a daemon, a command connects and says nothing.
+                    if !wire::gone(&e) {
+                        eprintln!("warning: a command did not get through: {e}");
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    continue;
+                }
+            };
+            let job = match request.arguments.as_slice() {
+                [daemon, verb] if daemon == "daemon" && verb == "stop" => {
+                    self.stop_working(&command);
+                    Job::Stop(command)
+                }
+                [daemon, _] if daemon == "daemon" => {
+                    let [_, output, _] = streams;
+                    let _ = writeln!(File::from(output), "{self}");
+                    let _ = Reply::Ended(ExitCode::SUCCESS.into()).send(&command);
+                    continue;
+                }
+                _ => Job::Work(command, request, streams),
+            };
+            if queue.send(job).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// End at once if a command runs.
+    fn stop_working(&self, stopper: &UnixStream) {
+        let current = self.current();
+        let Some(current) = &*current else {
+            return;
+        };
+        ABANDONED.store(true, Ordering::Relaxed);
+        eprintln!("error: `proverb daemon stop` ended this command");
+        let _ = self.leave();
+        kill_children();
+        let _ = Reply::Ended(ExitCode::FAILURE.into()).send(&current.command);
+        let _ = Reply::Ended(ExitCode::SUCCESS.into()).send(stopper);
+        std::process::exit(0);
+    }
+
+    fn current(&self) -> MutexGuard<'_, Option<Current>> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run(&self, queue: &Receiver<Job>) -> io::Result<()> {
+        // The command that started it is on its way.
+        let mut patience = self.idle.max(Duration::from_secs(10));
+        while let Ok(job) = queue.recv_timeout(patience) {
+            patience = self.idle;
+            let (command, reply) = match job {
+                Job::Stop(command) => (command, Reply::Ended(ExitCode::SUCCESS.into())),
+                Job::Work(command, request, _) if request.identity != self.identity => {
+                    (command, Reply::Replaced)
+                }
+                Job::Work(command, request, streams) => {
+                    // Its user may have given up waiting.
+                    if Reply::Begun.send(&command).is_err() {
+                        continue;
+                    }
+                    self.served.fetch_add(1, Ordering::Relaxed);
+                    match self.work(&command, request, &streams)? {
+                        Some(outcome) => {
+                            let _ = Reply::Ended(outcome).send(&command);
+                            continue;
+                        }
+                        // As a process ends that panics. Its message went
+                        // to the command's terminal.
+                        None => (command, Reply::Ended(ExitCode::from(101).into())),
+                    }
+                }
+            };
+            self.leave()?;
+            let _ = reply.send(&command);
+            return Ok(());
+        }
+        self.leave()
+    }
+
+    /// No command finds the daemon after this. One that did but got no
+    /// answer sees its connection end and starts another daemon.
+    fn leave(&self) -> io::Result<()> {
+        let _lock = self.place.lock()?;
+        std::fs::remove_file(&self.place.socket)
+    }
+
+    /// `None` if what the daemon has in memory is suspect: the compiler
+    /// panicked, or could not say all it had to.
+    fn work(
+        &self,
+        command: &UnixStream,
+        request: Request,
+        streams: &[OwnedFd; 3],
+    ) -> io::Result<Option<Outcome>> {
+        ABANDONED.store(false, Ordering::Relaxed);
+        install(streams)?;
+        // SAFETY: the threads that take commands in and write to the store
+        // do not look at the environment, and no other runs.
+        unsafe { set_environment(&request.environment) };
+        *self.current() = Some(Current {
+            name: request.arguments.first().cloned().unwrap_or_default(),
+            since: Instant::now(),
+            command: command.try_clone()?,
+        });
+        let (over, end) = io::pipe()?;
+        let outcome = thread::scope(|scope| {
+            scope.spawn(|| self.watch(command, over));
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                match std::env::set_current_dir(&request.directory) {
+                    Ok(()) => crate::dispatch(&request.arguments, request.started_ns),
+                    Err(e) => {
+                        eprintln!("error: cannot enter {}: {e}", request.directory.display());
+                        ExitCode::FAILURE.into()
+                    }
+                }
+            }));
+            drop(end);
+            outcome
+        });
+        let said = io::stdout().flush();
+        *self.current() = None;
+        install(&self.own)?;
+        std::env::set_current_dir("/")?;
+        Ok(outcome.ok().filter(|_| said.is_ok()))
+    }
+
+    /// Stop what a command started when it goes away, by Ctrl-C for example.
+    /// What is compiled until then helps the next one, so that goes on.
+    fn watch(&self, command: &UnixStream, over: io::PipeReader) {
+        #[cfg(target_os = "linux")]
+        const GONE: PollFlags = PollFlags::RDHUP;
+        #[cfg(not(target_os = "linux"))]
+        const GONE: PollFlags = PollFlags::HUP;
+        let mut ends = [
+            PollFd::new(command, GONE),
+            PollFd::new(&over, PollFlags::IN),
+        ];
+        let _ = rustix::io::retry_on_intr(|| poll(&mut ends, None));
+        if !ends[1].revents().is_empty() {
+            return;
+        }
+        ABANDONED.store(true, Ordering::Relaxed);
+        // Its terminal is somebody else's now.
+        let _ = install(&self.own);
+        let pause = Duration::from_millis(50).try_into().unwrap();
+        let mut end = [PollFd::new(&over, PollFlags::IN)];
+        // It may be starting one just now.
+        while let Ok(0) | Err(Errno::INTR) = poll(&mut end, Some(&pause)) {
+            kill_children();
+        }
+    }
+}
+
+impl fmt::Display for Daemon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (id, served) = (std::process::id(), self.served.load(Ordering::Relaxed));
+        let minutes = self.since.elapsed().as_secs() / 60;
+        write!(
+            f,
+            "daemon {id} has run for {minutes} min and {served} commands"
+        )?;
+        if let Some(bytes) = memory() {
+            write!(f, ", and holds {} MB", bytes >> 20)?;
+        }
+        if let Some(Current { name, since, .. }) = &*self.current() {
+            write!(
+                f,
+                "; busy with `proverb {name}` for {} s",
+                since.elapsed().as_secs()
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// A copy that a program we start does not inherit, and out of the way of
+/// the standard streams.
+fn above(stream: impl AsFd) -> io::Result<OwnedFd> {
+    Ok(rustix::io::fcntl_dupfd_cloexec(stream, 3)?)
+}
+
+fn install([input, output, errors]: &[OwnedFd; 3]) -> io::Result<()> {
+    rustix::stdio::dup2_stdin(input)?;
+    rustix::stdio::dup2_stdout(output)?;
+    Ok(rustix::stdio::dup2_stderr(errors)?)
+}
+
+/// # Safety
+///
+/// No other thread may read or write the environment.
+unsafe fn set_environment(wanted: &Environment) {
+    for (name, value) in std::env::vars_os() {
+        if wanted.get(&name) != Some(&value) {
+            // SAFETY: as the caller says.
+            unsafe { std::env::remove_var(name) };
+        }
+    }
+    for (name, value) in wanted {
+        if std::env::var_os(name).is_none() {
+            // SAFETY: as the caller says.
+            unsafe { std::env::set_var(name, value) };
+        }
+    }
+}
+
+fn kill_children() {
+    for child in children() {
+        let _ = kill_process(child, Signal::KILL);
+    }
+}
+
+/// The processes that this one started and that still run. Elsewhere they
+/// end by themselves: a test has a time limit.
+#[cfg(target_os = "linux")]
+fn children() -> Vec<rustix::process::Pid> {
+    let tasks = std::fs::read_dir("/proc/self/task").into_iter().flatten();
+    let lists =
+        tasks.filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("children")).ok());
+    let ids = lists.flat_map(|list| {
+        let ids = list.split_whitespace().filter_map(|id| id.parse().ok());
+        ids.filter_map(rustix::process::Pid::from_raw)
+            .collect::<Vec<_>>()
+    });
+    ids.collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn children() -> Vec<rustix::process::Pid> {
+    vec![]
+}
+
+#[cfg(target_os = "linux")]
+fn memory() -> Option<usize> {
+    let pages = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let resident: usize = pages.split_whitespace().nth(1)?.parse().ok()?;
+    Some(resident * rustix::param::page_size())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory() -> Option<usize> {
+    None
+}

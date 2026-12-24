@@ -685,10 +685,20 @@ fn abort_and_overflow_remain_failures_in_every_profile() {
                     "--profile",
                     profile,
                 ]);
-                assert_eq!(out.status.code(), Some(exit), "{}", text(&out));
+                assert_eq!(shell_code(out.status), Some(exit), "{}", text(&out));
             }
         }
     }
+}
+
+/// What a shell says of a command. `proverb run` goes on as the program, so
+/// a signal that ends the program ends the command.
+fn shell_code(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return Some(128 + signal);
+    }
+    status.code()
 }
 
 #[test]

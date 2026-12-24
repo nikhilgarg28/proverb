@@ -1,10 +1,12 @@
 """Measure development test sessions and validate the result of each edit."""
 import argparse
 import contextlib
+import ctypes
 import json
 import math
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -45,12 +47,32 @@ def launch_breakdown(stage, start, complete, wall):
             "completion_gap_ms": (complete - request - wall) / 1e6}
 
 
-def launch(stack, compiler, root, jobs, jitter, sysroot, verify, backend):
-    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"))
+def adopt_daemons():
+    """A command compiles in a daemon that is not its child. Make it ours, so
+    that its work counts among that of our children."""
+    child_subreaper = 36  # PR_SET_CHILD_SUBREAPER of <linux/prctl.h>
+    if sys.platform == "linux" and ctypes.CDLL(None).prctl(child_subreaper, 1, 0, 0, 0):
+        raise RuntimeError("cannot adopt the daemon")
+
+
+def compiling(process, compiler, root, env):
+    """The process that compiles for a command. Older compilers have no daemon."""
+    status = subprocess.run([compiler, "daemon", "status"], cwd=root, env=env,
+                            capture_output=True, text=True).stdout
+    daemon = re.match(r"daemon (\d+) ", status)
+    return int(daemon[1]) if daemon else process.pid
+
+
+def environment(root, sysroot, backend):
+    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"), PROVERB_DAEMON_IDLE="0")
     if backend:
         env["PROVERB_KV_BACKEND"] = backend
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
+    return env
+
+
+def launch(stack, compiler, root, jobs, jitter, env, verify):
     log = stack.enter_context((root / "stderr").open("w"))
     args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
     if verify:
@@ -344,6 +366,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
+    env = environment(root, sysroot, backend)
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
@@ -381,12 +404,14 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 before = child_usage()
             start = clock_ns()
             if process is None:
-                process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental, backend)
+                process = launch(stack, compiler, root, args.jobs, jitter, env, args.verify_incremental)
             row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
+            if args.fresh or not i:
+                daemon = compiling(process, compiler, root, env)
             if args.check_lazy_llvm and not i:
                 # Check the compiler after a real result. Only the LLVM
                 # backend is to load LLVM.
-                mappings = Path(f"/proc/{process.pid}/maps").read_bytes()
+                mappings = Path(f"/proc/{daemon}/maps").read_bytes()
                 if any(name in mappings for name in (b"/libLLVM-", b"/libLLVM.so")):
                     raise RuntimeError(f"{mode} session loaded LLVM")
             if args.fresh and args.ranges and not i:
@@ -437,7 +462,7 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 row["call_depth"] = args.call_depth
             if pos is not None:
                 row["predicate_index"] = pos
-            status = Path(f"/proc/{process.pid}/status")
+            status = Path(f"/proc/{daemon}/status")
             if status.is_file():
                 for line in status.read_text().splitlines():
                     if line.startswith("VmHWM:"):
@@ -449,6 +474,8 @@ def measure(args, root, jitter, compiler, sysroot, backend):
                 if process.wait() != 1:
                     raise RuntimeError("driver did not report the expected failing test")
                 row["process_exit_ms"] = (clock_ns()-exiting)/1e6
+                if daemon != process.pid and sys.platform == "linux":
+                    os.waitpid(daemon, 0)
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across
@@ -600,6 +627,7 @@ def main():
         parser.error("the untaken calls plus four functions must fit in --functions")
     if args.callbacks and (not args.untaken or args.untaken + 6 > args.functions):
         parser.error("--callbacks needs --untaken and room for two extra helpers")
+    adopt_daemons()
     for jitter in ([False, True] if args.runner is None else [args.runner == "jitter"]):
         with tempfile.TemporaryDirectory() as directory:
             compare(args, Path(directory), jitter)

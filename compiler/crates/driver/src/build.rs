@@ -1,5 +1,6 @@
 use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
+    exit::{ExitCode, Outcome},
     manifest::Resolution,
     package_graph::PackageGraph,
     pipeline::{self, Chapter13, Chapter13Source, Failure, Metadata, PackageInput, Result},
@@ -13,7 +14,7 @@ use std::{
     ffi::OsStr,
     fs,
     path::{Component, Path, PathBuf},
-    process::{Command, ExitCode},
+    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -972,22 +973,22 @@ fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(())
 }
-pub fn command(mode: Mode, args: &[String]) -> ExitCode {
+pub fn command(mode: Mode, args: &[String]) -> Outcome {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
-        return ExitCode::SUCCESS;
+        return ExitCode::SUCCESS.into();
     }
     let options = match Options::parse(mode, args) {
         Ok(options) => options,
         Err(e) => {
             eprintln!("error: {e}\n\n{HELP}");
-            return ExitCode::from(2);
+            return ExitCode::from(2).into();
         }
     };
     let mut timings = Timings::new();
     let fail = |error: Failure| {
         pipeline::render_failure(&error, &options);
-        ExitCode::FAILURE
+        ExitCode::FAILURE.into()
     };
     let resolution = match timings.measure("package-resolution", || Resolution::load(&options)) {
         Ok(Some(resolution)) => resolution,
@@ -1040,14 +1041,14 @@ pub fn command(mode: Mode, args: &[String]) -> ExitCode {
             std::mem::replace(&mut timings, Timings::new()),
             Some(package),
         );
-        if status != ExitCode::SUCCESS {
+        if status != Outcome::from(ExitCode::SUCCESS) {
             return status;
         }
     }
-    ExitCode::SUCCESS
+    ExitCode::SUCCESS.into()
 }
 
-fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput<'_>>) -> ExitCode {
+fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput<'_>>) -> Outcome {
     let mode = options.mode;
     let reports = [&options.timings_json, &options.trust_report];
     let artifact = (mode != Mode::Check).then(|| normalized(&options.artifact()));
@@ -1066,7 +1067,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
             ),
             options,
         );
-        return ExitCode::FAILURE;
+        return ExitCode::FAILURE.into();
     }
     let mut inputs = options.paths.clone();
     let toolchain = package
@@ -1083,7 +1084,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     for path in reports.into_iter().flatten() {
         if let Err(failure) = protect(path, &inputs) {
             pipeline::render_failure(&failure, options);
-            return ExitCode::FAILURE;
+            return ExitCode::FAILURE.into();
         }
     }
     let result = match &mut loaded {
@@ -1119,11 +1120,11 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         && let Err(failure) = save_report(&report, path)
     {
         pipeline::render_failure(&failure, options);
-        return ExitCode::FAILURE;
+        return ExitCode::FAILURE.into();
     }
     let artifact = match result {
         Ok(path) => path,
-        Err(_) => return ExitCode::FAILURE,
+        Err(_) => return ExitCode::FAILURE.into(),
     };
     if mode == Mode::Check {
         if let Ok(loaded) = &loaded
@@ -1139,7 +1140,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
                 .unwrap_or(&options.paths[0])
                 .display()
         );
-        return ExitCode::SUCCESS;
+        return ExitCode::SUCCESS.into();
     }
     let artifact = artifact.unwrap();
     eprintln!(
@@ -1149,40 +1150,14 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         options.profile()
     );
     if mode != Mode::Run {
-        return ExitCode::SUCCESS;
+        return ExitCode::SUCCESS.into();
     }
     let path = match artifact.canonicalize() {
         Ok(p) => p,
         Err(e) => {
             pipeline::render_failure(&Failure::io(&artifact, e), options);
-            return ExitCode::FAILURE;
+            return ExitCode::FAILURE.into();
         }
     };
-    match Command::new(&path).status() {
-        Ok(status) => {
-            if let Some(code) = status.code() {
-                return ExitCode::from(code as u8);
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::ExitStatusExt;
-                ExitCode::from((128 + status.signal().unwrap_or(1)) as u8)
-            }
-            #[cfg(not(unix))]
-            {
-                ExitCode::FAILURE
-            }
-        }
-        Err(e) => {
-            pipeline::render_failure(
-                &Failure::new(
-                    903,
-                    format!("cannot run {}: {e}", path.display()),
-                    "Check the executable and host toolchain.",
-                ),
-                options,
-            );
-            ExitCode::FAILURE
-        }
-    }
+    Outcome::Run(path)
 }

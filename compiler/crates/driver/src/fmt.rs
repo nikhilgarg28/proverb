@@ -1,4 +1,5 @@
 //! File discovery and IO for proverb fmt. Formatting itself is pure.
+use crate::exit::ExitCode;
 use proverb_fmt::{FormatError, SourceKind, format_source};
 use proverb_syntax::{Source, render_text};
 use std::{
@@ -6,7 +7,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::ExitCode,
     thread,
 };
 

@@ -1,6 +1,7 @@
 //! Repeated test requests with fixed compiler options. Each request still
 //! goes through normal package resolution, diagnostics and launch checks.
 use super::{Bridges, HarnessOptions, Options, TestList, Timings, backend_error, publish_reports};
+use crate::exit::ExitCode;
 use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
@@ -10,7 +11,7 @@ use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
+
 use std::sync::{Arc, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u64>) -> ExitCode {

@@ -21,6 +21,10 @@ BUILD = HERE / "build"
 BASE = {"fibonacci": 35, "ackermann": 9, "collatz": 100000}
 
 
+# Each command compiles afresh, and no compiler stays next to a measurement.
+os.environ["PROVERB_DAEMON_IDLE"] = "0"
+
+
 def command(args, **kw):
     out = subprocess.run([str(a) for a in args], capture_output=True, text=True, **kw)
     if out.returncode:
