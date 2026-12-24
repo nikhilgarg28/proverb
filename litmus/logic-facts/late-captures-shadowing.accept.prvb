@@ -1,4 +1,6 @@
 //~ question: Do late captures follow assignment and shadowing without rebinding old equations?
 //~ spec: logic.capture, logic.version
 
-logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; rewrite same(x,x) => (x === x) by old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) by prove!(same(y,1) === unfold!(same(y,1))); y }
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; let known: @(same(x,x)) = prove!(_) by |g: Goal| g.substitute().check(); prove(same(x,x)); let y = y; let known2: @(same(y,1)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); y }

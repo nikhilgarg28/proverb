@@ -13,21 +13,19 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{lookup, model_fn_name};
-use super::terms::{ShapeView, Terms, TmId, View, mk, shape_bound_below};
-use super::{LogicalTy, Shape};
-use crate::layered::LayeredVec;
-use crate::proof_kernel::Inductive;
+use super::terms::{Parts, ShapeView, Terms, TmId, View, mk, shape_bound_below};
+use super::{LogicalTy, Program, Shape};
 use crate::proof_kernel::stored;
 use crate::runtime_model::{Build, ModelOrigin, Moved};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym, View as KernelView};
 use std::rc::Rc;
 
-/// What lowering needs to know besides the term: the program's inductive
-/// types, the logical context, and the names of the binders the term is
-/// under, outermost first.
+/// What lowering needs to know besides the term: the program, for its
+/// inductive types and its declarations' models, the logical context, and
+/// the names of the binders the term is under, outermost first.
 pub struct Scope<'a> {
-    pub inds: &'a LayeredVec<Inductive>,
+    pub program: &'a Program,
     pub l: &'a [(String, LogicalTy)],
     pub names: &'a [String],
 }
@@ -44,6 +42,9 @@ pub struct Memo {
     /// A record shape's field types and pair families where it is read,
     /// built once: a term reads many fields of one shape.
     products: FxMap<(Shape, Under, At), Rc<Product>>,
+    /// Whether a shape holds a value with its own model
+    /// ([`Lower::holds_own_model`]).
+    own: FxMap<Shape, bool>,
     moved: Moved,
 }
 
@@ -530,6 +531,11 @@ impl Lower<'_> {
             }
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(at, inner)?;
+                if self.holds_own_model(source) {
+                    return Err(
+                        "the structural model of a value that holds one with its own model".into(),
+                    );
+                }
                 let value = self.tm(at, inner)?;
                 self.component_model(at, k, source, value, At::HERE, r)?
             }
@@ -547,6 +553,59 @@ impl Lower<'_> {
                 ));
             }
         })
+    }
+
+    /// A value of shape `s` is modeled through a struct with its own model
+    /// (`types.logical.model.replace`): it is one, or a part that its model
+    /// reads is. [`View::Model`] is the structural model, so it is not the
+    /// model of such a value (`Kernel.Shape.holdsOwnModel`).
+    fn holds_own_model(&mut self, s: Shape) -> bool {
+        if let Some(&own) = self.memo.own.get(&s) {
+            return own;
+        }
+        let program = self.scope.program;
+        let own = match self.st.shape_view(s) {
+            ShapeView::Proof { .. } => false,
+            ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                View::ShapeTy { s } => self.holds_own_model(s),
+                _ => match self.seq_elem(r#type).map(|e| self.st.tm_view(e)) {
+                    Some(View::ShapeTy { s }) => self.holds_own_model(s),
+                    _ => false,
+                },
+            },
+            ShapeView::Record { name, fields } => {
+                let name = self.st.name(name);
+                match program.structs.iter().find(|d| d.name == name) {
+                    Some(d) if d.own.is_some() => true,
+                    // seen by its snapshot, whatever it holds
+                    Some(d) if d.model.is_none() => false,
+                    _ => self.part_holds_own_model(fields),
+                }
+            }
+            ShapeView::Enum { name, variants } => {
+                let name = self.st.name(name);
+                let modeled = program
+                    .enums
+                    .iter()
+                    .any(|d| d.name == name && d.model.is_some());
+                modeled
+                    && self.st.parts_items(variants).into_iter().any(|(_, p)| {
+                        match self.st.shape_view(p) {
+                            ShapeView::Record { fields, .. } => self.part_holds_own_model(fields),
+                            _ => false,
+                        }
+                    })
+            }
+        };
+        self.memo.own.insert(s, own);
+        own
+    }
+
+    fn part_holds_own_model(&mut self, parts: Parts) -> bool {
+        self.st
+            .parts_items(parts)
+            .into_iter()
+            .any(|(_, s)| self.holds_own_model(s))
     }
 
     /// The model at `r`, written at `m`, of `value`, a snapshot of shape
@@ -893,7 +952,8 @@ impl Lower<'_> {
         };
         let ind = self
             .scope
-            .inds
+            .program
+            .inductives
             .iter()
             .find(|i| i.name == name)
             .ok_or_else(|| format!("a model at {name}, which is not an inductive type"))?;
@@ -1072,7 +1132,7 @@ mod tests {
 
     fn alone(st: &mut Store, names: &[String], t: TmId) -> Result<Id, String> {
         let scope = Scope {
-            inds: &LayeredVec::new(),
+            program: &Program::default(),
             l: &[],
             names,
         };
@@ -1153,7 +1213,7 @@ mod tests {
         let (mut lowered, mut refused) = (0, 0);
         for &t in &terms {
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                program: &Program::default(),
                 l: &[],
                 names: &names,
             };

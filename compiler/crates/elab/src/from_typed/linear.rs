@@ -76,6 +76,12 @@ pub(super) enum GaveUp {
 }
 
 impl GaveUp {
+    /// Whether a smaller step or a linear one could help. Otherwise the facts
+    /// do not give the goal.
+    pub(super) fn by_its_size_or_form(&self) -> bool {
+        matches!(self, GaveUp::Cap(..) | GaveUp::NonLinear(_))
+    }
+
     /// Why `linear` stopped, in the program's words, and what to do
     /// (`logic.hole.linear.fail`).
     pub(super) fn reason(&self) -> String {
@@ -799,19 +805,31 @@ fn search(
             }
         }
         rows = best.into_values().collect();
-        if p.steps.len() > ROWS {
+        if rows.len() > ROWS {
             return Err(GaveUp::Cap("rows", ROWS));
         }
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
-        // with a unit coefficient eliminates its atom exactly.
-        let equality = rows.iter().enumerate().find_map(|(i, x)| {
-            let j = x.e.iter().position(|v| v.magnitude().is_one())?;
-            let opposite = -&x.r;
-            let k = rows
-                .iter()
-                .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
-            Some((i, k, j))
-        });
+        // with a unit coefficient eliminates its atom exactly. The atom the
+        // fewest rows name goes first: of `x1 = a + b, x2 = x1 + a` that is
+        // `x2`, and the others keep their unit coefficients, where `a` first
+        // would leave `x2 = 2 * x1 - b`.
+        let mut named = vec![0usize; n];
+        for row in &rows {
+            for (count, v) in named.iter_mut().zip(&row.e) {
+                *count += usize::from(!v.is_zero());
+            }
+        }
+        let equality = (rows.iter().enumerate())
+            .filter_map(|(i, x)| {
+                let units = (0..n).filter(|&j| x.e[j].magnitude().is_one());
+                let j = units.min_by_key(|&j| named[j])?;
+                let opposite = -&x.r;
+                let k = rows
+                    .iter()
+                    .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
+                Some((i, k, j))
+            })
+            .min_by_key(|&(.., j)| named[j]);
         if let Some((i, k, j)) = equality {
             let (x, y) = (&rows[i], &rows[k]);
             let mut next = vec![];
@@ -886,7 +904,7 @@ fn search(
         }
         for u in &ups {
             for d in &downs {
-                if p.steps.len() > ROWS {
+                if next.len() > ROWS {
                     return Err(GaveUp::Cap("rows", ROWS));
                 }
                 let row = p
@@ -1326,12 +1344,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// What a defined variable's number, `PSigma.fst x` with `x := v`, or a
-    /// field of its model, `rec .. x`, is by the definition (`core.ctx`):
+    /// What a defined variable `x := v`, the number `PSigma.fst x` or a field
+    /// of its model, `rec .. x`, is by the definition (`core.ctx`): `v`, or
     /// the number or the field of `v`, as the kernel reduces it (`Eq.refl`)
     /// and written as the facts write it ([`Self::normal`]). A range's end
     /// is a field of the range a loop starts from.
     fn definition(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+        if let Some(value) = self.defined(st, t) {
+            return Some(self.normal(st, value));
+        }
         let (head, args) = spine(st, t)?;
         let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
         if !number && !field {
@@ -1354,6 +1375,9 @@ impl<'a, 'k> Scope<'a, 'k> {
             let refl = refl_nat(st, a);
             eq_facts(st, a, value, refl, taken);
         };
+        if let Some(value) = self.definition(st, a) {
+            same(st, value, taken);
+        }
         let Some((head, args)) = spine(st, a) else {
             return;
         };
@@ -1371,9 +1395,6 @@ impl<'a, 'k> Scope<'a, 'k> {
             {
                 same(st, x, taken);
             }
-        }
-        if let Some(value) = self.definition(st, a) {
-            same(st, value, taken);
         }
         sequence_length_facts(st, a, taken);
         if to_nat
@@ -2256,6 +2277,36 @@ mod tests {
         };
         marked.mark(st, t);
         assert_eq!(marked.used, [true; 3]);
+    }
+
+    #[test]
+    fn equations_solved_one_after_another_do_not_use_up_the_rows() {
+        // `x1 = x0 + 1, .., x15 = x14 + 1`, as straight-line code leaves
+        // them, and 15 facts that name every `x`. Each equation solved
+        // replaces an unknown in all of those: more than `ROWS` steps, with
+        // no more than 45 rows at any time.
+        let st = &mut c::new_store();
+        let xs: Vec<_> = (0..16).map(|i| var(&format!("x{i}"))).collect();
+        let mut facts = vec![];
+        for (i, pair) in xs.windows(2).enumerate() {
+            let next = add(pair[0].clone(), nat(1));
+            facts.push(fact(st, &pair[1], &next, &format!("up{i}")));
+            facts.push(fact(st, &next, &pair[1], &format!("down{i}")));
+        }
+        for k in 1..=15 {
+            let all = (xs.iter().cloned()).fold(apps(konst("Nat.mul"), [nat(k), var("x0")]), add);
+            // at least 120, the sum of `0..16`
+            facts.push(fact(
+                st,
+                &all,
+                &nat(if k == 15 { 119 } else { 1000 }),
+                &format!("sum{k}"),
+            ));
+        }
+        for compact in [true, false] {
+            let proof = one_case(st, &facts, None, compact);
+            assert!(names(st, proof, "sum15"));
+        }
     }
 
     #[test]
