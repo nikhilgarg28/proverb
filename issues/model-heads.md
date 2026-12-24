@@ -2,24 +2,28 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0072; the standard library's order on the models of `Option<T>` and `Result<T, E>`
+- **Blocks:** acceptance of RFC 0072; logical traits of a user's own on the models of structs and enums
 - **Rules:** `core.check.impl.founded`, `gen.impl.coherence`, `mod.coherence.orphan`
 
 ## Scope
 
 [RFC 0072](../design/rfcs/0072-model-heads.md) allows
-`impl<T: PartialOrd> PartialOrder for ModelOf<Option<T>>`: a trait
-implemented for the structural model of a struct or enum.
+`impl<T: Ordered> Before for ModelOf<Maybe<T>>`: a trait implemented for
+the structural model of a struct or enum. The compiler already allows it,
+for `PartialEquiv`, `Equiv` and `ExactEquiv` alone, which it knows by name.
 
 ## Decision
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
-| M1 | May an implementation's head be the structural model of a type, `ModelOf<S<P..>>`? | (a) yes, keyed by `S`; (b) no: the library orders the type, not its model | (a), agreed |
-| M2 | What of `ModelOf<S>` when `S` has a written `impl Model`? | (a) an error: implement the trait for the written model type; (b) the head names that model type | (a) |
-| M3 | Must the head's arguments be distinct type parameters? | (a) yes: `ModelOf<Pair<T, T>>` and `ModelOf<Wrap<u8>>` are errors; (b) any arguments, matched as for other heads | (a), agreed |
-| M4 | When is a model head local for the orphan rule? | (a) exactly when `S` is; (b) never: only the trait's crate may write one | (a) |
+| M1 | May an implementation be for the structural model of a type, `ModelOf<S<..>>`? | (a) yes; (b) no | (a), agreed 2026-12-13 |
+| M2 | What of `ModelOf<S>` when `S` has a written `impl Model`? | (a) an error: implement the trait for the written model type; (b) it names that model type | (a), as built for the three traits |
+| M3 | Which type arguments may `S` have? | (a) distinct type parameters only: `ModelOf<Pair<T, T>>` and `ModelOf<Wrap<u8>>` are errors; (b) any that a head may name, matched as for `S` itself | (b). The owner agreed to (a) on 2026-12-13. Since then the compiler was built with (b) for the three traits, and `impl PartialEq for Wrap<u8>` can need it, because `PartialEq` requires `PartialEquiv` of the same type's model |
+| M4 | When is such an implementation local for the orphan rule? | (a) exactly when `S` is; (b) never: only the trait's crate may write one | (a), as built for the three traits |
+| M5 | May such a model also be a trait argument of a head? | (a) yes, by the same rule; (b) no, only the receiver | (a): `Sum<Rhs = Self>` and the other operator traits of logical code cannot be implemented for a model otherwise |
 
 ## Log
 
-- 2026-12-13 03:58: owner agreed, in agent 5's thread, to implementations on structural models with a head keyed by `S` and distinct parameters, an exception to the rule that a head names no associated type (M1, M3). RFC 0072 drafted.
+- 2026-12-13 03:58Z: owner agreed, in agent 5's thread, to implementations on structural models with a head keyed by `S` and distinct parameters, an exception to the rule that a head names no associated type (M1, M3). RFC 0072 drafted.
+- 2026-12-17: ce17d490b built it for the equivalence traits, matched by name in the compiler, with any type arguments (M3 b).
+- 2026-12-24: RFC brought up to date with that. M3 is asked again, and M5 is new: a trial of the general rule showed that `Sum` could not be implemented for a model without it.

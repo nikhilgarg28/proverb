@@ -32,18 +32,21 @@ implementations by types only, and a logical argument's equality is a
 proof obligation (`gen.trait.logical`), not a search step.
 
 An implementation's head, `H` and `A..` in `impl<..> Tr<A..> for H`,
-names no associated type, with one exception: `H` may be the structural
-model (`types.logical.model.structural`) of a struct or enum,
-`ModelOf<S<P..>>`, when `S` implements no `Model` and `P..` are distinct
-type parameters of the implementation. Such a *model head* is a type of
-its own, keyed by `S`: it is an instance of `ModelOf<S<A..>>` for every
-`A..`, and of no other type, so it overlaps another model head of `S`
-(`gen.impl.coherence`) and never a head that is not a model. Its size is
-that of `S<P..>` and one more. `impl<T: PartialOrd> PartialOrder for
-ModelOf<Option<T>>` orders the models of `Option<T>`; a head
-`ModelOf<Meters>` for a `Meters` with a written `impl Model` is an error,
-since its model is the written one, and `ModelOf<Pair<T, T>>` and
-`ModelOf<Wrap<u8>>` are errors.
+names no associated type. The structural model
+(`types.logical.model.structural`) of a struct or enum, `ModelOf<S<B..>>`
+where `S` implements no `Model`, is not an associated type here: it is a
+type of its own, with the name `ModelOf` around `S<B..>`, and its size is
+that of `S<B..>` and one more. It may stand anywhere in a head, and `B..`
+obey this paragraph as the arguments of any other type do. It is an instance of `ModelOf<S<C..>>`
+exactly when `S<B..>` is an instance of `S<C..>`, and of no other type, so
+coherence (`gen.impl.coherence`) compares two such types as it compares the
+structs or enums inside them. No trait is named in this rule. So
+`impl<T: Ordered> Before for ModelOf<Maybe<T>>` is allowed, and so are
+`impl<T> Tag for ModelOf<Pair<T, T>>` and `impl Tag for
+ModelOf<Pair<u8, bool>>` side by side. `ModelOf<Meters>` for a `Meters`
+with a written `impl Model` is an error in a head, since its model is the
+written type; `ModelOf<T>` for a type parameter and `ModelOf<bool>` are
+errors too.
 
 ## Rules
 

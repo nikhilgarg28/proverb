@@ -2,7 +2,7 @@
 //~ spec: mod.coherence.orphan
 //~ rfc: 0072
 
-use std::logical::Sum;
+use std::logical::{ModelOf, Sum};
 
 struct Mine<T> { v: T }
 

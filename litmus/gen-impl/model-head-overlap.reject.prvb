@@ -1,9 +1,15 @@
-//~ question: Do two implementations for the model of one type overlap?
+//~ question: Do two implementations for the model of one type overlap when their type arguments can be equal?
 //~ spec: gen.impl.coherence
 //~ rfc: 0072
 
+use std::logical::ModelOf;
+
 struct Wrap<T> { v: T }
-trait Tag { logic fn tag(a: Self) -> Nat; }
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
 
 impl<T> Tag for ModelOf<Wrap<T>> { logic fn tag(a: Self) -> Nat { 0 } }
 impl<U> Tag for ModelOf<Wrap<U>> { logic fn tag(a: Self) -> Nat { 1 } } //~ error[P0235]: the model of Wrap<U> already has an implementation of Tag
+
+struct Pair<A, B> { a: A, b: B }
+impl<T> Tag for ModelOf<Pair<T, T>> { logic fn tag(a: Self) -> Nat { 0 } }
+impl Tag for ModelOf<Pair<u8, u8>> { logic fn tag(a: Self) -> Nat { 1 } } //~ error[P0235]: both are for the model of Pair<u8, u8>

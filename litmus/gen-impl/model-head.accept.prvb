@@ -2,10 +2,12 @@
 //~ spec: core.check.impl.founded, gen.impl.coherence
 //~ rfc: 0072
 
+use std::logical::{False, ModelOf};
+
 enum Maybe<T> { Nothing, Just(T) }
 
 // an order on models
-trait Before { logic fn before(a: Self, b: Self) -> Prop; }
+trait Before: Logical { logic fn before(a: Self, b: Self) -> Prop; }
 impl Before for Nat { logic fn before(a: Nat, b: Nat) -> Prop { a < b } }
 
 // a run-time type whose model is ordered
@@ -17,10 +19,12 @@ impl Ordered for u8 {}
 impl<T: Ordered> Before for ModelOf<Maybe<T>> {
     logic fn before(a: Self, b: Self) -> Prop {
         match a {
-            Nothing => match b { Nothing => false, Just(_) => true },
-            Just(x) => match b { Nothing => false, Just(y) => Before::before(x, y) },
+            Maybe::Nothing => match b { Maybe::Nothing => False, Maybe::Just(_) => true === true },
+            Maybe::Just(x) => match b { Maybe::Nothing => False, Maybe::Just(y) => <ModelOf<T> as Before>::before(x, y) },
         }
     }
 }
 
-logic fn earlier(a: ModelOf<Maybe<u8>>, b: ModelOf<Maybe<u8>>) -> Prop { Before::before(a, b) }
+logic fn earlier(a: ModelOf<Maybe<u8>>, b: ModelOf<Maybe<u8>>) -> Prop {
+    <ModelOf<Maybe<u8>> as Before>::before(a, b)
+}

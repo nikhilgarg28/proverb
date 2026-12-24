@@ -1,9 +1,0 @@
-//~ question: Is a model head whose type arguments are not distinct type parameters rejected?
-//~ spec: core.check.impl.founded
-//~ rfc: 0072
-
-struct Pair<A, B> { a: A, b: B }
-trait Tag { logic fn tag(a: Self) -> Nat; }
-
-impl<T> Tag for ModelOf<Pair<T, T>> { logic fn tag(a: Self) -> Nat { 0 } } //~ error[P0236]: the head's arguments must be distinct type parameters
-impl Tag for ModelOf<Pair<u8, bool>> { logic fn tag(a: Self) -> Nat { 1 } } //~ error[P0236]: the head's arguments must be distinct type parameters

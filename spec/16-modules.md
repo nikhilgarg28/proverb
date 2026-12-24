@@ -417,8 +417,8 @@ re-export does not create ownership. A foreign constructor applied to a local
 argument is not itself local. Type parameters inside an ordinary concrete type
 constructor are covered (for example Vec<T> or a tuple containing T); bare T is
 uncovered. An unresolved associated projection establishes neither locality nor
-coverage by itself; a model head `ModelOf<S<P..>>` (`core.check.impl.founded`) is
-local exactly when `S` is, and covers its parameters as `S<P..>` does. Library wrappers, including Box and reference wrappers, have
+coverage by itself; the structural model `ModelOf<S<B..>>` of a struct or enum
+is local exactly when `S` is, and covers type parameters as `S<B..>` does. Library wrappers, including Box and reference wrappers, have
 no privileged fundamental-type exception. Value/logical arguments, where-bounds,
 associated item definitions and method bodies do not provide a local type anchor.
 Inherent impl ownership remains mod.impl.package. Crate identity, not package

@@ -2,9 +2,11 @@
 //~ spec: core.check.impl.founded
 //~ rfc: 0072
 
-struct Meters { mm: u64 }
-impl Model for Meters { type M = Nat; logic fn model(self) -> Nat { self.mm } }
+use std::logical::ModelOf;
 
-trait Tag { logic fn tag(a: Self) -> Nat; }
+struct Meters { mm: u64 }
+impl Model for Meters { type M = Nat; logic fn model(s: Snap<Self>) -> Nat { u64::model(s.mm) } }
+
+trait Tag: Logical { logic fn tag(a: Self) -> Nat; }
 
 impl Tag for ModelOf<Meters> { logic fn tag(a: Self) -> Nat { 0 } } //~ error[P0236]: the model of Meters is Nat, written by its Model implementation; implement Tag for Nat

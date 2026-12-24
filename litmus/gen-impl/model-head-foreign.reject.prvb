@@ -2,7 +2,7 @@
 //~ spec: mod.coherence.orphan
 //~ rfc: 0072
 
-use std::logical::Sum;
+use std::logical::{ModelOf, Sum};
 
 // neither `Sum` nor `Option` is this crate's
 impl<T> Sum for ModelOf<Option<T>> { //~ error[P0109]: the model of Option<T> is as foreign as Option
