@@ -150,6 +150,7 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
+types-recursive/values-of-a-list.accept.prvb: std::alloc
 types-static/address-for-c.accept.prvb: Static
 types-static/empty-text-address.accept.prvb: Static
 types-static/form-generic-unknown.reject.prvb: Literal Static

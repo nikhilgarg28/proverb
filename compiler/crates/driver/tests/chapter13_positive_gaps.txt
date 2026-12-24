@@ -185,6 +185,11 @@ types-logical/recursive-proof-of-other-field.accept.prvb P0300
 types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
+types-recursive/invariant-in-a-wrapper.accept.prvb P0300
+types-recursive/list-fields.accept.prvb P0300
+types-recursive/parent-scope.accept.prvb P0300
+types-recursive/tree-in-vec.accept.prvb P0300
+types-recursive/values-of-a-list.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100
 types-static/empty-text-address.accept.prvb P0100
 types-static/form-literals.accept.prvb P0100
