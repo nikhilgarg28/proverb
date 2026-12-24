@@ -484,6 +484,7 @@ fn callback(
         outer.iter().copied(),
     )
     .ok()?;
+    let held_by: Vec<u32> = entries.iter().map(|e| e.declaration).collect();
     let mut init = Tokens::default();
     let mut fields = Tokens::default();
     let mut bindings = Tokens::default();
@@ -602,7 +603,28 @@ fn callback(
             input_type(&view, ty, scope.params, &path)?
         } else {
             let mut needs = Vec::new();
-            let mut seen = std::collections::HashSet::new();
+            // What the closure has itself, as a parameter, a capture or a
+            // local, or as a result of a call, it does not borrow.
+            let mut seen: std::collections::HashSet<_> = enclosing
+                .locals
+                .iter()
+                .filter(|(at, _)| inside.contains(at) || held_by.contains(at))
+                .map(|(_, local)| local.ty)
+                .chain(
+                    enclosing
+                        .calls
+                        .iter()
+                        .filter(|(at, _)| (expr.index()..expr.end_index()).contains(at))
+                        .flat_map(|(_, c)| {
+                            let f = &sigs.fns[c.function.0 as usize];
+                            let given = f.needs.iter().filter(|n| n.permission.is_some()).count();
+                            c.contract.iter().skip(given).copied()
+                        }),
+                )
+                .collect();
+            let root = world.lang_item("root.abort");
+            let is_abort = |ty| matches!(view.kind(ty), Kind::Adt(id, _) if Some(id) == root);
+            let has_abort = seen.iter().any(|&ty| is_abort(ty));
             let mut abort = false;
             let mut i = expr.index();
             while i < expr.end_index() {
@@ -620,10 +642,14 @@ fn callback(
                         let Some(index) = n.permission else {
                             continue;
                         };
+                        // The borrow is shared, so it serves only a shared use.
+                        if target.contract_tys[index].mode != Mode::Shr {
+                            continue;
+                        }
                         let ty = *nested.contract.get(index)?;
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
-                            Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
+                            _ if is_abort(ty) => {
                                 abort = true;
                                 continue;
                             }
@@ -649,7 +675,7 @@ fn callback(
                 }
                 i += 1;
             }
-            if abort {
+            if abort && !has_abort {
                 needs.push(path(world.lang_item("root.abort")?)?);
             }
             if needs.len() == 1 {

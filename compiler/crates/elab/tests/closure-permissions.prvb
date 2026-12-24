@@ -43,6 +43,17 @@ fn by_hand() -> bool needs(ab: &Abort) {
     wrap(|x| { assert!(x < 4); true }) # (&ab)
 }
 
+// A closure that has the permission itself uses that one.
+fn change<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { true }
+
+fn listed<k: Lifetime>(r: Ref<k, u32>) -> bool needs(alive: &mut Alive<k>) {
+    both([r, &mut alive] |x| change(r) && x < r.get())
+}
+
+fn lent(a: Abort, f: |Abort| -> Abort) -> Abort { f(a) }
+
+fn kept(a: Abort) -> Abort { lent(a, |b| { assert!(1 < 2); b }) }
+
 fn main() -> u32 needs(Abort) {
     let limit = 5u32;
     if !below(&limit) { return 1; }
