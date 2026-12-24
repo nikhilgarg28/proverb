@@ -241,6 +241,21 @@ impl Checked {
         Some(edits)
     }
 
+    /// The numbers of the functions among [`Self::edits_since`]. None if any
+    /// function can differ.
+    fn edited_functions(&self, resolved: &Resolved, parent: &ExportVersion) -> Option<Vec<usize>> {
+        let locations = &self.incremental.as_ref()?.locations;
+        let mut functions = Vec::new();
+        for change in self.edits_since(parent)?.changed {
+            let (file, node) = change.site;
+            let node = resolved.world.file(file).parsed.tree.node(node);
+            if node.kind() == proverb_syntax::Kind::FnItem {
+                functions.push(locations.function_at(&self.sigs, change.site)?.0 as usize);
+            }
+        }
+        Some(functions)
+    }
+
     /// Function trees handed off by the checking workers for this revision.
     pub fn exported_functions(&self) -> usize {
         self.exported_functions

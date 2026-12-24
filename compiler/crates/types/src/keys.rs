@@ -73,6 +73,13 @@ pub(crate) struct LocationIndex {
 }
 
 impl LocationIndex {
+    pub(crate) fn function_at(&self, sigs: &Sigs, at: (FileId, u32)) -> Option<FnId> {
+        let functions = self
+            .functions
+            .get_or_init(|| locations(sigs.fns.locations()));
+        functions.get(&at).copied().flatten()
+    }
+
     /// Take functions and implementations away, and add others.
     pub(crate) fn revise(&mut self, revised: &crate::revise::Revised) {
         if let Some(functions) = self.functions.get_mut() {
@@ -193,12 +200,7 @@ impl<'a> Current<'a> {
     }
 
     pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
-        self.locations
-            .functions
-            .get_or_init(|| locations(self.sigs.fns.locations()))
-            .get(&at)
-            .copied()
-            .flatten()
+        self.locations.function_at(self.sigs, at)
     }
 
     pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {

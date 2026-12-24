@@ -2,85 +2,167 @@
 //! signature. Check these before export, while the declaration sites,
 //! selected callees and source spans are still available.
 use super::*;
-use proverb_syntax::{Code, Diagnostic};
+use proverb_resolve::World;
+use proverb_syntax::{Code, Diagnostic, Tree, hash::FastSet};
+
+/// Where a declaration stands.
+type Site = (FileId, u32);
 
 pub fn declaration_errors(
     resolved: &Resolved,
     checked: &crate::Checked,
 ) -> Vec<(FileId, Diagnostic)> {
-    let world = &resolved.world;
-    let mut errors = Vec::new();
-    let mut imports = HashSet::new();
-    for (file, source) in world.files.iter().enumerate() {
-        let file = FileId(file as u32);
-        if world.beside_std(file) {
-            continue;
-        }
-        for header in source
-            .parsed
-            .tree
-            .root()
-            .children()
-            .filter(|n| n.kind() == K::ForeignBlock)
-        {
-            if let Some(items) = header.child(K::ItemList) {
-                imports.extend(
-                    items
-                        .children()
-                        .filter(|n| n.kind() == K::FnItem)
-                        .map(|n| (file, n.index())),
-                );
+    let mut imports = Imports::default();
+    imports.update(&resolved.world);
+    let untrusted = imports.untrusted().collect();
+    Declarations {
+        resolved,
+        checked,
+        imports: &imports,
+    }
+    .all_errors(&untrusted)
+}
+
+/// The functions that the files beside the standard library import.
+#[derive(Default)]
+struct Imports(Vec<FileImports>);
+
+struct FileImports {
+    tree: Tree,
+    /// by the node of each, whether it says why it is trusted
+    trusted: FastMap<u32, bool>,
+}
+
+impl Imports {
+    /// Read the files that are other ones now.
+    fn update(&mut self, world: &World) {
+        self.0.truncate(world.files.len());
+        for (i, file) in world.files.iter().enumerate() {
+            let tree = &file.parsed.tree;
+            let same = |last: &FileImports| last.tree.shares_nodes(tree);
+            if self.0.get(i).is_some_and(same) {
+                continue;
+            }
+            let row = FileImports {
+                tree: tree.clone(),
+                trusted: Self::read(world, FileId(i as u32)),
+            };
+            match self.0.get_mut(i) {
+                Some(last) => *last = row,
+                None => self.0.push(row),
             }
         }
     }
-    let mut untrusted = HashSet::new();
-    let first = if world.client_package().is_some() {
-        checked.sigs.done_fns
-    } else {
-        0
-    };
-    for (i, f) in checked.sigs.fns.indexed_from(first) {
+
+    fn read(world: &World, file: FileId) -> FastMap<u32, bool> {
+        if world.beside_std(file) {
+            return FastMap::default();
+        }
+        let root = world.file(file).parsed.tree.root();
+        let blocks = root.children().filter(|n| n.kind() == K::ForeignBlock);
+        let items = blocks.filter_map(|header| header.child(K::ItemList));
+        let functions = items.flat_map(|items| items.children());
+        functions
+            .filter(|n| n.kind() == K::FnItem)
+            .map(|n| (n.index(), n.child(K::TrustedNote).is_some()))
+            .collect()
+    }
+
+    fn of(&self, (file, node): Site) -> Option<bool> {
+        self.0[file.0 as usize].trusted.get(&node).copied()
+    }
+
+    fn untrusted(&self) -> impl Iterator<Item = Site> {
+        self.0.iter().enumerate().flat_map(|(i, file)| {
+            let nodes = file.trusted.iter().filter(|(_, trusted)| !**trusted);
+            nodes.map(move |(&node, _)| (FileId(i as u32), node))
+        })
+    }
+}
+
+struct Declarations<'a> {
+    resolved: &'a Resolved,
+    checked: &'a crate::Checked,
+    imports: &'a Imports,
+}
+
+impl<'a> Declarations<'a> {
+    fn all_errors(&self, untrusted: &FastSet<Site>) -> Vec<(FileId, Diagnostic)> {
+        let sigs = &self.checked.sigs;
+        let first = if self.resolved.world.client_package().is_some() {
+            sigs.done_fns
+        } else {
+            0
+        };
+        self.errors(untrusted, true, || sigs.fns.indexed_from(first))
+    }
+
+    /// The errors in these functions, and in the initializers if asked to.
+    fn errors<I: Iterator<Item = (usize, &'a FnSig)>>(
+        &self,
+        untrusted: &FastSet<Site>,
+        values: bool,
+        functions: impl Fn() -> I,
+    ) -> Vec<(FileId, Diagnostic)> {
+        let mut errors: Vec<_> = functions()
+            .filter_map(|(_, f)| self.without_body(f))
+            .collect();
+        if !untrusted.is_empty() {
+            self.untrusted_calls(untrusted, functions(), &mut errors);
+        }
+        if values {
+            self.initializers(&mut errors);
+        }
+        errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
+        errors
+    }
+
+    fn without_body(&self, f: &FnSig) -> Option<(FileId, Diagnostic)> {
+        let world = &self.resolved.world;
         if world.beside_std(f.file) || f.restated_by.is_some() || f.trait_owner.is_some() {
-            continue;
+            return None;
+        }
+        if self.imports.of((f.file, f.node)).is_some() {
+            return None;
         }
         let n = world.file(f.file).parsed.tree.node(f.node);
-        if imports.contains(&(f.file, f.node)) {
-            if n.child(K::TrustedNote).is_none() {
-                untrusted.insert(FnId(i as u32));
-            }
-        } else if n.child(K::Block).is_none() && !world.is_spec_block(f.file) {
-            errors.push((
-                f.file,
-                Diagnostic::new(
-                    Code(115),
-                    "a function declaration needs an implementation",
-                    f.name_span,
-                    "a signature alone cannot establish its contract",
-                ),
-            ));
-        } else if let Some(block) = n.child(K::Block).filter(|b| crate::check::elided(*b)) {
-            errors.push((
-                f.file,
-                Diagnostic::new(
-                    Code(111),
-                    "a body to come is allowed only in the standard library",
-                    block.span(),
-                    "write the body",
-                ),
-            ));
-        }
+        let error = match n.child(K::Block) {
+            None if !world.is_spec_block(f.file) => Diagnostic::new(
+                Code(115),
+                "a function declaration needs an implementation",
+                f.name_span,
+                "a signature alone cannot establish its contract",
+            ),
+            Some(block) if crate::check::elided(block) => Diagnostic::new(
+                Code(111),
+                "a body to come is allowed only in the standard library",
+                block.span(),
+                "write the body",
+            ),
+            _ => return None,
+        };
+        Some((f.file, error))
     }
-    if !untrusted.is_empty() {
+
+    /// The calls of imports without a reason to trust them.
+    fn untrusted_calls(
+        &self,
+        untrusted: &FastSet<Site>,
+        functions: impl Iterator<Item = (usize, &'a FnSig)>,
+        errors: &mut Vec<(FileId, Diagnostic)>,
+    ) {
+        let (world, checked) = (&self.resolved.world, self.checked);
         // The missing reason belongs to the declaration. Preserve the
         // evidence from every call, including on typed replay. Body maps
         // need not enumerate call sites in source order.
         let mut uses = std::collections::BTreeMap::<u32, Vec<_>>::new();
-        for (i, f) in checked.sigs.fns.indexed_from(first) {
+        for (i, f) in functions {
             if world.beside_std(f.file) {
                 continue;
             }
             let mut check = |at, function: FnId| {
-                if untrusted.contains(&function) {
+                let callee = checked.sigs.fns.original(function.0 as usize);
+                if callee.is_some_and(|f| untrusted.contains(&(f.file, f.node))) {
                     let span = world.file(f.file).parsed.tree.node(at).span();
                     uses.entry(function.0).or_default().push((f.file, span));
                 }
@@ -123,84 +205,92 @@ pub fn declaration_errors(
             ));
         }
     }
-    // Validate even unused initializers. Constants are substituted at
-    // uses. An immutable static gets a declaration and keeps its place.
-    let mut values = checked
-        .sigs
-        .values
-        .iter()
-        .filter(|(id, _)| !world.beside_std(world.item(**id).file))
-        .peekable();
-    if values.peek().is_some() {
-        let foreign = crate::foreign::Values::new(&checked.sigs);
-        let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
-        for (&id, &ty) in values {
-            let item = world.item(id);
-            let diagnostics = crate::check::check_initializer(&cx, id, ty);
-            if diagnostics.iter().all(|(_, d)| d.is_warning())
-                && crate::check::literal_initializer(&cx.reader, id).is_none()
-            {
-                errors.push((
-                    item.file,
-                    Diagnostic::new(
-                        Code(300),
-                        "the compiler cannot yet emit this initializer",
-                        item.name_span,
-                        "only constants and immutable statics initialized by literals or literal constants are supported",
-                    ),
-                ));
+
+    fn initializers(&self, errors: &mut Vec<(FileId, Diagnostic)>) {
+        let (resolved, checked) = (self.resolved, self.checked);
+        let world = &resolved.world;
+        // Validate even unused initializers. Constants are substituted at
+        // uses. An immutable static gets a declaration and keeps its place.
+        let mut values = checked
+            .sigs
+            .values
+            .iter()
+            .filter(|(id, _)| !world.beside_std(world.item(**id).file))
+            .peekable();
+        if values.peek().is_some() {
+            let foreign = crate::foreign::Values::new(&checked.sigs);
+            let cx =
+                crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
+            for (&id, &ty) in values {
+                let item = world.item(id);
+                let diagnostics = crate::check::check_initializer(&cx, id, ty);
+                if diagnostics.iter().all(|(_, d)| d.is_warning())
+                    && crate::check::literal_initializer(&cx.reader, id).is_none()
+                {
+                    errors.push((
+                        item.file,
+                        Diagnostic::new(
+                            Code(300),
+                            "the compiler cannot yet emit this initializer",
+                            item.name_span,
+                            "only constants and immutable statics initialized by literals or literal constants are supported",
+                        ),
+                    ));
+                }
+                errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
             }
-            errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
         }
     }
-    errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
-    errors
 }
 
-/// A clean declaration check can advance across direct body replacements.
-/// Imports inspect all call sites and initializers contribute their own
-/// obligations, so either requires ordinary validation.
+/// Validates each revision of a live target. It goes on from the last one
+/// without errors, so that an edit costs only what it reaches, also while
+/// the program has an error.
 #[derive(Default)]
-pub struct DeclarationSession(Option<crate::ExportVersion>);
+pub struct DeclarationSession {
+    imports: Imports,
+    last: Option<Clean>,
+}
+
+/// A revision without errors.
+struct Clean {
+    version: crate::ExportVersion,
+    untrusted: FastSet<Site>,
+}
 
 impl DeclarationSession {
+    /// The errors, and whether most of the program did not have to be read.
     pub fn check(
         &mut self,
         resolved: &Resolved,
         checked: &crate::Checked,
     ) -> (Vec<(FileId, Diagnostic)>, bool) {
-        if let Some(previous) = self.0.take()
-            && let Some(edits) = checked.edits_since(&previous)
-            && edits.changed.iter().all(|change| {
-                let (file, node) = change.site;
-                resolved
-                    .world
-                    .file(file)
-                    .parsed
-                    .tree
-                    .node(node)
-                    .child(K::Block)
-                    .is_some_and(|block| !crate::check::elided(block))
-            })
-        {
-            self.0 = Some(checked.export_version());
-            return (Vec::new(), true);
+        self.imports.update(&resolved.world);
+        let untrusted: FastSet<_> = self.imports.untrusted().collect();
+        let declarations = Declarations {
+            resolved,
+            checked,
+            imports: &self.imports,
+        };
+        let last = (self.last.as_ref())
+            // Any function can call an import that lost its reason.
+            .filter(|last| untrusted.is_subset(&last.untrusted))
+            .and_then(|last| Some((last, checked.edited_functions(resolved, &last.version)?)));
+        let sparse = last.is_some();
+        let errors = match last {
+            Some((last, edited)) => {
+                // An initializer reads declarations, not bodies.
+                let values = !checked.follows(&last.version);
+                let sigs = &checked.sigs;
+                let edited = || (edited.iter()).filter_map(|&i| Some((i, sigs.fns.get(i)?)));
+                declarations.errors(&untrusted, values, edited)
+            }
+            None => declarations.all_errors(&untrusted),
+        };
+        if errors.is_empty() {
+            let version = checked.export_version();
+            self.last = Some(Clean { version, untrusted });
         }
-        let errors = declaration_errors(resolved, checked);
-        let world = &resolved.world;
-        if errors.is_empty()
-            && checked
-                .sigs
-                .values
-                .keys()
-                .all(|id| world.beside_std(world.item(*id).file))
-            && world.files.iter().enumerate().all(|(i, f)| {
-                world.beside_std(FileId(i as u32))
-                    || f.parsed.tree.root().child(K::ForeignBlock).is_none()
-            })
-        {
-            self.0 = Some(checked.export_version());
-        }
-        (errors, false)
+        (errors, sparse)
     }
 }
