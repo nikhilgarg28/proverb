@@ -2091,6 +2091,9 @@ pub enum SourceMessage {
     /// The callee's logical parameter a call leaves open, which an entry of
     /// its `needs` names (`fn.contract.determined`).
     Undetermined(Box<str>),
+    /// A `using` block is left without the permission its scope takes back
+    /// (`ops.using.deed`): the call that used up the block's own, if known.
+    NoHeldAtExit(Option<t::NodeId>),
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -2141,6 +2144,9 @@ impl SourceMessage {
             }
             Self::Undetermined(key) => {
                 format!("the call does not determine `{key}`, which an entry of its `needs` names")
+            }
+            Self::NoHeldAtExit(_) => {
+                "the `using` block is left here without the permission its scope takes back".into()
             }
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
@@ -7362,7 +7368,6 @@ enum Frame {
         f: c::Target,
         x: String,
         key: String,
-        pin: c::Place,
         facts: Vec<String>,
     },
     Hold {
@@ -7630,7 +7635,6 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     f,
                     x,
                     key,
-                    pin,
                     facts,
                 } => (
                     c::Stmt::Enter {
@@ -7638,7 +7642,6 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         f,
                         x,
                         key,
-                        pin,
                         facts,
                         rest,
                     },
@@ -8190,9 +8193,10 @@ enum Exit {
 struct ScopeExit {
     exclusive: bool,
     target: c::Target,
-    /// The place `enter` pinned, which the exit call moves.
-    pin: c::Place,
-    /// The type of what it pinned.
+    /// The block's own place for the permission `enter` gave, which has no
+    /// name in the source (`ops.using.deed`).
+    place: String,
+    /// The type of that permission, which the exit call takes.
     held: c::Ty,
 }
 
@@ -8241,9 +8245,9 @@ fn applied(t: &c::TmTree) -> Option<(c::TmTree, Vec<c::TmTree>)> {
 
 #[derive(Clone)]
 enum WrappedValue {
-    /// A place lent by `&`, which stays as it is while held.
+    /// A local lent whole by `&`, which stays as it is while held.
     Shared(c::Place),
-    /// The snapshot, taken before the call, of a place lent by `&mut`.
+    /// The snapshot, taken before the call, of another place.
     Before(String),
 }
 
@@ -8399,6 +8403,11 @@ struct Body<'a> {
     /// Held names with a pinned capability. Every path that releases one
     /// must call its exit first, including early returns and loop jumps.
     exits: BTreeMap<String, ScopeExit>,
+    /// The node that last emptied each entered scope's place.
+    used_up: BTreeMap<String, t::NodeId>,
+    /// What leaves the `using` blocks here: a `return`, `break` or
+    /// `continue`, or the block itself where its body ends.
+    leaving: Option<t::NodeId>,
     /// The holds of accessor calls that yield a tuple of places: each is
     /// a tuple open from the start, never packed (`fn.accessor.one`).
     tuples: BTreeSet<String>,
@@ -8534,6 +8543,15 @@ fn root(p: &c::Place) -> Option<&str> {
         | c::Place::Range { p, .. }
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
+    }
+}
+
+/// Whether `p` is a local or a field below one.
+fn is_field_path(p: &c::Place) -> bool {
+    match p {
+        c::Place::Loc { .. } => true,
+        c::Place::Field { p, .. } => is_field_path(p),
+        _ => false,
     }
 }
 
@@ -9031,6 +9049,8 @@ impl<'a> Body<'a> {
             hold_entries: BTreeMap::new(),
             lent: vec![],
             exits: BTreeMap::new(),
+            used_up: BTreeMap::new(),
+            leaving: None,
             tuples: BTreeSet::new(),
             level: 0,
             scoped_facts: vec![],
@@ -9268,7 +9288,7 @@ impl<'a> Body<'a> {
         };
         // the accessor calls aliases name are released first: what they
         // hold is free again for `gives` (`fn.contract.find.choice`)
-        self.release_aliases(0);
+        self.release_aliases(0)?;
         // the values `gives` returns beside it, read before the drops
         // (`fn.contract.entries`)
         let o = self.with_value_gives(o, ty)?;
@@ -9305,7 +9325,7 @@ impl<'a> Body<'a> {
         {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
-        let ps = self.end_other_aliases(ps);
+        let ps = self.end_other_aliases(ps)?;
         self.drop_all()?;
         let gives = self.return_entries(vec![])?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
@@ -9316,7 +9336,7 @@ impl<'a> Body<'a> {
     /// reached through. The result is named while they last, so that it is
     /// a use of its places like any other (`values.alias.exclusive`): each
     /// of `ps` becomes a hold of its own first, which the result yields.
-    fn end_other_aliases(&mut self, ps: Vec<c::Place>) -> Vec<c::Place> {
+    fn end_other_aliases(&mut self, ps: Vec<c::Place>) -> R<Vec<c::Place>> {
         let mut through = BTreeSet::new();
         let mut from: Vec<String> = ps.iter().filter_map(root).map(str::to_string).collect();
         while let Some(x) = from.pop() {
@@ -9327,7 +9347,7 @@ impl<'a> Body<'a> {
             }
         }
         if self.alias_holds.iter().all(|(_, h)| through.contains(h)) {
-            return ps;
+            return Ok(ps);
         }
         let modes = self.yields.clone();
         let ps = ps
@@ -9337,8 +9357,8 @@ impl<'a> Body<'a> {
                 x: self.hold_place(p, exclusive),
             })
             .collect();
-        self.release_holds(|_, h| !through.contains(h));
-        ps
+        self.release_holds(|_, h| !through.contains(h))?;
+        Ok(ps)
     }
 
     /// Whether the place `e` names is reached through an accessor call.
@@ -9441,12 +9461,11 @@ impl<'a> Body<'a> {
         let i = written[..w.param].iter().filter(|a| !evidence(a)).count();
         let ty = of.ty;
         let of = match args.get(i) {
-            Some(c::Arg::Shr { p }) => WrappedValue::Shared(p.clone()),
-            Some(c::Arg::Mut { p }) => {
-                let Some(at) = self.place_snapshot(p) else {
-                    return Ok(None);
-                };
-                match self.name_before(of.node, ty, &at) {
+            Some(c::Arg::Shr { p }) if matches!(p, c::Place::Loc { .. }) => {
+                WrappedValue::Shared(p.clone())
+            }
+            Some(c::Arg::Shr { p } | c::Arg::Mut { p }) => {
+                match self.value_before(of.node, ty, p) {
                     Some(before) => WrappedValue::Before(before),
                     None => return Ok(None),
                 }
@@ -9459,6 +9478,23 @@ impl<'a> Body<'a> {
             ty,
             of,
         }))
+    }
+
+    /// Name the value `p` has, of type `ty`, before a hold of it. Logic
+    /// reads a local as a whole, which it may not while another part of it
+    /// is held by `&mut`, so a field is read through a hold of its own. A
+    /// part of an element is known by its model alone, which a hold does
+    /// not give.
+    fn value_before(&mut self, node: t::NodeId, ty: t::TyId, p: &c::Place) -> Option<String> {
+        if matches!(p, c::Place::Loc { .. }) || !is_field_path(p) {
+            let at = self.place_snapshot(p)?;
+            return self.name_before(node, ty, &at);
+        }
+        let x = self.hold_place(p.clone(), false);
+        let at = self.place_snapshot(&c::Place::Loc { x: x.clone() });
+        let before = at.and_then(|at| self.name_before(node, ty, &at));
+        self.release_hold(x);
+        before
     }
 
     /// Name the snapshot `at`, of type `ty`, before a hold that may change
@@ -10558,6 +10594,9 @@ impl<'a> Body<'a> {
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
+            if self.exits.values().any(|e| e.place == x) {
+                self.used_up.insert(x, node);
+            }
             return Ok(());
         };
         // an owned local, or a place lent to the body (a `&mut`
@@ -11111,6 +11150,7 @@ impl<'a> Body<'a> {
             let mut held = held.into_iter();
             entered.push(self.enter_head(head, &mut held)?);
         }
+        let leaving = self.leaving.replace(body.node);
         let result = (|| {
             if let Some(pat) = pat {
                 // what is inside: the one scope's, or a tuple of each one's
@@ -11123,15 +11163,17 @@ impl<'a> Body<'a> {
             }
             self.block(body, dest)
         })();
+        self.leaving = leaving;
         // the scopes are exited, innermost first, after the body's value
         // is read
-        self.release_aliases(level);
+        let exited = self.release_aliases(level);
         self.alias_holds.retain(|(l, _)| *l < level);
         for (head, entered) in heads.iter().zip(&entered) {
             self.forget_scope(head, entered);
         }
         self.contract.truncate(outer);
         result?;
+        exited?;
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -11232,9 +11274,9 @@ impl<'a> Body<'a> {
     /// What is held inside the scopes of `head` is gone past its block.
     fn forget_scope(&mut self, head: &t::UsingHead, entered: &Entered) {
         match entered {
-            Entered::One(v) => {
-                self.aliases.remove(&head.pin);
-                self.exits.retain(|_, e| !matches!(&e.pin, c::Place::Field { p, .. } if **p == c::Place::Loc { x: v.clone() }));
+            Entered::One(_) => {
+                let place = self.local(head.pin);
+                self.exits.retain(|_, e| e.place != place);
             }
             Entered::Tuple(parts) => {
                 for (part, entered) in head.parts.iter().zip(parts) {
@@ -11295,11 +11337,11 @@ impl<'a> Body<'a> {
     }
 
     /// Enter one scope of a `using` head through the hold `x` of its place
-    /// (`core.check.enter`): `enter` yields what is inside and the deed as
-    /// one tuple, and the deed is pinned to the hold until the exit call
-    /// moves it (`core.check.enter.pinned`). The scope is exited on each
-    /// way out, before the hold is released. Returns the local bound to
-    /// what `enter` yields.
+    /// (`core.check.enter`): `enter` yields what is inside and the
+    /// permission held there as one tuple, and the permission goes into a
+    /// place of the block's own (`ops.using.deed`). The scope is exited on
+    /// each way out, before the hold is released. Returns the local bound
+    /// to what `enter` yields.
     fn enter(&mut self, head: &t::UsingHead, x: String) -> R<String> {
         let scope_trait = self.scope_trait(head)?;
         let at = mem::replace(&mut self.at, head.place.node);
@@ -11330,10 +11372,6 @@ impl<'a> Body<'a> {
         let enter = member("enter", vec![])?;
         let exit = member("exit", vec![key_id])?;
         let v = self.fresh("entered");
-        let pin = c::Place::Field {
-            p: Box::new(c::Place::Loc { x: v.clone() }),
-            f: "1".into(),
-        };
         // what entering states of what is inside (`Scope::entered`): a
         // fact of the body, after the held permission
         let gives = self.tys.gives_count(&format!("{scope_trait}::enter"));
@@ -11349,7 +11387,6 @@ impl<'a> Body<'a> {
             f: enter,
             x: x.clone(),
             key: key.clone(),
-            pin: pin.clone(),
             facts: facts.clone(),
         });
         let wraps = match &before {
@@ -11358,22 +11395,30 @@ impl<'a> Body<'a> {
         };
         self.open_entered(head, own, &before, &v, &facts, wraps)?;
         let inside = self.body_ty(head.place.node, head.inside)?;
-        let deed = self.body_ty(head.place.node, head.held)?;
+        let held = self.body_ty(head.place.node, head.held)?;
         self.owned
-            .insert(v.clone(), c::Ty::tuple(vec![inside, deed.clone()]));
+            .insert(v.clone(), c::Ty::tuple(vec![inside, held.clone()]));
         self.seg.flow.scope.push(v.clone());
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
-        // the deed is held inside: a call that needs it is passed the
-        // pinned part (`ops.using.deed`)
-        self.aliases.insert(head.pin, pin.clone());
+        self.push(Frame::Unpack {
+            p: c::Place::Loc { x: v.clone() },
+        });
+        let given = c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.clone() }),
+            f: "1".into(),
+        };
+        let o = self.take_part(head.place.node, given, &held)?;
+        let place = self.local(head.pin);
+        self.declare(place.clone(), held.clone());
+        self.write(c::Place::Loc { x: place.clone() }, c::RVal::Use { o });
         self.exits.insert(
             x,
             ScopeExit {
                 exclusive: head.exclusive,
                 target: exit,
-                pin,
-                held: deed,
+                place,
+                held,
             },
         );
         self.at = at;
@@ -11622,11 +11667,11 @@ impl<'a> Body<'a> {
         ty
     }
 
-    fn exit_scope(&mut self, x: &str, exit: ScopeExit) {
-        // the exit consumes the pinned `Alive`: the rest of the entered
-        // tuple drops as usual (`core.check.enter.pinned`)
-        let pin = self.take_part(self.at, exit.pin, &exit.held);
-        let pin = pin.expect("a pin is a part of a local");
+    /// Call the `exit` of the scope entered through the hold `x`, which
+    /// takes the permission the block holds (`ops.using.deed`).
+    fn exit_scope(&mut self, x: &str, exit: ScopeExit) -> R<()> {
+        let from = self.held_at_exit(&exit)?;
+        let held = self.take_part(self.at, c::Place::Loc { x: from }, &exit.held)?;
         let result = self.temp(c::Ty::unit());
         self.write(
             c::Place::Loc { x: result },
@@ -11642,31 +11687,98 @@ impl<'a> Body<'a> {
                             p: c::Place::Loc { x: x.into() },
                         }
                     },
-                    c::Arg::Val { o: pin },
+                    c::Arg::Val { o: held },
                 ],
                 largs: vec![],
                 binds: vec![],
                 apart: vec![],
             },
         );
+        Ok(())
+    }
+
+    /// The local whose permission an exit takes: the block's own place, or
+    /// where a call used up what was there, the latest local of the block
+    /// that holds one of its type. Never one from outside the block, and
+    /// never the place of another scope.
+    fn held_at_exit(&mut self, exit: &ScopeExit) -> R<String> {
+        if self.seg.flow.whole.contains(&exit.place) {
+            return Ok(exit.place.clone());
+        }
+        let scope = &self.seg.flow.scope;
+        let inside = scope.iter().position(|y| *y == exit.place);
+        let locals: Vec<String> = inside.map_or(vec![], |i| scope[i + 1..].to_vec());
+        for y in locals.into_iter().rev() {
+            if self.seg.flow.whole.contains(&y)
+                && !self.exits.values().any(|e| e.place == y)
+                && self.holds_type(&y, &exit.held)
+            {
+                return Ok(y);
+            }
+        }
+        Err(self.no_held(&exit.place))
+    }
+
+    /// Whether the owned local `x` is of the type `ty`.
+    fn holds_type(&mut self, x: &str, ty: &c::Ty) -> bool {
+        let Some(own) = self.owned.get(x).cloned() else {
+            return false;
+        };
+        own == *ty || self.normal_type(&own) == self.normal_type(ty)
+    }
+
+    /// The empty place of the innermost scope entered here whose permission
+    /// has the type `ty`: what a call gives without a name goes there
+    /// (`ops.using.deed`).
+    fn emptied_place(&mut self, ty: &c::Ty) -> Option<String> {
+        let places: Vec<(String, c::Ty)> = self
+            .alias_holds
+            .iter()
+            .rev()
+            .filter_map(|(_, h)| self.exits.get(h))
+            .map(|e| (e.place.clone(), e.held.clone()))
+            .collect();
+        places.into_iter().find_map(|(place, held)| {
+            let empty =
+                self.seg.flow.scope.contains(&place) && !self.seg.flow.whole.contains(&place);
+            let ty = self.normal_type(ty);
+            (empty && self.normal_type(&held) == ty).then_some(place)
+        })
+    }
+
+    fn no_held(&self, place: &str) -> Unsupported {
+        Unsupported {
+            node: self.leaving.unwrap_or(self.at),
+            construct: "an exit with no permission".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::NO_PERMISSION_AT_EXIT.0,
+                message: SourceMessage::NoHeldAtExit(self.used_up.get(place).copied()),
+                help:
+                    "Give the permission back before the block is left here, or do not use it up."
+                        .into(),
+            }),
+        }
     }
 
     /// Release, innermost first, every accessor call an alias names that
     /// was bound at block depth `level` or deeper, at an exit from those
     /// blocks. The holds stay listed: each block forgets its own at its end.
-    fn leave_scope(&mut self, level: usize) {
-        self.release_aliases(level);
+    fn leave_scope(&mut self, level: usize) -> R<()> {
+        self.release_aliases(level)
     }
 
-    fn release_aliases(&mut self, level: usize) {
-        self.release_holds(|l, _| l >= level);
+    fn release_aliases(&mut self, level: usize) -> R<()> {
+        self.release_holds(|l, _| l >= level)
     }
 
     /// Release, innermost first, the holds aliases name that `ends` picks
     /// by their block depth and name.
-    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) {
+    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) -> R<()> {
         if self.ended() {
-            return;
+            return Ok(());
         }
         let xs: Vec<String> = self
             .alias_holds
@@ -11676,12 +11788,13 @@ impl<'a> Body<'a> {
             .collect();
         for x in xs.into_iter().rev() {
             if let Some(exit) = self.exits.get(&x).cloned() {
-                self.exit_scope(&x, exit);
+                self.exit_scope(&x, exit)?;
             }
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
             self.release_hold(x);
         }
+        Ok(())
     }
 
     /// Every accessor call held since `depth` is released by now: a place
@@ -12023,7 +12136,7 @@ impl<'a> Body<'a> {
         if self.level > 0 {
             self.scoped_facts.extend(tail);
         }
-        self.leave_scope(level);
+        self.leave_scope(level)?;
         self.alias_holds.retain(|(l, _)| *l < level);
         if !self.ended() {
             self.end_to(depth)?;
@@ -12203,8 +12316,14 @@ impl<'a> Body<'a> {
 
     /// Elaborate `e` and put its value in `dest`.
     fn expr_into(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
+        use t::ExprKind as K;
         let outer = mem::replace(&mut self.at, e.node);
+        let leaving = self.leaving;
+        if let K::Return(_) | K::Break { .. } | K::Continue { .. } = e.kind {
+            self.leaving = Some(e.node);
+        }
         let r = self.expr_at(e, dest);
+        self.leaving = leaving;
         self.at = outer;
         r
     }
@@ -12753,7 +12872,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        self.leave_scope(self.loops[i].level + 1);
+        self.leave_scope(self.loops[i].level + 1)?;
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -12829,7 +12948,7 @@ impl<'a> Body<'a> {
             // The function's `gives` speak of its places as they are once
             // the holds inside the block are released, and are proved from
             // the facts of the blocks being left.
-            self.leave_scope(inside);
+            self.leave_scope(inside)?;
             args.extend(self.result_facts(result.unwrap_or_default()));
             if self.return_result(&l)? {
                 return Ok(());
@@ -12837,7 +12956,7 @@ impl<'a> Body<'a> {
             self.end_facts_from(inside);
         } else {
             self.end_facts_from(inside);
-            self.leave_scope(inside);
+            self.leave_scope(inside)?;
         }
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
@@ -13711,8 +13830,16 @@ impl<'a> Body<'a> {
                 _ => return unsupported(node, "a field of a value of this type"),
             };
             let mut at: Vec<(String, c::Tm)> = indices;
+            let tuple = matches!(ty, c::Ty::Tuple { .. });
             for (g, _) in &declared {
-                at.push((g.clone(), self.id(&c::TmTree::Var { x: beside(g) })));
+                // `tuple_element` has the names a part's type is read with
+                // outside its tuple, a declaration its own
+                let name = if tuple {
+                    c::kernel::field_name(g)
+                } else {
+                    g.clone()
+                };
+                at.push((name, self.id(&c::TmTree::Var { x: beside(g) })));
                 met.push(g.clone());
             }
             let Some((_, u)) = declared.iter().find(|(g, _)| g == f) else {
@@ -14889,11 +15016,11 @@ impl<'a> Body<'a> {
         // given for them (`fn.result.logical`)
         let ty = self.body_ty(node, ty)?;
         let ty = self.at_given_results(ty);
-        Ok(self.norm_type(&ty))
+        Ok(self.normal_type(&ty))
     }
 
     /// `ty` with the projections the caller's bounds fix replaced.
-    fn norm_type(&mut self, ty: &c::Ty) -> c::Ty {
+    fn normal_type(&mut self, ty: &c::Ty) -> c::Ty {
         c::kernel::Impls {
             program: &c::Program::default(),
             scope: &self.scope,
@@ -14939,7 +15066,7 @@ impl<'a> Body<'a> {
                             wanted = Some(self.entry_type(node, ty)?);
                         }
                         let own = match self.owned.get(&self.names[local.0 as usize]) {
-                            Some(ty) if declared => Some(self.norm_type(&ty.clone())),
+                            Some(ty) if declared => Some(self.normal_type(&ty.clone())),
                             _ if named => None,
                             _ => self.entry_type(node, lty).ok(),
                         };
@@ -15251,8 +15378,17 @@ impl<'a> Body<'a> {
                 f: (i + 1).to_string(),
             };
             let o = self.take_part(e.node, part, &tys[i + 1])?;
-            let x = self.local(g.local);
-            self.declare(x.clone(), tys[i + 1].clone());
+            // what the source does not name goes back into the place of a
+            // `using` block that a call emptied (`ops.using.deed`)
+            let unnamed = self.locals[g.local.0 as usize].name == "_";
+            let x = match unnamed.then(|| self.emptied_place(&tys[i + 1])).flatten() {
+                Some(place) => place,
+                None => {
+                    let x = self.local(g.local);
+                    self.declare(x.clone(), tys[i + 1].clone());
+                    x
+                }
+            };
             self.write(c::Place::Loc { x }, c::RVal::Use { o });
         }
         let first = c::Place::Field {
@@ -16734,7 +16870,7 @@ impl<'a> Body<'a> {
                         self.named_fact(*h, then.node, true)?;
                     }
                     self.block(then, dest.clone())?;
-                    self.leave_scope(self.level);
+                    self.leave_scope(self.level)?;
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
                 ChainEnd::While { body, i, name, .. } => {
@@ -16841,7 +16977,7 @@ impl<'a> Body<'a> {
         }
         match ce {
             ChainEnd::If { els, depth, .. } => {
-                self.leave_scope(self.level);
+                self.leave_scope(self.level)?;
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -16855,7 +16991,7 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 // the name of `while h: let ..` is the body's alone
-                self.leave_scope(self.level);
+                self.leave_scope(self.level)?;
                 let outer = self
                     .alias_holds
                     .partition_point(|(level, _)| *level < self.level);
@@ -17756,7 +17892,10 @@ impl<'a> Body<'a> {
                     }
                     if let t::PatKind::Bind { local, .. } = p.kind {
                         let x = self.local(local);
-                        renamed.push((i.to_string(), self.id(&c::TmTree::Var { x })));
+                        renamed.push((
+                            c::kernel::field_name(&i.to_string()),
+                            self.id(&c::TmTree::Var { x }),
+                        ));
                     }
                 }
             }
@@ -17902,7 +18041,7 @@ impl<'a> Body<'a> {
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);
                     if arm_scope && let ArmCode::Expr(body) = &arm.code {
                         fx.expr_into(body, dest.clone())?;
-                        fx.leave_scope(fx.level);
+                        fx.leave_scope(fx.level)?;
                         fx.leave_to(depth, outer.min(depth), end, arrivals)?;
                     } else {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
@@ -17952,7 +18091,7 @@ impl<'a> Body<'a> {
             }
             let (holds, level) = (fx.alias_holds.clone(), fx.level);
             if arm_scope {
-                fx.leave_scope(level);
+                fx.leave_scope(level)?;
             }
             leave_arm(fx);
             let rest = rows[1..].to_vec();

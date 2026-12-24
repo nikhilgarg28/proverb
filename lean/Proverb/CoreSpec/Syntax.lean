@@ -321,10 +321,9 @@ inductive Stmt (Tm LT : Type) where
       (binds : List String) (apart : List Tm) (rest : Stmt Tm LT)
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
-  /-- `enter v := f(&x) -> (key, facts..) pin q; s`: the place `q` of the
-  result (`v` or one of its fields) stays held by `&` until the exit call
-  moves it (`core.check.enter.pinned`, RFC 0080 D8). -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (pin : Place Tm LT) (facts : List String) (rest : Stmt Tm LT)
+  /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
+  holds (`core.check.enter`). -/
+  | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -499,6 +498,17 @@ structure FnSig (Tm LT : Type) where
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
+
+/-- What the type of a struct's field calls an earlier field `f`, or a
+component of a tuple an earlier one, outside the struct
+(`core.syntax.decls`): no program binds a name spelled so
+(`core.syntax.functions`), and an argument put in for a parameter of the
+struct is never taken for a field. -/
+def fieldName (f : String) : String := "field " ++ f
+
+/-- A name kept for what `finalName` and `fieldName` name. -/
+def reservedName (x : String) : Bool :=
+  x.startsWith (finalName "") || x.startsWith (fieldName "")
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

@@ -83,6 +83,11 @@ structure Inst (Tm LT : Type) where
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
 
+/-- The values of a struct's fields, or a tuple's components, for the names
+their siblings' types call them by. -/
+def Inst.fields {Tm LT : Type} (values : List (String × Tm)) : Inst Tm LT :=
+  { terms := values.map fun e => (fieldName e.1, e.2) }
+
 mutual
 /-- A runtime type with type parameters replaced, and with `tm` and `lt`
 applied to the terms and logical types in it. -/
@@ -475,7 +480,7 @@ def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
 /-- The fields of a struct value as arguments for the sibling names its
 field types mention (`core.check.unpack`). -/
 def siblings (t : Tm) (fields : List (String × CTy Tm LT)) : Inst Tm LT :=
-  { terms := fields.map fun f => (f.1, K.part t (.field f.1)) }
+  Inst.fields (fields.map fun f => (f.1, K.part t (.field f.1)))
 
 /-- The element type and the length of an array or a slice whose content is
 `t` (`core.check.element`). -/
@@ -509,8 +514,8 @@ structure Decls (Tm LT : Type) where
   anyType : CTy Tm LT → Prop := fun _ => True
   /-- `drop` exists for the type (`core.ctx.drop`). -/
   droppable : CTy Tm LT → Prop
-  /-- The fields of a struct type. A field's type mentions a sibling by its
-  name. -/
+  /-- The fields of a struct type. A field's type mentions a sibling `f` as
+  `fieldName f`. -/
   fields : CTy Tm LT → Option (List (String × CTy Tm LT))
   /-- The field is mentioned by the type of a sibling
   (`values.open.dependent`). -/
@@ -743,13 +748,12 @@ structure Hold (Tm LT : Type) where
   held : List (RPlace Tm × Mode)
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The place pinned by `enter`, until `exit` moves it: held by `&`
-  meanwhile (`core.check.enter.pinned`). -/
-  pinned : Option (RPlace Tm) := none
   /-- The hold's own place while a scope is entered through it by `&mut`:
   held by `&mut` until `exit`, so nothing reads or writes it past what the
   scope lent (`core.check.enter.exclusive`). -/
   own : Option (RPlace Tm) := none
+  /-- The implementation's `exit` at the key `enter` returned: the only
+  function that ends this entry (`core.check.enter.pinned`). -/
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -826,12 +830,10 @@ def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) 
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
-/-- Every place a hold in force keeps held, with its mode; a pinned place
-is held by `&` (`core.check.enter.pinned`), and an exclusive scope's own
-place by `&mut` (`core.check.enter.exclusive`). -/
+/-- Every place a hold in force keeps held, with its mode; an exclusive
+scope's own place is held by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
-  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList ++
-    (h.own.map fun p => (p, Mode.mut)).toList
+  S.holds.flatMap fun h => h.held ++ (h.own.map fun p => (p, Mode.mut)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.

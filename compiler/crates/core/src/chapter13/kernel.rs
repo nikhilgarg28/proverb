@@ -29,6 +29,7 @@ use std::rc::Rc;
 /// How a field type refers to the preceding fields of its record.
 #[derive(Clone, Copy)]
 enum FieldScope<'a> {
+    /// By [`field_name`].
     Named,
     // Where the walk stands, for model readers under field binders.
     // Composing an already shaped model only needs the field types.
@@ -47,6 +48,18 @@ pub struct Inst {
 }
 
 impl Inst {
+    /// The values of a struct's fields, or a tuple's components, for the
+    /// names their siblings' types call them by ([`field_name`]).
+    pub fn fields<'a>(values: impl IntoIterator<Item = (&'a String, Tm)>) -> Inst {
+        Inst {
+            terms: values
+                .into_iter()
+                .map(|(f, t)| (field_name(f), t))
+                .collect(),
+            ..Inst::default()
+        }
+    }
+
     /// The newest binding of a name shadows older ones.
     pub fn bind(&self, x: &str, t: Tm) -> Inst {
         let mut terms = Vec::with_capacity(self.terms.len() + 1);
@@ -211,6 +224,19 @@ fn captured(
 
 fn is_final(x: &str) -> bool {
     x.starts_with("final ")
+}
+
+/// What the type of a struct's field calls an earlier field `f`, or a
+/// component of a tuple an earlier one, outside the struct
+/// (`core.syntax.decls`). No program binds a name spelled so, and an
+/// argument put in for a parameter of the struct is never taken for a field.
+pub fn field_name(f: &str) -> String {
+    format!("field {f}")
+}
+
+/// A name kept for what [`final_name`] and [`field_name`] name.
+pub(super) fn is_reserved(x: &str) -> bool {
+    is_final(x) || x.starts_with("field ")
 }
 
 pub use super::terms::mk::{app, apps, c};
@@ -841,7 +867,7 @@ impl Ty {
     /// position, as a struct's field names an earlier one
     /// (`types.tuple.dependent`).
     pub fn tuple_element(st: &mut Store, elems: &[Ty], i: usize) -> Ty {
-        Self::tuple_element_named(st, elems, i, &|k| k.to_string())
+        Self::tuple_element_named(st, elems, i, &|k| field_name(&k.to_string()))
     }
 
     /// [`Ty::tuple_element`], with `name` naming the earlier elements.
@@ -1542,6 +1568,14 @@ use super::functions::Functions;
 struct Declarations<'p> {
     functions: Functions<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
+}
+
+/// How a type argument is read by the logical part of a declaration.
+struct ArgImages<'a> {
+    /// Its snapshot, which its own name stands for.
+    snapshot: &'a dyn Fn(&mut Store, &Ty) -> Tm,
+    /// Its model, which `ModelOf` of it stands for.
+    model: &'a dyn Fn(&mut Store, &Ty) -> Tm,
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -3729,8 +3763,7 @@ impl<'p> Kernel<'p> {
     fn fields_at(
         &self,
         st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
-        model: &dyn Fn(&mut Store, &Ty) -> Tm,
+        images: ArgImages,
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
@@ -3754,11 +3787,11 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let types = sigma;
-        let mut s = self.type_terms(st, image, &types, &d.type_params, false);
+        let mut s = self.type_terms(st, images.snapshot, &types, &d.type_params, false);
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
-            let m = model(st, t);
+            let m = (images.model)(st, t);
             s.push((model_name(a), m));
             // An opened field can call a generic logic function in its
             // index. Supply the actual model function, even when the
@@ -3775,40 +3808,34 @@ impl<'p> Kernel<'p> {
             }
         }
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
-        Some(
-            d.fields
-                .iter()
-                .enumerate()
-                .map(|(j, (f, t))| {
-                    let lifted: Vec<(String, Tm)>;
-                    let s = if matches!(scope, FieldScope::Bound(_)) && j > 0 {
-                        lifted = s
-                            .iter()
-                            .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
-                            .collect();
-                        &lifted
-                    } else {
-                        &s
-                    };
-                    let mut at;
-                    let s = if let FieldScope::Snapshot(root) = scope {
-                        // Substitute siblings and arguments simultaneously.
-                        // A caller index can have the name of a field, and
-                        // a projection can mention an outer index variable.
-                        at = Vec::with_capacity(j + s.len());
-                        for (name, _) in &d.fields[..j] {
-                            let value = self.part(st, &root, &RProj::Field(name.clone()));
-                            at.push((name.clone(), value));
-                        }
-                        at.extend_from_slice(s);
-                        &at
-                    } else {
-                        s
-                    };
-                    (f.clone(), t.subst(st, &types, s))
-                })
-                .collect(),
-        )
+        let mut fields = Vec::with_capacity(d.fields.len());
+        for (j, (f, t)) in d.fields.iter().enumerate() {
+            // A field's type names the fields before it in the same
+            // substitution as the arguments, which it must not reach into;
+            // a field hides a parameter spelled as it.
+            let (ty, field) = match scope {
+                FieldScope::Named => {
+                    let ty = t.subst(st, &types, &s);
+                    (ty, Some(mk::var(st, &field_name(f))))
+                }
+                FieldScope::Snapshot(root) => {
+                    let ty = t.subst(st, &types, &s);
+                    (ty, Some(self.part(st, &root, &RProj::Field(f.clone()))))
+                }
+                FieldScope::Bound(_) => {
+                    let lifted: Vec<(String, Tm)> = s
+                        .iter()
+                        .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
+                        .collect();
+                    (t.subst(st, &types, &lifted), None)
+                }
+            };
+            fields.push((f.clone(), ty));
+            if let Some(v) = field {
+                s.insert(0, (f.clone(), v));
+            }
+        }
+        Some(fields)
     }
 
     /// The variants of an enum at type arguments (`EnumDecl.variantsAt`).
@@ -3941,15 +3968,12 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields = self.fields_at(
-                    st,
-                    &image,
-                    &model,
-                    d,
-                    args,
-                    indices,
-                    FieldScope::Bound(Some(next)),
-                )?;
+                let images = ArgImages {
+                    snapshot: &image,
+                    model: &model,
+                };
+                let fields =
+                    self.fields_at(st, images, d, args, indices, FieldScope::Bound(Some(next)))?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -4291,15 +4315,12 @@ impl<'p> Kernel<'p> {
             let m = d.model.as_ref()?;
             let model = |st: &mut Store, u: &Ty| self.model_image_within(st, at, u);
             let bound = fields_bound(st, d);
-            let fields = self.fields_at(
-                st,
-                &image,
-                &model,
-                &bound,
-                args,
-                indices,
-                FieldScope::Bound(None),
-            )?;
+            let images = ArgImages {
+                snapshot: &image,
+                model: &model,
+            };
+            let fields =
+                self.fields_at(st, images, &bound, args, indices, FieldScope::Bound(None))?;
             let mut parts = args_m;
             for (name, u) in fields {
                 let f = self.model_fn_within(st, walk, at, &u);
@@ -4446,8 +4467,10 @@ impl<'p> Kernel<'p> {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 self.fields_at(
                     st,
-                    &|st, t| self.image(st, t),
-                    &|st, t| self.model_image(st, t),
+                    ArgImages {
+                        snapshot: &|st, t| self.image(st, t),
+                        model: &|st, t| self.model_image(st, t),
+                    },
                     d,
                     args,
                     indices,
@@ -4476,7 +4499,8 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The fields of a struct type.
+    /// The fields of a struct type. A field's type calls an earlier field
+    /// `f` by [`field_name`].
     pub fn fields_of_named(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
             Ty::Named {
@@ -4487,8 +4511,10 @@ impl<'p> Kernel<'p> {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 self.fields_at(
                     st,
-                    &|st, t| self.image(st, t),
-                    &|st, t| self.model_image(st, t),
+                    ArgImages {
+                        snapshot: &|st, t| self.image(st, t),
+                        model: &|st, t| self.model_image(st, t),
+                    },
                     d,
                     args,
                     indices,
@@ -5951,7 +5977,7 @@ impl<'p> Kernel<'p> {
     /// that sibling's type about another value.
     pub fn depended_on(&self, st: &mut Store, t: &Ty, f: &str) -> bool {
         self.fields_of(st, t)
-            .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(st, f)))
+            .is_some_and(|fs| fs.iter().any(|(_, u)| u.mentions(st, &field_name(f))))
     }
 
     /// A struct type declared `!Discard`: an open place of it keeps an

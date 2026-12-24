@@ -805,7 +805,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
-  | .enter v f x _ _ _ s => do
+  | .enter v f x _ _ s => do
     let some (g, types) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
     let .owned T := sig.ret | stuck "enter returns no value"
