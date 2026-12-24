@@ -518,7 +518,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Array(e, n) => format!(
             "[{}; {}]",
             ty_text(v, w, e),
-            n.map_or("_".to_string(), |n| n.to_string())
+            match n {
+                Some(proverb_types::ArrayLen::Lit(n)) => n.to_string(),
+                Some(proverb_types::ArrayLen::Param(p)) => format!("param {p}"),
+                None => "_".to_string(),
+            }
         ),
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),

@@ -1,0 +1,301 @@
+use std::logical::{List, Model, ModelOf, drop_list, length, widen};
+
+// Why a text is not a number of the type asked for.
+#[derive(Copy)]
+pub enum IntErrorKind {
+    // There is no text.
+    Empty,
+    // A byte is no digit of the radix, or only a sign is there.
+    InvalidDigit,
+    // The number is above the greatest value of the type.
+    PosOverflow,
+    // The number is below the least value of the type.
+    NegOverflow,
+    // The number is zero, which the type leaves out.
+    Zero,
+}
+
+// The value of an ASCII digit or letter, in either case, in base 36, and
+// 36 for any other byte. `%` stands for a subtraction, which on `Nat`
+// needs a proof.
+pub logic fn digit_value(b: Nat) -> Nat {
+    if decide!(b < 58) {
+        if decide!(48 <= b) {
+            b % 48
+        } else {
+            36
+        }
+    } else if decide!(b < 91) {
+        if decide!(65 <= b) {
+            b % 65 + 10
+        } else {
+            36
+        }
+    } else if decide!(b < 123) {
+        if decide!(97 <= b) {
+            b % 97 + 10
+        } else {
+            36
+        }
+    } else {
+        36
+    }
+}
+
+// The value `sofar` with the digit `d` after it. `None` if `d` is no digit
+// of the radix, or if there was no value before it.
+pub logic fn with_digit(sofar: Option<Nat>, radix: Nat, d: Nat) -> Option<Nat> {
+    match sofar {
+        Some(n) => if decide!(d < radix) {
+            Some(n * radix + d)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+// The value of the digits `text` after a number worth `sofar`.
+pub logic fn digits_value(text: List<Nat>, radix: Nat, sofar: Option<Nat>) -> Option<Nat> {
+    match text {
+        List::Nil => sofar,
+        List::Cons(b, rest) => digits_value(rest, radix, with_digit(sofar, radix, digit_value(b))),
+    }
+}
+
+// The value of at least one digit, with no sign.
+pub logic fn numeral_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
+    match text {
+        List::Nil => None,
+        List::Cons(_b, _rest) => digits_value(text, radix, Some(0)),
+    }
+}
+
+// The value of a numeral that may start with `+`.
+pub logic fn unsigned_value(text: List<Nat>, radix: Nat) -> Option<Nat> {
+    match text {
+        List::Nil => None,
+        List::Cons(b, rest) => if decide!(b === 43) {
+            numeral_value(rest, radix)
+        } else {
+            numeral_value(text, radix)
+        },
+    }
+}
+
+pub logic fn plus(v: Option<Nat>) -> Option<Int> {
+    match v {
+        Some(n) => Some(widen(n)),
+        None => None,
+    }
+}
+
+pub logic fn minus(v: Option<Nat>) -> Option<Int> {
+    match v {
+        Some(n) => Some(-n),
+        None => None,
+    }
+}
+
+// The value of a numeral that may start with `+` or `-`.
+pub logic fn signed_value(text: List<Nat>, radix: Nat) -> Option<Int> {
+    match text {
+        List::Nil => None,
+        List::Cons(b, rest) => if decide!(b === 45) {
+            minus(numeral_value(rest, radix))
+        } else {
+            plus(unsigned_value(text, radix))
+        },
+    }
+}
+
+// There is no value, or it is above `most`.
+pub logic fn above(v: Option<Nat>, most: Nat) -> Prop {
+    match v {
+        Some(n) => most < n,
+        None => true,
+    }
+}
+
+// There is no value, or it is not from `least` to `most`.
+pub logic fn outside(v: Option<Int>, least: Int, most: Int) -> Prop {
+    match v {
+        Some(n) => n < least || most < n,
+        None => true,
+    }
+}
+
+// What reading digits needs of an unsigned type: its values as numbers,
+// the small ones, and one step of a numeral.
+pub(crate) trait Magnitude {
+    logic fn size(v: ModelOf<Self>) -> Nat;
+
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n));
+
+    // `self * radix + d`, or `None` if that is above `most`.
+    fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
+        gives(
+            @(
+                match r {
+                    Some(v) => Self::size(v)
+                        === Self::size(self) * Self::size(radix) + Self::size(d)
+                        && Self::size(v) <= Self::size(most),
+                    None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+                }
+            ),
+        );
+}
+
+// A number read with its sign.
+pub(crate) enum Signed<T> {
+    Positive(T),
+    Negative(T),
+}
+
+// What a loop over a slice knows: at `i`, the rest of the list is the
+// element there and the rest after it, and at the end nothing is left.
+pub(crate) fn rest_opens<T: ?Discard + Model>(s: &[T], i: usize)
+    needs(@(i < s.len()))
+    gives(@(drop_list(i, model!(s)) === List::Cons(s[i], drop_list(i + 1, model!(s)))));
+
+pub(crate) fn at_end<T: ?Discard + Model>(s: &[T], i: usize)
+    needs(@(i === s.len()))
+    gives(@(length(drop_list<ModelOf<T>>(i, s)) === 0));
+
+// Reads digits that may follow a `+`.
+pub(crate) fn unsigned<T: Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => unsigned_value(s, radix) === Some(T::size(v))
+                    && T::size(v) <= T::size(most),
+                Err(_) => above(unsigned_value(s, radix), T::size(most)),
+            }
+        ),
+    );
+
+// Reads digits that may follow a `+` or a `-`. `most` is the greatest value
+// and `least` the least one without its sign.
+pub(crate) fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) -> (
+    r: Result<Signed<T>, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(Signed::Positive(v)) => signed_value(s, radix) === plus(Some(T::size(v)))
+                    && T::size(v) <= T::size(most),
+                Ok(Signed::Negative(v)) => signed_value(s, radix) === minus(Some(T::size(v)))
+                    && T::size(v) <= T::size(least),
+                Err(_) => outside(signed_value(s, radix), -T::size(least), T::size(most)),
+            }
+        ),
+    );
+
+// A magnitude that `T`, an unsigned type, is read as.
+pub(crate) trait Reads<T: Model>: Magnitude {
+    // The number a `T` stands for.
+    logic fn nat(v: ModelOf<T>) -> Nat;
+
+    logic fn greatest() -> Nat;
+
+    fn most() -> (r: Self) gives(@(Self::size(r) === Self::greatest()));
+
+    fn narrow(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::greatest()))
+        gives(@(Self::nat(r) === Self::size(self)));
+}
+
+// The `T` that a text is written for, read as the magnitude `W`.
+pub(crate) fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => unsigned_value(text, radix) === Some(W::nat(v)),
+                Err(_) => above(unsigned_value(text, radix), W::greatest()),
+            }
+        ),
+    );
+
+// A magnitude that `T`, a signed type, is read as after its sign.
+pub(crate) trait ReadsSigned<T: Model>: Magnitude {
+    // The number a `T` stands for.
+    logic fn int(v: ModelOf<T>) -> Int;
+
+    // The least value of `T` without its sign.
+    logic fn least() -> Nat;
+
+    logic fn greatest() -> Nat;
+
+    fn limits() -> (r: (Self, Self))
+        gives(@(Self::size(r.0) === Self::least()), @(Self::size(r.1) === Self::greatest()));
+
+    fn positive(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::greatest()))
+        gives(@(Self::int(r) === Self::size(self)));
+
+    fn negative(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::least()))
+        gives(@(Self::int(r) === -Self::size(self)));
+}
+
+// The same for a signed type.
+pub(crate) fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => signed_value(text, radix) === Some(W::int(v)),
+                Err(_) => outside(signed_value(text, radix), -W::least(), W::greatest()),
+            }
+        ),
+    );
+
+// A type with a zero, which `NonZero` leaves out.
+pub trait Zeroable: Model {
+    // The zero, as a model.
+    logic fn zero_value() -> ModelOf<Self>;
+
+    fn is_zero(self) -> (r: bool) gives(@(r <==> self === Self::zero_value()));
+}
+
+// A type whose values can be read from ASCII digits in a radix, as the
+// `from_ascii_radix` of the integer types does.
+pub trait ReadAscii {
+    fn read_ascii(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
+        needs(@(2 <= radix && radix <= 36));
+}
+
+// A `T` that is not its zero.
+#[derive(Copy)]
+pub struct NonZero<T: Copy + Zeroable> {
+    value: T,
+    nonzero: @(!(value === T::zero_value())),
+}
+
+impl<T: Copy + Zeroable> NonZero<T> {
+    // `None` for zero.
+    pub fn new(value: T) -> Option<Self>;
+
+    pub fn from_nonzero(value: T) -> (r: Self)
+        needs(@(!(value === T::zero_value())))
+        gives(@(r.value === value));
+
+    pub fn get(self) -> (r: T) gives(@(r === self.value), @(!(r === T::zero_value())));
+
+    // `from_ascii_radix` in base ten.
+    pub fn from_ascii(text: &[u8]) -> Result<Self, IntErrorKind> where T: ReadAscii;
+
+    // `Err(IntErrorKind::Zero)` for a text that is written for zero.
+    pub fn from_ascii_radix(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
+    where T: ReadAscii
+        needs(@(2 <= radix && radix <= 36));
+}

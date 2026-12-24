@@ -359,7 +359,7 @@ pub(super) fn prove(
         _ => None,
     };
     if st.info(strategy.0).has_hole() || st.info(strategy.0).has_now() {
-        strategy = holes::fill_with(search, k, st, l, strategy).map_err(|e| match e {
+        strategy = holes::fill_with(search, k, st, l, strategy, None).map_err(|e| match e {
             holes::Unfilled::Unproved { why: Some(why), .. } => why,
             _ => Why::Strategy(Box::new(Unfound {
                 hole: id,
