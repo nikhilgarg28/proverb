@@ -952,8 +952,19 @@ fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     out
 }
 
-/// Comparisons, each with its atoms.
-type Candidates = Rc<[(Fact, Vec<Tm>)]>;
+/// A comparison in scope: what it states (an equation is two `<=`), and
+/// the atoms it is reached from.
+struct Premise {
+    states: Vec<Fact>,
+    atoms: Vec<Tm>,
+}
+
+/// What an atom brings by itself.
+struct Own {
+    facts: Vec<Fact>,
+    /// The atoms of the facts, and those the atom is split over.
+    atoms: Vec<Tm>,
+}
 
 /// The scope of one goal as `linear` reads it, and what it has read: each
 /// term's normal reading and its atoms.
@@ -962,8 +973,14 @@ struct Scope<'a, 'k> {
     l: &'a [(String, c::LogicalTy)],
     normal: FxMap<Tm, Tm>,
     atoms: FxMap<Tm, Rc<[Tm]>>,
+    own: FxMap<Tm, Rc<Own>>,
     /// The comparisons in scope, once a goal needs them.
-    candidates: Option<Candidates>,
+    premises: Option<Rc<[Premise]>>,
+    /// By index, a premise that a refutation left out: nothing it names was
+    /// reached.
+    left: Vec<bool>,
+    /// Every atom that a refutation reached.
+    reached: Reached,
 }
 
 /// Atoms in the order they are reached.
@@ -994,7 +1011,10 @@ impl<'a, 'k> Scope<'a, 'k> {
             l,
             normal: FxMap::default(),
             atoms: FxMap::default(),
-            candidates: None,
+            own: FxMap::default(),
+            premises: None,
+            left: vec![],
+            reached: Reached::default(),
         }
     }
 
@@ -1024,28 +1044,109 @@ impl<'a, 'k> Scope<'a, 'k> {
         out
     }
 
-    fn candidates(&mut self, st: &mut Store) -> Candidates {
-        if let Some(found) = &self.candidates {
+    fn premises(&mut self, st: &mut Store) -> Rc<[Premise]> {
+        if let Some(found) = &self.premises {
             return Rc::clone(found);
         }
         let mut found = vec![];
         for (h, p) in super::search::facts_in_scope(self.k, st, self.l) {
-            for f in comparisons(st, h, p) {
-                let f = self.normal_fact(st, f);
-                found.push((f, self.fact_atoms(st, f)));
+            let mut states = comparisons(st, h, p);
+            if states.is_empty() {
+                continue;
             }
+            let mut atoms = Reached::default();
+            for f in &mut states {
+                *f = self.normal_fact(st, *f);
+                atoms.note(&self.fact_atoms(st, *f));
+            }
+            let atoms = atoms.order;
+            found.push(Premise { states, atoms });
         }
-        let found: Candidates = found.into();
-        self.candidates = Some(Rc::clone(&found));
+        self.left = vec![false; found.len()];
+        let found: Rc<[Premise]> = found.into();
+        self.premises = Some(Rc::clone(&found));
         found
     }
 
+    /// Lets each premise left out be reached also from what its atoms stand
+    /// for: with `q := v + 1` or `q := v / 2`, a fact about `q` from `v`.
+    /// Whether that reaches one more premise.
+    fn follow(&mut self, st: &mut Store) -> bool {
+        // A goal that is no comparison reads no premise.
+        let Some(premises) = self.premises.clone() else {
+            return false;
+        };
+        let mut more = false;
+        let mut found = vec![];
+        for (i, premise) in premises.iter().enumerate() {
+            let mut atoms = Reached::default();
+            atoms.note(&premise.atoms);
+            if self.left[i] {
+                let mut done = 0;
+                while done < atoms.order.len() {
+                    let own = self.own(st, atoms.order[done]);
+                    done += 1;
+                    atoms.note(&own.atoms);
+                }
+                more |= self.reached.any(&atoms.order);
+            }
+            found.push(Premise {
+                states: premise.states.clone(),
+                atoms: atoms.order,
+            });
+        }
+        self.premises = Some(found.into());
+        more
+    }
+
+    /// An atom's own facts: an integer snapshot's bound (`PSigma.snd`), the
+    /// equation of a defined variable, `to_nat(a - b) + b = a` where
+    /// `b <= a`, a quotient's facts, and the equations of an `Int` term's
+    /// parts ([`int_facts`]).
+    fn own(&mut self, st: &mut Store, a: Tm) -> Rc<Own> {
+        if let Some(own) = self.own.get(&a) {
+            return Rc::clone(own);
+        }
+        let mut facts = vec![];
+        let mut atoms = Reached::default();
+        match spine(st, a) {
+            Some(("Lin.ipos" | "Lin.ineg", args)) if args.len() == 1 => {
+                let x = args[0];
+                int_facts(st, x, &mut facts);
+                if let Some(value) = self.definition(st, x) {
+                    let ((px, nx), (pv, nv)) = (int_parts(st, x), int_parts(st, value));
+                    for (part, value) in [(px, pv), (nx, nv)] {
+                        let refl = refl_nat(st, part);
+                        eq_facts(st, part, value, refl, &mut facts);
+                    }
+                }
+            }
+            // A subtraction is split later over its operands: their atoms
+            // are reached too, with their own facts.
+            Some(("Nat.sub", args)) => {
+                for x in args {
+                    atoms.note(&self.atoms_of(st, x));
+                }
+            }
+            _ => {
+                self.nat_facts(st, a, &mut facts);
+                quotient_facts(st, a, &mut facts);
+            }
+        }
+        for f in &facts {
+            atoms.note(&self.fact_atoms(st, *f));
+        }
+        let atoms = atoms.order;
+        let own = Rc::new(Own { facts, atoms });
+        self.own.insert(a, Rc::clone(&own));
+        own
+    }
+
     /// The facts reached from `start`'s atoms over the comparisons in scope,
-    /// and each reached atom's own facts, until no new atom is reached: an
-    /// integer snapshot's bound (`PSigma.snd`), `to_nat(a - b) + b = a` where
-    /// `b <= a`, and the equations of an `Int` term's parts ([`int_facts`]).
+    /// and each reached atom's own facts ([`Self::own`]), until no new atom
+    /// is reached.
     fn reach(&mut self, st: &mut Store, start: Vec<Fact>) -> Result<Vec<Fact>, GaveUp> {
-        let candidates = self.candidates(st);
+        let premises = self.premises(st);
         let mut reached = Reached::default();
         let mut taken: Vec<Fact> = vec![];
         for f in start {
@@ -1054,27 +1155,32 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
         // A goal with no atoms (`False`) reaches every comparison in scope.
         if reached.order.is_empty() {
-            for (_, atoms) in candidates.iter() {
-                reached.note(atoms);
+            for premise in premises.iter() {
+                reached.note(&premise.atoms);
             }
         }
-        let mut rest: Vec<_> = candidates.iter().collect();
+        // The limit counts facts in scope. What an atom brings by itself is
+        // bounded by the limit on atoms.
+        let mut considered = 0;
+        let mut rest: Vec<usize> = (0..premises.len()).collect();
         let mut done = 0;
         let mut ints: Vec<Tm> = vec![];
         loop {
             loop {
                 let mut changed = false;
                 let mut left = vec![];
-                for entry @ (f, atoms) in rest {
-                    if reached.any(atoms) {
-                        if taken.len() >= FACTS {
+                for i in rest {
+                    let premise = &premises[i];
+                    if reached.any(&premise.atoms) {
+                        if considered == FACTS {
                             return Err(GaveUp::Cap("facts", FACTS));
                         }
-                        reached.note(atoms);
-                        taken.push(*f);
+                        considered += 1;
+                        reached.note(&premise.atoms);
+                        taken.extend(&premise.states);
                         changed = true;
                     } else {
-                        left.push(entry);
+                        left.push(i);
                     }
                 }
                 rest = left;
@@ -1089,36 +1195,22 @@ impl<'a, 'k> Scope<'a, 'k> {
             while done < reached.order.len() {
                 let a = reached.order[done];
                 done += 1;
-                let mut own = vec![];
-                // A subtraction is split later over its operands: their atoms
-                // are reached too, with their own facts.
-                if let Some(("Nat.sub", args)) = spine(st, a) {
-                    for x in args {
-                        reached.note(&self.atoms_of(st, x));
+                // Both parts of an `Int` term have the same facts.
+                if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(st, a) {
+                    if ints.contains(&args[0]) {
+                        continue;
                     }
+                    ints.push(args[0]);
                 }
-                self.nat_facts(st, a, &mut own);
-                quotient_facts(st, a, &mut own);
-                if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(st, a)
-                    && let [x] = args[..]
-                    && !ints.contains(&x)
-                {
-                    ints.push(x);
-                    int_facts(st, x, &mut own);
-                    if let Some(value) = self.defined_field(st, x) {
-                        let ((px, nx), (pv, nv)) = (int_parts(st, x), int_parts(st, value));
-                        for (part, value) in [(px, pv), (nx, nv)] {
-                            let refl = refl_nat(st, part);
-                            eq_facts(st, part, value, refl, &mut own);
-                        }
-                    }
-                }
-                for f in own {
-                    reached.note(&self.fact_atoms(st, f));
-                    taken.push(f);
-                }
+                let own = self.own(st, a);
+                reached.note(&own.atoms);
+                taken.extend(&own.facts);
             }
         }
+        for i in rest {
+            self.left[i] = true;
+        }
+        self.reached.note(&reached.order);
         Ok(taken)
     }
 
@@ -1234,17 +1326,22 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// A field of a defined variable's model (`core.ctx`), `rec .. x` with
-    /// `x := v`: the field of `v`, as the kernel reduces it (`Eq.refl`) and
-    /// written as the facts write it ([`Self::normal`]). A range's end is a
-    /// field of the range a loop starts from.
-    fn defined_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+    /// What a defined variable's number, `PSigma.fst x` with `x := v`, or a
+    /// field of its model, `rec .. x`, is by the definition (`core.ctx`):
+    /// the number or the field of `v`, as the kernel reduces it (`Eq.refl`)
+    /// and written as the facts write it ([`Self::normal`]). A range's end
+    /// is a field of the range a loop starts from.
+    fn definition(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
         let (head, args) = spine(st, t)?;
-        if !head.ends_with(".rec") {
+        let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
+        if !number && !field {
             return None;
         }
-        self.defined(st, *args.last()?)?;
-        let value = self.k.reduce_head(st, self.l, &t)?;
+        let value = self.defined(st, *args.last()?)?;
+        let value = number
+            .then(|| snapshot_number(st, value))
+            .flatten()
+            .or_else(|| self.k.reduce_head(st, self.l, &t))?;
         Some(self.normal(st, value))
     }
 
@@ -1263,12 +1360,6 @@ impl<'a, 'k> Scope<'a, 'k> {
         let fst = head == "PSigma.fst";
         let to_nat = head == "Int.toNat";
         if fst && let [ty, fam, r] = args[..] {
-            if let Some(value) = self.defined(st, r)
-                && let Some(value) =
-                    snapshot_number(st, value).or_else(|| self.k.reduce_head(st, self.l, &a))
-            {
-                same(st, value, taken);
-            }
             if let Some(bound) = unsigned_range_bound(st, fam) {
                 let snd = second(st, a, [ty, fam, r]);
                 taken.push(Fact::Le(a, bound, snd));
@@ -1281,7 +1372,7 @@ impl<'a, 'k> Scope<'a, 'k> {
                 same(st, x, taken);
             }
         }
-        if let Some(value) = self.defined_field(st, a) {
+        if let Some(value) = self.definition(st, a) {
             same(st, value, taken);
         }
         sequence_length_facts(st, a, taken);
@@ -1835,19 +1926,13 @@ pub(super) fn prove_id(
 ) -> Result<Tm, GaveUp> {
     let mut scope = Scope::new(k, l);
     let goal = scope.normal(st, goal);
-    let a = c::LogicalTy::Ty { r#type: goal };
-    // A kernel rejection can fall back to the previous encoding. A
-    // numeric search failure, including any cap, always returns at once.
-    let mut refused = None;
-    for encoding in [Encoding::Direct, Encoding::Compact, Encoding::Canonical] {
-        let plans = plans.filter(|_| encoding != Encoding::Canonical);
-        let proof = scope.build(st, goal, plans, encoding)?;
-        if refused != Some(proof) && k.has_type(st, l, &proof, &a) {
-            return Ok(proof);
-        }
-        refused = Some(proof);
+    match scope.prove(st, goal, plans) {
+        // The facts that name what the goal names come first, and most
+        // proofs need no more. Every further fact has a cost, and could
+        // pass a limit that they stay under.
+        Err(_) if scope.follow(st) => scope.prove(st, goal, plans),
+        found => found,
     }
-    Err(GaveUp::NotImplied)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1859,6 +1944,23 @@ enum Encoding {
 }
 
 impl Scope<'_, '_> {
+    /// A proof of `goal`, as [`Self::normal`] reads it.
+    fn prove(&mut self, st: &mut Store, goal: Tm, plans: Option<&Plans>) -> Result<Tm, GaveUp> {
+        let a = c::LogicalTy::Ty { r#type: goal };
+        // A kernel rejection can fall back to the previous encoding. A
+        // numeric search failure, including any cap, always returns at once.
+        let mut refused = None;
+        for encoding in [Encoding::Direct, Encoding::Compact, Encoding::Canonical] {
+            let plans = plans.filter(|_| encoding != Encoding::Canonical);
+            let proof = self.build(st, goal, plans, encoding)?;
+            if refused != Some(proof) && self.k.has_type(st, self.l, &proof, &a) {
+                return Ok(proof);
+            }
+            refused = Some(proof);
+        }
+        Err(GaveUp::NotImplied)
+    }
+
     /// `False` from the facts reached from `start`.
     fn refute(
         &mut self,

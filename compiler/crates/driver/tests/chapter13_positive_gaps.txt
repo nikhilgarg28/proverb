@@ -173,7 +173,6 @@ type-numeric/rotation-max-count.accept.prvb P0312
 type-numeric/target-proof.accept.prvb P0300
 type-numeric/target-type-identity.accept.prvb P0300
 type-numeric/unreached-unordered.accept.prvb P0300
-type-numeric/unsigned-negation.accept.prvb P0312
 type-numeric/variant-order.accept.prvb P0312
 types-class/literal-generic.accept.prvb P0100
 types-class/literal-struct.accept.prvb P0100
