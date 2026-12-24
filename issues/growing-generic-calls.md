@@ -36,3 +36,14 @@ The third draft goes back to the depth of types. An associated type of an open t
 nests 1 deep, only functions whose types might get too deep are followed, and equal
 parts of types are shared. Each program of both reviews that the compiler supports has
 the outcome that the RFC states.
+
+### 2026-12-24, third review
+
+The third review confirmed the rule and found gaps in its text: const arguments that
+are computed, associated types that a bound names, default methods with a bound on
+`Self`, implementations for all types, methods with type parameters behind a trait
+value, and types in declarations. The rule now covers each of them, except for computed
+const arguments, which the owner has decided against. The review also found an endless
+program that the trial's estimate missed (`type-by-trait-argument-grows`). The estimate
+is fixed, and following every instance gives the same outcome as the estimate on all
+examples and on all 1,340 programs of the repository that reach the check.

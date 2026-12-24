@@ -82,13 +82,14 @@ r[gen.recursion]
 A program is rejected if it needs a generic function at a type that nests more
 than 128 deep.
 
-An *instance* is a runtime function with a type for each type parameter of the
-function and of its implementation. It needs other instances:
+An *instance* is a runtime function with a type for each type parameter and a
+number for each const parameter that its body may use: its own, those of its
+implementation, and `Self` in a default method. It needs other instances:
 
 - of each function that its body calls, also by an operator, `for` or `?`, and
   of each function whose address it takes;
-- of the `drop` of each type of which its body ends a value, and of the types
-  of that value's fields;
+- of the `drop` of each type of which its body ends a value, and of each value
+  that such a value holds;
 - where it makes a trait value, of what the value's member tables and type
   record hold (`gen.any.compile`).
 
@@ -97,19 +98,26 @@ body gives, with the instance's own types in place of the type parameters and
 with each associated type replaced by its definition. Logical arguments are
 erased and take no part.
 
-A type without parts, such as `u32`, *nests* 1 deep. Any other type nests one
-deeper than the deepest of its type arguments, elements, target, parameters
-or result: `Wrap<u32>` and `(u32, bool)` nest 2 deep. A closure's type has as
-its type arguments all type parameters in scope where the closure is written,
-the types of closure parameters among them.
+`u32`, and a struct, enum or union without type parameters, *nest* 1 deep. A
+type with parts nests one deeper than the deepest of them: its type arguments,
+its elements, what it points to, or its parameters and result. `Wrap<u32>` and
+`(u32, bool)` nest 2 deep. The parts of a trait-value type include the types
+that its bounds name. The type arguments of a closure's type are all type
+parameters that its body may use, the types of closure parameters among them.
 
 The program needs an instance of every function, used or not, in which each
-type parameter stands for itself as a type that nests 1 deep. It also needs
-one of every default method for each implementation that inherits it. In these,
-an associated type of a type parameter is another unknown type that nests 1
-deep, and so is a type introduced by taking a trait value apart. A call of a
-method of an unknown type needs nothing there. What it needs counts where the
-type is known.
+type parameter stands for an *unknown type*. It also needs one of every default
+method for each implementation that inherits it and meets the method's own
+bounds. An unknown type nests 1 deep. These are unknown types too:
+
+- an associated type of an unknown type, unless a bound says which type it is;
+- a type that is introduced by taking a trait value apart;
+- a type parameter of a method in a trait value's member table, which holds one
+  body for all of them.
+
+A method call needs nothing if only a bound says that there is an
+implementation, and ending a value of an unknown type needs nothing. What they
+need counts where the type is known.
 
 So a function that leads back to itself at ever larger types is rejected. A
 runtime counter that would end the calls makes no difference. Recursion is
@@ -120,10 +128,12 @@ builds reject the same programs. The check reads the bodies of the functions
 called, also in other modules and packages, although a call is otherwise
 checked against the signature alone (`mod.check`). An implementation may also
 give up, with an error, on a program that needs one function with more than a
-million different lists of types.
+million different lists of types and numbers.
 
-A declared type may not lead back to itself at larger type arguments, whether
-it is used or not.
+A declared type may not lead back to itself, through the types that its fields
+hold or point to, at ever larger type arguments, as
+`struct Grow<T> { next: Ptr<Grow<(T, T)>> }` does. This is checked on the
+declarations alone, whether the type is used or not, and without a limit.
 
 r[core.check.impl.founded]
 Bound resolution and associated-type normalization must satisfy a static

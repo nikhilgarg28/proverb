@@ -6,14 +6,16 @@
 
 ## Summary
 
-A generic function may lead back to itself with a larger type, as long as no type
-nests more than 128 deep. Today every program in which that might happen is rejected,
-among them iterator adapters written as Rust writes them.
+A generic function may lead back to itself with a larger type, as long as the program
+needs no generic function at a type that nests more than 128 deep. Today every program
+in which a type might grow this way is rejected, among them iterator adapters written
+as Rust writes them.
 
 This replaces the text of `gen.recursion`. Every existing example keeps its outcome.
-Two kinds of program that are accepted today become errors: those that need a type
-nested more than 128 deep without any recursion, and those where the `drop` of a type
-needs ever larger types.
+Three kinds of program that are accepted today become errors. Two are described by the
+rule: a program that needs a generic function at a type nested more than 128 deep
+without any recursion, and one where the `drop` of a type needs ever larger types. The
+third needs more than a million types for one function, where the compiler may give up.
 
 The RFC reverses one sentence of the rule, which the owner accepted on 2026-12-02 as
 G4 of [core-generics-choices](../../issues/core-generics-choices.md): that no limit
@@ -70,24 +72,31 @@ sixfold.fold(0, Add {})
 // needs  Upto::fold<MapStep<MapStep<Add>>>, which calls no other `fold`
 ```
 
-`u32` nests 1 deep, `Wrap<u32>` 2 deep and `(Wrap<u32>, bool)` 3 deep. **A program is
+`u32` nests 1 deep, and so does any type without type parameters, whatever its fields.
+`Wrap<u32>` nests 2 deep and `(Wrap<u32>, bool)` 3 deep. **A program is
 rejected if it needs an instance with a type that nests more than 128 deep.** In the
 example the deepest type nests 3 deep.
 
 This finds every program whose instances don't end. A program names finitely many
-types and lengths, so only finitely many types nest at most 128 deep. Endless
+types and numbers, so only finitely many types nest at most 128 deep. Endless
 instances therefore need a deeper one at some point.
+
+That argument needs one thing: a program can't compute a const argument from a const
+parameter, as in `up<{ N + 1 }>`. `types.param.const` still allows it. The owner has
+since [decided against it](../decisions/rfc-0058-const-generics.md), and the compiler
+rejects it. If it comes back, it needs a rule of its own, because its numbers can grow
+without end while no type gets deeper.
 
 An instance needs all that its body can use, whether or not that code can run:
 functions it calls or takes the address of, operators, `for`, `?`, the `drop` of
-values that end, and the methods behind a trait value that it makes. Proofs and
-logical arguments are erased and take no part.
+values that end and of all that they hold, and the methods behind a trait value that it
+makes. Proofs and logical arguments are erased and take no part.
 
 ### Functions on their own
 
 A function that can never work should be an error where it is declared, not where
 somebody first calls it. So every function is also checked by itself, used or not. Its
-type parameters then stand for types that nest 1 deep:
+type parameters then stand for unknown types, which nest 1 deep:
 
 ```proverb-loose
 fn deep<T>(again: bool, x: T) -> u32 {
@@ -96,9 +105,9 @@ fn deep<T>(again: bool, x: T) -> u32 {
 ```
 
 Some calls can't be judged there. `s.next()` below belongs to a type that only the
-caller knows, so what it needs counts where `S` is known. `S::Next` is some type, and
-nests 1 deep as well. This program needs `run` for `Ping` and for `Pong`, and is
-accepted:
+caller knows, so what it needs counts where `S` is known. `S::Next` is an unknown type
+as well and nests 1 deep, unless a bound says which type it is. This program needs `run`
+for `Ping` and for `Pong`, and is accepted:
 
 ```proverb-loose
 fn run<S: State>(more: u32, s: S) -> u32 {
@@ -107,12 +116,24 @@ fn run<S: State>(more: u32, s: S) -> u32 {
 // Ping::Next is Pong, and Pong::Next is Ping
 ```
 
-A default method is checked for each implementation that inherits it.
+A call counts at once if its implementation is known even though a type isn't: one
+that covers every type, such as `derive impl<T> Relay for T`, is used for an unknown
+type too.
+
+A default method is checked for each implementation that inherits it. An
+implementation that doesn't meet a bound on the method itself, such as
+`where Self: Small`, can't use the method and is left out.
+
+Behind a trait value, a method with type parameters of its own has one body for all
+callers. Its parameters are unknown types there, so a call through a trait value needs
+that one body and no more.
 
 ### Closures
 
 A closure's type has as its arguments all type parameters of the function and the
-implementation around it, whether it uses them or not. It is so in Rust as well. This
+implementation around it, `Self` in a default method among them, whether it uses them
+or not. It is so in Rust as well. (`gen.any.closed` is about something else, and counts
+only what a closure mentions.) This
 matters where two functions pass each other closures:
 
 ```proverb-loose
@@ -140,7 +161,14 @@ can count in binary with its types, for example, and needs about 2^128 of them b
 one nests too deep. Such a program only exists to break a compiler. So that the check
 always ends in practice, the compiler may give up when one function is needed with
 more than a million different types. This is a limit of the compiler, as running out
-of memory is.
+of memory is. `small-types-without-end` below is rejected this way in practice.
+
+### Declared types
+
+A declared type may not lead back to itself at ever larger types either, as
+`struct Grow<T> { next: Ptr<Grow<(T, T)>> }` does. That part of the rule keeps its
+meaning and its check: it looks at the declarations alone, and has no limit. Only its
+wording is new, because today's rule names it in half a sentence.
 
 ### The error
 
@@ -159,9 +187,14 @@ another package, the error is at the last call before it in this one.
 
 | Rule | Examples |
 |---|---|
-| `gen.recursion` | `litmus/gen-recursion/address-grows.reject.prvb`, `litmus/gen-recursion/closure-in-generic-function.reject.prvb`, `litmus/gen-recursion/depth-limit.accept.prvb`, `litmus/gen-recursion/depth-limit.reject.prvb`, `litmus/gen-recursion/drop-grows-and-ends.accept.prvb`, `litmus/gen-recursion/drop-grows.reject.prvb`, `litmus/gen-recursion/endless-as-used.reject.prvb`, `litmus/gen-recursion/ends-as-used.accept.prvb`, `litmus/gen-recursion/grows-two-ways.reject.prvb`, `litmus/gen-recursion/grows-whatever-the-caller.reject.prvb`, `litmus/gen-recursion/grows-without-recursion.accept.prvb`, `litmus/gen-recursion/inherited-default-grows.reject.prvb`, `litmus/gen-recursion/leaf-with-own-chain.accept.prvb`, `litmus/gen-recursion/many-small-types.accept.prvb`, `litmus/gen-recursion/nested-closures.accept.prvb`, `litmus/gen-recursion/next-type-by-trait.accept.prvb`, `litmus/gen-recursion/part-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-shrinks.accept.prvb`, `litmus/gen-recursion/small-types-without-end.reject.prvb`, `litmus/gen-recursion/type-that-doubles.accept.prvb` |
+| `gen.recursion` | `litmus/gen-recursion/address-grows.reject.prvb`, `litmus/gen-recursion/closure-in-generic-function.reject.prvb`, `litmus/gen-recursion/declared-type-grows.reject.prvb`, `litmus/gen-recursion/depth-limit.accept.prvb`, `litmus/gen-recursion/depth-limit.reject.prvb`, `litmus/gen-recursion/drop-grows-and-ends.accept.prvb`, `litmus/gen-recursion/drop-grows.reject.prvb`, `litmus/gen-recursion/endless-as-used.reject.prvb`, `litmus/gen-recursion/ends-as-used.accept.prvb`, `litmus/gen-recursion/grows-two-ways.reject.prvb`, `litmus/gen-recursion/grows-whatever-the-caller.reject.prvb`, `litmus/gen-recursion/grows-without-recursion.accept.prvb`, `litmus/gen-recursion/implementation-for-all-types-grows.reject.prvb`, `litmus/gen-recursion/inherited-default-grows.reject.prvb`, `litmus/gen-recursion/leaf-with-own-chain.accept.prvb`, `litmus/gen-recursion/many-small-types.accept.prvb`, `litmus/gen-recursion/nested-closures.accept.prvb`, `litmus/gen-recursion/next-type-by-trait.accept.prvb`, `litmus/gen-recursion/part-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-shrinks.accept.prvb`, `litmus/gen-recursion/small-types-without-end.reject.prvb`, `litmus/gen-recursion/type-by-trait-argument-grows.reject.prvb`, `litmus/gen-recursion/type-that-doubles.accept.prvb` |
 
 The six examples of RFC 0007 keep their outcomes, and their errors keep their places.
+
+Two parts of the rule have no example, because the compiler can't build such programs
+yet: a default method with a bound on `Self`, and a method with type parameters of its
+own behind a trait value. Operators, `for` and `?` have none either. They have become
+method calls when the check runs.
 
 ## Interactions
 
@@ -171,18 +204,19 @@ The six examples of RFC 0007 keep their outcomes, and their errors keep their pl
 | Contracts, logic and proofs | None. `logic.fn.total` and `core.check.generic-logic` govern the recursion of proofs. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None. A development build shares one body among instances and rejects the same programs. |
-| Modules, compilation and caching | The check reads the bodies of called functions, in other packages too, as today's rule does. Editing a body can therefore change whether a use elsewhere is accepted, although a call is otherwise checked against the signature alone (`mod.check`). The rule now says so. |
+| Modules, compilation and caching | Release builds keep compiling one copy per instance (`gen.compile`). The check reads the bodies of called functions, in other packages too, as today's rule does. Editing a body can therefore change whether a use elsewhere is accepted, although a call is otherwise checked against the signature alone (`mod.check`). The rule now says so. |
 | C interoperability | None. An `extern` function has no body and needs nothing. |
 | Diagnostics | P0237 keeps its code. Its page gets the new messages. |
+| Termination of implementations and finite types | None. RFCs 0044 and 0045 judge declarations by form and need no limit on depth. They stay as they are. |
 | Trust model and Lean model | Nothing trusts this check. It only makes sure that compiling ends. The Lean model's check changes with the compiler's, and the two are compared on the examples. |
 
 ### Cost
 
 The compiler doesn't have to follow the instances of every program. It first estimates
 how deep the type for each type parameter can get, from the functions alone, taking a
-method called on a type parameter to be that of any implementation. Only functions for
-which the estimate passes 128 are followed with their real types. The outcome is the
-same.
+method called on a type parameter to be that of any implementation, and an associated
+type to be the deepest that any implementation gives. Only functions for which the
+estimate passes 128 are followed with their real types. The outcome is the same.
 
 The trial ran on every program in `litmus/`, `examples/`, `perf/` and the standard
 library. 1,336 programs are accepted by today's check. All of them stay accepted. The
@@ -192,17 +226,17 @@ without following it.
 | Best time in the trial | Time |
 |---|---|
 | Today's check, small program | 10.0 ms |
-| New check: reading all functions | 4.5 ms |
-| New check: the estimate | 1.7 ms |
+| New check: reading all functions | 4.3 ms |
+| New check: the estimate | 1.8 ms |
 | New check: following every instance of a small program and the standard library (7,100), although the estimate makes it unnecessary | 1.6 ms |
 | Following 400 chains of 5 adapters (2,800 instances) | 0.5 ms |
 | Rejecting an endless program | 0.1 to 0.3 ms |
-| Giving up after a million instances | 1.5 to 3.5 s |
+| Giving up after a million instances | 1.4 to 3.5 s |
 
 Reading and estimating the standard library's own functions, nearly all of the first
 two rows, can be stored with the library. When its adapters have a `fold` of their
 own, programs with iterator chains will be followed. The fourth row shows what that
-costs at most: about 0.2 µs for each instance that a release build compiles.
+costs: about 0.2 µs for each instance that a release build compiles.
 
 ### What stays as it is
 
@@ -213,7 +247,9 @@ doesn't change that.
 ## Alternatives
 
 - **Keep today's rule.** Iterator chains then need another design, such as a step that
-  may give nothing. It stays 7 to 23 times slower than Rust for `chain` and `flat_map`.
+  may give nothing. It stayed 7 to 23 times slower than
+  Rust for `chain` and `flat_map` in the measurements behind the owner's
+  [choice](../decisions/adapters-fold-as-in-rust.md).
 - **Allow growth where the receiver shrinks**, judged by form. This accepts `Map`
   above. It rejects an iterator whose own `fold` builds another chain
   (`leaf-with-own-chain`), because its form doesn't say that the receiver got smaller.
