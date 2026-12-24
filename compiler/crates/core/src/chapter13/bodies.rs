@@ -16,6 +16,9 @@ use std::{
 };
 
 type Named = (String, Stmt);
+/// A body with its name. Elaboration, the program and what a check knows of
+/// the program before it hold the same ones.
+pub type SharedBody = Arc<Named>;
 
 pub(crate) struct Mapped {
     name: String,
@@ -28,7 +31,7 @@ pub(crate) struct Mapped {
 
 #[derive(Clone)]
 pub(crate) enum Row {
-    Local(Arc<Named>),
+    Local(SharedBody),
     Image(Arc<Mapped>),
 }
 
@@ -50,6 +53,12 @@ impl Row {
                 .expect("checked toolchain body round-trips");
                 Box::new((v.name.clone(), body))
             }),
+        }
+    }
+    fn shared(&self) -> SharedBody {
+        match self {
+            Self::Local(v) => v.clone(),
+            Self::Image(_) => Arc::new(self.get().clone()),
         }
     }
     fn local(&mut self) -> &mut Named {
@@ -132,8 +141,18 @@ impl Bodies {
     pub fn find_mut(&mut self, mut f: impl FnMut(&Named) -> bool) -> Option<&mut Named> {
         self.0.find_mut(|r| f(r.get())).map(Row::local)
     }
-    pub fn push(&mut self, v: Named) {
-        self.0.push(Row::Local(Arc::new(v)))
+    pub fn push(&mut self, v: impl Into<SharedBody>) {
+        self.0.push(Row::Local(v.into()))
+    }
+    pub fn shared(&self, i: usize) -> SharedBody {
+        self.0[i].shared()
+    }
+    pub(crate) fn shared_after(&self, skip: usize) -> impl Iterator<Item = SharedBody> {
+        (skip..self.len()).map(|i| self.shared(i))
+    }
+    /// Replace a row without a copy of the one that others share.
+    pub fn set(&mut self, i: usize, v: SharedBody) {
+        self.0[i] = Row::Local(v)
     }
     /// Take away a body that no library shares. The last one stands in its
     /// place then.

@@ -7433,7 +7433,7 @@ struct Snapshot {
     // even when all declaration rows are identical.
     defined: std::sync::Arc<super::functions::Directory>,
     reads: Dependencies,
-    bodies: crate::intern::FxMap<String, Stmt>,
+    bodies: crate::intern::FxMap<String, super::SharedBody>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
     solutions: crate::intern::FxMap<String, BodyFills>,
@@ -7570,6 +7570,12 @@ impl Session {
 }
 
 impl Snapshot {
+    /// Whether the program had this body, under the same name.
+    fn has_body(&self, body: &super::functions::Body) -> bool {
+        (self.bodies.get(body.name))
+            .is_some_and(|old| std::ptr::eq(&old.1, body.body) || old.1 == *body.body)
+    }
+
     fn capture(
         st: &Store,
         p: &Program,
@@ -7597,7 +7603,8 @@ impl Snapshot {
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
         };
-        let bodies = p.bodies.iter_after(prefix).cloned().collect();
+        let bodies = p.bodies.shared_after(prefix);
+        let bodies = bodies.map(|body| (body.0.clone(), body)).collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -8071,19 +8078,19 @@ impl Placement {
         let moved = self
             .moved
             .iter()
-            .map(|&(to, from)| (to, bodies[from].clone()));
+            .map(|&(to, from)| (to, bodies.shared(from)));
         let moved: Vec<_> = moved.collect();
         while bodies.len() > given.len() {
             bodies.swap_remove(bodies.len() - 1);
         }
         for i in bodies.len()..given.len() {
-            bodies.push(given[i].clone());
+            bodies.push(given.shared(i));
         }
         for &i in &self.checked {
-            bodies[i] = given[i].clone();
+            bodies.set(i, given.shared(i));
         }
         for (i, body) in moved {
-            bodies[i] = body;
+            bodies.set(i, body);
         }
     }
 }
@@ -8399,15 +8406,15 @@ impl Session {
             .collect();
         let mut bodies_changed = std::collections::HashSet::new();
         for (&i, &new) in &checks {
-            let (name, stmt) = &p.bodies[i];
+            let name = p.bodies.name(i);
             let before = old.solutions.remove(name);
             // A fresh judgment for the same syntax can keep its lowering
             // when all filled terms are unchanged too.
-            if new || !retyped.is_empty() || before.as_ref() != fresh.get(name.as_str()).copied() {
-                bodies_changed.insert(name.clone());
+            if new || !retyped.is_empty() || before.as_ref() != fresh.get(name).copied() {
+                bodies_changed.insert(name.to_owned());
             }
             if new {
-                old.bodies.insert(name.clone(), stmt.clone());
+                old.bodies.insert(name.to_owned(), p.bodies.shared(i));
             }
             old.reads.remove(name);
         }
@@ -8617,10 +8624,7 @@ fn check_program_bodies(
         let graph = same_set
             && delta.signatures.is_empty()
             && bodies.iter().all(|b| {
-                b.checked
-                    || !b.sig.erased
-                    || matches!(b.slot, Slot::Erased(_))
-                    || old.bodies.get(b.name) == Some(b.body)
+                b.checked || !b.sig.erased || matches!(b.slot, Slot::Erased(_)) || old.has_body(b)
             });
         Some((delta, declarations, graph))
     });
@@ -8671,7 +8675,7 @@ fn check_program_bodies(
                 // row, including its body. Ordinary bodies compare by name.
                 if matches!(job.slot, Slot::Erased(_))
                     || (erased_graph_reused && job.sig.erased)
-                    || old.bodies.get(job.name) == Some(job.body)
+                    || old.has_body(job)
                 {
                     if delta.affects(job, &old.reads) {
                         invalidated.push(job.name);
@@ -8682,8 +8686,8 @@ fn check_program_bodies(
                     if let Some(terms) = old.solutions.get(job.name) {
                         replay.push((job.slot, terms.clone()));
                     }
-                } else {
-                    changed.push((job.name, job.body));
+                } else if let Slot::Ordinary(i) = job.slot {
+                    changed.push(i);
                 }
             }
         }
@@ -8722,9 +8726,10 @@ fn check_program_bodies(
             }
             if !admission_reused || !delta.unchanged() || !changed.is_empty() {
                 old.lineage = st.lineage();
-                for (name, body) in changed {
-                    edits.insert(name.to_owned());
-                    old.bodies.insert(name.to_owned(), body.clone());
+                for i in changed {
+                    let body = p.bodies.shared(i);
+                    edits.insert(body.0.clone());
+                    old.bodies.insert(body.0.clone(), body);
                 }
             }
             if old.bodies.len() != p.bodies.len() - prefix {

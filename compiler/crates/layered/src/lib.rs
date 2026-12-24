@@ -735,6 +735,10 @@ impl<T: Clone> LayeredVec<T> {
         self.own.edit().push(item)
     }
 
+    pub fn set(&mut self, i: usize, item: T) {
+        self[i] = item
+    }
+
     /// Take away an item added after the base. The last one stands in its
     /// place then.
     pub fn swap_remove(&mut self, i: usize) -> T {

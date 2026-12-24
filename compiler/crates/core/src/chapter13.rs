@@ -23,7 +23,7 @@
 pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
-pub use bodies::Bodies;
+pub use bodies::{Bodies, SharedBody};
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;

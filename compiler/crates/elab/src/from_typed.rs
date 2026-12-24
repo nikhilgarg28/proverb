@@ -24,6 +24,7 @@ use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use std::fmt;
 use std::mem;
+use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -1719,7 +1720,7 @@ impl Elaborated {
                     pair.body.ids(m);
                 }
                 if let Some(b) = &mut f.body {
-                    b.ids(m);
+                    Arc::make_mut(b).1.ids(m);
                 }
                 f.prims.values_mut().for_each(|s| s.ids(m));
             }
@@ -1762,8 +1763,9 @@ pub struct ElabFn {
     adapter: Option<Box<restate::Adapter>>,
     pub name: String,
     pub sig: c::FnSig,
-    pub body: Option<c::Stmt>,
-    pub origins: Origins,
+    /// With the function's name, as a program has it.
+    pub body: Option<c::SharedBody>,
+    pub origins: Arc<Origins>,
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, c::FnSig>,
@@ -1934,10 +1936,10 @@ fn elaborate_with_reads(
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
                 adapter,
-                name,
                 sig,
-                body,
-                origins,
+                body: body.map(|body| Arc::new((name.clone(), body))),
+                name,
+                origins: Arc::new(origins),
                 prims,
                 strings,
                 sig_holes,
@@ -2621,7 +2623,7 @@ pub struct FnOrigins {
     pub name: String,
     pub file: u32,
     pub decl: t::NodeId,
-    pub origins: Origins,
+    pub origins: Arc<Origins>,
     /// What the body may leave unused (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
     proof_result: Option<t::NodeId>,
@@ -2640,7 +2642,7 @@ pub(crate) struct ContractOrigins {
 }
 
 /// The proofs in a logic fn's body with the propositions stated for them.
-type ProofSites = Option<std::sync::Arc<[ProofSite]>>;
+type ProofSites = Option<Arc<[ProofSite]>>;
 
 /// A proof written for a stated proposition, as it is before its holes are
 /// filled.
@@ -2904,7 +2906,7 @@ pub(crate) fn elaborate_program_over(
                     name: path,
                     file: d.file,
                     decl: d.node,
-                    origins: Origins::default(),
+                    origins: Arc::default(),
                     proof_result,
                     proof_sites: def.proof_sites.clone(),
                     logical_bindings,
@@ -2939,7 +2941,7 @@ pub(crate) fn elaborate_program_over(
                     p.bodies.push((origins.name, body));
                 }
                 if let Some(b) = body {
-                    p.bodies.push((name.clone(), b));
+                    p.bodies.push(b);
                 }
                 // A restatement adapter occupies the preceding slot.
                 if !sig_holes.is_empty() {

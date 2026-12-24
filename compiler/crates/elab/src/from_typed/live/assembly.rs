@@ -8,6 +8,7 @@ use crate::entry::{self, Functions};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 /// Where a session keeps each function. Later stages name a function by its
@@ -19,25 +20,32 @@ use std::collections::HashSet;
 pub(super) struct Places(FxMap<String, usize>);
 
 /// A table of a program: the library's rows, then one for each name.
-trait Table: std::ops::IndexMut<usize, Output: Sized> {
+trait Table: std::ops::Index<usize, Output: Sized> {
+    /// What it takes a row from.
+    type Row: Borrow<Self::Output>;
     fn name(row: &Self::Output) -> &str;
     fn len(&self) -> usize;
-    fn push(&mut self, row: Self::Output);
+    fn push(&mut self, row: Self::Row);
+    fn set(&mut self, i: usize, row: Self::Row);
     /// Take a row away. The last one stands in its place then.
     fn take(&mut self, i: usize);
 }
 
 macro_rules! tables {
-    ($($table:ty { $row:pat => $name:expr })+) => {$(
+    ($($table:ty [$given:ty] { $row:pat => $name:expr })+) => {$(
         impl Table for $table {
+            type Row = $given;
             fn name($row: &Self::Output) -> &str {
                 $name
             }
             fn len(&self) -> usize {
                 self.len()
             }
-            fn push(&mut self, row: Self::Output) {
+            fn push(&mut self, row: Self::Row) {
                 self.push(row)
+            }
+            fn set(&mut self, i: usize, row: Self::Row) {
+                self.set(i, row)
             }
             fn take(&mut self, i: usize) {
                 self.swap_remove(i);
@@ -47,10 +55,10 @@ macro_rules! tables {
 }
 
 tables! {
-    c::Signatures { (name, _) => name }
-    c::Bodies { (name, _) => name }
-    LayeredVec<c::StaticDecl> { row => &row.name }
-    LayeredVec<FnOrigins> { row => &row.name }
+    c::Signatures [(String, c::FnSig)] { (name, _) => name }
+    c::Bodies [c::SharedBody] { (name, _) => name }
+    LayeredVec<c::StaticDecl> [c::StaticDecl] { row => &row.name }
+    LayeredVec<FnOrigins> [FnOrigins] { row => &row.name }
 }
 
 impl Places {
@@ -97,15 +105,16 @@ impl Places {
     /// Put the rows `now` into a table, each at the place of its name, and
     /// take those away whose names are `gone`. The table has a place for
     /// each name that stands, and a name can go and come back at once.
-    fn revise<T: Table>(&mut self, table: &mut T, gone: &[&str], now: Vec<T::Output>) {
+    fn revise<T: Table>(&mut self, table: &mut T, gone: &[&str], now: Vec<T::Row>) {
         let library = table.len() - self.0.len();
         let mut new = Vec::new();
         let mut back = HashSet::new();
         for row in now {
-            match self.0.get(T::name(&row)) {
+            let name = T::name(row.borrow());
+            match self.0.get(name) {
                 Some(place) => {
-                    back.insert(T::name(&row).to_owned());
-                    table[library + place] = row;
+                    back.insert(name.to_owned());
+                    table.set(library + place, row);
                 }
                 None => new.push(row),
             }
@@ -115,10 +124,10 @@ impl Places {
         free.sort_unstable();
         let mut free = free.into_iter();
         for row in new {
-            let name = T::name(&row).to_owned();
+            let name = T::name(row.borrow()).to_owned();
             let place = match free.next() {
                 Some(place) => {
-                    table[library + place] = row;
+                    table.set(library + place, row);
                     place
                 }
                 None => {
@@ -425,11 +434,8 @@ impl ElaborationCache {
         left.extend(headers.before.iter().map(|(name, _)| name.as_str()));
         self.functions.revise(&mut program.fns, &left, rows);
         let bodies = lowered.iter().map(|new| {
-            let f = function(&new.item);
-            (
-                f.name.clone(),
-                f.body.clone().expect("a function with a body"),
-            )
+            let body = function(&new.item).body.as_ref();
+            body.expect("a function with a body").clone()
         });
         let left: Vec<_> = (headers.before.iter())
             .map(|(name, _)| name.as_str())
@@ -460,7 +466,7 @@ impl ElaborationCache {
             for (function, (name, sig, body)) in now.unwrap_or_default() {
                 old.extend(assembly.entries.insert(function, name.clone()));
                 sigs.push((name.clone(), sig));
-                bodies.push((name, body));
+                bodies.push(Arc::new((name, body)));
             }
             let old: Vec<_> = old.iter().map(String::as_str).collect();
             self.functions.revise(&mut program.fns, &old, sigs);

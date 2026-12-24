@@ -233,6 +233,9 @@ impl Signatures {
     pub fn push(&mut self, row: Named) {
         self.local.push(row)
     }
+    pub fn set(&mut self, i: usize, row: Named) {
+        self[i] = row
+    }
     /// Take away a row that no library shares. The last one stands in its
     /// place then.
     pub fn swap_remove(&mut self, i: usize) {
