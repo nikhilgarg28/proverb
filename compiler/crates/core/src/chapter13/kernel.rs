@@ -4562,9 +4562,13 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    /// The logical variables of the type parameters in scope.
+    /// The logical variables of the type parameters in scope: those of every
+    /// parameter and its bounds' associated types, and then the bounds'
+    /// dictionaries, whose types may name any of them
+    /// (`Kernel.scopeContext`).
     pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
+        let mut dicts = vec![];
         for a in &self.scope {
             out.extend(type_var_context(st, self.usize(), &a.name));
             let me = Ty::Param {
@@ -4615,7 +4619,7 @@ impl<'p> Kernel<'p> {
                         .collect();
                     // a supertrait's dictionary is the slot of that
                     // application among the parameter's bounds
-                    let dicts = super_dicts_at(t, &me, &b.args)
+                    let supers = super_dicts_at(t, &me, &b.args)
                         .iter()
                         .map(|s| {
                             let slot = slots
@@ -4626,15 +4630,16 @@ impl<'p> Kernel<'p> {
                         })
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
-                    out.push((
+                    dicts.push((
                         dict_name(&a.name, &key),
                         LogicalTy::Ty {
-                            r#type: dict_ty(st, t, model, args, assocs, dicts),
+                            r#type: dict_ty(st, t, model, args, assocs, supers),
                         },
                     ));
                 }
             }
         }
+        out.extend(dicts);
         out
     }
 

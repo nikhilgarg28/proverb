@@ -3128,6 +3128,10 @@ impl Types<'_> {
         args: &[t::TyId],
         n: &str,
     ) -> R<c::TmTree> {
+        // a supertrait's associated type is that of the same receiver
+        if let Some((s, m)) = super::super_assoc(n) {
+            return self.assoc_term(node, a, s, &[], m);
+        }
         // a type argument's snapshot type, which the bound's argument fixes
         if let Some(i) = super::argument_snapshot(n) {
             let Some(&u) = args.get(i) else {
@@ -3290,6 +3294,10 @@ impl Types<'_> {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
                 continue;
             }
+            if let Some((s, m)) = super::super_assoc(n) {
+                assocs.push(self.super_assoc_value(node, i, s, m)?);
+                continue;
+            }
             if let Some(k) = super::argument_snapshot(n) {
                 let Some(&u) = tr.args.get(k) else {
                     return unsupported(node, "an implementation without its trait's arguments");
@@ -3354,15 +3362,9 @@ impl Types<'_> {
                 t::ImplRef::Impl {
                     path, args, impls, ..
                 } => {
-                    self.witness_selected(
-                        node,
-                        self.d.path_of(*path),
-                        &[i.self_ty],
-                        args,
-                        impls,
-                        None,
-                    )?
-                    .0
+                    let path = self.d.path_of(*path);
+                    self.witness_selected(node, path, &[i.self_ty], args, impls, None)?
+                        .0
                 }
                 t::ImplRef::Bound(by, ty) => self.bound_witness(node, by, *ty, None)?.1,
                 _ => {
@@ -3427,6 +3429,49 @@ impl Types<'_> {
         Ok((w, assocs))
     }
 
+    /// The value the implementation `i` has for the associated type `m` of
+    /// its trait's supertrait `s`, as `s`'s interface takes it.
+    fn super_assoc_value(
+        &self,
+        node: t::NodeId,
+        i: &t::ImplDecl,
+        s: &str,
+        m: &str,
+    ) -> R<c::TmTree> {
+        if let Some(u) = super::super_type(self.d, i, s, m) {
+            return self.image(node, u);
+        }
+        // one that `s`'s interface hides, or a family: from the witness of
+        // what meets `s` here
+        let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
+            return unsupported(
+                node,
+                "an implementation not known to meet its trait's supertraits",
+            );
+        };
+        let at = (self.env.interfaces.get(s)).and_then(|si| si.assocs.iter().position(|n| n == m));
+        let Some(at) = at else {
+            return unsupported(node, "a supertrait's associated type in logic");
+        };
+        match r {
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let path = self.d.path_of(*path);
+                let (_, mut values) =
+                    self.witness_selected(node, path, &[i.self_ty], args, impls, None)?;
+                Ok(values.swap_remove(at))
+            }
+            t::ImplRef::Bound(by, ty) => {
+                let (mut args, _) = self.bound_witness(node, by, *ty, None)?;
+                Ok(args.swap_remove(1 + by.args.len() + at))
+            }
+            t::ImplRef::Builtin { .. } => {
+                unsupported(node, "a supertrait met by a built-in implementation")
+            }
+        }
+    }
+
     /// What a trait's statement of a law names, at the implementation
     /// `imp` of the trait `tr`: each of the trait's parameters (the
     /// receiver's model, the trait's arguments and associated types) and
@@ -3487,14 +3532,22 @@ impl Types<'_> {
             for j in self.dict_order(&trs) {
                 let (tr, fixed) = &bounds[j];
                 let index = bounds[..j].iter().filter(|(i, _)| i == tr).count();
+                let runtime_a = runtime.is_some_and(|r| r.contains(a));
                 let Some(iface) = self.env.interfaces.get(tr) else {
+                    for n in self.open_assocs(tr, fixed) {
+                        let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
+                        match runtime_a {
+                            true => out.extend(type_vars(&x)),
+                            false => out.push(k::model_name(&x)),
+                        }
+                    }
                     continue;
                 };
-                let runtime_a = runtime.is_some_and(|r| r.contains(a));
                 for n in iface.assocs.iter().filter(|n| {
                     !fixed.contains(n)
                         && super::argument_snapshot(n).is_none()
                         && super::assoc_snapshot(n).is_none()
+                        && super::super_assoc(n).is_none()
                 }) {
                     let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
                     if runtime_a {
@@ -3514,10 +3567,23 @@ impl Types<'_> {
         out
     }
 
+    /// The associated types that a bound on the trait `tr`, which has no
+    /// interface, leaves open: it fixes `fixed`. A generic logic fn takes
+    /// each as it takes those of a trait with one.
+    fn open_assocs<'b>(
+        &'b self,
+        tr: &str,
+        fixed: &'b [String],
+    ) -> impl Iterator<Item = &'b String> + 'b {
+        let all = self.env.trait_assocs.get(tr).map_or(&[][..], |ns| ns);
+        all.iter().filter(move |n| !fixed.contains(n))
+    }
+
     /// The order of a type parameter's bounds, on the traits `trs`, that
     /// its binders take (`generic_binders`), as Core's scope gives them
     /// (`Kernel.dictOrder`): each bound after the bounds whose
-    /// dictionaries its trait's interface takes, otherwise as written.
+    /// dictionaries or associated types its trait's interface takes,
+    /// otherwise as written.
     pub(super) fn dict_order(&self, trs: &[&str]) -> Vec<usize> {
         fn visit(tys: &Types<'_>, trs: &[&str], j: usize, fuel: usize, out: &mut Vec<usize>) {
             if out.contains(&j) {
@@ -3526,8 +3592,10 @@ impl Types<'_> {
             if fuel > 0
                 && let Some(iface) = tys.env.interfaces.get(trs[j])
             {
-                for (s, _) in &iface.supers {
-                    if let Some(i) = trs.iter().position(|t| t == s) {
+                let typed = iface.assocs.iter().filter_map(|n| super::super_assoc(n));
+                let supers = iface.supers.iter().map(|(s, _)| s.as_str());
+                for s in supers.chain(typed.map(|(s, _)| s)) {
+                    if let Some(i) = trs.iter().position(|t| *t == s) {
                         visit(tys, trs, i, fuel - 1, out);
                     }
                 }
@@ -7422,7 +7490,44 @@ impl Types<'_> {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
+                let runtime_name = runtime.is_some_and(|r| r.contains(name));
                 let Some(iface) = self.env.interfaces.get(tr) else {
+                    for n in self.open_assocs(tr, fixed) {
+                        let terms = match r {
+                            t::ImplRef::Impl {
+                                path, args, impls, ..
+                            } => {
+                                let p = self.d.path_of(*path);
+                                self.assoc_terms_selected(node, p, args, impls, interface, n)?
+                            }
+                            t::ImplRef::Bound(by, ty) => {
+                                let Some(a) = self.bound_param(*ty) else {
+                                    return unsupported(
+                                        node,
+                                        "a bound met by a `where` bound in logic",
+                                    );
+                                };
+                                let by_tr = self.d.path_of(by.r#trait);
+                                match self.assoc_binding(a, by_tr, &by.args, n) {
+                                    Some(u) => self.type_arg_terms(node, u)?,
+                                    None => {
+                                        let u = self.assoc_term(node, a, by_tr, &by.args, n)?;
+                                        self.assoc_terms_of_bound(node, u)?
+                                    }
+                                }
+                            }
+                            t::ImplRef::Builtin { .. } => {
+                                return unsupported(
+                                    node,
+                                    "an associated type of a built-in implementation",
+                                );
+                            }
+                        };
+                        match runtime_name {
+                            true => out.extend(terms),
+                            false => out.push(terms[1].clone()),
+                        }
+                    }
                     chunks.push(out);
                     continue;
                 };
@@ -7434,14 +7539,15 @@ impl Types<'_> {
                         .iter()
                         .zip(assocs)
                         .filter(|(n, _)| {
-                            !fixed.contains(n) && super::argument_snapshot(n).is_none()
+                            !fixed.contains(n)
+                                && super::argument_snapshot(n).is_none()
+                                && super::super_assoc(n).is_none()
                         })
                         .map(|(_, u)| u)
                         .collect::<Vec<_>>()
                 };
                 // a run-time parameter's open associated types: their
                 // four terms each, and no binder for a hidden snapshot type
-                let runtime_name = runtime.is_some_and(|r| r.contains(name));
                 let open: Vec<&String> = iface
                     .assocs
                     .iter()
@@ -7539,12 +7645,31 @@ impl Types<'_> {
                 let b = &q.bounds[j];
                 let tr = trs[j];
                 let index = trs[..j].iter().filter(|other| **other == tr).count();
+                let runtime_q = is_runtime(q);
                 let Some(iface) = self.env.interfaces.get(tr) else {
+                    let fixed: Vec<String> = b.bindings.iter().map(|(n, _)| n.clone()).collect();
+                    for n in self.open_assocs(tr, &fixed) {
+                        if self
+                            .env
+                            .indexed_assocs
+                            .get(tr)
+                            .is_some_and(|x| x.contains(n))
+                        {
+                            return unsupported(
+                                node,
+                                "an associated type with logical parameters, of a logic fn's type parameter",
+                            );
+                        }
+                        let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
+                        match runtime_q {
+                            true => out.extend(type_var_binders(self.env.pointer_width, &x)),
+                            false => out.push((x, c::TmTree::Sort { u: 1 })),
+                        }
+                    }
                     continue;
                 };
                 // a run-time parameter's dictionary is over its model
                 // variable, as Core's scope gives it (`Kernel.scopeContext`)
-                let runtime_q = is_runtime(q);
                 let me = match runtime_q {
                     true => k::model_name(&q.name),
                     false => q.name.clone(),
@@ -7574,6 +7699,12 @@ impl Types<'_> {
                             return unsupported(node, "a bound without its trait's arguments");
                         };
                         args.push(self.snapshot_type(node, u)?);
+                        continue;
+                    }
+                    // a supertrait's associated type, which that bound's own
+                    // binding or binder gives
+                    if super::super_assoc(n).is_some() {
+                        args.push(self.assoc_term(node, &q.name, tr, &b.args, n)?);
                         continue;
                     }
                     // an associated type's snapshot type: the bound's
