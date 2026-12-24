@@ -643,8 +643,8 @@ pub fn closure_parameter(
         Tokens::literal("()")
     };
     let interface = Tokens::ident(iface);
-    let generic = format!("$Closure{pos}_{}_{}", text.file, item.index());
-    let generic = Tokens::invented(generic, ty, text);
+    // Only the parameters of one function have to have different names.
+    let generic = Tokens::invented(format!("$Closure{pos}"), ty, text);
     let bound = crate::quote!([generic] ": ::std::ops::" [interface] "<" [args] [result] ">");
     let bound = bound.made_for(ty, text);
     let function = item.child(K::Ident)?;
