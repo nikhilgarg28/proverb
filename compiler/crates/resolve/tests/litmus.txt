@@ -1,6 +1,32 @@
+bytes-class/align-parameter-padding.reject.prvb: P0103 IntoBytes
+bytes-class/bool-field-any-bytes.reject.prvb: P0103 FromBytes
+bytes-class/bool-field.accept.prvb: P0103 TryFromBytes IntoBytes
+bytes-class/byte-order-other.reject.prvb: P0103
+bytes-class/byte-order.accept.prvb: P0103 P0101
+bytes-class/drop.reject.prvb: P0103 IntoBytes
+bytes-class/enum-payload-into.reject.prvb: P0103 IntoBytes
+bytes-class/extern-struct.accept.prvb: P0103 FromBytes IntoBytes
+bytes-class/generic-aligned.reject.prvb: P0103 IntoBytes
+bytes-class/generic-one-type.accept.prvb: P0103 IntoBytes
+bytes-class/generic-padding.reject.prvb: P0103 IntoBytes
+bytes-class/generic-without-bound.reject.prvb: P0103 FromBytes
+bytes-class/padding-from.accept.prvb: P0103 FromBytes
+bytes-class/padding-into.reject.prvb: P0103 IntoBytes
+bytes-class/payload-proof.reject.prvb: P0103 TryFromBytes
+bytes-class/plain-struct.accept.prvb: P0103 FromBytes IntoBytes
+bytes-class/pointer-field.reject.prvb: P0103 TryFromBytes
+bytes-class/proof-field.reject.prvb: P0103 TryFromBytes
+bytes-class/round-trip-over-limit.reject.prvb: P0103 P0103 IntoBytes TryFromBytes reads_one reads_bytes
+bytes-class/round-trip.accept.prvb: P0103 P0103 IntoBytes TryFromBytes layout_fits reads_one reads_bytes
+bytes-class/same-model-same-bytes.reject.prvb: P0103
+bytes-class/without-derive.reject.prvb: P0103
+bytes-class/without-repr.reject.prvb: P0103 FromBytes
+bytes-class/written-by-hand.reject.prvb: P0103 P0103 TryFromBytes List
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
+fn-contract/default-after-context.accept.prvb: P0103 layout_size
+fn-contract/result-type-from-context.accept.prvb: P0103 layout_size
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
@@ -14,6 +40,18 @@ gen-trait/bounded-equality-dispatch.reject.prvb: P0112 P0112 P0110
 gen-trait/interface-keyword.reject.prvb: P0017
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0103 Raw Read
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Raw Device
+layout-repr/align-by-own-size.reject.prvb: P0103
+layout-repr/align-by-parameter.accept.prvb: P0103 layout_size layout_align
+layout-repr/align-inside-option.accept.prvb: P0103 layout_size layout_align
+layout-repr/align-parameter-unknown.reject.prvb: P0103 layout_align
+layout-repr/align-raises.accept.prvb: P0103 layout_size layout_align
+layout-repr/c-offset-is-padded.reject.prvb: Row count
+layout-repr/c-struct.accept.prvb: P0103 layout_size Row count last
+layout-repr/c-union.accept.prvb: P0103 layout_size layout_align
+layout-repr/enum-tag-is-stored.accept.prvb: P0103 layout_size
+layout-repr/offset-of-a-proof.reject.prvb: Even h
+layout-repr/offset-without-repr.reject.prvb: Row count
+layout-repr/transparent-generic.accept.prvb: P0103 layout_size layout_align
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
@@ -133,6 +171,32 @@ perm-struct/remains-linear-dropped.reject.prvb: Remains
 static-class/static-literal-struct.accept.prvb: Literal
 text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
+transmute/bool-known.accept.prvb: P0103
+transmute/bool-unknown.reject.prvb: P0103
+transmute/char-above-surrogates.accept.prvb: P0103
+transmute/char-known.accept.prvb: P0103
+transmute/char-surrogate.reject.prvb: P0103
+transmute/enum-tags-in-a-row.accept.prvb: P0103 TryFromBytes
+transmute/generic-any-bytes.accept.prvb: P0103 FromBytes layout_size
+transmute/generic-size-unknown.reject.prvb: P0103 IntoBytes FromBytes
+transmute/generic-some-bytes.reject.prvb: P0103 TryFromBytes layout_size
+transmute/int-to-float.accept.prvb: P0103
+transmute/packet.accept.prvb: P0103 FromBytes IntoBytes
+transmute/signed-to-bool.reject.prvb: P0103
+transmute/sizes-differ.reject.prvb: P0103
+transmute/target-from-context.accept.prvb: P0103
+transmute/target-not-fixed.reject.prvb: P0103
+transmute/try-bool.accept.prvb: P0103
+transmute/try-sizes-differ.reject.prvb: P0103
+transmute/two-bools-by-hand.accept.prvb: P0103 P0103 TryFromBytes List part layout_size bytes_len array_part IntoBytes
+transmute/two-bools.reject.prvb: P0103 TryFromBytes
+transmute/view-holds-the-place.reject.prvb: P0103
+transmute/view-mut-bool.reject.prvb: P0103
+transmute/view-mut-row.accept.prvb: P0103 FromBytes IntoBytes
+transmute/view-over-limit.reject.prvb: P0103
+transmute/view-page.accept.prvb: P0103 FromBytes IntoBytes
+transmute/view-slice.accept.prvb: P0103 layout_size
+transmute/view-unaligned.reject.prvb: P0103
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017

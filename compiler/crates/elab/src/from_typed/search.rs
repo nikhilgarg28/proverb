@@ -26,15 +26,17 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{ShapeView, Terms, View, instantiate, mk, shift, unshift};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
+use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq,
     bool_value, closed, each, eq_at, eq_parts, has_loose, head, head_const, is_const, is_nat,
     konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
-    under, value_parts,
+    under, used, value_parts,
 };
 use super::{deciders, decisions, equations as steps};
 
@@ -173,8 +175,7 @@ fn solve_grown(
     inner: &[(String, c::LogicalTy)],
     t: Tm,
 ) -> Option<Tm> {
-    let a = prop(t);
-    solve(k, st, inner, &a).or_else(|| models_step(k, st, l, inner, &a))
+    solve_new(k, st, l, inner, &prop(t), None, &mut None)
 }
 
 /// Both modes search the same visible facts. At an explicit or automatic
@@ -198,15 +199,15 @@ impl ProofSearch {
         }
     }
 
-    fn plans(&self) -> Option<&super::linear::Plans> {
+    pub(super) fn plans(&self) -> Option<&super::linear::Plans> {
         match self {
             Self::FactSearch => None,
             Self::WithPlans(plans) => Some(plans),
         }
     }
 
-    /// The fact whose two cases would each give what [`Self::solution`]
-    /// does not find, which the program can split ([`split_needed`]).
+    /// The fact whose two cases would each give what [`Self::check`] does
+    /// not find, which the program can split ([`split_needed`]).
     pub(super) fn split_needed(
         &self,
         id: u32,
@@ -215,33 +216,73 @@ impl ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<Tm> {
-        if super::holes::is_written(id) || super::holes::procedure(id).is_some() {
+        if super::holes::is_written(id) {
             return None;
         }
+        let aside = SetAside::of(k, st, l, a);
+        let (l, a) = aside.as_ref().map_or((l, a), |s| (&s.scope, &s.goal));
         split_needed(k, st, l, prop_of(a)?)
     }
 
+    /// The proof of `a` for the hole `id`, which `hole` is with its
+    /// request.
     pub(super) fn solution(
         &self,
         id: u32,
+        hole: Tm,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Result<Tm, Option<Why>> {
+        if super::holes::is_written(id) {
+            return written(id, k, st, l, a).ok_or(None);
+        }
+        if let View::App { .. } = st.tm_view(hole) {
+            return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
+        }
+        self.check(k, st, l, a).ok_or(None)
+    }
+
+    /// The strategy `check` (`logic.hole`): what fills a hole that asks for
+    /// no other.
+    pub(super) fn check(
+        &self,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<Tm> {
-        if super::holes::is_written(id) {
-            return written(id, k, st, l, a);
-        }
-        let plans = self.plans();
-        match super::holes::procedure(id) {
-            Some(proverb_typed::Procedure::Compute) => by_compute(st, prop_of(a)?),
-            Some(proverb_typed::Procedure::Linear) => {
-                super::linear::prove_id(k, st, l, prop_of(a)?, plans).ok()
-            }
-            None => solve_whole(k, st, l, a, plans, &mut None)
-                .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans)),
-        }
+        check(self.plans(), k, st, l, a, &mut None)
     }
+}
+
+fn check(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    if let Some(aside) = SetAside::of(k, st, l, a) {
+        let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
+        return aside.restore(st, p);
+    }
+    check_scope(plans, k, st, l, a, failure)
+}
+
+/// [`check`] in a scope whose large proofs are set aside.
+fn check_scope(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    solve_whole(k, st, l, a, plans, failure)
+        .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans))
 }
 
 pub(super) const END_FACT: &str = "$end.";
@@ -328,7 +369,8 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
-/// The proof of `a` for the hole `id`, or why arithmetic did not find one.
+/// The proof of `a` for the hole `id`, which has no request, or why
+/// arithmetic did not find one.
 fn solve_id(
     plans: Option<&super::linear::Plans>,
     id: u32,
@@ -337,29 +379,20 @@ fn solve_id(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Result<Tm, Option<super::linear::GaveUp>> {
-    // Written proofs also have no procedure, but must never fall through
-    // to automatic search for another proof of the same proposition.
+    // A written proof must never fall through to automatic search for
+    // another proof of the same proposition.
     if super::holes::is_written(id) {
         return written(id, k, st, l, a).ok_or(None);
     }
-    if super::holes::procedure(id).is_none()
-        && let Some(p) = stored_comparison(k, st, l, a)
-    {
+    if let Some(p) = stored_comparison(k, st, l, a) {
         return Ok(p);
     }
     let mut failure = None;
-    match super::holes::procedure(id) {
-        Some(proverb_typed::Procedure::Linear) => {
-            let goal = prop_of(a).ok_or(None)?;
-            super::linear::prove_id(k, st, l, goal, plans).map_err(Some)
-        }
-        Some(proverb_typed::Procedure::Compute) => {
-            by_compute(st, prop_of(a).ok_or(None)?).ok_or(None)
-        }
-        None => solve_whole(k, st, l, a, plans, &mut failure)
-            .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans))
-            .ok_or(failure),
-    }
+    check(plans, k, st, l, a, &mut failure).ok_or(failure)
+}
+
+fn note(why: &super::linear::GaveUp) -> Why {
+    Why::Note(why.reason().into())
 }
 
 impl c::check::Search for ProofSearch {
@@ -370,15 +403,7 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
-        solve_id(
-            self.plans(),
-            context.hole?,
-            context.kernel,
-            st,
-            &visible(l),
-            a,
-        )
-        .ok()
+        self.solve_or_why(context, st, l, a).ok()
     }
 
     fn solve_or_why(
@@ -387,25 +412,31 @@ impl c::check::Search for ProofSearch {
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
-    ) -> Result<c::Tm, Option<String>> {
+    ) -> Result<c::Tm, Option<Why>> {
         let Some(id) = context.hole else {
             return Err(None);
         };
         let kernel = context.kernel;
         let l = visible(l);
+        if let Some(request) = context.request {
+            let proof = super::strategy::prove(self, kernel, st, &l, request, a);
+            return proof.map_err(Some);
+        }
         let why = match solve_id(self.plans(), id, kernel, st, &l, a) {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
         if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
-            return Err(Some(split_advice(st, fact, &[])));
+            return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
         }
         if let Some(why) = why {
-            return Err(Some(why.reason()));
+            return Err(Some(note(&why)));
         }
         if super::holes::is_written(id) {
             return Err(None);
         }
+        let aside = SetAside::of(kernel, st, &l, a);
+        let (l, a) = aside.as_ref().map_or((&*l, a), |s| (&s.scope, &s.goal));
         // Computation or a transformed goal may have failed without
         // running arithmetic on the proposition the user wrote.
         let goal = prop_of(a).ok_or(None)?;
@@ -417,9 +448,9 @@ impl c::check::Search for ProofSearch {
         if !arithmetic {
             return Err(None);
         }
-        match super::linear::prove(kernel, st, &l, goal) {
+        match super::linear::prove(kernel, st, l, goal) {
             Ok(_) => Err(None),
-            Err(why) => Err(Some(why.reason())),
+            Err(why) => Err(Some(note(&why))),
         }
     }
 
@@ -430,22 +461,21 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         t: &c::Tm,
         a: &c::LogicalTy,
-    ) -> Option<Vec<(u32, c::Tm)>> {
+    ) -> Result<Vec<(u32, c::Tm)>, Option<Why>> {
         let l = visible(l);
         // The outermost proof hole has no preceding substitutions and
         // no binders to cross. Keep the same use-site check as proofs().
-        if let Some((id, ty)) = proof_hole(st, *t)
-            && matches!(
-                super::holes::procedure(id),
-                Some(proverb_typed::Procedure::Linear)
-            )
+        if let Some((id, ty, hole)) = super::holes::hole_at(st, *t)
+            && matches!(st.tm_view(hole), View::App { .. })
             && !has_holes(st, ty)
         {
-            let proof = super::linear::prove_id(context.kernel, st, &l, ty, self.plans()).ok()?;
-            return context
-                .kernel
-                .has_type(st, &l, &proof, &prop(ty))
-                .then_some(vec![(id, proof)]);
+            let goal = prop(ty);
+            let proof =
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal).map_err(Some)?;
+            return match context.kernel.has_type(st, &l, &proof, &goal) {
+                true => Ok(vec![(id, proof)]),
+                false => Err(None),
+            };
         }
         complete_holes(self, context.kernel, st, &l, *t, a)
     }
@@ -484,20 +514,6 @@ impl c::check::Search for ProofSearch {
     }
 }
 
-/// The hole and goal of a proof hole written at its goal,
-/// `let h: goal := ?i in h`.
-fn proof_hole(st: &Store, t: Tm) -> Option<(u32, Tm)> {
-    match st.tm_view(t) {
-        View::LetE { ty, value, body } if st.tm_view(body) == (View::Bound { i: 0 }) => {
-            match st.tm_view(value) {
-                View::Hole { id } => Some((id, ty)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 /// Whether a hole or a current value is left to fill in `t`.
 fn has_holes(st: &Store, t: Tm) -> bool {
     let info = st.info(t.0);
@@ -516,11 +532,11 @@ fn complete_holes(
     l: &[(String, c::LogicalTy)],
     t: Tm,
     a: &c::LogicalTy,
-) -> Option<Vec<(u32, Tm)>> {
+) -> Result<Vec<(u32, Tm)>, Option<Why>> {
     let mut fills: Vec<(u32, Tm)> = vec![];
     if let (View::LetE { ty, value, body }, Some(want)) = (st.tm_view(t), prop_of(a))
         && st.tm_view(body) == (View::Bound { i: 0 })
-        && !matches!(st.tm_view(value), View::Hole { .. })
+        && c::terms::hole(st, value).is_none()
         && has_holes(st, ty)
     {
         let name = |id: u32| format!("?hole{id}");
@@ -531,7 +547,7 @@ fn complete_holes(
             metas.iter().map(|i| (name(*i), None)).collect();
         first_order_match(st, pattern, want, &mut solved);
         for (i, (_, v)) in metas.iter().zip(solved) {
-            fills.push((*i, v?));
+            fills.push((*i, v.ok_or(None)?));
         }
     }
     proofs(search, k, st, l, t, 0, &mut fills)?;
@@ -541,7 +557,10 @@ fn complete_holes(
         let part = t.fill(st, &fills);
         under_binders(search, k, st, l, part, &mut fills)?;
     }
-    (!unfilled(&fills)).then_some(fills)
+    if unfilled(&fills) {
+        return Err(None);
+    }
+    Ok(fills)
 }
 
 /// First-order matching of `pattern` with `t`: each unsolved name of
@@ -592,16 +611,19 @@ fn under_binders(
     l: &[(String, c::LogicalTy)],
     t: Tm,
     fills: &mut Vec<(u32, Tm)>,
-) -> Option<()> {
-    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
-    proofs_at(st, t, filled, fills)
+) -> Result<(), Option<Why>> {
+    let filled = super::holes::fill_with(search, k, st, l, t).map_err(|e| match e {
+        super::holes::Unfilled::Unproved { why, .. } => why,
+        super::holes::Unfilled::Form => None,
+    })?;
+    proofs_at(st, t, filled, fills).ok_or(None)
 }
 
 /// The proof `filled` has where `t` has each hole: the walk that filled
 /// `t` keeps its shape and puts a hole's proof in place of the hole's
 /// `let`, under the same binders, so the proof is the hole's own.
 fn proofs_at(st: &Store, t: Tm, filled: Tm, fills: &mut Vec<(u32, Tm)>) -> Option<()> {
-    if let Some((id, _)) = proof_hole(st, t) {
+    if let Some((id, ..)) = super::holes::hole_at(st, t) {
         if fills.iter().all(|(i, _)| *i != id) {
             fills.push((id, filled));
         }
@@ -664,29 +686,29 @@ fn proofs(
     t: Tm,
     depth: u32,
     fills: &mut Vec<(u32, Tm)>,
-) -> Option<()> {
+) -> Result<(), Option<Why>> {
     if !st.info(t.0).has_hole() {
-        return Some(());
+        return Ok(());
     }
-    if let Some((id, ty)) = proof_hole(st, t) {
+    if let Some((id, ty, hole)) = super::holes::hole_at(st, t) {
         // a hole under a binder is left for [`under_binders`]
         if depth > 0 || fills.iter().any(|(j, _)| *j == id) {
-            return Some(());
+            return Ok(());
         }
         let goal = ty.fill(st, fills);
         proofs(search, k, st, l, goal, depth, fills)?;
         let goal = goal.fill(st, fills);
         if has_holes(st, goal) {
-            return None;
+            return Err(None);
         }
         let goal = prop(goal);
         // what the search proposes is checked before it is taken
-        let p = search.solution(id, k, st, l, &goal)?;
+        let p = search.solution(id, hole, k, st, l, &goal)?;
         if !has_type(k, st, l, p, &goal) {
-            return None;
+            return Err(None);
         }
         fills.push((id, p));
-        return Some(());
+        return Ok(());
     }
     match st.tm_view(t) {
         View::App { f, a } => {
@@ -702,7 +724,7 @@ fn proofs(
             proofs(search, k, st, l, domain, depth, fills)?;
             proofs(search, k, st, l, body, depth + 1, fills)
         }
-        _ => Some(()),
+        _ => Ok(()),
     }
 }
 
@@ -1697,14 +1719,16 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    solve_reporting(k, st, l, a, None, &mut None)
+    solve_reporting(k, st, l, a, false, None, &mut None)
 }
 
+/// `new`: whether the scope is ([`solve_new`]).
 fn solve_reporting(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
+    new: bool,
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
@@ -1797,7 +1821,14 @@ fn solve_reporting(
     // arithmetic attempt on the original goal, never a recursive one.
     let mut ignored = None;
     let failure = if changed { &mut ignored } else { failure };
-    derive_reporting(k, st, l, a, plans, failure)
+    let side = |st: &mut Store, sides| {
+        let found = new.then(|| side_left(k, st, l, goal, sides));
+        found.flatten()
+    };
+    side(st, Sides::Only)
+        .or_else(|| derive_reporting(k, st, l, a, plans, failure))
+        // before the steps that search a larger scope again
+        .or_else(|| side(st, Sides::Near))
         .or_else(|| forward_step(k, st, l, a))
         .or_else(|| equality_step(k, st, l, goal))
         .or_else(|| {
@@ -1809,8 +1840,7 @@ fn solve_reporting(
         })
 }
 
-/// [`solve_reporting`] for the goal of a hole, then once more with what all
-/// the snapshot equations in scope say of the models.
+/// [`solve_reporting`] for the goal of a hole.
 fn solve_whole(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -1819,7 +1849,27 @@ fn solve_whole(
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    solve_reporting(k, st, l, a, plans, failure).or_else(|| models_step(k, st, &[], l, a))
+    solve_new(k, st, &[], l, a, plans, failure)
+}
+
+/// The goal `a` in a scope that is new: a hole's, or one that a step made of
+/// `outer` by adding facts. [`solve_reporting`], then once more with what
+/// the snapshot equations not in `outer` say of the models, and last by the
+/// side that is left of a fact with two ([`side_left`]). Those two depend on
+/// the scope and not on the goal, so a goal met on the way in the same scope
+/// uses [`solve`] or [`derive`], which leave them to this search.
+fn solve_new(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    outer: &[(String, c::LogicalTy)],
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    solve_reporting(k, st, l, a, true, plans, failure)
+        .or_else(|| models_step(k, st, outer, l, a))
+        .or_else(|| side_left(k, st, l, prop_of(a)?, Sides::Far))
 }
 
 /// The prefix of a fact restated at a matched value ([`case_values`]).
@@ -2994,16 +3044,22 @@ fn models_step(
         .collect();
     let added = models_of_equations(k, st, l, goal, &known, &new);
     with_facts(st, l, MODELS, added, |st, wider| {
-        solve(k, st, wider, a).or_else(|| read_known_facts(k, st, wider, goal, None))
+        solve_reporting(k, st, wider, a, true, None, &mut None)
+            .or_else(|| side_left(k, st, wider, goal, Sides::Far))
+            .or_else(|| read_known_facts(k, st, wider, goal, None))
     })
 }
 
-/// Bind the derived facts as lambda arguments. Each fact may refer to
-/// earlier facts. The proof uses the whole telescope.
+/// Bind the derived facts that `t` uses as lambda arguments. Each fact may
+/// refer to earlier facts.
 fn apply_facts(st: &mut Store, t: Tm, names: &[String], facts: &Facts) -> Option<Tm> {
     debug_assert_eq!(names.len(), facts.len());
-    let mut body = under(st, t, names)?;
-    for (i, &(proof, domain)) in facts.iter().enumerate().rev() {
+    let facts = names.iter().zip(facts);
+    let facts: Vec<_> = facts.map(|(x, &(p, a))| (x.clone(), a, p)).collect();
+    let facts = used(st, t, &facts);
+    let names: Vec<String> = facts.iter().map(|(x, ..)| x.clone()).collect();
+    let mut body = under(st, t, &names)?;
+    for (i, &(_, domain, proof)) in facts.iter().enumerate().rev() {
         let domain = under(st, domain, &names[..i])?;
         let proof = under(st, proof, &names[..i])?;
         body = tm!(st, [[fun domain body] proof]);
@@ -3107,15 +3163,6 @@ fn derive_reporting(
         .or_else(|| ex_falso(k, st, l, goal, known))
         .or_else(|| complete(k, st, l, goal))
         .or_else(|| intro(k, st, l, goal))
-        .or_else(|| {
-            if testing(l) {
-                return None;
-            }
-            cases(k, st, l, goal, known, Use::SideLeft)
-                .or_else(|| bool_split(k, st, l, goal, known))
-                .or_else(|| or_cases(k, st, l, goal, known, Use::SideLeft))
-                .flatten()
-        })
         .or_else(|| if_split(k, st, l, goal))
     {
         return Some(t);
@@ -3131,6 +3178,26 @@ fn derive_reporting(
     {
         return Some(t);
     }
+    by_form(k, st, l, goal, known, plans, failure).or_else(|| {
+        if testing(l) {
+            return None;
+        }
+        bool_split(k, st, l, goal, known).flatten()
+    })
+}
+
+/// The goal by the steps for its form: a comparison by its lemmas and
+/// [`super::linear`], a conjunction by its parts, a disjunction by a side.
+fn by_form(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+    plans: Option<&super::linear::Plans>,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
     let mut linear = |st: &mut Store| match super::linear::prove_id(k, st, l, goal, plans) {
         Ok(p) => Some(p),
         Err(why) => {
@@ -3179,6 +3246,70 @@ fn derive_reporting(
         }
         _ => None,
     }
+}
+
+/// Which facts with two sides [`side_left`] tries. The order changes the work
+/// of a search and not what it finds.
+#[derive(Clone, Copy)]
+enum Sides {
+    /// The only one that names the newest local of the goal, a likely one
+    /// that costs little to test: `i < n` in a loop is a side of the fact on
+    /// `i`.
+    Only,
+    /// Those that name that local, where there are more.
+    Near,
+    /// The others.
+    Far,
+}
+
+/// The goal from a fact with two sides, one of which the other facts rule
+/// out (`logic.hole.ruled-out`), the facts that [`forward_step`] adds
+/// included. Each test of a side is a search of its own, so all but
+/// [`Sides::Only`] come after the steps that need none. While a side is
+/// tested, no further fact is taken apart.
+fn side_left(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    sides: Sides,
+) -> Option<Tm> {
+    if testing(l) {
+        return None;
+    }
+    let mut names = l.iter().rev().map(|(x, _)| x);
+    let newest = names.find(|x| goal.any_var(st, &|y| *x == y));
+    let take = |st: &mut Store, l: &[(String, c::LogicalTy)], known: &Facts| {
+        let names = |st: &Store, t: Tm| newest.is_some_and(|x| t.any_var(st, &|y| x == y));
+        let far = matches!(sides, Sides::Far);
+        let mut chosen = vec![];
+        for &(h, t) in known {
+            if !matches!(head_const(st, t), Some("Bool.rec" | "Or")) {
+                continue;
+            }
+            // `i` is in the range's fact only at the matched value, `Some(i)`
+            let near =
+                names(st, t) || case_value_of(st, known, h, t).is_some_and(|(_, t)| names(st, t));
+            if near != far {
+                chosen.push((h, t));
+            }
+        }
+        if !far && matches!(sides, Sides::Only) != (chosen.len() == 1) {
+            return None;
+        }
+        cases(k, st, l, goal, &chosen, known, Use::SideLeft)
+            .or_else(|| or_cases(k, st, l, goal, &chosen, Use::SideLeft))
+            .flatten()
+    };
+    let known = facts(k, st, l);
+    let added = forward_facts(k, st, l, &known);
+    if added.is_empty() {
+        return take(st, l, &known);
+    }
+    with_facts(st, l, FORWARD, added, |st, wider| {
+        let known = facts(k, st, wider);
+        take(st, wider, &known)
+    })
 }
 
 /// The goal `q` from a fact `h : p -> q` and a proof of `p`, found without
@@ -4095,6 +4226,8 @@ fn testing(l: &[(String, c::LogicalTy)]) -> bool {
 enum Ask {
     Contradiction,
     Goal,
+    /// The goal, with no further fact taken apart.
+    GoalOnly,
 }
 
 impl Ask {
@@ -4108,16 +4241,17 @@ impl Ask {
         inner: &[(String, c::LogicalTy)],
         goal: Tm,
     ) -> Option<Tm> {
-        match self {
-            Ask::Goal => solve_with_new(k, st, l, inner, goal),
-            Ask::Contradiction => {
-                let mut inner = inner.to_vec();
-                inner.push((TESTED.into(), prop(konst(st, "Nat"))));
-                let falsity = konst(st, "False");
-                let p = solve_with_new(k, st, l, &inner, falsity)?;
-                Some(tm!(st, ["False.elim" @[0] goal p]))
-            }
+        if let Ask::Goal = self {
+            return solve_with_new(k, st, l, inner, goal);
         }
+        let mut inner = inner.to_vec();
+        inner.push((TESTED.into(), prop(konst(st, "Nat"))));
+        if let Ask::GoalOnly = self {
+            return solve_with_new(k, st, l, &inner, goal);
+        }
+        let falsity = konst(st, "False");
+        let p = solve_with_new(k, st, l, &inner, falsity)?;
+        Some(tm!(st, ["False.elim" @[0] goal p]))
     }
 }
 
@@ -4127,7 +4261,8 @@ enum Use {
     /// By the side that is left where the other facts rule one out.
     SideLeft,
     /// By cases, which a hole does not do: only to tell the programmer that
-    /// they would prove the goal ([`split_needed`]).
+    /// they would prove the goal ([`split_needed`]). No further fact is
+    /// taken apart in either.
     EachSide,
 }
 
@@ -4147,8 +4282,8 @@ fn ruled_out(
     mut case: impl FnMut(&mut Store, bool, Ask) -> Option<Tm>,
 ) -> Taken<(Tm, Tm)> {
     if let Use::EachSide = sides {
-        let no = case(st, false, Ask::Goal)?;
-        return Some(Some((no, case(st, true, Ask::Goal)?)));
+        let no = case(st, false, Ask::GoalOnly)?;
+        return Some(Some((no, case(st, true, Ask::GoalOnly)?)));
     }
     if let Some(no) = case(st, false, Ask::Contradiction) {
         return Some(case(st, true, Ask::Goal).map(|yes| (no, yes)));
@@ -4183,8 +4318,9 @@ fn taken(st: &mut Store, l: &[(String, c::LogicalTy)], branch: Tm) -> bool {
     })
 }
 
-/// The goal from a fact that is a logical `if` (`logic.if`), one of whose
-/// branches the other facts rule out (`logic.hole.ruled-out`): the fact
+/// The goal from one of the facts `chosen` that is a logical `if`
+/// (`logic.if`), one of whose branches the other facts, all of them in
+/// `known`, rule out (`logic.hole.ruled-out`): the fact
 /// `h : Bool.rec M F T c (refl c)` (the `if` on the decider `c`, each
 /// branch under the decision) gives, in each case of `c`, that branch's
 /// proposition and the decision, in place of `h`.
@@ -4193,10 +4329,11 @@ fn cases(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
+    chosen: &Facts,
     known: &Facts,
     sides: Use,
 ) -> Taken<Tm> {
-    for &(h, b) in known {
+    for &(h, b) in chosen {
         if bool_rec(st, b).is_none() {
             continue;
         }
@@ -4262,7 +4399,8 @@ fn cases(
     None
 }
 
-/// The goal from a disjunction in scope, `h : P || Q`, one of whose sides
+/// The goal from one of the facts `chosen` that is a disjunction,
+/// `h : P || Q`, one of whose sides
 /// the other facts rule out (`logic.hole.ruled-out`): from the other side
 /// in place of `h` (`Or.elim`). A disjunction one of whose sides is already
 /// in scope is left alone: that side adds nothing, and a disjunction
@@ -4273,10 +4411,10 @@ fn or_cases(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
-    known: &Facts,
+    chosen: &Facts,
     sides: Use,
 ) -> Taken<Tm> {
-    for &(either, u) in known.iter().rev() {
+    for &(either, u) in chosen.iter().rev() {
         let Some([p, q]) = args_of(st, u, "Or") else {
             continue;
         };
@@ -4315,7 +4453,7 @@ fn split_needed(
     let known = facts(k, st, l);
     let split = known.iter().find(|&fact| {
         let one = std::slice::from_ref(fact);
-        cases(k, st, l, goal, one, Use::EachSide).is_some()
+        cases(k, st, l, goal, one, &known, Use::EachSide).is_some()
             || or_cases(k, st, l, goal, one, Use::EachSide).is_some()
     });
     split.map(|(h, _)| *h)
@@ -4709,7 +4847,7 @@ fn constructor_equations_of<'p>(
 /// of one inductive type (after head reduction, no unfolding): along it,
 /// `T.rec` at `fun _ => Prop` with `True` at the left constructor and
 /// `False` at every other turns `True.intro` into a proof of `False`.
-fn constructors_differ(
+pub(super) fn constructors_differ(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -4935,7 +5073,7 @@ fn cases_along(
 /// constructor, each with its proof: field `i` of `C xs = C ys` is
 /// `xs_i = ys_i`, along the equation from `Eq.refl xs_i` at the motive
 /// that is `xs_i = z_i` at `C`'s fields `z` (and `True` elsewhere).
-fn injections_of(
+pub(super) fn injections_of(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -5601,8 +5739,7 @@ fn known_values_read(
     let reads = reads_at_known(k, st, l, goal);
     let last = reads.last()?;
     let goal = prop(last.goal);
-    let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)
-        .or_else(|| models_step(k, st, l, &last.scope, &goal))?;
+    let p = solve_new(k, st, l, &last.scope, &goal, plans, &mut None)?;
     proved_as_read(st, reads, p)
 }
 
@@ -5806,6 +5943,16 @@ mod comparison_tests {
         c::tree::c(name, &[])
     }
 
+    /// The search of a hole for `goal` in `l`.
+    fn solve_new_scope(
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        goal: &c::LogicalTy,
+    ) -> Option<Tm> {
+        solve_whole(k, st, l, goal, None, &mut None)
+    }
+
     #[test]
     fn written_rewrite_keeps_the_carrier_universe_in_both_directions() {
         let st = &mut c::new_store();
@@ -5947,27 +6094,21 @@ mod comparison_tests {
 
     #[test]
     fn failed_arithmetic_reports_only_the_requested_goal() {
-        use super::super::{holes::request, linear::GaveUp};
-        use proverb_typed::Procedure;
+        use super::super::linear::GaveUp;
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let nat = prop(st, &konst("Nat"));
         let l = vec![("x".into(), nat.clone()), ("y".into(), nat)];
         let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let goal = prop(st, &le);
-        for procedure in [None, Some(Procedure::Linear)] {
-            assert_eq!(
-                solve_id(None, request(1, procedure), &k, st, &l, &goal),
-                Err(Some(GaveUp::NotImplied))
-            );
-        }
+        assert_eq!(
+            solve_id(None, 1, &k, st, &l, &goal),
+            Err(Some(GaveUp::NotImplied))
+        );
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
-        assert_eq!(
-            solve_id(None, request(2, None), &k, st, &l, &both),
-            Err(None)
-        );
+        assert_eq!(solve_id(None, 2, &k, st, &l, &both), Err(None));
     }
 
     #[test]
@@ -6079,13 +6220,13 @@ mod comparison_tests {
                 ("hp".into(), prop(st, &implies(&p, &r))),
                 ("hq".into(), prop(st, &implies(&q, &r))),
             ];
-            assert!(derive(&k, st, &l, &goal).is_none(), "{name}");
+            assert!(solve_new_scope(&k, st, &l, &goal).is_none(), "{name}");
             let wanted = id(st, &r);
             let split = split_needed(&k, st, &l, wanted).expect("a split proves it");
             let why = split_advice(st, split, &[]);
             assert!(why.contains(name), "{why}");
             l.push(("not_p".into(), prop(st, &not_prop(p.clone()))));
-            let proof = derive(&k, st, &l, &goal).expect("`p` is ruled out");
+            let proof = solve_new_scope(&k, st, &l, &goal).expect("`p` is ruled out");
             assert!(has_type(&k, st, &l, proof, &goal), "{name}");
         }
     }
@@ -6138,7 +6279,7 @@ mod comparison_tests {
         let either = apps(konst("Or"), [one("x"), one("y")]);
         l.push(("h".into(), prop(st, &either)));
         let goal = prop(st, &not_prop(none));
-        let proof = derive(&k, st, &l, &goal).expect("neither side holds");
+        let proof = solve_new_scope(&k, st, &l, &goal).expect("neither side holds");
         assert!(has_type(&k, st, &l, proof, &goal));
     }
 

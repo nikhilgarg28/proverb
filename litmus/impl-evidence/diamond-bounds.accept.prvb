@@ -1,0 +1,16 @@
+//~ question: Is a requirement met when two of the caller's bounds reach it through different supertraits?
+//~ spec: core.check.evidence
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+pub trait Base: Logical {
+    logic fn base(a: Self) -> Nat;
+}
+pub trait Left: Base {
+    logic fn left(a: Self) -> Nat;
+}
+pub trait Right: Base {
+    logic fn right(a: Self) -> Nat;
+}
+logic fn uses_base<T: Base + Copy>(x: T) -> Nat { T::base(x) }
+logic fn both<T: Left + Right + Copy>(x: T) -> Nat { uses_base(x) }
