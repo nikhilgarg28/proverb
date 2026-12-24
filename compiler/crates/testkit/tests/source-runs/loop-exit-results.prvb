@@ -63,6 +63,15 @@ fn nested(n: u32, m: u32) -> (r: u32) gives(@(r < 7)) {
     v
 }
 
+fn half(n: u32) -> (r: Option<u32>) gives(@(r === Option::None ==> n < 7)) {
+    if n < 7 { Option::None } else { Option::Some(n / 2) }
+}
+
+// as does any place that one path reaches: here, past a pattern that failed
+fn not_halved(n: u32) -> (r: u32) gives(@(r < 7)) {
+    if let Option::Some(_) = half(n) { 0 } else { n }
+}
+
 fn main() -> u32 {
     let xs = [4u32, 8u32, 15u32, 16u32];
     if call(100) != 6 { return 1; }
@@ -71,5 +80,6 @@ fn main() -> u32 {
     if find(&xs[0usize..4usize], 15) != 2 { return 4; }
     if past(&xs[0usize..4usize], Cursor { at: 1, stop: 12 }) != 1 { return 5; }
     if nested(100, 50) != 6 { return 6; }
+    if not_halved(5) != 5 { return 7; }
     42
 }
