@@ -396,6 +396,11 @@ fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
     assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
 }
 
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
+}
+
 /// A definition adds only what it says: the bound is exact, and a variable
 /// says nothing of the value that another one with its name had.
 #[test]
