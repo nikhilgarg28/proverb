@@ -5,6 +5,17 @@ only the current rules; the history lives here.
 
 ## 2026-12-24
 
+### Core checks implementation evidence instead of searching (RFC 0089, accepted, being built)
+
+- Core used to select a trait implementation itself wherever a trait had to
+  hold. Elaboration now writes the evidence, an implementation or a bound in
+  scope, and Core checks it by substitution and equality
+  (`core.check.evidence`, `elab.evidence`).
+- Bounded types and associated types carry evidence, and an associated type
+  normalizes only by it (`core.check.instance`, `core.ty.assoc`).
+- The size of a logical type in an implementation's head counts every constant
+  in its term (`core.check.impl.founded`).
+
 ### A claim to heap memory cannot be let go (RFC 0116, accepted, being built)
 
 - `trait Corp` loses the law `books_drop`, that the books hold with a stake
@@ -50,6 +61,37 @@ only the current rules; the history lives here.
 - It now proves `f(a) === f(b)` from `a === b`, `a === c` from `a === b` and
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
+
+### A range of the whole array has the array's contents (RFC 0106, accepted, being built)
+
+- `a[..]`, `a[0..]` and `a[0..3]` on an array of 3 have the array's own
+  element list in Core, so facts carry between them and `a`
+  (`core.check.element`, `core.check.call.part`, `core.check.alias`). Before,
+  Core described them by a different term, and `sort(&mut a[..])` followed by
+  `binary_search(&a[..], &key)` was refused.
+- A contract about `a[0..hi]` called with `hi` equal to the full length no
+  longer matches the caller's `a[..]` by itself.
+
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
+
+### Slice chapter for methods
+
+- `spec/slice.md` states what holds for every slice method and where they
+  differ from Rust. It no longer repeats about 100 signatures, which std's own
+  source states and the compiler checks. `spec/array.md` drops the cursor
+  functions that are gone.
+- `spec/index.md` lists `splice_list`, the snapshots a released range leaves.
 
 ### A `using` block may use up its permission (RFC 0109, accepted, being built)
 

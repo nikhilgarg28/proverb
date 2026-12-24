@@ -8446,6 +8446,8 @@ fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
 fn twice<S: Scope>(s: &S) -> u32 {
     using s as _x { using s as _y { within(&s, 2u32) } }
 }
+fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
+fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
     let mut x = 5u32;
     let y = 7u64;
@@ -9175,6 +9177,12 @@ fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 69);
 }
 
+/// The examples of arrays lent whole (RFC 0106), each checked the same way.
+#[test]
+fn whole_view_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
+}
+
 /// Strategies over the members of traits and of types. With one arm of
 /// `join` wrong, what follows from it is no longer found, and the error
 /// says what was tried and what was known.
@@ -9466,6 +9474,8 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
 
     // Reorder just the formal bounds. The stored guarantee now names
     // Read<u32>, while the body still forwards Read<u64>. Both model as Nat.
+    // The evidence each call carries names its bound by position, so Core
+    // finds the swap where it checks that evidence (RFC 0089).
     let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
     let both = program["program"]["fns"]
         .as_array_mut()
@@ -9483,7 +9493,7 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
     let rejected = ws.run(&["check", "--core", "changed.json"]);
     assert_eq!(rejected.status.code(), Some(1));
     assert!(
-        text(&rejected).contains("core.check.join"),
+        text(&rejected).contains("core.check.evidence"),
         "{}",
         text(&rejected)
     );

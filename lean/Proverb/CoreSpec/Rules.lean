@@ -46,7 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
-  | fnAddr {S g Ts is} : OperandUses S (.fnAddr g Ts is) []
+  | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -201,7 +201,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → Prop
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
-      D.sig f.callee = some fs →
+      D.sig f.callee f.evidence = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
@@ -436,7 +436,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
   | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x h l R r w binds us σ σ1 σ' ws used} :
-      D.sig f.callee = some fs → D.scopeExit f.callee = true →
+      D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
       h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
@@ -517,16 +517,19 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the binder is `?Discard`; each logical witness has its binder's type; the
   witnesses hide no open name the type does not mention. The result has a
   fresh content. -/
-  | anyMk {S S1 T binders ls body Cs ts o U u x} :
+  | anyMk {S S1 T binders ls body Cs ts evs o U u x} :
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
-      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      -- one piece of evidence for each bound of each binder, proving it
+      evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
+      (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
+        D.proves p.2 p.1.1 p.1.2) →
       (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
       S1.fresh x →
-      RValOk S (.anyMk T Cs ts o) T (K.var x) (S1.addLogic [(x, K.snap T)])
+      RValOk S (.anyMk T Cs ts evs o) T (K.var x) (S1.addLogic [(x, K.snap T)])
 
 /-! ## Holds -/
 
@@ -627,7 +630,7 @@ address, no call through a pointer, and a call only of an erased function
 inductive ErasedRVal : RVal Tm LT → Prop
   | use {o} : o.noStatic = true → ErasedRVal (.use o)
   | call {f args largs xs us fs} :
-      D.sig f.callee = some fs → fs.erased = true →
+      D.sig f.callee f.evidence = some fs → fs.erased = true →
       (∀ a ∈ args, a.noStatic = true) → (∀ a ∈ largs, a.noStatic = true) →
       ErasedRVal (.call f args largs xs us)
   | struct {T fs ts} : (∀ e ∈ fs, e.2.noStatic = true) → ErasedRVal (.struct T fs ts)
@@ -1151,7 +1154,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   the place, whose content is new after it, and the place is held by `&mut`
   until the exit (`core.check.enter.exclusive`). -/
   | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
-      D.sig f.callee = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
+      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →

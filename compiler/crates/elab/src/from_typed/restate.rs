@@ -572,6 +572,20 @@ pub(super) fn runtime(
             })
             .collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        // each bound by itself (`core.check.evidence`)
+        evidence: sig
+            .type_params
+            .iter()
+            .flat_map(|p| {
+                (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                    recv: c::Ty::Param {
+                        name: p.name.clone(),
+                    },
+                    k,
+                    via: vec![],
+                })
+            })
+            .collect(),
     };
     // Several places are bound together, as a tuple of them.
     let yielded = match &sig.ret {
