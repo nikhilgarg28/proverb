@@ -1151,6 +1151,11 @@ fn reach(
             {
                 ints.push((*x).clone());
                 int_facts(x, &mut own);
+                if let Some(value) = defined_field(k, st, l, x) {
+                    let ((px, nx), (pv, nv)) = (int_parts(x), int_parts(&value));
+                    eq_facts(px.clone(), pv, refl_nat(px), &mut own);
+                    eq_facts(nx.clone(), nv, refl_nat(nx), &mut own);
+                }
             }
             for f in own {
                 note(&fact_atoms(&f), &mut reached);
@@ -1180,17 +1185,19 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
     }
 }
 
-/// `t` one projection step on: `fst (mk x p)` is `x`, and a recursor at a
-/// constructor of an inductive type of the program is that constructor's
-/// case at its fields (iota, which the kernel's conversion confirms).
+/// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
+/// `y`, and a recursor at a constructor of an inductive type of the program
+/// is that constructor's case at its fields (iota, which the kernel's
+/// conversion confirms).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     let (head, args) = spine(t)?;
     let major = *args.last()?;
     let (inner, inner_args) = spine(major)?;
-    if head == "PSigma.fst" {
-        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2].clone());
+    if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
+        return (inner == "PSigma.mk" && inner_args.len() == 4)
+            .then(|| inner_args[2 + part].clone());
     }
     let name = head.strip_suffix(".rec")?;
     let ind = k.inductives().find(|i| i.name == name)?;
@@ -1314,6 +1321,32 @@ impl Fact {
     }
 }
 
+/// A field of a defined variable's model (`core.ctx`), `rec .. x` with
+/// `x := v`: the field of `v`, as the kernel reduces it (`Eq.refl`) and
+/// written as the facts write it ([`normal`]). A range's end is a field of
+/// the range a loop starts from.
+fn defined_field(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
+    let (head, args) = spine(t)?;
+    let c::TmTree::Var { x } = args.last()? else {
+        return None;
+    };
+    if !head.ends_with(".rec")
+        || !matches!(
+            c::kernel::lookup(l, x.as_str()),
+            Some(c::LogicalTy::Defined { .. })
+        )
+    {
+        return None;
+    }
+    let value = super::search::reduce_head(k, st, l, t)?;
+    Some(normal(k, st, l, &value))
+}
+
 /// A `Nat` atom's own facts: an integer snapshot's bound,
 /// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
 /// variable (`core.ctx`) equal to that of its value, one definition at a
@@ -1333,16 +1366,7 @@ fn nat_facts(
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
-    // A field of a defined variable's model (`core.ctx`), `rec .. x` with
-    // `x := v`: the field of `v`, as the kernel reduces it, when that is a
-    // number (`Eq.refl`).
-    if let Some((head, args)) = spine(a)
-        && head.ends_with(".rec")
-        && let Some(c::TmTree::Var { x }) = args.last()
-        && let Some(c::LogicalTy::Defined { .. }) = c::kernel::lookup(l, x.as_str())
-        && let Some(value) = super::search::reduce_head(k, st, l, a)
-        && numeral(&value).is_some()
-    {
+    if let Some(value) = defined_field(k, st, l, a) {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
     if let Some(("PSigma.fst", args)) = spine(a)
