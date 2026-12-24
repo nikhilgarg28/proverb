@@ -1,0 +1,30 @@
+//~ question: May a trait method grow its type argument where the types the program uses end the calls?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait Step { fn step<U, S: Step>(&self, x: U, next: &S) -> u32; }
+
+// Calls `next` at a larger type.
+struct Pass {}
+
+impl Step for Pass {
+    fn step<U, S: Step>(&self, x: U, next: &S) -> u32 {
+        next.step(Wrap { v: x }, &next)
+    }
+}
+
+struct Stop {}
+
+impl Step for Stop {
+    fn step<U, S: Step>(&self, _x: U, _next: &S) -> u32 { 7 }
+}
+
+fn main() -> u32 {
+    let first = Pass {};
+    let last = Stop {};
+    first.step(1u32, &last)
+}
+
+//~ run: main() => 7
