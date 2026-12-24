@@ -13,6 +13,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
+#[test]
 fn a_loop_indexes_beside_its_counter() {
     assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
 }
