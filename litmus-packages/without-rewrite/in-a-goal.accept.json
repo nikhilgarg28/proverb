@@ -1,0 +1,12 @@
+{
+  "question": "Does a strategy replace equals in the goal, along a definition and along a fact?",
+  "spec": [
+    "logic.eq.replace"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn double(n: Nat) -> Nat { n + n }\n\nlogic fn is_even(n: Nat) -> @(double(n) % 2 === 0) {\n    prove!(_) by |g: Goal| g.open(names!(double)).check()\n}\n\nlogic fn moved(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(b))) -> @(p(a)) {\n    prove!(_) by |g: Goal| g.substitute().check()\n}\n"
+  }
+}

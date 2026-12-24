@@ -1,0 +1,17 @@
+{
+  "question": "Is `rewrite` refused as the name of a parameter?",
+  "spec": [
+    "syntax.lex.rewrite"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(rewrite: u32) -> u32 {\n    rewrite\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `,` or `)` in the parameters",
+    "stage": "syntax"
+  }
+}
