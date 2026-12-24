@@ -494,6 +494,36 @@ def tagOf (T : Ty) (i : KTm) (x : String) : S :=
         [.shr (loc x)] [] [] [])
       (.ret (.copy (loc "r")) []))
 
+/-- A bounded type whose index is a sibling (`core.check.evidence`,
+`types.tuple.dependent`): `h.v` read in
+`struct Pack { k: Nat, h: Held<Owned<; k>> }` and in the tuple
+`(k: Nat, Held<Owned<; k>>)`, where `struct Held<T: Flag> { v: bool }`. The
+evidence names the sibling as the type does, and evidence at another index
+proves nothing. -/
+def siblingEvidenceCases : List TraitCase :=
+  let nat := c "Nat"
+  let held : StructDecl :=
+    { name := "Held", typeParams := [{ name := "T", bounds := ["Flag"] }], fields := [("v", .bool)], plain := true }
+  let heldAt (k e : KTm) : Ty := .named "Held" [ownedOf k] [] [.impl "flag_owned" [] [e] []]
+  let flagOwned : Impl :=
+    { flagImpl with name := "flag_owned", indices := [("a", .ty nat)], ty := ownedOf (v "a")
+                    members := [("get", "owned_flag")] }
+  let pack (e : KTm) : StructDecl :=
+    { name := "Pack", fields := [("k", .logical (.ty nat)), ("h", heldAt (v "k") e)], plain := true }
+  let case_ (name : String) (e : KTm) (T : Ty) (h : String) (expect : String) : TraitCase :=
+    { name, impls := [flagImpl, flagOwned], structs := [ownedDecl, held, pack e]
+      fns := [("pair_get", pairGetSig), ("owned_flag", ownedTagSig)]
+      bodies := [("pair_get", pairGetBody), ("owned_flag", .ret (.copy (.field (loc "x") "b")) [])]
+      sig := { params := [("p", .shr, T)], ret := .owned .bool }
+      body := .ret (.copy (.field (.field (loc "p") h) "v")) [], expect }
+  let packTy : Ty := .named "Pack" [] [] []
+  let tup (e : KTm) : Ty := .tuple [.logical (.ty nat), heldAt (.bound 0) e] []
+  [ case_ "a bounded field whose evidence names an earlier field" (v "k") packTy "h" "ok",
+    case_ "a bounded field whose evidence is at another index" (.nat 3) packTy "h" "core.syntax.places",
+    case_ "a bounded component whose evidence names an earlier component" (v "k") (tup (.bound 0)) "1" "ok",
+    case_ "a bounded component whose evidence is at another index" (v "k") (tup (.nat 3)) "1"
+      "core.syntax.places" ]
+
 /-- Logical indices of traits and implementations (`core.check.trait`,
 `gen.impl.coherence`): an implementation is selected by types, its indices
 take the terms its head stands at, and every other index position must
@@ -981,7 +1011,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -2336,6 +2366,44 @@ def proofFieldRead (name : String) (prop claim : KTm) (expect : String) : TraitC
     sig := { params := [("h", .val, holder)], ret := .owned .bool, gives := [("pf", .ty claim)] },
     body := .ret (.const (.bool true)) [.term (.field (v "h") "check")], expect }
 
+/-- An argument spelled as a field of the struct it is given to
+(`core.syntax.decls`): `struct Fixed<; n> { a: Nat, p: @(a = n), v: bool }`
+at `n := a`, where the function's own `a` is not the field's. The same for
+the tuple type `(k: Nat, @(k = 0))` whose `0` is a parameter spelled as the
+first component. -/
+def fieldNameCases : List TraitCase :=
+  let nat := c "Nat"
+  let refl (t : KTm) : KTm := apps (c "Eq.refl" [1]) [nat, t]
+  let fixed : StructDecl :=
+    { name := "Fixed", indices := ["n"], plain := true, proofs := ["p"]
+      fields := [("a", .logical (.ty nat)), ("p", .logical (.ty (eq nat (v "a") (v "n")))), ("v", .bool)] }
+  let at_ (x : String) : Ty := .named "Fixed" [] [.var x] []
+  let build (name x : String) (t : KTm) (expect : String) : TraitCase :=
+    { name, structs := [fixed], expect
+      sig := { generic := [(x, .ty nat)], ret := .owned .bool }
+      body := .var "r" (at_ x) (.assign (loc "r")
+        (.struct (at_ x) [("v", .const (.bool true))] [("a", t), ("p", refl t)])
+        (.ret (.const (.bool true)) [])) }
+  let tup (x : String) : Ty := .tuple [.logical (.ty nat), .logical (.ty (eq nat (.bound 0) (.var x)))] [1]
+  let pair (name x : String) (t : KTm) (expect : String) : TraitCase :=
+    { name, expect
+      sig := { generic := [(x, .ty nat)], ret := .owned .bool }
+      body := .var "r" (tup x) (.assign (loc "r") (.tuple [] (some (tup x)) [t, refl t])
+        (.ret (.const (.bool true)) [])) }
+  [ build "an argument spelled as a field, the field given another value" "a" (.nat 5) "core.check.construct",
+    build "an argument spelled as a field, the field given its value" "a" (v "a") "ok",
+    build "an argument spelled as no field, the field given another value" "b" (.nat 5) "core.check.construct",
+    { name := "a struct opened at an argument spelled as a field", structs := [fixed], expect := "ok"
+      sig := { generic := [("a", .ty nat)], params := [("r", .val, at_ "a")], ret := .owned .bool
+               gives := [("same", .ty (eq nat (.field (v "r") "a") (v "a")))] }
+      body := .destruct (loc "r") (.bind "h" (.field (loc "r") "p")
+        (.ret (.const (.bool true)) [.term (v "h")])) },
+    pair "an argument spelled as a component, the component given another value" "0" (.nat 5)
+      "types.tuple.dependent",
+    pair "an argument spelled as a component, the component given its value" "0" (v "0") "ok",
+    build "a parameter named as a field is outside its struct" (fieldName "a") (v (fieldName "a"))
+      "core.syntax.functions" ]
+
 /-- `fn hold_pick(t: &Pair, i: bool) -> &bool`, trusted: an accessor that also
 takes a value. -/
 def pickSig : Sig :=
@@ -3527,6 +3595,7 @@ def programs (base : Program) : List (String × Program) :=
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
+  fieldNameCases.map (fun t => (s!"field names, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++

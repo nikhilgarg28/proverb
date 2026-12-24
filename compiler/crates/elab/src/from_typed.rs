@@ -4454,7 +4454,7 @@ fn map_ty_terms(
                 .map(|a| map_ty_terms(st, a, d, f))
                 .collect(),
             indices: indices.into_iter().map(|t| f(st, t, d)).collect(),
-            evidence,
+            evidence: map_ev_terms(st, evidence, d, f),
         },
         c::Ty::Assoc {
             r#trait,
@@ -4469,7 +4469,7 @@ fn map_ty_terms(
                 .map(|a| map_ty_terms(st, a, d, f))
                 .collect(),
             indices: indices.into_iter().map(|t| f(st, t, d)).collect(),
-            evidence,
+            evidence: map_ev_terms(st, evidence, d, f),
         },
         c::Ty::Tuple { elems, proofs } => c::Ty::Tuple {
             proofs,
@@ -4486,6 +4486,37 @@ fn map_ty_terms(
         },
         ty => ty,
     }
+}
+
+/// [`map_ty_terms`] on the types and terms of evidence: it stays evidence
+/// for the type that carries it (`core.check.evidence`).
+fn map_ev_terms(
+    st: &mut Store,
+    evidence: c::Evidence,
+    d: u32,
+    f: &mut dyn FnMut(&mut Store, c::Tm, u32) -> c::Tm,
+) -> c::Evidence {
+    let mut one = |e: c::Ev| match e {
+        c::Ev::Impl {
+            name,
+            types,
+            indices,
+            reqs,
+        } => c::Ev::Impl {
+            name,
+            types: (types.into_iter())
+                .map(|t| map_ty_terms(st, t, d, f))
+                .collect(),
+            indices: indices.into_iter().map(|t| f(st, t, d)).collect(),
+            reqs: map_ev_terms(st, c::Evidence(reqs), d, f).0,
+        },
+        c::Ev::Bound { recv, k, via } => c::Ev::Bound {
+            recv: map_ty_terms(st, recv, d, f),
+            k,
+            via,
+        },
+    };
+    c::Evidence(evidence.0.into_iter().map(&mut one).collect())
 }
 
 fn local_name(f: &t::FnDecl, i: usize) -> String {
@@ -6867,16 +6898,36 @@ struct PassFacts {
 /// `origin` the `let` naming it₁ before the loop and `it` the model of the
 /// local `local`'s value at the head, which the head names `head`. The
 /// loop enters with `init`; each `continue` passes its pass's proof
-/// (`LoopCx::carry`).
+/// (`LoopCx::carry`). The proof is stated as the signature of the law
+/// `step` states the proof it takes, as `within_start`'s and
+/// `within_step`'s results are: an implementation that writes `within` out
+/// there shows it to the body (`gen.trait.contract.restate`).
 struct Carried {
     origin: String,
     param: String,
     within: c::TmTree,
+    step: c::TmTree,
     local: String,
     head: String,
     node: t::NodeId,
     ty: t::TyId,
     init: c::TmTree,
+}
+
+/// The proposition of `within_step`'s argument `w`, from the law's type at
+/// its first two arguments: `(item) -> (a) -> (w: within(o, b)) -> ..`.
+/// None where it mentions `item` or `a`.
+fn proof_the_law_takes(law: &c::TmTree) -> Option<c::TmTree> {
+    let c::TmTree::Pi { body: after, .. } = law else {
+        return None;
+    };
+    let c::TmTree::Pi { body: proof, .. } = &**after else {
+        return None;
+    };
+    let c::TmTree::Pi { domain, .. } = &**proof else {
+        return None;
+    };
+    holes::unshift(domain, 2)
 }
 
 /// How an arm ends when its code does not.
@@ -11685,6 +11736,7 @@ impl<'a> Body<'a> {
                 origin: origin.clone(),
                 param: param.clone(),
                 within: within.clone(),
+                step: step.clone(),
                 local: it.clone(),
                 head: head.clone(),
                 node,
@@ -12000,7 +12052,12 @@ impl<'a> Body<'a> {
                 let origin = c::TmTree::Var {
                     x: cr.origin.clone(),
                 };
-                let within = self.id(&c::tree::apps(cr.within, vec![origin, m]));
+                let stated = self
+                    .tys
+                    .call_result("", &c::tree::apps(cr.step, vec![origin.clone(), m.clone()]))
+                    .and_then(|law| proof_the_law_takes(&law))
+                    .unwrap_or_else(|| c::tree::apps(cr.within, vec![origin, m]));
+                let within = self.id(&stated);
                 let init = self.id(&cr.init);
                 (
                     vec![(cr.param, c::LogicalTy::Ty { r#type: within })],
@@ -12271,8 +12328,16 @@ impl<'a> Body<'a> {
                 _ => return unsupported(node, "a field of a value of this type"),
             };
             let mut at: Vec<(String, c::Tm)> = indices;
+            let tuple = matches!(ty, c::Ty::Tuple { .. });
             for (g, _) in &declared {
-                at.push((g.clone(), self.id(&c::TmTree::Var { x: beside(g) })));
+                // `tuple_element` has the names a part's type is read with
+                // outside its tuple, a declaration its own
+                let name = if tuple {
+                    c::kernel::field_name(g)
+                } else {
+                    g.clone()
+                };
+                at.push((name, self.id(&c::TmTree::Var { x: beside(g) })));
                 met.push(g.clone());
             }
             let Some((_, u)) = declared.iter().find(|(g, _)| g == f) else {

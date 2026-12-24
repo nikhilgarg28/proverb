@@ -27,7 +27,7 @@
 
 use super::{deciders, decisions, equations};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View};
+use proverb_core::chapter13::terms::{ShapeView, Terms, View};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
 
@@ -58,6 +58,21 @@ fn prop_id(a: &c::LogicalTy) -> Option<c::Tm> {
         c::LogicalTy::Ty { r#type } => Some(*r#type),
         c::LogicalTy::Defined { r#type, .. } => prop_id(r#type),
         _ => None,
+    }
+}
+
+/// A fact's entry in the scope, no longer a fact there but a proof still,
+/// for the terms that mention it.
+fn set_aside(st: &mut Store, a: &c::LogicalTy) -> c::LogicalTy {
+    match a {
+        c::LogicalTy::Ty { r#type } => c::LogicalTy::Snap {
+            s: st.shape(ShapeView::Proof { prop: *r#type }),
+        },
+        c::LogicalTy::Defined { r#type, value } => c::LogicalTy::Defined {
+            r#type: std::sync::Arc::new(set_aside(st, r#type)),
+            value: *value,
+        },
+        _ => a.clone(),
     }
 }
 
@@ -2961,6 +2976,29 @@ fn read_at_known(
     (moved || matches).then(|| computed_values(k, st, l, &t))
 }
 
+/// Whether `t` uses a premise of `l` that states something of `x`, as a
+/// proof written into `t` does. The premise keeps its type when `x` is
+/// replaced in `t`, so what is left may have none, and the kernel answers
+/// nothing in a scope with such a fact.
+fn premises_name(st: &Store, l: &[(String, c::LogicalTy)], t: &c::TmTree, x: &c::TmTree) -> bool {
+    fn stated(st: &Store, a: &c::LogicalTy) -> Option<c::Tm> {
+        match a {
+            c::LogicalTy::Ty { r#type } => Some(*r#type),
+            c::LogicalTy::Defined { r#type, .. } => stated(st, r#type),
+            // a fact set aside
+            c::LogicalTy::Snap { s } => match st.shape_view(*s) {
+                ShapeView::Proof { prop } => Some(prop),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    l.iter().any(|(h, a)| {
+        occurs(&c::TmTree::Var { x: h.clone() }, t)
+            && stated(st, a).is_some_and(|p| occurs(x, &c::tree::tree(st, p)))
+    })
+}
+
 /// The scope `l` and `goal` read along `eqs`: each fact that names an
 /// equation's left side is also known at its right side, as `restate`
 /// states it (let-bound in the proof as `{prefix}{fact}`), and the goal is
@@ -3002,8 +3040,15 @@ fn read_along(
                 let Some(body) = abstract_outside_proofs(&cur, &e.call, 1) else {
                     continue;
                 };
-                pf = forward(&e.ty, &e.call, &e.to, &e.h, body, pf);
-                cur = super::holes::instantiate(&at, &e.to);
+                let at = super::holes::instantiate(&at, &e.to);
+                let moved = forward(&e.ty, &e.call, &e.to, &e.h, body, pf.clone());
+                if premises_name(st, l, &cur, &e.call) {
+                    let at = prop(st, &at);
+                    if !has_type(k, st, l, &moved, &at) {
+                        continue;
+                    }
+                }
+                (cur, pf) = (at, moved);
                 again = true;
             }
             changed |= again;
@@ -4886,12 +4931,19 @@ fn ruled_out(
     Some(case(st, false, Ask::Goal).map(|no| (no, yes)))
 }
 
-/// `l` without the fact `h` where it is a hypothesis. A part of one stays:
-/// the other parts are facts too.
-fn without(l: &[(String, c::LogicalTy)], h: &c::TmTree) -> Vec<(String, c::LogicalTy)> {
+/// `l` with the fact `h` set aside where it is a hypothesis: another entry
+/// may mention it. A part of one stays: the other parts are facts too.
+fn without(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    h: &c::TmTree,
+) -> Vec<(String, c::LogicalTy)> {
     l.iter()
-        .filter(|(y, _)| !matches!(h, c::TmTree::Var { x } if x == y))
-        .cloned()
+        .map(|(y, a)| {
+            let used = matches!(h, c::TmTree::Var { x } if x == y);
+            let a = if used { set_aside(st, a) } else { a.clone() };
+            (y.clone(), a)
+        })
         .collect()
 }
 
@@ -4942,7 +4994,7 @@ fn cases(
         if [f, t].into_iter().any(|branch| taken(st, l, branch)) {
             continue;
         }
-        let rest = without(l, h);
+        let rest = without(st, l, h);
         // The case of `d` at `b`, from its branch `fun e: d = b => P`.
         let branch = |st: &mut Store, value: bool, ask: Ask| -> Option<c::TmTree> {
             let c::TmTree::Lam { domain, body } = (if value { t } else { f }) else {
@@ -5038,7 +5090,7 @@ fn or_cases(
         let [p, q] = args.as_slice() else {
             continue;
         };
-        let rest = without(l, either);
+        let rest = without(st, l, either);
         if [p, q].into_iter().any(|side| {
             let a = prop(st, side);
             fact(k, st, &rest, &a).is_some()
@@ -6887,6 +6939,53 @@ mod comparison_tests {
             solve_id(None, request(2, None), &k, st, &l, &both),
             Err(None)
         );
+    }
+
+    #[test]
+    fn a_fact_that_uses_a_premise_is_not_moved_away_from_it() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let eq = |level, ty, x, y| apps(c::tree::c("Eq", &[level]), [ty, x, y]);
+        let (nat, v, h) = (konst("Nat"), var("v"), var("h"));
+        let [zero, three] = [0u32, 3].map(|n| c::tree::nat(n.into()));
+        let is_three = eq(1, nat.clone(), v.clone(), three);
+        let is_zero = eq(1, nat.clone(), v.clone(), zero.clone());
+        let mut l = vec![
+            ("v".into(), prop(st, &nat)),
+            ("h".into(), prop(st, &is_three)),
+            ("e".into(), prop(st, &is_zero)),
+            // `h` proves `v = 3` and not `0 = 3`
+            (
+                "uses".into(),
+                prop(st, &eq(0, is_three, h.clone(), h.clone())),
+            ),
+        ];
+        let known = Equation {
+            ty: nat,
+            call: v,
+            to: zero,
+            h: var("e"),
+        };
+        let truth = konst("True");
+        for _ in 0..2 {
+            let read = read_along(
+                &k,
+                st,
+                &l,
+                truth.clone(),
+                std::slice::from_ref(&known),
+                "$at:",
+                read_at_known,
+            )
+            .expect("the equation itself is read at the value");
+            assert!(read.facts.iter().all(|(x, ..)| x != "$at:uses"));
+            // the kernel still answers in that scope
+            let ty = prop(st, &truth);
+            assert!(has_type(&k, st, &read.scope, &konst("True.intro"), &ty));
+            // the same where `h` is set aside, which `uses` still mentions
+            l = without(st, &l, &h);
+            assert_eq!(prop_of(st, &l[1].1), None);
+        }
     }
 
     #[test]

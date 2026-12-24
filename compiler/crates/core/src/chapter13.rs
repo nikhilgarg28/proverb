@@ -1991,6 +1991,7 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+mod names;
 pub mod print;
 pub mod terms;
 pub mod tree;
