@@ -5,5 +5,5 @@
 - **Rules or area:** `ops.loop.label` (proposed, RFC 0097), `asm.flow` (proposed)
 - **Source:** the owner, in the thread on low-level control: "Yep this all works", in answer to a split of what jumps ordinary code has now, `break` and `continue` with labels on loops and plain blocks, and later, a guaranteed tail call
 - **Serves:** —
-- **Recorded in:** RFC 0121 and choice A9 of [asm-code](../../issues/asm-code.md); the tail call is [tail-calls](../../issues/tail-calls.md)
+- **Recorded in:** RFC 0121 and choice A9 of [asm-code](../../issues/asm-code.md); the tail call is [call-qualifiers](../../issues/call-qualifiers.md)
 - **Audit:** —

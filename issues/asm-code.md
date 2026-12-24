@@ -31,7 +31,7 @@ How does a program say exactly which instructions run, and still prove what it d
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
-  arguments (choice A9). A guaranteed tail call, [tail-calls](tail-calls.md), is for a later RFC.
+  arguments (choice A9). A guaranteed tail call, [call-qualifiers](call-qualifiers.md), is for a later RFC.
 
 Three choices are open. They are in order of how hard they are to change later. Six more follow from
 what the owner has said, or are easy to change later, and hold unless the owner objects.

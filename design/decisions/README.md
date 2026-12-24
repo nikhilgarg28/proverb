@@ -142,6 +142,7 @@ when it is out of date.
 | [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` | — |
 | [Induction on a proof is recursion on a part that the pattern `Arm @ (h1, .., hn)` names](induction-recurses-on-a-named-part.md) | 2026-12-13 04:22Z | logic.prop.match.parts, logic.fn.total.prop | — |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
+| [`inline f(..)` and `jump f(..)` are planned as one later RFC about how a call is made](inline-and-jump-at-a-call.md) | 2026-12-24 20:44Z | calls (no rule yet) | — |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |

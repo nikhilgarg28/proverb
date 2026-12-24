@@ -685,7 +685,7 @@ places, have none.
 - **Labels with contracts in ordinary code.** Their arguments would be run-time values there, since
   no register holds them. That is a function that never returns to where it was called, and
   functions have contracts already. So ordinary code keeps `break` and `continue`, and a guaranteed
-  [tail call](../../issues/tail-calls.md) may come later.
+  [tail call](../../issues/call-qualifiers.md) may come later.
 - **Labels without a contract**, where the checker works out what holds at a label from all jumps to
   it. That takes rounds until nothing changes, and an error would show far from its cause.
 - **A name that selects, `asm x86_64 { .. } else asm aarch64 { .. }`.** It would be a second way to
