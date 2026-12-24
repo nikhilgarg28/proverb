@@ -19,9 +19,12 @@ fn divergent_forks_match_a_dense_diff_and_require_the_same_prefix() {
         let mut c = a.clone();
         assert_eq!(a.client_changes(&client(&prefix())), None);
         if n == 0 {
-            // Empty tails stay dense and take the ordinary comparison path.
+            // An empty tail stays dense. All rows of another one are new to it.
             assert!(!a.shared_clients());
-            assert_eq!(b.client_changes(&c), None);
+            assert_eq!(b.client_changes(&c), Some(vec![]));
+            c.extend([4, 5]);
+            assert_eq!(b.client_changes(&c), Some(vec![3, 4]));
+            assert_eq!(c.client_changes(&b), Some(vec![3, 4]));
             continue;
         }
         for i in (3..n + 3).step_by(31) {
