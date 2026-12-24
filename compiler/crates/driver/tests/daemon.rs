@@ -101,6 +101,8 @@ fn one_daemon_serves_a_workspace_until_it_is_stopped() {
     assert!(w.status().contains(" 3 commands"), "{}", w.status());
 
     success(&w.run(&["daemon", "stop"]));
+    // It has written everything.
+    std::fs::remove_dir_all(w.0.0.join("target")).unwrap();
     assert!(w.status().starts_with("no daemon runs for "));
     success(&w.run(&["daemon", "stop"]));
     assert_eq!(w.run(&["daemon", "restart"]).status.code(), Some(2));

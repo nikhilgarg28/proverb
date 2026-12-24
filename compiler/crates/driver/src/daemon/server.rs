@@ -189,7 +189,14 @@ impl Daemon {
         while let Ok(job) = queue.recv_timeout(patience) {
             patience = self.idle;
             let (command, reply) = match job {
-                Job::Stop(command) => (command, Reply::Ended(ExitCode::SUCCESS.into())),
+                Job::Stop(command) => {
+                    self.leave()?;
+                    // Whoever asked may go on to delete the folders.
+                    session.save();
+                    crate::kv::shutdown();
+                    let _ = Reply::Ended(ExitCode::SUCCESS.into()).send(&command);
+                    return Ok(());
+                }
                 Job::Work(command, request, _) if request.identity != self.identity => {
                     (command, Reply::Replaced)
                 }
