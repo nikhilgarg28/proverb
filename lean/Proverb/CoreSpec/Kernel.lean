@@ -3775,7 +3775,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
-  | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ _ s => targetTys f ++ stmtTys s
+  | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
@@ -3790,7 +3790,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
-  | .enter v _ _ key _ xs s => v :: key :: xs ++ stmtNames s
+  | .enter v _ _ key xs s => v :: key :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
   | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
