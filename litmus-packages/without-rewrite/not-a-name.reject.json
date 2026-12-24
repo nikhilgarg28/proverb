@@ -1,7 +1,8 @@
 {
   "question": "Is `rewrite` refused as the name of a parameter?",
   "spec": [
-    "syntax.lex.rewrite"
+    "syntax.lex.rewrite",
+    "syntax.lex.names"
   ],
   "rfc": "0120",
   "entry": "app",

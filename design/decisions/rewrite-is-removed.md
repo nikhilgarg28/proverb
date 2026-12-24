@@ -5,5 +5,5 @@
 - **Rules or area:** `logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare`, `logic.rewrite.limits`
 - **Source:** project thread "Build proof strategies" (card "Remove `rewrite` from the language, now that strategies can replace it?": "Remove it")
 - **Serves:** —
-- **Recorded in:** issues/retire-rewrite.md (W1), RFC 0120 (draft)
+- **Recorded in:** issues/retire-rewrite.md (W1), RFC 0120 (proposed)
 - **Audit:** —

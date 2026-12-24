@@ -32,7 +32,7 @@ v[a]
 | W1 | Does `rewrite` go? | (a) yes, if converted proofs come out as short and check as fast; (b) no. **The owner chose (a)** |
 | W2 | What becomes of `unfold!`? | (a) it stays only in signatures, where it states a definition's body and nothing is proved, and proofs open definitions by strategies; (b) it stays as it is, usable anywhere. **The owner chose (b)** |
 
-Three smaller choices follow from W1 (a). They are open, and RFC 0120 is written with
+Four smaller choices follow from W1 (a). They are open, and RFC 0120 is written with
 the recommended ones.
 
 | # | Question | Options |
@@ -40,6 +40,7 @@ the recommended ones.
 | W3 | What is the word `rewrite` afterwards? | **(a) recommended:** reserved, as `import` is, so that the old statement gets an error that says what to write; it can become a name later. (b) an ordinary name at once |
 | W4 | Are both ways accepted for a time? | **(a) recommended:** no, the repository is converted first and one build removes the statement. (b) a warning for some releases |
 | W5 | Do strategy steps replace along `p <==> q`? | **(a) recommended:** no, a fact `p <==> q` is used by its two halves; `rewrite` along one was never supported by the compiler. (b) yes, by a lemma for each form of a proposition or by an axiom |
+| W6 | What becomes of the statement `unfold E;` in the draft of RFC 0063 (pull request 191), which is short for `rewrite E => unfold!(E);`? | **(a) recommended:** it is dropped from the draft, since `g.open(names!(f))` does its work where it is needed. (b) it stays, with a meaning of its own |
 
 ## The plan
 
@@ -178,9 +179,12 @@ proofs are shorter without it, and the extra work is small where programs pay it
 
 The owner chose "Remove it" for "Remove `rewrite` from the language, now that
 strategies can replace it?". So W1 is (a). RFC 0120 drafts the language without it and
-adds W3, W4 and W5. std, the examples and the litmus files are converted in pull
+adds W3 to W6. std, the examples and the litmus files are converted in pull
 requests of their own, which the owner reviews.
 
-A trial on the 241 accepted litmus files that write `rewrite` converted 563 of 593
-places with a script. 273 of them needed nothing in place of the statement. Each kind
+The entry above says that 516 litmus files write `rewrite`. That count missed statements
+in the middle of a line and the cases in `litmus-packages/`. There are 721: 663 files, 325
+of them accepted, and 58 cases.
+
+A trial on 241 of the accepted files converted 563 of 593 places with a script. 273 of them needed nothing in place of the statement. Each kind
 of place that the script left was converted once by hand.

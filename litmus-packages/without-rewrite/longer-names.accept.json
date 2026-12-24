@@ -1,7 +1,8 @@
 {
   "question": "Are names that begin with `rewrite` ordinary names?",
   "spec": [
-    "syntax.lex.rewrite"
+    "syntax.lex.rewrite",
+    "syntax.lex.names"
   ],
   "rfc": "0120",
   "entry": "app",

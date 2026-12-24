@@ -1,7 +1,8 @@
 {
   "question": "Does what a strategy replaces for one proof also hold for the next?",
   "spec": [
-    "logic.eq.replace"
+    "logic.eq.replace",
+    "logic.eq.use"
   ],
   "rfc": "0120",
   "entry": "app",

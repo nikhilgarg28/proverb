@@ -1,6 +1,6 @@
 # RFC 0120: Remove `rewrite`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/retire-rewrite.md
 - **Supersedes:** none
 
@@ -9,7 +9,7 @@
 `rewrite t => u;` makes the checker compare every proposition and type after replacing
 `t` by `u`, to the end of its block. Since [RFC 0101](0101-proof-strategies.md) a
 strategy replaces equals too, in the one proof that asks for it. This RFC removes the
-statement. Proofs say it with a step:
+statement, and proofs name a step instead:
 
 ```proverb
 // today
@@ -28,13 +28,16 @@ without it. Accepting it removes four rules, `logic.rewrite`, `logic.rewrite.by`
 removes the statement from the parser, the type checker, elaboration and the Lean
 model. `unfold!` stays as it is, usable anywhere, as the owner decided on 2026-12-23.
 
-It leaves nothing of [RFC 0086](0086-rewrite-by.md), a rewrite takes its proof after
-`by`, which is marked superseded when this one is accepted. The same goes for the
-decisions of 2026-12-19 about how that proof is written
-([1](../decisions/rewrite-proof-after-by-hard-switch.md),
-[2](../decisions/rewrite-proof-has-proof-slot-form.md),
-[3](../decisions/rewrite-old-spelling-is-p0017.md)) and the one of 2026-12-16 about when
-a rewrite's terms match ([4](../decisions/rewrite-terms-evaluated-before-matching.md)).
+It takes the place of [RFC 0086](0086-rewrite-by.md), a rewrite takes its proof after
+`by`, which is marked superseded when this one is accepted. So are the decisions that
+are only about `rewrite`:
+[1](../decisions/rfc-0086-accepted.md),
+[2](../decisions/rewrite-proof-after-by-hard-switch.md),
+[3](../decisions/rewrite-proof-has-proof-slot-form.md),
+[4](../decisions/rewrite-old-spelling-is-p0017.md),
+[5](../decisions/rewrite-terms-evaluated-before-matching.md). Of
+[a sixth](../decisions/exact-equiv-rewrite-unchanged.md), `exact(h)` stays and what it
+says of `rewrite` goes.
 
 ### The choices
 
@@ -47,6 +50,7 @@ The first is made. The others are recommendations, and are on
 | W3 | What the word is afterwards | Reserved, as `import` is, with an error that says what to write |
 | W4 | Whether both are accepted for a time | No. The repository is converted first, and then one build removes it |
 | W5 | Whether steps replace along `p <==> q` | No. It is used by its two halves |
+| W6 | What becomes of the statement `unfold E;` in [RFC 0063's draft](https://github.com/nikhilgarg28/proverb/pull/191) | It is dropped there. It stands for `rewrite E => unfold!(E);`, and `g.open` does its work |
 
 ## Motivation
 
@@ -88,16 +92,24 @@ three, and checking every later comparison along the statements in force.
 
 | With `rewrite` | Without |
 |---|---|
-| `rewrite f(x) => unfold!(f(x)); _`, where `f(x)` is in the goal | `prove!(_) by \|g: Goal\| g.open(names!(f)).check()` |
-| the same, where `f(x)` is in a fact | `prove!(_) by \|g: Goal\| g.learn(names!(f)).check()` |
-| `rewrite a => b by h; _` | `prove!(_) by \|g: Goal\| g.substitute().check()` |
-| Several of these, on the goal and on facts | `prove!(_) by \|g: Goal\| g.search(names!(f, k))` |
-| `rewrite n => m by h; t`, for the type of `t` | `t by h` |
+| `rewrite f(x) => unfold!(f(x)); _`, or with `u` written out and the `unfold!` in the proof; `f(x)` is in the goal | `prove!(_) by \|g: Goal\| g.open(names!(f)).check()` |
+| The same, where `f(x)` is in a fact | `prove!(_) by \|g: Goal\| g.learn(names!(f)).check()` |
+| `rewrite f(x) => u by lemma(x); _` | `g.open(names!(lemma))`, or `let e = lemma(x);` before `g.substitute()` |
+| `rewrite a => b by h; _`, where `h` is a fact and `a` is in the goal | `prove!(_) by \|g: Goal\| g.substitute().check()` |
+| `rewrite a => b by h; k`, where `a` is in what `k` proves | `prove!(_) by \|g: Goal\| g.search(names!())`, or `subst(h, p, k)` |
+| `rewrite a + b => b + a by linear; _` | `let e: @(a + b === b + a) = _;` before `g.substitute()` |
+| Several of these at once | `prove!(_) by \|g: Goal\| g.search(names!(f, lemma))` |
 | Any of these, for several operations after it | `let ok: @(p) = prove!(_) by ..;` once |
-| `rewrite s.len() => n + 1 by push_len(s, x); _` | Often nothing: `_` uses the equation as a fact |
+| On paper only: `rewrite n => m by h; t`, for the type of `t` | `t by h` |
 
-The fourth row is for proofs with many rewrites. `search` costs more than the others, so
-it is the last to try.
+`g.substitute()` uses each equation among the facts once, the newest first. Where one
+equation needs another after it, or two facts say the same both ways round, that order
+may not fit: `g.swap(e)` uses one equation, and `g.search` finds an order. `search` costs
+more than the others, so it is the last to try.
+
+Many places need nothing. Since RFC 0104 a hole uses an equation in more ways, and of
+593 places in accepted litmus files, 273 were proved by the hole once the statement was
+deleted.
 
 A function's guarantee about its result needs the result to have a name, so that the
 fact can speak of it:
@@ -118,6 +130,10 @@ One statement no longer reaches a whole block. In the ten run-time shapes that i
 named fact for each conclusion the block needs. std's own operators had 108 such
 statements, and needed none of them.
 
+By the rules, `rewrite n => m` also changes a type that has `Turn<n>` further inside, such
+as `Option<Turn<n>>` or `(Turn<n>, u32)`. The compiler never did that. `t by h` takes a
+value whose own type has the argument, so such a value is taken apart first, as today.
+
 ### The word
 
 `rewrite` becomes a reserved word (W3), as `export`, `import` and `interface` are: not a
@@ -130,9 +146,18 @@ later without breaking a program, and the other way round cannot.
 
 `logic.rewrite` allowed `p <==> q`, and the compiler never supported it. A step replaces
 only along `===` (W5). From `p <==> q` and `q`, a hole proves `p`, since the fact is two
-implications. What that does not give is `r(p)` from `r(q)`. No proof in std, in the
-heap or in the examples needs it. If one comes up, `fact.equation()` can accept a
-`<==>` later, by a rule of its own.
+implications. What that does not give is `r(p)` from `r(q)`. No program that the
+compiler accepts today depends on it. If one needs it later, `fact.equation()` can
+accept a `<==>`, by a rule of its own.
+
+### The statement `unfold E;`
+
+The draft of RFC 0063 has a statement `unfold E;` that is short for
+`rewrite E => unfold!(E);`
+([decision](../decisions/logic-fns-sealed-unless-open.md)). It is not on `main` and
+not built. Without `rewrite` it would need a meaning of its own, and that would again be
+a statement that changes how a block compares. So it is dropped from that draft (W6),
+and the rest of it, `open logic fn` among it, is not touched.
 
 ### Order of work
 
@@ -148,28 +173,36 @@ heap or in the examples needs it. If one comes up, `fact.equation()` can accept 
 
 | Rule | Examples |
 |---|---|
-| `logic.eq.replace` | `litmus-packages/without-rewrite/in-a-goal.accept.json`, `litmus-packages/without-rewrite/in-a-fact.accept.json`, `litmus-packages/without-rewrite/stated-once.accept.json`, `litmus-packages/without-rewrite/in-a-type.accept.json`, `litmus-packages/without-rewrite/equivalent-by-halves.accept.json`, `litmus-packages/without-rewrite/in-a-type-unwritten.reject.json`, `litmus-packages/without-rewrite/one-proof-only.reject.json`, `litmus-packages/without-rewrite/no-equation.reject.json`, `litmus-packages/without-rewrite/equivalent-propositions.reject.json` |
+| `logic.eq.replace` | `litmus-packages/without-rewrite/in-a-goal.accept.json`, `litmus-packages/without-rewrite/in-a-fact.accept.json`, `litmus-packages/without-rewrite/along-an-equation-in-a-fact.accept.json`, `litmus-packages/without-rewrite/along-a-lemma.accept.json`, `litmus-packages/without-rewrite/stated-once.accept.json`, `litmus-packages/without-rewrite/in-a-type.accept.json`, `litmus-packages/without-rewrite/equivalent-by-halves.accept.json`, `litmus-packages/without-rewrite/in-a-type-unwritten.reject.json`, `litmus-packages/without-rewrite/substitute-leaves-facts.reject.json`, `litmus-packages/without-rewrite/one-proof-only.reject.json`, `litmus-packages/without-rewrite/no-equation.reject.json`, `litmus-packages/without-rewrite/equivalent-propositions.reject.json` |
 | `syntax.lex.rewrite` | `litmus-packages/without-rewrite/longer-names.accept.json`, `litmus-packages/without-rewrite/old-statement.reject.json`, `litmus-packages/without-rewrite/old-statement-with-a-proof.reject.json`, `litmus-packages/without-rewrite/not-a-name.reject.json` |
+| `logic.eq` | `litmus-packages/without-rewrite/in-a-goal.accept.json`, `litmus-packages/without-rewrite/equivalent-propositions.reject.json` |
+| `logic.eq.use` | `litmus-packages/without-rewrite/along-an-equation-in-a-fact.accept.json`, `litmus-packages/without-rewrite/one-proof-only.reject.json` |
+| `logic.transport` | `litmus-packages/without-rewrite/in-a-type.accept.json`, `litmus-packages/without-rewrite/in-a-type-unwritten.reject.json`, `litmus-packages/without-rewrite/in-a-type-not-sameness.reject.json` |
+| `syntax.lex.names` | `litmus-packages/without-rewrite/longer-names.accept.json`, `litmus-packages/without-rewrite/not-a-name.reject.json` |
+| `syntax.stmt` | `litmus-packages/without-rewrite/in-a-goal.accept.json`, `litmus-packages/without-rewrite/old-statement.reject.json` |
 
-Chapter 120 lists the rules it amends. Those changes only take out what they say of
-`rewrite`, so they have no examples of their own.
+Chapter 120 has the new wording of these rules and of the others it touches. The others
+only lose what they say of `rewrite`, so they have no examples of their own:
+`syntax.lex.contextual`, `logic.prove.strategy`, `logic.prove.due`,
+`logic.strategy.goal`, `logic.hole.goal`, `logic.fn.opaque`, `logic.unfold.scope`,
+`logic.call.infer.proposition`, `gen.std.exact-equiv.helper`, `core.check.impl`,
+`core.ty.assoc` and `logic.matches.use`.
 
 ## Decided examples
 
-516 litmus files write `rewrite`. Their programs change and their verdicts do not: a file
-that is accepted stays accepted, and one that is rejected keeps its error, on the line
-that is wrong. Twelve cases are about the statement's own form, and go with
-the rules they test:
+663 files in `litmus/` and 58 cases in `litmus-packages/` write `rewrite`, 721 in all.
+They fall into four groups:
 
-| Goes | Why |
+| What happens | Which |
 |---|---|
-| The nine cases in `litmus-packages/rewrite-by` that are about the proof after a rewrite's `by` | `logic.rewrite.by` is removed |
-| `litmus-packages/proof-strategies/strategy-in-a-rewrite.accept.json`, `litmus-packages/proof-strategies/rewrite-by-a-failing-strategy.reject.json`, `litmus-packages/proof-strategies/due-after-rewrite.accept.json` | A strategy after a rewrite's `by`, and the goal under a rewrite |
+| The program changes, and its verdict and error stay | All but those below |
+| The program changes, and so does the error it is rejected with | Files whose wrong line is the proof itself: P0312 then says "the strategy found no proof" and no longer "no fact in scope proves". `equation-wrong-rewrite-variant-2`, `-4` and `-5` in `litmus/logic-rewrite` state a wrong equation as a fact, and get P0200 in place of P0312 |
+| It goes, with the rule it tests | In `litmus-packages/rewrite-by`, the nine cases about the proof after a rewrite's `by`. In `litmus-packages/proof-strategies`, `strategy-in-a-rewrite.accept`, `rewrite-by-a-failing-strategy.reject` and `due-after-rewrite.accept`. `litmus/logic-rewrite/rewrites-compare-after-evaluation.accept` and `litmus/logic-call-infer/written-after-rewrite.accept` |
+| It keeps its question with another program | `litmus-packages/rewrite-by/by-as-a-name.accept`, whether `by` is still a name: with an operation in place of the rewrite |
 
-`litmus-packages/rewrite-by/by-as-a-name.accept.json` asks whether `by` is still a name. It
-keeps the question, with an operation in place of the rewrite. The files in
-`litmus/logic-rewrite` ask what an equation proves and what it does not, which is as good a
-question about a strategy. They are converted and cite `logic.eq.replace`.
+The other files in `litmus/logic-rewrite` ask what an equation proves and what it does not,
+which is as good a question about a strategy. They cite `logic.eq.replace`. The pull
+requests that convert the files list each expectation that changes.
 
 ## Interactions
 
@@ -182,8 +215,8 @@ question about a strategy. They are converted and cite `logic.eq.replace`.
 | Erasure and runtime behavior | None: `rewrite` and what replaces it are erased. |
 | Modules, compilation and caching | A definition named in `names!` is recorded as one opened by `unfold!` is (`logic.unfold.dependencies`), so nothing new is recorded. |
 | C interoperability | None. |
-| Diagnostics | P0017 for the old statement. An error of a proof no longer depends on a statement far above it. |
-| Trust model and Lean model | Nothing is trusted that was not. The Lean model of the parser and of the type checker lose the statement; Core never had it. |
+| Diagnostics | P0017 for the old statement. A failed strategy says what was left to prove. |
+| Trust model and Lean model | Nothing is trusted that was not. The Lean reference of the parser and of the type checker loses the statement. The older Lean models that keep the rewrites in force, such as `lean/Proverb/ProofControl.lean`, no longer need them. Core (chapter 13) never had them. |
 
 ## Alternatives
 
@@ -201,17 +234,26 @@ question about a strategy. They are converted and cite `logic.eq.replace`.
 - **Replacing along `<==>`** (W5 (b)). It needs a lemma for each form a proposition may
   have, or an axiom that equivalent propositions are equal.
 
+- **Keep `unfold E;` in RFC 0063 with a meaning of its own** (W6 (b)). A block with many
+  uses of one definition says so once. The language then still has a statement that
+  changes how later lines compare.
+
 ## Prior art
 
-Lean has no statement that changes how later terms compare. Its `rw` and `simp` are
-tactics that change one goal, or a hypothesis with `at h`, and `h ▸ t` changes the type
-of a term. That is the division this RFC arrives at: steps, `learn` and `t by h`. Rocq's
-`rewrite` is a tactic on one goal too. Dafny and Verus have none: an equality is a fact
-for the solver, and a definition is opened for a block by `reveal`.
+Lean's `rw` is a tactic that changes one goal, or a hypothesis with `at h`
+([`rewrite`](https://github.com/leanprover/lean4/blob/v4.36.0/src/Init/Tactics.lean)),
+and `h ▸ t` changes the type of a term. That is the division this RFC arrives at: steps,
+`learn` and `t by h`. Closest to what goes is Agda's `rewrite`, which stands before the
+right side of a clause and changes the goal and the context for all of it
+([with-abstraction](https://agda.readthedocs.io/en/latest/language/with-abstraction.html)).
+Lean's `unseal` and Dafny's `reveal`
+([statements](https://dafny.org/dafny/DafnyRef/DafnyRef)) open a definition for what
+follows them. They change what a proof may look through and replace nothing, and
+`unfold!` and `names!` do that here for one place at a time.
 
 ## Unresolved questions
 
-W3, W4 and W5 are on [retire-rewrite](../../issues/retire-rewrite.md), each with the
+W3 to W6 are on [retire-rewrite](../../issues/retire-rewrite.md), each with the
 recommendation above. Each can be answered without the others. None blocks the
 conversion of std or of the litmus files.
 
@@ -221,11 +263,11 @@ On a compiler with the strategies of pull request 534, not in this pull request:
 
 - The heap's lemmas, the lifetimes, the ten run-time shapes and std, as in the table
   above.
-- The litmus files that are accepted: 241 files with 593 places. A script converts 563
-  of them, and std's conversion used the same forms. 273 places needed nothing
-  in place of the statement. The other 30, in 22 files, were not all converted; each
-  kind among them was, by hand.
+- 241 of the 325 accepted files in `litmus/` that write `rewrite`, with 593 places: those
+  that have the statement at the start of a line. A script converts 563 places. The
+  other 30, in 22 files, were not all converted; each kind among them was, by hand.
 - The examples of this RFC. All but two give the verdict they state. Today's compiler
   accepts the two with an old statement, because it still has it.
 
-Not run: the 275 rejected litmus files that write `rewrite`.
+Not run: the 84 accepted files that have the statement in the middle of a line, the 338
+rejected files, and the 58 cases in `litmus-packages/`.

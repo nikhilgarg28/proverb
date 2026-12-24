@@ -1,7 +1,8 @@
 {
   "question": "Is the old statement `rewrite f(x) => unfold!(f(x));` rejected, with what to write instead?",
   "spec": [
-    "syntax.lex.rewrite"
+    "syntax.lex.rewrite",
+    "syntax.stmt"
   ],
   "rfc": "0120",
   "entry": "app",

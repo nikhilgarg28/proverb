@@ -1,7 +1,9 @@
 {
   "question": "Does a strategy replace equals in the goal, along a definition and along a fact?",
   "spec": [
-    "logic.eq.replace"
+    "logic.eq.replace",
+    "logic.eq",
+    "syntax.stmt"
   ],
   "rfc": "0120",
   "entry": "app",

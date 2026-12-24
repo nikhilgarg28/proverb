@@ -1,7 +1,8 @@
 {
   "question": "Does `p <==> q` let `q` stand for `p` inside another proposition?",
   "spec": [
-    "logic.eq.replace"
+    "logic.eq.replace",
+    "logic.eq"
   ],
   "rfc": "0120",
   "entry": "app",
