@@ -298,6 +298,8 @@ struct Snapshot {
     sources: Vec<Arc<Source>>,
     /// The items of each source, in the order of the text.
     items: Vec<Vec<super::ItemId>>,
+    /// How many items the library has.
+    library: usize,
     /// How many imports there were when every name was resolved.
     imports: usize,
     /// How many names use each module-level import.
@@ -392,6 +394,7 @@ impl ResolutionSession {
         self.0 = Some(Snapshot {
             anchors: Arc::new(anchors),
             items,
+            library: std.resolved.world.items.len(),
             imports: world.imports.places.len(),
             prefix: std.identity.clone(),
             inputs,
@@ -499,7 +502,7 @@ impl Snapshot {
     /// still there. Those that are gone leave their numbers behind.
     fn is_dense(&self) -> bool {
         let world = &self.resolved.world;
-        let used: usize = self.items.iter().map(Vec::len).sum();
+        let used = self.library + self.items.iter().map(Vec::len).sum::<usize>();
         let spare = |all: usize, used: usize| all < 2 * used + 1000;
         spare(world.items.len(), used) && spare(world.imports.places.len(), self.imports)
     }
