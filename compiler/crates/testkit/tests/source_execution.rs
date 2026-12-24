@@ -20,6 +20,13 @@ fn a_known_run_time_number_is_read_into_the_facts() {
 }
 
 #[test]
+fn a_matches_fact_is_read_at_a_value_that_is_known() {
+    assert_source_returns_42(include_str!(
+        "source-runs/opened-facts-at-known-values.prvb"
+    ));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
