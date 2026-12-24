@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 929;
+const CORPUS_SIZE: usize = 974;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -219,7 +219,11 @@ fn check_corpus(parallel: bool) {
                 fixture.name
             );
         }
-        if !same_error(fixture.error.as_ref(), verdict.as_ref().err()) {
+        // The instances of an accepted program are followed after this check;
+        // `generics::instances` compares those verdicts.
+        let model = fixture.error.as_ref();
+        let model = model.filter(|e| e.rule != super::error::Rule::GenRecursion);
+        if !same_error(model, verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
                 fixture.name, fixture.error, verdict

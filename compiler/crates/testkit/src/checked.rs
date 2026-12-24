@@ -1,4 +1,5 @@
 //! Source regression tests use the installed prefix just like the driver.
+use proverb_core::generics::instances::{Instances, Library};
 use proverb_erase::chapter13::Checked13;
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
 use proverb_target::Target;
@@ -69,7 +70,7 @@ fn with_resolved<I, R>(
         inspect(checked, main, info)
     })
     .map_err(|e| match e {
-        Rejection::Growth(d) => match *d {
+        Rejection::Instances(d) => match *d {
             Ok((_, d)) => d.message,
             Err(e) => e.message,
         },
@@ -79,7 +80,7 @@ fn with_resolved<I, R>(
 }
 
 pub(crate) enum Rejection {
-    Growth(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
+    Instances(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
     Elaboration(Box<proverb_elab::from_source::Stop>),
     Core(
         Box<proverb_core::chapter13::error::CoreError>,
@@ -132,9 +133,10 @@ pub(crate) fn verify<R>(
         program.fns.push((entry.clone(), sig));
         program.bodies.push((entry, body));
     }
-    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
-        return Err(Rejection::Growth(Box::new(
-            proverb_elab::diagnostics::growth(growth, &origins, resolved),
+    let instances = Instances::default().check(&program, Library::Checked);
+    if let Some(found) = instances.too_deep {
+        return Err(Rejection::Instances(Box::new(
+            proverb_elab::diagnostics::too_deep(&found, &origins, resolved),
         )));
     }
     let checked = Checked13::filling_parallel(

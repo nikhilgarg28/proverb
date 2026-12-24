@@ -3636,23 +3636,6 @@ end
 
 /-! ## Linking -/
 
-/-- How deeply a type nests: 1 for a type with no type in it. -/
-partial def tyDepth : Kernel.Ty → Nat
-  | .ptr t | .array t _ | .slice t | .any _ _ t => 1 + tyDepth t
-  | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => 1 + (ts.map tyDepth).foldl max 0
-  | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
-  | _ => 1
-
-/-- The deepest type argument an instance may take. A generic function that
-calls itself at ever larger types would ask for instances without end, so
-compiling it once per argument stops here. -/
-def instanceDepth : Nat := 64
-
-/-- The error of an instance whose function asks for instances at ever
-larger types. -/
-def unbounded (f : String) : String :=
-  s!"{f} is called at ever larger types, so it cannot be compiled once per type"
-
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
@@ -3686,8 +3669,6 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
-        if c.types.any fun t => tyDepth t > instanceDepth then
-          throw (EraseError.of (unbounded inst.name))
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t, evs) in l.tables do
         let rt ← rty P t

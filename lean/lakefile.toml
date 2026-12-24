@@ -53,6 +53,10 @@ name = "test-trait-values"
 root = "TraitValueTests"
 
 [[lean_exe]]
+name = "test-instances"
+root = "InstanceTests"
+
+[[lean_exe]]
 name = "test-typed-postcondition-plan"
 root = "TypedPostconditionPlanTests"
 
