@@ -2963,6 +2963,32 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// The laws of `==` at a generic type's implementation (`logic.hole.laws`).
+/// `List`'s relation is written for the slice `[T]`, whose model is the
+/// plain list, though a slice's snapshot also bounds the list's length.
+#[test]
+fn search_reads_the_laws_of_a_generic_implementation() {
+    let make = |bounds: &str, item: &str, given: &str, goal: &str| {
+        format!(
+            "use std::logical::{{List, Equiv, ExactEquiv}};
+             logic fn f{bounds}(a: List<{item}>, b: List<{item}>, h: @({given})) -> @({goal}) {{ _ }}"
+        )
+    };
+    for item in ["Nat", "List<Nat>", "(Nat, bool)"] {
+        expect_accepted(&make("", item, "a == b", "a === b"));
+    }
+    // the type parameter as the item, and inside a tuple's type
+    for item in ["T", "(T, Nat)"] {
+        expect_accepted(&make("<T: Copy + ExactEquiv>", item, "a == b", "a === b"));
+        expect_accepted(&make("<T: Copy + Equiv>", item, "a === b", "a == b"));
+        // the element's relation may hold of different values
+        expect_source_error(
+            &make("<T: Copy + Equiv>", item, "a == b", "a === b"),
+            "P0312",
+        );
+    }
+}
+
 /// `core.syntax.decls`: what a struct is given for its parameters is never
 /// read as one of its fields, however the caller spells it.
 #[test]
@@ -3178,5 +3204,38 @@ fn a_value_with_no_model_of_its_own_is_lent() {
          fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
+    }
+}
+
+/// A proof argument left out of a recursive call is found, as one of any
+/// other call is: beside the proof the recursion is on, and beside a measure.
+#[test]
+fn a_recursive_call_finds_its_proof_arguments() {
+    for (positive, call) in [("@(0 < k)", "k"), ("@(1 < k)", "(k - 1)")] {
+        let on_a_proof = format!(
+            "prop Reachable(from: Nat, to: Nat) {{
+                 Same => {{ from === to }}
+                 Via(middle: Nat) => {{ middle === from + 1 && Reachable(middle, to) }}
+             }}
+             logic fn le(a: Nat, b: Nat, k: Nat, h: {positive}, ab: @Reachable(a, b)) -> @(a <= b) {{
+                 match ab {{
+                     Reachable::Same @ eq => _,
+                     Reachable::Via(m) @ (next, rest) => {{ let h = le(m, b, {call}, _, rest); _ }}
+                 }}
+             }}"
+        );
+        let on_a_measure = format!(
+            "#[decreases(n)]
+             logic fn sum(n: Nat, k: Nat, h: {positive}) -> Nat {{
+                 if decide!(n == 0) {{ 0 }} else {{ k + sum(n - 1, {call}, _) }}
+             }}"
+        );
+        for program in [on_a_proof, on_a_measure] {
+            if call == "k" {
+                expect_accepted(&program);
+            } else {
+                expect_source_error(&program, "P0312");
+            }
+        }
     }
 }

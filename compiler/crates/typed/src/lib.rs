@@ -40,7 +40,7 @@ pub struct TermId(pub u32);
 pub struct LocalId(pub u32);
 
 /// A syntax node of the declaration's file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
 
 /// One declaration with its tables. The crate holds no hash map, so the
@@ -78,6 +78,11 @@ pub struct TypedDecl {
     /// writes it (`core.check.instance`, `core.check.evidence`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
+    /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
+    /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
+    /// `check` finds every proof whose node has no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategies: Vec<(NodeId, Strategy)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -724,16 +729,31 @@ pub enum Link {
 #[serde(rename_all = "camelCase")]
 pub enum PrimProof {
     Term(Box<Expr>),
-    By(Procedure),
+    /// Found by the strategy at this node ([`TypedDecl::strategies`]).
+    By(NodeId),
 }
 
-/// Select only this procedure for an obligation. Search for an ordinary
-/// proof hole may use more facts than a named procedure admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What finds a proof (`logic.prove.strategy`), other than `check` of
+/// `std::proof`, which finds each that no entry of
+/// [`TypedDecl::strategies`] is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Procedure {
+pub enum Strategy {
+    /// `std::proof::compute`, by itself.
     Compute,
+    /// `std::proof::linear`, by itself.
     Linear,
+    /// A logical value of type `Goal -> Option<Proof>`, run on the goal.
+    Run(Box<Expr>),
+}
+
+/// A name in `names!(..)` (`logic.strategy.names`): a logic fn, whose
+/// result is a proof where it is a lemma.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrategyName {
+    pub path: PathId,
+    pub lemma: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1109,8 +1129,11 @@ pub enum ExprKind {
     Final(LocalId),
     Take(Box<Expr>),
     /// `_` where a proof is expected: the proof is found later (the
-    /// kernel fills it). Its type is the proof type expected.
+    /// kernel fills it), by the strategy at its node. Its type is the
+    /// proof type expected.
     Hole,
+    /// `names!(f, ..)`, a `List<Name>` of what a strategy may use.
+    Names(Vec<StrategyName>),
     /// In the type of a call or of a permission it gives: the call's own
     /// logical result at this position (`fn.result.logical`), which has a
     /// name only where a binding takes the result.
@@ -1121,9 +1144,6 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
-    /// `prove!(p) by procedure` requires that procedure's certificate.
-    /// It cannot fall back to the search for an ordinary proof hole.
-    ByProcedure(Procedure, Box<Expr>),
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
     ByProof(Box<Expr>),
@@ -1434,6 +1454,12 @@ impl TypedDecl {
     pub fn path_of(&self, id: PathId) -> &str {
         &self.paths[id.0 as usize]
     }
+
+    /// What finds the proof at `node`; none for `check`.
+    pub fn strategy(&self, node: NodeId) -> Option<&Strategy> {
+        let at = self.strategies.binary_search_by_key(&node, |(n, _)| *n);
+        at.ok().map(|i| &self.strategies[i].1)
+    }
 }
 
 #[cfg(test)]
@@ -1448,6 +1474,7 @@ mod tests {
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
+            strategies: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
