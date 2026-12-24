@@ -36,8 +36,10 @@ Over it, the least recently used results are removed.
   --features <names>          enable package features (comma or space separated)
   --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
-  --target <triple>           target arch-vendor-os[-env], e.g. aarch64-unknown-linux-gnu
-                              (default: host): pointer width, byte order and C types
+  --target <triple>           target as rustc names it, e.g. aarch64-unknown-linux-gnu
+                              (default: host): `cfg` facts, pointer width, byte order
+                              and C types; other targets can be checked, or built with
+                              --emit c or a C compiler for them in CC
   --pointer-width 32|64       selected target pointer width, with a pointer-sized C long
   --endian little|big          selected target byte order
   --threads <N>               worker count; 0 uses available cores (default: 0)
@@ -112,6 +114,10 @@ impl Emit {
 #[derive(Clone)]
 pub struct Options {
     pub mode: Mode,
+    /// The target `--target` names, by default this machine.
+    pub platform: proverb_target::Platform,
+    /// What the compiler assumes of its data: the platform's, unless
+    /// `--pointer-width` or `--endian` says otherwise.
     pub target: proverb_target::Target,
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
@@ -168,6 +174,7 @@ impl Options {
         }
         let mut result = Self {
             mode,
+            platform: proverb_target::Platform::host(),
             target: proverb_target::Target::host(),
             target_given: false,
             paths: vec![],
@@ -225,7 +232,8 @@ impl Options {
 
                 "--target" => {
                     result.target_given = true;
-                    result.target = proverb_target::Target::from_triple(value()?)?;
+                    result.platform = proverb_target::Platform::from_triple(value()?)?;
+                    result.target = result.platform.target();
                 }
                 "--pointer-width" => {
                     result.target_given = true;
@@ -401,6 +409,7 @@ impl Options {
         if result.target_cpu.is_some() && !(generates && result.backend == Backend::Llvm) {
             return Err("--target-cpu applies only when LLVM generates code; use it with --profile release or --backend llvm".into());
         }
+        result.host_only(mode)?;
         if result.emit == Emit::C && result.backend != Backend::C {
             return Err("--emit c requires --backend c".into());
         }
@@ -415,6 +424,37 @@ impl Options {
         }
         Ok(result)
     }
+
+    /// Only this machine can run what is built, and only a C compiler can
+    /// build for another.
+    fn host_only(&self, mode: Mode) -> Result<(), String> {
+        let host = proverb_target::Platform::host();
+        if self.platform == host {
+            return Ok(());
+        }
+        let (target, host) = (self.platform.triple(), host.triple());
+        if mode == Mode::Run {
+            return Err(format!(
+                "a program for `{target}` cannot run here, on `{host}`; check it or build it instead"
+            ));
+        }
+        if mode == Mode::Check || matches!(self.emit, Emit::C | Emit::Header) {
+            return Ok(());
+        }
+        if self.backend != Backend::C {
+            return Err(format!(
+                "the {} backend makes code only for this machine, `{host}`; for `{target}` use --backend c with CC set to a C compiler for it, or --emit c",
+                self.backend.name()
+            ));
+        }
+        if std::env::var_os("CC").is_none() {
+            return Err(format!(
+                "building for `{target}` needs a C compiler for it: set CC to one, or use --emit c"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn profile(&self) -> &'static str {
         if self.release { "release" } else { "dev" }
     }
