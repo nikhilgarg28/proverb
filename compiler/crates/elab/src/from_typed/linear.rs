@@ -33,7 +33,7 @@ mod direct;
 mod share;
 
 use super::binding;
-use super::term::{self, Tm, bind_var, bool_const, is_const, konst, tm};
+use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
 use derivation::{Derivation, Step};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -48,8 +48,8 @@ use proverb_store::terms::{Store, Sym};
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
-const FACTS: usize = 32;
-const ATOMS: usize = 32;
+const FACTS: usize = 64;
+const ATOMS: usize = 64;
 const SPLITS: usize = 3;
 const ROWS: usize = 256;
 /// The largest coefficient or constant, in bits: well above the 129 that
@@ -680,56 +680,13 @@ impl<'a> Proof<'a> {
         self.close(st, body)
     }
 
-    /// `body` under the `let`s of the rows it uses, each after those it
-    /// uses.
+    /// `body` under the `let`s of the rows it uses. A row can only mention
+    /// earlier rows.
     fn close(self, st: &mut Store, body: Tm) -> Option<Tm> {
-        // A row can only mention earlier rows. Mark the transitive
-        // dependencies before assigning indices, so discarded rows leave
-        // no gaps. Never walk a growing nest of lets.
-        let names: Vec<Sym> = (0..self.rows.len())
-            .map(|i| st.sym(&self.name(i)))
-            .collect();
-        let ids: FxMap<Sym, usize> = names.iter().enumerate().map(|(i, x)| (*x, i)).collect();
-        let mut marked = Marked {
-            ids: &ids,
-            used: vec![false; names.len()],
-            seen: FxMap::default(),
-        };
-        marked.mark(st, body);
-        for (i, (ty, value)) in self.rows.iter().enumerate().rev() {
-            if marked.used[i] {
-                marked.mark(st, *ty);
-                marked.mark(st, *value);
-            }
-        }
-        let defs: Vec<_> = (0..self.rows.len())
-            .filter(|i| marked.used[*i])
-            .map(|i| (self.name(i), self.rows[i].0, self.rows[i].1))
+        let defs: Vec<_> = (self.rows.iter().enumerate())
+            .map(|(i, &(ty, value))| (self.name(i), ty, value))
             .collect();
         term::lets(st, body, &defs)
-    }
-}
-
-/// The rows that terms mention by name.
-struct Marked<'a> {
-    ids: &'a FxMap<Sym, usize>,
-    used: Vec<bool>,
-    seen: FxMap<Tm, ()>,
-}
-
-impl Marked<'_> {
-    fn mark(&mut self, st: &Store, t: Tm) {
-        if !st.info(t.0).has_var() || self.seen.insert(t, ()).is_some() {
-            return;
-        }
-        // a case analysis also has the shape of its type among its parts
-        if c::terms::is_tm(st, t.0)
-            && let View::Var { x } = st.tm_view(t)
-            && let Some(&i) = self.ids.get(&x)
-        {
-            self.used[i] = true;
-        }
-        st.children(t.0, &mut |c| self.mark(st, Tm::from(c)));
     }
 }
 
@@ -1373,8 +1330,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound,
-    /// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
+    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
     fn nat_facts(&mut self, st: &mut Store, a: Tm, taken: &mut Vec<Fact>) {
@@ -1404,17 +1361,43 @@ impl<'a, 'k> Scope<'a, 'k> {
             }
         }
         sequence_length_facts(st, a, taken);
-        if to_nat
-            && let [d, h0] = args[..]
-            && let Some(("Int.subNatNat", ab)) = spine(st, d)
-            && let [m, s] = ab[..]
-            && let Some(h) = super::search::order_le(self.k, st, self.l, s, m)
-        {
-            let sum = add(st, a, s);
-            let eq = tm!(st, ["Int.toNat_subNatNat_add" m s h0 h]);
-            eq_facts(st, sum, m, eq, taken);
+        if to_nat && let [x, h] = args[..] {
+            to_nat_facts(st, a, x, h, taken);
         }
     }
+}
+
+/// What `a`, the natural `to_nat(x)` that `h : 0 <= x` makes of an `Int`, is
+/// by its own proof, with nothing looked up in the scope. The part of `x`
+/// below `0` is `0`, by the cases of `x`, and `a` is the other part, by
+/// computing. For a difference `m - s` of naturals the two are stated as one
+/// equation, `a + s = m`.
+fn to_nat_facts(st: &mut Store, a: Tm, x: Tm, h: Tm, out: &mut Vec<Fact>) {
+    let (pos, neg) = int_parts(st, x);
+    let (nat, zero) = (konst(st, "Nat"), num(st, 0));
+    let whole = tm!(st, ["Int.le" ["Int.ofNat" zero] {0}]);
+    let none = tm!(st, ["Eq" @[1] nat ["Lin.ineg" {1}] zero]);
+    let below = tm!(st, ["Eq" @[1] nat ["Lin.ineg" ["Int.negSucc" {1}]] zero]);
+    let no_neg = tm!(st, ["Int.rec" @[0]
+        [fun ["Int"] [pi whole none]]
+        [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.ofNat" {0}]] ["Eq.refl" @[1] nat zero]]]
+        [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.negSucc" {0}]]
+            ["False.elim" @[0] below {0}]]]
+        x h]);
+    if let Some(("Int.subNatNat", parts)) = spine(st, x)
+        && let [m, s] = parts[..]
+    {
+        // `pos + s = m + neg`, and `neg` is `0`
+        let sum = add(st, a, s);
+        let body = tm!(st, ["Eq" @[1] nat sum ["Nat.add" m {1}]]);
+        let split = tm!(st, ["Lin.subNatNat_pn" m s]);
+        let eq = Along::new(nat, neg, zero, no_neg).forward(st, body, split);
+        eq_facts(st, sum, m, eq, out);
+        return;
+    }
+    let refl = refl_nat(st, a);
+    eq_facts(st, a, pos, refl, out);
+    eq_facts(st, neg, zero, no_neg, out);
 }
 
 /// `PSigma.snd` at the universes and the arguments of `fst`, a
@@ -2266,39 +2249,6 @@ mod tests {
         );
         let (last, expected) = (id(st, &row(4)), id(st, &expected));
         assert_eq!(p.close(st, last), Some(expected));
-    }
-
-    #[test]
-    fn a_row_named_in_a_case_analysis_or_its_shape_is_marked() {
-        let st = &mut c::new_store();
-        let names = ["scrutinee", "shape", "arm"];
-        let ids = (names.iter().enumerate())
-            .map(|(i, x)| (st.sym(x), i))
-            .collect();
-        let shape = c::ShapeTree::Enum {
-            name: "E".into(),
-            variants: vec![(
-                "E::A".into(),
-                c::ShapeTree::Scalar {
-                    r#type: Box::new(var("shape")),
-                },
-            )],
-        };
-        let t = c::TmTree::Cases {
-            s: shape,
-            t: Box::new(var("scrutinee")),
-            r: Box::new(lam(nat_ty(), nat_ty())),
-            u: 1,
-            arms: vec![var("arm")],
-        };
-        let t = id(st, &t);
-        let mut marked = super::Marked {
-            ids: &ids,
-            used: vec![false; 3],
-            seen: Default::default(),
-        };
-        marked.mark(st, t);
-        assert_eq!(marked.used, [true; 3]);
     }
 
     #[test]

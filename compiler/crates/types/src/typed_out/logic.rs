@@ -553,7 +553,7 @@ impl<'a> Emit<'a> {
     /// An `Int` where a `Nat` is expected: a call of std's `to_nat`, whose
     /// proof of `0 <= e` is a hole for search to fill
     /// (issues/narrowing-conversions.md).
-    fn convert_to_nat(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
+    pub(super) fn convert_to_nat(&mut self, n: Node<'a>, e: t::Expr) -> t::Expr {
         let world = &self.resolved.world;
         let function = world
             .lang_item("int.to_nat")

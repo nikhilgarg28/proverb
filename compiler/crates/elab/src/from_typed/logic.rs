@@ -1073,7 +1073,7 @@ impl Types<'_> {
     /// A logical struct or enum type's inductive type (its name and
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
-    fn adt_at(
+    pub(super) fn adt_at(
         &self,
         node: t::NodeId,
         ty: t::TyId,
@@ -1737,13 +1737,26 @@ impl Types<'_> {
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
+        self.matched_prop(ty, value, pat, prop, s, &mut |s| match guard {
+            Some(g) => self.term(g, s),
+            None => Ok(t_::c("True", &[])),
+        })
+    }
+
+    /// The proposition that `value`, a model of type `ty`, matches `pat`, and
+    /// that `guard` holds, read where `pat`'s bindings are in scope
+    /// (`logic.matches`).
+    pub(super) fn matched_prop(
+        &self,
+        ty: c::TmTree,
+        value: c::TmTree,
+        pat: &t::Pat,
+        prop: c::TmTree,
+        s: &mut Scope,
+        guard: &mut dyn FnMut(&mut Scope) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
         let level = s.binders.len();
-        let body = s.under(None, |s| {
-            self.shape_prop(level, pat, &prop, s, &mut |s: &mut Scope<'_>| match guard {
-                Some(g) => self.term(g, s),
-                None => Ok(t_::c("True", &[])),
-            })
-        })?;
+        let body = s.under(None, |s| self.shape_prop(level, pat, &prop, s, guard))?;
         Ok(c::TmTree::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
