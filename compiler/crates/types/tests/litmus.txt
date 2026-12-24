@@ -1,3 +1,10 @@
+bytes-class/byte-order-other.reject.prvb: P0203
+bytes-class/byte-order.accept.prvb: P0203 P0203
+bytes-class/extern-struct.accept.prvb: P0203
+bytes-class/generic-one-type.accept.prvb: P0203
+bytes-class/round-trip-over-limit.reject.prvb: P0203 P0203 P0203
+bytes-class/round-trip.accept.prvb: P0203 P0203 P0203
+bytes-class/without-derive.reject.prvb: P0203
 conservative-extern/alias-target.reject.prvb: P0222
 conservative-extern/borrow.reject.prvb: P0221
 conservative-extern/elided-gives.reject.prvb: P0221
@@ -18,12 +25,19 @@ fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
+fn-contract/default-after-context.accept.prvb: P0200
+fn-contract/inferred-from-a-later-block.reject.prvb: P0201
+fn-contract/inferred-from-a-later-use.accept.prvb: P0201
 fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
 fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
+fn-contract/needed-permission-from-context.accept.prvb: P0201
+fn-contract/result-index-from-context.accept.prvb: P0201
+fn-contract/result-index-not-from-scope.reject.prvb: P0201
+fn-contract/result-type-from-context.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
@@ -276,6 +290,28 @@ perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
+transmute/bool-known.accept.prvb: P0203
+transmute/bool-unknown.reject.prvb: P0203
+transmute/char-above-surrogates.accept.prvb: P0203
+transmute/char-known.accept.prvb: P0203
+transmute/char-surrogate.reject.prvb: P0203
+transmute/enum-tags-in-a-row.accept.prvb: P0203
+transmute/generic-size-unknown.reject.prvb: P0203
+transmute/int-to-float.accept.prvb: P0203
+transmute/packet.accept.prvb: P0203
+transmute/signed-to-bool.reject.prvb: P0203
+transmute/target-from-context.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203
+transmute/target-not-fixed.reject.prvb: P0203
+transmute/try-bool.accept.prvb: P0203 P0203
+transmute/try-sizes-differ.reject.prvb: P0203
+transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+transmute/view-holds-the-place.reject.prvb: P0203
+transmute/view-mut-bool.reject.prvb: P0203
+transmute/view-mut-row.accept.prvb: P0203
+transmute/view-over-limit.reject.prvb: P0203
+transmute/view-page.accept.prvb: P0203
+transmute/view-try-none.reject.prvb: P0203
+transmute/view-try.accept.prvb: P0203
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206
