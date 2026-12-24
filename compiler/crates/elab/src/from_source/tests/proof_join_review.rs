@@ -234,3 +234,53 @@ fn listed_place_reads_in_join_parameters_require_filling() {
     assert_eq!(p, valid);
     c::check::check_program(&mut st, &p).unwrap();
 }
+
+/// The parameters found for the exit of the one loop of `body`: how many
+/// values and how many facts.
+fn found_at_the_exit(body: &str) -> (usize, usize) {
+    use super::c::{self, LogicalTy, Stmt};
+    let source = format!(
+        "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) {{ x < 7 }}
+        fn settle(x: &mut u32) -> (r: bool)
+            gives(@(r <==> final!(x) < 7), @(final!(x) <= x)) {{
+            x = 0; true
+        }}
+        fn lower(x: &mut u32) -> (r: bool) gives(@(r ==> final!(x) <= x)) {{ false }}
+        fn f(n: u32) -> u32 {{ let mut v = n; {body} v }}"
+    );
+    let (mut st, mut program) = super::checked_example(&source).unwrap();
+    c::check::check_program(&mut st, &program).unwrap();
+    let (_, body) = program.bodies.find_mut(|(x, _)| x == "example::f").unwrap();
+    let mut exits = vec![];
+    body.each_mut(&mut |stmt| {
+        if let Stmt::Loop { exit_params, .. } = stmt {
+            let values = exit_params
+                .iter()
+                .filter(|(_, a)| matches!(a, LogicalTy::Snap { .. }))
+                .count();
+            exits.push((values, exit_params.len() - values));
+        }
+    });
+    assert_eq!(exits.len(), 1, "{body:?}");
+    exits[0]
+}
+
+/// The one exit of a `while` goes on with the values its condition made that
+/// say something of what is still in scope, and with no others: each fact
+/// kept is one that every later search reads.
+#[test]
+fn a_loop_s_exit_takes_what_its_condition_made() {
+    for (body, found) in [
+        // the call's result, what the call gives of it, and what it came to
+        ("while !small(v) { v = 0; }", (1, 2)),
+        // what a place held before the condition wrote it is the loop's own
+        ("while !settle(&mut v) { v = 0; }", (1, 2)),
+        // and a result known only by that tells the code after it nothing
+        ("while lower(&mut v) { v = 0; }", (0, 0)),
+        ("while v >= 7 { v = 0; }", (0, 1)),
+        // arrivals that made their own values share none
+        ("while !small(v) { if v == 9 { break; } v = 0; }", (0, 0)),
+    ] {
+        assert_eq!(found_at_the_exit(body), found, "{body}");
+    }
+}
