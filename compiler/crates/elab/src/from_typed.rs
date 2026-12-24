@@ -376,6 +376,16 @@ pub struct OwnModel {
 }
 
 impl Env {
+    /// The type declarations, for lowering a closed term of the program
+    /// (`c::kernel::lower_closed_at`).
+    fn type_decls(&self) -> c::lower::TypeDecls<'_> {
+        c::lower::TypeDecls {
+            inductives: &self.model_inductives,
+            structs: &self.adts.0,
+            enums: &self.adts.1,
+        }
+    }
+
     /// Whether the struct or enum `name` has its own model or holds a value
     /// of a struct that has one, whatever its arguments
     /// (`Kernel::declares_own`).
@@ -2636,7 +2646,7 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed_at(&env.model_inductives, t).or_else(|_| {
+                c::tree::lower_closed_at(env.type_decls(), t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -3090,7 +3100,7 @@ fn elaborate_with_reads(
                     true => Elaborated::Bound(vec![(
                         info.name,
                         c::BoundDecl::Inductive {
-                            d: family.inductive(&env.model_inductives)?,
+                            d: family.inductive(env.type_decls())?,
                         },
                     )]),
                     false => Elaborated::Prop(Box::new(family)),
@@ -4600,7 +4610,7 @@ fn fill_definitions(
                 continue;
             };
             let at = Some((d.file, d.node));
-            let declared = d.filled(k.view(), st, &env.model_inductives)?;
+            let declared = d.filled(k.view(), st, env.type_decls())?;
             let Some((cases, with)) = props::derived(&declared) else {
                 return unsupported(d.node, "a proposition of this form");
             };
@@ -4663,7 +4673,7 @@ fn fill_definitions(
             }
         }?;
         let lower = |t: &c::TmTree| {
-            c::tree::lower_closed_at(&env.model_inductives, t)
+            c::tree::lower_closed_at(env.type_decls(), t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {

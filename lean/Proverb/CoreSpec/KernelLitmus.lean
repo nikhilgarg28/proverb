@@ -813,10 +813,10 @@ over `T`'s four logical variables and a snapshot that reads its field `v`
 by `T::model_of` (`types.logical.model.replace`). -/
 def wrapModelDef : ProofKernel.Definition :=
   let L := typeVarContext (2 ^ 63 - 1) "T"
-  let (names, types) := telescope [] L
+  let (names, types) := telescope {} L
   let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.var "T"))])
-  let value := lower [] L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
-  let type := lower [] L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
+  let value := lower {} L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
+  let type := lower {} L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := closePi types t, value := closeLam types v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -829,8 +829,8 @@ def wrapModelBoundDef : ProofKernel.Definition :=
   let telescope (body : KTm) (last : KTm → KTm → KTm) :=
     KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1))
       (.lam (.app (c "Layout") (.nat (2 ^ 63 - 1))) (last (.shapeTy shape) body))))
-  let value := lower [] [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
-  let type := lower [] [] [] []
+  let value := lower {} [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
+  let type := lower {} [] [] []
     (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1))
       (.pi (.app (c "Layout") (.nat (2 ^ 63 - 1))) (.pi (.shapeTy shape) (.bound 3))))))
   match value, type with
@@ -915,7 +915,7 @@ def flipCases : List TraitCase :=
   let shape := Shape.record "Flip" (.ofList [("a", .scalar (c "Nat")), ("b", .scalar (c "Nat"))])
   let swap := KTm.lam (.shapeTy shape) (apps (c "PairM.mk") [.field (.bound 0) "b", .field (.bound 0) "a"])
   let flipModel : ProofKernel.Definition :=
-    match lower [] [] [] [] swap, lower [] [] [] [] (.pi (.shapeTy shape) (c "PairM")) with
+    match lower {} [] [] [] swap, lower {} [] [] [] (.pi (.shapeTy shape) (c "PairM")) with
     | .ok v, .ok t => { name := "flip_model", type := t, value := v }
     | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
   let flip : StructDecl :=
@@ -930,7 +930,7 @@ def flipCases : List TraitCase :=
       fields := [("w", .assoc "Flag" "Out" [pair] []), ("d", .bool)] }
   let pairOf (A B : KTm) := positional "()" [.scalar A, .scalar B]
   let twoM := KTm.shapeTy (pairOf (c "PairM") boolTy)
-  let twoK := (lower [] [] [] [] twoM).toOption.getD (.sort 0)
+  let twoK := (lower {} [] [] [] twoM).toOption.getD (.sort 0)
   let inductives := [modelInductive "PairM" [.constant "Nat" [], .constant "Nat" []],
     modelInductive "Holds2M" [twoK, .constant "Bool" []],
     modelInductive "ThroughM" [.constant "PairM" [], .constant "Bool" []]]
@@ -1237,13 +1237,69 @@ def growingValue : TraitCase :=
   recursiveCase [heldDecl, growDecl] (.named "Grow" [u8] []) false "ok"
     "a value of a struct that holds itself at larger arguments"
 
+/-- `struct Flip { a: bool, b: bool }` whose own model is `Pair { x: b, y: a }`,
+an inductive type with as many fields (`types.logical.model.replace`), or
+its own snapshot with the fields swapped (`swapped`). -/
+def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : String)
+    (name : String) (own swapped : Bool := false) (structs : List StructDecl := [])
+    (enums : List EnumDecl := []) : TraitCase :=
+  let shape := Shape.record "Flip" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy)])
+  let swap (mk : KTm → KTm → KTm) := mk (.field (.bound 0) "b") (.field (.bound 0) "a")
+  let (M, value) := if swapped
+    then (KTm.shapeTy shape, swap fun x y => .record shape (.ofList [x, y]))
+    else (c "Pair", swap fun x y => apps (c "Pair.mk") [x, y])
+  let bool := ProofKernel.Term.constant "Bool" []
+  let pair : ProofKernel.Inductive :=
+    { name := "Pair", params := 0, type := .sort 1
+      ctors := [{ name := "Pair.mk", type := .pi bool (.pi bool (.constant "Pair" [])) }] }
+  let model : ProofKernel.Definition :=
+    match lower {} [] [] [] (.lam (.shapeTy shape) value), lower {} [] [] [] (.pi (.shapeTy shape) M) with
+    | .ok value, .ok type => { name := "flip_model", type, value }
+    | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
+  let flip : StructDecl :=
+    { name := "Flip", fields := [("a", .bool), ("b", .bool)], plain := true, model := some "Pair"
+      own := if own then some { ty := M, fn := "flip_model" } else none }
+  { name, structs := flip :: structs, enums, inductives := [pair], definitions := [model], expect
+    sig := { params := ps.map fun (x, T) => (x, .val, T), ret := .owned .bool
+             gives := facts.mapIdx fun i (A, t) => (s!"p{i}", .ty (eq A t t)) }
+    body := .ret (.const (.bool true)) (facts.map fun (A, t) => .term (refl A t)) }
+
+/-- The structural model of a value (`KTm.model`) is not its model when it
+is modeled through a struct with its own model, wherever that struct is. -/
+def ownModelCases : List TraitCase :=
+  let flip : Ty := .named "Flip" [] []
+  let bools := Shape.record "Flip" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy)])
+  let tup (Ms : List KTm) := KTm.shapeTy (positional "()" (Ms.map .scalar))
+  let at_ (T : Ty) (M : KTm) (name : String) (swapped : Bool := false)
+      (structs : List StructDecl := []) (enums : List EnumDecl := []) : List TraitCase :=
+    let case (own : Bool) := flipCase [("p", T)] [(M, .model (v "p") M)] (own := own)
+      (swapped := swapped) (structs := structs) (enums := enums)
+    -- without the own model the same term is the value's model
+    [case true "core.check.join" s!"the structural model of {name} with its own model",
+     case false "ok" s!"the structural model of {name} without its own model"]
+  let hold : StructDecl := { name := "Hold", fields := [("f", flip)], plain := true, model := some "HoldM" }
+  let some_ : EnumDecl := { name := "Some1", variants := [("One", [flip])], plain := true, model := some "HoldM" }
+  let holdM : ProofKernel.Inductive :=
+    { name := "HoldM", params := 0, type := .sort 1
+      ctors := [{ name := "HoldM.mk", type := .pi (.constant "Pair" []) (.constant "HoldM" []) }] }
+  let withHold (t : TraitCase) : TraitCase := { t with inductives := t.inductives ++ [holdM] }
+  at_ flip (c "Pair") "a struct" ++
+  at_ (.tuple [flip, .bool]) (tup [c "Pair", boolTy]) "a tuple with a struct" ++
+  at_ (.tuple [.tuple [.bool, flip], .bool]) (tup [tup [boolTy, c "Pair"], boolTy])
+    "a tuple in a tuple with a struct" ++
+  at_ (.tuple [flip, .bool]) (tup [.shapeTy bools, boolTy]) (swapped := true)
+    "a tuple whose model type is its snapshot type, with a struct" ++
+  at_ (.array flip (.lit 2)) (listTy (c "Pair")) "an array of structs" ++
+  (at_ (.named "Hold" [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
+  (at_ (.named "Some1" [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
