@@ -76,6 +76,86 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
             },
         }
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                    let f: @(x == y) = h;
+                    <ModelOf<T> as PartialEquiv>::symm(x, y, f)
+                },
+                Err(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(b == a) = unreachable(h);
+                    g
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(b == a) = unreachable(h);
+                    g
+                },
+                Err(y) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+                    let f: @(x == y) = h;
+                    <ModelOf<E> as PartialEquiv>::symm(x, y, f)
+                },
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => match c {
+                    Ok(z) => {
+                        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                        let f1: @(x == y) = h1;
+                        let f2: @(y == z) = h2;
+                        <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2)
+                    },
+                    Err(_) => {
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        let g: @(a == c) = unreachable(h2);
+                        g
+                    },
+                },
+                Err(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a == c) = unreachable(h1);
+                    g
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                    let g: @(a == c) = unreachable(h1);
+                    g
+                },
+                Err(y) => match c {
+                    Ok(_) => {
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        let g: @(a == c) = unreachable(h2);
+                        g
+                    },
+                    Err(z) => {
+                        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+                        let f1: @(x == y) = h1;
+                        let f2: @(y == z) = h2;
+                        <ModelOf<E> as PartialEquiv>::trans(x, y, z, f1, f2)
+                    },
+                },
+            },
+        }
+    }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
@@ -93,7 +173,20 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {}
+impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            Ok(x) => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
+                <ModelOf<T> as Equiv>::refl(x)
+            }
+            Err(x) => {
+                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
+                <ModelOf<E> as Equiv>::refl(x)
+            },
+        }
+    }
+}
 
 impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
 

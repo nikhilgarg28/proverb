@@ -766,9 +766,14 @@ impl World {
     /// The logical comparison trait identified by a standard library
     /// declaration: one that a type can implement for its own model.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
-        ["logic.partial_equiv", "logic.equiv", "logic.decidable_eq"]
-            .into_iter()
-            .find(|name| self.is_lang(id, name))
+        [
+            "logic.partial_equiv",
+            "logic.equiv",
+            "logic.exact_equiv",
+            "logic.decidable_eq",
+        ]
+        .into_iter()
+        .find(|name| self.is_lang(id, name))
     }
 
     pub fn is_model_relation(&self, id: ItemId) -> bool {
