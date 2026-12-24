@@ -7,3 +7,4 @@
 - **Serves:** P1
 - **Recorded in:** PR #242 (M1-710)
 - **Audit:** —
+- **Superseded by:** [using-permission-may-be-used-up](using-permission-may-be-used-up.md)

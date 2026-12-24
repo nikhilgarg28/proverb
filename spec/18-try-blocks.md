@@ -98,4 +98,5 @@ rules. Outer linear values may remain live only in a compatible state on
 every reaching path; conditional outer moves acquire no new correlation
 with the result's tag. Branch-specific facts survive only through existing
 join/contract mechanisms. Linear obligations may instead be carried in a
-result payload, without duplicating them or transferring a pinned scope share.
+result payload, without duplicating them. A scope's permission may be carried so too, but the
+block then needs another at that exit ([ops.using.deed](06-operations.md)).
