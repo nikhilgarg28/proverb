@@ -13,10 +13,11 @@ use proverb_store::terms::{Id, Store, Sym};
 
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
-    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, lets,
-    occurs, spine, tm, under,
+    Along, Tm, any, app, args_of, beta_head, bind_var, bool_const, bool_eq, head, head_const,
+    konst, lets, occurs, spine, tm, under,
 };
 use super::Equation;
+use super::fields::Fields;
 use super::opening::Constructors;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
@@ -88,6 +89,7 @@ pub(super) struct Logic<'a, 'p> {
     written: FxMap<Tm, Tm>,
     settled: FxMap<Tm, Tm>,
     sizes: FxMap<Tm, u64>,
+    pub fields: Fields,
 }
 
 /// No binder around `t` is mentioned in it.
@@ -185,6 +187,7 @@ impl<'a, 'p> Logic<'a, 'p> {
             written: FxMap::default(),
             settled: FxMap::default(),
             sizes: FxMap::default(),
+            fields: Fields::default(),
         }
     }
 
@@ -609,9 +612,15 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
     }
 
-    /// `t` with each `if` and `match` on a known constructor taken, and
-    /// what a `let` or a parameter stands for put in its place: how it is
-    /// written after evaluation.
+    /// `t`, a term that the program states in `l`, as the steps take it.
+    pub fn read(&mut self, l: &Context, t: Tm) -> Tm {
+        let t = self.projected(l, t);
+        self.settle(t)
+    }
+
+    /// `t` with each `if` and `match` on a known constructor taken, each
+    /// field of a value written out read, and what a `let` or a parameter
+    /// stands for put in its place: how it is written after evaluation.
     pub fn settle(&mut self, t: Tm) -> Tm {
         let view = self.st.tm_view(t);
         match view {
@@ -663,7 +672,15 @@ impl<'a, 'p> Logic<'a, 'p> {
             return self.settle(arm);
         }
         let (f, a) = (self.settle(f), self.settle(a));
-        mk::app(self.st, f, a)
+        let t = mk::app(self.st, f, a);
+        for (part, i) in [("PSigma.fst", 2), ("PSigma.snd", 3)] {
+            if let Some([.., of]) = args_of::<3>(self.st, t, part)
+                && let Some(made) = args_of::<4>(self.st, of, "PSigma.mk")
+            {
+                return made[i];
+            }
+        }
+        t
     }
 }
 

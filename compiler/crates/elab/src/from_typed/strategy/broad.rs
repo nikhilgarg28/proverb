@@ -1940,7 +1940,9 @@ fn is_call(st: &Store, t: Tm) -> bool {
     }
     let of = head(st, t);
     match st.tm_view(of) {
-        View::Const { name, .. } if st.name(name).ends_with(".rec") => of_field(st, t),
+        View::Const { name, .. } if [".rec", ".fst"].iter().any(|f| st.name(name).ends_with(f)) => {
+            of_field(st, t)
+        }
         View::Const { .. } => is_value(st, of),
         View::Var { .. } => true,
         _ => false,
@@ -1981,9 +1983,13 @@ fn stays(st: &Store, t: Tm, ty: Tm) -> bool {
     named && !is_literal(st, t, ty)
 }
 
-/// Whether `t` reads a field, `s.f`: `S.rec(params.., motive, |.., f, ..| f, s)`.
-/// A `match` on an enum has another arm where this has the motive.
+/// Whether `t` reads a field, `s.f`: `S.rec(params.., motive, |.., f, ..| f, s)`,
+/// or a projection where `s` is a tuple. A `match` on an enum has another arm
+/// where this has the motive.
 fn is_field(st: &Store, t: Tm) -> bool {
+    if args_of::<3>(st, t, "PSigma.fst").is_some() {
+        return true;
+    }
     let of = app(st, t).and_then(|(f, _)| app(st, f));
     let Some((f, mut arm)) = of else {
         return false;
