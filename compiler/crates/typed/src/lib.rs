@@ -477,11 +477,18 @@ pub struct ImplDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
     /// What meets each supertrait with logical members of the implemented
-    /// trait at this implementation's type and arguments, by the
+    /// trait, and with associated types where that trait has logical
+    /// members, at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary or names its types takes them too (`core.check.trait`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
+    /// Each associated type of those supertraits at this implementation's
+    /// type, by the supertrait's path and its name, where the implemented
+    /// trait has logical members, which may name it. One with logical
+    /// parameters is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_types: Vec<(PathId, String, TyId)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,

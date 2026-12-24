@@ -2625,15 +2625,27 @@ partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (Str
         if out.any (·.1 == s.1) then out else out ++ [s]
   slots.foldl (fun out s => visit slots.length s out) []
 
-/-- The logical variables of the type and const parameters in scope. A bound's
-interface is at its associated types: the variables of each, or, where the
-bound binds it (`N = U`), `U`'s model type. -/
+/-- The logical variables of the type and const parameters in scope: the const
+ones first, since a bound may name one, in a type or an index; then those of
+every type parameter and its bounds' associated types; and then the bounds'
+dictionaries, whose types may name any of them. A bound's interface is at its
+associated types: the variables of each, or, where the bound binds it
+(`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
-  -- the const parameters first: a bound may name one, in a type or an index
-  (P.scope.filter (·.const)).flatMap (constVarContext P ·.name) ++
-  (P.scope.filter (!·.const)).flatMap fun a =>
-    let slots := boundSlots P a
+  let consts := (P.scope.filter (·.const)).flatMap (constVarContext P ·.name)
+  let scope := (P.scope.filter (!·.const)).map fun a => (a, boundSlots P a)
+  let types := scope.flatMap fun (a, slots) =>
     typeVarContext P.maxSize a.name ++ (slotOrder P slots).flatMap fun (key, b) =>
+      match P.traits.find? (·.name == b.trait) with
+      | some t => t.assocs.flatMap fun N =>
+          match t.assocIndexTys N (.param a.name) with
+          | [] => typeVarContext P.maxSize (assocName a.name key N)
+          -- its indices are logical values, of their types' models, as
+          -- the trait's interface takes them
+          | As => indexedVarContext P.maxSize (assocName a.name key N) (As.map (modelImage P))
+      | none => []
+  let dicts := scope.flatMap fun (a, slots) =>
+    (slotOrder P slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let models := t.assocs.map fun n =>
@@ -2644,20 +2656,15 @@ def scopeContext (P : Program) : List (String × KTy) :=
               (fun A body => .lam (modelImage P A) body) (modelImage P u)
           | none => .var (modelName (assocName a.name key n))
         -- a supertrait's dictionary is the slot of that application
-        let dicts := (t.superDictsAt (.param a.name) b.args).map fun S =>
+        let supers := (t.superDictsAt (.param a.name) b.args).map fun S =>
           let slot := match slots.find? (fun (_, o) => o.trait == S.trait && o.args == S.args) with
             | some (k, _) => k
             | none => S.trait
           KTm.var (dictName a.name slot)
-        (t.assocs.flatMap fun N =>
-          match t.assocIndexTys N (.param a.name) with
-          | [] => typeVarContext P.maxSize (assocName a.name key N)
-          -- its indices are logical values, of their types' models, as
-          -- the trait's interface takes them
-          | As => indexedVarContext P.maxSize (assocName a.name key N) (As.map (modelImage P))) ++
-          [(dictName a.name key,
-            .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
+        [(dictName a.name key,
+          .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
       | none => []
+  consts ++ types ++ dicts
 
 /-! ## Lowering to the kernel -/
 

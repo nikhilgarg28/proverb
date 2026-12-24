@@ -541,15 +541,19 @@ pub fn emit_impl(
         where_impls.push(e.impl_ref(decl, found)?);
     }
     let mut super_impls = Vec::new();
-    for (interface, found) in &supers {
-        let Some(found) = found else {
+    let mut super_types = Vec::new();
+    for s in &supers {
+        let Some(found) = &s.evidence else {
             return unsupported(
                 decl,
                 "an implementation whose trait's supertraits are not met",
             );
         };
-        let at = e.path(item_path(resolved, sigs, *interface));
+        let at = e.path(item_path(resolved, sigs, s.interface));
         super_impls.push((at, e.impl_ref(decl, found)?));
+        for (n, t) in &s.types {
+            super_types.push((at, n.clone(), e.ty(decl, *t)?));
+        }
     }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
@@ -559,6 +563,7 @@ pub fn emit_impl(
         wheres,
         where_impls,
         super_impls,
+        super_types,
         r#trait,
         self_ty,
         assoc_tys,

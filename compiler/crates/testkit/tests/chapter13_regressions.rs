@@ -3354,3 +3354,45 @@ fn a_value_with_no_model_of_its_own_is_lent() {
         expect_accepted(&format!("{uses} {program}"));
     }
 }
+
+/// What a trait's logic cannot name of a supertrait yet is refused at the
+/// trait, before anything uses it: the snapshot type of an associated type,
+/// at any level.
+#[test]
+fn a_supertraits_snapshot_type_is_refused_at_the_trait() {
+    let own = "trait Base { type Key; }
+         trait Sub: Base { logic fn owns(k: Snap<<Self as Base>::Key>) -> Prop; }
+         trait Last: Sub { }";
+    let above = "trait Sub { type Key; logic fn owns(k: Snap<Self::Key>) -> Prop; }
+         trait Last: Sub { logic fn has(k: Snap<<Self as Sub>::Key>, h: @(Self::owns(k))) -> @(Self::owns(k)); }";
+    for program in [own, above] {
+        let source = format!("use std::logical::Snap;\n{program}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted");
+        assert_eq!(error.code, "P0300", "{}", error.rendered);
+        assert!(
+            error
+                .rendered
+                .contains("`Snap` of a supertrait's associated type"),
+            "{}",
+            error.rendered
+        );
+    }
+}
+
+/// A proof of one type parameter's fact is not one of another's, though
+/// both have the supertrait's type.
+#[test]
+fn a_supertraits_type_keeps_type_parameters_apart() {
+    let of = |s: &str| {
+        format!(
+            "use std::logical::ModelOf;
+             trait Base {{ type Key; }}
+             trait Sub: Base {{ logic fn owns(k: ModelOf<<Self as Base>::Key>) -> Prop; }}
+             fn f<S: Sub + Base<Key = u32>, T: Sub + Base<Key = u32>>(k: u32)
+             needs(h: @(S::owns(k))) gives(@({s}::owns(k))) {{ }}"
+        )
+    };
+    expect_accepted(&of("S"));
+    expect_source_error(&of("T"), "P0312");
+}

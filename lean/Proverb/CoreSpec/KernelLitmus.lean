@@ -665,6 +665,40 @@ def snapBindingCases : List TraitCase :=
                 fns := [("bool_get", boolGetSig), ("own", ownSig (c "Nat"))]
                 sig := strictT, body := ownCall (.param "T"), expect := "core.check.trait" } ]
 
+/-- `trait Rank: Flag { logic fn rank(x: ModelOf<<Self as Flag>::Out>) ->
+Nat; }`, whose interface takes the supertrait's associated type as its own
+`Of` (`core.check.trait`). -/
+def rankTrait : TraitDecl :=
+  { name := "Rank", supers := ["Flag"], assocs := ["Of"]
+    interface := .lam (.sort 1) (.lam (.sort 1) (.pi (.bound 0) (c "Nat"))) }
+
+def rankImpl (of : Ty := .bool) (domain : KTm := boolTy) : Impl :=
+  { ty := pair, trait := "Rank", witness := .lam domain (.nat 0), assocTys := [("Of", of)] }
+
+/-- A supertrait's associated type in an interface: `fn ranked<T: Rank<Of =
+<T as Flag>::Out>>() -> bool gives(pf: @(T::rank === T::rank))`. The type of
+`T`'s dictionary for `Rank` names a variable of the bound `Flag`, which
+`Rank` brings and which has its slot after it (`Kernel.scopeContext`). -/
+def superAssocCases : List TraitCase :=
+  let rank : KTy :=
+    .ty (eq (.pi (v (modelName (assocName "T" "Flag" "Out"))) (c "Nat")) (v "T::Rank") (v "T::Rank"))
+  let ranked : Sig :=
+    { typeParams := [{ name := "T", bounds := [{ trait := "Rank", bindings := [("Of", outOf (.param "T"))] }] }]
+      params := [], ret := .owned .bool, gives := [("pf", rank)] }
+  let call : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "ranked", types := [pair] } [] [] ["pf"] [])
+        (.ret (.copy (loc "r")) []))
+  let proof : KTm := refl (.pi (v (modelName (assocName "T" "Flag" "Out"))) (c "Nat")) (v "T::Rank")
+  let base : TraitCase :=
+    { name := "", traits := [rankTrait], impls := [flagImpl, rankImpl]
+      fns := [("pair_get", pairGetSig), ("ranked", ranked)]
+      bodies := [("pair_get", pairGetBody), ("ranked", .ret (.const (.bool true)) [.term proof])]
+      sig := callerSig, body := call, expect := "ok" }
+  [ { base with name := "an interface over a supertrait's associated type, through a bound" },
+    { base with name := "an interface over a supertrait's associated type, where the implementation has another type"
+                impls := [flagImpl, rankImpl (.int 8 false false) (c "Nat")], expect := "core.check.trait" } ]
+
 /-- `trait Step { type Item; type Image; }`, where `Image` stands for the
 snapshot type of `Item`. -/
 def stepTrait : TraitDecl :=
@@ -1221,7 +1255,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

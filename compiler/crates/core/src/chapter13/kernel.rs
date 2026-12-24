@@ -4646,13 +4646,17 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    /// The logical variables of the type and const parameters in scope, the
-    /// const ones first: a bound may name one, in a type or an index.
+    /// The logical variables of the type and const parameters in scope: the
+    /// const ones first, since a bound may name one, in a type or an index;
+    /// then those of every type parameter and its bounds' associated types;
+    /// and then the bounds' dictionaries, whose types may name any of them
+    /// (`Kernel.scopeContext`).
     pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in self.scope.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
         }
+        let mut dicts = vec![];
         for a in self.scope.iter().filter(|a| !a.r#const) {
             out.extend(type_var_context(st, self.usize(), &a.name));
             let me = Ty::Param {
@@ -4703,7 +4707,7 @@ impl<'p> Kernel<'p> {
                         .collect();
                     // a supertrait's dictionary is the slot of that
                     // application among the parameter's bounds
-                    let dicts = super_dicts_at(t, &me, &b.args)
+                    let supers = super_dicts_at(t, &me, &b.args)
                         .iter()
                         .map(|s| {
                             let slot = slots
@@ -4714,15 +4718,16 @@ impl<'p> Kernel<'p> {
                         })
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
-                    out.push((
+                    dicts.push((
                         dict_name(&a.name, &key),
                         LogicalTy::Ty {
-                            r#type: dict_ty(st, t, model, args, assocs, dicts),
+                            r#type: dict_ty(st, t, model, args, assocs, supers),
                         },
                     ));
                 }
             }
         }
+        out.extend(dicts);
         out
     }
 
@@ -6522,6 +6527,32 @@ mod graph_tests {
             },
         )];
         assert!(k.same(st, &l, &n, &first) && !k.same(st, &l, &n, &second));
+    }
+
+    /// A context of the library's own terms is lowered in the store of the
+    /// body that first uses it, so the next body's cannot start from it.
+    #[test]
+    fn a_library_context_is_lowered_again_for_the_next_body() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        let nat = mk::c(&mut lib, "Nat", &[]);
+        let n = mk::var(&mut lib, "n");
+        let eq = mk::c(&mut lib, "Eq", &[1]);
+        // no term of the library's lowers to this one
+        let own = mk::nat(&mut lib, "987654321");
+        let add = mk::c(&mut lib, "Nat.add", &[]);
+        let more = apps(&mut lib, add, [n, own]);
+        let says = apps(&mut lib, eq, [nat, more, n]);
+        let l = [
+            ("n".to_string(), LogicalTy::Ty { r#type: nat }),
+            ("h".to_string(), LogicalTy::Ty { r#type: says }),
+        ];
+        let h = mk::var(&mut lib, "h");
+        let lib = std::sync::Arc::new(lib);
+        for body in 0..3 {
+            let st = &mut Store::over_sealed(lib.clone());
+            assert_eq!(k.check(st, &l, &h, &l[1].1), Ok(()), "body {body}");
+        }
     }
 
     #[test]

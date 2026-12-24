@@ -316,6 +316,14 @@ pub struct Env {
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
+    /// Those of them that take logical parameters (`gen.assoc`).
+    #[serde(default)]
+    pub indexed_assocs: LayeredMap<String, Vec<String>>,
+    /// The traits whose members lower but whose interface cannot take what
+    /// they name of a supertrait, by path, each with what it names: the
+    /// trait's declaration reports it.
+    #[serde(default)]
+    pub refused_supers: LayeredMap<String, String>,
     /// Each trait's associated types declared `Copy`, by the trait's Core
     /// name (`gen.assoc.copy`): a value of one is copied, not moved.
     pub copy_assocs: LayeredMap<String, Vec<String>>,
@@ -528,6 +536,8 @@ impl Env {
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
         self.trait_assocs.freeze();
+        self.indexed_assocs.freeze();
+        self.refused_supers.freeze();
         self.copy_assocs.freeze();
         self.logical_assocs.freeze();
         self.bound.freeze();
@@ -1098,6 +1108,8 @@ impl Env {
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
+            indexed_assocs: LayeredMap::new(),
+            refused_supers: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
             logical_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
@@ -1292,6 +1304,13 @@ impl Env {
                     }
                     traits.push((d, tr));
                     env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
+                    let indexed: Vec<String> = (tr.assoc_decls.iter())
+                        .filter(|a| !a.indices.is_empty())
+                        .map(|a| a.name.clone())
+                        .collect();
+                    if !indexed.is_empty() {
+                        env.indexed_assocs.insert(path.to_string(), indexed);
+                    }
                     let logical: Vec<String> = (tr.assoc_decls.iter())
                         .filter(|a| a.logical)
                         .map(|a| a.name.clone())
@@ -1553,6 +1572,10 @@ impl Env {
                 let mut found = vec![];
                 pending.retain(|&(d, i, tr)| {
                     let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
+                        // another trait's logic may name its associated types
+                        if !i.assoc_tys.is_empty() {
+                            incomplete.push((d, i));
+                        }
                         return false;
                     };
                     let path = d.path_of(d.path);
@@ -2796,6 +2819,15 @@ fn elaborate_with_reads(
                 .filter(|b| tys.path(b.r#trait) != MODEL)
                 .map(|b| tys.bound_on(st, d.node, b, "Self", true))
                 .collect::<R<Vec<_>>>()?;
+            if let Some(why) = env.refused_supers.get(&name) {
+                return Err(Unsupported {
+                    node: d.node,
+                    construct: why.clone().into(),
+                    diagnostic: None,
+                    internal: false,
+                    file: None,
+                });
+            }
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
                 Some(i) => {
@@ -2862,11 +2894,19 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
+                // a supertrait's associated type is what the supertrait says
                 maybe_linear_assocs: tr
                     .assoc_decls
                     .iter()
                     .filter(|a| a.maybe_linear)
                     .map(|a| a.name.clone())
+                    .chain(
+                        iface
+                            .iter()
+                            .flat_map(|i| &i.assocs)
+                            .filter(|n| super_assoc(n).is_some())
+                            .cloned(),
+                    )
                     .collect(),
                 copy_assocs: tr
                     .assoc_decls
@@ -2980,10 +3020,17 @@ fn elaborate_with_reads(
             if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
-                        let ty = c::LogicalTy::Ty {
-                            r#type: c::tree::id(st, &m),
+                        // a supertrait's is a type, as its implementation has it
+                        let of_super = super_assoc(n).and_then(|(s, m)| super_type(d, i, s, m));
+                        let ty = match of_super {
+                            Some(u) => tys.ty(st, d.node, u)?,
+                            None => c::Ty::Logical {
+                                ty: c::LogicalTy::Ty {
+                                    r#type: c::tree::id(st, &m),
+                                },
+                            },
                         };
-                        assoc_tys.push((n.clone(), c::Ty::Logical { ty }));
+                        assoc_tys.push((n.clone(), ty));
                     }
                 }
             }
@@ -3103,6 +3150,21 @@ const ASSOC_SNAPSHOT: &str = "$assoc_snapshot:";
 
 fn assoc_snapshot(n: &str) -> Option<&str> {
     n.strip_prefix(ASSOC_SNAPSHOT)
+}
+
+/// The interface's hidden associated type for the associated type `n` of
+/// the trait `s`, a supertrait at `Self` alone, where a member names it or
+/// the type of `s`'s dictionary does: fixed wherever the trait is applied,
+/// by that type of the same receiver. `n` may itself be hidden, in `s`'s
+/// interface.
+const SUPER_ASSOC: &str = "$super.";
+
+fn super_assoc_name(s: &str, n: &str) -> String {
+    format!("{SUPER_ASSOC}{s}.{n}")
+}
+
+fn super_assoc(n: &str) -> Option<(&str, &str)> {
+    n.strip_prefix(SUPER_ASSOC)?.split_once('.')
 }
 
 /// A trait's interface (`core.check.trait`): a field per `where` bound
@@ -3276,11 +3338,39 @@ fn build_interface(
                     iface.params.push(q.name.clone());
                 }
             }
-            iface_supers(env, d, tr, &path, &mut iface)?;
-            Some(iface)
+            match iface_supers(env, d, tr, &path, &mut iface) {
+                Ok(()) => Some(iface),
+                Err(why) => {
+                    env.refused_supers.insert(path, why.to_string());
+                    None
+                }
+            }
         }
         _ => None,
     }
+}
+
+/// The type that a hidden associated type `n` for a supertrait's
+/// ([`SUPER_ASSOC`]) stands for at the receiver `recv`: the supertrait's own,
+/// projected from it.
+fn super_projection(env: &Env, n: &str, recv: c::Ty) -> Option<c::Ty> {
+    let (s, name) = super_assoc(n)?;
+    Some(c::Ty::Assoc {
+        r#trait: env.core_trait(s),
+        name: name.to_string(),
+        args: vec![recv],
+        indices: vec![],
+    })
+}
+
+/// The associated type `n` of the supertrait `s` of the trait that the
+/// implementation `i` implements, at its type.
+fn super_type(d: &t::TypedDecl, i: &t::ImplDecl, s: &str, n: &str) -> Option<t::TyId> {
+    let found = i
+        .super_types
+        .iter()
+        .find(|(p, m, _)| d.path_of(*p) == s && m == n);
+    found.map(|(_, _, u)| *u)
 }
 
 /// The dictionary of the trait `s` at `at` that a `where` field of the
@@ -3344,18 +3434,82 @@ fn where_super_dict(
     None
 }
 
+impl Interface {
+    /// Adds the hidden associated type `assoc`, whose variable is `param`,
+    /// after the others of the trait `tr`.
+    fn hide(&mut self, tr: &t::TraitDecl, assoc: String, param: String) {
+        if !self.params.contains(&param) {
+            let at = 1 + tr.type_params.len() + self.assocs.len();
+            self.assocs.push(assoc);
+            self.params.insert(at, param);
+        }
+    }
+}
+
+/// What a trait's logic names of a supertrait that its interface cannot take
+/// ([`iface_supers`]).
+const SNAPSHOT: &str = "a trait's logic that names `Snap` of a supertrait's associated type";
+const INDEXED: &str =
+    "a trait's logic that names a supertrait's associated type with logical parameters";
+const ARGUMENTS: &str = "a trait's logic that uses that of a supertrait with these arguments";
+
+/// The associated types of the supertraits `closure` of the trait `tr` that
+/// a member type of `iface` names, added to it as hidden ones
+/// ([`SUPER_ASSOC`]). An error for one whose snapshot type is named, or that
+/// takes logical parameters: a bound fixes a type, not a family of them.
+fn super_assocs(
+    env: &Env,
+    tr: &t::TraitDecl,
+    closure: &[String],
+    iface: &mut Interface,
+) -> Result<(), &'static str> {
+    let named =
+        |iface: &Interface, p: &str| (iface.members.iter()).any(|(_, ty)| ty.any_var(&|v| v == p));
+    for s in closure {
+        for n in env.trait_assocs.get(s).into_iter().flatten() {
+            let snapshot = c::kernel::assoc_name("Self", s, n);
+            let model = c::kernel::model_name(&snapshot);
+            if named(iface, &model) {
+                if env.indexed_assocs.get(s).is_some_and(|x| x.contains(n)) {
+                    return Err(INDEXED);
+                }
+                iface.hide(tr, super_assoc_name(s, n), model);
+            }
+            // no type of Core's is another type's snapshot type, and the
+            // variable for one is not renamed when a third trait's bound
+            // brings this trait's (`Kernel.paramRenaming`)
+            if named(iface, &snapshot) {
+                return Err(SNAPSHOT);
+            }
+        }
+        // the hidden ones of its `where` bounds
+        let Some(si) = env.interfaces.get(s) else {
+            continue;
+        };
+        for (n, p) in si.assocs.iter().zip(&si.params[1..]) {
+            if n.starts_with("$where") && named(iface, p) {
+                iface.hide(tr, super_assoc_name(s, n), p.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The supertraits of the trait `path` whose dictionaries a member type of
 /// `iface` names, added to it after its associated types
 /// (`core.check.trait`): each after the supertraits its own interface
-/// takes, with its dictionary's type over `Self`'s model and theirs.
-/// `None` for a supertrait whose interface has other parameters.
+/// takes, with its dictionary's type over `Self`'s model, the supertrait's
+/// associated types, which `iface` takes too, and theirs. An error for a
+/// supertrait applied to arguments whose interface has other parameters, or
+/// one whose interface takes an associated type's snapshot type or a type
+/// with logical parameters.
 fn iface_supers(
     env: &Env,
     d: &t::TypedDecl,
     tr: &t::TraitDecl,
     path: &str,
     iface: &mut Interface,
-) -> Option<()> {
+) -> Result<(), &'static str> {
     // every supertrait with an interface, transitively
     let mut closure: Vec<String> = vec![];
     let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
@@ -3366,6 +3520,7 @@ fn iface_supers(
         todo.extend(env.simple_supers.get(&s).cloned().unwrap_or_default());
         closure.push(s);
     }
+    super_assocs(env, tr, &closure, iface)?;
     fn add(env: &Env, s: &str, chosen: &mut Vec<String>) {
         if chosen.iter().any(|c| c == s) {
             return;
@@ -3406,14 +3561,34 @@ fn iface_supers(
                 })
         })
         .collect();
+    // the associated types their interfaces take, before any dictionary
+    for s in &chosen {
+        let si = &env.interfaces[s];
+        if !si.families.is_empty() {
+            return Err(INDEXED);
+        }
+        if si.params.len() != 1 + si.assocs.len() + si.supers.len() {
+            return Err(ARGUMENTS);
+        }
+        for (n, p) in si.assocs.iter().zip(&si.params[1..]) {
+            if assoc_snapshot(n).is_some() {
+                return Err(SNAPSHOT);
+            }
+            let hidden = match n == RECEIVER_SNAPSHOT || super_assoc(n).is_some() {
+                true => n.clone(),
+                false => super_assoc_name(s, n),
+            };
+            iface.hide(tr, hidden, p.clone());
+        }
+    }
     for s in chosen {
         let si = &env.interfaces[&s];
-        if si.params.len() != 1 + si.supers.len() {
-            return None;
-        }
+        let types = si.params[1..=si.assocs.len()].iter();
         let ty = c::tree::apps(
             c::tree::c(&si.name, &[]),
-            std::iter::once(me.clone()).chain(si.super_dicts_at(env, "Self")),
+            std::iter::once(me.clone())
+                .chain(types.map(|x| c::TmTree::Var { x: x.clone() }))
+                .chain(si.super_dicts_at(env, "Self")),
         );
         iface
             .params
@@ -3422,13 +3597,13 @@ fn iface_supers(
     }
     for b in applied {
         let s = d.path_of(b.r#trait).to_string();
-        let ty = applied_super_dict(env, d, tr, iface, &s, b)?;
+        let ty = applied_super_dict(env, d, tr, iface, &s, b).ok_or(ARGUMENTS)?;
         iface
             .params
             .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
         iface.supers.push((s, ty));
     }
-    Some(())
+    Ok(())
 }
 
 /// The type of the dictionary of the supertrait `s`, applied as `b` to
@@ -3479,11 +3654,7 @@ fn applied_super_dict(
     // the hidden parameters the dictionary's type names, which this
     // interface takes like its members' (`build_interface`)
     for (assoc, param) in needs {
-        if !iface.assocs.contains(&assoc) {
-            let at = 1 + tr.type_params.len() + iface.assocs.len();
-            iface.assocs.push(assoc);
-            iface.params.insert(at, param);
-        }
+        iface.hide(tr, assoc, param);
     }
     Some(c::tree::apps(c::tree::c(&si.name, &[]), vals))
 }
@@ -6531,6 +6702,12 @@ impl Types<'_> {
         if let Some(iface) = self.env.interfaces.get(path) {
             for n in &iface.assocs {
                 if out.bindings.iter().any(|(m, _)| m == n) {
+                    continue;
+                }
+                // a supertrait's associated type is that of the receiver
+                let me = c::Ty::Param { name: recv.into() };
+                if let Some(ty) = super_projection(self.env, n, me) {
+                    out.bindings.push((n.clone(), ty));
                     continue;
                 }
                 let snapshot = if n == RECEIVER_SNAPSHOT {
