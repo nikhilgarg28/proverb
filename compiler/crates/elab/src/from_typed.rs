@@ -36,6 +36,7 @@ mod common;
 mod conditions;
 mod deciders;
 mod decisions;
+mod embedded;
 mod equations;
 mod quotient;
 mod term;
