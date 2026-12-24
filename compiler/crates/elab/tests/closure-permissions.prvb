@@ -1,0 +1,49 @@
+//~ exit 42
+// What a closure needs from where it is written, it borrows shared
+// (`fn.closure.permission`).
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::perm::Abort;
+
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+
+// Reads through a handle whose permission has no name here.
+fn below(limit: &u32) -> bool {
+    let mut ok = false;
+    using limit.lend() as r { ok = both([r] |x| x < r.get()); }
+    ok
+}
+
+// The function that takes the closure needs a permission of its own.
+fn wrap(f: |u32| -> bool) -> bool needs(&Abort) {
+    let ok = f(3);
+    assert!(ok);
+    ok
+}
+
+// It forwards the closure, and names no permission.
+fn outer(f: |u32| -> bool) -> bool { both(f) }
+
+// The closure and the function borrow one permission together.
+fn first<k: Lifetime>(r: Ref<k, u32>, f: |&u32| -> bool) -> bool needs(&Alive<k>) {
+    let x = r.get();
+    f(&x)
+}
+
+// The closure's type has a logical argument.
+fn given<k: Lifetime>(r: Ref<k, u32>, f: |Ref<k, u32>| -> bool) -> bool { f(r) }
+
+fn handles<k: Lifetime>(r: Ref<k, u32>) -> bool needs(alive: &Alive<k>) {
+    first(r, [r] |x| x <= r.get())
+        && first(r, [r, &alive] |x| x <= r.get())
+        && given(r, |x| x.get() < 9)
+}
+
+fn main() -> u32 needs(Abort) {
+    let limit = 5u32;
+    if !below(&limit) { return 1; }
+    if !wrap(|x| { assert!(x == 3); true }) { return 2; }
+    if !outer(|x| { assert!(x < 3); true }) { return 3; }
+    let mut n = 4u32;
+    using limit.lend() as r { if handles(r) { n = 42; } }
+    n
+}

@@ -385,6 +385,7 @@ pub fn closure_parameter(
     let mut forwarded = Vec::new();
     let mut bindings = vec![binding];
     let mut mutable = Vec::new();
+    let (needs_at, needs) = borrow_needs(item, text, &generic)?;
     let calls: Vec<_> = item
         .child(K::Block)
         .into_iter()
@@ -455,9 +456,43 @@ pub fn closure_parameter(
             let callee = Tokens::capture(tree.node(i), text);
             return Some(crate::quote!([callee] ".invoke"));
         }
-        None
+        (i == needs_at).then(|| crate::quote!([needs]))
     });
     Some((item.index(), def, Tokens::default()))
+}
+
+/// The function `item` also borrows what its closure parameter needs, the
+/// `Needs` of the type parameter `callback`: the node to replace, and what
+/// replaces it. The entry comes last, so those written keep their positions.
+pub fn borrow_needs(item: Node<'_>, text: &str, callback: &Tokens) -> Option<(u32, Tokens)> {
+    use Kind as K;
+    if let Some(needs) = item.child(K::Needs) {
+        let entries: Vec<_> = needs.children().collect();
+        let close = entries.last()?;
+        let comma = match entries.iter().rev().nth(1)?.kind() {
+            K::Comma | K::LParen => Tokens::default(),
+            _ => crate::quote!(","),
+        };
+        return Some((
+            close.index(),
+            crate::quote!([comma] "&" [callback] "::Needs )"),
+        ));
+    }
+    let next = item
+        .children()
+        .find(|n| matches!(n.kind(), K::Gives | K::Block | K::Semi))?;
+    // Only the first token stands for the block, whose own tokens are
+    // rewritten too.
+    let at = if next.is_token() {
+        next
+    } else {
+        next.children().next()?
+    };
+    let token = Tokens::capture(at, text);
+    Some((
+        at.index(),
+        crate::quote!("needs(&" [callback] "::Needs)" [token]),
+    ))
 }
 
 #[cfg(test)]

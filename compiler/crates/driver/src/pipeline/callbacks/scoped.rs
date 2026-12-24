@@ -4,7 +4,7 @@
 use super::{Edit, K, Node, Tokens};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::quote;
-use proverb_types::{Body, Checked, Kind, View};
+use proverb_types::{Body, Checked, GenericKind, Kind, View};
 
 struct Loan {
     exclusive: bool,
@@ -75,7 +75,11 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         let shared = (forwarded || indirect || borrowed_input)
             && f.restated_by.is_none()
             && f.restates.is_none();
-        if f.owner.is_some() || f.trait_owner.is_some() || shared {
+        // A private interface would take the function's logical parameters,
+        // and its `Needs` would then depend on them. Those of `std::ops`
+        // take only types.
+        let indexed = f.generics.iter().any(|g| g.kind != GenericKind::Type);
+        if f.owner.is_some() || f.trait_owner.is_some() || shared || indexed {
             if let Some(edit) = proverb_syntax::expansion::closure_parameter(
                 tree,
                 item,
@@ -268,16 +272,14 @@ impl Signature<'_> {
         } else {
             quote!("()")
         };
-        let contract = if facts.is_empty() {
-            Tokens::default()
-        } else {
-            quote!("needs(" [facts] ")")
-        };
-        let end = self
-            .item
-            .child(K::Block)
-            .and_then(|b| b.children().next())
-            .or_else(|| self.item.child(K::Semi))?;
+        // The facts precede what the closure borrows from where it is written.
+        let contract = quote!("needs(" [facts] "&Self::Needs)");
+        let (needs_at, mut needs) =
+            proverb_syntax::expansion::borrow_needs(self.item, src, &generic)?;
+        if !facts.is_empty() {
+            let next = Tokens::capture(tree.node(needs_at), src);
+            needs = quote!("needs(" [facts] "&" [generic] "::Needs)" [next]);
+        }
         let visibility = self
             .item
             .child(K::Vis)
@@ -288,7 +290,7 @@ impl Signature<'_> {
         } else {
             Tokens::default()
         };
-        let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
+        let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ type Needs: ?Discard + ::std::perm::Fungible; fn invoke(&mut self" [inputs] ") ->" [result] [contract] "; }");
         let mut calls = Vec::new();
         for u in &self.resolved.files[self.file.0 as usize].uses {
             if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
@@ -305,9 +307,8 @@ impl Signature<'_> {
             calls.push((u.at, call.child(K::Args)?.children().next()?.index()));
         }
         let expanded = Tokens::capture_with(self.item, src, |at| {
-            if at == end.index() && !contract.is_empty() {
-                let token = Tokens::capture(end, src);
-                return Some(quote!([contract][token]));
+            if at == needs_at {
+                return Some(quote!([needs]));
             }
             if generics.is_some_and(|g| at == g.index()) {
                 return Some(Tokens::default());

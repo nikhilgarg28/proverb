@@ -485,79 +485,114 @@ pub trait Try {
     fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
 }
 
-// Shared calling conventions for closure-typed parameters.
+// Shared calling conventions for closure-typed parameters. `Needs` holds the
+// permissions that the closure borrows from where it is written.
 pub trait Invoke<R> {
-    fn invoke(&mut self) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeV<A, R> {
-    fn invoke(&mut self, x: A) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: A) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeS<A, R> {
-    fn invoke(&mut self, x: &A) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &A) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeM<A, R> {
-    fn invoke(&mut self, x: &mut A) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &mut A) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeVV<A, B, R> {
-    fn invoke(&mut self, x: A, y: B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: A, y: B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeSS<A, B, R> {
-    fn invoke(&mut self, x: &A, y: &B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &A, y: &B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeVS<A, B, R> {
-    fn invoke(&mut self, x: A, y: &B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: A, y: &B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeSV<A, B, R> {
-    fn invoke(&mut self, x: &A, y: B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &A, y: B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeMV<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &mut A, y: B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeVM<A, B, R> {
-    fn invoke(&mut self, x: A, y: &mut B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: A, y: &mut B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeSM<A, B, R> {
-    fn invoke(&mut self, x: &A, y: &mut B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &A, y: &mut B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeMS<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: &B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &mut A, y: &B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeMM<A, B, R> {
-    fn invoke(&mut self, x: &mut A, y: &mut B) -> R;
+    type Needs: ?Discard + Fungible;
+
+    fn invoke(&mut self, x: &mut A, y: &mut B) -> R needs(&Self::Needs);
 }
 
 pub trait InvokeVOutput<A> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn invoke(&mut self, x: A) -> Self::Output;
+    fn invoke(&mut self, x: A) -> Self::Output needs(&Self::Needs);
 }
 
 pub trait InvokeVVOutput<A, B> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn invoke(&mut self, x: A, y: B) -> Self::Output;
+    fn invoke(&mut self, x: A, y: B) -> Self::Output needs(&Self::Needs);
 }
 
 pub trait InvokeSOutput<A> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn invoke(&mut self, x: &A) -> Self::Output;
+    fn invoke(&mut self, x: &A) -> Self::Output needs(&Self::Needs);
 }
 
 pub trait InvokeSSOutput<A, B> {
+    type Needs: ?Discard + Fungible;
+
     type Output;
 
-    fn invoke(&mut self, x: &A, y: &B) -> Self::Output;
+    fn invoke(&mut self, x: &A, y: &B) -> Self::Output needs(&Self::Needs);
 }

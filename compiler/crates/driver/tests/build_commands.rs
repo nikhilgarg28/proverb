@@ -10180,6 +10180,64 @@ fn main() -> u32 needs(Abort) {
     }
 }
 
+/// A closure borrows what its body needs from where it is written, and
+/// nothing that is held exclusively, moved or missing there.
+#[test]
+fn closures_borrow_the_permissions_around_them() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"closure_permissions\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-permissions.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    let refs = "use std::lifetime::{Alive, Lifetime, Ref};\n";
+    for (item, uses) in [
+        (
+            "fn lone(f: |u32| -> bool) -> bool { f(1) }",
+            "fn bad() -> bool { lone(|x| { assert!(x > 0); true }) }",
+        ),
+        (
+            "fn all<k: Lifetime>(r: Ref<k, u32>, f: |u32| -> bool) -> bool needs(&mut Alive<k>) { f(1) }",
+            "fn bad<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { all(r, [r] |x| x < r.get()) }",
+        ),
+        (
+            "fn all<k: Lifetime>(a: Alive<k>, f: |u32| -> bool) -> Alive<k> { let _b = f(1); a }",
+            "fn bad<k: Lifetime>(r: Ref<k, u32>, a: Alive<k>) -> Alive<k> { all(a, [r] |x| x < r.get()) }",
+        ),
+        (
+            "fn all(f: |u32| -> bool) -> bool { f(1) }\nfn change<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { true }",
+            "fn bad<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { all([r] |x| change(r)) }",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            &format!("{refs}{item}\n{uses}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "accepted: {uses}");
+        assert!(
+            text(&out).contains("error[P0224]"),
+            "{uses}: {}",
+            text(&out)
+        );
+    }
+}
+
 /// `assert!` in a closure needs the permission `Abort`, not the function
 /// `abort` that it calls.
 #[test]
