@@ -563,6 +563,11 @@ fn a_named_matches_states_no_more_than_its_guard() {
 }
 
 #[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
+}
+
+#[test]
 fn an_assert_form_stops_the_program_unless_its_condition_holds() {
     let source = include_str!("source-runs/assert-form.prvb");
     assert_source_returns_42(source);
