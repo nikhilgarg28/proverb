@@ -118,6 +118,15 @@ pub struct Checked {
 }
 
 impl Instances {
+    /// How many instances of each function are kept.
+    pub fn counts(&self) -> std::collections::BTreeMap<String, u32> {
+        let kept = self.0.iter();
+        kept.flat_map(|k| k.functions.iter().map(|f| (k.types.name(f.name), f.count)))
+            .filter(|(_, n)| *n > 0)
+            .map(|(name, n)| (name.to_string(), n))
+            .collect()
+    }
+
     pub fn check(&mut self, p: &Program, library: Library) -> Checked {
         if let Some(kept) = self.0.take().filter(|k| k.serves(p, library)) {
             let mut follow = Follow::new(p, *kept, NESTING, INSTANCES);

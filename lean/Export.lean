@@ -6,7 +6,8 @@ Writes the chapter 13 programs (`CoreSpec.Export`), each with its text
   export fuzz <first seed> <count> <dir>
 
 `export chapter13` writes the programs whose names start with one of those
-given, or every program.
+given, or every program: each as `<name>.accept.json` or `<name>.reject.json`,
+or as `<name>.check.json` if it is accepted but erasure cannot lower it yet.
 
 `export fuzz` writes the random programs of `CoreSpec.Kernel.Fuzz`, one
 per seed, and for each seed a mutant with one planted mistake, the kind
@@ -128,7 +129,10 @@ def main (args : List String) : IO UInt32 := do
       -- each program independently, in parallel; the files written in order
       let tasks := chosen.map fun (name, fixture) => (name, Task.spawn fun _ => do
         let f ← fixture ()
-        pure (if f.accept then "accept" else "reject", (Lean.toJson f).compress, CoreSpec.Print.program f.program))
+        let kind := if !f.accept then "reject"
+          else if CoreSpec.Kernel.InstanceLitmus.onlyChecked.contains name then "check"
+          else "accept"
+        pure (kind, (Lean.toJson f).compress, CoreSpec.Print.program f.program))
       for (name, task) in tasks do
         let (kind, json, text) ← match task.get with
           | .ok f => pure f

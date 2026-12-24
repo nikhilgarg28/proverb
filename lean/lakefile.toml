@@ -16,6 +16,10 @@ root = "CoreRunMain"
 name = "core-erase"
 root = "CoreEraseMain"
 
+[[lean_exe]]
+name = "core-instances"
+root = "CoreInstancesMain"
+
 [[lean_lib]]
 name = "Reference"
 

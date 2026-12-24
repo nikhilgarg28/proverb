@@ -418,49 +418,193 @@ fn deep_0<T: Walk, K>() -> (result: val u32) {
 
 fn deep_1<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_0<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_0<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_2<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_1<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_1<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_3<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_2<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_2<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_4<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_3<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_3<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_5<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_4<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_4<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_6<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_5<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_5<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_7<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_6<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>>>();
+    r := deep_6<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
     return (copy r)
 }
 
 fn deep_8<T: Walk, K>() -> (result: val u32) {
     var r: u32;
-    r := deep_7<T, Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<Wrap<K>>>>>>>>>>>>>>>();
+    r := deep_7<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_9<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_8<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_10<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_9<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_11<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_10<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_12<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_11<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_13<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_12<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_14<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_13<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_15<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_14<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_16<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_15<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_17<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_16<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_18<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_17<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_19<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_18<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_20<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_19<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_21<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_20<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_22<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_21<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_23<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_22<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_24<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_23<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_25<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_24<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_26<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_25<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_27<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_26<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_28<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_27<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_29<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_28<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_30<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_29<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_31<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_30<T, Wrap<Wrap<Wrap<Wrap<K>>>>>();
+    return (copy r)
+}
+
+fn deep_32<T: Walk, K>() -> (result: val u32) {
+    var r: u32;
+    r := deep_31<T, Wrap<Wrap<K>>>();
     return (copy r)
 }
 
@@ -470,7 +614,7 @@ fn u8_walk<K>() -> (result: val u32) {
 
 fn main() -> (result: val u32) {
     var r: u32;
-    r := deep_8<u8, u8>();
+    r := deep_32<u8, u8>();
     return (copy r)
 }
 

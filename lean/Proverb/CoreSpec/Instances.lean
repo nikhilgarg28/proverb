@@ -186,7 +186,14 @@ def Env.of (params : List TyParam) (types : List Ty) (evidence : List Ev) (scope
 def Env.ty (E : Env) (t : Ty) : Ty :=
   normTy { P with scope := E.scope } (P.substTyEv E.types [] E.evidence E.params t)
 
-def Env.ev (E : Env) (e : Ev) : Ev := (P.substEv E.types [] E.evidence E.params e).getD e
+/-- Evidence with its types normalized. An associated type left in one would
+hold evidence of its own, and that of the next call twice as much. -/
+partial def normEv (P : Program) : Ev → Ev
+  | .impl n types indices reqs => .impl n (types.map (normTy P)) indices (reqs.map (normEv P))
+  | .bound t k via => .bound t k via
+
+def Env.ev (E : Env) (e : Ev) : Ev :=
+  normEv { P with scope := E.scope } ((P.substEv E.types [] E.evidence E.params e).getD e)
 
 def Env.bound (E : Env) (b : Bound) : Bound :=
   { b with args := b.args.map (E.ty P), bindings := b.bindings.map fun (b : String × Ty) => (b.1, E.ty P b.2) }
@@ -411,8 +418,8 @@ def roots : List Instance :=
 /-! ## The check -/
 
 /-- `gen.recursion`: no instance the program needs is at a type that nests
-more than `limit` deep. -/
-def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Unit := do
+more than `limit` deep. Gives how many instances each function has. -/
+def followAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk (Std.HashMap String Nat) := do
   let tooDeep := fun (t : Ty) => nesting t > limit
   let bad := fun (decl detail : String) =>
     (throw { decl, rule := "gen.recursion", detail } : Chk Unit)
@@ -437,6 +444,10 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
       if found.passed.any tooDeep then
         bad i.fn s!"{i.fn} passes the members of a type that nests more than {limit} deep"
       todo := found.instances ++ todo
+  pure count
+
+def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Unit := do
+  let _ ← followAt P limit many
 
 end
 

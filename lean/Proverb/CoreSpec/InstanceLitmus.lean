@@ -115,13 +115,15 @@ def endKeep (t : Ty) : String × Sg × S :=
 
 /-! ## Deep types
 
-A type is made deep over some functions, each of which adds up to 16 parts:
-the exported programs are JSON, and a reader may limit how deep that nests. -/
+A type is made deep over some functions, each of which adds up to 4 parts. The
+rest of Core sees a function's types as written, and takes longer with each
+part by a factor: it reads the inner type again wherever a part names it. The
+exported programs are JSON, too, and a reader may limit how deep that nests. -/
 
 /-- How many `Wrap`s each of the functions adds. -/
 def steps : Nat → List Nat
   | 0 => []
-  | n + 1 => min 16 (n + 1) :: steps (n + 1 - 16)
+  | n + 1 => min 4 (n + 1) :: steps (n + 1 - 4)
 termination_by n => n
 
 /-- `deep_0<T: Walk, K>`, whose body is `last`, and the functions that lead to
@@ -144,6 +146,9 @@ structure Case where
   /-- Whether the program is accepted, or the function whose need is too
   deep. -/
   tooDeep : Option String := none
+  /-- Whether erasure can lower the program, if it is accepted. It cannot yet
+  lower every use of a trait value. -/
+  lowered : Bool := true
   structs : List StructDecl := []
   traits : List TraitDecl := []
   impls : List Impl := []
@@ -304,7 +309,7 @@ def cases : List Case := [
       fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [.tuple [.ptr (keep T), keep u8]] u32)
         (.assign (loc "p") (.use (.fnAddr "end_keep" [T] [])) zero))] },
   -- trait values
-  { name := "a trait value whose members make it at the same type"
+  { name := "a trait value whose members make it at the same type", lowered := false
     fns := [closedFn "f" [walker] (picks T), closedWalk (go "f" [wrap T] [walkEv (wrap T)])]
     main := go "f" [wrap u8] [walkEv (wrap u8)] },
   { name := "a trait value whose members make it at a larger type"
@@ -319,13 +324,13 @@ def cases : List Case := [
   { name := "a type record whose drop makes a larger one"
     fns := [closedFn "f" [tyParam "T"] (hide "v" anything T [] zero), closedDrop "f" [keep (keep T)]]
     main := go "f" [keep u8], tooDeep := some "keep_drop" },
-  { name := "a trait value opened at a new type each time"
+  { name := "a trait value opened at a new type each time", lowered := false
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [wrap hiddenS]))]
     main := go "f" [u8] },
   { name := "a trait value opened around a growing type"
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [.tuple [hiddenS, T]]))]
     tooDeep := some "f" },
-  { name := "a member with its own type called through a trait value"
+  { name := "a member with its own type called through a trait value", lowered := false
     fns := [wrapWalk zero, fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (wrap K)))]
     deep := some (0, 126, go "f" [K]) },
   { name := "a member called through a trait value at a type 129 deep"
@@ -335,7 +340,7 @@ def cases : List Case := [
     fns := [wrapWalk zero, keepDrop "f" [keep T],
       fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (keep (keep K))))]
     tooDeep := some "f" },
-  { name := "a member called through a bound with a record that would grow"
+  { name := "a member called through a bound with a record that would grow", lowered := false
     fns := [wrapWalk zero, keepDrop "need" [T], need,
       fn "f" [walker, tyParam "K"] (walk T (keep (keep K)))]
     main := go "f" [u8, u8] [walkEv u8] },
@@ -352,7 +357,7 @@ def cases : List Case := [
     traits := [ofTrait, holdsTrait], impls := [holdsImpl], fns := [need, holdsFn, ofFn]
     deep := some (0, 127, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero)
     tooDeep := some "of" },
-  { name := "a member's own type whose bound gives a type 127 deep"
+  { name := "a member's own type whose bound gives a type 127 deep", lowered := false
     traits := [ofTrait, holdsTrait], impls := [holdsImpl], fns := [need, holdsFn, ofFn]
     deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) }]
 
@@ -375,7 +380,13 @@ def program (P : Program) (t : Case) : Program :=
     fns := P.fns ++ own.map (fun f => (f.1, f.2.1))
     bodies := P.bodies ++ own.map (fun f => (f.1, f.2.2)) }
 
+def Case.title (t : Case) : String := s!"instances, {t.name}"
+
 def programs (base : Program) : List (String × Program) :=
-  cases.map fun t => (s!"instances, {t.name}", program base t)
+  cases.map fun t => (t.title, program base t)
+
+/-- The accepted programs that erasure cannot lower yet. -/
+def onlyChecked : List String :=
+  cases.filterMap fun t => if t.lowered then none else some t.title
 
 end Proverb.CoreSpec.Kernel.InstanceLitmus

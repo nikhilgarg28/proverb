@@ -193,7 +193,7 @@ pub fn check_rejects(corpus: &Path) -> Result<(usize, Vec<String>), String> {
 
 /// Parse JSON with no nesting limit: a program's statements nest, one
 /// inside the next, as deep as the program is long.
-fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+pub fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
     let value = T::deserialize(&mut de)?;
