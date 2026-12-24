@@ -1,0 +1,17 @@
+//~ question: Is a bound that fixes an associated type met at a type whose implementation defines it so?
+//~ spec: core.check.evidence, core.ty.assoc
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+pub trait Carrier: Logical {
+    type Out: Logical;
+    logic fn out(a: Self) -> Self::Out;
+}
+#[derive(Logical)]
+pub struct Cell1 { n: Nat }
+impl Carrier for Cell1 {
+    type Out = Nat;
+    logic fn out(a: Self) -> Nat { a.n }
+}
+logic fn nat_out<T: Carrier<Out = Nat> + Copy>(x: T) -> Nat { T::out(x) + 1 }
+logic fn at_cell(c: Cell1) -> Nat { nat_out(c) }
