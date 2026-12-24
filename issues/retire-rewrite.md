@@ -1,9 +1,10 @@
 # Whether `rewrite` is still needed once strategies exist
 
 - **Kind:** decision
-- **Status:** later
-- **Blocks:** nothing now; a later RFC that removes `rewrite` from the language
-- **Rules:** `logic.rewrite`, `logic.rewrite.compare`, `logic.unfold.open`
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0120 (PR #604)
+- **Blocks:** [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which removes `rewrite` from the language
+- **Rules:** `logic.rewrite`, `logic.rewrite.compare`, `logic.unfold.open`, `logic.eq.replace`, `syntax.lex.rewrite`
 
 ## Question
 
@@ -29,8 +30,18 @@ v[a]
 
 | # | Question | Options |
 |---|---|---|
-| W1 | Does `rewrite` go? | (a) yes, if converted proofs come out as short and check as fast; (b) no |
+| W1 | Does `rewrite` go? | (a) yes, if converted proofs come out as short and check as fast; (b) no. **The owner chose (a)** |
 | W2 | What becomes of `unfold!`? | (a) it stays only in signatures, where it states a definition's body and nothing is proved, and proofs open definitions by strategies; (b) it stays as it is, usable anywhere. **The owner chose (b)** |
+
+Four smaller choices follow from W1 (a). RFC 0120 is written with the recommended ones,
+and **the owner chose (a) for all four** by accepting it.
+
+| # | Question | Options |
+|---|---|---|
+| W3 | What is the word `rewrite` afterwards? | **(a) recommended:** reserved, as `import` is, so that the old statement gets an error that says what to write; it can become a name later. (b) an ordinary name at once |
+| W4 | Are both ways accepted for a time? | **(a) recommended:** no, the repository is converted first and one build removes the statement. (b) a warning for some releases |
+| W5 | Do strategy steps replace along `p <==> q`? | **(a) recommended:** no, a fact `p <==> q` is used by its two halves; `rewrite` along one was never supported by the compiler. (b) yes, by a lemma for each form of a proposition or by an axiom |
+| W6 | What becomes of the statement `unfold E;` in the draft of RFC 0063 (pull request 191), which is short for `rewrite E => unfold!(E);`? | **(a) recommended:** it is dropped from the draft, since `g.open(names!(f))` does its work where it is needed. (b) it stays, with a meaning of its own |
 
 ## The plan
 
@@ -164,6 +175,27 @@ of them there to test `rewrite` itself, and the rest of the heap branch.
 
 W1 (a), `rewrite` goes, is now the recommendation. No proof was found that needs it,
 proofs are shorter without it, and the extra work is small where programs pay it.
+
+### 2026-12-24, project thread "Build proof strategies": W1 decided
+
+The owner chose "Remove it" for "Remove `rewrite` from the language, now that
+strategies can replace it?". So W1 is (a). RFC 0120 drafts the language without it and
+adds W3 to W6. std, the examples and the litmus files are converted in pull
+requests of their own, which the owner reviews.
+
+The entry above says that 516 litmus files write `rewrite`. That count missed statements
+in the middle of a line and the cases in `litmus-packages/`. There are 721: 663 files, 325
+of them accepted, and 58 cases.
+
+A trial on 241 of the accepted files converted 563 of 593 places with a script. 273 of them needed nothing in place of the statement. Each kind
+of place that the script left was converted once by hand.
+
+### 2026-12-24, project thread "Build proof strategies": W3 to W6 decided
+
+The owner chose "Accept it" for "Accept RFC 0120, which removes `rewrite`, with its four
+recommendations?". W3 to W6 are (a). What is left is the build: std
+([#607](https://github.com/nikhilgarg28/proverb/pull/607)), then the litmus files, the
+compiler's test programs and the examples, and last the statement itself.
 
 ### 2026-12-24, std with `Box`, `Vec` and the arenas
 

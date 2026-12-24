@@ -3008,6 +3008,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         _ => true,
                     }),
                     Rule::CheckConstruct,
+                    Cause::BindingType,
                     "a logical field's term does not check"
                 );
                 Ok((ty.clone(), k.struct_(self.st, ty, &values), s1))
@@ -3106,6 +3107,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             need!(
                                 k.has_type(self.st, &s1.logic, &e, a),
                                 Rule::TypesTupleDependent,
+                                Cause::BindingType,
                                 "the component {f}'s term does not check"
                             );
                             e

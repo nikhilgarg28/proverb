@@ -3993,7 +3993,7 @@ impl Types<'_> {
         };
         // a field may be the snapshot of a struct with type parameters at
         // another's model
-        let known = &self.env.model_inductives;
+        let known = self.env.type_decls();
         let domains = typed
             .iter()
             .enumerate()

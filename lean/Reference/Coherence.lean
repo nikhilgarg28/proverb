@@ -6,32 +6,6 @@ contracts, applicability, or the core declaration environment. -/
 namespace Reference.Types
 open Reference Proverb.GenericHead
 
-partial def headPattern (w : World) : Ty → Option Pattern
-  | .param n => some (.variable n)
-  | .int n => some (.node n [])
-  | .float n => some (.node s!"f{n}" [])
-  | .bool => some (.node "bool" [])
-  | .char => some (.node "char" [])
-  | .str => some (.node "str" [])
-  | .never => some (.node "!" [])
-  | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
-  | .number n => some (.node s!"number:{n}" [])
-  | .slice t => do return .node "slice" [← headPattern w t]
-  | .ptr t => do return .node "Ptr" [← headPattern w t]
-  | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
-  | .lent t m => do return .node s!"lent:{m}" [← headPattern w t]
-  | .snap t => do return .node "Snap" [← headPattern w t]
-  | .adt k args => do
-    let adt ← w.adts[k]?
-    if args.length != adt.generics.size then none else do
-      let mut out := []
-      for (g,t) in adt.generics.toList.zip args do
-        if g.kind == .logical then continue
-        out := out ++ [← headPattern w t]
-      return .node k out
-  | _ => none
-
 /-- What a `Model` implementation is written for, as far as it decides
 whether a type keeps its structural model. -/
 def modelHead : Ty → Option String
@@ -62,10 +36,37 @@ def structuralSource (w : World) (t : Ty) : Option Ty := do
   guard (!replacedModel w a && !hasClass w data.file data.node "Logical")
   return a
 
-def implementationReceiver (w : World) (t : Ty) : Option Pattern := do
-  if let some source := structuralSource w t then
-    return .node "structural-model" [← headPattern w source]
-  headPattern w t
+/-- The constructor at the head of a type, with the patterns of its
+arguments. None for a type that may be equal to one with another head, as a
+projection may. -/
+partial def headPattern (w : World) : Ty → Option Pattern
+  | .param n => some (.variable n)
+  | .int n => some (.node n [])
+  | .float n => some (.node s!"f{n}" [])
+  | .bool => some (.node "bool" [])
+  | .nat => some (.node "nat" [])
+  | .logicInt => some (.node "logicInt" [])
+  | .prop => some (.node "prop" [])
+  | .char => some (.node "char" [])
+  | .str => some (.node "str" [])
+  | .never => some (.node "!" [])
+  | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
+  | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
+  | .number n => some (.node s!"number:{n}" [])
+  | .slice t => do return .node "slice" [← headPattern w t]
+  | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
+  | .lent t m => do return .node s!"lent:{m}" [← headPattern w t]
+  | .snap t => do return .node "Snap" [← headPattern w t]
+  | .adt k args => do
+    let adt ← w.adts[k]?
+    if args.length != adt.generics.size then none else do
+      let mut out := []
+      for (g,t) in adt.generics.toList.zip args do
+        if g.kind == .logical then continue
+        out := out ++ [← headPattern w t]
+      return .node k out
+  | t => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
 
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
@@ -107,7 +108,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       let args := argNodes f (segments f tys[0]!).2
       let found : Option (List Pattern) := do
         if args.size != parameters.size then none else do
-          let mut parts := [← implementationReceiver w (readTy w sc tys[1]!)]
+          let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
             if g.kind matches .const | .other then return ← none

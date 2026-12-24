@@ -398,6 +398,16 @@ pub struct OwnModel {
 }
 
 impl Env {
+    /// The type declarations, for lowering a closed term of the program
+    /// (`c::kernel::lower_closed_at`).
+    fn type_decls(&self) -> c::lower::TypeDecls<'_> {
+        c::lower::TypeDecls {
+            inductives: &self.model_inductives,
+            structs: &self.adts.0,
+            enums: &self.adts.1,
+        }
+    }
+
     /// Whether the struct or enum `name` has its own model or holds a value
     /// of a struct that has one, whatever its arguments
     /// (`Kernel::declares_own`).
@@ -2742,7 +2752,7 @@ fn elaborate_with_reads(
                 ty, value, opaque, ..
             } = def;
             let lower = |t: &c::TmTree| {
-                c::tree::lower_closed_at(&env.model_inductives, t).or_else(|_| {
+                c::tree::lower_closed_at(env.type_decls(), t).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -3279,7 +3289,7 @@ fn elaborate_with_reads(
                     true => Elaborated::Bound(vec![(
                         info.name,
                         c::BoundDecl::Inductive {
-                            d: family.inductive(&env.model_inductives)?,
+                            d: family.inductive(env.type_decls())?,
                         },
                     )]),
                     false => Elaborated::Prop(Box::new(family)),
@@ -4931,7 +4941,7 @@ fn fill_definitions(
                 continue;
             };
             let at = Some((d.file, d.node));
-            let declared = d.filled(k.view(), st, &env.model_inductives)?;
+            let declared = d.filled(k.view(), st, env.type_decls())?;
             let Some((cases, with)) = props::derived(&declared) else {
                 return unsupported(d.node, "a proposition of this form");
             };
@@ -4977,7 +4987,7 @@ fn fill_definitions(
         })?;
         let value = c::tree::tree(st, value);
         let lower = |t: &c::TmTree| {
-            c::tree::lower_closed_at(&env.model_inductives, t)
+            c::tree::lower_closed_at(env.type_decls(), t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
@@ -8475,6 +8485,10 @@ struct Seg {
     written: BTreeSet<String>,
     /// The statement that ended the path, after which nothing runs.
     tail: Option<Closed>,
+    /// The logical value each run-time local that a type names has here,
+    /// by the local (see `Body::name_values`). A path starts with its
+    /// parent's: what a path binds is not bound past its end.
+    values: BTreeMap<String, String>,
 }
 
 impl Seg {
@@ -8484,6 +8498,7 @@ impl Seg {
             flow,
             written: BTreeSet::new(),
             tail: None,
+            values: BTreeMap::new(),
         }
     }
 
@@ -8869,6 +8884,8 @@ struct Body<'a> {
     placed: Option<(t::NodeId, c::Ty)>,
     /// Every local of the function, each read in a type by its name.
     all_locals: Vec<t::LocalId>,
+    /// The names of the run-time parameters.
+    params: BTreeSet<String>,
     /// The locals the next call binds its logical results to, from the
     /// tuple pattern that receives it (`types.tuple.dependent`).
     call_results: Vec<Option<t::LocalId>>,
@@ -9502,7 +9519,7 @@ impl<'a> Body<'a> {
         let flow = Flow {
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
-            scope: params,
+            scope: params.clone(),
             open: BTreeMap::new(),
             dirty: BTreeMap::new(),
         };
@@ -9513,6 +9530,7 @@ impl<'a> Body<'a> {
                 _ => None,
             },
             placed: None,
+            params: params.iter().cloned().collect(),
             all_locals: (0..f.locals.len()).map(|i| t::LocalId(i as u32)).collect(),
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
@@ -10354,6 +10372,7 @@ impl<'a> Body<'a> {
         // a tuple type may not name one that may change (P0268).
         let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
         let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let ty = self.name_values(node, ty)?;
         Ok(if self.let_values.is_empty() {
             ty
         } else {
@@ -10363,6 +10382,110 @@ impl<'a> Body<'a> {
             });
             ty.subst(self.st, &[], &self.let_values)
         })
+    }
+
+    /// `ty` with each run-time local of the body it names read by the
+    /// logical value the local has here. Core has a logical variable for a
+    /// parameter, but none for another local, whose value is the content of
+    /// its place. A type may name only a local that never changes (P0268),
+    /// so the value is bound once, where a type first names the local, and
+    /// every later type on the path reads the same one.
+    fn name_values(&mut self, node: t::NodeId, ty: c::Ty) -> R<c::Ty> {
+        let (ty, named) = named_in(self.st, ty);
+        let mut values = vec![];
+        for x in named {
+            if let Some(v) = self.value_of(node, &x)? {
+                values.push((x, v));
+            }
+        }
+        Ok(ty.subst(self.st, &[], &values))
+    }
+
+    /// The logical value the run-time local `x` has here, bound if no type
+    /// named the local yet: `None` for a parameter, which Core reads by
+    /// name, and for a logical local. Core rejects the binding of a local
+    /// that holds no value (P0310).
+    fn value_of(&mut self, node: t::NodeId, x: &str) -> R<Option<c::Tm>> {
+        if let Some(v) = self.seg.values.get(x) {
+            return Ok(Some(c::terms::mk::var(self.st, v)));
+        }
+        if self.params.contains(x) || !self.seg.flow.scope.iter().any(|y| y == x) {
+            return Ok(None);
+        }
+        let Some(l) = self.names.iter().position(|n| n == x) else {
+            return Ok(None);
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        let v = self.capture(id, t::LocalId(l as u32), node)?;
+        let term = c::terms::mk::var(self.st, &v);
+        self.seg.values.insert(x.to_string(), v);
+        Ok(Some(term))
+    }
+
+    /// Whether the type `id` names a local that was declared without a
+    /// value and has none here.
+    fn names_unset(&mut self, node: t::NodeId, id: t::TyId) -> R<bool> {
+        let flow = &self.seg.flow;
+        if flow.once.keys().all(|x| flow.whole.contains(x)) {
+            return Ok(false);
+        }
+        let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
+        let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let (_, named) = named_in(self.st, ty);
+        let flow = &self.seg.flow;
+        Ok(named
+            .iter()
+            .any(|x| flow.once.contains_key(x) && !flow.whole.contains(x)))
+    }
+
+    /// Declare `x` of type `ty`, as `node` writes it, and give it the value
+    /// of `e`. A block may give a local that `ty` names its value: `x` is
+    /// then declared once the block's statements have run, where the type
+    /// means something, and is a local of the scope around the block. Where
+    /// the typer keeps no term for an index of `ty`, `x` has the type `e` was
+    /// declared at.
+    fn declare_with(
+        &mut self,
+        x: &str,
+        (node, ty): (t::NodeId, t::TyId),
+        e: &t::Expr,
+        at: t::NodeId,
+    ) -> R<()> {
+        let open = self.tys.has_open_index(ty);
+        if !open && self.names_unset(node, ty)? {
+            match &e.kind {
+                t::ExprKind::Block(b) if b.tail.is_some() => {
+                    self.block_with(b, false, |this, tail| {
+                        let tail = tail.expect("a tail");
+                        this.declare_with(x, (node, ty), tail, at)?;
+                        this.seg.flow.scope.retain(|y| y != x);
+                        Ok(())
+                    })?;
+                    if !self.ended() {
+                        self.seg.flow.scope.push(x.to_string());
+                    }
+                    return Ok(());
+                }
+                _ if arms(e) => {
+                    return unsupported(
+                        e.node,
+                        "a tuple whose type names a local that has no value before these branches",
+                    );
+                }
+                _ => {}
+            }
+        }
+        if self.ended() {
+            return Ok(());
+        }
+        let ty = if open {
+            self.ty(e)?
+        } else {
+            self.body_ty(node, ty)?
+        };
+        self.declare(x.to_string(), ty);
+        self.expr_into(e, Dest::Place(c::Place::Loc { x: x.to_string() }, at))
     }
 
     /// `t`, with each logical local the body defines standing for its value
@@ -11518,7 +11641,11 @@ impl<'a> Body<'a> {
     /// its own, and a kept binding it assigns is past its end the proof it
     /// was before (`logic.kept`).
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
-        let parent = mem::replace(&mut self.seg, Seg::new(flow));
+        let path = Seg {
+            values: self.seg.values.clone(),
+            ..Seg::new(flow)
+        };
+        let parent = mem::replace(&mut self.seg, path);
         let kept = self.kept.clone();
         let proofs = self.kept_now();
         let facts = self.scoped_facts.len();
@@ -12631,17 +12758,14 @@ impl<'a> Body<'a> {
                     }
                     return Ok(());
                 }
-                // where the typer keeps no term for an index, the value has
-                // the type it was declared at
-                let ty = match init {
-                    Some(e) if self.tys.has_open_index(pat.ty) => self.ty(e)?,
-                    _ => self.body_ty(pat.node, pat.ty)?,
-                };
-                self.declare(x.clone(), ty.clone());
                 if let Some(e) = init {
-                    self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
-                } else if !self.locals[local.0 as usize].mutable {
-                    self.seg.flow.once.insert(x, false);
+                    self.declare_with(&x, (pat.node, pat.ty), e, pat.node)?;
+                } else {
+                    let ty = self.body_ty(pat.node, pat.ty)?;
+                    self.declare(x.clone(), ty);
+                    if !self.locals[local.0 as usize].mutable {
+                        self.seg.flow.once.insert(x, false);
+                    }
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
@@ -17307,11 +17431,10 @@ impl<'a> Body<'a> {
                 }
             }
             _ => {
-                let ty = self.ty(scrutinee)?;
-                let x = self.temp(ty);
-                let p = c::Place::Loc { x };
-                self.expr_into(scrutinee, Dest::Place(p.clone(), scrutinee.node))?;
-                (p, true)
+                let x = self.fresh("t");
+                let node = scrutinee.node;
+                self.declare_with(&x, (node, scrutinee.ty), scrutinee, node)?;
+                (c::Place::Loc { x }, true)
             }
         })
     }
@@ -18894,28 +19017,35 @@ impl<'a> Body<'a> {
             let Some(l) = self.names.iter().position(|n| *n == x) else {
                 return Ok(t.clone());
             };
-            // the snapshot of the local's type, a shape's as a shape
-            let snap = self
-                .tys
-                .snapshot_type(at, self.f_local_ty(t::LocalId(l as u32)))?;
-            let ty = match snap {
-                c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                    s: c::tree::shape_id(self.st, &s),
-                },
-                snap => c::LogicalTy::Ty {
-                    r#type: c::tree::id(self.st, &snap),
-                },
-            };
-            let v = self.fresh("captured");
-            let value = self.id(&c::TmTree::Now { id, x });
-            self.push(Frame::LetE {
-                x: v.clone(),
-                ty,
-                value,
-            });
-            bound.push((id, v));
+            bound.push((id, self.capture(id, t::LocalId(l as u32), at)?));
         }
         Ok(replace_now(t, &bound))
+    }
+
+    /// Bind the current value of the local `l`, numbered `id`, as a logical
+    /// value of the body, and give its name.
+    fn capture(&mut self, id: u32, l: t::LocalId, at: t::NodeId) -> R<String> {
+        // the snapshot of the local's type, a shape's as a shape
+        let snap = self.tys.snapshot_type(at, self.f_local_ty(l))?;
+        let ty = match snap {
+            c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                s: c::tree::shape_id(self.st, &s),
+            },
+            snap => c::LogicalTy::Ty {
+                r#type: c::tree::id(self.st, &snap),
+            },
+        };
+        let v = self.fresh("captured");
+        let value = self.id(&c::TmTree::Now {
+            id,
+            x: self.local(l),
+        });
+        self.push(Frame::LetE {
+            x: v.clone(),
+            ty,
+            value,
+        });
+        Ok(v)
     }
 
     /// The proposition a name proves (`holds`) or refutes, and the name
@@ -19590,6 +19720,19 @@ fn collect_now(t: &c::TmTree, out: &mut Vec<(u32, String)>) {
         out.push((id, x.to_string()));
         None
     });
+}
+
+/// `ty`, and the variables its terms name.
+fn named_in(st: &mut Store, ty: c::Ty) -> (c::Ty, BTreeSet<String>) {
+    let named = std::cell::RefCell::new(BTreeSet::new());
+    let ty = map_ty_terms(st, ty, 0, &mut |st, t, _| {
+        t.any_var(st, &|x| {
+            named.borrow_mut().insert(x.to_string());
+            false
+        });
+        t
+    });
+    (ty, named.into_inner())
 }
 
 /// Whether a term reads a current value (`Now`).

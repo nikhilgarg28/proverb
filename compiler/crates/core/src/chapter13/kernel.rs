@@ -12,7 +12,7 @@
 //! `issues/core-relations-readings.md`).
 
 use super::context::RProj;
-use super::lower::{Memo, Scope, lower_id, lower_ty_id};
+use super::lower::{Memo, Scope, TypeDecls, lower_id, lower_ty_id};
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
@@ -4303,7 +4303,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<Term, String> {
         let names: Vec<String> = l.iter().map(|(x, _)| x.clone()).collect();
         let scope = Scope {
-            inds: &self.program.inductives,
+            types: self.program.types(),
             l,
             names: &names,
         };
@@ -6082,7 +6082,7 @@ impl<'p> Kernel<'p> {
         l: &[(String, LogicalTy)],
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
-        let inds = &self.program.inductives;
+        let program = self.program;
         let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
@@ -6119,7 +6119,7 @@ impl<'p> Kernel<'p> {
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
             let scope = Scope {
-                inds,
+                types: program.types(),
                 l: &tele.full,
                 names: &tele.names,
             };
@@ -6152,7 +6152,7 @@ impl<'p> Kernel<'p> {
                 tele.ids.resize_with(at + 1, Ids::default);
             }
             let scope = Scope {
-                inds,
+                types: program.types(),
                 l: &tele.full,
                 names: &tele.names,
             };
@@ -7623,45 +7623,40 @@ impl<'p> Kernel<'p> {
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
 pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
-    lower_tree(st, &LayeredVec::new(), &[], t)
+    lower_tree(st, Program::default().types(), &[], t)
 }
 
-/// [`lower_closed`] where a runtime model at a model inductive of `inds`
-/// lowers to that inductive's constructors (a model function passed for a
-/// run-time type parameter at a struct or enum).
-pub fn lower_closed_at(
-    st: &mut Store,
-    inds: &LayeredVec<Inductive>,
-    t: Tm,
-) -> Result<Term, String> {
-    lower_tree(st, inds, &[], t)
+/// [`lower_closed`] in a program that declares `types`: a runtime model at
+/// one of its model inductives lowers to that inductive's constructors (a
+/// model function passed for a run-time type parameter at a struct or enum).
+pub fn lower_closed_at(st: &mut Store, types: TypeDecls<'_>, t: Tm) -> Result<Term, String> {
+    lower_tree(st, types, &[], t)
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
-    lower_tree(st, &LayeredVec::new(), names, t)
+    lower_tree(st, Program::default().types(), names, t)
 }
 
-/// [`lower_under`] with the model inductives `inds` known
-/// ([`lower_closed_at`]).
+/// [`lower_under`] in a program that declares `types` ([`lower_closed_at`]).
 pub fn lower_under_at(
     st: &mut Store,
-    inds: &LayeredVec<Inductive>,
+    types: TypeDecls<'_>,
     names: &[String],
     t: Tm,
 ) -> Result<Term, String> {
-    lower_tree(st, inds, names, t)
+    lower_tree(st, types, names, t)
 }
 
 fn lower_tree(
     st: &mut Store,
-    inds: &LayeredVec<Inductive>,
+    types: TypeDecls<'_>,
     names: &[String],
     t: Tm,
 ) -> Result<Term, String> {
     let scope = Scope {
-        inds,
+        types,
         l: &[],
         names,
     };
@@ -7762,8 +7757,9 @@ mod graph_tests {
 
     fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
         env.with_store(st, |env| {
+            let program = Program::default();
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                types: program.types(),
                 l: &[],
                 names,
             };
@@ -7927,8 +7923,9 @@ mod graph_tests {
             expected = st.app(expected, expected);
         }
         env.with_store(st, |env| {
+            let program = Program::default();
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                types: program.types(),
                 l: &[],
                 names: &["x".into()],
             };

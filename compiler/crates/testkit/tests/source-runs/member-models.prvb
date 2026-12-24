@@ -3,6 +3,7 @@
 // `u32` is `Nat` here. Only the implementation may open its member's body
 // (`unfold!`); it states the opening as a lemma member whose restated
 // contract the concrete caller sees.
+use std::proof::Goal;
 use std::logical::ModelOf;
 
 pub trait Small {
@@ -21,7 +22,7 @@ fn check(x: u32) -> u32 needs(@(<u32 as Small>::small(x))) { x }
 
 fn main() -> u32 {
     let h = <u32 as Small>::small_eq(42);
-    rewrite <u32 as Small>::small(42) => (42 < 100) by h;
+    let known: @(<u32 as Small>::small(42)) = prove!(_) by |g: Goal| g.substitute().check();
     let proof = prove!(<u32 as Small>::small(42));
     check(42)
 }

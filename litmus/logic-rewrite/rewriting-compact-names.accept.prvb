@@ -1,5 +1,7 @@
-//~ question: Does rewriting keep compact names through repeated helper calls?
-//~ spec: logic.rewrite
+//~ question: Does opening one definition keep compact names through repeated helper calls?
+//~ spec: logic.eq.replace
+
+use std::proof::Goal;
 
 logic fn f0(n: Nat) -> Nat { n }
 logic fn f1(n: Nat) -> Nat { f0(n) + f0(n) }
@@ -10,4 +12,4 @@ logic fn f5(n: Nat) -> Nat { f4(n) + f4(n) }
 logic fn f6(n: Nat) -> Nat { f5(n) + f5(n) }
 logic fn f7(n: Nat) -> Nat { f6(n) + f6(n) }
 logic fn f8(n: Nat) -> Nat { f7(n) + f7(n) }
-logic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { rewrite f8(n) => f7(n) + f7(n) by prove!(f8(n) === unfold!(f8(n))); _ }
+logic fn law(n: Nat) -> @(f8(n) === f7(n) + f7(n)) { prove!(_) by |g: Goal| g.open(names!(f8)).check() }

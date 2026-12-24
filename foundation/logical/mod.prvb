@@ -117,7 +117,7 @@ impl ExactEquiv for bool {
     }
 }
 
-// `a == b` read as `a === b` at an exact type, to rewrite with
+// `a == b` read as `a === b` at an exact type, to replace `a` by `b`
 // (`gen.std.exact-equiv.helper`).
 pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
     T::exact(a, b, h)

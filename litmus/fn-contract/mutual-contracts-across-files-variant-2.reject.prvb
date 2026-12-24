@@ -5,15 +5,17 @@
 use std::logical::ModelOf;
 pub logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 // file: library/first.prvb
+use std::proof::Goal;
 use std::logical::ModelOf;
 pub fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     if again { second<T>(false,x,y) } else { x }
 }
 // file: library/second.prvb
+use std::proof::Goal;
 use std::logical::ModelOf;
 pub fn second<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     if again { recurse<T>(false,y,x) } else { x } //~ error[P0312]: no fact in scope proves what this needs
 }
 fn main() -> u32 { recurse<u32>(true,42,7) }
