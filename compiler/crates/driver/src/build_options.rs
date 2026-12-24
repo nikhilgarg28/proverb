@@ -19,7 +19,8 @@ Over it, the least recently used results are removed.
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
   --target-cpu <cpu>          processors an LLVM build may run on: x86-64 (default),
-                              x86-64-v2, x86-64-v3, x86-64-v4, or native (this one)
+                              x86-64-v2, x86-64-v3, x86-64-v4, or native (this one);
+                              also sets cfg(target_feature = ..), so check takes it
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
@@ -404,9 +405,12 @@ impl Options {
             }
             _ => Backend::C,
         });
-        let generates = mode != Mode::Check && result.emit != Emit::Header;
-        if result.target_cpu.is_some() && !(generates && result.backend == Backend::Llvm) {
-            return Err("--target-cpu applies only when LLVM generates code; use it with --profile release or --backend llvm".into());
+        if let Some(cpu) = result.target_cpu {
+            let llvm = result.emit != Emit::Header && result.backend == Backend::Llvm;
+            if mode != Mode::Check && !llvm {
+                return Err("--target-cpu applies only when LLVM generates code; use it with --profile release or --backend llvm, or to check the code that such a build selects".into());
+            }
+            result.platform = result.platform.on_processor(cpu.name())?;
         }
         result.host_only(mode)?;
         if result.emit == Emit::C && result.backend != Backend::C {
@@ -427,11 +431,11 @@ impl Options {
     /// Only this machine can run what is built, and only a C compiler can
     /// build for another.
     fn host_only(&self, mode: Mode) -> Result<(), String> {
-        let host = proverb_target::Platform::host();
-        if self.platform == host {
+        let target = self.platform.triple();
+        let host = proverb_target::Platform::host().triple();
+        if target == host {
             return Ok(());
         }
-        let (target, host) = (self.platform.triple(), host.triple());
         if mode == Mode::Run {
             return Err(format!(
                 "a program for `{target}` cannot run here, on `{host}`; check it or build it instead"
