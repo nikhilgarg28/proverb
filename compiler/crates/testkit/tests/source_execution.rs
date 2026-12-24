@@ -377,6 +377,13 @@ fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
 }
 
 #[test]
+fn a_value_of_the_logic_is_assigned_as_a_proof_is() {
+    assert_source_returns_42(include_str!(
+        "source-runs/values-of-the-logic-assigned.prvb"
+    ));
+}
+
+#[test]
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
 }
