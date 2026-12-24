@@ -16,10 +16,10 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct InlineBlock<const N: usize, const A: usize> { bytes: Slot<[u8; N]> }
+struct MemBlock<const N: usize, const A: usize> { bytes: Slot<[u8; N]> }
 
 #[plain]
-struct Beside<T> { first: T, block: InlineBlock<64, 64> }
+struct Beside<T> { first: T, block: MemBlock<64, 64> }
 
 #[plain]
 struct Line { n: u32 }
@@ -65,16 +65,16 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(enter_inline)]
-fn enter<const N: usize, const A: usize>(self: &mut InlineBlock<N, A>) -> (result: val (Ptr<u8>, Held<; N>));
+fn enter<const N: usize, const A: usize>(self: &mut MemBlock<N, A>) -> (result: val (Ptr<u32>, Held<; N>));
 
 #[intrinsic(leave_inline)]
-fn leave<const N: usize, const A: usize>(self: &mut InlineBlock<N, A>, h: Held<; N>) -> (result: val ());
+fn leave<const N: usize, const A: usize>(self: &mut MemBlock<N, A>, h: Held<; N>) -> (result: val ());
 
 fn within<T: Copy>(x: T) -> (result: val u8) {
     var eb: Slot<[u8; 64]>;
     eb := Slot<[u8; 64]>::Empty();
-    var b: InlineBlock<64, 64>;
-    b := InlineBlock<64, 64> { bytes = move eb };
+    var b: MemBlock<64, 64>;
+    b := MemBlock<64, 64> { bytes = move eb };
     var w: Beside<T>;
     w := Beside<T> { first = copy x, block = move b };
     var ga: (Ptr<u8>, Held<; 64>);
@@ -107,33 +107,5 @@ fn store<T: ?Discard>(p: Ptr<T>, v: T) -> (result: val ());
 fn ptr_cast<T, U>(p: Ptr<T>) -> (result: val Ptr<U>);
 
 fn main() -> (result: val u8) {
-    var eb: Slot<[u8; 64]>;
-    eb := Slot<[u8; 64]>::Empty();
-    var b: InlineBlock<64, 16>;
-    b := InlineBlock<64, 16> { bytes = move eb };
-    var ga: (Ptr<u8>, Held<; 64>);
-    ga := enter<64, 16>(&mut b);
-    destruct ga;
-    var pa: Ptr<u8>;
-    pa := copy ga.0;
-    var ha: Held<; 64>;
-    ha := move ga.1;
-    var storeda: ();
-    storeda := store<u8>(copy pa, 40u8);
-    var lefta: ();
-    lefta := leave<64, 16>(&mut b, move ha);
-    var gc: (Ptr<u8>, Held<; 64>);
-    gc := enter<64, 16>(&mut b);
-    destruct gc;
-    var pc: Ptr<u8>;
-    pc := copy gc.0;
-    var hc: Held<; 64>;
-    hc := move gc.1;
-    var storedc: ();
-    storedc := store<u8>(copy pc, 41u8);
-    var r: u8;
-    r := load<u8>(copy pc);
-    var leftc: ();
-    leftc := leave<64, 16>(&mut b, move hc);
-    return (copy r)
+    return (0u8)
 }

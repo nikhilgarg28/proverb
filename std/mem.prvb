@@ -10,7 +10,7 @@ use foundation::mem::{Loc, aligned, is_pow2};
 use std::perm::Globals;
 
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
-pub use std::inline::{INLINE, InlineBlock};
+pub use std::mem_block::{INLINE, MemBlock};
 
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,

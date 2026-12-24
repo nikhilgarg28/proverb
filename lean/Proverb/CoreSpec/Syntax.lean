@@ -448,7 +448,7 @@ inductive MemOp where
   back (`static.mut.block`). Both take the static by `&`: its value holds
   the addresses of the bytes and of the flag that says they are out. -/
   | reserveStatic | returnStatic
-  /-- The bytes of an inline block, and back (`mem.inline-block`). Both take
+  /-- The bytes of a mem block, and back (`mem.block`). Both take
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/
   | enterInline | leaveInline

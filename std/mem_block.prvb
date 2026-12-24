@@ -1,5 +1,5 @@
-// Blocks of bytes that lie in the value itself (`mem.inline-block`): the spec.
-// The bodies are in inline_impl.prvb.
+// Blocks of bytes that lie in the value itself (`mem.block`): the spec.
+// The bodies are in mem_block_impl.prvb.
 use foundation::corp::{AllocId, Fresh};
 use foundation::mem::{Loc, aligned, is_pow2, layout_align};
 use std::lifetime::ScopeMut;
@@ -9,14 +9,14 @@ use std::logical::ModelOf;
 // is: in a frame for a local, on the heap for a field of a boxed struct. A
 // `using` block lends them, and needs the whole block back at every exit.
 //
-//     let mut page = InlineBlock<4096, 16>::new();
+//     let mut page = MemBlock<4096, 16>::new();
 //     using<a> &mut page as p { .. }
 #[repr(align(ALIGN))]
-pub struct InlineBlock<const N: usize, const ALIGN: usize> {
+pub struct MemBlock<const N: usize, const ALIGN: usize> {
     ..,
 }
 
-// The origin of every inline block, which goes back to no allocator. What it
+// The origin of every mem block, which goes back to no allocator. What it
 // is stays in the module's body, so nothing shows that an allocator's origin
 // is this one.
 #[attr(Lang { item: "mem.inline_origin" })]
@@ -24,13 +24,13 @@ pub const INLINE: AllocId = origin();
 
 pub logic fn origin() -> AllocId;
 
-impl<const N: usize, const ALIGN: usize> InlineBlock<N, ALIGN> {
+impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
     // A block has the alignment `ALIGN` if that is a power of two of at most
     // 2^28.
-    pub fn new() -> Self needs(@(N > 0), same: @(layout_align<InlineBlock<N, ALIGN>>() === ALIGN));
+    pub fn new() -> Self needs(@(N > 0), same: @(layout_align<MemBlock<N, ALIGN>>() === ALIGN));
 }
 
-impl<const N: usize, const ALIGN: usize> ScopeMut for InlineBlock<N, ALIGN> {
+impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
     // Where the bytes are.
     type Key = Loc;
 

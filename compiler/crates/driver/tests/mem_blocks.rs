@@ -1,4 +1,4 @@
-//! Bytes that lie in the value itself (`mem.inline-block`), on every backend.
+//! Bytes that lie in the value itself (`mem.block`), on every backend.
 
 #[path = "common/runs.rs"]
 mod runs;
@@ -12,7 +12,7 @@ use foundation::logical::{trans, Nat};
 use foundation::mem::{is_pow2, layout_align, Loc};
 use std::boxed::Box;
 use std::heap::{init, take, Bytes};
-use std::mem::{InlineBlock, Ptr, INLINE};
+use std::mem::{MemBlock, Ptr, INLINE};
 use std::perm::{Abort, Heap};
 
 // Writes `x` in a block of one word and reads it back.
@@ -35,30 +35,30 @@ fn through<a: Loc, al: Nat, from: AllocId>(p: Ptr<u8>, x: u32) -> (r: u32)
 #[test]
 fn a_block_serves_the_heap_wherever_it_is() {
     let main = r#"
-struct Beside<T> { first: T, page: InlineBlock<4, 64>, last: T }
+struct Beside<T> { first: T, page: MemBlock<4, 64>, last: T }
 
 fn local(x: u32) -> u32 needs(&Heap) {
-    let mut page = InlineBlock<4, 16>::new();
+    let mut page = MemBlock<4, 16>::new();
     let first = using<a> &mut page as p { through<a, 16, INLINE>(p, x) };
     let second = using<a> &mut page as p { through<a, 16, INLINE>(p, 2) };
     first.wrapping_add(second)
 }
 
 fn beside<T: Copy>(x: T) -> (T, u32, T) needs(&Heap) {
-    let mut b = Beside { first: x, page: InlineBlock::new(), last: x };
+    let mut b = Beside { first: x, page: MemBlock::new(), last: x };
     let r = using<a> &mut b.page as p { through<a, 64, INLINE>(p, 7) };
     (b.first, r, b.last)
 }
 
 fn boxed() -> u32 needs(&Heap, &Abort) {
-    let mut b = Box::new(Beside { first: 1u32, page: InlineBlock::new(), last: 2u32 });
+    let mut b = Box::new(Beside { first: 1u32, page: MemBlock::new(), last: 2u32 });
     let r = using<a> &mut b.get_mut().page as p { through<a, 64, INLINE>(p, 4) };
     let b = b.into_inner();
     b.first.wrapping_add(b.last).wrapping_add(r)
 }
 
 fn row() -> u32 needs(&Heap) {
-    let mut row = [InlineBlock<4, 64>::new(), InlineBlock<4, 64>::new()];
+    let mut row = [MemBlock<4, 64>::new(), MemBlock<4, 64>::new()];
     let one = using<a> &mut row[0] as p { through<a, 64, INLINE>(p, 5) };
     let two = using<a> &mut row[1] as p { through<a, 64, INLINE>(p, 6) };
     one.wrapping_add(two)
@@ -86,7 +86,7 @@ fn a_block_has_the_alignment_written() {
         r#"
 use std::boxed::Box;
 use std::ffi::c_void;
-use std::mem::{InlineBlock, Ptr};
+use std::mem::{MemBlock, Ptr};
 use std::perm::{Abort, Heap};
 
 use "sys/mman.h" {
@@ -94,33 +94,33 @@ use "sys/mman.h" {
     fn mprotect(p: Ptr<c_void>, size: usize, rights: i32) -> i32;
 }
 
-struct Beside<T> { first: T, page: InlineBlock<4096, 4096>, last: T }
+struct Beside<T> { first: T, page: MemBlock<4096, 4096>, last: T }
 
-fn on_a_page<const N: usize>(block: &mut InlineBlock<N, 4096>) -> bool {
+fn on_a_page<const N: usize>(block: &mut MemBlock<N, 4096>) -> bool {
     using<_a> block as p { mprotect(p.cast(), 1, 3) == 0 }
 }
 
 fn beside<T: Copy>(x: T) -> (bool, T, T) {
-    let mut b = Beside { first: x, page: InlineBlock::new(), last: x };
+    let mut b = Beside { first: x, page: MemBlock::new(), last: x };
     (on_a_page(&mut b.page), b.first, b.last)
 }
 
 fn boxed() -> bool needs(&Heap, &Abort) {
-    let mut b = Box::new(Beside { first: 1u8, page: InlineBlock::new(), last: 2u8 });
+    let mut b = Box::new(Beside { first: 1u8, page: MemBlock::new(), last: 2u8 });
     let on = on_a_page(&mut b.get_mut().page);
     let b = b.into_inner();
     on && b.first == 1 && b.last == 2
 }
 
 fn row() -> bool {
-    let mut row = [InlineBlock<1, 4096>::new(), InlineBlock<1, 4096>::new(), InlineBlock<1, 4096>::new()];
+    let mut row = [MemBlock<1, 4096>::new(), MemBlock<1, 4096>::new(), MemBlock<1, 4096>::new()];
     on_a_page(&mut row[0]) && on_a_page(&mut row[1]) && on_a_page(&mut row[2])
 }
 
 fn sizes() -> bool {
-    let mut small = InlineBlock<1, 4096>::new();
-    let mut over = InlineBlock<4097, 4096>::new();
-    let mut large = InlineBlock<{1 << 20}, 4096>::new();
+    let mut small = MemBlock<1, 4096>::new();
+    let mut over = MemBlock<4097, 4096>::new();
+    let mut large = MemBlock<{1 << 20}, 4096>::new();
     on_a_page(&mut small) && on_a_page(&mut over) && on_a_page(&mut large)
 }
 
@@ -145,8 +145,8 @@ fn a_block_is_whole_again_where_its_using_block_ends() {
                  fn trade<a: Loc, b: Loc>() needs(f: Fresh<a, 4, 16, INLINE>) \
                      gives(Fresh<b, 4, 16, INLINE>) {{ loop {{}} }}\n\
                  fn main() -> u32 {{\n    \
-                     let mut page = InlineBlock<4, 16>::new();\n    \
-                     let mut other = InlineBlock<4, 16>::new();\n    \
+                     let mut page = MemBlock<4, 16>::new();\n    \
+                     let mut other = MemBlock<4, 16>::new();\n    \
                      using<a> &mut page as p {{ {body} }}\n}}"
             ),
             code,
@@ -166,20 +166,20 @@ fn a_block_is_whole_again_where_its_using_block_ends() {
 }
 
 /// A block has at least one byte and the alignment written, and only
-/// `std::inline` makes one or lends its bytes.
+/// `std::mem_block` makes one or lends its bytes.
 #[test]
 fn a_block_is_made_whole() {
     for (block, code) in [
-        ("InlineBlock<0, 16>::new()", "P0312"),
-        ("InlineBlock<4, 0>::new()", "P0312"),
-        ("InlineBlock<4, 12>::new()", "P0312"),
-        ("InlineBlock<4, { 1 << 29 }>::new()", "P0312"),
-        ("InlineBlock { bytes: 1, fits: _ }", "P0204"),
-        ("std::inline::enter_inline(&mut b)", "P0102"),
+        ("MemBlock<0, 16>::new()", "P0312"),
+        ("MemBlock<4, 0>::new()", "P0312"),
+        ("MemBlock<4, 12>::new()", "P0312"),
+        ("MemBlock<4, { 1 << 29 }>::new()", "P0312"),
+        ("MemBlock { bytes: 1, fits: _ }", "P0204"),
+        ("std::mem_block::enter_inline(&mut b)", "P0102"),
     ] {
         refused(
             &format!(
-                "{WORD}fn made(b: &mut InlineBlock<4, 16>) {{ let _x = {block}; }}\n\
+                "{WORD}fn made(b: &mut MemBlock<4, 16>) {{ let _x = {block}; }}\n\
                  fn main() {{}}"
             ),
             code,
@@ -199,5 +199,5 @@ fn a_block_goes_back_to_no_allocator() {
     let free = "use \"pool.h\" {\n    trusted \"takes back any block\"\n    \
                 fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, INLINE>);\n}\n\
                 fn main() {}";
-    refused(&format!("{WORD}{free}"), "P0290", "an `InlineBlock`");
+    refused(&format!("{WORD}{free}"), "P0290", "a `MemBlock`");
 }

@@ -41,7 +41,7 @@ error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator
    |                                                       ^^^^^^^^^^^^^^^^^^^^^ `from` can be any allocator
 help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
 
-error[P0290]: a trusted declaration cannot take the bytes of an `InlineBlock`
+error[P0290]: a trusted declaration cannot take the bytes of a `MemBlock`
   --> rejected/main.prvb:31:40
    |
 31 |     fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)

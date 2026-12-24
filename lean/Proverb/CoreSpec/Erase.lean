@@ -2238,7 +2238,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   if i matches .mem .leaveInline then return .use .unit
   if i matches .mem .enterInline then
     -- a place without bytes is not passed
-    let some T := ins.head? | throwE (unsupported "an inline block operation without its place")
+    let some T := ins.head? | throwE (unsupported "a mem block operation without its place")
     let [.mutable place] := as | return ← bareBlock P ret .emptyPtr
     let whole ← liftM (temp (.ptr (← liftE (rty P T))))
     emit (.assign ⟨whole, []⟩ (.address place))

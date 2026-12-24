@@ -27,7 +27,7 @@ use "pool.h" {
     trusted "pool_put: does not say which allocator's bytes these are"
     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
         needs(@(p.loc() === a));
-    trusted "pool_eat: takes the bytes of an inline block"
+    trusted "pool_eat: takes the bytes of a mem block"
     fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
         needs(@(p.loc() === a));
 }

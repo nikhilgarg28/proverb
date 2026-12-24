@@ -1313,7 +1313,7 @@ impl Fx<'_, '_> {
         } = i
         {
             let ([ty], args) = (ins, args.as_slice()) else {
-                return Err(unsupported("an inline block operation without its place"));
+                return Err(unsupported("a mem block operation without its place"));
             };
             // a place without bytes is not passed
             let [Arg::Mutable(place)] = args else {

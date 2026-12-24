@@ -25,7 +25,7 @@ import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
-import Proverb.CoreSpec.InlineBlockLitmus
+import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.StaticBlockLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
@@ -480,7 +480,7 @@ def main : IO UInt32 := do
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
   for (group, P, t, returned) in StaticBlockLitmus.cases.map ("static blocks", P, ·) ++
       ConstParamLitmus.cases.map ("const parameters", P, ·) ++
-      InlineBlockLitmus.cases.map ("inline blocks", P, ·) ++
+      MemBlockLitmus.cases.map ("mem blocks", P, ·) ++
       ConstParamLitmus.narrowCases.map ("const parameters", ConstParamLitmus.narrow P, ·) do
     let Q := traitProgram P t
     let (got, rule) := match Q.check with
