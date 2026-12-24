@@ -4353,10 +4353,13 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
     return none
   let sc := (← scope)
   for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
-  let receiver := readTy w sc receiver
+  let written := readTy w sc receiver
   let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | return none
+  -- an implementation is found for what a projection stands for:
+  -- `ModelOf<u32>` is `Nat`. A bound may name the projection itself
+  let receiver ← projectionsResolved written
   let app : TraitApplication := {key,receiver,arguments}
-  let explicit := (← bounds).contains app
+  let explicit := (← bounds).contains app || (← bounds).contains {app with receiver := written}
   let parameters := traitGenerics w key
   let ordinary (args : Array Ty) :=
     (parameters.zip args).toList.filterMap fun (param, arg) =>
