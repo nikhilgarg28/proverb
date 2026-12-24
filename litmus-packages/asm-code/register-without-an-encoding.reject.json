@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may `pxor` clear `xmm16`, which its encoding cannot name?",
+  "spec": [
+    "asm.operand.form",
+    "asm.fn.expand"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Avx512f, Has};\nfn f()\n    needs(@Has(Avx512f))\n{\n    asm { pxor_self(&mut cpu.xmm16); }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`pxor_self` needs `low16(operand!(d))`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

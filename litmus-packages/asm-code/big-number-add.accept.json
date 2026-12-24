@@ -5,7 +5,9 @@
     "asm.flow",
     "asm.mem.right",
     "asm.mem.address",
-    "asm.reg.join"
+    "asm.reg.join",
+    "logic.hole.linear.method",
+    "logic.hole.linear.facts"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

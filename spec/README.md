@@ -68,7 +68,7 @@ predate numbered RFCs without changing their status.
 | [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, accepted, being built) |
 | [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
-| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as places, instructions as functions with contracts (RFC 0121, draft) |
+| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as places, instructions as functions with contracts (RFC 0121, proposed) |
 
 ## Conventions
 

@@ -1,0 +1,17 @@
+{
+  "question": "Does `addr!(xs[i])` owe a proof that `i` is in bounds?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u64], i: u64) {\n    prove!(0 < addr!(xs[i]));\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves `i < xs.len()`"
+  }
+}

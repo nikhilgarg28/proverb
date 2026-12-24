@@ -5,5 +5,5 @@
 - **Rules or area:** `asm.exact`, `asm.instr` (proposed)
 - **Source:** the owner, in the thread on low-level control: "preserve exact lowering + provide intrinsic fn for as many instructions as possible while requiring/returning proofs if needed"
 - **Serves:** —
-- **Recorded in:** RFC 0121, draft; the design itself is open in [asm-code](../../issues/asm-code.md)
+- **Recorded in:** RFC 0121; the design itself is open in [asm-code](../../issues/asm-code.md)
 - **Audit:** —

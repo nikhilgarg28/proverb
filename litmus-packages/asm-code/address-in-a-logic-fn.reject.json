@@ -1,0 +1,17 @@
+{
+  "question": "May a logic fn ask for the address of its parameter?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn at(x: &u64) -> Nat { addr!(x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a logic fn's parameter is a value and has no address"
+  }
+}

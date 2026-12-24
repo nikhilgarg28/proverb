@@ -42,4 +42,5 @@ These choices are open.
 
 Raised with the draft of RFC 0121. The first review, by three independent reviewers, corrected the reason given
 for A6, added A9 and A10, and made arithmetic on a pointer give a number (A7). The second, by three others, led to labels on
-blocks (A9), to facts about addresses in ordinary contracts and at the ends of memory (A7), and to higher search limits.
+blocks (A9), to facts about addresses in ordinary contracts and at the ends of memory (A7), and to
+higher search limits. The third, by one more, looked at those changes and kept addresses out of logic fns.
