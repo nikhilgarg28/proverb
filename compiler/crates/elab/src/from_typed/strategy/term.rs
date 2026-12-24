@@ -13,11 +13,11 @@ use proverb_store::terms::{Id, Store, Sym};
 
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
-    At, Tm, any, app, args_of, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst,
-    lets, occurs, spine, tm, under,
+    At, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq, head,
+    head_const, konst, lets, occurs, spine, tm, under,
 };
 use super::Equation;
-use super::fields::Fields;
+use super::fields::{Fields, projected_from};
 use super::opening::Constructors;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
@@ -82,7 +82,7 @@ pub(super) struct Logic<'a, 'p> {
     /// What stands before every context: the variables of the type
     /// parameters of a run-time fn.
     pub outer: Context,
-    params: FxMap<Sym, Rc<Params>>,
+    params: FxMap<Tm, Rc<Params>>,
     /// Those of each type `T` asked for, by `T` or by `T.rec`.
     constructors: FxMap<Sym, Option<Rc<Constructors>>>,
     /// [`Self::written`] of the terms asked for.
@@ -276,7 +276,7 @@ impl<'a, 'p> Logic<'a, 'p> {
                 if !self.st.items(levels).is_empty() && self.st.name(name) != "Eq" {
                     return None;
                 }
-                let params = self.params(f, name);
+                let params = self.params(f);
                 let whole = arity(self.st, p) == params.names.len();
                 params.makes_prop.filter(|_| whole)
             }
@@ -292,9 +292,9 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
     }
 
-    /// The parameters of `f`, a constant called `name`.
-    fn params(&mut self, f: Tm, name: Sym) -> Rc<Params> {
-        if let Some(p) = self.params.get(&name) {
+    /// The parameters of the constant `f`.
+    fn params(&mut self, f: Tm) -> Rc<Params> {
+        if let Some(p) = self.params.get(&f) {
             return p.clone();
         }
         let mut l = vec![];
@@ -330,7 +330,7 @@ impl<'a, 'p> Logic<'a, 'p> {
             params.makes_prop = Some(u == 0);
         }
         let params = Rc::new(params);
-        self.params.insert(name, params.clone());
+        self.params.insert(f, params.clone());
         params
     }
 
@@ -366,7 +366,7 @@ impl<'a, 'p> Logic<'a, 'p> {
             }
             _ => {}
         }
-        if args.len() <= self.params(of, name).hidden {
+        if args.len() <= self.params(of).hidden {
             return Form::Name(t);
         }
         Form::Call(f, a)
@@ -456,7 +456,7 @@ impl<'a, 'p> Logic<'a, 'p> {
         let (f, args) = mk::spine(self.st, t);
         let mut params = None;
         if let View::Const { name, .. } = self.st.tm_view(f) {
-            params = Some((self.params(f, name), self.st.name(name) == "Eq"));
+            params = Some((self.params(f), self.st.name(name) == "Eq"));
         }
         let mut out = self.written(f);
         for (i, a) in args.into_iter().enumerate() {
@@ -475,10 +475,8 @@ impl<'a, 'p> Logic<'a, 'p> {
     /// Whether the argument `i` of a call of `f` is a proof. Only a
     /// constant's parameters are known.
     pub fn is_proof(&mut self, f: Tm, i: usize) -> bool {
-        let View::Const { name, .. } = self.st.tm_view(f) else {
-            return false;
-        };
-        self.params(f, name).proofs.get(i).is_some_and(|p| *p)
+        let params = self.params_of(f);
+        params.is_some_and(|params| params.proofs.get(i).is_some_and(|p| *p))
     }
 
     /// Whether the last argument of the call `t` is a proof.
@@ -561,6 +559,9 @@ impl<'a, 'p> Logic<'a, 'p> {
             parts.extend(args.get(arms..on).unwrap_or_default());
             return parts;
         }
+        if let Some(of) = projected_from(self.st, t) {
+            return vec![of];
+        }
         match self.st.tm_view(t) {
             // the calls in `g(a, b)` are `g(a, b)` and `g(a)`, and then
             // those of the arguments
@@ -613,7 +614,7 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     fn params_of(&mut self, f: Tm) -> Option<Rc<Params>> {
         match self.st.tm_view(f) {
-            View::Const { name, .. } => Some(self.params(f, name)),
+            View::Const { .. } => Some(self.params(f)),
             _ => None,
         }
     }
@@ -811,9 +812,13 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         if let Some(known) = self.mentions.get(&t) {
             return *known;
         }
-        let mut mentions = is_tm(self.logic.st, t) && self.found(t.into());
+        let is_term = is_tm(self.logic.st, t);
+        let mut mentions = is_term && self.found(t.into());
         let mut parts = vec![];
-        self.logic.st.children(t, &mut |part| parts.push(part));
+        match is_term.then(|| projected_from(self.logic.st, t.into())) {
+            Some(Some(of)) => parts.push(of.0),
+            _ => self.logic.st.children(t, &mut |part| parts.push(part)),
+        }
         for part in parts {
             mentions = mentions || self.mentioned_in(part);
         }
@@ -875,9 +880,15 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
     fn call(&mut self, l: &mut Cow<'_, Context>, t: Tm) -> Result<Option<Tm>, Fixed> {
         let mut args = vec![];
         let (mut f, mut new) = (t, None);
+        let mut read = false;
         while new.is_none()
             && let Some((g, a)) = app(self.logic.st, f)
         {
+            read = projected_from(self.logic.st, f).is_some();
+            if read {
+                new = self.projection(l, f)?;
+                break;
+            }
             // `g(a)` may be replaced in `g(a, b)`
             new = self.whole(l, g)?;
             args.push(a);
@@ -885,13 +896,37 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         }
         args.reverse();
         let mut params = None;
-        if new.is_none() {
+        if new.is_none() && !read {
             params = self.logic.params_of(f);
             if params.is_none() {
                 new = self.term(l, f)?;
             }
         }
         self.arguments(l, (f, params), new, &args, None)
+    }
+
+    /// The replacements in the field `t` of a struct: those in the struct.
+    /// The pairs are written with their types, which say which struct it is.
+    /// A type names the struct again where it depends on a field before it,
+    /// so it goes along with the struct and is not looked into.
+    fn projection(&mut self, l: &mut Cow<'_, Context>, t: Tm) -> Result<Option<Tm>, Fixed> {
+        let mut of = t;
+        let mut new = None;
+        while new.is_none()
+            && let Some(from) = projected_from(self.logic.st, of)
+        {
+            of = from;
+            new = self.whole(l, of)?;
+        }
+        if new.is_none() {
+            new = self.term(l, of)?;
+        }
+        let Some(new) = new else {
+            return Ok(None);
+        };
+        let st = &mut *self.logic.st;
+        let read = abstract_term(st, t, of, 0).ok_or(Fixed)?;
+        Ok(Some(instantiate(st, read, new)))
     }
 
     /// The call of `f` at `args` with the replacements in it, `new` for `f`,

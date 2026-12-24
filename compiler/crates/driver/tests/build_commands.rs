@@ -9275,7 +9275,7 @@ fn strategies_read_the_fields_of_values() {
     let out = w.run(&["check"]);
     assert!(out.status.success(), "{}", text(&out));
 
-    let cases: [((&str, &str), &[&str]); 7] = [
+    let cases: [((&str, &str), &[&str]); 8] = [
         (
             ("    s.at.line === 4\n", "    s.at.line === 5\n"),
             &[
@@ -9305,6 +9305,13 @@ fn strategies_read_the_fields_of_values() {
         (
             ("held<T>(h).count === h.count\n", "held<T>(h).count === 1\n"),
             &["`check` could not prove `h.value === h.value && h.count === 1`"],
+        ),
+        (
+            (
+                "even(e).at.line === n\n) {\n    prove!(_) by |g: Goal| g.open",
+                "even(e).a === n\n) {\n    prove!(_) by |g: Goal| g.open",
+            ),
+            &["`check` could not prove `e.a === n`", "`e.at.line === n`"],
         ),
         (
             (

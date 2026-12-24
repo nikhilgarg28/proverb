@@ -26,6 +26,7 @@ use super::super::term::{
     eq_at, equation, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine,
     tm,
 };
+use super::fields::types_of_pairs;
 use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
@@ -376,7 +377,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             View::App { .. } => {
                 let (of, args) = mk::spine(self.st(), t);
                 self.calls_in(of, seen, out);
-                for (i, a) in args.into_iter().enumerate() {
+                let types = types_of_pairs(self.st(), of);
+                for (i, a) in args.into_iter().enumerate().skip(types) {
                     if !self.logic().is_proof(of, i) {
                         self.calls_in(a, seen, out);
                     }
@@ -1947,10 +1949,11 @@ fn is_call(st: &Store, t: Tm) -> bool {
     }
     let of = head(st, t);
     match st.tm_view(of) {
-        View::Const { name, .. } if [".rec", ".fst"].iter().any(|f| st.name(name).ends_with(f)) => {
-            of_field(st, t)
-        }
-        View::Const { .. } => is_value(st, of),
+        View::Const { name, .. } => match st.name(name) {
+            "PSigma.fst" => of_field(st, t),
+            name if name.ends_with(".rec") => of_field(st, t),
+            _ => is_value(st, of),
+        },
         View::Var { .. } => true,
         _ => false,
     }
