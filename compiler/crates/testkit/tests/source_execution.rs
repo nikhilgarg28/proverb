@@ -307,6 +307,11 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 }
 
 #[test]
+fn a_loop_to_a_computed_end_indexes_a_slice() {
+    assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
+}
+
+#[test]
 fn generic_while_conditions_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
 }
