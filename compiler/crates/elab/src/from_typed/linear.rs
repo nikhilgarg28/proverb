@@ -803,15 +803,27 @@ fn search(
             return Err(GaveUp::Cap("rows", ROWS));
         }
         // Omega's equality step: an equality (`e <= r` and `-e <= -r`)
-        // with a unit coefficient eliminates its atom exactly.
-        let equality = rows.iter().enumerate().find_map(|(i, x)| {
-            let j = x.e.iter().position(|v| v.magnitude().is_one())?;
-            let opposite = -&x.r;
-            let k = rows
-                .iter()
-                .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
-            Some((i, k, j))
-        });
+        // with a unit coefficient eliminates its atom exactly. The atom the
+        // fewest rows name goes first: of `x1 = a + b, x2 = x1 + a` that is
+        // `x2`, and the others keep their unit coefficients, where `a` first
+        // would leave `x2 = 2 * x1 - b`.
+        let mut named = vec![0usize; n];
+        for row in &rows {
+            for (count, v) in named.iter_mut().zip(&row.e) {
+                *count += usize::from(!v.is_zero());
+            }
+        }
+        let equality = (rows.iter().enumerate())
+            .filter_map(|(i, x)| {
+                let units = (0..n).filter(|&j| x.e[j].magnitude().is_one());
+                let j = units.min_by_key(|&j| named[j])?;
+                let opposite = -&x.r;
+                let k = rows
+                    .iter()
+                    .position(|y| y.r == opposite && y.e.iter().zip(&x.e).all(|(a, b)| *a == -b))?;
+                Some((i, k, j))
+            })
+            .min_by_key(|&(.., j)| named[j]);
         if let Some((i, k, j)) = equality {
             let (x, y) = (&rows[i], &rows[k]);
             let mut next = vec![];
