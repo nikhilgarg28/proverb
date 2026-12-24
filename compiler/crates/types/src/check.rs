@@ -7817,7 +7817,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let l = self.tys.mk_list(&args);
                     self.mk(Kind::Adt(id, l))
                 }
-                None => self.unknown(),
+                None => match self.arm_without_proof(n, Some(Def::Variant(id, i)), &[]) {
+                    Some(proof) => proof,
+                    None => self.unknown(),
+                },
             },
             // the propositions `False` and `True`
             Some(Def::Planned(i))
@@ -8390,7 +8393,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(Def::Variant(id, i)) => {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return self.unchecked_args(&args);
+                    return match self.arm_without_proof(n, def, &args) {
+                        Some(proof) => proof,
+                        None => self.unchecked_args(&args),
+                    };
                 };
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the
