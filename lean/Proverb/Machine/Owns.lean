@@ -15,6 +15,7 @@ This holds for any number of Corps at once, whose cells hold each other's
 claims.
 -/
 import Proverb.Machine.ByteHeap
+import Proverb.Machine.Place
 
 namespace Proverb.Machine
 open Charter
@@ -296,6 +297,24 @@ theorem step_records {m m' : Mem S.Vs} {op : Op S.Vs} {rp : Reply S.Vs}
 
 /-! ### What a run keeps -/
 
+/-- Where the claim that came back is alone, no value in memory holds a part
+    of the claim. -/
+theorem alone_root (O : ∀ t, Owning (S.C t)) {m : Mem S.Vs} {own : Holding S.F}
+    (hw : Inv S ⟨m, own⟩) {c i : Nat} {r : Rec S.Vs} {y o : S.F.S c} (e : own c = join y o)
+    (al : (O c).Alone y (r.loc i)) (st : Stored m c i r) (p : Nat × Rec S.Vs) :
+    ¬ Holds O m p (i, r) := by
+  rintro ⟨t, u, sp, sq, o'⟩
+  have : t = c := by
+    obtain ⟨b, h1, e1, _⟩ := st; obtain ⟨b', h2, e2, _⟩ := sq
+    rw [h1] at h2; cases h2; exact e2.symm.trans e1
+  subst this
+  have ok := (S.C t).books_valid _ _ (hw.2 t)
+  simp only [e] at ok
+  rw [assoc] at ok
+  have inside := valid_right _ _ ok
+  exact al _ ok (((O t).owns_join _ _ _ inside).mpr
+    (.inr ((total_owns O hw.1 (valid_right _ _ inside)).mpr ⟨_, _, _, sp, o'⟩)))
+
 theorem op_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w) (hr : Rooted O w.mem)
     {c : Nat} {x : S.F.S c} {op : Op S.Vs} {y : Reply S.Vs → S.F.S c} {o : Holding S.F}
     (T : Triple S c x op y) (K : Keeps O c op y)
@@ -331,25 +350,65 @@ theorem op_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w) (hr :
       simp [Block.hit, Block.atRun]
     | _ => exact p
   refine hr.step (putIn op) (step_records s hm).1 ?_
-  rintro t i r p st nc q ⟨t', u, sq, st', o'⟩
+  intro t i r p st nc q
   obtain rfl := tag t i r p st nc
-  have : t' = t := by
-    obtain ⟨b, h1, e1, _⟩ := st; obtain ⟨b', h2, e2, _⟩ := st'
-    rw [h1] at h2; cases h2; exact e2.symm.trans e1
-  subst this
-  have ok := (S.C t').books_valid _ _ (inv'.2 t')
-  simp only [Holding.join_apply, Holding.single_same] at ok
-  rw [assoc] at ok
-  have own := (total_owns O inv'.1 (valid_right _ _ (valid_right _ _ ok))).mpr ⟨_, _, _, sq, o'⟩
   cases op with
   | store ty a v =>
     obtain ⟨rfl, rfl⟩ := p
-    exact K nc rp _ ok (((O t').owns_join _ _ _ (valid_right _ _ ok)).mpr (.inr own))
+    exact alone_root O inv' (o := join (moveOut S (.store ty a v) rp t) (o t))
+      (by simp only [Holding.join_apply, Holding.single_same]) (K nc rp) st q
   | _ => exact p.elim
 
-/-- Every run keeps stored values out of circles. -/
-theorem rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0) (r0 : Rooted O w0.mem)
-    (run : Run S (Keeps O) w0 w) : Rooted O w.mem := by
+/-- The same for a write through a borrow: a take, and then a store. -/
+theorem replace_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w)
+    (hr : Rooted O w.mem) {c : Nat} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.V} {X X' o : Holding S.F}
+    (W : writes S c t (X c) a v (X' c)) (same : ∀ d, d ≠ c → X' d = X d) (ht : S.Vs.hasTy v t)
+    (K : ¬ S.Vs.copyable (S.Vs.ghost v) → (O c).Alone (X' c) a)
+    (ho : w.own = join X (join (S.gst (S.Vs.ghost v)) o)) {m' : Mem S.Vs}
+    (s : Replace w.mem t a v old m') : Rooted O m' := by
+  have inv' := (replace_step hw W same ht ho).2 old m' s
+  obtain ⟨hm, hb⟩ := hw
+  have hc := hb c
+  simp only [ho, Holding.join_apply] at hc
+  rw [assoc] at hc
+  have inc := (W w.mem _ hm hc).1
+  have tch := replace_touches s inc
+  obtain ⟨m1, s1, s2⟩ := s
+  have r1 := (step_records s1 hm).1
+  have r2 := (step_records s2 (s1.wf hm)).1
+  refine hr.step (putIn (.store t a v)) (fun t i r st nc => (r2 t i r st nc).imp_right fun st =>
+    (r1 t i r st nc).resolve_left id) ?_
+  rintro u i r ⟨rfl, rfl⟩ st nc q
+  have : u = c := by
+    apply Classical.byContradiction
+    intro ne
+    obtain ⟨b, hv⟩ := inc
+    obtain ⟨b', hl', et, _⟩ := st
+    have hv' : m'.view u a.addr.blk = some b' := by simp [Mem.view, hl', et]
+    rw [tch u ne] at hv'
+    unfold Mem.view at hv hv'
+    split at hv
+    · rename_i b1 h1
+      simp only [h1] at hv'
+      split at hv <;> split at hv' <;> simp_all
+    · cases hv
+  subst this
+  exact alone_root O inv' rfl (K nc) st q
+
+/-- What a program does: runs whose stores leave a claim that is alone, and
+    writes through borrows that do. -/
+inductive Runs (O : ∀ t, Owning (S.C t)) : World S → World S → Prop
+  | refl w : Runs O w w
+  | run {w w' w'' : World S} : Runs O w w' → Run S (Keeps O) w' w'' → Runs O w w''
+  | replace {w w' : World S} (c : Nat) (t : S.Vs.Ty) (a : Loc) (v old : S.Vs.V)
+      (X X' o : Holding S.F) (m' : Mem S.Vs) :
+      Runs O w w' → writes S c t (X c) a v (X' c) → (∀ d, d ≠ c → X' d = X d) →
+      S.Vs.hasTy v t → (¬ S.Vs.copyable (S.Vs.ghost v) → (O c).Alone (X' c) a) →
+      w'.own = join X (join (S.gst (S.Vs.ghost v)) o) → Replace w'.mem t a v old m' →
+      Runs O w ⟨m', join X' (join (S.gst (S.Vs.ghost old)) o)⟩
+
+theorem run_rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0)
+    (r0 : Rooted O w0.mem) (run : Run S (Keeps O) w0 w) : Rooted O w.mem := by
   induction run with
   | refl => exact r0
   | op c x op y o r m' run T K ho s ih => exact op_rooted O (adequacy h0 run) ih T K ho s
@@ -358,6 +417,15 @@ theorem rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0) (r0 
   | retire c i n al o r m' run _ _ s ih =>
     exact ih.step (putIn _) (step_records s (adequacy h0 run).1).1 fun _ _ _ p => p.elim
   | exchange _ _ _ _ _ _ _ ih => exact ih
+
+/-- A program keeps every Corp's books, and stored values out of circles. -/
+theorem Runs.keep {O : ∀ t, Owning (S.C t)} {w0 w : World S} (h0 : Inv S w0)
+    (r0 : Rooted O w0.mem) (run : Runs O w0 w) : Inv S w ∧ Rooted O w.mem := by
+  induction run with
+  | refl => exact ⟨h0, r0⟩
+  | run _ more ih => exact ⟨adequacy ih.1 more, run_rooted O ih.1 ih.2 more⟩
+  | replace c t a v old X X' o m' _ W same ht K ho s ih =>
+    exact ⟨(replace_step ih.1 W same ht ho).2 old m' s, replace_rooted O ih.1 ih.2 W same ht K ho s⟩
 
 /-- The program holds a part of the claim to the stored value, or a stored
     value does that the program can get to in the same way. -/
@@ -383,13 +451,13 @@ theorem owner (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w) {t i : Na
 
 /-- The program can get to every stored value that may not be lost. -/
 theorem led_to (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0) (r0 : Rooted O w0.mem)
-    (run : Run S (Keeps O) w0 w) {t i : Nat} {r : Rec S.Vs} (s : Stored w.mem t i r)
+    (run : Runs O w0 w) {t i : Nat} {r : Rec S.Vs} (s : Stored w.mem t i r)
     (nc : ¬ S.Vs.copyable r.g) : LedTo O w (i, r) := by
-  have hw := adequacy h0 run
+  obtain ⟨hw, hr⟩ := run.keep h0 r0
   suffices ∀ q : Nat × Rec S.Vs, ∀ t, Stored w.mem t q.1 q.2 → ¬ S.Vs.copyable q.2.g →
       LedTo O w q from this _ _ s nc
   intro q
-  induction (rooted O h0 r0 run).apply q with
+  induction hr.apply q with
   | intro q _ ih =>
     intro t s nc
     rcases owner O hw s nc with h | ⟨p, hp⟩
@@ -403,7 +471,7 @@ theorem rooted_empty (O : ∀ t, Owning (S.C t)) : Rooted O (Mem.empty : Mem S.V
 /-- A program that starts with nothing and ends with nothing in its hands has
     left no value in memory that may not be lost. -/
 theorem nothing_lost (O : ∀ t, Owning (S.C t)) {m : Mem S.Vs}
-    (run : Run S (Keeps O) ⟨Mem.empty, empty⟩ ⟨m, empty⟩) {t i : Nat} {r : Rec S.Vs}
+    (run : Runs O ⟨Mem.empty, empty⟩ ⟨m, empty⟩) {t i : Nat} {r : Rec S.Vs}
     (s : Stored m t i r) : S.Vs.copyable r.g := by
   refine Classical.byContradiction fun nc => ?_
   have led := led_to O Inv.initial (rooted_empty O) run s nc
