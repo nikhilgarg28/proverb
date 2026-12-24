@@ -16361,11 +16361,13 @@ impl<'a> Body<'a> {
         // name states it over the captured values, which are those
         // places' values here: the same proposition (`core.ctx`).
         let captured = self.capture_now(&r#type, at)?;
-        if captured != r#type
-            && holds
-            && let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h))
-        {
-            self.stated.push((*p, captured.clone()));
+        // The typed tree has one type for the name, a proof of the condition,
+        // also in the branch where it proves that the condition is false.
+        if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) {
+            self.stated.retain(|(q, _)| q != p);
+            if captured != r#type || !holds {
+                self.stated.push((*p, captured.clone()));
+            }
         }
         let proof = match proof {
             Some(proof) => proof,
