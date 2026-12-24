@@ -3760,7 +3760,12 @@ fn nat_difference(
             continue;
         };
         let int = konst(st, "Int");
-        return Some(Along::new(int, t, v, eq).transport(st, body, p));
+        let proof = Along::new(int, t, v, eq).transport(st, body, p);
+        // a proof written into the goal may name the difference, and then
+        // says nothing of the natural
+        if has_type(k, st, l, proof, &prop(goal)) {
+            return Some(proof);
+        }
     }
     None
 }
