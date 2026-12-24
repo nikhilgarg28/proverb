@@ -459,3 +459,23 @@ fn a_fact_about_a_variable_tells_no_more_than_its_definition() {
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
 }
+
+#[test]
+fn a_disequality_no_proof_takes_uses_up_no_split() {
+    assert_source_returns_42(include_str!("source-runs/linear-unequal.prvb"));
+}
+
+/// A `!=` fact excludes one value and no other, and at most three are used.
+#[test]
+fn a_disequality_excludes_only_its_value() {
+    for source in [
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28)) { prove!(i < n); }",
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != n)) { prove!(i + 1 < n); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 2)) { prove!(2 <= i); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 1), @(i != 2), @(i != 3)) { prove!(4 <= i); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}

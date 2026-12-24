@@ -1696,8 +1696,8 @@ fn subtractions(st: &Store, facts: &[Fact]) -> Vec<(Tm, Tm)> {
     out
 }
 
-/// `False` from the facts, splitting on `!=` facts and `Nat` subtractions
-/// (at most `SPLITS` deep).
+/// `False` from the facts, splitting on `Nat` subtractions and on the `!=`
+/// facts it takes (at most `SPLITS` deep).
 fn cases(
     st: &mut Store,
     facts: Vec<Fact>,
@@ -1706,11 +1706,26 @@ fn cases(
     store: Option<&Plans>,
     compact: bool,
 ) -> Result<Tm, GaveUp> {
-    // A `!=` fact splits first; then a subtraction not yet split.
-    if let Some((s, t, h)) = facts.iter().find_map(|f| match f {
-        Fact::Ne(s, t, h) => Some((*s, *t, *h)),
-        Fact::Le(..) => None,
-    }) {
+    let zero = num(st, 0);
+    // A subtraction whose cases are already facts is not split again.
+    let open = subtractions(st, &facts).into_iter().find_map(|(a, b)| {
+        let diff = tm!(st, ["Nat.sub" a b]);
+        let sum = add(st, diff, b);
+        (!facts.iter().any(|f| {
+            matches!(f, Fact::Le(s, t, _)
+                if (*s, *t) == (sum, a) || (*s, *t) == (diff, zero))
+        }))
+        .then_some((a, b, diff, sum))
+    });
+    let Some((a, b, diff, sum)) = open else {
+        // Most proofs need no `!=` fact, and each split doubles the work.
+        let stopped = match Case::prepare(st, &facts, store) {
+            Ok(case) => return case.proof(st, fresh, compact),
+            Err(stopped) => stopped,
+        };
+        let Some((s, t, h)) = next_ne(st, &facts) else {
+            return Err(stopped);
+        };
         if splits >= SPLITS {
             return Err(GaveUp::Cap("splits", SPLITS));
         }
@@ -1732,20 +1747,6 @@ fn cases(
         let k1 = branch(st, s, t)?;
         let k2 = branch(st, t, s)?;
         return Ok(tm!(st, ["Lin.split_ne" s t h k1 k2]));
-    }
-    let zero = num(st, 0);
-    // A subtraction whose cases are already facts is not split again.
-    let open = subtractions(st, &facts).into_iter().find_map(|(a, b)| {
-        let diff = tm!(st, ["Nat.sub" a b]);
-        let sum = add(st, diff, b);
-        (!facts.iter().any(|f| {
-            matches!(f, Fact::Le(s, t, _)
-                if (*s, *t) == (sum, a) || (*s, *t) == (diff, zero))
-        }))
-        .then_some((a, b, diff, sum))
-    });
-    let Some((a, b, diff, sum)) = open else {
-        return Case::prepare(st, facts, store)?.proof(st, fresh, compact);
     };
     if splits >= SPLITS {
         return Err(GaveUp::Cap("splits", SPLITS));
@@ -1775,6 +1776,63 @@ fn cases(
     Ok(tm!(st, ["Lin.split_sub" a b k1 k2]))
 }
 
+/// The `!=` fact to split on: the first that another fact leaves one side
+/// of, as `a <= b` does of `a != b`, else the first.
+fn next_ne(st: &mut Store, facts: &[Fact]) -> Option<(Tm, Tm, Tm)> {
+    let unequal: Vec<_> = facts
+        .iter()
+        .filter_map(|f| match *f {
+            Fact::Ne(s, t, h) => Some((s, t, h)),
+            Fact::Le(..) => None,
+        })
+        .collect();
+    let &first = unequal.first()?;
+    if unequal.len() == 1 {
+        return Some(first);
+    }
+    Some(one_sided(st, facts, &unequal).unwrap_or(first))
+}
+
+/// The first of the `unequal` terms that a fact orders. None also where the
+/// facts pass a limit.
+fn one_sided(st: &mut Store, facts: &[Fact], unequal: &[(Tm, Tm, Tm)]) -> Option<(Tm, Tm, Tm)> {
+    let mut atoms = Atoms::default();
+    let mut read = |a: Tm, b: Tm| Some((atoms.read(st, a).ok()?, atoms.read(st, b).ok()?));
+    let mut ordered = vec![];
+    for f in facts {
+        if let Fact::Le(s, t, _) = *f {
+            ordered.push(read(s, t)?);
+        }
+    }
+    let unequal: Vec<_> = unequal
+        .iter()
+        .map(|&ne| Some((ne, read(ne.0, ne.1)?)))
+        .collect::<Option<_>>()?;
+    let forms = atoms.forms();
+    let mut rows = Derivation::default();
+    let mut row = |a: ExprId, b: ExprId| {
+        let row = rows.input(forms[a].as_ref()?, forms[b].as_ref()?);
+        Some(rows.tighten(row))
+    };
+    // the strongest bound on each sum of atoms
+    let mut bounds: BTreeMap<Vec<Z>, Z> = BTreeMap::new();
+    for (a, b) in ordered {
+        let Row { e, r, .. } = row(a, b)?;
+        let bound = bounds.entry(e).or_insert_with(|| r.clone());
+        if r < *bound {
+            *bound = r;
+        }
+    }
+    unequal.into_iter().find_map(|(ne, (a, b))| {
+        let implied = |Row { e, r, .. }: Row| {
+            // an atom is at least 0
+            let natural = !r.is_negative() && e.iter().all(|v| !v.is_positive());
+            natural || bounds.get(&e).is_some_and(|bound| *bound <= r)
+        };
+        (implied(row(a, b)?) || implied(row(b, a)?)).then_some(ne)
+    })
+}
+
 /// `fun (x : domain) => body`, `body` naming `x`.
 fn lam(st: &mut Store, domain: Tm, x: &str, body: Tm) -> Result<Tm, GaveUp> {
     let body = bind_var(st, body, x).ok_or(GaveUp::NotImplied)?;
@@ -1791,11 +1849,11 @@ struct Case {
 }
 
 impl Case {
-    fn prepare(st: &mut Store, facts: Vec<Fact>, store: Option<&Plans>) -> Result<Self, GaveUp> {
+    fn prepare(st: &mut Store, facts: &[Fact], store: Option<&Plans>) -> Result<Self, GaveUp> {
         let mut atoms = Atoms::default();
         let mut inputs = vec![];
         for fact in facts {
-            if let Fact::Le(lhs, rhs, proof) = fact {
+            if let Fact::Le(lhs, rhs, proof) = *fact {
                 inputs.push(Input {
                     left: atoms.read(st, lhs)?,
                     right: atoms.read(st, rhs)?,
@@ -2016,7 +2074,7 @@ impl Scope<'_, '_> {
                     // First comes the negated goal. The zero bounds are
                     // appended in prepare. Neither may be a path premise.
                     let end = facts.len();
-                    let case = Case::prepare(st, facts, plans)?;
+                    let case = Case::prepare(st, &facts, plans)?;
                     if let Some(path) = direct::path(st, &case.inputs[1..end], x, y) {
                         return Ok(path);
                     }
@@ -2114,7 +2172,7 @@ mod written {
         plans: Option<&Plans>,
         compact: bool,
     ) -> Tm {
-        let case = Case::prepare(st, facts.to_vec(), plans).unwrap();
+        let case = Case::prepare(st, facts, plans).unwrap();
         case.proof(st, &mut 0, compact).unwrap()
     }
 
