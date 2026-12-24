@@ -1177,7 +1177,7 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
-                functions,
+                functions: functions.into(),
                 ..Default::default()
             },
             1,
@@ -1425,7 +1425,7 @@ mod tests {
             let verified = VerifiedProgram::new(
                 Program {
                     types,
-                    functions: vec![function],
+                    functions: vec![function].into(),
                     ..Default::default()
                 },
                 1,
@@ -1516,7 +1516,7 @@ mod tests {
                         signed: false,
                     },
                 ],
-                functions: vec![f],
+                functions: vec![f].into(),
                 ..Default::default()
             },
             1,
@@ -1569,7 +1569,7 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::Bool, Type::Unit, Type::U32, extra],
-                functions: vec![f],
+                functions: vec![f].into(),
                 ..Default::default()
             },
             1,
@@ -1714,7 +1714,7 @@ mod tests {
         let program = VerifiedProgram::new(
             Program {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
-                functions: vec![f],
+                functions: vec![f].into(),
                 generated_data: [(usize::from(shift) + 1, [19; 32])].into(),
                 statics,
                 ..Default::default()

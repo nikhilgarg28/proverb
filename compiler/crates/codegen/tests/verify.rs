@@ -56,7 +56,8 @@ fn program() -> Program {
             ],
             body: Some(StmtId(1)),
             statements: vec![Stmt::Return(Operand::U32(42)), Stmt::Block(vec![StmtId(0)])],
-        }],
+        }]
+        .into(),
         ..Program::default()
     }
 }

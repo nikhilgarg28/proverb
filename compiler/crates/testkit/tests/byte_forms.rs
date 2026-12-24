@@ -113,7 +113,8 @@ fn program() -> Program {
             locals,
             body: Some(body),
             statements,
-        }],
+        }]
+        .into(),
         ..Program::default()
     }
 }
@@ -253,7 +254,7 @@ fn a_static_table_of_function_addresses() {
             ty: table,
             init: vec![Operand::Function(1), int(5)],
         }],
-        functions: vec![main, ten],
+        functions: vec![main, ten].into(),
         ..Program::default()
     };
     for optimized in [false, true] {

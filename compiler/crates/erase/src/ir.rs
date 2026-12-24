@@ -1,4 +1,6 @@
 use serde::Serialize;
+use std::ops::{Index as At, IndexMut as AtMut};
+use std::sync::Arc;
 
 /// A mathematical runtime integer, including values above i128::MAX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
@@ -189,6 +191,106 @@ impl Function {
         )
     }
 }
+/// The functions of a program. Copies of the program share each function
+/// until one of them writes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Functions(Vec<Arc<Function>>);
+
+impl Functions {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, slot: usize) -> Option<&Function> {
+        self.0.get(slot).map(|f| &**f)
+    }
+
+    pub fn get_mut(&mut self, slot: usize) -> Option<&mut Function> {
+        self.0.get_mut(slot).map(Arc::make_mut)
+    }
+
+    pub fn iter(&self) -> Rows<'_> {
+        self.0.iter().map(|f| f)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Function> {
+        self.0.iter_mut().map(Arc::make_mut)
+    }
+
+    pub fn push(&mut self, f: impl Into<Arc<Function>>) {
+        self.0.push(f.into());
+    }
+
+    pub fn pop(&mut self) -> Option<Arc<Function>> {
+        self.0.pop()
+    }
+
+    pub fn insert(&mut self, slot: usize, f: impl Into<Arc<Function>>) {
+        self.0.insert(slot, f.into());
+    }
+
+    /// Put a function in this slot and take out the one that was there.
+    pub fn replace(&mut self, slot: usize, f: impl Into<Arc<Function>>) -> Arc<Function> {
+        std::mem::replace(&mut self.0[slot], f.into())
+    }
+
+    /// Take these slots from `other`, which has as many functions or more.
+    pub fn update(&mut self, other: &Self, slots: &[usize]) {
+        for &i in slots {
+            match self.0.get_mut(i) {
+                Some(old) => old.clone_from(&other.0[i]),
+                None => self.0.push(other.0[i].clone()),
+            }
+        }
+    }
+}
+
+impl At<usize> for Functions {
+    type Output = Function;
+    fn index(&self, slot: usize) -> &Function {
+        &self.0[slot]
+    }
+}
+
+impl AtMut<usize> for Functions {
+    fn index_mut(&mut self, slot: usize) -> &mut Function {
+        Arc::make_mut(&mut self.0[slot])
+    }
+}
+
+impl<F: Into<Arc<Function>>> FromIterator<F> for Functions {
+    fn from_iter<I: IntoIterator<Item = F>>(functions: I) -> Self {
+        Self(functions.into_iter().map(Into::into).collect())
+    }
+}
+
+impl From<Vec<Function>> for Functions {
+    fn from(functions: Vec<Function>) -> Self {
+        functions.into_iter().collect()
+    }
+}
+
+type Rows<'a> =
+    std::iter::Map<std::slice::Iter<'a, Arc<Function>>, fn(&Arc<Function>) -> &Function>;
+
+impl<'a> IntoIterator for &'a Functions {
+    type Item = &'a Function;
+    type IntoIter = Rows<'a>;
+    fn into_iter(self) -> Rows<'a> {
+        self.iter()
+    }
+}
+
+impl Serialize for Functions {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(self.iter())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
@@ -199,7 +301,7 @@ pub struct Program {
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
-    pub functions: Vec<Function>,
+    pub functions: Functions,
     /// Only generated functions need a key beyond their qualified name.
     /// Localizing a unit remaps these indices along with its imports.
     pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,

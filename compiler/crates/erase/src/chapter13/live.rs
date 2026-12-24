@@ -4,7 +4,7 @@ use super::limits::limits;
 use super::mentions::Mentions;
 use super::{
     Checked13, Cx, Erasure, Instance, InstanceKey, Policy,
-    body::{Data, Lowered},
+    body::{Data, LocalSlots, Lowered},
     c, link, rejected,
 };
 use crate::{Program, Result};
@@ -41,7 +41,7 @@ pub struct LibraryInstances {
 struct Published {
     structs: Vec<c::StructDecl>,
     enums: Vec<c::EnumDecl>,
-    entries: FxMap<InstanceKey, Arc<Entry>>,
+    entries: FxMap<InstanceKey, Arc<Unlinked>>,
     closed: bool,
 }
 
@@ -57,7 +57,7 @@ impl Published {
     // A closed library needs no client to lower any of its concrete
     // roots. Check the complete import graph in the filtered publication,
     // including exact logical inputs. Decline witness recipes for now.
-    fn covers(base: &c::Program, entries: &FxMap<InstanceKey, Arc<Entry>>) -> bool {
+    fn covers(base: &c::Program, entries: &FxMap<InstanceKey, Arc<Unlinked>>) -> bool {
         let mut pending: Vec<_> = base
             .fns
             .iter()
@@ -100,7 +100,7 @@ impl Extension<'_> {
                     .all(|(_, ts)| ts.iter().all(store_independent))
         })
     }
-    fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Entry>>) {
+    fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Unlinked>>) {
         self.cache.instances.get_or_init(|| {
             let entries = entries();
             Published {
@@ -217,10 +217,9 @@ impl LibraryInstances {
         threads: usize,
     ) -> Result<(Program, usize)> {
         let policy = policy.into();
-        use super::body::LocalSlots;
         enum Source<'a> {
             Local(LocalSlots),
-            Candidate(Arc<Entry>),
+            Candidate(Arc<Unlinked>),
             Hit(&'a LocalSlots),
         }
         let mut plan = Erasure::new(checked, target, policy)?;
@@ -247,7 +246,7 @@ impl LibraryInstances {
                 if instances.is_none() && Self::exportable(cx, base, &input, &body) {
                     Ok((
                         body.function.clone(),
-                        Source::Candidate(Arc::new(Entry { input, body })),
+                        Source::Candidate(Arc::new(Unlinked { input, body })),
                     ))
                 } else {
                     Ok((body.function, Source::Local(body.slots)))
@@ -271,10 +270,21 @@ impl LibraryInstances {
     }
 }
 
-struct Entry {
+/// A lowered function before any program has numbered what it refers to.
+struct Unlinked {
     input: Instance,
     body: Lowered,
 }
+
+/// What an edit asks about a function of the linked program.
+struct Entry {
+    input: Instance,
+    /// The positions of the signatures that its lowering read, none for a
+    /// function that was not there.
+    reads: Vec<Option<usize>>,
+    statics: Vec<String>,
+}
+
 /// The function positions at which lowering can read something new.
 #[derive(Default)]
 struct Signatures {
@@ -289,16 +299,27 @@ impl Signatures {
     }
 }
 impl Entry {
+    fn new(input: Instance, reads: Vec<Option<usize>>, slots: &LocalSlots) -> Self {
+        let statics = slots.data.iter().filter_map(|data| match data {
+            Data::Static(name) => Some(name.clone()),
+            Data::Table(_) => None,
+        });
+        Self {
+            input,
+            reads,
+            statics: statics.collect(),
+        }
+    }
+
     fn refers_to(&self, statics: &HashSet<&str>) -> bool {
-        let data = &self.body.slots.data;
-        (data.iter()).any(|d| matches!(d, Data::Static(name) if statics.contains(name.as_str())))
+        (self.statics.iter()).any(|name| statics.contains(name.as_str()))
     }
 
     #[cfg(debug_assertions)]
     fn reads_changed(&self, cx: &Cx<'_>, signatures: &Signatures) -> bool {
         let changed = |i: &usize| signatures.positions.contains(i);
         cx.fn_id(&self.input.name).is_some_and(|i| changed(&i))
-            || self.body.reads.iter().any(|read| match read {
+            || self.reads.iter().any(|read| match read {
                 Some(i) => changed(i),
                 None => signatures.named,
             })
@@ -326,7 +347,7 @@ impl Readers {
 
     fn add(&mut self, slot: usize, entry: &Entry) {
         let slot = slot as u32;
-        for &read in &entry.body.reads {
+        for &read in &entry.reads {
             let list = self.list(read);
             if list.last().is_none_or(|&last| last < slot) {
                 list.push(slot);
@@ -337,7 +358,7 @@ impl Readers {
     }
 
     fn remove(&mut self, slot: usize, entry: &Entry) {
-        for &read in &entry.body.reads {
+        for &read in &entry.reads {
             let list = self.list(read);
             if let Ok(at) = list.binary_search(&(slot as u32)) {
                 list.remove(at);
@@ -359,7 +380,7 @@ struct Snapshot {
     constraints: super::body::Constraints,
     // Same order as ir.functions, with none in a vacant slot. One source
     // body can own multiple specializations and a shared body.
-    slots: Vec<Option<Arc<Entry>>>,
+    slots: Vec<Option<Entry>>,
     by_name: FxMap<String, Vec<usize>>,
     readers: Readers,
     /// The slots of the functions made for a type or a trait.
@@ -465,7 +486,7 @@ impl Snapshot {
         }
         for &i in &removed {
             let ir = Arc::make_mut(&mut self.ir);
-            let old = std::mem::replace(&mut ir.functions[i], self.index.empty());
+            let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
             written.insert(i, Some(old));
         }
@@ -501,15 +522,18 @@ impl Snapshot {
             |(_, input)| input.key.scheduling_key(plan),
             |(slot, input)| {
                 let body = link::lower_one(cx, policy, &input);
-                (slot, body.map(|body| Entry { input, body }))
+                (slot, body.map(|body| (input, body)))
             },
-            |_, (slot, entry), pending| {
-                let entry = entry?;
+            |_, (slot, lowered_body), pending| {
+                let (input, body) = lowered_body?;
                 let Lowered {
-                    function, slots: l, ..
-                } = &entry.body;
-                let imports = linker.discover(l, None, pending)?;
-                let function = linker.relocate(slot, function.clone(), l, None, &imports)?;
+                    function,
+                    slots: l,
+                    reads,
+                } = body;
+                let imports = linker.discover(&l, None, pending)?;
+                let function = linker.relocate(slot, function, &l, None, &imports)?;
+                let entry = Entry::new(input, reads, &l);
                 lowered += 1;
                 let new = affected.binary_search(&slot).is_err();
                 if new {
@@ -518,7 +542,7 @@ impl Snapshot {
                     mentions.add(&slot, |each| entry.input.names(each));
                 }
                 readers.add(slot, &entry);
-                let entry = Some(Arc::new(entry));
+                let entry = Some(entry);
                 if slot == slots.len() {
                     linker.image().functions.push(function);
                     slots.push(entry);
@@ -527,7 +551,7 @@ impl Snapshot {
                 }
                 slots[slot] = entry;
                 if new || every || linker.program().functions[slot] != function {
-                    let old = std::mem::replace(&mut linker.image().functions[slot], function);
+                    let old = linker.image().functions.replace(slot, function);
                     written.insert(slot, (!new).then_some(old));
                 }
                 Ok::<_, crate::Error>(())
@@ -660,7 +684,7 @@ impl Extent {
 pub struct LinkedPatch {
     pub functions: Vec<usize>,
     pub statics: Vec<usize>,
-    replaced: Vec<Option<crate::Function>>,
+    replaced: Vec<Option<Arc<crate::Function>>>,
     /// The types before these were there already.
     pub before: Extent,
 }
@@ -680,7 +704,7 @@ impl LinkedPatch {
         self.functions
             .iter()
             .copied()
-            .zip(self.replaced.iter().map(Option::as_ref))
+            .zip(self.replaced.iter().map(Option::as_deref))
     }
 
     /// Bring a copy of the preceding program up to date with `ir`.
@@ -705,7 +729,7 @@ impl LinkedPatch {
                 };
             }
         }
-        write(&mut copy.functions, &ir.functions, &self.functions);
+        copy.functions.update(&ir.functions, &self.functions);
         symbols(
             &mut copy.generated_symbols,
             &ir.generated_symbols,
@@ -1030,11 +1054,14 @@ impl<'p> PendingRevision<'_, 'p> {
         // now carry different logical arguments.
         let shared = library.and_then(|cache| cache.lookup(cx, policy));
         let instances = shared.and_then(|ext| ext.prior).map(|old| &old.entries);
-        let prior = |input: &Instance| {
-            let snapshot = last.as_ref()?;
-            let entry = snapshot.slots.get(snapshot.index.function(&input.key)?)?;
-            entry.as_ref().filter(|entry| entry.input == *input)
-        };
+        // Only the first target of a library lowers for the others too.
+        let exporting = shared.filter(|_| !projected && instances.is_none());
+        enum Source {
+            Local(Box<(Entry, LocalSlots)>),
+            Library(Arc<Unlinked>, bool),
+        }
+        drop(last);
+        let mut published = FxMap::default();
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut readers = Readers::default();
@@ -1049,25 +1076,43 @@ impl<'p> PendingRevision<'_, 'p> {
             (roots, policy.entries),
             schedule,
             |input| {
-                if let Some(old) = prior(input) {
-                    return Some(Ok((old.body.function.clone(), (old.clone(), true))));
-                }
-                if let Some(entry) = instances.and_then(|r| r.get(&input.key))
-                    && entry.input == *input
-                {
-                    return Some(Ok((entry.body.function.clone(), (entry.clone(), true))));
-                }
-                None
+                let old = instances?.get(&input.key)?;
+                (old.input == *input).then(|| {
+                    Ok((
+                        old.body.function.clone(),
+                        Source::Library(old.clone(), true),
+                    ))
+                })
             },
             |input| {
                 let body = link::lower_one(cx, policy, &input)?;
-                let function = body.function.clone();
-                let entry = Arc::new(Entry { input, body });
-                Ok((function, (entry, false)))
+                if exporting
+                    .is_some_and(|ext| LibraryInstances::exportable(cx, ext.base, &input, &body))
+                {
+                    let function = body.function.clone();
+                    let body = Arc::new(Unlinked { input, body });
+                    return Ok((function, Source::Library(body, false)));
+                }
+                let entry = Entry::new(input, body.reads, &body.slots);
+                Ok((body.function, Source::Local(Box::new((entry, body.slots)))))
             },
-            |(entry, _)| &entry.body.slots,
-            |slot, (entry, hit)| {
-                retained_instances += usize::from(hit);
+            |source| match source {
+                Source::Local(local) => &local.1,
+                Source::Library(unlinked, _) => &unlinked.body.slots,
+            },
+            |slot, source| {
+                let entry = match source {
+                    Source::Local(local) => local.0,
+                    Source::Library(old, hit) => {
+                        retained_instances += usize::from(hit);
+                        let body = &old.body;
+                        let entry = Entry::new(old.input.clone(), body.reads.clone(), &body.slots);
+                        if !hit {
+                            published.insert(old.input.key.clone(), old);
+                        }
+                        entry
+                    }
+                };
                 let name = entry.input.name.clone();
                 by_name.entry(name).or_default().push(slot);
                 readers.add(slot, &entry);
@@ -1075,15 +1120,8 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Some(entry));
             },
         )?;
-        if let Some(extension) = shared.filter(|_| !projected) {
-            extension.publish(|| {
-                slots
-                    .iter()
-                    .flatten()
-                    .filter(|e| LibraryInstances::exportable(cx, extension.base, &e.input, &e.body))
-                    .map(|e| (e.input.key.clone(), e.clone()))
-                    .collect()
-            });
+        if let Some(extension) = exporting {
+            extension.publish(|| published);
         }
         let linked_instances = ir.functions.len();
         let ir = Arc::new(ir);

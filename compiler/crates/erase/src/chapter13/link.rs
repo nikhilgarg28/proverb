@@ -922,7 +922,7 @@ impl Linker<'_, '_> {
 
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
-        for f in &mut self.image().functions {
+        for f in self.image().functions.iter_mut() {
             if let Some(name) = foreign.functions.get(&f.name) {
                 if f.linkage != crate::Linkage::C {
                     return Err(unsupported(

@@ -111,11 +111,7 @@ fn verify_units(ir: proverb_erase::Program, totals: &mut Coverage) -> Result<Sel
         let unit = plan.unit();
         let p = unit.program();
         assert_eq!(p.functions[0].name, *name);
-        assert!(
-            p.functions[1..]
-                .iter()
-                .all(|f| f.body.is_none() && f.statements.is_empty())
-        );
+        assert!((p.functions.iter().skip(1)).all(|f| f.body.is_none() && f.statements.is_empty()));
         unit.verify(1).map_err(|e| format!("{name}: {e}"))?;
         assert!(units.insert(request.symbol(), unit).is_none());
     }
@@ -1308,7 +1304,7 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     let mut publication = proverb_codegen::DirectPublication::default();
     publication.publish(&before, 1).unwrap();
     let previous = Arc::downgrade(before.ir());
-    let functions = before.ir().functions.as_ptr();
+    let storage = before.ir().types.as_ptr();
     drop(before);
     set(&mut p, extra, "10");
     set(&mut p, limit, "7");
@@ -1316,7 +1312,7 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         .update(&mut st, &p, target, AlwaysSpecialize, 3)
         .unwrap();
     assert!(previous.upgrade().is_none());
-    assert_eq!(functions, changed.ir().functions.as_ptr());
+    assert_eq!(storage, changed.ir().types.as_ptr());
     let (verified, unchanged) = publication.publish(&changed, 2).unwrap();
     assert!(!unchanged);
     assert_eq!(verified.retained_checks, changed.ir().functions.len());
@@ -1658,7 +1654,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     skipped.publish(&cold, 1).unwrap();
     // Only the session and the current revision hold the linked input.
     assert_eq!(Arc::strong_count(cold.ir()), 2);
-    let storage = cold.ir().functions.as_ptr();
+    let storage = cold.ir().types.as_ptr();
     let prior = Arc::downgrade(cold.ir());
     drop(cold);
     p.bodies[main].1 = serde_json::from_value(serde_json::json!({
@@ -1669,7 +1665,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
     assert!(prior.upgrade().is_none());
-    assert_eq!(edited.ir().functions.as_ptr(), storage);
+    assert_eq!(edited.ir().types.as_ptr(), storage);
     let (reader, hit) = live.publish(&edited, 2).unwrap();
     assert!(!hit);
     assert!(reader.reused_types && reader.reused_foreign);
@@ -1680,7 +1676,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     let revert = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
-    assert_ne!(revert.ir().functions.as_ptr(), storage);
+    assert_ne!(revert.ir().types.as_ptr(), storage);
     assert_ne!(reader.verified.interface().program(), revert.ir().as_ref());
     assert_eq!(
         live.publish(&revert, 2).unwrap().0.retained_checks,
