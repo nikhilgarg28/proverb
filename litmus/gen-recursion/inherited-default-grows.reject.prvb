@@ -1,0 +1,15 @@
+//~ question: Is an unused default method followed for an implementation that inherits it?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait Step {
+    fn step<U>(&self, more: u32, x: U) -> u32 {
+        if more == 0 { 0 } else { self.step(more.wrapping_sub(1), Wrap { v: x }) } //~ error[P0237]: Runner has step at ever larger types
+    }
+}
+
+struct Runner {}
+
+impl Step for Runner {}

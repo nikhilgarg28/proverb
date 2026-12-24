@@ -1,0 +1,28 @@
+//~ question: May the `drop` of a type use larger types where that ends?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+struct Guard<T> { v: Option<T> }
+
+impl<T> Drop for Guard<T> {
+    fn drop(&mut self) {
+        let none: Option<T> = None;
+        let _n = first(none);
+    }
+}
+
+fn first<T>(_x: Option<T>) -> u32 {
+    let none: Option<Wrap<T>> = None;
+    second(none)
+}
+
+fn second<T>(_x: Option<T>) -> u32 { 2 }
+
+fn main() -> u32 {
+    let _guard: Guard<u32> = Guard { v: None };
+    7
+}
+
+//~ run: main() => 7
