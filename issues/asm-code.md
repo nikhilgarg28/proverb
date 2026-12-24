@@ -74,7 +74,8 @@ looks more like assembly. Every load and store has this form, so a later change 
 
 Recommended: (a). The twelve routines that a reviewer wrote use 10 to 30 of them each. It is an exception
 to "no glob imports", whose reason was compile time, and this is one fixed table. The price is that a
-reader has to know that `add` in asm code is the instruction, unless the program has an `asm fn` of that name.
+reader has to know that `add` in asm code is the instruction, unless the program has an `asm fn` or a logic
+fn of that name.
 
 ### A9. May ordinary code have a label on a plain block too?
 
@@ -117,3 +118,8 @@ A1 and the reason for A3 are corrected.
 The fifth, by three more, repeated the random programs and found four serious problems at the edges:
 an address in the type of a result, a tuple of places, the length of a right to memory, and
 two rules that disagreed on a register that an instruction both reads and writes. All are fixed.
+
+The sixth, by one more, found that the rules for registers, joins and loops hold, and four serious
+problems in the facts about addresses. Two of them proved `False` without any asm code. The facts are
+now about whole variables and borrows only, and a part's address is worked out from them. That
+replaced three rules.

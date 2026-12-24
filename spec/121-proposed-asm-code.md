@@ -189,7 +189,8 @@ a `R<U>` where it is larger. It emits nothing, and stands
 - after `&`, as an argument or in `let c = &cpu.rcx.read<u8>();`. Then `c` is the register as a `u8`
   for as long as it lasts, for a call that finds the register itself (`asm.fn.needs`), and the
   register still holds its `T`;
-- after `&mut`, in the same places. This makes the register hold just that `U`.
+- after `&mut`, in the same places. The register then holds what is read, and nothing more is known
+  of it.
 
 The value is the `U` with those bytes, lowest first. It is a function of the register's snapshot, so
 an equation of two models, such as those of two NaNs, says nothing of it. Between unsigned integers
@@ -226,8 +227,8 @@ top. After a loop they are its exits. What a register holds at a loop's top is f
 path into the loop with the paths back, again and again until nothing changes. The order in which
 paths are joined does not matter.
 
-In the type of a kept binding, a register's name reads it at the type that it holds where the
-binding is declared, as `.read` does. So the binding says the same thing in every round,
+In the type of a kept binding, a register's name without a `.read` reads it at the type that it holds
+where the binding is declared, as `.read` does. So the binding says the same thing in every round,
 whatever type the register then holds.
 
 ## Moves
@@ -347,7 +348,7 @@ r[asm.fn.needs]
 An entry of type `&mut R<..>`, `&mut R`, `&R<..>` or `R<..>` in the `needs` of an `asm fn`, for one
 register, one flag or `Flags`, is a register that the call does not write out. The call takes that
 register under the name it has where the call stands: the last alias that names it, or else the field
-of `cpu` or the parameter of the surrounding `asm fn`. A flag is found in a `Flags`, and a `Flags` flag by
+of `cpu` of `cpu` or the parameter of the surrounding `asm fn`. That is a use of the alias. A flag is found in a `Flags`, and a `Flags` flag by
 flag. There is one or none. If there is none, the error says which register the signature lacks.
 
 The register must be as the entry says and free for the entry's mode, as if it were passed in
@@ -410,8 +411,8 @@ r[asm.operand]
 but no constant. `&mut Place<T>` takes what it can read and write, and `&mut Place`
 what it only writes. They are
 
-- a register that is a `R<T>` (`asm.reg.read`), written `cpu.r`, `cpu.r.read<T>()` or `&mut
-  cpu.r`: a general register where `T` is an integer, `bool`, `char` or a `Ptr`, and a vector
+- a register that is a `R<T>` (`asm.reg.read`), written `cpu.r` or `cpu.r.read<T>()`, or either after
+  `&mut`: a general register where `T` is an integer, `bool`, `char` or a `Ptr`, and a vector
   register where `T` is a float or an array;
 - a frame place: `y`, `s[0]`, `&mut s[0]`. The instruction uses it in memory;
 - a memory operand, `a.mem(r)` (`asm.mem.right`);
@@ -478,42 +479,43 @@ different (`values.exclusive`).
 
 r[asm.mem.address]
 A place in memory has an address, which is fixed for as long as the variable or the loan lasts.
-`addr!(p)`, in logical code, is this address, a `Nat`. It is a number that goes with the name of the
-place and is no function of the value there, so `a === b` says nothing about `addr!(a)` and
-`addr!(b)`. It does not use `p`, which may be lent, moved out, or without a value.
+`addr!(p)`, in logical code, is this address, a `Nat`. It is a number that goes with a name and is no
+function of the value there, so `a === b` says nothing about `addr!(a)` and `addr!(b)`. It does not
+use `p`, which may be lent, moved out, or without a value.
 
-`p` is one of these names, or a part of one:
+`p` is one of these names, if it exists at run time, or a part of one:
 
-- a local variable, a by-value parameter, stack data or a static, if it exists at run time;
-- a parameter taken by `&` or `&mut` that is in memory. A call gives it the address of the place
-  that is lent;
-- an alias of a place in memory. It has the address of that place;
-- a component of a parameter or an alias whose type is a tuple. Such a parameter or alias itself is no
-  such name, since it may be a tuple of places that lie apart (`values.place.tuple`).
+- a local variable, a by-value parameter, stack data or a static;
+- a parameter taken by `&` or `&mut` that is in memory, or an alias of a place in memory.
 
 A part is reached by fields, and by elements and ranges of arrays and slices. An index or a range owes
 its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so `addr!` of
 it is an error: a result, a logical variable, a parameter of a logic fn, a register.
 
-Where a place is lent or aliased that is no such name or part of one, the parameter or the alias has an
-address of its own: a new number at each call and each binding, of which only the facts below are
-known. So it is for what an accessor lends, a constant, a temporary, a tuple of places, what a pattern
-finds in an enum, and what a closure captures.
+An alias of such a name or a part of one has the address of that place. So does a parameter that a place is lent for, if the signature speaks of the address of the parameter or of a part of it: the
+call then passes a pointer to the place, never a copy. Any other alias or parameter has an address of its own, a new
+number for each binding and each call, and may be a copy (`values.modes.meaning`). So it is for what an
+accessor lends, a constant, a temporary, a tuple of places, what a pattern finds in an enum, and
+what a closure captures.
 
 In the signature of a function or of a closure type, results and proof parameters included, `p` is a
-parameter taken by `&` or `&mut`, a static, or a part of one. Where a signature speaks of `addr!(x)`,
-a call passes a pointer to the place that it lends, never a copy.
+parameter taken by `&` or `&mut`, a static, or a part of one.
 
-For a slice `s` of `T`:
+`addr!(p)` evaluates to the address of its name plus the way to the part:
 
-- `addr!(s[i])` and `addr!(s[i..j])` evaluate to `addr!(s) + i * size_of<T>()`, and the same for an
-  array. `addr!(q.f)` evaluates to `addr!(q)` plus the offset of `f`, for a struct of fixed
-  layout (`layout.repr`);
-- in `linear`, each `addr!(p)` that the goal or a reached fact writes brings these facts about the `p`
-  written there, before it evaluates, where `n` is the size of `p` in bytes and `a` the alignment of its type: `0 < addr!(p)`, `addr!(p) + n + 4096
-  <= 2^64`, `addr!(p) % a === 0`, and `4096 <= addr!(p)` where `n` is a constant that is not 0. They
-  hold for a place without bytes too. The 4096 bytes at each end let a pointer step past an end
-  without wrapping round.
+- `i * size_of<T>()` for the element `i`, or a range from `i`, of a slice or an array of `T`;
+- the offset of a field of a struct or a tuple: a numeral where the layout gives one (`layout.repr`),
+  and otherwise a number that depends on nothing but the type and the field.
+
+`linear` has these facts, and no others, about what is left:
+
+- for the address of a name of `n` bytes, `0 < addr!(x)` and `addr!(x) + n + 4096 <= 2^64`. Where
+  `linear` proves `0 < n` without facts of the kind that follows, also `4096 <= addr!(x)` and
+  `addr!(x) % a === 0`, with `a` the alignment of its type. A slice of `T` has `s.len() * size_of<T>()` bytes;
+- for an offset `k` that is no numeral, of a field of `m` bytes in a type of `n` bytes, `k + m <= n` and
+  `k % a === 0`, with `a` the alignment of the field's type.
+
+The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
 ```
 fn fold(xs: &[u8]) -> u64
@@ -560,7 +562,7 @@ A memory operand for a `T` needs two proofs, which `_` finds or `#` gives:
 A read takes the bytes of `p` as a `T`. A write leaves in `p` the value that has the bytes of the
 `T`. Where the types are the same, or both are integers, there is nothing to prove. Otherwise each
 is under the condition of `transmute.value`, and for a write the call's own `gives` may prove it.
-Every read needs `p` to have a value. `&mut Place` does not. An operand that is only read may have
+Every read needs `p` to have a value. A `&mut Place` does not, where `asm.operand` says so. An operand that is only read may have
 either mode.
 
 A permission to memory stands for the place it leads to: for a `Grant<T, l, f>`, `a.mem(&g)` and
@@ -596,8 +598,8 @@ if below() { mov(&mut cpu.rax, 1); }        // jae past the mov
 r[asm.flow]
 Control flow in asm code becomes these jumps, with the code in the order it is written. What emits
 nothing does not count in these forms: logical code, a name for a register, a declaration without a
-value, plain braces, and an `else` with nothing else in it. A move counts, even if the value is there
-already. Where several rows fit, the last one does:
+value, plain braces, and an `else` with nothing else in it. A call of an `asm fn` and a move always count,
+even one that emits nothing. Where several rows fit, the last one does:
 
 | Written | Becomes |
 |---|---|
@@ -704,7 +706,8 @@ Accepting the RFC changes these rules in their own chapters:
   passes over ordinary functions that run (`asm.arch`).
 - `values.modes.call-site`: a memory operand takes no mark (`asm.mem.right`).
 - `values.modes.meaning`: "Whether a pointer or a copy is passed is not observable, except where the
-  signature speaks of the parameter's address: then it is a pointer (`asm.mem.address`)."
+  signature speaks of the parameter's address: a place with a name is then passed by a pointer
+  (`asm.mem.address`)."
 - `values.alias.exclusive`, `values.local` and `logic.capture`: `addr!(p)` and `p.ptr()` do not use
   `p`, which may be lent, moved out or without a value.
 - `values.alias`: in asm code an alias may name a register read as another type (`asm.reg.read`).
@@ -721,7 +724,7 @@ Accepting the RFC changes these rules in their own chapters:
   a list after `#` leaves them out.
 - `fn.pointer.from`: an `asm fn` has no address.
 - `logic.hole.fact`: `Has(F)` is known where the build's target has `F`.
-  `logic.hole.linear.facts`: the facts of an atom `addr!(p)` (`asm.mem.address`), and its limits
+  `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), and its limits
   rise from 32 to 96 facts and 96 atoms. `logic.hole.linear.method`: from 256 to 4096
   inequalities.
 - `ops.no-reinterpret`: the reads of `asm.reg.read` and the loads and stores of `asm.mem.right`

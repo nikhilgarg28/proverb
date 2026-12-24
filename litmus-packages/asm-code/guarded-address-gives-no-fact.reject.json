@@ -1,0 +1,18 @@
+{
+  "question": "Does a proposition that speaks of an element only where the index is in bounds say that it is in bounds?",
+  "spec": [
+    "asm.mem.address",
+    "logic.hole.linear.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u64], i: u64, h: @((if decide!(i < xs.len()) { addr!(xs[i]) } else { 0 }) <= i))\n    needs(@(i === 9223372036854775808))\n{\n    prove!(False);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  }
+}
