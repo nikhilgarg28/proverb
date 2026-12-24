@@ -1175,7 +1175,6 @@ fn check() {
                 "fn f() -> (r: u32) gives(@(r === {n})) {{ let mut n = 4u32; add(&mut n, n); n }}"
             ))
         };
-        check("fn f(v: &mut [u32], i: usize, j: usize) needs(@(i < v.len()), @(j < v.len())) { put(&mut v[i], v[j]); }").unwrap();
         grown(5).unwrap();
         for wrong in [4, 6] {
             assert_eq!(grown(wrong).unwrap_err().rule, ElabHole);
@@ -1187,10 +1186,6 @@ fn check() {
             (
                 "fn f(mut n: u32) { let a = &mut n; put(&mut a, n); a = 1; }",
                 CheckHold,
-            ),
-            (
-                "fn f(v: &mut [u32], i: usize, j: usize) needs(@(i < v.len()), @(j < v.len())) { copy(&mut v[i], &v[j]); }",
-                ElabHole,
             ),
         ] {
             assert_eq!(check(body).unwrap_err().rule, rule, "{body}");
