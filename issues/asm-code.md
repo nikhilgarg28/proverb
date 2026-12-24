@@ -3,7 +3,9 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0121; code that names machine instructions and registers
-- **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg.contents`, `asm.reg.read`, `asm.reg.join`, `asm.fn`, `asm.fn.needs`, `asm.mem.address`, `asm.mem.right`, `asm.cond`, `asm.flow`, `asm.exact`, `asm.instr`
+- **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg`, `asm.reg.read`, `asm.reg.facts`,
+  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.cond`,
+  `asm.flow`, `asm.label`, `asm.label.table`, `asm.exact`, `asm.instr`
 
 ## Question
 
@@ -14,15 +16,18 @@ How does a program say exactly which instructions run, and still prove what it d
 - instructions are emitted exactly as written, and as many as possible are offered;
 - an instruction is an `asm fn`, and asm code calls nothing but `asm fn`s;
 - `asm` is a keyword and needs no permission;
-- each register has a type of its own, which says what it holds;
+- each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods that
+  read it as a signed number, a pointer and so on;
 - the registers and flags that an instruction fixes are not written at a call;
 - a register that has not been written cannot be read;
-- a pointer in a register gives no right to memory.
+- where an instruction uses only a part of a number, the code says so, unless a proof shows that
+  nothing is lost (choice A1);
+- a pointer in a register gives no right to memory;
+- labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
+  writing and cost no speed.
 
-Registers as fields of `cpu`, borrowed as places, is the form that the owner called the strongest so far.
-
-Five choices are open. They are in order of how hard they are to change later. Six more follow from what
-the owner has said, or are easy to change later, and hold unless he objects.
+Five choices are open. They are in order of how hard they are to change later. Six more follow from
+what the owner has said, or are easy to change later, and hold unless he objects.
 
 ## To decide
 
@@ -30,65 +35,72 @@ A register is one of the CPU's few named slots, such as `rdi`. It holds 64 bits.
 
 ### A7. May proofs and contracts speak of a buffer's address?
 
-Some fast instructions crash unless the address is a multiple of 16, 32 or 64. The caller has to know.
+Some fast instructions crash unless the address is a multiple of 16, 32 or 64. The caller has to
+know.
 
-- **(a) Yes, as a number that only proofs see.**
-  `fn fold(xs: &[u8]) needs(@(addr!(xs) % 32 === 0))`
-- (b) No. Such a function tests the address at run time, or a type with a fixed alignment is the only
-  way to pass such a buffer.
+- **(a) Yes, as a number that only proofs see.** `fn fold(xs: &[u8]) needs(@(addr!(xs) % 32 === 0))`
+- (b) No. Such a function tests the address at run time, or a type with a fixed alignment is the
+  only way to pass such a buffer.
 
-Recommended: (a). 30% of the scanned x86-64 functions need an aligned buffer and never test for it. It
-narrows the decision "no pointer-integer casts": asm code can read a pointer's address as a number.
-No number ever becomes a pointer, so an address still gives no right to memory. It costs two things.
-The compiler has to pass a pointer wherever a signature speaks of an address, also where a copy would be
-faster. And the proofs then rely on what every backend does with places: aligned, never at address 0
-(today an empty slice is), and not within 4096 bytes of either end of memory, so that a loop may step
-past the end of a buffer. A form for alignment alone was looked at, and needs the same rules.
+Recommended: (a). 30% of the scanned x86-64 functions need an aligned buffer and never test for it.
+Asm code needs `addr!` in any case, to say which place an address in a register belongs to.
 
-### A1. When an instruction uses only a part of a number, must the code say so?
+It narrows the decision "no pointer-integer casts". Asm code can read a pointer's address as a
+number, `p.addr()`. A number becomes a pointer again only by `rax.ptr(snap!(p))`, which names a
+pointer that the program already has in its proofs and asks for a proof that the number is its
+address. So no new pointer ever comes from a number, and an address still gives no right to memory.
 
-`cmp32` compares 32 bits, and `rdi` may hold 4294967297, whose low 32 bits are 1.
+It costs two things. The compiler has to pass a pointer wherever a signature speaks of an address,
+also where a copy would be faster. And the proofs then rely on what every backend does with places:
+aligned, never at address 0 (today an empty slice is), and not within 4096 bytes of either end of
+memory, so that a loop may step past the end of a buffer. A form for alignment alone was looked at,
+and needs the same rules.
 
-- **(a) Yes, unless a proof says that nothing is lost.** `cmp32(cpu.rdi.read<u32>(), 16)`
-- (b) No, as in assembly. `cmp32(cpu.rdi, 16)` compares 1 with 16.
+### A12. Do registers stand alone, and does `asm` name its architecture?
 
-Recommended: (a), which is what `as` already does. About one in five of the x86-64 functions that
-fit the design needs it, half of them once or twice. A change that loses nothing, such as reading a
-`u32` as a `u64`, stays implicit. The type of a register is that of the last write. An enum of what it may
-hold was looked at: it adds a proof to each read and says nothing new.
+- **(a) Both.** `asm x86_64 { rax = Set(x); .. } else asm aarch64 { .. } else { .. }`
+- (b) Registers alone, and the architecture by `#[cfg(target_arch = "..")]` around each block.
+- (c) Neither: `cpu.rax = Set(x);`, and `#[cfg]`.
+
+Recommended: (a). `cpu.` adds no safety. It kept the names of registers apart from those of
+variables, which matters on aarch64, where registers are called `x0` and `v1`. An error that asks to
+rename the variable does that too. The chain puts all versions under one contract, and a build for a
+CPU without a version names the block that lacks it.
 
 ### A11. How is a memory address written?
 
-- **(a) With methods.** `cpu.rdi.index(cpu.rcx, 8).at(16).mem(&xs[i])`
-- (b) With operators. `mem(cpu.rdi + cpu.rcx * 8 + 16, &xs[i])`
+- **(a) With methods.** `rdi.index(rcx, 8).at(16).mem(&xs[i])`
+- (b) With operators. `mem(rdi + rcx * 8 + 16, &xs[i])`
 
 In both, `&xs[i]` is the right to that element, and the proof is that the address is its address.
 
 Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. (b) is shorter and
-looks more like assembly. Every load and store has this form, so a later change would touch all asm code.
+looks more like assembly. Every load and store has this form, so a later change would touch all asm
+code.
 
-### A2. May asm code use instructions and registers without importing them?
+### A2. May asm code use instructions without importing them?
 
-- **(a) Yes.** `adc(..)` works, as `cpu` does.
+- **(a) Yes.** `adc(..)` works, as `rax` does.
 - (b) No. Each file lists them: `use std::arch::x86_64::{adc, add, mov, ..};`
 
-Recommended: (a). The twelve routines that a reviewer wrote use 10 to 30 of them each. It is an exception
-to "no glob imports", whose reason was compile time, and this is one fixed table. The price is that a
-reader has to know that `add` in asm code is the instruction, unless the program has an `asm fn` or a logic
-fn of that name.
+Recommended: (a). The twelve routines that a reviewer wrote use 10 to 30 of them each. It is an
+exception to "no glob imports", whose reason was compile time, and this is one fixed table. The
+price is that a reader has to know that `add` in asm code is the instruction, unless the program has
+an `asm fn` or a logic fn of that name.
 
 ### A9. May ordinary code have a label on a plain block too?
 
-`'done: { if bad { break 'done; } .. }` jumps forward to the end of the block. About 6% of the scanned
-functions need it in asm code.
+`'done: { if bad { break 'done; } .. }` jumps forward to the end of the block. About 6% of the
+scanned functions need it in asm code.
 
-- **(a) Yes, one rule for all code.** RFC 0097 (loop labels, PR 443) then changes: it leaves this out today.
+- **(a) Yes, one rule for all code.** RFC 0097 (loop labels, PR 443) then changes: it leaves this
+  out today.
 - (b) Only in asm code.
 
-Recommended: (a). RFC 0097 leaves such labels out because nothing needed them, and says that they can
-be added. In ordinary code they would be a convenience, since an early `return` from a small function
-does the same. The reason for (a) is to have one rule and not two. This RFC is written for (b), so that
-it does not wait for RFC 0097.
+Recommended: (a). RFC 0097 leaves such labels out because nothing needed them, and says that they
+can be added. In ordinary code they would be a convenience, since an early `return` from a small
+function does the same. The reason for (a) is to have one rule and not two. This RFC is written for
+(b), so that it does not wait for RFC 0097.
 
 ## Defaults
 
@@ -98,21 +110,25 @@ it does not wait for RFC 0097.
 | A4 | The language fixes which jumps `if` and `loop` become | Follows from "emitted exactly as written". `while` is two jumps a round, and a `loop` with its test at the end is one | Hard to change, so say so if you disagree |
 | A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
 | A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
-| A8 | Left out: MMX and x87, scalable vectors, computed jumps, jumps into a loop, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions, and computed jumps 5% (11% on aarch64), mostly in LuaJIT | Fiber switches and atomics next, by need |
-| A10 | `_` keeps working as today where a register was copied from a variable | A routine that multiplies copies needs one more line of proof for each product. The first version of this page said that it could not be proved, which was wrong | Can be added for all functions at once |
+| A8 | Left out: MMX and x87, scalable vectors, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions. The rest is rare in the scanned code | Fiber switches and atomics next, by need |
+| A13 | A branch that writes a register needs a line, `set = _;`, to carry on that it is `Set` | It is the rule for every other fact, and one for registers alone would be an exception | Can be added for all facts at once, or for `Set` alone |
+
+A10 of earlier versions, about proofs of products, is gone: a register copied with `mov` is now
+known to hold the same value.
 
 ## Log
 
 ### 2026-12-24
 
-Raised with the draft of RFC 0121. The first review, by three independent reviewers, corrected the reason given
-for A6, added A9 and A10, and made arithmetic on a pointer give a number (A7). The second, by three others, led to labels on
-blocks (A9), to facts about addresses in ordinary contracts and at the ends of memory (A7), and to
-higher search limits. The third, by one more, looked at those changes and kept addresses out of logic fns.
+Raised with the draft of RFC 0121. The first review, by three independent reviewers, corrected the
+reason given for A6, added A9 and A10, and made arithmetic on a pointer give a number (A7). The
+second, by three others, led to labels on blocks (A9), to facts about addresses in ordinary
+contracts and at the ends of memory (A7), and to higher search limits. The third, by one more,
+looked at those changes and kept addresses out of logic fns.
 
 The fourth, by three more, tried random programs on a CPU, attacked the rules for addresses and
-argued against each recommendation. It led to addresses as numbers that go with a name (A7), to `.read` where a
-read drops bytes (A1, whose recommendation changed), to A11, and to A10 as it is now. The numbers for
+argued against each recommendation. It led to addresses as numbers that go with a name (A7), to an
+explicit read where one drops bytes (A1, whose recommendation changed), and to A11. The numbers for
 A1 and the reason for A3 are corrected.
 
 The fifth, by three more, repeated the random programs and found four serious problems at the edges:
@@ -120,11 +136,21 @@ an address in the type of a result, a tuple of places, the length of a right to 
 two rules that disagreed on a register that an instruction both reads and writes. All are fixed.
 
 The sixth, by one more, found that the rules for registers, joins and loops hold, and four serious
-problems in the facts about addresses. Two of them proved `False` without any asm code. The facts are
-now about whole variables and borrows only, and a part's address is worked out from them. That
+problems in the facts about addresses. Two of them proved `False` without any asm code. The facts
+are now about whole variables and borrows only, and a part's address is worked out from them. That
 replaced three rules.
 
-The seventh, by one more, found one serious problem in that rule: two slices that an accessor
-lends as a tuple have no fixed distance. Each part of a tuple that is lent now has an address of its own.
+The seventh, by one more, found one serious problem in that rule: two slices that an accessor lends
+as a tuple have no fixed distance. Each part of a tuple that is lent now has an address of its own.
 
-The eighth, by one more, looked only at that fix and found nothing serious. Its two clarifications are in.
+The eighth, by one more, looked only at that fix and found nothing serious. Its two clarifications
+are in.
+
+The owner decided A1 as (a), and asked why registers are not Proverb's own unions. They fit better
+than a type that follows the last write, and four rules went away. He agreed to that form, to reads
+as methods, and to labels and jump tables in this RFC. A12 and A13 are new, and A8 is shorter.
+
+The ninth, by two more, looked at the rules in that form. One wrote nine routines in it. The other
+attacked them, and proved `False` from a place in memory that counted as aligned. That, eight more
+gaps that he and the routines showed, among them pointers that may be absent and memory without a
+value, and what a part may use from the start of its block, are fixed.

@@ -2,7 +2,8 @@
   "question": "Is a field aligned for its type in a struct whose field order is not fixed?",
   "spec": [
     "asm.mem.address",
-    "logic.hole.linear.facts"
+    "logic.hole.linear.facts",
+    "mach.value"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

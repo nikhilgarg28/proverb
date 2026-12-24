@@ -1,19 +1,20 @@
 {
-  "question": "On x86-64, may a register that holds a `Ptr<u64>` be read as a `Ptr<u8>`?",
+  "question": "On x86-64, may an instruction read a register that nothing has written?",
   "spec": [
+    "asm.reg",
     "asm.reg.read",
-    "types.ptr"
+    "ops.union"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(p: Ptr<u64>) -> Ptr<u8> {\n    asm {\n        cpu.rax = p;\n        cpu.rax.read<Ptr<u8>>()\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax = Set(x);\n        add(&mut rax, rdx);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a `Ptr<u64>` is read as itself or as a `usize`"
+    "contains": "nothing here proves that `rdx` is `Set`: no write reaches this point"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

@@ -199,14 +199,16 @@ add(&mut rcx, r9);            // reject: nothing proves that r9 is `Set`
 ```
 
 r[asm.reg.facts]
-What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules: a
-write is a new version of the place (`logic.version`), a fact about `rax` outlives a write to `rcx`,
-and a join, the top of a loop and its exits keep what `elab.join`, `logic.kept.loop` and
-`logic.facts.loop-exit` say. A loop that carries registers from round to round keeps a fact about
-them:
+What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules. A
+write is a new version of the place (`logic.version`), and a fact about `rax` outlives a write to
+`rcx`. Joins, loops and their exits are those of `elab.join`, `logic.kept.loop` and
+`logic.facts.loop-exit`. So what a branch or a round proves about a register that it writes ends
+with it, that the register is `Set` included, unless a kept binding carries it:
 
 ```
-let mut regs: @(rdi === Set(at) && rcx === Set(left)) = _;
+let mut regs: @(rdi === Set(at) && matches!(rax, Set(_))) = _;
+if equal() { mov(&mut rax, 1); regs = _; }
+rax.get()                                       // reject without `regs`
 ```
 
 `r === Set(e)`, for a register or a `Mem` `r` that holds a number and any number `e`, says that `r`
@@ -634,9 +636,9 @@ out, until there is none. A statement that no path reaches is an error, as elsew
 
 A label on a block gives forward jumps to one point. The block has no value, `continue` does not
 name it, and a `break` without a label is not about it. Its end is a join of the paths there, as
-after an `if`: a fact found on only some of them needs a kept binding. The rules of chapter 97
-on a loop's label and on `break` (`ops.loop.label`, `.distinct`, `.unused`, `.break`) hold for
-it too.
+after an `if`, so what a path has proved since the block began needs a kept binding. The rules of
+chapter 97 on a loop's label and on `break` (`ops.loop.label`, `.distinct`, `.unused`, `.break`)
+hold for it too.
 
 r[asm.label]
 After its statements an `asm` block, and the body of an `asm fn`, may have *parts*, each with a

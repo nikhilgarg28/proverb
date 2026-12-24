@@ -1,7 +1,6 @@
 {
   "question": "On x86-64, do two places with one value have one address?",
   "spec": [
-    "asm.operand.form",
     "asm.mem.address",
     "logic.hole.linear.facts"
   ],
@@ -10,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(a: &u64, b: &u64)\n    needs(@(a === b))\n{\n    asm { prove!(addr!(a) === addr!(b)); }\n}\n"
+    "app/src/lib.prvb": "fn f(a: &u64, b: &u64)\n    needs(@(a === b))\n{\n    asm x86_64 { prove!(addr!(a) === addr!(b)); }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
