@@ -12016,8 +12016,16 @@ impl<'a> Body<'a> {
                 _ => return unsupported(node, "a field of a value of this type"),
             };
             let mut at: Vec<(String, c::Tm)> = indices;
+            let tuple = matches!(ty, c::Ty::Tuple { .. });
             for (g, _) in &declared {
-                at.push((g.clone(), self.id(&c::TmTree::Var { x: beside(g) })));
+                // `tuple_element` has the names a part's type is read with
+                // outside its tuple, a declaration its own
+                let name = if tuple {
+                    c::kernel::field_name(g)
+                } else {
+                    g.clone()
+                };
+                at.push((name, self.id(&c::TmTree::Var { x: beside(g) })));
                 met.push(g.clone());
             }
             let Some((_, u)) = declared.iter().find(|(g, _)| g == f) else {
