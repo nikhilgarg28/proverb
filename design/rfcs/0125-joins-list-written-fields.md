@@ -78,6 +78,7 @@ messages.
 |---|---|
 | `core.check.join` | `litmus/logic-facts/unwritten-field.accept.prvb`, `litmus/logic-facts/unwritten-field.reject.prvb` |
 | `core.check.loop` | `litmus/logic-facts/unwritten-field.accept.prvb`, `litmus/logic-facts/unwritten-field.reject.prvb` |
+| `core.syntax.statements` | `litmus/logic-facts/unwritten-field.accept.prvb`, `litmus/logic-facts/unwritten-field.reject.prvb` |
 | `elab.join` | `litmus/logic-facts/unwritten-field.accept.prvb`, `litmus/logic-facts/unwritten-field.reject.prvb` |
 | `logic.version` | `litmus/logic-facts/unwritten-field.accept.prvb`, `litmus/logic-facts/unwritten-field.reject.prvb` |
 

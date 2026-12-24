@@ -1,5 +1,5 @@
 //~ question: Is what is known of a struct's field still known after a loop that writes only another field?
-//~ spec: logic.version, elab.join, core.check.join, core.check.loop
+//~ spec: logic.version, elab.join, core.check.join, core.check.loop, core.syntax.statements
 //~ rfc: 0125
 
 struct Point {
