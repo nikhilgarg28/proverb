@@ -382,7 +382,8 @@ struct Kernel {
     reserved: HashSet<String>,
     primitive_types: Memo<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
-    // mode. Definition environments extend immutably; admitted names never change.
+    // mode, or under none for a closed term ([`Kernel::context_of`]).
+    // Definition environments extend immutably; admitted names never change.
     contexts: Memo<(ContextId, Id, Option<Id>), ContextId>,
     inferred: Memo<(ContextId, Id, bool), Id>,
     normalized: Memo<(ContextId, Id), Id>,
@@ -1554,8 +1555,20 @@ impl Kernel {
         self.primitive_types.insert(key, ty);
         Ok(ty)
     }
+    /// The context that an answer about the terms `ts` depends on: the empty
+    /// one when all are closed. The kernel reads the context only at a
+    /// variable ([`Context::entry`]), so a closed term has the same type in
+    /// each, and two closed terms are equal in all or in none.
+    fn context_of(&self, context: &Context, ts: &[Id]) -> ContextId {
+        if ts.iter().all(|t| self.binders(*t) == 0) {
+            ContextId::default()
+        } else {
+            context.id()
+        }
+    }
+
     fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        let key = (context.id(), e, self.preserve_definitions);
+        let key = (self.context_of(context, &[e]), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
@@ -1575,7 +1588,8 @@ impl Kernel {
         while let Node::App(f, a) = self.node(head) {
             args.push(a);
             head = f;
-            let key = (context.id(), head, self.preserve_definitions);
+            let scope = self.context_of(context, &[head]);
+            let key = (scope, head, self.preserve_definitions);
             if self.inferred.contains_key(&key) {
                 break;
             }
@@ -1760,7 +1774,8 @@ impl Kernel {
         if a == b {
             return Ok(true);
         }
-        let key = (context.id(), a, b, self.preserve_definitions);
+        let scope = self.context_of(context, &[a, b]);
+        let key = (scope, a, b, self.preserve_definitions);
         if let Some(&same) = self.compared.get(&key) {
             return Ok(same);
         }
@@ -3327,6 +3342,34 @@ mod quotient_tests {
                 assert_eq!(fast, slow, "{name} {a} {b}");
             }
         }
+    }
+
+    /// The type of a closed term, and whether two closed terms are equal,
+    /// are found once and used in every context; an open term's are not.
+    #[test]
+    fn closed_terms_are_read_once_for_every_context() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let bool_ = k.constant("Bool");
+        let x = k.intern(Node::Bound(0));
+        let id = k.intern(Node::Lam(nat, x));
+        let two = k.mk_nat(BigUint::from(2u32));
+        let closed = k.app(id, two);
+
+        let mut one = Context::default();
+        k.bind(&mut one, nat);
+        let mut other = Context::default();
+        k.bind(&mut other, bool_);
+
+        assert_eq!(k.infer(&mut one, closed), Ok(nat));
+        assert_eq!(k.equal(&mut one, closed, two), Ok(true));
+        let (types, answers) = (k.inferred.len(), k.compared.len());
+        assert_eq!(k.infer(&mut other, closed), Ok(nat));
+        assert_eq!(k.equal(&mut other, closed, two), Ok(true));
+        assert_eq!((k.inferred.len(), k.compared.len()), (types, answers));
+
+        assert_eq!(k.infer(&mut one, x), Ok(nat));
+        assert_eq!(k.infer(&mut other, x), Ok(bool_));
     }
 
     /// `x + 2^64` for an open `x` reduces one unit at a time, and is
