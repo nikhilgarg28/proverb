@@ -1442,13 +1442,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             )
                         }
                     },
-                    Content::Moved => {
-                        fail!(
-                            Rule::CheckUnpack,
-                            Cause::UnavailableMove,
-                            "the field {f} of a moved-out place"
-                        )
-                    }
+                    c @ Content::Moved => Err(self.no_value(
+                        Rule::CheckUnpack,
+                        format!("the field {f} of a moved-out place"),
+                        &t,
+                        &c,
+                    )),
                     Content::AnyOpen(..) => fail!(
                         Rule::AnyOpen,
                         "the field {f} of an open trait value; its payload is p@any"
@@ -1458,10 +1457,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(
+                    return Err(self.no_value(
                         Rule::CheckElement,
-                        "an element of a place that is not whole"
-                    )
+                        "an element of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1490,7 +1491,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(Rule::CheckElement, "a range of a place that is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckElement,
+                        "a range of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1576,6 +1582,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// The error of a use that needs a value in a place of type `t` that has
+    /// the content `c`. It says why there is none where the program is the
+    /// cause: a value was moved out, or none was given. A `Copy` value stays
+    /// where it is, so its place was given none.
+    fn no_value(
+        &mut self,
+        rule: Rule,
+        detail: impl Into<String>,
+        t: &Ty,
+        c: &Content,
+    ) -> CoreError {
+        let error = CoreError::new(rule, detail);
+        match c {
+            Content::Moved if self.k.copy(self.st, t) => error.because(Cause::UnavailableCopy),
+            Content::Moved => error.because(Cause::UnavailableMove),
+            c if c.partly_moved() => error.because(Cause::PartlyMoved),
+            _ => error,
+        }
+    }
+
     /// `OperandOk`.
     fn operand(&mut self, s: State, o: &Operand) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
@@ -1605,14 +1631,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    let cause = if c.partly_moved() {
-                        Cause::PartlyMoved
-                    } else {
-                        Cause::UnavailableMove
-                    };
-                    return Err(
-                        CoreError::new(Rule::CheckMove, "the place is not whole").because(cause)
-                    );
+                    return Err(self.no_value(Rule::CheckMove, "the place is not whole", &t, &c));
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -1779,16 +1798,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_read(&s, &rp),
@@ -1806,16 +1821,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_write(&s, &rp),
@@ -3110,7 +3121,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckLen, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckLen, "the place is not whole", &t, &c));
                 };
                 need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
                 need!(
@@ -3132,7 +3143,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (u, v, s1) = self.operand(s, o)?;
                 let (rp, t, c) = self.place(&s1, p)?;
                 let Content::Whole(old) = c else {
-                    fail!(Rule::CheckReplace, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckReplace,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
                 need!(
@@ -3834,7 +3850,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Destruct { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckDestruct, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckDestruct,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckDestruct, "not a struct")
@@ -4146,7 +4167,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckCase, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckCase, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.variants(self.st, &t) else {
                     fail!(Rule::CheckCase, "not an enum or a bool")
@@ -4187,7 +4208,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Select { p, v, proof, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckSelect, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckSelect, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
@@ -4505,7 +4526,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckHold, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckHold, "the place is not whole", &t, &c));
                 };
                 need!(
                     !*exclusive || !matches!(rp.root, Root::Stat(_)),
