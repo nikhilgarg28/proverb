@@ -239,16 +239,37 @@ fn no_variant(st: &mut Store) -> [Tm; 2] {
     [no, mk::lam(st, no, unit)]
 }
 
-pub fn enum_payload_type(st: &mut Store, variants: &[Vec<Tm>]) -> Tm {
+/// What the nested pairs of an enum's payload are made of
+/// ([`enum_types`]).
+struct EnumTypes {
+    /// For each variant, the product of its fields, and the family that
+    /// takes a tag to that product or to `rest` after the variant.
+    parts: Vec<(Tm, Tm)>,
+    /// For each variant, the payloads of it and those after it; last, the
+    /// type of no payload.
+    rest: Vec<Tm>,
+}
+
+/// The types that the payloads of an enum are built from, from the last
+/// variant to the first, each once.
+fn enum_types(st: &mut Store, variants: &[Vec<Tm>]) -> EnumTypes {
     let none = no_variant(st);
-    let mut rest = pair(st, "PSigma", 0, none);
+    let mut rest = vec![pair(st, "PSigma", 0, none)];
+    let mut parts = Vec::with_capacity(variants.len());
     let (bool, unit) = (mk::c(st, "Bool", &[]), mk::c(st, "PUnit", &[1]));
     for fields in variants.iter().rev() {
         let first = product_type(st, fields, unit);
-        let family = enum_family(st, first, rest);
-        rest = pair(st, "PSigma", 1, [bool, family]);
+        let tags = enum_family(st, first, rest[rest.len() - 1]);
+        parts.push((first, tags));
+        rest.push(pair(st, "PSigma", 1, [bool, tags]));
     }
-    rest
+    parts.reverse();
+    rest.reverse();
+    EnumTypes { parts, rest }
+}
+
+pub fn enum_payload_type(st: &mut Store, variants: &[Vec<Tm>]) -> Tm {
+    enum_types(st, variants).rest[0]
 }
 
 pub fn enum_payload_value(
@@ -257,24 +278,17 @@ pub fn enum_payload_value(
     index: usize,
     values: &[Tm],
 ) -> Result<Tm> {
-    let (fields, rest) = variants
-        .split_first()
-        .ok_or("enum model: unknown variant")?;
-    let unit = mk::c(st, "PUnit", &[1]);
-    let first = product_type(st, fields, unit);
-    let others = enum_payload_type(st, rest);
-    let family = enum_family(st, first, others);
-    let (tag, value) = if index == 0 {
-        let end = mk::c(st, "PUnit.unit", &[1]);
-        ("Bool.false", product_value(st, fields, unit, values, end)?)
-    } else {
-        (
-            "Bool.true",
-            enum_payload_value(st, rest, index - 1, values)?,
-        )
-    };
-    let (bool, tag) = (mk::c(st, "Bool", &[]), mk::c(st, tag, &[]));
-    Ok(pair(st, "PSigma.mk", 1, [bool, family, tag, value]))
+    let fields = variants.get(index).ok_or("enum model: unknown variant")?;
+    let types = enum_types(st, variants);
+    let (bool, unit) = (mk::c(st, "Bool", &[]), mk::c(st, "PUnit", &[1]));
+    let end = mk::c(st, "PUnit.unit", &[1]);
+    let mut value = product_value(st, fields, unit, values, end)?;
+    let mut tag = mk::c(st, "Bool.false", &[]);
+    for &(_, tags) in types.parts[..=index].iter().rev() {
+        value = pair(st, "PSigma.mk", 1, [bool, tags, tag, value]);
+        tag = mk::c(st, "Bool.true", &[]);
+    }
+    Ok(value)
 }
 
 /// The arm applied to the components of `payload`, a value of the product
@@ -305,63 +319,79 @@ pub fn enum_cases(
     arms: &[Tm],
     value: Tm,
 ) -> Result<Tm> {
-    match (variants.split_first(), arms.split_first()) {
-        (None, None) => {
-            let [no, none] = no_variant(st);
-            let at = mk::app(st, family, value);
-            let absurd = pair(st, "PSigma.fst", 0, [no, none, value]);
-            let elim = mk::c(st, "False.elim", &[level]);
-            Ok(mk::apps(st, elim, [at, absurd]))
-        }
-        (Some((fields, rest)), Some((&arm, arms))) => {
-            let unit = mk::c(st, "PUnit", &[1]);
-            let bool = mk::c(st, "Bool", &[]);
-            let first = product_type(st, fields, unit);
-            let rest_ty = enum_payload_type(st, rest);
-            let tags = enum_family(st, first, rest_ty);
-            let fst = pair(st, "PSigma.fst", 1, [bool, tags, value]);
-            let snd = pair(st, "PSigma.snd", 1, [bool, tags, value]);
-            let (near, far) = (mk::bound(st, 0), mk::bound(st, 1));
-            // `family ⟨b, p⟩` under `k` more binders
-            let at_pair = |st: &mut Store, b: Tm, p: Tm, k: u32| {
-                let tags = shift(st, tags, k);
-                let made = pair(st, "PSigma.mk", 1, [bool, tags, b, p]);
-                let family = shift(st, family, k);
-                mk::app(st, family, made)
-            };
-            let motive = {
-                let to = at_pair(st, far, near, 2);
-                let tags = shift(st, tags, 1);
-                let payload = mk::app(st, tags, near);
-                let body = mk::pi(st, payload, to);
-                mk::lam(st, bool, body)
-            };
-            // Under the arm's binder the payload types, which may name
-            // outer binders, are shifted with everything else.
-            let under = |st: &mut Store, ts: &[Tm]| -> Vec<Tm> {
-                ts.iter().map(|t| shift(st, *t, 1)).collect()
-            };
-            let on_first = {
-                let (fields, arm) = (under(st, fields), shift(st, arm, 1));
-                let body = apply_fields(st, &fields, arm, near)?;
-                mk::lam(st, first, body)
-            };
-            let arms = under(st, arms);
-            // the rest at `fun w => family ⟨true, w⟩`
-            let rest_family = {
-                let yes = mk::c(st, "Bool.true", &[]);
-                let body = at_pair(st, yes, near, 1);
-                mk::lam(st, rest_ty, body)
-            };
-            let rest: Vec<_> = rest.iter().map(|v| under(st, v)).collect();
-            let rest_family = shift(st, rest_family, 1);
-            let on_rest = enum_cases(st, &rest, rest_family, level, &arms, near)?;
-            let on_rest = mk::lam(st, rest_ty, on_rest);
-            let rec = mk::c(st, "Bool.rec", &[level]);
-            Ok(mk::apps(st, rec, [motive, on_first, on_rest, fst, snd]))
-        }
-        _ => Err("enum cases: the arms and the variants differ in number".into()),
+    if variants.len() != arms.len() {
+        return Err("enum cases: the arms and the variants differ in number".into());
     }
+    let cases = Cases {
+        variants,
+        types: enum_types(st, variants),
+        arms,
+        level,
+    };
+    enum_cases_from(st, &cases, 0, family, value)
+}
+
+/// The parts of a case analysis that stay the same from one variant to the
+/// next ([`enum_cases`]).
+struct Cases<'a> {
+    variants: &'a [Vec<Tm>],
+    types: EnumTypes,
+    arms: &'a [Tm],
+    level: u32,
+}
+
+/// The cases from variant `n` on, under the binder of the payload of each
+/// variant before it: `family` and `value` are read here, and what `cases`
+/// holds was built outside those `n` binders.
+fn enum_cases_from(st: &mut Store, cases: &Cases, n: usize, family: Tm, value: Tm) -> Result<Tm> {
+    let Some(fields) = cases.variants.get(n) else {
+        let [no, none] = no_variant(st);
+        let at = mk::app(st, family, value);
+        let absurd = pair(st, "PSigma.fst", 0, [no, none, value]);
+        let elim = mk::c(st, "False.elim", &[cases.level]);
+        return Ok(mk::apps(st, elim, [at, absurd]));
+    };
+    let depth = u32::try_from(n).expect("fewer variants than binders");
+    let bool = mk::c(st, "Bool", &[]);
+    let (first, tags) = cases.types.parts[n];
+    let (first, tags) = (shift(st, first, depth), shift(st, tags, depth));
+    let rest_ty = shift(st, cases.types.rest[n + 1], depth);
+    let fst = pair(st, "PSigma.fst", 1, [bool, tags, value]);
+    let snd = pair(st, "PSigma.snd", 1, [bool, tags, value]);
+    let (near, far) = (mk::bound(st, 0), mk::bound(st, 1));
+    // `family ⟨b, p⟩` under `k` more binders
+    let at_pair = |st: &mut Store, b: Tm, p: Tm, k: u32| {
+        let tags = shift(st, tags, k);
+        let made = pair(st, "PSigma.mk", 1, [bool, tags, b, p]);
+        let family = shift(st, family, k);
+        mk::app(st, family, made)
+    };
+    let motive = {
+        let to = at_pair(st, far, near, 2);
+        let tags = shift(st, tags, 1);
+        let payload = mk::app(st, tags, near);
+        let body = mk::pi(st, payload, to);
+        mk::lam(st, bool, body)
+    };
+    // Under the arm's binder the payload types, which may name outer
+    // binders, are shifted with everything else.
+    let on_first = {
+        let fields: Vec<_> = fields.iter().map(|t| shift(st, *t, depth + 1)).collect();
+        let arm = shift(st, cases.arms[n], depth + 1);
+        let body = apply_fields(st, &fields, arm, near)?;
+        mk::lam(st, first, body)
+    };
+    // the rest at `fun w => family ⟨true, w⟩`
+    let on_rest = {
+        let yes = mk::c(st, "Bool.true", &[]);
+        let body = at_pair(st, yes, near, 1);
+        let rest_family = mk::lam(st, rest_ty, body);
+        let rest_family = shift(st, rest_family, 1);
+        let body = enum_cases_from(st, cases, n + 1, rest_family, near)?;
+        mk::lam(st, rest_ty, body)
+    };
+    let rec = mk::c(st, "Bool.rec", &[cases.level]);
+    Ok(mk::apps(st, rec, [motive, on_first, on_rest, fst, snd]))
 }
 
 /// The common domain of an integer snapshot and its named range

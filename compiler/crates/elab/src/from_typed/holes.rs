@@ -390,6 +390,34 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
     })
 }
 
+/// The body `t` of `vs.len()` binders with their variables replaced by
+/// `vs`, the outermost binder's first: [`instantiate`] for each binder in
+/// turn, in one pass over `t`.
+fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
+    let n = vs.len() as u32;
+    map_free(t, 0, &|j, d| match j.checked_sub(n) {
+        None => shift(vs[(n - 1 - j) as usize], d),
+        Some(j) => c::TmTree::Bound { i: j + d },
+    })
+}
+
+/// The type `ty` and the value `value` of a definition at its first
+/// arguments `args`. None where it has fewer binders.
+pub(super) fn instantiate_prefix(
+    ty: &c::TmTree,
+    value: &c::TmTree,
+    args: &[&c::TmTree],
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (mut cod, mut inner) = (ty, value);
+    for _ in args {
+        let (c::TmTree::Pi { body: c, .. }, c::TmTree::Lam { body: b, .. }) = (cod, inner) else {
+            return None;
+        };
+        (cod, inner) = (c, b);
+    }
+    Some((instantiate_all(cod, args), instantiate_all(inner, args)))
+}
+
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
     /// No proof of it is found.
@@ -603,11 +631,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         found
             .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
             .map_err(|why| {
-                why.or_else(|| {
-                    let split = self.search.split_needed(id, self.k, st, &l, &goal)?;
-                    let advice = search::split_advice(st, split, &self.written);
-                    Some(Why::Note(advice.into()))
-                })
+                why.or_else(|| self.search.why(id, self.k, st, &l, &goal, &self.written))
             })
     }
 
@@ -759,5 +783,42 @@ fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
         }
         c::TmTree::Model { t, r } => out.extend([&**t, &**r]),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c::tree::{app, bound, lam, pi, var};
+
+    #[test]
+    fn a_prefix_is_instantiated_as_its_binders_are_one_by_one() {
+        // the arguments name binders around the call, and the body names
+        // them too, under a binder of its own
+        let ty = pi(
+            var("A"),
+            pi(bound(0), pi(bound(2), app(bound(2), bound(4)))),
+        );
+        let value = lam(
+            var("A"),
+            lam(
+                bound(0),
+                lam(app(bound(1), bound(3)), app(bound(0), bound(1))),
+            ),
+        );
+        let args = [app(var("f"), bound(0)), lam(bound(1), bound(0))];
+        let one_by_one = |t: &c::TmTree| {
+            args.iter().fold(t.clone(), |t, a| match &t {
+                c::TmTree::Pi { body, .. } | c::TmTree::Lam { body, .. } => instantiate(body, a),
+                _ => unreachable!("two binders"),
+            })
+        };
+        let prefix: Vec<_> = args.iter().collect();
+        assert_eq!(
+            instantiate_prefix(&ty, &value, &prefix),
+            Some((one_by_one(&ty), one_by_one(&value)))
+        );
+        let a = &args[0];
+        assert_eq!(instantiate_prefix(&ty, &value, &[a, a, a, a]), None);
     }
 }

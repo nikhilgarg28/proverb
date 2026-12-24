@@ -1256,9 +1256,11 @@ pub(crate) fn member_evidence(
 /// bounds: the implementation carries that evidence
 /// (`core.check.evidence`), and an interface may take the dictionaries of
 /// those with logical members (`core.check.trait`), so the
-/// implementation's witness takes them too. For a trait with an interface,
-/// also each supertrait's associated types, which a logical member may
-/// name.
+/// implementation's witness takes them too. Each is the supertrait and its
+/// evidence, `None` where it is not met: first those the trait declares, in
+/// its order. One trait can be there more than once, at other arguments. For
+/// a trait with an interface, each has also the supertrait's associated
+/// types, which a logical member may name.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1302,24 +1304,24 @@ pub(crate) fn super_evidence(
             .collect();
         for r in on_self {
             let receiver = store.subst(r.receiver, &head);
-            let arguments: Vec<Ty> = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
-            if goals.iter().any(|g| g.interface == r.interface) {
-                continue;
-            }
-            let arguments = match sigs.traits.get(&r.interface) {
-                Some(s) => {
-                    let arguments = trait_types(s, arguments);
-                    let next = trait_head(store, s, receiver, &arguments);
-                    todo.push((s, next));
-                    arguments
-                }
-                None => arguments,
-            };
-            goals.push(TraitApplication {
+            let arguments = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
+            let required = sigs.traits.get(&r.interface);
+            let goal = TraitApplication {
                 interface: r.interface,
                 receiver,
-                arguments,
-            });
+                arguments: match required {
+                    Some(s) => trait_types(s, arguments),
+                    None => arguments,
+                },
+            };
+            if goals.contains(&goal) {
+                continue;
+            }
+            if let Some(s) = required {
+                let next = trait_head(store, s, receiver, &goal.arguments);
+                todo.push((s, next));
+            }
+            goals.push(goal);
         }
     }
     let own = logical(sigs, store, &app.interface, 0);

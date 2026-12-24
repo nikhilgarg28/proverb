@@ -9190,6 +9190,35 @@ fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 66);
 }
 
+/// The laws that a derive writes prove themselves on types of each shape,
+/// and with a field whose relation is weaker, the error is at the derive.
+#[test]
+fn derived_laws_are_proved_for_each_shape() {
+    let source = include_str!("../../elab/tests/derived-relations.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shapes\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let weaker = source.replace(
+        "#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]\nstruct Pair",
+        "#[derive(Logical, Copy, PartialEquiv, Equiv)]\nstruct Pair",
+    );
+    assert_ne!(weaker, source);
+    w.write("src/lib.prvb", weaker);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    for part in [
+        "`Pair` does not implement `ExactEquiv`",
+        "this is in the `ExactEquiv` implementation derived for `Mixed`",
+    ] {
+        assert!(errors.contains(part), "{part}: {errors}");
+    }
+}
+
 /// Strategies over the members of traits and of types. With one arm of
 /// `join` wrong, what follows from it is no longer found, and the error
 /// says what was tried and what was known.

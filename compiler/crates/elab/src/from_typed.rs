@@ -32,6 +32,7 @@ use proverb_typed as t;
 
 mod arrays;
 mod binding;
+mod by_form;
 mod common;
 mod conditions;
 mod deciders;
@@ -250,18 +251,14 @@ pub struct Env {
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
-    /// Each trait's supertraits as Core lists them, by path, in order:
-    /// a bound's evidence names a path through them by position
-    /// (`elab.evidence`, `core.check.evidence`).
+    /// What each trait requires as Core lists it, by path: a bound's
+    /// evidence names a requirement by its position (`elab.evidence`,
+    /// `core.check.evidence`).
     #[serde(default)]
-    pub supertraits: LayeredMap<String, Vec<String>>,
-    /// Each trait's bounds on its associated types as Core lists them, by
-    /// the trait's path: the associated type and the bound's trait, in
-    /// order (`elab.evidence`).
-    #[serde(default)]
-    pub assoc_bounds: LayeredMap<String, Vec<(String, String)>>,
+    pub trait_bounds: LayeredMap<String, TraitBounds>,
     /// The traits of the bounds of each type parameter of each function,
-    /// implementation, struct and enum, by its path, in declaration order, as the type
+    /// implementation, struct and enum, by its path, in declaration order,
+    /// as the type
     /// checker writes what meets them (`elab.evidence`).
     #[serde(default)]
     pub bound_traits: LayeredMap<String, Vec<Vec<String>>>,
@@ -539,6 +536,38 @@ impl Env {
             .unwrap_or_else(|| path.to_string())
     }
 
+    /// The bounds the trait `tr` declares and Core lists: neither `Model`,
+    /// which every type meets, nor a permission's class, which the type
+    /// checker decides, is one of them.
+    fn core_bounds<'t>(
+        &self,
+        d: &'t t::TypedDecl,
+        tr: &'t t::TraitDecl,
+    ) -> (Vec<&'t t::TraitRef>, Vec<(&'t str, &'t t::TraitRef)>) {
+        let path = |b: &t::TraitRef| d.path_of(b.r#trait);
+        let supers = tr.supertraits.iter().filter(|b| path(b) != MODEL);
+        let assocs = (tr.assoc_decls.iter())
+            .flat_map(|a| a.bounds.iter().map(move |b| (a.name.as_str(), b)))
+            .filter(|(_, b)| path(b) != MODEL && self.fungible.as_deref() != Some(path(b)));
+        (supers.collect(), assocs.collect())
+    }
+
+    /// [`Env::trait_bounds`] of the trait `tr`, without the arguments.
+    fn bounds_of(&self, d: &t::TypedDecl, tr: &t::TraitDecl) -> TraitBounds {
+        let (supers, assocs) = self.core_bounds(d, tr);
+        let named = |b: &t::TraitRef| TraitBound {
+            r#trait: d.path_of(b.r#trait).to_string(),
+            args: vec![],
+        };
+        TraitBounds {
+            params: tr.type_params.iter().map(|q| q.name.clone()).collect(),
+            supers: supers.into_iter().map(named).collect(),
+            assocs: (assocs.into_iter())
+                .map(|(n, b)| (n.to_string(), named(b)))
+                .collect(),
+        }
+    }
+
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
     pub fn pow2_lemma(&self) -> Option<String> {
@@ -588,8 +617,7 @@ impl Env {
         self.statics.freeze();
         self.interfaces.freeze();
         self.simple_supers.freeze();
-        self.supertraits.freeze();
-        self.assoc_bounds.freeze();
+        self.trait_bounds.freeze();
         self.bound_traits.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
@@ -630,6 +658,14 @@ impl Env {
             .values_mut()
             .flatten()
             .for_each(|(t, _)| *t = m.tm(*t));
+        // to change an entry copies its layer, and most have no arguments
+        if self.trait_bounds.values().any(TraitBounds::has_args) {
+            let bounds = self.trait_bounds.values_mut();
+            let args = bounds
+                .flat_map(TraitBounds::all_mut)
+                .flat_map(|b| &mut b.args);
+            args.for_each(|t| t.ids(m));
+        }
     }
 }
 
@@ -649,6 +685,48 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
         c::Ty::Ptr { target } => logical_args_in(target, f),
         c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => logical_args_in(elem, f),
         _ => {}
+    }
+}
+
+/// The bounds a trait declares, as Core lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TraitBounds {
+    /// The trait's type parameters, which the arguments below mention.
+    params: Vec<String>,
+    /// Its supertraits, in order.
+    supers: Vec<TraitBound>,
+    /// The bounds on its associated types, each with the type's name.
+    assocs: Vec<(String, TraitBound)>,
+}
+
+/// One bound: the trait's path and its arguments. One trait can be required
+/// at several argument lists, and only the arguments tell those apart.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TraitBound {
+    r#trait: String,
+    args: Vec<c::Ty>,
+}
+
+impl TraitBounds {
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut TraitBound> {
+        let assocs = self.assocs.iter_mut().map(|(_, b)| b);
+        self.supers.iter_mut().chain(assocs)
+    }
+
+    fn has_args(&self) -> bool {
+        let assocs = self.assocs.iter().map(|(_, b)| b);
+        self.supers.iter().chain(assocs).any(|b| !b.args.is_empty())
+    }
+}
+
+impl TraitBound {
+    /// The bound where `Self` and the parameters of the trait that declares
+    /// it are the types of `sigma`.
+    fn at(&self, sigma: &[(String, c::Ty)]) -> TraitBound {
+        TraitBound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst_types(sigma)).collect(),
+        }
     }
 }
 
@@ -1163,8 +1241,7 @@ impl Env {
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
-            supertraits: LayeredMap::new(),
-            assoc_bounds: LayeredMap::new(),
+            trait_bounds: LayeredMap::new(),
             bound_traits: LayeredMap::new(),
             bound: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
@@ -1250,11 +1327,12 @@ impl Env {
                     env.bound_traits
                         .insert(path.to_string(), bound_traits(d, &f.type_params));
                 }
-                // an inherent implementation has the path of its type, whose
-                // bounds are the declaration's
+                // An inherent implementation goes by its type's path, which
+                // names the type's own bounds; each member carries the
+                // implementation's.
                 t::DeclKind::Impl(i)
-                    if i.type_params.iter().any(|q| !q.bounds.is_empty())
-                        && !matches!(d.ty(i.self_ty), t::Ty::Adt { path: p, .. } if *p == d.path) =>
+                    if i.r#trait.is_some()
+                        && i.type_params.iter().any(|q| !q.bounds.is_empty()) =>
                 {
                     env.bound_traits
                         .insert(path.to_string(), bound_traits(d, &i.type_params));
@@ -1542,29 +1620,9 @@ impl Env {
                 env.simple_supers
                     .insert(d.path_of(d.path).to_string(), parents);
             }
-            env.supertraits.insert(
-                d.path_of(d.path).to_string(),
-                tr.supertraits
-                    .iter()
-                    .map(|b| d.path_of(b.r#trait))
-                    .filter(|p| *p != MODEL)
-                    .map(str::to_string)
-                    .collect(),
-            );
-            let assoc_bounds: Vec<(String, String)> = tr
-                .assoc_decls
-                .iter()
-                .flat_map(|a| a.bounds.iter().map(move |b| (a, b)))
-                .filter(|(_, b)| {
-                    let p = d.path_of(b.r#trait);
-                    p != MODEL && env.fungible.as_deref() != Some(p)
-                })
-                .map(|(a, b)| (a.name.clone(), d.path_of(b.r#trait).to_string()))
-                .collect();
-            if !assoc_bounds.is_empty() {
-                env.assoc_bounds
-                    .insert(d.path_of(d.path).to_string(), assoc_bounds);
-            }
+            // the arguments follow, once every trait is here by name
+            env.trait_bounds
+                .insert(d.path_of(d.path).to_string(), env.bounds_of(d, tr));
             for (name, m) in &tr.members {
                 env.members.insert(
                     d.path_of(*m).to_string(),
@@ -1588,6 +1646,14 @@ impl Env {
                 env.runtime_params.insert(path, runtime);
             }
         }
+        let mut with_args = vec![];
+        for &(d, tr) in &traits {
+            // where an argument does not lower, the declaration reports why
+            if let Ok(Some(bounds)) = Types::new(&env, d).bounds_with_args(st, tr) {
+                with_args.push((d.path_of(d.path).to_string(), bounds));
+            }
+        }
+        env.trait_bounds.extend(with_args);
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
@@ -3207,9 +3273,12 @@ fn elaborate_with_reads(
             // the evidence that its type meets each supertrait, in the
             // trait's order (`core.check.evidence`)
             let carrier = tys.impl_carrier(st, d.node, i.self_ty, tr.r#trait)?;
+            // Those the trait declares come first in `super_impls`, in the
+            // same order, and it may name one trait at several arguments.
+            let mut met = i.super_impls.iter();
             let mut supers = vec![];
-            for s in env.supertraits.get(path).into_iter().flatten() {
-                let Some((_, r)) = i.super_impls.iter().find(|(p, _)| d.path_of(*p) == s) else {
+            for s in env.trait_bounds.get(path).map_or(&[][..], |b| &b.supers) {
+                let Some((_, r)) = met.find(|(p, _)| d.path_of(*p) == s.r#trait) else {
                     return unsupported(
                         d.node,
                         "an implementation not known to meet its trait's supertraits",
@@ -6981,6 +7050,18 @@ impl Types<'_> {
             U128 => (128, false),
             Usize => (self.env.pointer_width, false),
         }
+    }
+
+    /// [`Env::trait_bounds`] of the trait `tr` with the arguments, if one of
+    /// its bounds has any.
+    fn bounds_with_args(&self, st: &mut Store, tr: &t::TraitDecl) -> R<Option<TraitBounds>> {
+        let mut bounds = self.env.bounds_of(self.d, tr);
+        let (supers, assocs) = self.env.core_bounds(self.d, tr);
+        let declared = supers.into_iter().chain(assocs.into_iter().map(|(_, b)| b));
+        for (to, b) in bounds.all_mut().zip(declared) {
+            to.args = self.tys(st, self.d.node, &b.args)?;
+        }
+        Ok(bounds.has_args().then_some(bounds))
     }
 
     /// A bound with its indices and the associated types it fixes
@@ -12700,7 +12781,7 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Term || self.logical_read(e).is_some() => {
+            } if self.logical_read(e).is_some() => {
                 let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
                 let value = self.logic_term(self.logical_read(e).unwrap_or(e))?;
@@ -16239,6 +16320,7 @@ impl<'a> Body<'a> {
 
     /// The logical term a `let` in run-time code binds, where it stands for
     /// a value that has no place to read (`logic.classify`):
+    /// * a term or a proposition;
     /// * a copy or move of a logical local or of a field of one (`let k: Nat
     ///   = j`, `let loans: Asset<Loans> = key.loans`);
     /// * a read of a field of a logical type of a run-time local (`let says:
@@ -16246,6 +16328,9 @@ impl<'a> Body<'a> {
     /// * a value of a logical type built here (`let s: State = State { of:
     ///   snap!(p) }`), or a logic function's (`let s: State = next(t)`).
     fn logical_read<'e>(&self, e: &'e t::Expr) -> Option<&'e t::Expr> {
+        if matches!(e.role, t::Role::Term | t::Role::Prop) {
+            return Some(e);
+        }
         let logical = self.tys.env.logical(self.tys.d, e.ty);
         let read = match &e.kind {
             t::ExprKind::Use { place, .. } => &**place,

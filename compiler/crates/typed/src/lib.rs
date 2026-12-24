@@ -1153,6 +1153,8 @@ pub enum ExprKind {
     /// connective of such; `true` exactly when `p` holds.
     Decide(Box<Expr>),
     Model(Box<Expr>),
+    /// A `Nat` where run-time code takes an `Int`: that `Int`.
+    ToInt(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
