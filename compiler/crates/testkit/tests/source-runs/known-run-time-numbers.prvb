@@ -1,0 +1,47 @@
+//~ exit 42
+// A number that a run-time place is known to hold is put into the facts and
+// the goal, as one of a logical variable is (`logic.hole.goal`): here into
+// products and into a predicate, which `linear` reads as unknowns.
+
+struct Area { width: u32, height: u32 }
+
+logic fn small(n: Nat) -> Prop { n < 100 }
+
+fn stated(z: u64, d: u64) needs(@(z === 3), @(z * d <= 9)) {
+    prove!(3 * d <= 9);
+    prove!(d <= 3);
+}
+
+// in a branch, by a condition with a name and by one without
+fn tested(z: u64, d: u64) needs(@(z * d <= 9)) {
+    if z == 3 { prove!(d <= 3); }
+    if h: z == 2 { prove!(d <= 4); }
+}
+
+fn predicate(z: u64) needs(@(small(z))) {
+    if z == 3 { prove!(small(3)); }
+}
+
+fn signed(z: i32, d: i32) needs(@(z * d <= 9), @(0 <= d)) {
+    if z == 3 { prove!(d <= 3); }
+}
+
+// a field, and a place that has been written
+fn field(a: Area) -> (r: u32) needs(@(a.width === 6), @(a.width * a.height === 42)) gives(@(r <= 7)) {
+    a.height
+}
+
+fn written(d: u32) needs(@(d <= 9)) {
+    let mut z = d;
+    z = 3;
+    let bound: @(z * d <= 27) = _;
+    prove!(z * d <= 3 * 9);
+}
+
+fn main() -> u32 {
+    stated(3, 3);
+    tested(2, 4);
+    signed(3, 2);
+    written(4);
+    field(Area { width: 6, height: 7 }).wrapping_mul(6)
+}
