@@ -1,8 +1,6 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-fn-result/key-bound-by-tuple.accept.prvb: k
-fn-result/key-of-later-call.accept.prvb: b
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
@@ -40,13 +38,13 @@ life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
 logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
 logic-call-infer/nested-call.accept.prvb: std::logical std
 logic-call-infer/partly-written.accept.prvb: std::logical
-logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
-logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
+logic-call-infer/written-and-found-differ.reject.prvb: std::logical
+logic-call-infer/written-argument-wins.accept.prvb: std::logical
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
-machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a c s
-machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant a
+machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a
+machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
 machine/borrow-mut-without-proof.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim borrow_mut
@@ -72,7 +70,7 @@ machine/grant-read-write.accept.prvb: P0103 New alloc init take free
 machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
 machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
 machine/heap-cycle.accept.prvb: P0103 New alloc init take free
-machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
+machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant halves take whole free
 machine/offset-in-run.accept.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of within layout_size run_within Claim a valid offset
 machine/offset-past-run.reject.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of Claim a offset
 machine/read-after-take.reject.prvb: P0103 New alloc init take free
@@ -85,8 +83,8 @@ mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
 mod-std/body-to-come-outside-std.reject.prvb: P0111
 mod-std/impl-on-primitive-outside-std.reject.prvb: P0109
 mod-std/package-named-std.reject.prvb: P0110
-mod-std/pending-std-function.reject.prvb: P0103 pending retain key expose P0110 P0111
-mod-std/reachable-std-functions-compile.reject.prvb: P0103 entry retain key expose P0110 P0111
+mod-std/pending-std-function.reject.prvb: P0103 pending retain expose P0110 P0111
+mod-std/reachable-std-functions-compile.reject.prvb: P0103 entry retain expose P0110 P0111
 mod-std/std-aggregate-selection.reject.prvb: P0103 Envelope
 mod-std/std-inherent-methods-callees.reject.prvb: P0103 Sample
 mod-use/import-keyword.reject.prvb: P0017

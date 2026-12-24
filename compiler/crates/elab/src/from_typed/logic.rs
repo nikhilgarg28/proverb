@@ -741,6 +741,11 @@ pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     t_::apps(t_::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+/// The name of the proof `id` of what a call in a statement needs.
+pub(super) fn need(id: u32) -> String {
+    format!("$need{id}")
+}
+
 /// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
 /// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
 /// met. Each gives its facts where it is written (owner decision of
@@ -2333,6 +2338,18 @@ impl Types<'_> {
             });
         }
         let shape = self.snapshot_shape(node, ty, &mut vec![])?;
+        self.constructed_model(node, &shape, ty, args, at)
+    }
+
+    fn constructed_model(
+        &self,
+        node: t::NodeId,
+        shape: &c::ShapeTree,
+        ty: t::TyId,
+        args: &[t::TyId],
+        at: c::TmTree,
+    ) -> R<c::TmTree> {
+        let model = self.model_type(node, ty)?;
         let Some((name, _, models)) = super::search::spine(&model) else {
             return unsupported(node, "a structural model without a constructor");
         };
@@ -2345,7 +2362,33 @@ impl Types<'_> {
             .collect();
         let formal = t_::apps(t_::c(name, &[]), vars.iter().map(|x| t_::var(x)));
         let sub: Vec<_> = vars.into_iter().zip(models.into_iter().cloned()).collect();
-        self.aggregate_model(node, &shape, &formal, at, (args, &sub))
+        self.aggregate_model(node, shape, &formal, at, (args, &sub))
+    }
+
+    /// The model of `at` as [`Self::model_of`], a struct's written as its
+    /// constructor at the models of the fields: a definition applied to it
+    /// then reads each field as the source does, `at.f`.
+    pub(super) fn model_by_fields(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        at: c::TmTree,
+    ) -> R<c::TmTree> {
+        match self.d.ty(ty) {
+            t::Ty::Adt { path, args, .. }
+                if !self.env.logical_adts.contains_key(self.d.path_of(*path))
+                    && !self.env.own_models.contains_key(self.d.path_of(*path)) =>
+            {
+                let shape = self.snapshot_shape(node, ty, &mut vec![])?;
+                match shape {
+                    c::ShapeTree::Record { .. } => {
+                        self.constructed_model(node, &shape, ty, args, at)
+                    }
+                    _ => self.model_of(node, ty, at),
+                }
+            }
+            _ => self.model_of(node, ty, at),
+        }
     }
 
     fn aggregate_model(
@@ -2370,6 +2413,9 @@ impl Types<'_> {
         };
         let name = match shape {
             S::Record { name, .. } | S::Enum { name, .. } => name,
+            S::Scalar { r#type } => {
+                return Ok(scalar_model(r#type, &model, at.clone()).unwrap_or_else(structural));
+            }
             _ => return Ok(structural()),
         };
         let Some(adt) = self.env.models.get(name) else {
@@ -2944,13 +2990,14 @@ impl Types<'_> {
             // an associated type with its own logical parameters: the
             // family of its value's models over theirs (`gen.assoc`)
             if let Some(a) = i.assoc_values.iter().find(|a| a.name == *n) {
+                let locals = super::assoc_locals(i, a);
                 let over = Types {
-                    locals: Some(&a.locals),
+                    locals: Some(&locals),
                     ..*self
                 };
                 let mut family = over.image(node, a.value)?;
                 for l in a.indices.iter().rev() {
-                    let local = &a.locals[l.0 as usize];
+                    let local = &locals[l.0 as usize];
                     let domain = over.image(node, local.ty)?;
                     let Some(body) = super::search::abstract_var(&family, &local.name, 0) else {
                         return unsupported(node, "an associated type's value over its parameters");
@@ -3705,6 +3752,7 @@ impl Types<'_> {
                 }
                 self.construct(e, ctor, values)
             }
+            K::Tuple(es) if es.is_empty() => Ok(t_::c("PUnit.unit", &[1])),
             // a tuple in logic is a value of its model, the positional
             // record `()` of its components (`Kernel::model_of_ty`)
             K::Tuple(es) if !es.is_empty() => {
@@ -3782,6 +3830,17 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
+            // A field of a run-time place is read as the place it is: its own
+            // model, which does not need the model of the value around it.
+            // One of a logical type is its own snapshot and model, and a
+            // proof is what the snapshot holds (`types.logical.snapshot`).
+            K::Field { .. } if self.runtime_place(e, s) => {
+                if self.logical_value(e.ty) || t::is_evidence(&self.d.tys, e.ty) {
+                    self.snapshot(e, s)
+                } else {
+                    self.model(e, s)
+                }
+            }
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -3849,6 +3908,9 @@ impl Types<'_> {
                 let goal = self.written_goal(p, s)?;
                 self.hole(e.node, goal, "", s)
             }
+            K::CallResult(j) => Ok(c::TmTree::Var {
+                x: super::call_result(*j),
+            }),
             // A match refines its expected proposition at the chosen
             // constructor. The typed hole has no proposition of its own.
             K::Hole
@@ -4357,9 +4419,7 @@ impl Types<'_> {
                     needs.push((id, goal));
                     id
                 };
-                return Ok(c::TmTree::Var {
-                    x: format!("$need{slot}"),
-                });
+                return Ok(c::TmTree::Var { x: need(slot) });
             }
             s.next_id = Some(id + 1);
             return Ok(super::holes::written(
@@ -4529,7 +4589,7 @@ impl Types<'_> {
     /// components, each part's own shape; any other type a scalar of its
     /// snapshot type. `active`: the declarations being shaped, as a
     /// recursive one has no shape here.
-    fn snapshot_shape(
+    pub(super) fn snapshot_shape(
         &self,
         node: t::NodeId,
         ty: t::TyId,
@@ -4568,6 +4628,31 @@ impl Types<'_> {
             _ => Ok(c::ShapeTree::Scalar {
                 r#type: Box::new(self.snapshot_type(node, ty)?),
             }),
+        }
+    }
+
+    /// Whether the kernel types the model of a whole value of type `ty`. It
+    /// does not yet where a struct or an enum holds a tuple other than `()`,
+    /// so nothing can be stated of such a value's model.
+    pub(super) fn has_whole_model(&self, node: t::NodeId, ty: t::TyId) -> bool {
+        fn holds_tuple(s: &c::ShapeTree, inside: bool) -> bool {
+            match s {
+                c::ShapeTree::Scalar { .. } | c::ShapeTree::Proof { .. } => false,
+                c::ShapeTree::Record { name, fields } => {
+                    let tuple = name == "()";
+                    (tuple && inside)
+                        || fields.iter().any(|(_, f)| holds_tuple(f, inside || !tuple))
+                }
+                c::ShapeTree::Enum { variants, .. } => {
+                    variants.iter().any(|(_, v)| holds_tuple(v, true))
+                }
+            }
+        }
+        match self.d.ty(ty) {
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => self.has_whole_model(node, *elem),
+            _ => self
+                .snapshot_shape(node, ty, &mut vec![])
+                .is_ok_and(|s| !holds_tuple(&s, false)),
         }
     }
 
@@ -4773,6 +4858,23 @@ impl Types<'_> {
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop => true,
             // a value of a parameter bound `Logical` (`C: Charter`)
             t::Ty::Param(_) => self.env.logical(self.d, ty),
+            _ => false,
+        }
+    }
+
+    /// `e` is a field path from a run-time local, whose value logic reads
+    /// through its snapshot.
+    fn runtime_place(&self, e: &t::Expr, s: &Scope) -> bool {
+        match &e.kind {
+            t::ExprKind::Field { base, .. } => self.runtime_place(base, s),
+            t::ExprKind::Local(x) => {
+                s.local_at(*x).is_none()
+                    && !s.logical.contains(x)
+                    && !s.is_component(*x)
+                    && !self.logical_value(e.ty)
+                    && !matches!(self.d.ty(e.ty), t::Ty::Adt { path, .. }
+                        if self.env.logical_adts.contains_key(self.d.path_of(*path)))
+            }
             _ => false,
         }
     }
@@ -7043,8 +7145,9 @@ impl Types<'_> {
             .generic
             .iter()
             .filter(|_| !own)
-            .map(|(x, _)| *x)
-            .filter(|x| fixed.is_none_or(|fs| !fs.contains(&f.locals[x.0 as usize].name)))
+            .enumerate()
+            .filter(|&(i, _)| !super::fixed_index(f, fixed, i))
+            .map(|(_, (x, _))| *x)
             .chain(f.params.iter().map(|q| q.local))
         {
             let l = self.d_fn_local(node, x)?;
@@ -8094,6 +8197,23 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
         }),
         t::ExprKind::Use { place, .. } => entry_field(place, s),
         t::ExprKind::Deref { base, via: None } => entry_field(base, s),
+        _ => None,
+    }
+}
+
+/// The model of a scalar snapshot `at` of type `ty`, written as the read it
+/// is: the value itself, or the value a number's range proof goes with. A
+/// `Model` term reads its subject's shape, which only a variable or a field
+/// states, so it does not survive a literal in the subject's place.
+fn scalar_model(ty: &c::TmTree, model: &c::TmTree, at: c::TmTree) -> Option<c::TmTree> {
+    if ty == model {
+        return Some(at);
+    }
+    match super::search::spine(ty)? {
+        ("PSigma", levels, args) if args.len() == 2 && args[0] == model => Some(t_::apps(
+            t_::c("PSigma.fst", levels),
+            args.into_iter().cloned().chain([at]),
+        )),
         _ => None,
     }
 }
