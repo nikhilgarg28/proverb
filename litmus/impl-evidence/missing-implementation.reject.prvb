@@ -6,7 +6,7 @@ use std::marker::{Copy, Logical};
 pub trait Measure: Logical {
     logic fn measure(a: Self) -> Nat;
 }
-#[derive(Logical)]
+#[derive(Logical, Copy)]
 pub struct Bare { n: Nat }
 logic fn twice<T: Measure + Copy>(x: T) -> Nat { T::measure(x) + T::measure(x) }
 logic fn at_bare(b: Bare) -> Nat { twice(b) } //~ error[P0225]: Measure
