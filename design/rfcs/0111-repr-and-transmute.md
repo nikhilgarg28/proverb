@@ -1,6 +1,6 @@
 # RFC 0111: Fixed layouts and transmute
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/repr-and-transmute.md
 - **Supersedes:** none
 
@@ -14,16 +14,16 @@ bytes are a value of the target, which the compiler finds by itself when
 every run of bytes is one, and no unsafe code is involved.
 
 This is the second phase that RFC 0082 planned. It adds rules and changes
-the text of `trust.layout`, `mem.layout` and `types.struct`. It also relaxes
-`fn.contract.determined` (RFC 0003), so that a type a contract names only in
-proofs may come from a call's context. It depends on
+the text of `trust.layout`, `mem.layout` and `types.struct`. It also corrects
+`fn.contract.determined` (RFC 0003), which kept a type parameter that a contract
+names from being inferred. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112, now accepted, specifies.
 
 PR 600, a draft, builds its `align(..)` with `const` parameters, for a block of
 bytes with a size and an alignment. Nothing else in it has been built or run.
-Its choices are T1 to T11 in the issue. The text below takes the owner's
-answers, and the recommended one to T9, which is open. The rules are in
+Its choices are T1 to T11 in the issue, and the text below takes the owner's
+answers. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -284,7 +284,7 @@ fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
     gives(..);       // `Ok` of the value of the bytes, or `Err(self)` where they are not valid
 ```
 
-The target is written at the call or comes from its context (choice T9, open):
+The target is written at the call or comes from its context (choice T9):
 
 ```proverb
 let x: f32 = n.transmute();        // from the binding
@@ -292,14 +292,25 @@ let x = n.transmute<f32>();        // written
 let x = n.transmute();             // reject, if no later use says which type
 ```
 
-RFC 0003 refuses the first line today. `B` is in the contract and in no
-parameter, and `fn.contract.determined` takes nothing in a contract from the
-type a call's context expects. Without its contract, the same method would
-check. The rule keeps which permission a call uses from depending on the
-context, and a proof uses no permission. So the rule gains an exception, for
-every function: a type parameter that is in the result's type, and in no
-entry of the contract but proofs, is inferred as if there were no contract. A
-`parse` that promises something about its result gains by it as well.
+Today the compiler refuses the first line. `B` is in the contract and in no
+parameter, and `fn.contract.determined` (RFC 0003) says that such a parameter
+is never taken "from an expected type". Without its contract, the same method
+checks. The rule is there so that the permissions and proofs a caller happens
+to hold never choose what an entry of `needs` or `gives` means. A type that the
+program has written, at the call or where the result goes, is not such a
+choice, and the owner did not mean the rule to refuse it. So the words are
+corrected, for every function and for logical parameters too:
+
+- a parameter that the call leaves out is inferred as if there were no contract,
+  and the types of the entries follow from it;
+- the permissions and proofs in scope still never fix one, even if only one would
+  fit.
+
+A `parse` or a `collect` that promises something about its result gains by this
+as well. One recorded example expects the refusal,
+`litmus-packages/fn-determined/expected-result-does-not-fix.reject.json`, and
+two tests of the compiler read it. The build replaces it by
+`litmus/fn-contract/result-index-from-context.accept.prvb`.
 
 An inferred target follows the context when that changes. If a field goes from
 `f32` to `i32`, `Sample { level: n.transmute() }` still checks, and gives
@@ -508,8 +519,8 @@ by byte unless it asks to.
 | `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
 | `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
 | `logic.unfold.lookup` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
-| `fn.contract.determined` | `litmus/transmute/target-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb`, `litmus/fn-contract/needed-permission-not-from-context.reject.prvb` |
-| `fn.contract.determined.gives` | `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/needed-permission-not-from-context.reject.prvb` |
+| `fn.contract.determined` | `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
+| `fn.contract.determined.gives` | `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb` |
 | `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
 ## Interactions
@@ -517,7 +528,7 @@ by byte unless it asks to.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `repr` and tag values are new in declarations. The derives are part of a type's public interface: removing one, or changing the fields of a type that has one, breaks clients. |
-| Contracts, logic and proofs | A call may leave out a type that a contract names only in proofs, where its context gives it, for every function. Three classes with logical members, and two steps of `logic.hole.laws` that run only on a goal `B::valid(..)`. |
+| Contracts, logic and proofs | For every function, a call may leave out a parameter that its contract names, where the result's expected type or use gives it. Three classes with logical members, and two steps of `logic.hole.laws` that run only on a goal `B::valid(..)`. |
 | Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
 | Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
 | Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
@@ -573,9 +584,7 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T9, whether the target may come from a call's context, is open in
-[the issue](../../issues/repr-and-transmute.md). The others are settled.
-The build, in order:
+None. The build, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
    of PR 463). `u64` is aligned to 4 on i686 and `u128` to 8 on s390x, for
@@ -589,7 +598,7 @@ The build, in order:
 4. The size of `Self` in a trait's logic fn, which the build of RFC 0112 refuses
    today (P0300), indexing a snapshot of an array, and calling a trait's method on
    an array.
-5. The exception in `fn.contract.determined`, then `transmute` in Core and the
+5. The correction to `fn.contract.determined`, then `transmute` in Core and the
    backends, the two steps of a hole on top of RFC 0104's build (PR 518), and
    `try_transmute`. The check of std is timed before and after the steps.
 6. The views. The Lean machine model has their proofs on the branch of PR 463.

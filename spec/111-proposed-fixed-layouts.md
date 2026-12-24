@@ -1,7 +1,7 @@
 # 111. Proposed: fixed layouts, valid bytes and transmute (RFC 0111)
 
 **Every rule in this chapter is from
-[RFC 0111](../design/rfcs/0111-repr-and-transmute.md), a draft. None is
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md), proposed. None is
 on main. PR 600 builds `layout.repr.align`.** It builds on
 [chapter 82](82-proposed-machine-model.md), whose `mach.value.size` (RFC 0112) gives
 the size and the alignment of every type.
@@ -319,9 +319,9 @@ trait IntoBytes {
 
 It consumes the receiver and runs no destructor, and neither type has one. It
 copies bytes at most. The target `B` is written at the call, or comes from its
-context, as for a function without a contract (`fn.contract.determined`, as
-amended below). Where the sizes are known and differ, the error gives both and
-names the target.
+context, as for any generic function (`fn.contract.determined`, as amended
+below). Where the sizes are known and differ, the error gives both and names the
+target.
 
 ```
 let x: f32 = 1u32.transmute();               // the f32 with these bits, 1.4e-45
@@ -460,18 +460,29 @@ know the address.
 
 ## Amended rules
 
-`fn.contract.determined`: "and not from an expected type" gains: "The exception is
-a type parameter that occurs in the type of the function's result, and in no
-entry of `needs` or `gives` but proofs, `@(P)`, nor in another parameter's
-default. Where the call fixes it in neither way and it has no default, its type
-is found as for a function without a contract, from the type the result must
-have or from how the result is used. Such an entry only states what must be
-proved or what is known. Which permission a call uses never depends on the
-call's context."
+`fn.contract.determined`: the type of an entry is determined by "what a call writes,
+and by nothing in scope" becomes "what the program writes, and by nothing in
+scope". For an explicit parameter, "Where it does neither and the declaration
+gives a default, the parameter is the default. It is never taken from what the
+call does not write: not from a permission found in scope, and not from an
+expected type" becomes "Where it does neither, the parameter is inferred as for a
+function without a contract, from the type the result must have or from how the
+result is used. Where that fixes nothing either and the declaration gives a
+default, the parameter is the default. It is never taken from the permissions or
+proofs in scope, however few would fit."
 
-`fn.contract.determined.gives`: "that occurrence cannot fix it from an expected
-type" gains "unless it is a type parameter that the entries mention only in
-proofs (`fn.contract.determined`)".
+`fn.contract.determined.gives`: "If its only ordinary occurrence is in the result
+type, that occurrence cannot fix it from an expected type. The call fixes it
+under `fn.contract.determined`" becomes "If its only ordinary occurrence is in the
+result type, a call may write it or leave it to the type expected of the result
+(`fn.contract.determined`)".
+
+```
+fn make<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { .. }
+
+fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { make() }    // accept: the result says k
+fn dropped<k: Lifetime>() needs(&Alive<k>) { make(); }                 // reject: only the scope has a k
+```
 
 `types.struct`: "an ordinary struct has implementation-defined layout" gains
 "unless it has a `repr` (`layout.repr`)".

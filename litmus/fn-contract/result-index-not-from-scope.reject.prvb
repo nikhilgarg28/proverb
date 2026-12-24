@@ -1,0 +1,19 @@
+//~ question: Is a lifetime that the contract names taken from the one permission in scope that would fit?
+//~ spec: fn.contract.determined, fn.contract.determined.gives
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn make<k: Lifetime>() -> Ref<k, u32>
+    needs(&Alive<k>)
+{
+    loop {}
+}
+
+fn caller<k: Lifetime>()
+    needs(&Alive<k>)
+{
+    let _r = make(); //~ error[P0201]: must supply an explicit argument for k
+}
+
+fn main() {}

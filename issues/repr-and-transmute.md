@@ -22,7 +22,7 @@ these choices.
 | T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
-| T9 | How a call of `transmute` gets its types | A method whose target is written or comes from the context, `let x: f32 = n.transmute()`; RFC 0003 is relaxed for types that a contract names only in proofs | open |
+| T9 | How a call of `transmute` gets its types | A method whose target is written or comes from the context, `let x: f32 = n.transmute()`; RFC 0003 is corrected, since it was only to keep the caller's scope from choosing | the owner's choice, 2026-12-24 05:59Z and 06:12Z |
 | T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
 | T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
 
@@ -170,10 +170,6 @@ What was tried on the compiler of PR 463:
   call cannot write that parameter.
 - Written targets, `n.transmute<f32>()`, check today with a contract.
 
-The exception is only for type parameters. A logical parameter such as a
-lifetime stays as it is
-(`litmus-packages/fn-determined/expected-result-does-not-fix.reject.json`).
-
 The examples were run on the compiler of PR 463 with stand-in declarations of these
 methods, which have no contract. The target is found from the function's result, a
 binding, an argument, a field and a later use. That compiler still refuses, with
@@ -181,3 +177,23 @@ P0300 or P0200, three forms that the build needs:
 - a method of a trait called on an array, `packet.transmute()`;
 - a trait method that gives a borrow, called through a bound (`T: IntoBytes`);
 - a body in the trait itself for a method that gives a borrow.
+
+### 2026-12-24 06:12Z, the owner on T9 and RFC 0003
+The draft had proposed an exception in `fn.contract.determined` for types that a
+contract names only in proofs. The owner's understanding of RFC 0003 is that an
+entry's type is never inferred from the caller's scope, and that a type fixed by
+something the user has written somewhere, through inference, is fair game. The
+rule was about `needs`, and not about basic generic type parameters.
+
+So the rule's words "and not from an expected type" go, for every parameter and
+every entry, permissions included. What was checked:
+- Without a contract, today's compiler infers a logical parameter from the
+  expected type as well, a lifetime and a `Nat` index. With `needs(&Alive<k>)` the
+  same call is refused.
+- Of the reject examples of `fn.contract.determined`, one depends on those words,
+  `fn-determined/expected-result-does-not-fix`. The build replaces it, since
+  tests of the compiler read the file. In the others nothing but the scope
+  could fix the parameter, and they stay rejected.
+- The words were recorded with the rule on 2026-12-02 (issue
+  [fungible-contracts](fungible-contracts.md)). The decision
+  `call-never-infers-generics-from-needs` speaks of the scope alone.
