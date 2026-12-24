@@ -25,7 +25,7 @@ if len(signatures) != 22 or "".join(declarations).split() != "".join(signatures)
 
 IMPORT = """
 use std::logical::{
-    List, Model, ModelOf, kept, length, modify, read_at, snapshots, sym, take_list, written,
+    List, Model, ModelOf, kept, length, modify, read_at, snapshots, subst, sym, take_list, written,
 };
 use std::ops::{Assurance, Index, IndexMut};
 use std::result::Result::{Err, Ok};
@@ -176,11 +176,7 @@ impl Index<usize> for Cell {
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
     {
-        let h = prove!(Self::in_bounds(self, i) === unfold!(Self::in_bounds(self, i)));
-        let ok: @(Self::in_bounds(self, i)) = {
-            rewrite Self::in_bounds(self, i) => unfold!(Self::in_bounds(self, i)) by h;
-            _
-        };
+        let ok: @(Self::in_bounds(self, i)) = prove!(unfold!(Self::in_bounds(self, i)));
         let v = prove!(Self::index_value(self, i, ok) === unfold!(Self::index_value(self, i, ok)));
         self.value # (ok, sym(v))
     }

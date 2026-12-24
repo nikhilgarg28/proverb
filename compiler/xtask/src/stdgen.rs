@@ -86,7 +86,7 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv, ExactEquiv, TotalOrder, ModelOf, sym};\n\
+         use std::logical::{PartialEquiv, Equiv, ExactEquiv, TotalOrder, ModelOf, subst};\n\
          use std::option::Option;\n\
          use std::proof::Goal;\n\
          \n\
