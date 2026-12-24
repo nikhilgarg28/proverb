@@ -66,7 +66,6 @@ logic-decide/named-condition.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103

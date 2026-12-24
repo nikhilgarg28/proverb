@@ -13,6 +13,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
+#[test]
 fn a_loop_indexes_beside_its_counter() {
     assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
 }
@@ -20,6 +25,11 @@ fn a_loop_indexes_beside_its_counter() {
 #[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }
 
 #[test]
@@ -312,13 +322,28 @@ fn facts_that_a_proof_does_not_need_do_not_slow_it() {
 }
 
 #[test]
+fn a_match_on_two_enums_proves_each_answer() {
+    assert_source_returns_42(include_str!("source-runs/match-on-two-enums.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
 
 #[test]
+fn a_tuple_type_names_a_local() {
+    assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
+}
+
+#[test]
 fn generic_while_conditions_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
+}
+
+#[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
 }
 
 #[test]
@@ -377,6 +402,11 @@ fn a_remainder_by_one_subtraction_is_the_remainder() {
 }
 
 #[test]
+fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
+    assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
+}
+
+#[test]
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
 }
@@ -384,6 +414,11 @@ fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
 #[test]
 fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
     assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
 /// A definition adds only what it says: the bound is exact, and a variable
@@ -524,6 +559,11 @@ fn array_fills_store_the_value_in_every_element() {
 #[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
+
+#[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
 }
 
 #[test]
