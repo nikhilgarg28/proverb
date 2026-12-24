@@ -21,6 +21,7 @@ use super::{
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Term, stored};
 use crate::runtime_model;
+use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -243,44 +244,59 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
 }
 
 /// An open kernel term under the binders `names` (the last innermost) as
-/// a term of the logic: its free indices name those binders.
-fn embed_named_id(st: &mut Store, t: Tm, names: &[String], depth: u32) -> Tm {
-    if st.info(t.0).loose() <= depth {
-        return t;
-    }
-    match st.tm_view(t) {
-        View::Bound { i } if i >= depth => {
+/// a term of the logic: its free indices name those binders. A part the
+/// term repeats is read once.
+fn embed_named_id(st: &mut Store, t: Tm, names: &[String]) -> Tm {
+    fn go(
+        st: &mut Store,
+        t: Tm,
+        names: &[String],
+        depth: u32,
+        memo: &mut FxMap<(Tm, u32), Tm>,
+    ) -> Tm {
+        if st.info(t.0).loose() <= depth {
+            return t;
+        }
+        let view = st.tm_view(t);
+        if let View::Bound { i } = view {
+            // looser than `depth`, so free
             let j = (i - depth) as usize;
-            match names.len().checked_sub(j + 1) {
+            return match names.len().checked_sub(j + 1) {
                 Some(k) => mk::var(st, &names[k]),
                 None => t,
+            };
+        }
+        if let Some(&r) = memo.get(&(t, depth)) {
+            return r;
+        }
+        let r = match view {
+            View::App { f, a } => {
+                let f = go(st, f, names, depth, memo);
+                let a = go(st, a, names, depth, memo);
+                app(st, f, a)
             }
-        }
-        View::App { f, a } => {
-            let (f, a) = (
-                embed_named_id(st, f, names, depth),
-                embed_named_id(st, a, names, depth),
-            );
-            app(st, f, a)
-        }
-        View::Lam { domain, body } => {
-            let d = embed_named_id(st, domain, names, depth);
-            let b = embed_named_id(st, body, names, depth + 1);
-            mk::lam(st, d, b)
-        }
-        View::Pi { domain, body } => {
-            let d = embed_named_id(st, domain, names, depth);
-            let b = embed_named_id(st, body, names, depth + 1);
-            mk::pi(st, d, b)
-        }
-        View::LetE { ty, value, body } => {
-            let ty = embed_named_id(st, ty, names, depth);
-            let v = embed_named_id(st, value, names, depth);
-            let b = embed_named_id(st, body, names, depth + 1);
-            mk::let_e(st, ty, v, b)
-        }
-        _ => t,
+            View::Lam { domain, body } => {
+                let d = go(st, domain, names, depth, memo);
+                let b = go(st, body, names, depth + 1, memo);
+                mk::lam(st, d, b)
+            }
+            View::Pi { domain, body } => {
+                let d = go(st, domain, names, depth, memo);
+                let b = go(st, body, names, depth + 1, memo);
+                mk::pi(st, d, b)
+            }
+            View::LetE { ty, value, body } => {
+                let ty = go(st, ty, names, depth, memo);
+                let v = go(st, value, names, depth, memo);
+                let b = go(st, body, names, depth + 1, memo);
+                mk::let_e(st, ty, v, b)
+            }
+            _ => t,
+        };
+        memo.insert((t, depth), r);
+        r
     }
+    go(st, t, names, 0, &mut FxMap::default())
 }
 
 pub(crate) fn kc(name: &str, levels: &[u32]) -> Term {
@@ -4289,7 +4305,7 @@ impl<'p> Kernel<'p> {
                 Ok(((w != lowered).then_some(w), scope.names.to_vec()))
             })
             .ok()?;
-        Some(embed_named_id(st, w?.into(), &names, 0))
+        Some(embed_named_id(st, w?.into(), &names))
     }
 
     /// `t` as the kernel reads it, written back: a tuple's model as the
@@ -4304,7 +4320,7 @@ impl<'p> Kernel<'p> {
                 Ok((lowered, scope.names.to_vec()))
             })
             .ok()?;
-        Some(embed_named_id(st, w.into(), &names, 0))
+        Some(embed_named_id(st, w.into(), &names))
     }
 
     /// Search can try a single unfolding at a saturated transparent
@@ -4341,7 +4357,7 @@ impl<'p> Kernel<'p> {
                 Ok((w, scope.names.to_vec()))
             })
             .ok()?;
-        Some(embed_named_id(st, w.into(), &names, 0))
+        Some(embed_named_id(st, w.into(), &names))
     }
 
     /// `t` as the kernel spells it, snapshot types as their runtime models.
@@ -4351,7 +4367,7 @@ impl<'p> Kernel<'p> {
                 Ok((interned(ids, env, scope, t)?, scope.names.to_vec()))
             })
             .ok()?;
-        Some(embed_named_id(st, a.into(), &names, 0))
+        Some(embed_named_id(st, a.into(), &names))
     }
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
@@ -4364,7 +4380,7 @@ impl<'p> Kernel<'p> {
                 Ok((a, w, scope.names.to_vec()))
             })
             .ok()?;
-        Some((embed_named_id(st, a.into(), &names, 0), w))
+        Some((embed_named_id(st, a.into(), &names), w))
     }
 
     /// The weak head normal form of `t` under `l`, named definitions
@@ -4377,7 +4393,7 @@ impl<'p> Kernel<'p> {
                 Ok((env.whnf_id_here(lowered)?, scope.names.to_vec()))
             })
             .ok()?;
-        Some(embed_named_id(st, w.into(), &names, 0))
+        Some(embed_named_id(st, w.into(), &names))
     }
 
     /// The universe the type `t` is in, under `l`; `None` when the kernel
@@ -4440,7 +4456,7 @@ impl<'p> Kernel<'p> {
         let motive = mk::lam(st, a_ty, motive);
         let rec = c(st, "Eq.rec", &[u, w_univ]);
         let term = apps(st, rec, [a_ty, a, motive, w, b, h]);
-        Ok(embed_named_id(st, term, &names, 0))
+        Ok(embed_named_id(st, term, &names))
     }
 
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
