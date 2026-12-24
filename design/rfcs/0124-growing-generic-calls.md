@@ -247,8 +247,8 @@ doesn't change that.
 ## Alternatives
 
 - **Keep today's rule.** Iterator chains then need another design, such as a step that
-  may give nothing. It stayed 7 to 23 times slower than
-  Rust for `chain` and `flat_map` in the measurements behind the owner's
+  may give nothing. It stayed 7 to 23 times slower than Rust for `chain` and
+  `flat_map` in the measurements behind the owner's
   [choice](../decisions/adapters-fold-as-in-rust.md).
 - **Allow growth where the receiver shrinks**, judged by form. This accepts `Map`
   above. It rejects an iterator whose own `fold` builds another chain
