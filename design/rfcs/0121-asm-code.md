@@ -1,6 +1,6 @@
 # RFC 0121: Asm code
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/asm-code.md
 - **Supersedes:** none
 
