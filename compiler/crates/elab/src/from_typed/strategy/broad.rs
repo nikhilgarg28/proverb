@@ -15,16 +15,17 @@
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, unshift};
+use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
+use super::super::linear::prove_id as linear;
+use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
-    Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_const, bool_eq, bool_value,
-    each, eq_at, eq_parts, has_loose, head, head_const, is_const, konst, lets, negation, occurs, pi,
-    plain_parts, spine, tm,
+    Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each, eq_at,
+    eq_parts, head, head_const, is_const, konst, lets, negation, occurs, pi, plain_parts, spine,
+    tm,
 };
-use super::facts::{constructors_differ, injections_of, linear, prop, prop_of};
 use super::run::{Machine, R};
 use super::term::{Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced};
 use super::{Equation, Fact, Gives, GoalId, Host, condition};
@@ -282,12 +283,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         self.spelled_in(&mut b.spellings, t, &mut FxMap::default())
     }
 
-    fn spelled_in(
-        &mut self,
-        spellings: &mut FxMap<Tm, Tm>,
-        t: Tm,
-        done: &mut FxMap<Tm, Tm>,
-    ) -> Tm {
+    fn spelled_in(&mut self, spellings: &mut FxMap<Tm, Tm>, t: Tm, done: &mut FxMap<Tm, Tm>) -> Tm {
         if !self.spells(t) {
             return t;
         }
@@ -338,9 +334,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         }
         let found = match self.st().tm_view(t) {
             View::Var { .. } => self.conditions.contains_key(&t),
-            View::App { f, a } => {
-                self.logic().holds_proof(t) || self.spells(f) || self.spells(a)
-            }
+            View::App { f, a } => self.logic().holds_proof(t) || self.spells(f) || self.spells(a),
             View::IsBool { t, .. } => self.spells(t),
             View::Lam { domain, body } | View::Pi { domain, body } => {
                 self.spells(domain) || self.spells(body)
@@ -1168,9 +1162,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
                 (None, Some(_)) => {
                     // the other way round
                     let st = self.st();
-                    let flip = |(i, h): &(usize, Tm)| {
-                        (*i, Along::new(nat, xs[*i], ys[*i], *h).back(st).h)
-                    };
+                    let flip =
+                        |(i, h): &(usize, Tm)| (*i, Along::new(nat, xs[*i], ys[*i], *h).back(st).h);
                     let equal: Vec<_> = equal.iter().map(flip).collect();
                     return self.congruent(b, sort, y, x, &equal);
                 }

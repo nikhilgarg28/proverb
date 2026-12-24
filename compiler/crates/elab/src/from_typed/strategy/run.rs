@@ -11,12 +11,13 @@
 //! stack of the compiler, and both are bounded by the count of work.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use num_bigint::BigUint;
 use num_traits::Zero;
 use proverb_core::proof_kernel::Term;
 
-use super::super::opening::Constructors;
+use super::opening::Constructors;
 
 /// How much work one run may do: evaluation steps, and what its built-in
 /// steps charge.
@@ -209,7 +210,7 @@ pub(super) trait Host {
     fn local(&mut self, id: u32) -> R<Term>;
     /// The body of a logic fn, or the value of another definition.
     fn body(&mut self, name: &str) -> R<Term>;
-    fn constructors(&mut self, ty: &str) -> Option<Constructors>;
+    fn constructors(&mut self, ty: &str) -> Option<Rc<Constructors>>;
 }
 
 #[derive(Default)]
@@ -396,14 +397,14 @@ impl Machine {
             _ => {}
         }
         if let Some((ty, last)) = name.rsplit_once('.')
-            && let Some(of) = built_in(ty).or_else(|| host.constructors(ty))
+            && let Some(of) = built_in(ty).map(Rc::new).or_else(|| host.constructors(ty))
         {
             if last == "rec" {
                 let before = of.params + 1;
                 let arms: Vec<_> = of
                     .each
-                    .into_iter()
-                    .map(|(name, fields)| (self.global(&name), fields))
+                    .iter()
+                    .map(|(name, fields)| (self.global(name), fields.clone()))
                     .collect();
                 let arity = before + arms.len() + 1;
                 let arms = arms.into();

@@ -35,6 +35,28 @@ fn proof_search_cannot_supply_a_data_argument() {
     }
 }
 
+/// Each part of a `&&` fact is known, however deep it stands
+/// (`logic.hole.fact`): `a && b && ..` nests once for each part.
+#[test]
+fn every_part_of_a_long_conjunction_is_known() {
+    let given = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool";
+    for (part, known) in [("a", true), ("d", true), ("f", true), ("g", false)] {
+        for fact in [
+            "a && b && c && d && e && f",
+            "a && (b && (c && (d && (e && f))))",
+        ] {
+            let source = format!("logic fn part({given}, h: @({fact})) -> @({part}) {{ _ }}");
+            let report = litmus::report(&source);
+            let codes: Vec<_> = report.all().map(|e| e.code.clone()).collect();
+            assert_eq!(
+                codes,
+                if known { vec![] } else { vec!["P0312"] },
+                "{source}"
+            );
+        }
+    }
+}
+
 /// Decision 1 (`logic.decide`): a condition in logic is a `bool`. 026921's
 /// `if n === 0` is rejected with a fix-it; its migration `decide!(n === 0)`
 /// checks, and each branch knows the decision. A proposition with no

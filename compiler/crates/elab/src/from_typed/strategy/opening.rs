@@ -2,11 +2,47 @@
 //! [`super::super::opening`] does on trees for `unfold!`.
 
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, subst, unshift};
+use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
-use super::super::term::{Along, Tm, abstract_term, app, beta_head, has_loose, spine, tm};
+use super::super::term::{Along, Tm, abstract_term, beta_head, has_loose, spine, tm};
 use super::term::{Logic, apps};
+
+/// What a `match` reads of a logical struct or enum.
+pub(super) struct Constructors {
+    /// How many parameters the type has.
+    pub params: usize,
+    /// Each constructor and which of its fields are of the type itself.
+    pub each: Vec<(String, Vec<bool>)>,
+}
+
+impl Constructors {
+    /// Those of an inductive type of the kernel.
+    pub fn of_inductive(ty: &Inductive) -> Constructors {
+        fn recursive(mut t: &Term, ty: &str) -> bool {
+            while let Term::App { r#fn, .. } = t {
+                t = r#fn;
+            }
+            matches!(t, Term::Constant { name, .. } if name == ty)
+        }
+        let each = ty.ctors.iter().map(|ctor| {
+            let (mut t, mut fields) = (&ctor.r#type, vec![]);
+            while let Term::Pi { domain, body } = t {
+                fields.push(recursive(domain, &ty.name));
+                t = body;
+            }
+            (
+                ctor.name.clone(),
+                fields.split_off((ty.params as usize).min(fields.len())),
+            )
+        });
+        Constructors {
+            params: ty.params as usize,
+            each: each.collect(),
+        }
+    }
+}
 
 /// How many head reductions an opening takes at most.
 const STEPS: usize = 64;
@@ -85,13 +121,7 @@ impl Logic<'_, '_> {
 
 /// `t` with each part that is `body` at some arguments (`body` under `arity`
 /// binders, the definition's parameters) written as `f` at them.
-fn fold(
-    st: &mut Store,
-    t: Tm,
-    f: Tm,
-    (body, arity): (Tm, u32),
-    done: &mut FxMap<Tm, Tm>,
-) -> Tm {
+fn fold(st: &mut Store, t: Tm, f: Tm, (body, arity): (Tm, u32), done: &mut FxMap<Tm, Tm>) -> Tm {
     if let Some(u) = done.get(&t) {
         return *u;
     }
@@ -128,13 +158,7 @@ fn fold(
 /// `t` is pattern `p`, both under `e` binders of the pattern's own and
 /// `p` under the `arity` parameters outside them, with `found` the
 /// parameters' values so far, each outside the `e` binders.
-fn matches(
-    st: &mut Store,
-    p: Tm,
-    t: Tm,
-    (arity, e): (u32, u32),
-    found: &mut [Option<Tm>],
-) -> bool {
+fn matches(st: &mut Store, p: Tm, t: Tm, (arity, e): (u32, u32), found: &mut [Option<Tm>]) -> bool {
     if !has_loose(st, p) {
         return p == t;
     }

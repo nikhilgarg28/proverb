@@ -5,17 +5,17 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, map_free, mk, shift, subst};
+use proverb_core::chapter13::terms::{Terms, View, instantiate, is_tm, map_free, mk, shift, subst};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::{Id, Store, Sym};
 
-use super::super::opening::Constructors;
+use super::super::search::{has_type, prop};
 use super::super::term::{
     Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, occurs,
     spine, tm, under,
 };
 use super::Equation;
-use super::facts::{has_type, prop};
+use super::opening::Constructors;
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
 
@@ -423,11 +423,7 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     /// The first part of `t`, outermost and then leftmost, that `f` gives
     /// something for. It is asked once for each.
-    pub fn first<T>(
-        &mut self,
-        t: Tm,
-        f: &mut dyn FnMut(&mut Self, Tm) -> Option<T>,
-    ) -> Option<T> {
+    pub fn first<T>(&mut self, t: Tm, f: &mut dyn FnMut(&mut Self, Tm) -> Option<T>) -> Option<T> {
         self.first_in(t, &mut FxMap::default(), f)
     }
 
@@ -661,8 +657,8 @@ struct Replacing<'s, 'a, 'p> {
     left: Tm,
     value: Tm,
     equal: Tm,
-    /// [`Self::mentioned`] of the terms asked for.
-    mentions: FxMap<Tm, bool>,
+    /// [`Self::mentioned`] of what was asked for, and of its parts.
+    mentions: FxMap<Id, bool>,
 }
 
 impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
@@ -692,14 +688,19 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
 
     /// Whether something in `t` would be replaced.
     fn mentioned(&mut self, t: Tm) -> bool {
+        self.mentioned_in(t.0)
+    }
+
+    /// [`Self::mentioned`] of a term, or of the shape in one.
+    fn mentioned_in(&mut self, t: Id) -> bool {
         if let Some(known) = self.mentions.get(&t) {
             return *known;
         }
-        let mut mentions = self.found(t);
+        let mut mentions = is_tm(self.logic.st, t) && self.found(t.into());
         let mut parts = vec![];
-        self.logic.st.children(t.0, &mut |part| parts.push(part));
+        self.logic.st.children(t, &mut |part| parts.push(part));
         for part in parts {
-            mentions = mentions || self.mentioned(part.into());
+            mentions = mentions || self.mentioned_in(part);
         }
         self.mentions.insert(t, mentions);
         mentions

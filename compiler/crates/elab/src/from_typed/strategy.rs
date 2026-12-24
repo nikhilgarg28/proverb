@@ -17,7 +17,6 @@
 //! the one that is due, or a part of one that a step takes apart.
 
 mod broad;
-mod facts;
 mod opening;
 mod run;
 mod show;
@@ -27,22 +26,20 @@ use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
-use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk, subst};
+use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
 use proverb_core::chapter13::tree::{app as applied, apps as applied_to, nat};
 use proverb_core::proof_kernel::Term;
 use proverb_store::terms::Store;
 
 use c::TmTree as Tree;
 
-use super::holes;
-use super::opening::Constructors;
-use super::search::{self, ProofSearch};
+use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
-    Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const, konst,
-    lets, occurs, pi, spine, tm,
+    Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const,
+    konst, lets, occurs, pi, spine, tm,
 };
-use facts::{has_type, prop, prop_of};
-use opening::Defined;
+use super::{holes, linear, trees};
+use opening::{Constructors, Defined};
 use run::{List, Machine, R, Stop, Thunk, Value};
 use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced};
 
@@ -87,7 +84,7 @@ pub(super) fn declared(item: &str, path: &str, domains: &[Tree], result: &Tree) 
     if !path.ends_with(&format!("::{name}")) || domains.len() != *arity {
         return None;
     }
-    let value = match search::spine(result)? {
+    let value = match trees::spine(result)? {
         ("std::option::Option.model", _, of) => {
             applied_to(c::tree::c(NONE, &[]), of.into_iter().cloned())
         }
@@ -219,6 +216,11 @@ impl Equation {
     fn along(&self) -> Along {
         Along::new(self.ty, self.left, self.right, self.proof)
     }
+
+    fn states(&self, st: &mut Store) -> Tm {
+        let (ty, left, right) = (self.ty, self.left, self.right);
+        tm!(st, ["Eq" @[1] ty left right])
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -321,14 +323,14 @@ pub(super) fn prove(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
-        Some(LINEAR) => match facts::linear(k, st, l, want, search.plans()) {
+        Some(LINEAR) => match linear::prove_id(k, st, l, want, search.plans()) {
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
         // an answer about the program's own definitions is a guess of
         // `by_compute`, for the kernel to judge
         Some(COMPUTE) => {
-            match facts::by_compute(st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
+            match by_compute(st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
                 Some(proof) => return Ok(proof),
                 None => Some(("compute", None)),
             }
@@ -336,8 +338,7 @@ pub(super) fn prove(
         _ => None,
     };
     if st.info(strategy.0).has_hole() || st.info(strategy.0).has_now() {
-        let open = c::tree::tree(st, strategy);
-        let filled = holes::fill_with(search, k, st, l, &open).map_err(|e| match e {
+        strategy = holes::fill_with(search, k, st, l, strategy).map_err(|e| match e {
             holes::Unfilled::Unproved { why: Some(why), .. } => why,
             _ => Why::Strategy(Box::new(Unfound {
                 hole: id,
@@ -348,7 +349,6 @@ pub(super) fn prove(
                 help: "Establish the fact before the strategy, or write its proof.".into(),
             })),
         })?;
-        strategy = c::tree::id(st, &filled);
     }
     let (within, locals) = mk::spine(st, *place);
     let within = mk::as_const(st, within).and_then(|name| name.strip_prefix(WITHIN));
@@ -705,7 +705,7 @@ impl Host<'_, '_> {
     /// A proof of `want` as `_` finds it where `goal` stands.
     fn check(&mut self, l: &Context, want: Tm) -> Option<Tm> {
         let (k, st) = (self.logic.k, &mut *self.logic.st);
-        facts::check(self.search, k, st, l, &prop(want))
+        self.search.check(k, st, l, &prop(want))
     }
 
     /// The value of the condition `t`, and the proof of `t = value`.
@@ -1094,10 +1094,7 @@ impl Host<'_, '_> {
     fn case(&mut self, goal: GoalId, c: Tm, holds: bool) -> Option<GoalId> {
         let l = self.goals[goal.0].l.clone();
         let of = konst(self.logic.st, "Bool");
-        if !closed(self.logic.st, c)
-            || !self.in_scope(goal, c)
-            || !self.logic.has_type(&l, c, of)
-        {
+        if !closed(self.logic.st, c) || !self.in_scope(goal, c) || !self.logic.has_type(&l, c, of) {
             return None;
         }
         let x = self.fresh();
@@ -1448,8 +1445,7 @@ impl run::Host for Host<'_, '_> {
                 let t = self.term(m, &last, t)?;
                 let fact = t.and_then(|t| {
                     let (domain, body) = pi(self.logic.st, fact.says)?;
-                    if self.logic.is_prop(&last, domain) || !self.logic.has_type(&last, t, domain)
-                    {
+                    if self.logic.is_prop(&last, domain) || !self.logic.has_type(&last, t, domain) {
                         return None;
                     }
                     let says = instantiate(self.logic.st, body, t);
@@ -1501,7 +1497,8 @@ impl run::Host for Host<'_, '_> {
         body.ok_or_else(|| Stop::Closed(name.to_string()))
     }
 
-    fn constructors(&mut self, ty: &str) -> Option<Constructors> {
+    fn constructors(&mut self, ty: &str) -> Option<Rc<Constructors>> {
+        let ty = self.logic.st.sym(ty);
         self.logic.constructors(ty)
     }
 }
@@ -1591,9 +1588,7 @@ impl Host<'_, '_> {
                 if parts.is_empty() {
                     return Ok(option(m, None));
                 }
-                let parts = parts
-                    .into_iter()
-                    .map(|p| Ok(self.proofs[self.id(m, p)?]));
+                let parts = parts.into_iter().map(|p| Ok(self.proofs[self.id(m, p)?]));
                 let parts: Vec<_> = parts.collect::<R<_>>()?;
                 let proof = self.whole(goal, &parts)?;
                 let proof = self.proof_value(m, goal, proof)?;
@@ -1620,13 +1615,13 @@ impl Host<'_, '_> {
             // an answer about the program's own definitions is a guess of
             // `by_compute`, for the kernel to judge
             "compute" => {
-                let proof = facts::by_compute(self.logic.st, want);
+                let proof = by_compute(self.logic.st, want);
                 let proof = proof.filter(|p| self.logic.has_type(&l, *p, want));
                 ("compute", proof)
             }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                let proof = facts::linear(k, st, &l, want, self.search.plans());
+                let proof = linear::prove_id(k, st, &l, want, self.search.plans());
                 ("linear", proof.ok())
             }
             _ => {

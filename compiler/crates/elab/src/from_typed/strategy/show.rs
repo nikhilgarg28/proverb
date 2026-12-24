@@ -5,8 +5,8 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 
+use super::super::search::prop;
 use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
-use super::facts::prop;
 use super::term::{Context, Form, Logic, closed};
 
 /// How tightly the operators of a term bind, the loosest first.

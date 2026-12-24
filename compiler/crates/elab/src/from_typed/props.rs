@@ -23,7 +23,7 @@
 
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
-use super::search::{abstract_var, beta_head};
+use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;
@@ -104,10 +104,12 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
+            let term = c::tree::id(st, ty);
+            let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
                 let form = "a condition whose proofs stand under this form";
                 super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;
+            *ty = c::tree::tree(st, filled);
         }
         filled.inductive()
     }
