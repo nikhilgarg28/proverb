@@ -145,12 +145,19 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for StackBlock<N, ALIGN> {
     type Inside<a: Loc> = Ptr<u8>;
     type Held<a: Loc> = Fresh<a, N, ALIGN, STACK>;
 
-    trusted fn enter(&mut self) -> (a: Loc, p: Ptr<u8>) gives(Self::Held<a>, @(p.loc() === a));
+    logic fn entered<a: Loc>(s: ModelOf<Self>, p: ModelOf<Ptr<u8>>) -> Prop {
+        p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)
+    }
+
+    trusted fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
+        gives(Self::Held<a>, @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)));
     trusted fn exit<a: Loc>(&mut self) needs(Self::Held<a>);
 }
 ```
 
-Each entry gives a new `a`. `exit` runs on every way out of the block
+Each entry gives a new `a`, and the facts that `adopt` needs of the block:
+where the pointer is, and that the size is positive and the alignment a
+power of two. `StaticBlock::acquire` gives the same ones. `exit` runs on every way out of the block
 (RFC 0087) and needs the `Fresh`, so a program that leaves while part of
 the block is in use does not compile:
 

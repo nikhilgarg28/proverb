@@ -21,8 +21,9 @@ r[mem.stack-block]
 `foundation::mem::StackBlock<N, ALIGN>` is `N` uninitialized bytes, aligned
 to `ALIGN`, in the frame of the function that declares it. It implements
 `ScopeMut`. Entering it gives a pointer to the bytes, a new location `a`
-that is the pointer's, and a `Fresh<a, N, ALIGN, STACK>`; leaving it takes
-a `Fresh` of that type. No trusted C declaration takes a `Fresh` whose
+that is the pointer's, a `Fresh<a, N, ALIGN, STACK>`, and the proof that `a`
+is aligned to `ALIGN`, that `N` is positive and that `ALIGN` is a power of
+two; leaving it takes a `Fresh` of that type. No trusted C declaration takes a `Fresh` whose
 origin is `STACK`. A function whose frame is larger than a page writes to
 each page of it in order before its body runs, so a frame that does not fit
 reaches the guard page.
