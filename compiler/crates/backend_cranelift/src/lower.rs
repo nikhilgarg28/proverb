@@ -181,8 +181,8 @@ impl Lower<'_, '_> {
         )
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
-        match self.shared.statics[id] {
-            Some((id, colocated)) => self.data_address(id, colocated),
+        match self.shared.statics.get(id) {
+            Some(&(id, colocated)) => self.data_address(id, colocated),
             None => self.b.ins().iconst(types::I64, 0),
         }
     }
@@ -616,7 +616,7 @@ impl Lower<'_, '_> {
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
                 let ty = self.type_id(f.pointer_type());
-                let r = self.reference(self.shared.functions[id].as_ref().unwrap());
+                let r = self.reference(self.shared.functions.get(id).unwrap());
                 Value {
                     ty,
                     value: self.b.ins().func_addr(types::I64, r),
@@ -1128,7 +1128,7 @@ impl Lower<'_, '_> {
                     })
                     .collect::<Vec<_>>();
                 self.call(
-                    self.shared.functions[*id].as_ref().unwrap(),
+                    self.shared.functions.get(*id).unwrap(),
                     self.shared.p.functions[*id].result,
                     &values,
                 )?
@@ -1572,7 +1572,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         Kind::Trusted(id) => lower.trusted(id)?,
         Kind::Report(id) => {
-            let result = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let result = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let failed = lower
                 .b
                 .ins()
@@ -1588,7 +1588,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             lower.b.ins().return_(&[word]);
         }
         Kind::Entry(id) => {
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &[])?;
             let status = if shared.p.types[f.result.0] == Type::Unit {
                 lower.b.ins().iconst(types::I32, 0)
             } else {
@@ -1599,7 +1599,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         Kind::Export(id) => {
             let args = lower.arguments();
-            let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &args)?;
+            let value = lower.call(shared.functions.get(id).unwrap(), f.result, &args)?;
             lower.return_(value)?;
         }
     }

@@ -2264,13 +2264,19 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&cold)
     );
+    // One for each file of the package, and those of the library's functions.
+    let objects = match backend {
+        "cranelift" => reuse_counts(&cold, "native-object").1,
+        _ => 0,
+    };
     let warm = w.run(&args);
     assert_eq!(warm.status.code(), Some(3), "{}", text(&warm));
     assert_reuse(&warm, "parse-files", 2, 0);
     assert_reuse(&warm, "module-signatures", 2, 0);
     assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {
-        assert_reuse(&warm, "native-object", 3, 0);
+        assert!(objects > 2, "{}", text(&cold));
+        assert_reuse(&warm, "native-object", objects, 0);
     }
 
     w.write("src/support.prvb", support(7));
@@ -2278,7 +2284,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_eq!(changed.status.code(), Some(7), "{}", text(&changed));
     assert_reuse(&changed, "typed-body", 2, 1);
     if backend == "cranelift" {
-        assert_reuse(&changed, "native-object", 2, 1);
+        assert_reuse(&changed, "native-object", objects - 1, 1);
         assert_reuse(&changed, "native-functions", 1, 1);
     }
     let alternate = w.run(&["run", "--backend", backend, "--cfg", "alternate"]);

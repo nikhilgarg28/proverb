@@ -865,63 +865,96 @@ pub(crate) fn cranelift_objects(
         );
     }
     encode(&mut context, &format!("{:?}", prepared.options().bindings));
-    let (mut reused, mut recomputed) = (0, 0);
-    let (mut reused_functions, mut compiled_functions) = (0, 0);
-    let mut files = Vec::new();
+    // A module or the generated functions can be most of a program, so no
+    // object holds more than some functions.
+    const LIMIT: usize = 256;
+    let mut pieces = Vec::new();
     for (module, functions) in groups {
+        let mut functions = functions.into_iter().peekable();
+        for piece in 0.. {
+            let part: BTreeSet<_> = functions.by_ref().take(LIMIT).collect();
+            pieces.push((module, piece, part));
+            if functions.peek().is_none() {
+                break;
+            }
+        }
+    }
+    let parts = proverb_backend_cranelift::ObjectParts::new(prepared, native, entry)
+        .map_err(backend_error)?;
+    struct Object {
+        bytes: Vec<u8>,
+        output: Option<proverb_backend_cranelift::Output>,
+        cache_ms: [f64; 2],
+    }
+    let threads = proverb_work::workers(prepared.options().threads);
+    let emit = |at: usize| -> Result<Object> {
+        let (module, piece, functions) = &pieces[at];
         let part = proverb_backend_cranelift::ObjectPart {
-            functions: &functions,
-            defines_statics: module == GENERATED,
+            functions,
+            defines_statics: (*module, *piece) == (GENERATED, 0),
         };
-        let entry = entry.filter(|e| functions.contains(&e.function()));
         let mut key = context.clone();
-        encode(&mut key, &(module, entry.map(|e| e.function())));
-        for &id in &functions {
+        let entry = entry.map(|e| e.function());
+        let entry = entry.filter(|entry| functions.contains(entry));
+        encode(&mut key, &(module, piece, entry));
+        for &id in functions {
             encode(&mut key, &(id, &program.functions[id]));
         }
         if part.defines_statics {
             encode(&mut key, &statics);
         }
-        let path = loaded
-            .cache
-            .as_ref()
-            .map(|cache| cache.object(key.finalize()));
-        let cached = path.as_ref().and_then(|path| {
-            timings.measure("native-object-cache-read", || crate::cache::read(path))
-        });
-        let bytes = if let Some(bytes) = cached {
-            reused += 1;
-            bytes
-        } else {
-            recomputed += 1;
-            let stencils = loaded
-                .cache
-                .as_ref()
-                .map(|cache| NativeStencils { cache, module });
-            let output = proverb_backend_cranelift::emit_part(
-                prepared,
-                native,
-                entry,
-                part,
-                stencils
-                    .as_ref()
-                    .map(|s| s as &dyn proverb_backend_cranelift::FunctionCache),
-            )
+        let path = (loaded.cache.as_ref()).map(|cache| cache.object(key.finalize()));
+        let clock = std::time::Instant::now();
+        let ms = |since: std::time::Instant| since.elapsed().as_secs_f64() * 1000.0;
+        let cached = path.as_ref().and_then(|path| crate::cache::read(path));
+        let read = ms(clock);
+        if let Some(bytes) = cached {
+            return Ok(Object {
+                bytes,
+                output: None,
+                cache_ms: [read, 0.0],
+            });
+        }
+        let module = *module;
+        let stencils = (loaded.cache.as_ref()).map(|cache| NativeStencils { cache, module });
+        let stencils =
+            (stencils.as_ref()).map(|s| s as &dyn proverb_backend_cranelift::FunctionCache);
+        let mut output = parts
+            .emit(part, stencils, threads.div_ceil(pieces.len()))
             .map_err(backend_error)?;
-            timings.add("codegen-cranelift", output.lower_compile_ms);
-            timings.work("native-lower-work", output.lower_work_ms);
-            timings.work("native-compile-work", output.compile_work_ms);
-            timings.add("native-object", output.object_ms);
-            reused_functions += output.reused_functions;
-            compiled_functions += output.compiled_functions;
-            if let Some(path) = path {
-                timings.measure("native-object-cache-write", || {
-                    crate::cache::write(&path, &output.object)
-                });
+        let clock = std::time::Instant::now();
+        if let Some(path) = path {
+            crate::cache::write(&path, &output.object);
+        }
+        Ok(Object {
+            bytes: std::mem::take(&mut output.object),
+            output: Some(output),
+            cache_ms: [read, ms(clock)],
+        })
+    };
+    let objects = timings.measure("codegen-cranelift", || {
+        proverb_erase::map_items(pieces.len(), threads, emit)
+    });
+    let (mut reused, mut recomputed) = (0, 0);
+    let (mut reused_functions, mut compiled_functions) = (0, 0);
+    let mut files = Vec::new();
+    for ((module, piece, _), object) in pieces.iter().zip(objects) {
+        let object = object?;
+        let [read, write] = object.cache_ms;
+        timings.work("native-object-cache-read", read);
+        timings.work("native-object-cache-write", write);
+        match object.output {
+            None => reused += 1,
+            Some(output) => {
+                recomputed += 1;
+                timings.work("native-lower-work", output.lower_work_ms);
+                timings.work("native-compile-work", output.compile_work_ms);
+                timings.work("native-object", output.object_ms);
+                reused_functions += output.reused_functions;
+                compiled_functions += output.compiled_functions;
             }
-            output.object
-        };
-        files.push(scratch.write(&format!("module-{module}.o"), bytes)?);
+        }
+        files.push(scratch.write(&format!("module-{module}-{piece}.o"), object.bytes)?);
     }
     timings.reuse("native-object", reused, recomputed);
     timings.reuse("native-functions", reused_functions, compiled_functions);
