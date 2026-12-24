@@ -35,8 +35,8 @@ use c::TmTree as Tree;
 
 use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
-    Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const,
-    konst, occurs, pi, spine, tm,
+    Along, At, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, head_const, is_const, konst,
+    occurs, pi, spine, tm,
 };
 use super::{holes, linear, trees};
 use opening::{Constructors, Defined};
@@ -203,10 +203,10 @@ enum PartKind {
     Rest(String, Tm),
 }
 
-/// `proof : left = right`, at the type `ty`.
+/// `proof : left = right`.
 #[derive(Clone, Copy)]
 struct Equation {
-    ty: Tm,
+    at: At,
     left: Tm,
     right: Tm,
     proof: Tm,
@@ -214,12 +214,11 @@ struct Equation {
 
 impl Equation {
     fn along(&self) -> Along {
-        Along::new(self.ty, self.left, self.right, self.proof)
+        self.at.along(self.left, self.right, self.proof)
     }
 
     fn states(&self, st: &mut Store) -> Tm {
-        let (ty, left, right) = (self.ty, self.left, self.right);
-        tm!(st, ["Eq" @[1] ty left right])
+        self.at.eq(st, self.left, self.right)
     }
 }
 
@@ -264,7 +263,7 @@ struct Rule {
     binders: Vec<Binder>,
     /// Its type and sides, where it states an equation in whose left side
     /// every parameter that is no proof occurs.
-    states: Option<(Tm, Tm, Tm)>,
+    states: Option<(At, Tm, Tm)>,
 }
 
 enum Later {
@@ -280,7 +279,7 @@ struct Host<'a, 'p> {
     search: &'a ProofSearch,
     /// The crate being checked.
     within: String,
-    /// `std::proof::`, the module of the types.
+    /// `foundation::proof::`, the module of the types.
     module: String,
     /// The program's names for locals.
     names: Vec<(String, String)>,
@@ -463,7 +462,7 @@ impl Host<'_, '_> {
     /// (`logic.strategy.crate`). A name with no crate is the logic's own.
     fn runs(&self, name: &str) -> bool {
         let of = crate_of(name);
-        of == name || of == self.within || of == "std"
+        of == name || of == self.within || matches!(of, "std" | "foundation")
     }
 
     // ---- what the diagnostic says ----
@@ -801,7 +800,7 @@ impl Host<'_, '_> {
         while let Some((_, inner)) = pi(self.logic.st, equation) {
             equation = inner;
         }
-        let [_, _, right] = eq_parts(self.logic.st, equation)?;
+        let (_, _, right) = super::term::equation(self.logic.st, equation)?;
         let name = super::fuel::body_name(mk::as_const(self.logic.st, path)?);
         let mut body = None;
         if head_const(self.logic.st, right) == Some(&name) {
@@ -831,7 +830,7 @@ impl Host<'_, '_> {
             proof: lemma,
         };
         let states = equation(self.logic.st, states)
-            .map(|e| (e.ty, e.left, e.right))
+            .map(|e| (e.at, e.left, e.right))
             .filter(|(_, left, _)| {
                 let mut values = binders.iter().filter(|b| !b.premise);
                 values.all(|b| occurs(self.logic.st, b.var, *left))
@@ -875,14 +874,14 @@ impl Host<'_, '_> {
         {
             return None;
         }
-        let (ty, _) = self.logic.type_of(l, t)?;
+        let at = self.logic.at(l, t)?;
         let (right, proof) = match opens {
             Opening::Body { value, recursive } => {
                 let layer = self.logic.layer(path, value, &args);
                 if recursive && !layer.taken {
                     return None;
                 }
-                (layer.body, tm!(self.logic.st, ["Eq.refl" @[1] ty t]))
+                (layer.body, at.refl(self.logic.st, t))
             }
             Opening::Fn(def) => {
                 let recursion = opening::recursion(self.logic.st);
@@ -890,7 +889,7 @@ impl Host<'_, '_> {
                 if !layer.taken {
                     return None;
                 }
-                opening::recursive_equation(self.logic.st, def, path, &args, ty, layer.body)?
+                opening::recursive_equation(self.logic.st, def, path, &args, at, layer.body)?
             }
             Opening::Call {
                 proof,
@@ -902,7 +901,7 @@ impl Host<'_, '_> {
                     let (_, body) = pi(self.logic.st, states)?;
                     states = instantiate(self.logic.st, body, *a);
                 }
-                let [_, _, right] = eq_parts(self.logic.st, states)?;
+                let (_, _, right) = super::term::equation(self.logic.st, states)?;
                 let layer = match body {
                     Some((name, value)) => {
                         let args = arguments(self.logic.st, right);
@@ -914,7 +913,7 @@ impl Host<'_, '_> {
             }
         };
         Some(Equation {
-            ty,
+            at,
             left: t,
             right: self.logic.settle(right),
             proof,
@@ -930,7 +929,7 @@ impl Host<'_, '_> {
         rule: &Rule,
         t: Tm,
     ) -> R<Option<Equation>> {
-        let Some((ty, left, right)) = rule.states else {
+        let Some((at, left, right)) = rule.states else {
             return Ok(None);
         };
         let mut values = vec![];
@@ -960,8 +959,9 @@ impl Host<'_, '_> {
         }
         let right = replaced(self.logic.st, right, &set);
         let args: Vec<Tm> = set.iter().map(|(_, v)| *v).collect();
+        let ty = replaced(self.logic.st, at.ty, &set);
         Ok(Some(Equation {
-            ty: replaced(self.logic.st, ty, &set),
+            at: At { ty, ..at },
             left: t,
             right: self.logic.settle(right),
             proof: apps(self.logic.st, rule.lemma, &args),
@@ -1356,9 +1356,9 @@ fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
         return Some(condition(st, t, value, fact.proof));
     }
     // a rewrite is at a type of the program, or at `Prop`
-    let [ty, left, right] = eq_parts(st, fact.says)?;
+    let (at, left, right) = super::term::equation(st, fact.says)?;
     Some(Equation {
-        ty,
+        at,
         left,
         right,
         proof: fact.proof,
@@ -1368,7 +1368,7 @@ fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
 /// `c = value`, by `proof`.
 fn condition(st: &mut Store, c: Tm, value: bool, proof: Tm) -> Equation {
     Equation {
-        ty: konst(st, "Bool"),
+        at: At::data(konst(st, "Bool")),
         left: c,
         right: bool_const(st, value),
         proof,

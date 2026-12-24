@@ -1,0 +1,76 @@
+// Proofs about equations between claims to the heap. `HeapStake` holds
+// functions into types that hold shapes, so it is in a higher universe than
+// a program's data, and its equations are too.
+use std::heap::HeapStake;
+use std::logical;
+use std::proof::Goal;
+
+logic fn pick(x: HeapStake) -> HeapStake {
+    x
+}
+
+logic fn choose(first: bool, x: HeapStake, y: HeapStake) -> HeapStake {
+    if first {
+        x
+    } else {
+        y
+    }
+}
+
+logic fn turned(x: HeapStake, y: HeapStake, h: @(x === y)) -> @(y === x) {
+    _
+}
+
+logic fn through(
+    x: HeapStake,
+    y: HeapStake,
+    z: HeapStake,
+    first: @(x === y),
+    second: @(z === y),
+) -> @(x === z) {
+    _
+}
+
+logic fn of_arguments(x: HeapStake, y: HeapStake, h: @(x === y)) -> @(
+    choose(true, x, x) === choose(true, y, x)
+) {
+    _
+}
+
+logic fn opened(x: HeapStake) -> @(pick(x) === x) {
+    prove!(_) by |g: Goal| g.open(names!(pick)).check()
+}
+
+logic fn simplified(x: HeapStake, y: HeapStake) -> @(choose(false, x, pick(y)) === y) {
+    prove!(_) by |g: Goal| g.simplify(names!(choose, opened)).check()
+}
+
+logic fn replaced(
+    x: HeapStake,
+    y: HeapStake,
+    n: Nat,
+    h: @(x === y),
+    f: HeapStake -> Nat,
+    k: @(f(y) === n),
+) -> @(f(x) === n) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn learned(x: HeapStake, y: HeapStake, h: @(pick(x) === y)) -> @(x === y) {
+    prove!(_) by |g: Goal| g.learn(names!(pick)).check()
+}
+
+logic fn searched(
+    x: HeapStake,
+    y: HeapStake,
+    z: HeapStake,
+    h: @(pick(x) === y),
+    k: @(z === y),
+) -> @(choose(false, y, x) === pick(z)) {
+    prove!(_) by |g: Goal| g.search(names!(pick, choose))
+}
+
+// A lemma of std over any type, at a claim.
+logic fn at_a_claim(x: HeapStake, y: HeapStake, h: @(x === y)) -> @(y === x) {
+    logical::sym(h)
+}
