@@ -312,6 +312,11 @@ fn a_loop_to_a_computed_end_indexes_a_slice() {
 }
 
 #[test]
+fn a_tuple_type_names_a_local() {
+    assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
+}
+
+#[test]
 fn generic_while_conditions_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
 }

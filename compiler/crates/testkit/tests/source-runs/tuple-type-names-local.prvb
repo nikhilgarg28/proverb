@@ -1,0 +1,97 @@
+// A tuple's type may name an immutable local, not only a parameter: one
+// with a value already, or one the block that makes the tuple gives its
+// value.
+
+struct Pair {
+    left: u64,
+    right: u64,
+}
+
+fn split(a: &mut u64, b: &mut u64) gives(@(final!(a) + final!(b) === 9)) {
+    a = 4;
+    b = 5;
+}
+
+fn given(x: u64, y: u64, p: @(x === y)) -> u64 {
+    let high = y;
+    let (low, h): (low: u64, @(low === high)) = (x, p);
+    let same: @(low === y) = h;
+    low
+}
+
+fn field(low: u64, right: u64) -> u64 {
+    let pair = Pair { left: low, right };
+    let (left, h): (left: u64, @(left === pair.left)) = (low, _);
+    left
+}
+
+fn joined(x: u64, y: u64, c: bool) -> u64 {
+    let high: u64;
+    if c {
+        high = x;
+    } else {
+        high = y;
+    }
+    let (low, h): (low: u64, @(low === high)) = if c {
+        (high, _)
+    } else {
+        (high, _)
+    };
+    let same: @(low === high) = h;
+    low
+}
+
+fn each_turn(n: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < n {
+        let before = i;
+        let (seen, h): (seen: u64, @(seen === before)) = (i, _);
+        i += 1;
+    }
+    i
+}
+
+fn later(x: u64) -> (lo: u64, hi: u64) gives(@(lo + hi === 9)) {
+    let high: u64;
+    let (low, h): (low: u64, @(low + high === 9)) = {
+        let start = x;
+        {
+            let mut a = start;
+            let mut b = start;
+            split(&mut a, &mut b);
+            high = b;
+            let sum: @(a + high === 9) = _;
+            (a, sum)
+        }
+    };
+    (low, high)
+}
+
+fn later_whole(x: u64, c: bool) -> u64 {
+    let high: u64;
+    let pair: (low: u64, @(low === high)) = {
+        high = x;
+        if c {
+            return 7;
+        }
+        (x, _)
+    };
+    let (low, h) = pair;
+    let same: @(low === high) = h;
+    low
+}
+
+fn main() -> u32 {
+    let (low, high) = later(3);
+    if given(6, 6, _) == 6 && field(8, 1) == 8 && joined(2, 3, true) == 2
+        && joined(2, 3, false) == 3
+        && each_turn(5) == 5
+        && low == 4
+        && high == 5
+        && later_whole(9, true) == 7
+        && later_whole(9, false) == 9 {
+        42
+    } else {
+        1
+    }
+}
