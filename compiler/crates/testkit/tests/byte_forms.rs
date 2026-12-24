@@ -253,7 +253,8 @@ fn a_static_table_of_function_addresses() {
             name: "table".into(),
             ty: table,
             init: vec![Operand::Function(1), int(5)],
-        }],
+        }]
+        .into(),
         functions: vec![main, ten].into(),
         ..Program::default()
     };

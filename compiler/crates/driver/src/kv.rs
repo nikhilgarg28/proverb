@@ -1,12 +1,13 @@
 //! Synchronous compiler boundary to the same database the async object
 //! service uses. Each immutable record can be published independently.
 use jitter_store::{Batch, Bytes, Gravel, Key, Kv, Lmdb};
-use std::sync::{Arc, OnceLock};
-use tokio::runtime::Runtime;
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::{runtime::Runtime, task::JoinHandle};
 
 pub(crate) struct Database {
     pub runtime: Arc<Runtime>,
     backend: Backend,
+    later: Mutex<Vec<JoinHandle<()>>>,
 }
 
 enum Backend {
@@ -14,13 +15,15 @@ enum Backend {
     Lmdb(Arc<Lmdb>),
 }
 // The runtime and database open only once, inside the first request.
-static OPEN: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
+static OPEN: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 static DB: OnceLock<Option<Database>> = OnceLock::new();
 
 pub(crate) fn shutdown() {
+    settle();
     if let Some(Some(Database {
         runtime,
         backend: Backend::Gravel(store),
+        ..
     })) = DB.get()
         && let Err(err) = runtime.block_on(store.shutdown())
     {
@@ -28,7 +31,17 @@ pub(crate) fn shutdown() {
     }
 }
 
+/// Wait for what [`Database::publish_later`] has begun.
+fn settle() {
+    if let Some(Some(db)) = DB.get() {
+        for write in std::mem::take(&mut *db.later.lock().unwrap()) {
+            let _ = db.runtime.block_on(write);
+        }
+    }
+}
+
 pub(crate) fn stats() -> serde_json::Value {
+    settle();
     let mut stats = match DB.get().and_then(Option::as_ref).map(|db| &db.backend) {
         Some(Backend::Gravel(store)) => {
             let s = store.take_stats();
@@ -81,6 +94,7 @@ pub(crate) fn database() -> Option<&'static Database> {
         Some(Database {
             runtime: Arc::new(runtime),
             backend,
+            later: Default::default(),
         })
     })
     .as_ref()
@@ -127,6 +141,30 @@ impl Database {
             Backend::Gravel(s) => self.runtime.block_on(s.read(key)).ok().flatten(),
             Backend::Lmdb(s) => s.read_blocking(&key).ok().flatten(),
         }
+    }
+
+    /// Make and write these entries while the caller goes on. A read may
+    /// miss one until then, which costs only its reuse.
+    pub fn publish_later(
+        &'static self,
+        entries: impl Iterator<Item = (Key, Bytes)> + Send + 'static,
+    ) {
+        let write = move || {
+            let mut puts = vec![];
+            let mut size = 0;
+            for (key, payload) in entries {
+                size += payload.len();
+                puts.push((key, payload));
+                if size >= 4 * 1024 * 1024 || puts.len() >= 512 {
+                    self.publish(std::mem::take(&mut puts));
+                    size = 0;
+                }
+            }
+            self.publish(puts);
+        };
+        let mut later = self.later.lock().unwrap();
+        later.retain(|write| !write.is_finished());
+        later.push(self.runtime.spawn_blocking(write));
     }
 
     pub fn publish(&self, puts: Vec<(Key, Bytes)>) {

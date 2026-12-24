@@ -17,14 +17,14 @@ pub(super) fn none_reserved(
     functions: &Functions,
     p: &Program,
     library: Option<&Program>,
+    threads: usize,
 ) -> Chk<()> {
     let known = |count: fn(&Program) -> usize| library.map_or(0, count);
     for (name, sig) in functions.signatures(known(|p| p.fns.len())) {
         function(name, sig)?;
     }
-    for (name, of) in functions.named_bodies(library) {
-        body(name, of)?;
-    }
+    let bodies: Vec<_> = functions.named_bodies(library).collect();
+    proverb_work::try_for_each_index(bodies.len(), threads, |i| body(bodies[i].0, bodies[i].1))?;
     (p.structs.iter().skip(known(|p| p.structs.len()))).try_for_each(structure)?;
     (p.enums.iter().skip(known(|p| p.enums.len()))).try_for_each(enumeration)?;
     (p.traits.iter().skip(known(|p| p.traits.len()))).try_for_each(interface)?;

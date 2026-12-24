@@ -9,7 +9,7 @@
 
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
-use proverb_core::intern::FxMap;
+use proverb_core::intern::{FxMap, Name};
 
 mod shared;
 
@@ -56,7 +56,7 @@ pub(crate) struct LocalSlots {
     pub(crate) receivers: Vec<RTy>,
     /// The members it calls through a table given at run time, each once:
     /// the trait and the entry's position.
-    pub(crate) members: Vec<(String, usize)>,
+    pub(crate) members: Vec<(Name, usize)>,
 }
 
 /// What a name stands for.
@@ -126,7 +126,7 @@ struct Fx<'a, 'p> {
     scope: Vec<c::TyParam>,
     data: Vec<Data>,
     tables: Vec<(super::Table, Ty)>,
-    members: Vec<(String, usize)>,
+    members: Vec<(Name, usize)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {

@@ -460,7 +460,7 @@ pub(crate) struct Instance {
 }
 
 impl Instance {
-    fn new(name: &str, types: Vec<c::Ty>, key: impl Into<Key>) -> Self {
+    fn new(name: &str, types: impl Into<Arc<[c::Ty]>>, key: impl Into<Key>) -> Self {
         Self {
             name: name.into(),
             types: types.into(),
@@ -502,7 +502,7 @@ pub enum InstanceKey {
         r#trait: Name,
         member: Name,
         receiver: RuntimeType,
-        arguments: Vec<u8>,
+        arguments: Arc<[u8]>,
     },
     /// The entry of a member that nothing in the program calls through a
     /// table. One per member stands in every table of the trait.

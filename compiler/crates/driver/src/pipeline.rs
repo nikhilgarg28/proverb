@@ -1580,10 +1580,10 @@ pub fn load_in(
     // unreachable function or a profile using shared bodies.
     let tracked = growth_session.is_some() || sibling.is_some();
     let (growth, reused) = timings.measure("generic-growth", || match (growth_session, sibling) {
-        (Some(session), peer) => session.check_with(&program, peer),
-        (None, Some(batch)) => batch.check(&program),
+        (Some(session), peer) => session.check_with(&program, peer, pass_threads),
+        (None, Some(batch)) => batch.check(&program, pass_threads),
         (None, None) => (
-            proverb_core::generics::chapter13::growing_call(&program),
+            proverb_core::generics::chapter13::growing_call(&program, pass_threads),
             false,
         ),
     });
@@ -1597,7 +1597,7 @@ pub fn load_in(
     if reused
         && options.verify_incremental
         && timings.measure("verify-growth", || {
-            proverb_core::generics::chapter13::growing_call(&program).is_some()
+            proverb_core::generics::chapter13::growing_call(&program, 1).is_some()
         })
     {
         return Err(Failure::mismatch("generic growth"));

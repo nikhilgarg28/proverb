@@ -371,27 +371,21 @@ impl TargetCache {
         if let Some(db) = self.db {
             let work = std::mem::take(&mut *groups);
             drop(groups);
-            let mut puts = Vec::new();
-            let mut size = 0;
-            for ((stage, module), archive) in work {
-                let context = if Self::SEVERAL_STAGES.contains(&stage) {
-                    &self.item_context
-                } else {
-                    &self.configuration_context
-                };
-                for ((slot, rev), payload) in archive.pending {
-                    size += payload.len();
-                    puts.push((
-                        crate::kv::key(context, stage, &module, &slot, &rev),
-                        payload.into(),
-                    ));
-                    if size >= 4 * 1024 * 1024 || puts.len() >= 512 {
-                        db.publish(std::mem::take(&mut puts));
-                        size = 0;
-                    }
-                }
-            }
-            db.publish(puts);
+            let (items, configuration) = (self.item_context, self.configuration_context);
+            db.publish_later(
+                work.into_iter()
+                    .flat_map(move |((stage, module), archive)| {
+                        let several = Self::SEVERAL_STAGES.contains(&stage);
+                        let context = if several { items } else { configuration };
+                        archive
+                            .pending
+                            .into_iter()
+                            .map(move |((slot, rev), payload)| {
+                                let key = crate::kv::key(&context, stage, &module, &slot, &rev);
+                                (key, payload.into())
+                            })
+                    }),
+            );
             return;
         }
         let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {

@@ -111,7 +111,7 @@ pub(super) struct Index {
     tables: FxMap<RTy, Tables>,
     /// Each table by its receiver and data slot.
     tabled: Mentions<(RTy, usize)>,
-    families: FxMap<String, Family>,
+    families: FxMap<Name, Family>,
 }
 
 impl Index {
@@ -142,7 +142,7 @@ impl Index {
     pub fn remove(&mut self, key: &Key) {
         self.functions.remove(key);
         if let InstanceKey::Uncalled { r#trait, member } = &**key
-            && let Some(family) = self.families.get_mut(&**r#trait)
+            && let Some(family) = self.families.get_mut(r#trait)
             && let Some(at) = family.members.iter().position(|name| name == member)
         {
             family.uncalled[at] = None;
@@ -161,7 +161,7 @@ impl Index {
         let types = types.collect();
         // The members that are called come back with their callers.
         for name in names {
-            self.families.remove(name);
+            self.families.remove(&Name::new(name));
         }
         let mut slots = vec![];
         for row in self.tabled.of(names) {
@@ -174,7 +174,7 @@ impl Index {
             }
             self.tabled.remove(&row, |each| table.names(receiver, each));
             if let Table::Members(bound) = &table
-                && let Some(family) = self.families.get_mut(&bound.r#trait)
+                && let Some(family) = self.families.get_mut(&bound.r#trait.as_str().into())
             {
                 family.tables.retain(|(other, _)| other != slot);
             }
@@ -203,7 +203,7 @@ impl Index {
             }
         }
         for (name, family) in &self.families {
-            assert!(!names.contains(name), "{name}");
+            assert!(!names.contains(&**name), "{name}");
             let mut tables = family.tables.iter();
             assert!(tables.all(|(slot, _)| slots.contains(slot)), "{name}");
         }
@@ -505,19 +505,19 @@ impl<'a, 'p> Linker<'a, 'p> {
         self.changed.insert(slot);
     }
 
-    fn family(&mut self, name: &str) -> Result<&mut Family> {
-        if !self.index.families.contains_key(name) {
-            let family = Family::new(self.cx, name, self.entries)?;
-            self.index.families.insert(name.into(), family);
-        }
-        Ok(self.index.families.get_mut(name).expect("a family"))
+    fn family(&mut self, name: Name) -> Result<&mut Family> {
+        use std::collections::hash_map::Entry;
+        Ok(match self.index.families.entry(name) {
+            Entry::Occupied(family) => family.into_mut(),
+            Entry::Vacant(new) => new.insert(Family::new(self.cx, &name, self.entries)?),
+        })
     }
 
     /// Ask for what a body refers to.
     pub fn discover(&mut self, l: &LocalSlots, pending: &mut Pending<Job>) -> Result<Imports> {
         let callees = l.callees.iter().map(|i| self.import(i, pending)).collect();
         for (name, member) in &l.members {
-            let family = self.family(name)?;
+            let family = self.family(*name)?;
             if std::mem::replace(&mut family.called[*member], true) {
                 continue;
             }

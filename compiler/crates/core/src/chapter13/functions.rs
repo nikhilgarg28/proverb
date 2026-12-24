@@ -439,6 +439,13 @@ impl Slot {
         }
     }
 
+    pub fn ordinary(self) -> Option<usize> {
+        match self {
+            Self::Ordinary(i) => Some(i),
+            Self::Erased(_) => None,
+        }
+    }
+
     pub fn name(self, p: &Program) -> &str {
         match self {
             Self::Ordinary(i) => &p.bodies[i].0,

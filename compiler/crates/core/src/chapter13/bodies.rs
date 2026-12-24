@@ -154,6 +154,19 @@ impl Bodies {
     pub fn set(&mut self, i: usize, v: SharedBody) {
         self.0[i] = Row::Local(v)
     }
+    /// Give this table its own copy of these rows, ahead of writing them.
+    pub(super) fn own(&mut self, rows: &[usize], threads: usize) {
+        let copies = proverb_work::map_items(rows.len(), threads, |i| {
+            let row = &self.0[rows[i]];
+            let owned = matches!(row, Row::Local(body) if Arc::strong_count(body) == 1);
+            (!owned).then(|| Arc::new(row.get().clone()))
+        });
+        for (&i, copy) in rows.iter().zip(copies) {
+            if let Some(copy) = copy {
+                self.set(i, copy);
+            }
+        }
+    }
     /// Take away a body that no library shares. The last one stands in its
     /// place then.
     pub fn swap_remove(&mut self, i: usize) {

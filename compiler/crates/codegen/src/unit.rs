@@ -1716,7 +1716,7 @@ mod tests {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
                 functions: vec![f].into(),
                 generated_data: [(usize::from(shift) + 1, [19; 32])].into(),
-                statics,
+                statics: statics.into(),
                 ..Default::default()
             },
             1,

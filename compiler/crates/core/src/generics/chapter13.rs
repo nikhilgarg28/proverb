@@ -195,11 +195,12 @@ fn generic(row: &(String, FnSig)) -> bool {
 }
 
 impl Finite {
-    fn capture(p: &Program) -> Arc<Self> {
+    fn capture(p: &Program, threads: usize) -> Arc<Self> {
         let names: FxSet<_> = p.fns.generic_names().cloned().collect();
         let (library, clients) = p.bodies.layers();
-        let clients = clients.filter(|(name, _)| names.contains(name));
-        let bodies = clients.map(|(name, body)| {
+        let clients: Vec<_> = clients.filter(|(name, _)| names.contains(name)).collect();
+        let bodies = proverb_work::map_items(clients.len(), threads, |i| {
+            let (name, body) = clients[i];
             let mut calls = vec![];
             instance_uses(body, |request, _| calls.push(request.into()));
             (name.clone(), calls)
@@ -207,7 +208,7 @@ impl Finite {
         let mut finite = Finite {
             functions: p.fns.select_clients(generic),
             library: library.clone(),
-            bodies: bodies.collect(),
+            bodies: bodies.into_iter().collect(),
             names,
             traits: LayeredVec::new(),
             impls: LayeredVec::new(),
@@ -265,15 +266,15 @@ impl GrowthSession {
     pub fn from_checked_library(p: &Program) -> Self {
         assert!(!p.fns.has_clients() && p.bodies.layers().1.next().is_none());
         Self {
-            finite: Some(Finite::capture(p)),
+            finite: Some(Finite::capture(p, 1)),
             pages: None,
         }
     }
 
     /// Reuse only a negative result. A growing edge always has the current
     /// function, parameter and path, and never replaces a successful entry.
-    pub fn check<'p>(&mut self, p: &'p Program) -> (Option<Growth<'p>>, bool) {
-        self.check_with(p, None)
+    pub fn check<'p>(&mut self, p: &'p Program, threads: usize) -> (Option<Growth<'p>>, bool) {
+        self.check_with(p, None, threads)
     }
 
     /// Try the target's own result first, then the preceding target's.
@@ -283,6 +284,7 @@ impl GrowthSession {
         &mut self,
         p: &'p Program,
         sibling: Option<&mut Self>,
+        threads: usize,
     ) -> (Option<Growth<'p>>, bool) {
         let matches = |session: &Self| {
             let old = session.finite.as_ref()?;
@@ -292,14 +294,14 @@ impl GrowthSession {
         };
         let prior = matches(self).or_else(|| matches(sibling.as_deref()?));
         let reused = prior.is_some();
-        debug_assert!(!reused || growing_call(p).is_none());
+        debug_assert!(!reused || growing_call(p, threads).is_none());
         self.finite = Some(if let Some(old) = prior {
             old
         } else {
-            if let Some(edge) = growing_call(p) {
+            if let Some(edge) = growing_call(p, threads) {
                 return (Some(edge), false);
             }
-            Finite::capture(p)
+            Finite::capture(p, threads)
         });
         let shared = p.fns.shared_clients() && p.bodies.shared_clients();
         self.pages = shared.then(|| Pages::of(p));
@@ -367,7 +369,7 @@ pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, 
 /// The two sides of a call have disjoint variables. Match member heads
 /// before relating parameters, so an implementation on an unrelated
 /// receiver cannot introduce a cycle.
-pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
+pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
     let mut count = 0;
     let mut functions = HashMap::new();
     for (name, sig) in &p.fns {
@@ -400,91 +402,99 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
             }
         }
     }
-    let mut solved = crate::intern::FxMap::default();
-    let mut flows = vec![];
-    let mut origins = vec![];
-    for (name, body) in p.bodies.iter() {
-        let Some(src) = functions.get(name.as_str()) else {
-            continue;
-        };
-        instance_uses(body, |request, path| {
-            let mut edge = |dst: Function<'_>,
-                            head: Option<&crate::chapter13::Impl>,
-                            args: &[Ty],
-                            types: &[Ty]| {
-                let ps = &src.sig.type_params;
-                let mut unknown = false;
-                let actual: Vec<_> = args
-                    .iter()
-                    .chain(types)
-                    .enumerate()
-                    .map(|(i, t)| {
-                        pattern(t, ps, 0).unwrap_or_else(|| {
-                            unknown = true;
-                            variable(ps.len() + i, 0)
-                        })
-                    })
-                    .collect();
-                let formal: Vec<_> = match head {
-                    None => dst.vars(1).collect(),
-                    Some(imp) => std::iter::once(&imp.ty)
-                        .chain(&imp.args)
+    let bodies = p.bodies.iter();
+    let bodies: Vec<_> = bodies
+        .filter_map(|(name, body)| Some((name, functions.get(name.as_str())?, body)))
+        .collect();
+    // Every group of functions solves its calls with its own table.
+    let groups: Vec<_> = bodies.chunks(64).collect();
+    let found = proverb_work::map_items(groups.len(), threads, |group| {
+        let mut solved = crate::intern::FxMap::default();
+        let mut found = vec![];
+        for &(name, src, body) in groups[group] {
+            instance_uses(body, |request, path| {
+                let mut edge = |dst: Function<'_>,
+                                head: Option<&crate::chapter13::Impl>,
+                                args: &[Ty],
+                                types: &[Ty]| {
+                    let ps = &src.sig.type_params;
+                    let mut unknown = false;
+                    let actual: Vec<_> = args
+                        .iter()
+                        .chain(types)
                         .enumerate()
                         .map(|(i, t)| {
-                            pattern(t, &imp.type_params, 1).unwrap_or_else(|| {
+                            pattern(t, ps, 0).unwrap_or_else(|| {
                                 unknown = true;
-                                variable(dst.sig.type_params.len() + i, 1)
+                                variable(ps.len() + i, 0)
                             })
                         })
-                        .chain(dst.vars(1).skip(imp.type_params.len()))
-                        .collect(),
+                        .collect();
+                    let formal: Vec<_> = match head {
+                        None => dst.vars(1).collect(),
+                        Some(imp) => std::iter::once(&imp.ty)
+                            .chain(&imp.args)
+                            .enumerate()
+                            .map(|(i, t)| {
+                                pattern(t, &imp.type_params, 1).unwrap_or_else(|| {
+                                    unknown = true;
+                                    variable(dst.sig.type_params.len() + i, 1)
+                                })
+                            })
+                            .chain(dst.vars(1).skip(imp.type_params.len()))
+                            .collect(),
+                    };
+                    if actual.len() != formal.len() {
+                        return;
+                    }
+                    // Many member candidates can fail to unify. Bound even the
+                    // negative entries independently of the size of the graph.
+                    if solved.len() >= 1024 {
+                        solved.clear();
+                    }
+                    let query = Query {
+                        actual,
+                        formal,
+                        callers: ps.len(),
+                        callees: dst.sig.type_params.len(),
+                        unknown,
+                    };
+                    for &(a, b, grows) in
+                        solved.entry(query).or_insert_with_key(Query::solve).iter()
+                    {
+                        let origin = grows.then(|| Growth {
+                            function: name,
+                            parameter: &ps[a].name,
+                            path: path.to_vec(),
+                        });
+                        found.push(((src.start + a, dst.start + b, grows), origin));
+                    }
                 };
-                if actual.len() != formal.len() {
-                    return;
-                }
-                // Many member candidates can fail to unify. Bound even the
-                // negative entries independently of the size of the graph.
-                if solved.len() >= 1024 {
-                    solved.clear();
-                }
-                let query = Query {
-                    actual,
-                    formal,
-                    callers: ps.len(),
-                    callees: dst.sig.type_params.len(),
-                    unknown,
-                };
-                for &(a, b, grows) in solved.entry(query).or_insert_with_key(Query::solve).iter() {
-                    flows.push((src.start + a, dst.start + b, grows));
-                    origins.push(grows.then(|| Growth {
-                        function: name,
-                        parameter: &ps[a].name,
-                        path: path.to_vec(),
-                    }));
-                }
-            };
-            match request {
-                InstanceUse::Call(target) => match &target.callee {
-                    Callee::Fn { g } => {
-                        if let Some(&dst) = functions.get(g.as_str()) {
-                            edge(dst, None, &[], &target.types);
+                match request {
+                    InstanceUse::Call(target) => match &target.callee {
+                        Callee::Fn { g } => {
+                            if let Some(&dst) = functions.get(g.as_str()) {
+                                edge(dst, None, &[], &target.types);
+                            }
+                        }
+                        Callee::Member {
+                            r#trait, args, m, ..
+                        } => {
+                            for candidate in members.get(&(r#trait, m)).into_iter().flatten() {
+                                edge(candidate.function, candidate.head, args, &target.types);
+                            }
+                        }
+                    },
+                    InstanceUse::Address(g, types) => {
+                        if let Some(&dst) = functions.get(g) {
+                            edge(dst, None, &[], types);
                         }
                     }
-                    Callee::Member {
-                        r#trait, args, m, ..
-                    } => {
-                        for candidate in members.get(&(r#trait, m)).into_iter().flatten() {
-                            edge(candidate.function, candidate.head, args, &target.types);
-                        }
-                    }
-                },
-                InstanceUse::Address(g, types) => {
-                    if let Some(&dst) = functions.get(g) {
-                        edge(dst, None, &[], types);
-                    }
                 }
-            }
-        });
-    }
+            });
+        }
+        found
+    });
+    let (flows, mut origins): (Vec<_>, Vec<_>) = found.into_iter().flatten().unzip();
     growing_edge(count, &flows).and_then(|i| origins[i].take())
 }

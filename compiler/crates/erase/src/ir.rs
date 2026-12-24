@@ -191,12 +191,18 @@ impl Function {
         )
     }
 }
-/// The functions of a program. Copies of the program share each function
-/// until one of them writes it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct Functions(Vec<Arc<Function>>);
+/// The functions or statics of a program. Copies of the program share each
+/// of them until one copy writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Rows<T>(Vec<Arc<T>>);
 
-impl Functions {
+impl<T> Default for Rows<T> {
+    fn default() -> Self {
+        Self(vec![])
+    }
+}
+
+impl<T> Rows<T> {
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -205,40 +211,36 @@ impl Functions {
         self.0.is_empty()
     }
 
-    pub fn get(&self, slot: usize) -> Option<&Function> {
-        self.0.get(slot).map(|f| &**f)
+    pub fn get(&self, slot: usize) -> Option<&T> {
+        self.0.get(slot).map(|row| &**row)
     }
 
-    pub fn get_mut(&mut self, slot: usize) -> Option<&mut Function> {
-        self.0.get_mut(slot).map(Arc::make_mut)
+    pub fn iter(&self) -> RowsIter<'_, T> {
+        self.0.iter().map(|row| row)
     }
 
-    pub fn iter(&self) -> Rows<'_> {
-        self.0.iter().map(|f| f)
+    pub fn push(&mut self, row: impl Into<Arc<T>>) {
+        self.0.push(row.into());
     }
 
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Function> {
-        self.0.iter_mut().map(Arc::make_mut)
+    pub fn clear(&mut self) {
+        self.0.clear();
     }
 
-    pub fn push(&mut self, f: impl Into<Arc<Function>>) {
-        self.0.push(f.into());
-    }
-
-    pub fn pop(&mut self) -> Option<Arc<Function>> {
+    pub fn pop(&mut self) -> Option<Arc<T>> {
         self.0.pop()
     }
 
-    pub fn insert(&mut self, slot: usize, f: impl Into<Arc<Function>>) {
-        self.0.insert(slot, f.into());
+    pub fn insert(&mut self, slot: usize, row: impl Into<Arc<T>>) {
+        self.0.insert(slot, row.into());
     }
 
-    /// Put a function in this slot and take out the one that was there.
-    pub fn replace(&mut self, slot: usize, f: impl Into<Arc<Function>>) -> Arc<Function> {
-        std::mem::replace(&mut self.0[slot], f.into())
+    /// Put a row in this slot and take out the one that was there.
+    pub fn replace(&mut self, slot: usize, row: impl Into<Arc<T>>) -> Arc<T> {
+        std::mem::replace(&mut self.0[slot], row.into())
     }
 
-    /// Take these slots from `other`, which has as many functions or more.
+    /// Take these slots from `other`, which has as many rows or more.
     pub fn update(&mut self, other: &Self, slots: &[usize]) {
         for &i in slots {
             match self.0.get_mut(i) {
@@ -249,43 +251,52 @@ impl Functions {
     }
 }
 
-impl At<usize> for Functions {
-    type Output = Function;
-    fn index(&self, slot: usize) -> &Function {
+impl<T: Clone> Rows<T> {
+    pub fn get_mut(&mut self, slot: usize) -> Option<&mut T> {
+        self.0.get_mut(slot).map(Arc::make_mut)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(Arc::make_mut)
+    }
+}
+
+impl<T> At<usize> for Rows<T> {
+    type Output = T;
+    fn index(&self, slot: usize) -> &T {
         &self.0[slot]
     }
 }
 
-impl AtMut<usize> for Functions {
-    fn index_mut(&mut self, slot: usize) -> &mut Function {
+impl<T: Clone> AtMut<usize> for Rows<T> {
+    fn index_mut(&mut self, slot: usize) -> &mut T {
         Arc::make_mut(&mut self.0[slot])
     }
 }
 
-impl<F: Into<Arc<Function>>> FromIterator<F> for Functions {
-    fn from_iter<I: IntoIterator<Item = F>>(functions: I) -> Self {
-        Self(functions.into_iter().map(Into::into).collect())
+impl<T, R: Into<Arc<T>>> FromIterator<R> for Rows<T> {
+    fn from_iter<I: IntoIterator<Item = R>>(rows: I) -> Self {
+        Self(rows.into_iter().map(Into::into).collect())
     }
 }
 
-impl From<Vec<Function>> for Functions {
-    fn from(functions: Vec<Function>) -> Self {
-        functions.into_iter().collect()
+impl<T> From<Vec<T>> for Rows<T> {
+    fn from(rows: Vec<T>) -> Self {
+        rows.into_iter().collect()
     }
 }
 
-type Rows<'a> =
-    std::iter::Map<std::slice::Iter<'a, Arc<Function>>, fn(&Arc<Function>) -> &Function>;
+type RowsIter<'a, T> = std::iter::Map<std::slice::Iter<'a, Arc<T>>, fn(&Arc<T>) -> &T>;
 
-impl<'a> IntoIterator for &'a Functions {
-    type Item = &'a Function;
-    type IntoIter = Rows<'a>;
-    fn into_iter(self) -> Rows<'a> {
+impl<'a, T> IntoIterator for &'a Rows<T> {
+    type Item = &'a T;
+    type IntoIter = RowsIter<'a, T>;
+    fn into_iter(self) -> RowsIter<'a, T> {
         self.iter()
     }
 }
 
-impl Serialize for Functions {
+impl<T: Serialize> Serialize for Rows<T> {
     fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
         out.collect_seq(self.iter())
     }
@@ -296,12 +307,12 @@ pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
     /// one.
     pub target: Option<proverb_target::Target>,
-    pub statics: Vec<Static>,
+    pub statics: Rows<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
-    pub functions: Functions,
+    pub functions: Rows<Function>,
     /// Only generated functions need a key beyond their qualified name.
     /// Localizing a unit remaps these indices along with its imports.
     pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,

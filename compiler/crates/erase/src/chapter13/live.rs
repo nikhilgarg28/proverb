@@ -709,14 +709,6 @@ impl LinkedPatch {
 
     /// Bring a copy of the preceding program up to date with `ir`.
     pub fn apply(&self, copy: &mut Program, ir: &Program) {
-        fn write<T: Clone>(copy: &mut Vec<T>, new: &[T], slots: &[usize]) {
-            for &i in slots {
-                match copy.get_mut(i) {
-                    Some(old) => old.clone_from(&new[i]),
-                    None => copy.push(new[i].clone()),
-                }
-            }
-        }
         fn symbols(
             copy: &mut BTreeMap<usize, [u8; 32]>,
             new: &BTreeMap<usize, [u8; 32]>,
@@ -735,7 +727,7 @@ impl LinkedPatch {
             &ir.generated_symbols,
             &self.functions,
         );
-        write(&mut copy.statics, &ir.statics, &self.statics);
+        copy.statics.update(&ir.statics, &self.statics);
         symbols(&mut copy.generated_data, &ir.generated_data, &self.statics);
         copy.types.extend_from_slice(&ir.types[self.before.types..]);
         copy.structs

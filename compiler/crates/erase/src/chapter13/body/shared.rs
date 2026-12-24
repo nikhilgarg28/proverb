@@ -1019,8 +1019,9 @@ impl Fx<'_, '_> {
                     .position(|(n, _)| n == m)
                     .ok_or_else(|| unsupported("a member its trait does not declare"))?;
                 let decl = members[k].1.clone();
-                if !self.members.iter().any(|(t, i)| (t, *i) == (r#trait, k)) {
-                    self.members.push((r#trait.clone(), k));
+                let member = (Name::new(r#trait), k);
+                if !self.members.contains(&member) {
+                    self.members.push(member);
                 }
                 let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);

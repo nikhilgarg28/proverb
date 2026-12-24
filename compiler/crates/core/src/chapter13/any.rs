@@ -828,6 +828,7 @@ pub(super) fn prepare_types<'p>(
     st: &mut Store,
     p: &'p Program,
     library: Option<&BodyTypes>,
+    threads: usize,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
     for (_, sig) in functions.admission_signatures() {
@@ -842,19 +843,29 @@ pub(super) fn prepare_types<'p>(
     ] {
         (0..len).for_each(|i| row_tys(p, table, i, &mut nodes));
     }
-    let empty = BodyTypes::default();
-    for body in library.unwrap_or(&empty).bodies(p) {
-        stmt_tys(body, &mut nodes);
-    }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
-    if !nodes.iter().all(|t| proof_positions_ok(t)) {
+    fn select(mut nodes: Vec<&Ty>) -> Option<Vec<&Ty>> {
+        let positions = nodes.iter().all(|t| proof_positions_ok(t));
+        nodes.retain(|t| matches!(t, Ty::Any { .. }));
+        positions.then_some(nodes)
+    }
+    let empty = BodyTypes::default();
+    let bodies: Vec<_> = library.unwrap_or(&empty).bodies(p).collect();
+    let groups: Vec<_> = bodies.chunks(64).collect();
+    let of_bodies = proverb_work::map_items(groups.len(), threads, |i| {
+        let mut nodes = vec![];
+        groups[i].iter().for_each(|body| stmt_tys(body, &mut nodes));
+        select(nodes)
+    });
+    let nodes = std::iter::once(select(nodes)).chain(of_bodies);
+    let Some(nodes) = nodes.collect::<Option<Vec<_>>>() else {
         return Err(super::error::CoreError::new(
             super::error::Rule::TypesTupleDependent,
             "proof positions must be increasing indices of logical terms",
         ));
-    }
-    nodes.retain(|t| matches!(t, Ty::Any { .. }));
+    };
+    let nodes = nodes.concat();
     if nodes.is_empty() {
         return Ok(Cow::Borrowed(p));
     }
@@ -1014,7 +1025,7 @@ mod tests {
         assert_eq!(project(&index), project(&full));
         let functions = super::super::functions::Functions::new(&p);
         for input in [None, Some(&index)] {
-            let err = prepare_types(&functions, &mut st, &p, input).unwrap_err();
+            let err = prepare_types(&functions, &mut st, &p, input, 2).unwrap_err();
             assert!(err.to_string().contains("proof positions"));
         }
     }

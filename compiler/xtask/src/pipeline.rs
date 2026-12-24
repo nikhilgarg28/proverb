@@ -128,7 +128,7 @@ fn erase_source(
 ) -> Result<c::Program, (&'static str, String)> {
     let mut p = elaborate_source(st, text)?;
     let mut joined = p.clone().after(prelude);
-    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&joined) {
+    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&joined, 1) {
         return Err((
             "generic growth",
             format!("P0237: unbounded type argument for `{}`", growth.parameter),

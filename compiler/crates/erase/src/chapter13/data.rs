@@ -8,6 +8,7 @@ use super::{
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::Name;
+use std::sync::Arc;
 
 pub(super) struct Recipe {
     pub item: Static,
@@ -24,15 +25,15 @@ pub(super) struct Recipe {
 pub(super) struct Members {
     family: Name,
     label: String,
-    types: Vec<Ty>,
+    types: Arc<[Ty]>,
     receiver: RTy,
-    arguments: Vec<u8>,
+    arguments: Arc<[u8]>,
 }
 
 impl Members {
     /// The name of the trait.
-    pub fn family(&self) -> &str {
-        &self.family
+    pub fn family(&self) -> Name {
+        self.family
     }
 
     pub fn entry(&self, member: &str) -> Instance {
@@ -145,7 +146,7 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
             receiver: rt,
             // A type argument may select a different implementation even
             // when it has no runtime value. Do not require its layout here.
-            arguments: method_arguments(cx.st, &bound.args)?,
+            arguments: method_arguments(cx.st, &bound.args)?.into(),
         };
         out.item.init.extend((0..entries).map(Operand::Function));
         out.members = Some((members, entries));

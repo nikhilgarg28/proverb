@@ -133,7 +133,7 @@ pub(crate) fn verify<R>(
         program.fns.push((entry.clone(), sig));
         program.bodies.push((entry, body));
     }
-    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
+    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program, 1) {
         return Err(Rejection::Growth(Box::new(
             proverb_elab::diagnostics::growth(growth, &origins, resolved),
         )));

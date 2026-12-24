@@ -503,7 +503,7 @@ fn made(
     // Check the exact retained program before publishing it under this
     // compiler's stamp. Growth reads no proof terms or store-relative IDs.
     let program = program.stored_library(&mut st, logic)?;
-    if let Some(edge) = proverb_core::generics::chapter13::growing_call(&program) {
+    if let Some(edge) = proverb_core::generics::chapter13::growing_call(&program, threads) {
         return Err(format!(
             "unbounded generic instantiation in standard library function {}",
             edge.function

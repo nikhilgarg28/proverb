@@ -894,28 +894,38 @@ pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
 /// that name a function declaring one. Every other body waits for the
 /// ordinary check of the expanded package.
 pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
-    let functions = || {
-        let functions = scope.functions.iter();
-        let functions = functions.map(|&id| (id, &sigs.fns[id.0 as usize]));
-        functions.filter(|(_, f)| !f.logic && !f.erase)
+    let mut functions: HashMap<FileId, Vec<(usize, FnId)>> = HashMap::new();
+    for (at, &id) in scope.functions.iter().enumerate() {
+        let f = &sigs.fns[id.0 as usize];
+        if !f.logic && !f.erase {
+            functions.entry(f.file).or_default().push((at, id));
+        }
+    }
+    let functions = |file: FileId| {
+        let functions = functions.get(&file).into_iter().flatten();
+        functions.map(|&(at, id)| (at, id, &sigs.fns[id.0 as usize]))
     };
     let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
-    let declares: HashSet<(FileId, u32)> = functions()
-        .filter(|(_, f)| f.owner.is_none() && f.trait_owner.is_none())
-        .filter(|(_, f)| {
-            tree(f.file)
-                .node(f.node)
-                .child(K::Params)
-                .is_some_and(|ps| {
+    let file = |i: usize| scope.files[i];
+    let declares = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
+        let tree = tree(file(i));
+        let declares = |f: &FnSig| {
+            f.owner.is_none()
+                && f.trait_owner.is_none()
+                && tree.node(f.node).child(K::Params).is_some_and(|ps| {
                     ps.children()
                         .any(|p| p.kind() == K::Param && p.child(K::ClosureType).is_some())
                 })
-        })
-        .map(|(_, f)| (f.file, f.node))
-        .collect();
-    // where each file writes a callback or names such a function, in order
-    let sites = |&file: &FileId| {
-        let tree = tree(file);
+        };
+        let functions = functions(file(i)).filter(|(_, _, f)| declares(f));
+        functions
+            .map(|(_, _, f)| (f.file, f.node))
+            .collect::<Vec<_>>()
+    });
+    let declares: HashSet<_> = declares.concat().into_iter().collect();
+    let read = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
+        let (file, tree) = (file(i), tree(file(i)));
+        // where the file writes a callback or names such a function, in order
         let mut sites = Vec::new();
         if tree.has_callbacks() {
             sites.extend(tree.root().callbacks().map(|n| n.index()));
@@ -929,18 +939,17 @@ pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec
             }));
             sites.sort_unstable();
         }
-        (file, sites)
-    };
-    let sites: HashMap<FileId, Vec<u32>> = scope.files.iter().map(sites).collect();
-    functions()
-        .filter(|(_, f)| {
-            let sites = &sites[&f.file];
+        let reads = |f: &FnSig| {
             let next = sites.partition_point(|&at| at < f.node);
-            (sites.get(next)).is_some_and(|&at| at < tree(f.file).node(f.node).end_index())
+            (sites.get(next)).is_some_and(|&at| at < tree.node(f.node).end_index())
                 || (0..f.params.len()).any(|i| immediate::takes_callback(sigs, f, i))
-        })
-        .map(|(id, _)| id)
-        .collect()
+        };
+        let functions = functions(file).filter(|(_, _, f)| reads(f));
+        functions.map(|(at, id, _)| (at, id)).collect::<Vec<_>>()
+    });
+    let mut read = read.concat();
+    read.sort_unstable_by_key(|&(at, _)| at);
+    read.into_iter().map(|(_, id)| id).collect()
 }
 
 /// Rewrite the callbacks that one check has typed, and report whether any

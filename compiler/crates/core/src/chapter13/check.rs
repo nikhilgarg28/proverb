@@ -7216,7 +7216,7 @@ pub fn check_and_fill_indexed(
 ) -> Chk<FunctionPositions> {
     let (fills, directory) =
         check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
-    apply_fills(st, p, fills);
+    apply_fills(st, p, fills, threads);
     Ok(directory)
 }
 
@@ -7241,11 +7241,13 @@ pub fn check_and_fill_library(
         None,
         Some(&mut logic),
     )?;
-    apply_fills(st, p, fills);
+    apply_fills(st, p, fills, threads);
     Ok(logic.expect("a checked program is admitted"))
 }
 
-fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
+fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers, threads: usize) {
+    let ordinary = fills.iter().filter_map(|(slot, _)| slot.ordinary());
+    p.bodies.own(&ordinary.collect::<Vec<_>>(), threads);
     for (slot, terms) in fills {
         terms.apply(st, slot.body_mut(p));
     }
@@ -7516,12 +7518,14 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<(usize, FunctionPositions)> {
+        let plan = schedule.into();
+        let threads = plan.schedule.threads;
         let (fills, directory) = check_program_bodies(
             st,
             p,
             Some(&self.search),
             self.library,
-            schedule.into(),
+            plan,
             Some(&mut self.session),
             None,
         )?;
@@ -7534,7 +7538,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             p.bodies = bodies;
             p.erased_fns = erased;
         }
-        apply_fills(st, p, fills);
+        apply_fills(st, p, fills, threads);
         if let Some(base) = &mut session.runtime {
             base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
         }
@@ -8688,9 +8692,16 @@ fn check_program_bodies(
         functions,
         jobs: mut bodies,
     } = function_bodies(p, base)?;
-    names::none_reserved(&functions, p, base)?;
+    let threads = plan.schedule.threads;
+    names::none_reserved(&functions, p, base, threads)?;
     let given = p;
-    let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
+    let p = &*super::any::prepare_types(
+        &functions,
+        st,
+        p,
+        library.map(|lib| lib.body_types()),
+        threads,
+    )?;
     let directory = functions.directory.clone();
     let runtime =
         (session.is_some() && p.fns.shared_clients() && p.bodies.shared_clients()).then(|| {

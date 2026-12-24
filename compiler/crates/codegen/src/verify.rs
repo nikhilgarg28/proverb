@@ -245,7 +245,8 @@ fn verify_program(
     // Static method tables and calls both refer to parameter slots. Check
     // every new signature before looking up addresses.
     let slots = patch.map(|change| change.functions.as_slice());
-    for job in 0..slots.map_or(p.functions.len(), <[usize]>::len) {
+    let functions = slots.map_or(p.functions.len(), <[usize]>::len);
+    proverb_work::try_for_each_index(functions, threads, |job| {
         let f = &p.functions[slots.map_or(job, |ids| ids[job])];
         valid_ty(f.result)?;
         for l in &f.locals {
@@ -277,7 +278,8 @@ fn verify_program(
                 f.name
             ));
         }
-    }
+        Ok(())
+    })?;
     // Whatever refers to a function with another signature is in the patch,
     // so the rest of the program needs no second look.
     debug_assert!(patch.is_none_or(|change| covers(change, p)));
@@ -297,7 +299,8 @@ fn verify_program(
         types: &types,
     };
     let data = patch.map(|change| change.statics.as_slice());
-    for job in 0..data.map_or(p.statics.len(), <[usize]>::len) {
+    let statics = data.map_or(p.statics.len(), <[usize]>::len);
+    proverb_work::try_for_each_index(statics, threads, |job| {
         let s = &p.statics[data.map_or(job, |ids| ids[job])];
         valid_ty(s.ty)?;
         // Only a unit bound to a verified recipe may import image data.
@@ -305,7 +308,7 @@ fn verify_program(
             if !s.init.is_empty() {
                 return Err(format!("{}: image import has an initializer", s.name));
             }
-            continue;
+            return Ok(());
         }
         // A static holds closed constants: one scalar, the elements of an
         // array, or the fields of a struct, each a constant or a function
@@ -317,16 +320,13 @@ fn verify_program(
             ));
         }
         match p.types[s.ty.0] {
-            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize))?,
-            Type::Struct(i) => {
-                constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty))?
-            }
-            _ => constants.initializer(s, std::iter::once(s.ty))?,
+            Type::Array(t, n) => constants.initializer(s, std::iter::repeat_n(t, n as usize)),
+            Type::Struct(i) => constants.initializer(s, p.structs[i].fields.iter().map(|f| f.ty)),
+            _ => constants.initializer(s, std::iter::once(s.ty)),
         }
-    }
+    })?;
     // Keep the original diagnostic order.
-    let jobs = slots.map_or(p.functions.len(), <[usize]>::len);
-    proverb_work::try_for_each_index(jobs, threads, |job| {
+    proverb_work::try_for_each_index(functions, threads, |job| {
         let id = slots.map_or(job, |ids| ids[job]);
         let f = &p.functions[id];
         Verify {
@@ -337,7 +337,7 @@ fn verify_program(
         .body()
         .map_err(|e| format!("{}: {e}", f.name))
     })?;
-    Ok((p.functions.len() - jobs, types))
+    Ok((p.functions.len() - functions, types))
 }
 struct Verify<'a> {
     p: &'a Program,
