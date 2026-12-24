@@ -1,0 +1,26 @@
+//~ question: Is an arm written with the proof of its condition accepted wherever a proof is?
+//~ spec: logic.prop.build
+
+prop Small(n: Nat) {
+    By(x: Nat) => { x < n }
+}
+
+prop Bit(n: Nat) {
+    Zero => { n === 0 }
+    One => { n === 1 }
+}
+
+logic fn in_let() -> @Small(5) {
+    let small: @Small(5) = Small::By(1) @ _;
+    small
+}
+
+logic fn no_witness() -> @Bit(0) {
+    Bit::Zero @ _
+}
+
+logic fn some_three() -> @(exists |x: Nat| x === 3) {
+    Exists::Witness(3) @ _
+}
+
+fn main() {}
