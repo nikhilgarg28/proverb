@@ -1,0 +1,12 @@
+{
+  "question": "Does a fact stated once prove what several operations need?",
+  "spec": [
+    "logic.eq.replace"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn within(i: Nat) -> Prop { i < 4 }\n\nfn smaller(xs: [u32; 4], ys: [u32; 4], i: usize) -> u32 needs(@(within(i))) {\n    let ok: @(i < 4) = prove!(_) by |g: Goal| g.learn(names!(within)).check();\n    if xs[i] < ys[i] { xs[i] } else { ys[i] }\n}\n"
+  }
+}

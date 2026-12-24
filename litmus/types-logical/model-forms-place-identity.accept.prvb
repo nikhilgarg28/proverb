@@ -1,4 +1,6 @@
 //~ question: Do model forms respect place identity and scope?
 //~ spec: types.logical.model, logic.version
 
-logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { rewrite model(x) => (x+1) by prove!(model(x) === unfold!(model(x))); _ }
+use std::proof::Goal;
+
+logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { prove!(_) by |g: Goal| g.open(names!(model)).check() }

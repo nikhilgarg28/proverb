@@ -58,6 +58,7 @@ predate numbered RFCs without changing their status.
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
 | [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [88-proposed-proof-argument-inference](88-proposed-proof-argument-inference.md) | Logic-call parameters found from proof arguments' propositions (RFC 0088, proposed) |
+| [89-proposed-impl-evidence](89-proposed-impl-evidence.md) | Elaboration writes the evidence for every trait requirement and Core only checks it (RFC 0089, accepted, being built) |
 | [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |
 | [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
@@ -68,7 +69,8 @@ predate numbered RFCs without changing their status.
 | [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, accepted, being built) |
 | [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
-| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as places, instructions as functions with contracts (RFC 0121, proposed) |
+| [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
+| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks and `asm fn`: registers as fields of unions, instructions as functions with contracts, labels (RFC 0121, proposed) |
 
 ## Conventions
 

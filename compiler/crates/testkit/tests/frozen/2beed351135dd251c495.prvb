@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
@@ -6,7 +7,7 @@ fn both<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     let mut a=a;
     while a && b { a=false; }
     prove(a === false || b === false);
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.substitute().check();
     x
 }
 fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
@@ -16,7 +17,7 @@ fn either<T: ?Discard>(x:T,a:bool,b:bool)->(r:T)
     let mut b=b;
     while a || b { a=false; b=false; }
     prove(a === false && b === false);
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.substitute().check();
     x
 }
 fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
@@ -25,7 +26,7 @@ fn mixed<T: ?Discard>(x:T,flag:bool,limit:u32)->(r:T)
     let mut count=0u32;
     while flag && count < limit { count=limit; }
     prove(flag === false || limit <= count);
-    rewrite same<ModelOf<T>>(x,x) => x === x using h;
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.substitute().check();
     x
 }
 fn main()->u32 {
