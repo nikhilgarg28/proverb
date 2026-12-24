@@ -4,8 +4,9 @@
 - **Status:** open
 - **Blocks:** RFC 0121; code that names machine instructions and registers
 - **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg`, `asm.reg.read`, `asm.reg.facts`,
-  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.jump`,
-  `asm.label`, `asm.label.facts`, `asm.label.table`, `asm.exact`, `asm.instr`
+  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.input`,
+  `asm.block.facts`, `asm.fn.call`, `asm.fn.expand`, `asm.jump`, `asm.label`, `asm.label.facts`,
+  `asm.label.table`, `asm.label.align`, `asm.exact`, `asm.instr`
 
 ## Question
 
@@ -205,3 +206,13 @@ yet, and no compiler has run it.
 On what the first version leaves out (A8) the owner said: "Okay to skip everything else - tell me
 about atomic?" and then agreed to leave atomics to an RFC with threads. What that has to settle is
 on [threads](threads.md).
+
+The fifteenth review, by one more reviewer, looked at everything since the last push: `aligned`,
+inputs in brackets, and labels and jumps alone. It found that what a label keeps from its branch
+point is sound, also for loops that are entered in the middle, but that the text around it let false
+facts through in five places. A call of an `asm fn` with a body did not count as a change, the code
+after a label could be read as knowing that a jump was taken, a block could assign a logical
+variable unseen, stack data declared under an `if cfg!` came back into scope, and it was open
+whether a selected `if cfg!` may be skipped. All are fixed, each with an example. The compiler no
+longer adds landing instructions after the labels of a table: the program writes them. Two examples
+had a wrong verdict.

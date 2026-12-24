@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, is a register known to be written after an `if cfg!` whose branch is selected and writes it?",
+  "spec": [
+    "asm.code",
+    "cfg.helpers"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{mov};\nfn f() -> (r: u64)\n    gives(@(r === 1))\n{\n    asm x86_64 {\n        if cfg!(target_arch = \"x86_64\") { mov(&mut rax, 1); }\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

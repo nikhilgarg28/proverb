@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, is a fact about one element lost after a label where a round stores at an index that changes?",
+  "spec": [
+    "asm.label.facts",
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{dec, jne, lea, mov_mem};\nfn f(r: &mut [u64], n: u64)\n    needs(@(0 < n), @(r.len() === n), @(r[0] === 5))\n{\n    asm x86_64 [rdi = r.ptr(), rcx = n] {\n        let mut i: Nat = 0;\n    'next: needs(@(matches!(rcx, Set(_))), @(rcx.get() + i === n), @(i < n),\n                 @(rdi === Set(r.ptr().addr() + 8 * i)))\n        mov_mem(rdi.mem(&mut r[i]), 0);\n        lea(&mut rdi, rdi.at(8));\n        i = i + 1;\n        dec(&mut rcx);\n        jne('next);\n        prove!(r[0] === 5);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
