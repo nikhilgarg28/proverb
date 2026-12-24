@@ -216,3 +216,8 @@ variable unseen, stack data declared under an `if cfg!` came back into scope, an
 whether a selected `if cfg!` may be skipped. All are fixed, each with an example. The compiler no
 longer adds landing instructions after the labels of a table: the program writes them. Two examples
 had a wrong verdict.
+
+The sixteenth review, by another reviewer, read those fixes. It found the rule for labels sound
+again and four sentences around it too loose: stack data that a path wrote and then spoiled, a base
+register that an address writes back, a permission that has to be used up and is used up on one path
+only, and code after an `if cfg!` that returns. They are fixed, with four more examples.

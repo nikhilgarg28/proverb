@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is a line reached after an `if cfg!` whose selected branch returns?",
+  "spec": [
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Gpr, mov};\nasm x86_64 fn f(d: &mut Gpr) {\n    if cfg!(target_arch = \"x86_64\") {\n        mov(&mut d, 0);\n        return;\n    }\n    mov(&mut d, 1);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this statement is never reached"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

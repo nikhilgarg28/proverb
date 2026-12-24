@@ -53,9 +53,10 @@ a `while`, a `for`, a `break`, a `continue`, a block in braces, a `using`, a `?`
 `asm` block in asm code. So asm code drops and allocates nothing, and calls no ordinary function.
 
 An `if` whose test is made of `cfg!`s alone is selected by `cfg.helpers`. In asm code the statements
-of the branch that it selects then stand in its place, or nothing does, and no path goes round them.
-What they declare is in scope in the braces only. The `if` emits nothing itself. It has no label in
-its braces. A label may have a `#[cfg]` instead.
+of the branch that it selects then stand in its place, or nothing does, and no path goes round them,
+so nothing after a selected `return;` or `jmp` is reached without a label. What they declare is in
+scope in the braces only. The `if` emits nothing itself. It has no label in its braces. A label may
+have a `#[cfg]` instead.
 
 No optimization hint (the hints RFC, PR 366) may stand in asm code, since a hint is a preference and
 here every instruction and its place is fixed.
@@ -341,8 +342,8 @@ Control leaves a block only at its end, with its value. A `return`, a `?` and a 
 errors. A block whose end no path reaches has no value there and the type `!`.
 
 To the code around it, a block changes the registers and flags that it or the functions it calls
-take by `&mut` or that are its inputs, the places it lends by `&mut`, what its logical code assigns,
-takes by `&mut` or moves out, and nothing else.
+take by `&mut`, that an address in them writes back, or that are its inputs, the places it lends by
+`&mut`, what its logical code assigns, takes by `&mut` or moves out, and nothing else.
 
 r[asm.block.facts]
 What is known at a block's end about its value, and about things that the block does not change, is
@@ -536,8 +537,8 @@ Set(q.addr())` is what has to be proved. A frame place of such a type is written
 register, or gets a block's value.
 
 A `&Mem<T>` is a place that is only read, for an `asm fn` with a body or an instruction that reads
-more than a register holds. Its argument is `a.mem(&p)`, `&s[0]`, or a parameter `m` that is a
-`Mem`, as `&m`.
+more than a register holds, and for `jmp_mem` (`asm.label.table`). Its argument is `a.mem(&p)`,
+`&s[0]`, or a parameter `m` that is a `Mem`, as `&m`.
 
 An instruction with a form for a register and one for memory is two functions, `add` and `add_mem`.
 
@@ -791,9 +792,9 @@ after the label is checked once, whatever the number of ways in.
 
 The *branch point* of a label is the last point that every path from the start to the label passes
 before it arrives, wherever that point stands in the text: the start of the block or body, after a
-jump and before what it says of `taken`, or after another statement or another label. For the top of
-a loop it is the end of the line above, and for code that jumps skip it is the first of these jumps.
-The code after a label knows
+jump and before what it says of `taken`, on the line that follows a jump, with what it says there,
+or after another statement or another label. For the top of a loop it is the end of the line above,
+and for code that jumps skip it is the first of these jumps. The code after a label knows
 
 - the label's `needs`;
 - what is known at the branch point, except about what is changed on a path from there to the label.
@@ -802,16 +803,16 @@ The code after a label knows
 - its kept bindings, below.
 
 A path changes what a call on it takes by `&mut`, whatever is called, `needs` entries and `x30`
-(`asm.fn.call`) included, what it lends for writing, and what logical code on it assigns, takes by
-`&mut` or moves out. Fields, and elements of an array at constant indices, count one by one. A
-change at any other index, or of a range, changes the whole array or slice, but not its length or
-its address. A changed thing has a new value at the label, of which nothing else is known. A fact
-about a value that a place held, such as `a0` after `let a0 = snap!(acc);`, is not about the place,
-and stays.
+(`asm.fn.call`) included, a base register that an address writes back (`asm.mem.address`), what it
+lends for writing, and what logical code on it assigns, takes by `&mut` or moves out. Fields, and
+elements of an array at constant indices, count one by one. Any other change of an element or a
+range changes the whole array or slice, but not its length or its address. A changed thing has a new
+value at the label, of which nothing else is known. A fact about a value that a place held, such as
+`a0` after `let a0 = snap!(acc);`, is not about the place, and stays.
 
 The names in scope after a label, and in its `needs`, are those of the branch point that are
-declared outside the braces of an `if`. Every alias and loan that was made after it ends at the way
-in, and what is known of an alias is known of its register.
+declared outside the asm code, or in it outside the braces of an `if`. Every alias and loan that was
+made after it ends at the way in, and what is known of an alias is known of its register.
 
 A kept binding, a proof or a permission, that a path from the branch point to the label assigns is
 treated as at the top of a loop (`logic.kept.loop`, `logic.kept.deed`): each way in proves its
@@ -832,11 +833,12 @@ ask for can be said once:
 ```
 
 A place that has a value at the branch point has one after the label, and each way in has to leave
-it one. Any other has none after the label, unless every path from the branch point writes it, as
-`asm.stack` counts (`values.open.join`). A permission that a path moves out and does not assign
-again is gone after the label. One made after the branch point goes out of scope at the way in,
-which is an error if it is `!Discard` (`perm.linear`). A place that the block opens for a dependent
-field (`values.open.dependent`) has to be whole at each way in.
+it one. Any other has none after the label, unless every path from the branch point writes it and
+leaves it one, as `asm.stack` counts (`values.open.join`). A permission that a path moves out and
+does not assign again is gone after the label. If it is `!Discard`, a way in that still has it is an
+error. One made after the branch point goes out of scope at the way in, which is an error if it is
+`!Discard` (`perm.linear`). A place that the block opens for a dependent field
+(`values.open.dependent`) has to be whole at each way in.
 
 An error about something that is not known after a label names the jump or the line whose path
 changes it.
@@ -863,9 +865,10 @@ table is an operand of `ldr` and `jmp_mem`, or the logical second argument of `b
 else. Such a jump is a way into each label of the table. Into the one at place `j` it knows that `k
 === j`. It always jumps.
 
-Some targets ask that such a jump arrives at a landing instruction, such as `endbr64()` or
-`bti_j()`. The program writes it, as the first instruction after each label in a table, and in a
-build for such a target a table with a label that lacks it is an error. It changes nothing.
+Where `cfg(target_feature = "ibt")` holds on x86-64, or `"bti"` on aarch64, such a jump has to
+arrive at a landing instruction, `endbr64()` or `bti_j()`. The program writes it, as the first
+statement that runs after each label in a table, and a table with a label that lacks it is an error
+there. It changes nothing.
 
 r[asm.label.align]
 `#[align(N)]` before a label makes the address of the first instruction after it a multiple of `N`,
@@ -878,11 +881,11 @@ r[asm.exact]
 From the first instruction of a block to its last, the machine code has the instructions that the
 block and its expansions name, with their operands and in their order, one call instruction for each
 call that is not `inline` (`asm.fn.call`), one jump for each `return` of an expansion
-(`asm.fn.expand`),  and the padding of
-`asm.label.align`. The compiler adds no other, and replaces, merges, reorders and drops none. The
-assembler may choose among the encodings of one instruction that have the same operands in the same
-places. Where the machine has no encoding for what is written, as for a frame place too far from the
-stack pointer or a jump too long, the program is refused and the error names the instruction.
+(`asm.fn.expand`), and the padding of `asm.label.align`. The compiler adds no other, and replaces,
+merges, reorders and drops none. The assembler may choose among the encodings of one instruction
+that have the same operands in the same places. Where the machine has no encoding for what is
+written, as for a frame place too far from the stack pointer or a jump too long, the program is
+refused and the error names the instruction.
 
 The same holds of a copy from its first instruction to its last, but for its `ret`s and the
 instructions for its frame that `asm.fn.call` describes.
@@ -955,15 +958,15 @@ Accepting the RFC changes these rules in their own chapters:
 - `cfg.helpers`, in all code: "An `if` expression in a body whose test is `cfg!(p)`, or a chain of
   `&&` that begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is
   false, it is its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if`
-  with an `else` is its first branch, as a block, and so is one that is itself the `else` of
-  another such `if`. Any other one stays and is checked as any `if`. So code after an `if cfg!(p) {
-  return a; }` is reached, and is checked in every build. `!cfg!(p)` counts as `cfg!(not(p))`.
-  `cfg!`s that directly follow the first in such a chain count as parts of `p`. Parentheses change
-  nothing. An `if` with a named test, `if h: cfg!(p)`, is not selected, and in any other place that
-  `cfg.placement` allows, as in the test of a `while`, `cfg!` is a Boolean. No warning says that a
-  name is unused whose spelling occurs in a branch left out in this way." The sentences that
-  `cfg!` removes no source, and that both branches of an `if` are checked, go. `cfg.selection`: such
-  an `if` is one of the forms that are selected.
+  with an `else` is its first branch, as a block, and so is one that is itself the `else` of another
+  such `if`. Any other one stays and is checked as any `if`. So code after an `if cfg!(p) { return
+  a; }` is reached, and is checked in every build. In asm code `asm.code` says what such an `if` is
+  instead. `!cfg!(p)` counts as `cfg!(not(p))`. `cfg!`s that directly follow the first in such a
+  chain count as parts of `p`. Parentheses change nothing. An `if` with a named test, `if h:
+  cfg!(p)`, is not selected, and in any other place that `cfg.placement` allows, as in the test of a
+  `while`, `cfg!` is a Boolean. No warning says that a name is unused whose spelling occurs in a
+  branch left out in this way." The sentences that `cfg!` removes no source, and that both branches
+  of an `if` are checked, go. `cfg.selection`: such an `if` is one of the forms that are selected.
 - `cfg.placement`, in all code: "`cfg!`, as the source has it before any `if` is selected, is an
   error in a declaration's own types, parameters, bounds, `needs` and `gives`, and in the conditions
   of a `prop`. In the contents of a body, outside the signature of a declaration nested there, and
