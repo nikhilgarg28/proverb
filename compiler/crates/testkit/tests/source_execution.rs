@@ -437,3 +437,91 @@ fn an_assert_form_proves_only_its_condition() {
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
     }
 }
+
+/// A use of a place that holds no value says so, whatever the use is
+/// (`values.local`, `values.element.move`): the program is at fault, and not
+/// the compiler.
+#[test]
+fn a_use_of_a_place_with_no_value_says_so() {
+    const TYPES: &str = "enum E { A(u64), B }
+        struct N { k: u64 }
+        struct S { a: u64, b: [N; 2] }
+        fn read(x: &u64) { }
+        fn write(x: &mut u64) { }
+        fn all(x: &[u64]) { }
+        fn eat(x: [N; 2]) { }
+        fn fold(x: E) { }";
+    // of a type that is `Copy`, whose value is never moved out
+    for (ty, uses) in [
+        (
+            "u64",
+            &["read(&s);", "write(&mut s);", "let t = &s;"] as &[&str],
+        ),
+        (
+            "[u64; 2]",
+            &[
+                "s[0] = 5;",
+                "s[0] += 1;",
+                "let y = s[0];",
+                "read(&s[0]);",
+                "let t = &mut s[0];",
+                "all(&s[0..1]);",
+                "let t = &s;",
+                "let n = s.len();",
+                "if n > 3 { s = [1, 2]; } let y = s[0];",
+            ],
+        ),
+        (
+            "[[u64; 2]; 2]",
+            &["s[0][1] = 5;", "s[0] = [1, 2];", "let y = s[0][1];"],
+        ),
+        ("(u64, [u64; 2])", &["let y = s.0;", "s.1[0] = 5;"]),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(n: u64) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0303", "{ty}: {body}");
+        }
+    }
+    // of any other type: moved out, or never given
+    for (ty, uses) in [
+        (
+            "[N; 2]",
+            &[
+                "s[0] = N { k: 1 };",
+                "let n = s.len();",
+                "s = v; eat(s); let y = s[0].k;",
+                "s = v; eat(s); let t = &s;",
+            ] as &[&str],
+        ),
+        (
+            "S",
+            &[
+                "let y = s.a;",
+                "s.b[0].k = 5;",
+                "let t = &s;",
+                "read(&s.a);",
+            ],
+        ),
+        (
+            "E",
+            &[
+                "match s { E::A(x) => { }, E::B => { } }",
+                "if let E::A(x) = &s { }",
+                "s = E::B; fold(s); if matches!(s, E::B) { }",
+            ],
+        ),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(v: [N; 2]) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0310", "{ty}: {body}");
+        }
+    }
+    let partly = format!("{TYPES} fn f(s: S) {{ eat(s.b); let t = &s; }}");
+    assert_eq!(first_code(&partly), "P0304");
+}
+
+fn first_code(source: &str) -> String {
+    let report = proverb_testkit::litmus::report(source);
+    let error = report.all().next().expect(source);
+    error.code.to_string()
+}
