@@ -377,6 +377,48 @@ fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
 }
 
 #[test]
+fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
+    assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+/// A definition adds only what it says: the bound is exact, and a variable
+/// says nothing of the value that another one with its name had.
+#[test]
+fn a_fact_about_a_variable_tells_no_more_than_its_definition() {
+    for source in [
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; if q < 7 { prove!(v < 5); } }",
+        "fn f(v: u32) { let h = v / 2; if h >= 7 { prove!(v >= 15); } }",
+        "fn f(v: i32) needs(@(-100 < v), @(v < 100)) { let q = v + 1; prove!(q < 100); }",
+        "fn f(v: u32) needs(@(v < 100)) { let mut q = v + 1; q = 3; if q < 7 { prove!(v < 7); } }",
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; let q = 3u32; if q < 7 { prove!(v < 7); } }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_disequality_no_proof_takes_uses_up_no_split() {
+    assert_source_returns_42(include_str!("source-runs/linear-unequal.prvb"));
+}
+
+/// A `!=` fact excludes one value and no other, and at most three are used.
+#[test]
+fn a_disequality_excludes_only_its_value() {
+    for source in [
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28)) { prove!(i < n); }",
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != n)) { prove!(i + 1 < n); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 2)) { prove!(2 <= i); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 1), @(i != 2), @(i != 3)) { prove!(4 <= i); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn a_search_reads_no_more_than_the_slice_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/slice-search.prvb"));
 }
@@ -435,47 +477,5 @@ fn an_assert_form_proves_only_its_condition() {
         let report = proverb_testkit::litmus::report(source);
         let error = report.all().next().expect(source);
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
-    }
-}
-
-#[test]
-fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
-    assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
-}
-
-/// A definition adds only what it says: the bound is exact, and a variable
-/// says nothing of the value that another one with its name had.
-#[test]
-fn a_fact_about_a_variable_tells_no_more_than_its_definition() {
-    for source in [
-        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; if q < 7 { prove!(v < 5); } }",
-        "fn f(v: u32) { let h = v / 2; if h >= 7 { prove!(v >= 15); } }",
-        "fn f(v: i32) needs(@(-100 < v), @(v < 100)) { let q = v + 1; prove!(q < 100); }",
-        "fn f(v: u32) needs(@(v < 100)) { let mut q = v + 1; q = 3; if q < 7 { prove!(v < 7); } }",
-        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; let q = 3u32; if q < 7 { prove!(v < 7); } }",
-    ] {
-        let report = proverb_testkit::litmus::report(source);
-        let error = report.all().next().expect(source);
-        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
-    }
-}
-
-#[test]
-fn a_disequality_no_proof_takes_uses_up_no_split() {
-    assert_source_returns_42(include_str!("source-runs/linear-unequal.prvb"));
-}
-
-/// A `!=` fact excludes one value and no other, and at most three are used.
-#[test]
-fn a_disequality_excludes_only_its_value() {
-    for source in [
-        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28)) { prove!(i < n); }",
-        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != n)) { prove!(i + 1 < n); }",
-        "fn f(i: u32) needs(@(i != 0), @(i != 2)) { prove!(2 <= i); }",
-        "fn f(i: u32) needs(@(i != 0), @(i != 1), @(i != 2), @(i != 3)) { prove!(4 <= i); }",
-    ] {
-        let report = proverb_testkit::litmus::report(source);
-        let error = report.all().next().expect(source);
-        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
 }
