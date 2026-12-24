@@ -363,6 +363,36 @@ fn binders_mut(sig: &mut super::FnSig) -> impl Iterator<Item = &mut String> {
         .chain(sig.closed.iter_mut())
 }
 
+/// The variables of the types, terms and entries of `sig`.
+fn note_vars(sig: &super::FnSig, st: &Store, note: &dyn Fn(&str) -> bool) {
+    for b in sig.type_params.iter().flat_map(|q| &q.bounds) {
+        for t in b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)) {
+            t.any_term_var(st, note);
+        }
+        for t in &b.indices {
+            t.any_var(st, note);
+        }
+    }
+    for (_, (_, t)) in &sig.params {
+        t.any_term_var(st, note);
+    }
+    match &sig.ret {
+        super::FnResult::Owned { ty } => {
+            ty.any_term_var(st, note);
+        }
+        super::FnResult::Places { components } => {
+            for (_, t) in components {
+                t.any_term_var(st, note);
+            }
+        }
+    }
+    let entries = (sig.generic.iter().chain(&sig.gives).map(|(_, a)| a))
+        .chain(sig.needs.iter().map(|n| &n.ty));
+    for a in entries {
+        a.any_var(st, note);
+    }
+}
+
 /// The names `sig` binds that the types and terms put in for others
 /// mention, each with the first number of primes that names nothing there
 /// (`Kernel.substSig`).
@@ -390,11 +420,9 @@ fn captured(
     }
     // a variable of `x`: itself, one of its type parameter's, its final value
     let mentions = |x: &str| {
-        names.iter().any(|y| {
-            y.strip_prefix(x)
-                .is_some_and(|r| r.is_empty() || r.starts_with("::"))
-                || y.strip_prefix("final ") == Some(x)
-        })
+        names
+            .iter()
+            .any(|y| is_of(y, x) || y.strip_prefix("final ") == Some(x))
     };
     let replaced =
         |x: &str| types.iter().any(|(a, _)| a == x) || indices.iter().any(|(a, _)| a == x);
@@ -1810,9 +1838,49 @@ impl<Q, A> Answers<Q, A> {
         let rows = self.0.get(&hash)?;
         rows.iter().find(|(q, _)| same(q)).map(|(_, a)| a)
     }
+    fn get_mut(&mut self, hash: u64, same: impl Fn(&Q) -> bool) -> Option<&mut A> {
+        let rows = self.0.get_mut(&hash)?;
+        rows.iter_mut().find(|(q, _)| same(q)).map(|(_, a)| a)
+    }
     fn put(&mut self, hash: u64, question: Q, answer: A) {
         self.0.entry(hash).or_default().push((question, answer));
     }
+}
+
+/// The variables of what a substitution goes into. A type argument stands
+/// for a dozen logical variables, each with a term that takes work to find,
+/// and most signatures name one or two of them.
+#[derive(Default)]
+struct Asked(RefCell<Vec<String>>);
+
+impl Asked {
+    /// Those that `walk` tells the function it is given.
+    fn by(walk: impl FnOnce(&dyn Fn(&str) -> bool)) -> Self {
+        let asked = Self::default();
+        walk(&|x| {
+            let mut names = asked.0.borrow_mut();
+            if !names.iter().any(|y| y == x) {
+                names.push(x.to_owned());
+            }
+            false
+        });
+        asked
+    }
+    fn has(&self, x: &str) -> bool {
+        self.0.borrow().iter().any(|y| y == x)
+    }
+    /// Whether one of them can stand for something of the type parameter
+    /// `a`: it is spelled `a`, or `a::` and more.
+    fn of(&self, a: &str) -> bool {
+        self.0.borrow().iter().any(|y| is_of(y, a))
+    }
+}
+
+/// Whether `x` names the type parameter `a` or one of its logical variables
+/// ([`model_name`], [`dict_name`], [`assoc_name`]).
+fn is_of(x: &str, a: &str) -> bool {
+    x.strip_prefix(a)
+        .is_some_and(|r| r.is_empty() || r.starts_with("::"))
 }
 
 /// Answers about a type, looking through so many layers of it.
@@ -1833,9 +1901,10 @@ struct KnownTypes {
     /// The projections replaced by what implementations give
     /// ([`Impls::norm_ty`]).
     norms: Answers<Ty, Ty>,
-    /// The terms of the logical variables of type parameters at types
-    /// ([`Kernel::type_terms`]).
-    args: Answers<TypeArgs, Rc<Vec<(String, Tm)>>>,
+    /// The terms of the logical variables of type parameters at types, of
+    /// those asked for so far, `None` for a name that is none of theirs
+    /// ([`Kernel::type_terms_ev`]).
+    args: Answers<TypeArgs, Vec<(String, Option<Tm>)>>,
 }
 /// What type parameters stand for, the parameters, and the evidence for
 /// their bounds.
@@ -4053,7 +4122,9 @@ impl<'p> Kernel<'p> {
             renamed = r;
             (types, params, indices, evs) = (&renamed.0, &renamed.1, &renamed.2, &renamed.3);
         }
-        let mut s = self.type_terms_ev(st, &|st, t| self.image(st, t), types, params, true, evs);
+        let asked = Asked::by(|note| note_vars(sig, st, note));
+        let image = |st: &mut Store, t: &Ty| self.image(st, t);
+        let mut s = self.type_terms_ev(st, &image, types, params, true, evs, &asked);
         s.extend(indices.iter().cloned());
         let impls = self.impls();
         // substitution carries evidence (`core.check.evidence`)
@@ -4410,7 +4481,11 @@ impl<'p> Kernel<'p> {
                     .zip(types.iter().cloned())
                     .collect();
                 let evs = evidence_for(&m.type_params, reqs);
-                let terms = self.type_terms_ev(st, image, &sigma, &m.type_params, models, &evs);
+                let asked = Asked::by(|note| {
+                    m.witness.any_var(st, note);
+                });
+                let terms =
+                    self.type_terms_ev(st, image, &sigma, &m.type_params, models, &evs, &asked);
                 Some(m.witness.subst(st, &terms))
             }
         }
@@ -4422,7 +4497,9 @@ impl<'p> Kernel<'p> {
     /// for each parameter and each associated type of a bound it brings;
     /// and the bounds' dictionaries, by `evs`, the evidence of each
     /// parameter's bounds: a declared bound's dictionary is its evidence's,
-    /// and a supertrait's that of a bound's evidence along the way.
+    /// and a supertrait's that of a bound's evidence along the way. Of all
+    /// these, those `asked` for.
+    #[allow(clippy::too_many_arguments)]
     fn type_terms_ev(
         &self,
         st: &mut Store,
@@ -4431,22 +4508,35 @@ impl<'p> Kernel<'p> {
         params: &[TyParam],
         models: bool,
         evs: &[(String, Vec<super::Ev>)],
+        asked: &Asked,
     ) -> Vec<(String, Tm)> {
-        let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
-            out.push((v.clone(), image(st, t)));
+        type Read<'a> = (String, &'a dyn Fn(&mut Store, &Ty) -> Tm);
+        let model = |st: &mut Store, t: &Ty| self.model_image(st, t);
+        let model_fn = |st: &mut Store, t: &Ty| self.model_fn(st, t);
+        // the variables of the type variable `v`, and what each is of its type
+        let vars = |v: String| -> Vec<Read> {
+            let mut out: Vec<Read> = vec![];
             if models {
-                out.push((model_name(&v), self.model_image(st, t)));
-                out.push((model_fn_name(&v), self.model_fn(st, t)));
+                out.push((model_name(&v), &model));
+                out.push((model_fn_name(&v), &model_fn));
             }
+            out.push((v, image));
+            out.retain(|(x, _)| asked.has(x));
+            out
         };
         let mut out = vec![];
-        for (a, t) in types {
-            vars(st, &mut out, a.clone(), t);
+        for (a, t) in types.iter().filter(|(a, _)| asked.of(a)) {
+            for (x, read) in vars(a.clone()) {
+                out.push((x, read(st, t)));
+            }
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
             };
             let es: &[super::Ev] = lookup(evs, a.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
             for (key, formal) in self.impls().bound_slots(st, q) {
+                if !asked.of(&dict_name(a, &key)) {
+                    continue;
+                }
                 let b = formal.subst(types);
                 let tr = declared(&self.program.traits, &b.r#trait);
                 // the dictionary of a brought bound: a declared bound's
@@ -4474,8 +4564,14 @@ impl<'p> Kernel<'p> {
                 let (Some(tr), Some(w)) = (tr, dict) else {
                     continue;
                 };
-                out.push((dict_name(a, &key), w));
+                if asked.has(&dict_name(a, &key)) {
+                    out.push((dict_name(a, &key), w));
+                }
                 for n in &tr.assocs {
+                    let these = vars(assoc_name(a, &key, n));
+                    if these.is_empty() {
+                        continue;
+                    }
                     // an indexed one's are functions of its indices, each
                     // of its type's model, as the trait's interface takes
                     // them, with `models`; else of its snapshot type
@@ -4505,9 +4601,8 @@ impl<'p> Kernel<'p> {
                         // by the bound's evidence
                         evidence: super::Evidence(declared.iter().cloned().collect()),
                     };
-                    let mut these = vec![];
-                    vars(st, &mut these, assoc_name(a, &key, n), &assoc);
-                    for (x, m) in these {
+                    for (x, read) in these {
+                        let m = read(st, &assoc);
                         let m = as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body));
                         out.push((x, m));
                     }
@@ -4572,12 +4667,20 @@ impl<'p> Kernel<'p> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let mut s = self.type_terms_ev(st, images.snapshot, &types, &d.type_params, false, &evs);
+        let asked = Asked::by(|note| {
+            for (_, t) in &d.fields {
+                t.any_term_var(st, note);
+            }
+        });
+        let params = &d.type_params;
+        let mut s = self.type_terms_ev(st, images.snapshot, &types, params, false, &evs, &asked);
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
-            let m = (images.model)(st, t);
-            s.push((model_name(a), m));
+            if asked.has(&model_name(a)) {
+                let m = (images.model)(st, t);
+                s.push((model_name(a), m));
+            }
         }
         let mut iota: Vec<(String, Tm)> = d
             .indices
@@ -4649,7 +4752,12 @@ impl<'p> Kernel<'p> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let s = self.type_terms_ev(st, image, &types, &d.type_params, false, &evs);
+        let asked = Asked::by(|note| {
+            for t in d.variants.iter().flat_map(|(_, us)| us) {
+                t.any_term_var(st, note);
+            }
+        });
+        let s = self.type_terms_ev(st, image, &types, &d.type_params, false, &evs, &asked);
         Some(
             d.variants
                 .iter()
@@ -5795,17 +5903,27 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    fn terms_of(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
-        let types = self.terms_of_types(st, s);
-        if s.terms.is_empty() {
-            return types;
-        }
-        Rc::new(types.iter().chain(&s.terms).cloned().collect())
+    /// What the instantiation `s` puts in for the variables `asked` for:
+    /// those of its type parameters, then its own.
+    fn terms_of(&self, st: &mut Store, s: &Inst, asked: &Asked) -> Vec<(String, Tm)> {
+        let of_types = |x: &String| s.types.iter().any(|(a, _)| is_of(x, a));
+        let names: Vec<String> = asked
+            .0
+            .borrow()
+            .iter()
+            .filter(|x| of_types(x))
+            .cloned()
+            .collect();
+        let mut terms = self.terms_of_types(st, s, names);
+        terms.extend(s.terms.iter().filter(|(x, _)| asked.has(x)).cloned());
+        terms
     }
 
-    fn terms_of_types(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
-        if s.types.is_empty() {
-            return Rc::default();
+    /// The terms of the variables `names` of the type parameters that `s`
+    /// instantiates, each found once for its type arguments.
+    fn terms_of_types(&self, st: &mut Store, s: &Inst, names: Vec<String>) -> Vec<(String, Tm)> {
+        if names.is_empty() {
+            return vec![];
         }
         let hash = crate::intern::hash_of(&(&s.types, &s.params));
         let closed = s.types.iter().all(|(_, t)| t.is_closed())
@@ -5814,25 +5932,53 @@ impl<'p> Kernel<'p> {
         let same = |(types, params, evidence): &TypeArgs| {
             exactly(|| *types == s.types && *params == s.params && *evidence == s.evidence)
         };
-        if let Some(terms) = known.borrow_mut().within(st).args.get(hash, same) {
-            return terms.clone();
+        let (mut terms, mut missing) = (vec![], vec![]);
+        {
+            let mut known = known.borrow_mut();
+            let found = known.within(st).args.get(hash, same);
+            for x in names {
+                match found.and_then(|f| lookup(f, &x)) {
+                    Some(t) => terms.extend(t.map(|t| (x, t))),
+                    None => missing.push(x),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return terms;
         }
         let image = |st: &mut Store, t: &Ty| self.image(st, t);
-        let terms = self.type_terms_ev(st, &image, &s.types, &s.params, true, &s.evidence);
-        let terms = Rc::new(terms);
-        let question = (s.types.clone(), s.params.clone(), s.evidence.clone());
+        let asked = Asked(RefCell::new(missing));
+        let new = self.type_terms_ev(st, &image, &s.types, &s.params, true, &s.evidence, &asked);
+        let rows = (asked.0.into_inner().into_iter()).map(|x| {
+            let t = lookup(&new, &x).copied();
+            (x, t)
+        });
         let mut known = known.borrow_mut();
-        (known.within(st).args).put(hash, question, terms.clone());
+        let args = &mut known.within(st).args;
+        match args.get_mut(hash, same) {
+            Some(found) => found.extend(rows),
+            None => {
+                let question = (s.types.clone(), s.params.clone(), s.evidence.clone());
+                args.put(hash, question, rows.collect());
+            }
+        }
+        terms.extend(new);
         terms
     }
 
     pub fn subst(&self, st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
-        let terms = self.terms_of(st, s);
+        let asked = Asked::by(|note| {
+            a.any_var(st, note);
+        });
+        let terms = self.terms_of(st, s, &asked);
         a.subst(st, &terms)
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        let terms = self.terms_of(st, s);
+        let asked = Asked::by(|note| {
+            t.any_var(st, note);
+        });
+        let terms = self.terms_of(st, s, &asked);
         t.subst(st, &terms)
     }
 
@@ -5857,7 +6003,10 @@ impl<'p> Kernel<'p> {
     /// its parameters first takes the evidence of the bound it projects
     /// from, which then becomes the evidence the instantiation gives.
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
-        let terms = self.terms_of(st, s);
+        let asked = Asked::by(|note| {
+            t.any_term_var(st, note);
+        });
+        let terms = self.terms_of(st, s, &asked);
         let impls = self.impls();
         let u = impls
             .annotate_ev(

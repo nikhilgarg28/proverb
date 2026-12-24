@@ -246,19 +246,28 @@ impl Ty {
     /// Some type parameter of the type, or variable of a term or logical
     /// type in it, satisfies `p`.
     pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
-        let all = |ts: &[Ty]| ts.iter().any(|t| t.any_name(st, p));
+        self.any_in(st, p, p)
+    }
+
+    /// Some variable of a term or logical type in the type satisfies `p`.
+    pub fn any_term_var(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        self.any_in(st, &|_| false, p)
+    }
+
+    fn any_in(&self, st: &Store, param: &dyn Fn(&str) -> bool, p: &dyn Fn(&str) -> bool) -> bool {
+        let all = |ts: &[Ty]| ts.iter().any(|t| t.any_in(st, param, p));
         match self {
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                t.any_name(st, p)
+                t.any_in(st, param, p)
             }
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, p))
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                all(params) || ret.any_name(st, p)
+                all(params) || ret.any_in(st, param, p)
             }
-            Ty::Param { name } => p(name),
+            Ty::Param { name } => param(name),
             Ty::Logical { ty } => ty.any_var(st, p),
             Ty::Any {
                 binders,
@@ -267,7 +276,7 @@ impl Ty {
             } => {
                 binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
                     || logicals.iter().any(|l| l.any_var(st, p))
-                    || body.any_name(st, p)
+                    || body.any_in(st, param, p)
             }
             _ => false,
         }
