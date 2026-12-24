@@ -237,6 +237,8 @@ pub(super) struct Assembly {
 struct Edits<'a> {
     gone: HashSet<Identity>,
     changed: FxMap<Identity, &'a Replacement>,
+    /// those that were exported again and are no other ones
+    same: Vec<&'a Replacement>,
     /// those of which more than a function's body is another one
     declared: Vec<Identity>,
 }
@@ -702,9 +704,15 @@ impl Snapshot {
         // One that came since that revision was never in the program.
         let gone = edits.gone.into_iter();
         let gone: HashSet<_> = gone.filter(|key| self.items.contains_key(key)).collect();
+        let entry = |c: &proverb_types::Replacement| self.items.get(&c.key);
+        // A body can be checked again and be the same, when it reads the
+        // type of something that is another one otherwise.
+        let (same, changed): (Vec<_>, Vec<_>) = edits.changed.into_iter().partition(|&c| {
+            entry(c).is_some_and(|entry| entry.header.end == c.end && entry.matches(&c.tree))
+        });
         let mut declared = Vec::new();
-        for change in &edits.changed {
-            let same = self.items.get(&change.key).is_some_and(|entry| {
+        for change in &changed {
+            let same = entry(change).is_some_and(|entry| {
                 entry.header.end == change.end
                     && same_runtime_header(&entry.input, &change.tree, change.end)
             });
@@ -714,13 +722,14 @@ impl Snapshot {
         }
         let trees = declared.iter().chain(&gone);
         let old = trees.filter_map(|key| Some(&*self.items.get(key)?.input));
-        let new = edits.changed.iter().map(|change| &*change.tree);
+        let new = changed.iter().map(|change| &*change.tree);
         if !old.chain(new).all(|d| followed(base, d)) {
             return None;
         }
         Some(Edits {
             gone,
-            changed: edits.changed.iter().map(|&c| (c.key, c)).collect(),
+            changed: changed.into_iter().map(|c| (c.key, c)).collect(),
+            same,
             declared,
         })
     }
@@ -941,6 +950,10 @@ impl Snapshot {
         }
         for key in &edits.gone {
             self.items.remove(key);
+        }
+        for change in &edits.same {
+            let entry = self.items.get_mut(&change.key);
+            entry.expect("an entry is the same").header = Header::of(change);
         }
         for new in lowered {
             let header = match edits.changed.get(&new.key) {

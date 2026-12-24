@@ -95,7 +95,9 @@ impl<'a> Tree<'a> {
     }
 
     /// The names under which others find what this declaration says: its own
-    /// and those of what it declares itself to be about.
+    /// and those of what it declares itself to be about. A static says
+    /// nothing: a body that names it has its type, and reads its value only
+    /// when Core checks it.
     fn says(&self) -> impl Iterator<Item = &'a str> {
         let d = &**self.decl;
         let path = |&id: &t::PathId| d.path_of(id);
@@ -113,7 +115,9 @@ impl<'a> Tree<'a> {
             t::DeclKind::Enum(e) => (&[][..], e.drop.as_ref()),
             _ => (&[][..], None),
         };
-        std::iter::once(self.path())
+        let own = !matches!(d.kind, t::DeclKind::Static { .. });
+        own.then(|| self.path())
+            .into_iter()
             .chain(members.iter().map(move |(_, member)| path(member)))
             .chain(other.map(path))
     }

@@ -107,7 +107,8 @@ def check_timeline(row):
                 # The test report calls Termination through the library
                 # implementation it selects, whose members are one row.
                 budget(row, "library-elaboration", (1,), "decoded")
-                budget(row, "library-uses", (512,), "decoded")
+                # The uses of one file, std's `result.prvb`.
+                budget(row, "library-uses", (640,), "decoded")
                 # Indexed syntax reads should never request a whole-file array.
                 budget(row, "library-syntax", (0,), "decoded")
                 budget(row, "identity-items", (4, 7), "local")

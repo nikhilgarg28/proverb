@@ -7939,6 +7939,51 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
     }
 }
 
+/// A body that names a static is not elaborated again when the static's
+/// value is another one, but a proof in it that rests on the value is
+/// checked against it.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_a_proof_follows_the_value_of_a_static() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"valued\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for (i, (limit, proved, holds)) in [(3, 3, true), (4, 3, false), (3, 3, true), (4, 4, true)]
+        .into_iter()
+        .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "static LIMIT: u32 = {limit};
+                 fn read() -> u32 {{ LIMIT }}
+                 fn known() -> (n: u32) gives(@(n === {proved}u32)) {{ LIMIT }}
+                 #[test] fn report() -> Result<(), u32> {{ Err(read().wrapping_mul(known())) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let code = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(
+            code,
+            holds.then_some(limit * limit),
+            "revision {i}: {events:?}"
+        );
+        if i == 2 {
+            let stages = done["stages"].as_array().unwrap();
+            let elaborated = stages.iter().filter(|s| s["stage"] == "elaborated-decl");
+            let again: Vec<_> = elaborated.map(|s| &s["recomputed"]).collect();
+            // The tests' target never saw the value that failed.
+            assert_eq!(again, [1, 0]);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 /// Declarations of each kind that lean on each other's headers.
 #[cfg(feature = "kv")]
 const DECLARED_PROGRAM: &str = r#"
@@ -8025,7 +8070,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
             )],
             Ok(16),
-            Some(3),
+            Some(2),
         ),
         (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
         // A proof that rests on a definition whose user has the same text.
@@ -8051,11 +8096,11 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
             Err("P0250"),
             None,
         ),
-        // The edit before had an error, so both are followed.
+        // The edit before had an error, and this one undoes it.
         (
             &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
             Ok(22),
-            Some(2),
+            Some(0),
         ),
         (&[("alone(n: u32)", "alone(n: bool)")], Err("P0200"), None),
         (&[("{ self.x } fn", "{ self.x + } fn")], Err("P0010"), None),
@@ -8066,7 +8111,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 ("alone(n: bool)", "alone(n: u32)"),
             ],
             Ok(22),
-            Some(2),
+            Some(0),
         ),
         // What a function promises, which its caller needs.
         (
