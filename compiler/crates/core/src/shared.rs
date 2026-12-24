@@ -4,11 +4,13 @@
 //! library's store ([`with_stored`](crate::chapter13::terms::with_stored)):
 //! a program uses few of a library's definitions, and those the kernel
 //! takes in as they are in the store, so the tree is built only for a
-//! reader that asks for one.
+//! reader that asks for one. A definition the elaborator makes is packed
+//! ([`Shared::packed`]): a proof can be tens of times larger as a tree.
 
 use crate::chapter13::{TmTree, terms};
 use crate::proof_kernel::{Term, stored};
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Copying, Id, Store, View};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -71,11 +73,61 @@ impl<T: Tree> Shared<T> {
         })
     }
 
+    /// The term `t`, each of its parts held once. A term no store takes
+    /// stays a tree, for the kernel to refuse.
+    pub fn packed(t: T) -> Shared<T> {
+        let mut st = Store::new();
+        match t.intern(&mut st) {
+            Ok(id) => Shared(Arc::new(Held {
+                tree: OnceLock::new(),
+                stored: Some((Arc::new(st), id)),
+            })),
+            Err(_) => t.into(),
+        }
+    }
+
+    pub(crate) fn is_stored(&self) -> bool {
+        self.0.stored.is_some()
+    }
+
+    /// The id of the term in `st`, putting in what `st` lacks.
+    pub fn intern(&self, st: &mut Store) -> Result<Id, String> {
+        if let Some(id) = self.id_in(st) {
+            return Ok(id);
+        }
+        match &self.0.stored {
+            Some((at, id)) => Ok(st.copy(at, *id, &mut Copying::new(at, st))),
+            None => (**self).intern(st),
+        }
+    }
+
     /// The term's id in `st`, when it is held by a store under it.
-    pub(crate) fn id_in(&self, st: &Store) -> Option<Id> {
+    fn id_in(&self, st: &Store) -> Option<Id> {
         let (at, id) = self.0.stored.as_ref()?;
         let under = st.lineage().iter().any(|l| l.serial == at.serial());
         under.then_some(*id)
+    }
+}
+
+impl SharedTerm {
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let Some((st, id)) = &self.0.stored else {
+            return (**self).constants();
+        };
+        let mut names = BTreeSet::new();
+        let (mut seen, mut left) = (HashSet::from([*id]), vec![*id]);
+        while let Some(id) = left.pop() {
+            if let Some(View::Constant { name, .. }) = st.kernel_view(id) {
+                names.insert(st.name(name));
+            }
+            st.children(id, &mut |part| {
+                if seen.insert(part) {
+                    left.push(part);
+                }
+            });
+        }
+        names
     }
 }
 
@@ -112,6 +164,10 @@ impl<T: Tree + PartialEq> PartialEq for Shared<T> {
         match (&self.0.stored, &other.0.stored) {
             // a store holds a term once
             (Some((a, i)), Some((b, j))) if Arc::ptr_eq(a, b) => i == j,
+            (Some((a, i)), Some(_)) => {
+                let both = &mut Store::over_sealed(a.clone());
+                other.intern(both) == Ok(*i)
+            }
             _ => **self == **other,
         }
     }
@@ -170,6 +226,38 @@ mod tests {
         // outside `with_stored` an id reads as its tree
         let tree: SharedTerm = with_ids(&mut over, || serde_json::from_str(&text)).unwrap();
         assert!(tree.0.stored.is_none() && tree == whole);
+    }
+
+    /// A packed term is the term it was made from, and holds a part that
+    /// occurs many times once. Nothing done with it builds the tree.
+    #[test]
+    fn a_packed_term_holds_each_part_once() {
+        let twice = |part: Term| Term::App {
+            r#fn: Box::new(part.clone()),
+            arg: Box::new(part),
+        };
+        let whole = (0..12).fold(constant("Nat.zero"), |t, _| twice(t));
+        let packed = SharedTerm::packed(whole.clone());
+        assert_eq!(packed.0.stored.as_ref().unwrap().0.len(), 13);
+        assert_eq!(packed.constants(), whole.constants());
+        assert!(packed == SharedTerm::packed(whole.clone()));
+        assert!(packed != SharedTerm::packed(twice(whole.clone())));
+
+        // in a store with other terms, the same id as the tree's
+        let mut st = Store::new();
+        st.constant("Nat.succ", &[]);
+        let id = packed.intern(&mut st).unwrap();
+        assert_eq!(whole.intern(&mut st), Ok(id));
+        assert!(packed.0.tree.get().is_none());
+        assert_eq!(*packed, whole);
+    }
+
+    /// A term no store takes is left for the kernel to refuse.
+    #[test]
+    fn a_term_with_a_wrong_numeral_stays_a_tree() {
+        let wrong = Term::Nat { value: "1x".into() };
+        let packed = SharedTerm::packed(wrong.clone());
+        assert!(!packed.is_stored() && *packed == wrong);
     }
 
     /// An id that names no kernel term is refused when it is read.

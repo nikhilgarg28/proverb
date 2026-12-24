@@ -1374,7 +1374,7 @@ impl<'de> serde::Deserialize<'de> for TmId {
 impl<T: Tree + serde::Serialize> serde::Serialize for Shared<T> {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            let id = lent(|st| (**self).intern(st));
+            let id = lent(|st| self.intern(st));
             return ser.serialize_u32(id.map_err(serde::ser::Error::custom)?.0);
         }
         (**self).serialize(ser)

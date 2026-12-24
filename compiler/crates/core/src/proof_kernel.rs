@@ -806,10 +806,11 @@ impl Kernel {
         Ok(id)
     }
     fn input_shared(&mut self, t: &SharedTerm) -> Result<Id> {
-        match t.id_in(&self.store) {
-            Some(id) => self.take(id),
-            None => self.input(t),
+        if !t.is_stored() {
+            return self.input(t);
         }
+        let id = t.intern(&mut self.store)?;
+        self.take(id)
     }
     fn input(&mut self, t: &Term) -> Result<Id> {
         let node = match t {
@@ -1948,8 +1949,8 @@ impl Kernel {
         binding: &mut Option<FailedBinding>,
     ) -> Result<()> {
         self.fresh(&d.name)?;
-        let ty = self.input(&d.r#type)?;
-        let value = self.input(&d.value)?;
+        let ty = self.input_shared(&d.r#type)?;
+        let value = self.input_shared(&d.value)?;
         let mut context = Context::default();
         if let Err(why) = self.check_in(&mut context, value, ty) {
             if let Some(failed) = context.mismatched_let {
@@ -2551,8 +2552,8 @@ impl CheckedLogicEnv {
         }
         let d = &certified.definition;
         self.kernel.fresh(&d.name)?;
-        let ty = self.kernel.input(&d.r#type)?;
-        let value = self.kernel.input(&d.value)?;
+        let ty = self.kernel.input_shared(&d.r#type)?;
+        let value = self.kernel.input_shared(&d.value)?;
         self.kernel.publish(d, ty, value);
         Arc::make_mut(&mut self.definitions).push(d.clone());
         Ok(())

@@ -28,6 +28,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
+use proverb_core::shared::SharedTerm;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -1560,8 +1561,8 @@ impl Family {
 fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definition> {
     Some(Definition {
         name,
-        r#type: t_::lower_closed(ty).ok()?.into(),
-        value: t_::lower_closed(value).ok()?.into(),
+        r#type: SharedTerm::packed(t_::lower_closed(ty).ok()?),
+        value: SharedTerm::packed(t_::lower_closed(value).ok()?),
         opaque_body: false,
     })
 }
