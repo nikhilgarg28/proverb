@@ -32,6 +32,7 @@ use proverb_typed as t;
 
 mod arrays;
 mod binding;
+mod by_form;
 mod common;
 mod conditions;
 mod deciders;
@@ -220,16 +221,11 @@ pub struct Env {
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
-    /// Each trait's supertraits as Core lists them, by path, in order:
-    /// a bound's evidence names a path through them by position
-    /// (`elab.evidence`, `core.check.evidence`).
+    /// What each trait requires as Core lists it, by path: a bound's
+    /// evidence names a requirement by its position (`elab.evidence`,
+    /// `core.check.evidence`).
     #[serde(default)]
-    pub supertraits: LayeredMap<String, Vec<String>>,
-    /// Each trait's bounds on its associated types as Core lists them, by
-    /// the trait's path: the associated type and the bound's trait, in
-    /// order (`elab.evidence`).
-    #[serde(default)]
-    pub assoc_bounds: LayeredMap<String, Vec<(String, String)>>,
+    pub trait_bounds: LayeredMap<String, TraitBounds>,
     /// The traits of the bounds of each type parameter of each function
     /// and implementation, by its path, in declaration order, as the type
     /// checker writes what meets them (`elab.evidence`).
@@ -348,6 +344,38 @@ impl Env {
             .unwrap_or_else(|| path.to_string())
     }
 
+    /// The bounds the trait `tr` declares and Core lists: neither `Model`,
+    /// which every type meets, nor a permission's class, which the type
+    /// checker decides, is one of them.
+    fn core_bounds<'t>(
+        &self,
+        d: &'t t::TypedDecl,
+        tr: &'t t::TraitDecl,
+    ) -> (Vec<&'t t::TraitRef>, Vec<(&'t str, &'t t::TraitRef)>) {
+        let path = |b: &t::TraitRef| d.path_of(b.r#trait);
+        let supers = tr.supertraits.iter().filter(|b| path(b) != MODEL);
+        let assocs = (tr.assoc_decls.iter())
+            .flat_map(|a| a.bounds.iter().map(move |b| (a.name.as_str(), b)))
+            .filter(|(_, b)| path(b) != MODEL && self.fungible.as_deref() != Some(path(b)));
+        (supers.collect(), assocs.collect())
+    }
+
+    /// [`Env::trait_bounds`] of the trait `tr`, without the arguments.
+    fn bounds_of(&self, d: &t::TypedDecl, tr: &t::TraitDecl) -> TraitBounds {
+        let (supers, assocs) = self.core_bounds(d, tr);
+        let named = |b: &t::TraitRef| TraitBound {
+            r#trait: d.path_of(b.r#trait).to_string(),
+            args: vec![],
+        };
+        TraitBounds {
+            params: tr.type_params.iter().map(|q| q.name.clone()).collect(),
+            supers: supers.into_iter().map(named).collect(),
+            assocs: (assocs.into_iter())
+                .map(|(n, b)| (n.to_string(), named(b)))
+                .collect(),
+        }
+    }
+
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
     pub fn pow2_lemma(&self) -> Option<String> {
@@ -387,8 +415,7 @@ impl Env {
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
         self.simple_supers.freeze();
-        self.supertraits.freeze();
-        self.assoc_bounds.freeze();
+        self.trait_bounds.freeze();
         self.bound_traits.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
@@ -419,6 +446,56 @@ impl Env {
             .values_mut()
             .for_each(|(_, ty)| ty.ids(m));
         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
+        // to change an entry copies its layer, and most have no arguments
+        if self.trait_bounds.values().any(TraitBounds::has_args) {
+            let bounds = self.trait_bounds.values_mut();
+            let args = bounds
+                .flat_map(TraitBounds::all_mut)
+                .flat_map(|b| &mut b.args);
+            args.for_each(|t| t.ids(m));
+        }
+    }
+}
+
+/// The bounds a trait declares, as Core lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TraitBounds {
+    /// The trait's type parameters, which the arguments below mention.
+    params: Vec<String>,
+    /// Its supertraits, in order.
+    supers: Vec<TraitBound>,
+    /// The bounds on its associated types, each with the type's name.
+    assocs: Vec<(String, TraitBound)>,
+}
+
+/// One bound: the trait's path and its arguments. One trait can be required
+/// at several argument lists, and only the arguments tell those apart.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TraitBound {
+    r#trait: String,
+    args: Vec<c::Ty>,
+}
+
+impl TraitBounds {
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut TraitBound> {
+        let assocs = self.assocs.iter_mut().map(|(_, b)| b);
+        self.supers.iter_mut().chain(assocs)
+    }
+
+    fn has_args(&self) -> bool {
+        let assocs = self.assocs.iter().map(|(_, b)| b);
+        self.supers.iter().chain(assocs).any(|b| !b.args.is_empty())
+    }
+}
+
+impl TraitBound {
+    /// The bound where `Self` and the parameters of the trait that declares
+    /// it are the types of `sigma`.
+    fn at(&self, sigma: &[(String, c::Ty)]) -> TraitBound {
+        TraitBound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst_types(sigma)).collect(),
+        }
     }
 }
 
@@ -845,8 +922,7 @@ impl Env {
             scope_trait_mut: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
-            supertraits: LayeredMap::new(),
-            assoc_bounds: LayeredMap::new(),
+            trait_bounds: LayeredMap::new(),
             bound_traits: LayeredMap::new(),
             bound: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
@@ -1148,29 +1224,9 @@ impl Env {
                 env.simple_supers
                     .insert(d.path_of(d.path).to_string(), parents);
             }
-            env.supertraits.insert(
-                d.path_of(d.path).to_string(),
-                tr.supertraits
-                    .iter()
-                    .map(|b| d.path_of(b.r#trait))
-                    .filter(|p| *p != MODEL)
-                    .map(str::to_string)
-                    .collect(),
-            );
-            let assoc_bounds: Vec<(String, String)> = tr
-                .assoc_decls
-                .iter()
-                .flat_map(|a| a.bounds.iter().map(move |b| (a, b)))
-                .filter(|(_, b)| {
-                    let p = d.path_of(b.r#trait);
-                    p != MODEL && env.fungible.as_deref() != Some(p)
-                })
-                .map(|(a, b)| (a.name.clone(), d.path_of(b.r#trait).to_string()))
-                .collect();
-            if !assoc_bounds.is_empty() {
-                env.assoc_bounds
-                    .insert(d.path_of(d.path).to_string(), assoc_bounds);
-            }
+            // the arguments follow, once every trait is here by name
+            env.trait_bounds
+                .insert(d.path_of(d.path).to_string(), env.bounds_of(d, tr));
             for (name, m) in &tr.members {
                 env.members.insert(
                     d.path_of(*m).to_string(),
@@ -1183,6 +1239,14 @@ impl Env {
                 );
             }
         }
+        let mut with_args = vec![];
+        for &(d, tr) in &traits {
+            // where an argument does not lower, the declaration reports why
+            if let Ok(Some(bounds)) = Types::new(&env, d).bounds_with_args(st, tr) {
+                with_args.push((d.path_of(d.path).to_string(), bounds));
+            }
+        }
+        env.trait_bounds.extend(with_args);
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
@@ -2498,9 +2562,12 @@ fn elaborate_with_reads(
             // the evidence that its type meets each supertrait, in the
             // trait's order (`core.check.evidence`)
             let carrier = tys.impl_carrier(st, d.node, i.self_ty, tr.r#trait)?;
+            // Those the trait declares come first in `super_impls`, in the
+            // same order, and it may name one trait at several arguments.
+            let mut met = i.super_impls.iter();
             let mut supers = vec![];
-            for s in env.supertraits.get(path).into_iter().flatten() {
-                let Some((_, r)) = i.super_impls.iter().find(|(p, _)| d.path_of(*p) == s) else {
+            for s in env.trait_bounds.get(path).map_or(&[][..], |b| &b.supers) {
+                let Some((_, r)) = met.find(|(p, _)| d.path_of(*p) == s.r#trait) else {
                     return unsupported(
                         d.node,
                         "an implementation not known to meet its trait's supertraits",
@@ -5371,6 +5438,18 @@ impl Types<'_> {
         }
     }
 
+    /// [`Env::trait_bounds`] of the trait `tr` with the arguments, if one of
+    /// its bounds has any.
+    fn bounds_with_args(&self, st: &mut Store, tr: &t::TraitDecl) -> R<Option<TraitBounds>> {
+        let mut bounds = self.env.bounds_of(self.d, tr);
+        let (supers, assocs) = self.env.core_bounds(self.d, tr);
+        let declared = supers.into_iter().chain(assocs.into_iter().map(|(_, b)| b));
+        for (to, b) in bounds.all_mut().zip(declared) {
+            to.args = self.tys(st, self.d.node, &b.args)?;
+        }
+        Ok(bounds.has_args().then_some(bounds))
+    }
+
     /// A bound with its indices and the associated types it fixes
     /// (`core.ty.assoc`).
     fn bound(&self, st: &mut Store, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
@@ -6742,6 +6821,10 @@ struct Seg {
     written: BTreeSet<String>,
     /// The statement that ended the path, after which nothing runs.
     tail: Option<Closed>,
+    /// The logical value each run-time local that a type names has here,
+    /// by the local (see `Body::name_values`). A path starts with its
+    /// parent's: what a path binds is not bound past its end.
+    values: BTreeMap<String, String>,
 }
 
 impl Seg {
@@ -6751,6 +6834,7 @@ impl Seg {
             flow,
             written: BTreeSet::new(),
             tail: None,
+            values: BTreeMap::new(),
         }
     }
 
@@ -7132,6 +7216,8 @@ struct Body<'a> {
     placed: Option<(t::NodeId, c::Ty)>,
     /// Every local of the function, each read in a type by its name.
     all_locals: Vec<t::LocalId>,
+    /// The names of the run-time parameters.
+    params: BTreeSet<String>,
     /// The locals the next call binds its logical results to, from the
     /// tuple pattern that receives it (`types.tuple.dependent`).
     call_results: Vec<Option<t::LocalId>>,
@@ -7765,7 +7851,7 @@ impl<'a> Body<'a> {
         let flow = Flow {
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
-            scope: params,
+            scope: params.clone(),
             open: BTreeMap::new(),
             dirty: BTreeMap::new(),
         };
@@ -7776,6 +7862,7 @@ impl<'a> Body<'a> {
                 _ => None,
             },
             placed: None,
+            params: params.iter().cloned().collect(),
             all_locals: (0..f.locals.len()).map(|i| t::LocalId(i as u32)).collect(),
             call_results: Vec::new(),
             leading_results: f.logical_results.len(),
@@ -8444,6 +8531,7 @@ impl<'a> Body<'a> {
         // a tuple type may not name one that may change (P0268).
         let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
         let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let ty = self.name_values(node, ty)?;
         Ok(if self.let_values.is_empty() {
             ty
         } else {
@@ -8453,6 +8541,103 @@ impl<'a> Body<'a> {
             });
             ty.subst(self.st, &[], &self.let_values)
         })
+    }
+
+    /// `ty` with each run-time local of the body it names read by the
+    /// logical value the local has here. Core has a logical variable for a
+    /// parameter, but none for another local, whose value is the content of
+    /// its place. A type may name only a local that never changes (P0268),
+    /// so the value is bound once, where a type first names the local, and
+    /// every later type on the path reads the same one.
+    fn name_values(&mut self, node: t::NodeId, ty: c::Ty) -> R<c::Ty> {
+        let (ty, named) = named_in(self.st, ty);
+        let mut values = vec![];
+        for x in named {
+            if let Some(v) = self.value_of(node, &x)? {
+                values.push((x, v));
+            }
+        }
+        Ok(ty.subst(self.st, &[], &values))
+    }
+
+    /// The logical value the run-time local `x` has here, bound if no type
+    /// named the local yet: `None` for a parameter, which Core reads by
+    /// name, and for a logical local. Core rejects the binding of a local
+    /// that holds no value (P0310).
+    fn value_of(&mut self, node: t::NodeId, x: &str) -> R<Option<c::Tm>> {
+        if let Some(v) = self.seg.values.get(x) {
+            return Ok(Some(c::terms::mk::var(self.st, v)));
+        }
+        if self.params.contains(x) || !self.seg.flow.scope.iter().any(|y| y == x) {
+            return Ok(None);
+        }
+        let Some(l) = self.names.iter().position(|n| n == x) else {
+            return Ok(None);
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        let v = self.capture(id, t::LocalId(l as u32), node)?;
+        let term = c::terms::mk::var(self.st, &v);
+        self.seg.values.insert(x.to_string(), v);
+        Ok(Some(term))
+    }
+
+    /// Whether the type `id` names a local that was declared without a
+    /// value and has none here.
+    fn names_unset(&mut self, node: t::NodeId, id: t::TyId) -> R<bool> {
+        let flow = &self.seg.flow;
+        if flow.once.keys().all(|x| flow.whole.contains(x)) {
+            return Ok(false);
+        }
+        let mut s = logic::Scope::new(&self.contract, &self.all_locals, &self.names);
+        let ty = self.tys.ty_in(self.st, node, id, Some(&mut s))?;
+        let (_, named) = named_in(self.st, ty);
+        let flow = &self.seg.flow;
+        Ok(named
+            .iter()
+            .any(|x| flow.once.contains_key(x) && !flow.whole.contains(x)))
+    }
+
+    /// Declare `x` of type `ty`, as `node` writes it, and give it the value
+    /// of `e`. A block may give a local that `ty` names its value: `x` is
+    /// then declared once the block's statements have run, where the type
+    /// means something, and is a local of the scope around the block.
+    fn declare_with(
+        &mut self,
+        x: &str,
+        (node, ty): (t::NodeId, t::TyId),
+        e: &t::Expr,
+        at: t::NodeId,
+    ) -> R<()> {
+        if self.names_unset(node, ty)? {
+            match &e.kind {
+                t::ExprKind::Block(b) if b.tail.is_some() => {
+                    self.block_with(b, false, |this, tail| {
+                        let tail = tail.expect("a tail");
+                        this.declare_with(x, (node, ty), tail, at)?;
+                        this.seg.flow.scope.retain(|y| y != x);
+                        Ok(())
+                    })?;
+                    if !self.ended() {
+                        self.seg.flow.scope.push(x.to_string());
+                    }
+                    return Ok(());
+                }
+                _ if arms(e) => {
+                    return unsupported(
+                        e.node,
+                        "a tuple whose type names a local that has no value before these branches",
+                    );
+                }
+                _ => {}
+            }
+        }
+        if self.ended() {
+            return Ok(());
+        }
+        let ty = self.body_ty(node, ty)?;
+        self.declare(x.to_string(), ty);
+        self.expr_into(e, Dest::Place(c::Place::Loc { x: x.to_string() }, at))
     }
 
     /// `t`, with each logical local the body defines standing for its value
@@ -9589,7 +9774,11 @@ impl<'a> Body<'a> {
     /// its own, and a kept binding it assigns is past its end the proof it
     /// was before (`logic.kept`).
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
-        let parent = mem::replace(&mut self.seg, Seg::new(flow));
+        let path = Seg {
+            values: self.seg.values.clone(),
+            ..Seg::new(flow)
+        };
+        let parent = mem::replace(&mut self.seg, path);
         let kept = self.kept.clone();
         let proofs = self.kept_now();
         let facts = self.scoped_facts.len();
@@ -10640,7 +10829,7 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Term || self.logical_value(e) => {
+            } if self.logical_value(e) => {
                 let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
@@ -10698,12 +10887,14 @@ impl<'a> Body<'a> {
                     }
                     return Ok(());
                 }
-                let ty = self.body_ty(pat.node, pat.ty)?;
-                self.declare(x.clone(), ty.clone());
                 if let Some(e) = init {
-                    self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
-                } else if !self.locals[local.0 as usize].mutable {
-                    self.seg.flow.once.insert(x, false);
+                    self.declare_with(&x, (pat.node, pat.ty), e, pat.node)?;
+                } else {
+                    let ty = self.body_ty(pat.node, pat.ty)?;
+                    self.declare(x.clone(), ty);
+                    if !self.locals[local.0 as usize].mutable {
+                        self.seg.flow.once.insert(x, false);
+                    }
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
@@ -13980,10 +14171,13 @@ impl<'a> Body<'a> {
     }
 
     /// Whether `e` computes nothing at run time (`logic.classify`), so that
-    /// a local it defines is its value: it reads a logical local or one of
-    /// its fields, or its type is logical and it builds a value of it or
-    /// calls a logic function.
+    /// a local it defines is its value: it is a term, it reads a logical
+    /// local or one of its fields, or its type is logical and it builds a
+    /// value of it or calls a logic function.
     fn logical_value(&mut self, e: &t::Expr) -> bool {
+        if matches!(e.role, t::Role::Term | t::Role::Prop) {
+            return true;
+        }
         fn root(e: &t::Expr) -> &t::Expr {
             match &e.kind {
                 t::ExprKind::Use { place, .. } => root(place),
@@ -14952,11 +15146,10 @@ impl<'a> Body<'a> {
                 }
             }
             _ => {
-                let ty = self.ty(scrutinee)?;
-                let x = self.temp(ty);
-                let p = c::Place::Loc { x };
-                self.expr_into(scrutinee, Dest::Place(p.clone(), scrutinee.node))?;
-                (p, true)
+                let x = self.fresh("t");
+                let node = scrutinee.node;
+                self.declare_with(&x, (node, scrutinee.ty), scrutinee, node)?;
+                (c::Place::Loc { x }, true)
             }
         })
     }
@@ -16426,28 +16619,35 @@ impl<'a> Body<'a> {
             let Some(l) = self.names.iter().position(|n| *n == x) else {
                 return Ok(t.clone());
             };
-            // the snapshot of the local's type, a shape's as a shape
-            let snap = self
-                .tys
-                .snapshot_type(at, self.f_local_ty(t::LocalId(l as u32)))?;
-            let ty = match snap {
-                c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                    s: c::tree::shape_id(self.st, &s),
-                },
-                snap => c::LogicalTy::Ty {
-                    r#type: c::tree::id(self.st, &snap),
-                },
-            };
-            let v = self.fresh("captured");
-            let value = self.id(&c::TmTree::Now { id, x });
-            self.push(Frame::LetE {
-                x: v.clone(),
-                ty,
-                value,
-            });
-            bound.push((id, v));
+            bound.push((id, self.capture(id, t::LocalId(l as u32), at)?));
         }
         Ok(replace_now(t, &bound))
+    }
+
+    /// Bind the current value of the local `l`, numbered `id`, as a logical
+    /// value of the body, and give its name.
+    fn capture(&mut self, id: u32, l: t::LocalId, at: t::NodeId) -> R<String> {
+        // the snapshot of the local's type, a shape's as a shape
+        let snap = self.tys.snapshot_type(at, self.f_local_ty(l))?;
+        let ty = match snap {
+            c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                s: c::tree::shape_id(self.st, &s),
+            },
+            snap => c::LogicalTy::Ty {
+                r#type: c::tree::id(self.st, &snap),
+            },
+        };
+        let v = self.fresh("captured");
+        let value = self.id(&c::TmTree::Now {
+            id,
+            x: self.local(l),
+        });
+        self.push(Frame::LetE {
+            x: v.clone(),
+            ty,
+            value,
+        });
+        Ok(v)
     }
 
     /// The proposition a name proves (`holds`) or refutes, and the name
@@ -17121,6 +17321,19 @@ fn collect_now(t: &c::TmTree, out: &mut Vec<(u32, String)>) {
         out.push((id, x.to_string()));
         None
     });
+}
+
+/// `ty`, and the variables its terms name.
+fn named_in(st: &mut Store, ty: c::Ty) -> (c::Ty, BTreeSet<String>) {
+    let named = std::cell::RefCell::new(BTreeSet::new());
+    let ty = map_ty_terms(st, ty, 0, &mut |st, t, _| {
+        t.any_var(st, &|x| {
+            named.borrow_mut().insert(x.to_string());
+            false
+        });
+        t
+    });
+    (ty, named.into_inner())
 }
 
 /// Whether a term reads a current value (`Now`).

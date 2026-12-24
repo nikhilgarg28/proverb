@@ -11,6 +11,13 @@ only the current rules; the history lives here.
   by hand, or a routine written instruction by instruction, passes it with about
   15 to 30 steps.
 
+### A denied conclusion denies the premise (RFC 0119, accepted, being built)
+
+- From `p ==> q` and `!q`, a hole knows `!p` (`logic.hole.fact`). It reads the
+  negation of `||`, `&&`, `==>` and a comparison by form as well, so after
+  `if outside(i, lo, hi) { return; }` it knows `i < hi`. Before, each such step had
+  to be stated.
+
 ### Core checks implementation evidence instead of searching (RFC 0089, accepted, being built)
 
 - Core used to select a trait implementation itself wherever a trait had to
@@ -34,6 +41,16 @@ only the current rules; the history lives here.
   that (`env.birth`).
 - A program can still lose a linear value through a Corp it writes itself:
   [issue](issues/a-corp-can-lose-a-linear-value.md).
+
+### `rewrite` goes (RFC 0120, accepted, being built)
+
+- `rewrite t => u;` is no longer a statement. Equals are replaced where a proof asks for
+  it, by a step of a strategy: `open`, `learn`, `substitute`, `simplify` or `search`
+  (`logic.eq.replace`). A value takes another type by `t by h`.
+- `logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare` and
+  `logic.rewrite.limits` are removed, and RFC 0086 is superseded.
+- `rewrite` is a reserved word, and P0017 says what to write (`syntax.lex.rewrite`).
+- `unfold!` stays, usable anywhere.
 
 ## 2026-12-23
 
