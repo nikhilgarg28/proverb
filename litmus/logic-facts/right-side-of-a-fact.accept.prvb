@@ -1,0 +1,35 @@
+//~ question: Does a fact `p && q` give `q`, and `p ==> q` where `p` is known, also where `q` relies on `p`?
+//~ spec: logic.hole.fact, logic.facts.flow
+
+use std::logical::{List, len};
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+fn both(a: u32, b: u32) needs(@(b <= a && sub(a, b) === 1)) {
+    prove!(b <= a);
+    prove!(sub(a, b) === 1);
+}
+
+fn implied(a: u32, b: u32) needs(@(b <= a), @(b <= a ==> sub(a, b) === 1)) {
+    prove!(sub(a, b) === 1);
+}
+
+logic fn nested(l: List<Nat>, i: Nat, h: @(i < len(l) && (l[i] < len(l) && l[l[i]] === 0)))
+    -> @(i < len(l))
+{
+    prove!(l[i] < len(l));
+    prove!(l[l[i]] === 0);
+    _
+}
+
+logic fn decided(l: List<Nat>, i: Nat) -> Nat {
+    if decide!(i < len(l) && l[i] === 0) {
+        prove!(i < len(l));
+        prove!(l[i] === 0);
+        1
+    } else {
+        0
+    }
+}
+
+fn main() {}

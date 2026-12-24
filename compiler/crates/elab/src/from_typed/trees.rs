@@ -26,6 +26,11 @@ pub(super) fn bool_const(b: bool) -> c::TmTree {
     konst(if b { "Bool.true" } else { "Bool.false" })
 }
 
+/// Whether `t` has a proof still to be found (`elab.hole`).
+pub(super) fn has_hole(t: &c::TmTree) -> bool {
+    t.holes().iter().any(|(_, now)| now.is_none())
+}
+
 /// A decider at its arguments ([`super::deciders`]).
 pub(super) struct Decider<'t> {
     name: &'t str,

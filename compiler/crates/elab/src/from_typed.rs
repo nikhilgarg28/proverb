@@ -400,15 +400,20 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
-        // a library read back holds none of these, and to change an entry copies
-        // the whole map
-        let kept =
-            |d: &LogicDef| d.proof_sites.is_some() || d.adapter.is_some() || d.derived.is_some();
+        // a library read back holds none of these, and to change an entry
+        // copies the whole map
+        let kept = |d: &LogicDef| {
+            d.proof_sites.is_some()
+                || d.adapter.is_some()
+                || d.derived.is_some()
+                || !d.signature.is_empty()
+        };
         if self.logic_fns.values().any(kept) {
             for def in self.logic_fns.values_mut() {
                 def.proof_sites = None;
                 def.adapter = None;
                 def.derived = None;
+                def.signature = vec![];
             }
         }
         self.adts.0.freeze();
@@ -7395,34 +7400,43 @@ struct Basis {
 struct Read {
     term: c::TmTree,
     openings: Vec<opening::Opening>,
-    /// What its calls need, by the number in the name that `term` has for
-    /// the proof ([`logic::need`]): in `xs[at] === top`, `at < xs.len()`.
-    needs: Vec<(u32, c::TmTree)>,
+    /// What its calls need, each after those it names itself.
+    needs: Vec<Need>,
+}
+
+/// What a call in a logical term needs: in `xs[at] === top`, `at < xs.len()`.
+struct Need {
+    /// The name that the term has for the proof.
+    name: String,
+    prop: c::TmTree,
+    /// The proof, which leaves to the search what is still to be found.
+    proof: c::TmTree,
 }
 
 impl Read {
     /// The current values and the holes in it.
     fn holes(&self) -> impl Iterator<Item = (u32, Option<String>)> {
-        let needs = self.needs.iter().flat_map(|(_, need)| need.holes());
+        let needs = self.needs.iter().flat_map(|need| need.prop.holes());
         needs.chain(self.term.holes())
     }
 
     /// The names it has for the proofs of its needs.
     fn needs(&self) -> Vec<String> {
-        self.needs.iter().map(|(id, _)| logic::need(*id)).collect()
+        self.needs.iter().map(|need| need.name.clone()).collect()
     }
 
     /// Its needs, then the proposition itself, which `x` proves: the
     /// parameters that carry the proof.
     fn entry(&self, x: &str) -> impl Iterator<Item = (String, &c::TmTree)> {
-        let needs = self.needs.iter().map(|(id, p)| (logic::need(*id), p));
+        let needs = (self.needs.iter()).map(|need| (need.name.clone(), &need.prop));
         needs.chain([(x.to_string(), &self.term)])
     }
 
     /// Write `values` in place of the current values with their numbers.
     fn fill(&mut self, values: &[(u32, c::TmTree)]) {
-        for (_, need) in &mut self.needs {
-            *need = need.fill(values);
+        for need in &mut self.needs {
+            need.prop = need.prop.fill(values);
+            need.proof = need.proof.fill(values);
         }
         self.term = self.term.fill(values);
     }
@@ -7995,7 +8009,7 @@ impl<'a> Body<'a> {
                 openings: vec![],
                 needs: vec![],
             }),
-            None => self.read(|tys, s| tys.term(tys.d.term(p), s)),
+            None => self.read_term(self.tys.d.term(p)),
         }
     }
 
@@ -8195,7 +8209,7 @@ impl<'a> Body<'a> {
     /// kept bindings `kept`, each with what it proves from here on.
     fn after_kept(&mut self, kept: Vec<(t::LocalId, c::TmTree)>) -> R<()> {
         for (h, prop) in kept {
-            self.quotients(&prop);
+            self.quotients(&prop, &mut vec![]);
             self.save_reads(h)?;
         }
         Ok(())
@@ -8254,7 +8268,9 @@ impl<'a> Body<'a> {
         {
             let template = self.declared(h)?;
             basis.needs = Some(template.needs());
-            self.meet(template.needs);
+            for need in template.needs {
+                self.let_fact(need.name, &need.prop, &need.proof);
+            }
         }
         self.proved(h, self.local(h), basis);
         Ok(())
@@ -14722,7 +14738,32 @@ impl<'a> Body<'a> {
     }
 
     fn logic_with_openings(&mut self, e: &t::Expr) -> R<(c::TmTree, Vec<opening::Opening>)> {
-        self.read_logic(|tys, s| tys.term(e, s))
+        let read = self.read_term(e)?;
+        Ok(self.settle(read))
+    }
+
+    /// The logical term `e` of the body, at the values the places have here.
+    /// In a proposition, a proof under a variable is one of its needs
+    /// ([`holes::Lift`]).
+    fn read_term(&mut self, e: &t::Expr) -> R<Read> {
+        let mut read = self.read(|tys, s| tys.term(e, s))?;
+        if matches!(self.tys.d.ty(e.ty), t::Ty::Prop) && trees::has_hole(&read.term) {
+            let under = |_: u32, scope: &[holes::Around]| !scope.is_empty();
+            let name = |id: u32, others: usize| format!("{}.{others}", logic::need(id));
+            let mut lift = holes::Lift::new(&under, &name, &c::tree::var);
+            read.term = lift.term(&read.term, &mut vec![]);
+            for fact in lift.facts {
+                // it stands before the proposition: its current values are
+                // numbered again, for where it stands
+                let mut ids = BTreeMap::new();
+                read.needs.push(Need {
+                    name: fact.name,
+                    prop: self.renumber_now(&fact.ty, &mut ids),
+                    proof: self.renumber_now(&fact.value, &mut ids),
+                });
+            }
+        }
+        Ok(read)
     }
 
     /// The term `read` gives for the logic of this body, for the statement
@@ -14749,7 +14790,13 @@ impl<'a> Body<'a> {
         s.stated = &self.stated;
         let term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
-        let needs = s.prerequisites.take().unwrap_or_default();
+        let needs = s.prerequisites.take().unwrap_or_default().into_iter();
+        let needs = needs.map(|(id, prop)| Need {
+            name: logic::need(id),
+            prop,
+            proof: c::TmTree::Hole { id },
+        });
+        let needs = needs.collect();
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
         Ok(Read {
@@ -14759,25 +14806,30 @@ impl<'a> Body<'a> {
         })
     }
 
-    /// Prove here what the calls in a term need.
-    fn meet(&mut self, needs: Vec<(u32, c::TmTree)>) {
-        for (id, need) in needs {
-            self.let_fact(logic::need(id), &need, &c::TmTree::Hole { id });
-        }
-    }
-
     /// The term `read` for the statement that stands here: what its calls
-    /// need is proved first, and the facts of its quotients are known.
+    /// need is proved first. The facts of a quotient are known from the first
+    /// of these on that has it.
     fn settle(&mut self, read: Read) -> (c::TmTree, Vec<opening::Opening>) {
-        self.meet(read.needs);
-        self.quotients(&read.term);
+        let mut known = vec![];
+        for need in read.needs {
+            self.quotients(&need.prop, &mut known);
+            self.let_fact(need.name, &need.prop, &need.proof);
+        }
+        self.quotients(&read.term, &mut known);
         (read.term, read.openings)
     }
 
-    /// The facts of the quotients in `t`, a term that stands here.
-    fn quotients(&mut self, t: &c::TmTree) {
+    /// The facts of the quotients in `t`, a term that stands here, but for
+    /// those of `known`, which gets them.
+    fn quotients(&mut self, t: &c::TmTree, known: &mut Vec<(c::Tm, c::Tm)>) {
         let written = self.id(t);
         for (a, m) in quotient::quotients(self.st, written) {
+            // the same places have the same values: only their numbers differ
+            let at = (term::by_place(self.st, a), term::by_place(self.st, m));
+            if known.contains(&at) {
+                continue;
+            }
+            known.push(at);
             for (prop, proof) in quotient::gives(self.st, a, m) {
                 let prop = c::tree::tree(self.st, prop);
                 let proof = c::tree::tree(self.st, proof);

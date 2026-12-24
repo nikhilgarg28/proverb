@@ -1,0 +1,6 @@
+//~ question: Does the result of a `decide!` tell its proposition where its value is not known?
+//~ spec: logic.hole.fact, logic.decide.facts
+
+logic fn unknown(z: bool, d: Nat, s: Nat, e: @(z === decide!(d === s))) -> @(d === s) { _ } //~ error[P0312]: no fact in scope proves what this needs
+
+fn main() {}
