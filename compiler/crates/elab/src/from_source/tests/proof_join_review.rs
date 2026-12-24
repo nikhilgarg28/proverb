@@ -2,10 +2,11 @@ const PRELUDE: &str = r#"
 logic fn model(n: Nat) -> Nat { n }
 logic fn known(n: Nat) -> Prop { n === n }
 fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) {
-    rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n
+    let fact = prove!(model(n) === unfold!(model(n)));
+    n
 }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n)));
+    let fact: @(known(n)) = prove!(unfold!(known(n)));
 }
 "#;
 
@@ -184,6 +185,27 @@ fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             FactSearch.solve(context, st, logic, goal)
+        }
+
+        fn complete(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            logic: &[(String, c::LogicalTy)],
+            term: &c::Tm,
+            goal: &c::LogicalTy,
+        ) -> Result<Vec<(u32, c::Tm)>, Option<c::check::Why>> {
+            FactSearch.complete(context, st, logic, term, goal)
+        }
+
+        fn stated(
+            &self,
+            context: SearchContext<'_, '_>,
+            st: &mut Store,
+            logic: &[(String, c::LogicalTy)],
+            value: &c::Tm,
+        ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
+            FactSearch.stated(context, st, logic, value)
         }
 
         fn common(

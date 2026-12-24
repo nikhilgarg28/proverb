@@ -1,4 +1,6 @@
 //~ question: Does an explicit `prove` use typed checking with no unrelated marker (a program with `identity`) (variant 8)?
 //~ spec: logic.prove, logic.hole
 
-logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) by prove!(same(x,x) === unfold!(same(x,x))); x } fn f(x: u32) { let y = identity(x); prove(same(x,y)); }
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { let known: @(same(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); x } fn f(x: u32) { let y = identity(x); prove(same(x,y)); }

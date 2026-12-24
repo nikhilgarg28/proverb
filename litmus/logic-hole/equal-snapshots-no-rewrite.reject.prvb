@@ -1,5 +1,5 @@
-//~ question: Does the equation of the models rewrite inside what is to be proved?
-//~ spec: logic.hole.fact, logic.rewrite
+//~ question: Does a hole replace along the equation of the models inside what is to be proved?
+//~ spec: logic.hole.fact, logic.eq.replace
 //~ rfc: 0110
 
 use std::logical::ModelOf;
