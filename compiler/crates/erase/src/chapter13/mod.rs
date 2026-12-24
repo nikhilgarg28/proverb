@@ -239,6 +239,16 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = self.structs.get(name.as_str())?;
+        d.declared_align(&ty::bind(&d.type_params, args).ok()?)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -340,6 +350,7 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
         .iter()
         .map(|a| c::TyParam {
             name: a.clone(),
+            r#const: false,
             bounds: vec![c::Bound::new(i)],
             maybe_linear: false,
             copy: false,
@@ -469,7 +480,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(String),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(String, Vec<u64>),
     SharedTupleGlue(usize),
 }
 

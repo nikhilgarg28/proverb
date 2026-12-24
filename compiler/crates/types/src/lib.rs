@@ -11,6 +11,7 @@ mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod count;
 mod defaults;
 mod exposure;
 mod finite;
@@ -40,7 +41,7 @@ pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
-use crate::ty::FastMap;
+use crate::ty::{FastMap, Store};
 use items::Reader;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -1382,6 +1383,7 @@ fn reports(
         .chain(own_clashes(reader, sigs))
         .chain(coherence::check(reader, sigs))
         .chain(drop_heads(reader, sigs))
+        .chain(const_heads(reader, sigs))
         .chain(members::check(reader, sigs))
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
@@ -1996,6 +1998,98 @@ fn same_set<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     a.iter().all(|x| b.contains(x)) && b.iter().all(|x| a.contains(x))
 }
 
+/// The const arguments a type gives to structs and enums.
+fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
+    let mut each = |l| {
+        for i in 0..store.len(l) {
+            const_arguments(store, sigs, store.at(l, i), out);
+        }
+    };
+    match store.kind(ty) {
+        Kind::Adt(id, l) => {
+            let generics = sigs.adts.get(&id).map_or(&[][..], |a| &a.generics);
+            for i in 0..store.len(l) {
+                match generics.get(i) {
+                    Some(g) if g.counts => out.push(store.at(l, i)),
+                    _ => const_arguments(store, sigs, store.at(l, i), out),
+                }
+            }
+        }
+        Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => each(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            const_arguments(store, sigs, e, out);
+        }
+        Kind::Arrow(a, b) => {
+            const_arguments(store, sigs, a, out);
+            const_arguments(store, sigs, b, out);
+        }
+        Kind::FnPtr(l, r, _) => {
+            each(l);
+            const_arguments(store, sigs, r, out);
+        }
+        _ => {}
+    }
+}
+
+/// In the head of an implementation each const argument of a struct or
+/// enum is a const parameter, written once (`gen.impl.const`): a type's
+/// methods and implementations are the same whatever its numbers are.
+fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+        let node = reader.node(imp.file, imp.node);
+        let written: Vec<_> = node
+            .children()
+            .filter(|c| items::is_type_node(c.kind()))
+            .collect();
+        let mut seen = Vec::new();
+        let arguments = imp.interface_args.as_deref().unwrap_or_default();
+        let heads = [
+            (written.last(), std::slice::from_ref(&imp.self_ty)),
+            (written.first(), arguments),
+        ];
+        for (at, types) in heads {
+            let Some(at) = at else { continue };
+            let mut consts = Vec::new();
+            for &ty in types {
+                const_arguments(&sigs.interner, sigs, ty, &mut consts);
+            }
+            // the first wrong one of each type is reported
+            for a in consts {
+                let (message, label) = match sigs.interner.kind(a) {
+                    Kind::Numeral(n) => (
+                        "a const argument in the head of an implementation is a const parameter"
+                            .to_string(),
+                        format!("this names the number {n}"),
+                    ),
+                    Kind::Param(i) if seen.contains(&a) => {
+                        let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
+                        (
+                            format!(
+                                "the const parameter `{name}` is written twice in the head of an implementation"
+                            ),
+                            format!("`{name}` stands for two const arguments"),
+                        )
+                    }
+                    Kind::Param(_) => {
+                        seen.push(a);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                out.push((
+                    imp.file,
+                    Diagnostic::new(codes::CONST_ARGUMENT_IN_HEAD, message, at.span(), label)
+                        .note("an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number")
+                        .help("give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`"),
+                ));
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// A `Drop` implementation is for its type at the type's own parameters,
 /// in order, each with exactly the bounds the type declares
 /// (`core.check.drop-def`): every value of the type is dropped by the same
@@ -2305,8 +2399,11 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
-        Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
+        Kind::Array(e, n) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            show_in(reader, i, generics, n)
+        ),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {
             let name = &reader.resolved().world.item(id).name;
@@ -2343,6 +2440,8 @@ pub(crate) fn show_in(
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        Kind::Numeral(n) => n.to_string(),
+        Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {
             let parts = list(l);

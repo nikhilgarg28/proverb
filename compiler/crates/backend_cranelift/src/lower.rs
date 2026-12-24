@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_INLINE_BYTES: u32 = 16;
 
+/// The alignment of a frame, and so of any stack slot in it.
+const FRAME_ALIGN: u32 = 16;
+
 /// Read every chunk before returning the first write, including for
 /// overlapping places. Cranelift's small-copy helpers can import libc
 /// even for a five-byte record. Use exact-width, unaligned accesses so
@@ -56,16 +59,28 @@ impl Lower<'_, '_> {
         self.b.ins().iconst(types::I64, at.cast_signed())
     }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
-        if self.shared.layouts[t.0].size == 0 {
+        let layout = &self.shared.layouts[t.0];
+        if layout.size == 0 {
             return Ok(self.no_bytes());
         }
-        let size = crate::layout::align(self.shared.layouts[t.0].size, 8)?;
+        // A slot is aligned to no more than the frame. A value aligned to
+        // more is placed inside a larger slot, by its address.
+        let align = layout.align.max(8);
+        let slack = align.saturating_sub(FRAME_ALIGN);
+        let size = crate::layout::align(layout.size, 8)?
+            .checked_add(slack)
+            .ok_or("native layout overflow")?;
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             size,
-            3,
+            align.min(FRAME_ALIGN).ilog2() as u8,
         ));
-        Ok(self.b.ins().stack_addr(types::I64, slot, 0))
+        let at = self.b.ins().stack_addr(types::I64, slot, 0);
+        if slack == 0 {
+            return Ok(at);
+        }
+        let up = self.b.ins().iadd_imm_s(at, i64::from(slack));
+        Ok(self.b.ins().band_imm_s(up, -i64::from(align)))
     }
     fn offset(&mut self, base: ir::Value, offset: u32) -> ir::Value {
         if offset == 0 {
@@ -1209,16 +1224,14 @@ impl Lower<'_, '_> {
                 let align = self.operand(align).value;
                 let (base, top) = self.slot_stack();
                 let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
-                let bump = self.b.ins().iadd(mark, align);
+                // Aligned by its address, whatever the base is aligned to.
+                let bump = self.b.ins().iadd(base, mark);
+                let bump = self.b.ins().iadd(bump, align);
                 let bump = self.b.ins().iadd_imm_s(bump, -1);
                 let mask = self.b.ins().ineg(align);
-                let at = self.b.ins().band(bump, mask);
+                let place = self.b.ins().band(bump, mask);
+                let at = self.b.ins().isub(place, base);
                 let bytes = proverb_erase::SLOT_STACK_BYTES as i64;
-                let big = self.b.ins().icmp_imm_u(
-                    IntCC::UnsignedGreaterThan,
-                    align,
-                    proverb_erase::SLOT_ALIGN as i64,
-                );
                 let past = self
                     .b
                     .ins()
@@ -1226,15 +1239,14 @@ impl Lower<'_, '_> {
                 let limit = self.b.ins().iconst(types::I64, bytes);
                 let room = self.b.ins().isub(limit, at);
                 let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, size, room);
-                let bad = self.b.ins().bor(big, past);
-                let bad = self.b.ins().bor(bad, over);
+                let bad = self.b.ins().bor(past, over);
                 let ok = self.b.ins().bxor_imm_u(bad, 1);
                 self.require(ok, 14);
                 let end = self.b.ins().iadd(at, size);
                 self.b.ins().store(MemFlagsData::new(), end, top, 0);
                 Value {
                     ty: expected,
-                    value: self.b.ins().iadd(base, at),
+                    value: place,
                 }
             }
             proverb_erase::Value::IsNull(o) => {

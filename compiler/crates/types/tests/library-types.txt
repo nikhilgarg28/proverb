@@ -1132,15 +1132,19 @@ foundation/mem/mod.prvb:
   67:65 k: Nat
   68:9 p: @(..)
   74:24 n: Nat
-  74:32 power: @(..)
-  76:13 some: @(..)
-  76:31 k: Nat
-  77:13 none: @(..)
-  77:29 k: Nat
-  78:14 k: Nat
-  79:21 one: @(..)
-  121:23 self: Ptr<T>
-  134:22 f: Frac
+  74:32 m: Nat
+  74:40 same: @(..)
+  74:58 power: @(..)
+  80:24 n: Nat
+  80:32 power: @(..)
+  82:13 some: @(..)
+  82:31 k: Nat
+  83:13 none: @(..)
+  83:29 k: Nat
+  84:14 k: Nat
+  85:21 one: @(..)
+  127:23 self: Ptr<T>
+  140:22 f: Frac
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
@@ -6949,6 +6953,9 @@ std/iter/api.prvb:
   2512:9 a: <FiniteRepeat<I, A> as Model>::M
   2513:9 w: @(..)
   2514:9 s: @(..)
+std/inline.prvb:
+  41:30 s: <InlineBlock<N, ALIGN> as Model>::M
+  41:48 p: <Ptr<u8> as Model>::M
 std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
   47:20 s: Snap<RefMut<k, T>>
@@ -7056,24 +7063,24 @@ std/lifetime.prvb:
   1067:17 ended: Share<State, asset, a tuple component>
   1068:9 ended: Share<State, asset, State::Ended>
 std/mem.prvb:
-  28:29 dest: T, held by `&mut`
-  28:43 value: T
-  28:57 old: T
-  31:9 old: T
-  37:26 a: T, held by `&mut`
-  37:37 b: T, held by `&mut`
-  38:9 x: T
-  64:21 self: StaticBlock<n, al>
-  69:21 self: StaticBlock<n, al>, held by `&`
-  71:13 a: Loc
-  72:13 p: Ptr<u8>
-  73:13 block: Fresh<a, n, al, {
+  29:29 dest: T, held by `&mut`
+  29:43 value: T
+  29:57 old: T
+  32:9 old: T
+  38:26 a: T, held by `&mut`
+  38:37 b: T, held by `&mut`
+  39:9 x: T
+  65:21 self: StaticBlock<n, al>
+  70:21 self: StaticBlock<n, al>, held by `&`
+  72:13 a: Loc
+  73:13 p: Ptr<u8>
+  74:13 block: Fresh<a, n, al, {
                     self.id()
                 }>
-  81:13 at: @(..)
-  91:10 self: StaticBlock<n, al>, held by `&`
-  92:9 p: Ptr<u8>
-  93:9 block: Fresh<a, n, al, _>
+  82:13 at: @(..)
+  92:10 self: StaticBlock<n, al>, held by `&`
+  93:9 p: Ptr<u8>
+  94:9 block: Fresh<a, n, al, _>
 std/representation.prvb:
   21:5 x: Snap<R>
   22:5 y: Snap<R>
@@ -15688,6 +15695,19 @@ std/iter/body.prvb:
   2117:274 x: <I as Iterator>::Item
   2132:16 n: usize
   2132:26 step: usize
+std/inline_impl.prvb:
+  17:38 same: @(..)
+  18:13 power: @(..)
+  25:19 self: InlineBlock<N, ALIGN>, held by `&mut`
+  25:29 a: Loc
+  25:37 p: Ptr<u8>
+  31:13 fits: @(..)
+  32:14 a: Loc
+  32:17 p: Ptr<u8>
+  32:20 block: Fresh<a, N, ALIGN, INLINE>
+  32:27 at: @(..)
+  36:26 self: InlineBlock<N, ALIGN>, held by `&mut`
+  36:38 block: Fresh<a, N, ALIGN, INLINE>
 std/loans_impl.prvb:
   1:15 a: Book
   1:24 b: Book

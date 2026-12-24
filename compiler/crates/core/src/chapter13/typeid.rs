@@ -2,7 +2,8 @@
 //! binds to `Typed` has one member, the type's key, a `TypeId`: a tree of
 //! `Atom n` leaves under `App` nodes. A type's key is its constructor's
 //! atom applied to its parts' keys in order, a path the atom `0` applied to
-//! its bytes, so different types have different keys
+//! its bytes, a const argument the atom of its number under an atom of its
+//! own, so different types have different keys
 //! (`Proverb.Machine.TypeId.encode_inj`). A type with a logical index, a
 //! dependent tuple, a function pointer or a trait value has none.
 
@@ -78,6 +79,9 @@ pub fn type_id_of(dict: &dyn Fn(&str) -> Tm, t: &Ty) -> Option<Tm> {
         } => spine(9, vec![type_id_of(dict, elem)?, atom(*n)]),
         Ty::Slice { elem } => spine(10, vec![type_id_of(dict, elem)?]),
         Ty::Tuple { elems, proofs } if proofs.is_empty() => spine(11, all(elems)?),
+        Ty::Const {
+            arg: Len::Lit { n },
+        } => spine(12, vec![atom(*n)]),
         _ => return None,
     })
 }
@@ -89,7 +93,15 @@ pub fn typed_by(param: &dyn Fn(&str) -> bool, t: &Ty) -> bool {
         Ty::Named { args, indices, .. } => {
             indices.is_empty() && args.iter().all(|u| typed_by(param, u))
         }
-        Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Const {
+            arg: Len::Lit { .. },
+        } => true,
         Ty::Ptr { target } => typed_by(param, target),
         Ty::Array {
             elem,

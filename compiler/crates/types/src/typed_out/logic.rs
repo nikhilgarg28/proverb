@@ -169,15 +169,11 @@ impl<'a> Emit<'a> {
         {
             return self.written_ty(inner, ty);
         }
-        // An unknown length in the checker's compact array type is
-        // not itself a binder. Recover only a resolved const parameter.
         if syntax.kind() == K::ArrayType
-            && let Kind::Array(elem, None) = self.view.kind(ty)
-            && let Some(length) = syntax.child(K::PathExpr)
-            && let Some(id) = self.const_local(length)
+            && let Kind::Array(elem, len) = self.view.kind(ty)
             && let Some(written) = syntax.children().find(|c| c.kind().is_type_node())
         {
-            let len = t::LenKey::Param(self.locals[id.0 as usize].name.clone());
+            let len = self.length(syntax, len, None)?;
             let elem = self.written_ty(written, elem)?;
             return Ok(self.intern(t::Ty::Array { elem, len }));
         }
@@ -1269,26 +1265,35 @@ impl<'a> Emit<'a> {
         })
     }
 
-    fn const_local(&self, n: Node<'_>) -> Option<t::LocalId> {
-        let Def::Local(l) = self.def_of_path(n)? else {
-            return None;
-        };
-        self.generics
+    /// The name of the const parameter declared at `decl`, as its `TyParam`
+    /// has it.
+    pub(super) fn const_name(&self, decl: u32) -> Option<String> {
+        let i = self
+            .generics
             .iter()
-            .find(|g| g.decl == l.decl && g.kind == crate::items::GenericKind::Const)?;
-        self.local_index.get(&l.decl).copied()
+            .position(|g| g.decl == decl && g.kind == crate::items::GenericKind::Const)?;
+        Some(super::param_name(self.generics, i))
+    }
+
+    /// The const parameter declared at `decl`, read at `node` in logical
+    /// code: its number (`types.param.const.value`).
+    pub(super) fn const_term(&mut self, node: u32, decl: u32) -> Option<t::Expr> {
+        let name = self.const_name(decl)?;
+        Some(t::Expr {
+            node: t::NodeId(node),
+            ty: self.intern(t::Ty::Nat),
+            role: t::Role::Term,
+            kind: t::ExprKind::ConstParam(name),
+        })
     }
 
     /// A name or field read in logical code: a logical value as it is, a
     /// runtime one as its model (`logic.capture`).
     fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
-        if let Some(id) = self.const_local(n) {
-            return Ok(t::Expr {
-                node: t::NodeId(n.index()),
-                ty: self.locals[id.0 as usize].ty,
-                role: t::Role::Term,
-                kind: t::ExprKind::Local(id),
-            });
+        if let Some(Def::Local(l)) = self.def_of_path(n)
+            && let Some(term) = self.const_term(n.index(), l.decl)
+        {
+            return Ok(term);
         }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression the compiler could not type");

@@ -30,16 +30,18 @@ inductive Mode where
   | mut
   deriving Repr, DecidableEq, Inhabited
 
-/-- The length of an array type: a literal or a const parameter
-(`core.syntax.types`). -/
+/-- A const argument (`core.syntax.const`), which is also what the length of
+an array type is: a number, or a const parameter by its name. Every const
+parameter is a `usize`. -/
 inductive Len where
   | lit (n : Nat)
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
-to types and to logical indices, which are terms. `logical` is a logical
-type in a field or parameter position. -/
+to types and const arguments, in the order of its parameters, and to
+logical indices, which are terms. `logical` is a logical type in a field or
+parameter position. -/
 inductive CTy (Tm LT : Type) where
   /-- `size` marks `usize`/`isize`: the target's width, a type of its own
   (source identities are retained, `core.syntax.types`). -/
@@ -65,6 +67,10 @@ inductive CTy (Tm LT : Type) where
   | assoc (trait name : String) (args : List (CTy Tm LT)) (indices : List Tm)
   | never
   | param (name : String)
+  /-- A const argument among the arguments of a declaration
+  (`core.syntax.const`). It is the type of nothing: it stands only where the
+  declaration has a const parameter. -/
+  | const (arg : Len)
   | logical (ty : LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
@@ -159,11 +165,13 @@ inductive Place (Tm LT : Type) where
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
   | anyPayload (p : Place Tm LT)
-/-- `o ::= copy p | move p | c | fn g<T..; t..>`. -/
+/-- `o ::= copy p | move p | c | n | fn g<T..; t..>`. -/
 inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
   | move (p : Place Tm LT)
   | const (c : Const)
+  /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
+  | param (n : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
 end
 
@@ -238,7 +246,7 @@ inductive RVal (Tm LT : Type) where
   /-- `[o, ..]`, with the element type, which an empty array does not show. -/
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
-  | repeated (o : Operand Tm LT) (n : Nat)
+  | repeated (o : Operand Tm LT) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -344,9 +352,13 @@ structure Bound (Tm LT : Type) where
 
 instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
 
-/-- A type parameter with the traits that bound it. -/
+/-- A type parameter with the traits that bound it, or a const parameter
+(`core.syntax.const`). -/
 structure TyParam (Tm LT : Type) where
   name : String
+  /-- `const name: usize`, whose argument is a number. It has no bounds and
+  none of the marks below. -/
+  const : Bool := false
   bounds : List (Bound Tm LT) := []
   /-- Marked `?Discard` (`types.param.discard`): no `drop` exists for it. -/
   maybeLinear : Bool := false
@@ -356,6 +368,21 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+
+/-- The parameter as an argument: what its declaration is applied to at its
+own parameters. -/
+def TyParam.arg {Tm LT : Type} (q : TyParam Tm LT) : CTy Tm LT :=
+  if q.const then .const (.param q.name) else .param q.name
+
+/-- The argument is a const one. -/
+def CTy.isConst {Tm LT : Type} : CTy Tm LT → Bool
+  | .const _ => true
+  | _ => false
+
+/-- Each argument is of its parameter's kind: a const one for a const
+parameter, a type for any other (`core.check.const`). -/
+def kindsMatch {Tm LT : Type} (ps : List (TyParam Tm LT)) (args : List (CTy Tm LT)) : Bool :=
+  (ps.zip args).all fun e => e.1.const == e.2.isConst
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is
@@ -421,6 +448,10 @@ inductive MemOp where
   back (`static.mut.block`). Both take the static by `&`: its value holds
   the addresses of the bytes and of the flag that says they are out. -/
   | reserveStatic | returnStatic
+  /-- The bytes of an inline block, and back (`mem.inline-block`). Both take
+  the block by `&mut`: entering gives the address of that place, whose bytes
+  are uninitialized from then on, and leaving has no run-time part. -/
+  | enterInline | leaveInline
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

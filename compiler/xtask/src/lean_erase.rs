@@ -338,11 +338,17 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
+        // the declared alignments, by the name of the struct
+        let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
+            .filter_map(|s| Some((s.name.as_str(), s.align?)))
+            .collect();
+        aligned.sort_unstable();
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
+            "aligned": aligned,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }
@@ -612,7 +618,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "aligned":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

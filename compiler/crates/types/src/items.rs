@@ -4,6 +4,7 @@
 //! name resolution found; then only read.
 
 use crate::codes;
+use crate::count::NoCount;
 use crate::replay::{Reuse, Revisions, SourceCache};
 use crate::ty::{
     FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
@@ -65,6 +66,10 @@ pub struct Generic {
     /// `T: Closed`: its argument mentions no open name (`gen.any.closed`)
     #[serde(default)]
     pub closed: bool,
+    /// `const N: usize`: its arguments are numbers this stage works out
+    /// (`types.arg.const`)
+    #[serde(default)]
+    pub counts: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -112,6 +117,9 @@ pub struct AdtSig {
     pub indices: Vec<LogicalIndex>,
     pub fields: Vec<FieldSig>,
     pub variants: Vec<VariantSig>,
+    /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
+    #[serde(default)]
+    pub align: Option<Ty>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -655,15 +663,22 @@ impl Sigs {
                 | Kind::Char
                 | Kind::Str
                 | Kind::Never => {}
-                Kind::Unknown | Kind::Error => {}
+                Kind::Unknown | Kind::Error | Kind::Numeral(_) => {}
                 Kind::Param(_) | Kind::Associated(..) => out.push(t),
                 Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr, l) => {
                     todo.extend((0..store.len(l)).map(|i| store.at(l, i)))
                 }
-                Kind::Array(e, Some(_)) | Kind::Slice(e) => todo.push(e),
+                // the key says the length, which a const parameter's
+                // value is not known here to have
+                Kind::Array(e, n) if store.kind(n).number().is_some() => todo.push(e),
+                Kind::Slice(e) => todo.push(e),
                 Kind::Adt(id, l) => {
                     let a = self.adts.get(&id)?;
-                    if !a.indices.is_empty() || store.len(l) != a.generics.len() {
+                    let logical = |g: &Generic| g.kind == GenericKind::Logical;
+                    if !a.indices.is_empty()
+                        || a.generics.iter().any(logical)
+                        || store.len(l) != a.generics.len()
+                    {
                         return None;
                     }
                     todo.extend((0..store.len(l)).map(|i| store.at(l, i)));
@@ -1085,6 +1100,7 @@ pub(crate) fn index_binding(reader: &Reader<'_>, file: FileId, arg: Node<'_>) ->
 pub(crate) struct Lower<'a, 'r, S: Store> {
     pub heads: &'a crate::associated::HeadIndex,
     pub reader: &'a Reader<'r>,
+    pub target: proverb_target::Target,
     pub interner: &'a mut S,
     pub file: FileId,
     pub generics: &'a [Generic],
@@ -1165,7 +1181,6 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
         let n = n.unparenthesized_type();
-        let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
             K::PathType => self.path(n),
@@ -1196,20 +1211,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.mk(Kind::Tuple(l))
             }
             K::ArrayType => {
-                let elem = n
-                    .children()
-                    .find(|c| !c.is_token() && c.kind() != K::Lit && c.kind() != K::PathExpr);
-                let elem = match elem {
+                let mut parts = n.children().filter(|c| !c.is_token());
+                let elem = match parts.next() {
                     Some(c) => self.ty(c),
                     None => self.unknown(),
                 };
-                let len = n
-                    .children()
-                    .filter(|c| c.kind() == K::Lit)
-                    .last()
-                    .and_then(|l| l.child(K::Int))
-                    .and_then(|i| crate::check::int_value(i.text(text)))
-                    .and_then(|(v, _)| u64::try_from(v).ok());
+                let len = match parts.next() {
+                    Some(c) => self.const_argument(c),
+                    None => self.unknown(),
+                };
                 self.mk(Kind::Array(elem, len))
             }
             K::SliceType => {
@@ -1602,6 +1612,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         if p.kind == GenericKind::Logical {
                             return self.logical_argument(arg);
                         }
+                        if p.kind == GenericKind::Const {
+                            return if p.counts {
+                                self.const_argument(arg)
+                            } else {
+                                self.unknown()
+                            };
+                        }
                         if let Some(error) = p.logical_argument_error(self.reader, self.file, arg) {
                             return self.error(error);
                         }
@@ -1653,6 +1670,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let mut inner = Lower {
                 heads: self.heads,
                 reader: self.reader,
+                target: self.target,
                 interner: &mut *self.interner,
                 file,
                 generics: &scope,
@@ -1677,6 +1695,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
                 (GenericKind::Type, _) => inner.ty(default),
+                (GenericKind::Const, _) if p.counts => inner.const_argument(default),
                 _ => inner.unknown(),
             };
             self.expanding = inner.expanding;
@@ -1873,6 +1892,56 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// field a field type depends on, is known only as written: it is
     /// unknown here, and agrees with every argument, as a term in a body
     /// does.
+    /// The argument written for a const parameter of type `usize`, or as
+    /// an array's length (`types.arg.const`).
+    pub(crate) fn const_argument(&mut self, arg: Node<'r>) -> Ty {
+        match crate::count::read(self.reader, self.target, self.generics, self.file, arg) {
+            Ok(count) => self.mk(count.kind()),
+            Err(NoCount::Wrong(d)) => self.error(*d),
+            Err(NoCount::Open) => self.unknown(),
+        }
+    }
+
+    /// The alignment `n` that the struct `name` is declared with
+    /// (`layout.repr.align`). `foreign` is an `extern struct`, and `bytes`
+    /// says that some field has bytes, as far as its declaration tells.
+    fn declared_align(&mut self, name: &str, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, n.span(), label);
+        if foreign {
+            return self.error(
+                wrong(
+                    format!("`{name}` is an `extern struct`, which has C's alignment"),
+                    "not the alignment that C gives it",
+                )
+                .help("remove the attribute, or declare the struct without `extern`"),
+            );
+        }
+        if !bytes {
+            return self.error(
+                wrong(
+                    format!("`{name}` has no field with bytes"),
+                    "a value without bytes is not aligned",
+                )
+                .help("remove the attribute"),
+            );
+        }
+        let align = self.const_argument(n);
+        if let Kind::Numeral(value) = self.interner.kind(align)
+            && proverb_target::alignment(value).is_none()
+        {
+            let label = match value.is_power_of_two() {
+                true => "over the largest alignment",
+                false => "not a power of two",
+            };
+            return self.error(
+                wrong(format!("a value cannot be aligned to {value}"), label)
+                    .note("an alignment is a power of two of at most 268435456, which is 2^28"),
+            );
+        }
+        align
+    }
+
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
         if let Some(n) = numeral_argument(self.reader.text(self.file), arg) {
             return self.mk(Kind::Numeral(n));
@@ -1904,7 +1973,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if let Some(i) = self
                 .generics
                 .iter()
-                .position(|p| p.decl == decl && p.kind == GenericKind::Logical)
+                .position(|p| p.decl == decl && p.kind != GenericKind::Type)
             {
                 return self.mk(Kind::Param(i as u32));
             }
@@ -2674,6 +2743,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let mut inner = Lower {
             heads: self.heads,
             reader: self.reader,
+            target: self.target,
             interner: &mut *self.interner,
             file,
             generics: &generics,
@@ -2863,6 +2933,7 @@ pub(crate) fn index_parameters<S: Store>(
     let mut inner = Lower {
         heads: lower.heads,
         reader: lower.reader,
+        target: lower.target,
         interner: &mut *lower.interner,
         file,
         generics: &[],
@@ -3006,6 +3077,11 @@ pub(crate) fn read_generics(
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
             closed: false,
+            counts: p.kind() == K::ConstParam
+                && p.child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|last| std_name(reader.def(file, last.index())))
+                    .is_some_and(|(name, ..)| name == "usize"),
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -3113,6 +3189,7 @@ pub(crate) fn self_generic() -> Generic {
         default: None,
         in_contract: false,
         closed: false,
+        counts: false,
     }
 }
 
@@ -3641,6 +3718,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
+            target: sigs.target,
             interner: &mut sigs.interner,
             file,
             generics: &[],
@@ -3907,6 +3985,7 @@ pub(crate) fn spec_struct(
     let mut lower = Lower {
         heads: &heads,
         reader,
+        target: sigs.target,
         interner: &mut sigs.interner,
         file,
         generics: &generics,
@@ -3969,6 +4048,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
     Lower {
         heads: &heads,
         reader,
+        target: sigs.target,
         interner: &mut sigs.interner,
         file,
         generics: &[],
@@ -4036,12 +4116,11 @@ fn collect_file(
             span: class_span,
         } = declared_class(&reader, id);
         let (class_file, class_node) = world.attributed(id);
-        derive_arguments(
-            &reader,
-            class_file,
-            reader.node(class_file, class_node),
-            &mut sigs.diags,
-        );
+        let class_decl = reader.node(class_file, class_node);
+        derive_arguments(&reader, class_file, class_decl, &mut sigs.diags);
+        let align = proverb_syntax::declared_align(class_decl);
+        let spec_generics = (align.is_some() && class_file != file)
+            .then(|| read_generics(&reader, class_file, class_decl, &[]));
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
@@ -4050,6 +4129,7 @@ fn collect_file(
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
+            target: sigs.target,
             interner: &mut sigs.interner,
             file,
             generics: &generics,
@@ -4171,7 +4251,18 @@ fn collect_file(
         }
         lower.equalities.clear();
         let bounds = lower.bounds(decl);
-        let equalities = lower.equalities;
+        let equalities = std::mem::take(&mut lower.equalities);
+        // written in the spec's names, if the struct is a spec's
+        // (`mod.spec.fields`)
+        if let Some(generics) = &spec_generics {
+            lower.file = class_file;
+            lower.generics = generics;
+        }
+        let align = align.map(|n| {
+            let foreign = decl.child(K::Extern).is_some();
+            let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
+            lower.declared_align(&item.name, foreign, bytes, n)
+        });
         sigs.adts.insert(
             id,
             AdtSig {
@@ -4187,6 +4278,7 @@ fn collect_file(
                 indices,
                 fields,
                 variants,
+                align,
                 copy,
                 not_discard,
                 logical,
@@ -4236,6 +4328,7 @@ fn collect_file(
             default: None,
             in_contract: false,
             closed: false,
+            counts: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -4301,6 +4394,7 @@ fn collect_file(
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
+            target: sigs.target,
             interner: &mut sigs.interner,
             file: item.file,
             generics: &outer,
@@ -4390,6 +4484,7 @@ fn collect_file(
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
+            target: sigs.target,
             interner: &mut sigs.interner,
             file: item.file,
             generics: &[],
@@ -4469,6 +4564,7 @@ fn collect_file(
         let mut lower = Lower {
             heads: &sigs.short_heads,
             reader: &reader,
+            target: sigs.target,
             interner: &mut sigs.interner,
             file: item.file,
             generics: &generics,
@@ -4619,7 +4715,11 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
-                for t in adt.logical_tys.iter_mut().flatten() {
+                for t in adt
+                    .align
+                    .iter_mut()
+                    .chain(adt.logical_tys.iter_mut().flatten())
+                {
                     *t = mv(*t);
                 }
                 for e in &mut adt.equalities {
@@ -4921,6 +5021,7 @@ fn implementation(
     let mut lower = Lower {
         heads: &sigs.short_heads,
         reader,
+        target: sigs.target,
         interner: &mut sigs.interner,
         file,
         generics: &generics,
@@ -5188,6 +5289,7 @@ fn function(
     let mut lower = Lower {
         heads: &sigs.short_heads,
         reader,
+        target: sigs.target,
         interner: &mut sigs.interner,
         file,
         generics: &generics,
@@ -5546,10 +5648,10 @@ fn occurs(
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
         Kind::Associated(_, _, l, _) => list(l, depth, true, found),
-        Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
+        Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
-        Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+        Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
             occurs(store, a, depth, i, inside, found);
             occurs(store, b, depth, i, inside, found);
         }
@@ -5595,7 +5697,7 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
-        Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
+        Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), shift(store, n, by, cutoff)),
         Kind::Slice(t) => Kind::Slice(shift(store, t, by, cutoff)),
         Kind::HiddenValue(t) => Kind::HiddenValue(shift(store, t, by, cutoff)),
         Kind::Lent(t, m) => Kind::Lent(shift(store, t, by, cutoff), m),
@@ -5645,7 +5747,10 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
-        Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),
+        Kind::Array(t, n) => Kind::Array(
+            instantiate(store, t, witnesses, depth),
+            instantiate(store, n, witnesses, depth),
+        ),
         Kind::Slice(t) => Kind::Slice(instantiate(store, t, witnesses, depth)),
         Kind::HiddenValue(t) => Kind::HiddenValue(instantiate(store, t, witnesses, depth)),
         Kind::Lent(t, m) => Kind::Lent(instantiate(store, t, witnesses, depth), m),

@@ -201,7 +201,7 @@ partial def shallow (t : Ty) : B Ty := do
 partial def zonk (t : Ty) : B Ty := do
   match ← shallow t with
   | .tuple ts => return .tuple (← ts.mapM zonk)
-  | .array e n => return .array (← zonk e) n
+  | .array e n => return .array (← zonk e) (← zonk n)
   | .slice e => return .slice (← zonk e)
   | .adt k as => return .adt k (← as.mapM zonk)
   | .assoc k m as => return .assoc k m (← as.mapM zonk)
@@ -271,7 +271,7 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
   | .adt x ps, .adt y as => if x == y then lists ps as else none
   | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
   | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
-  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .array p n, .array a m => (matchTy p a sub).bind (matchTy n m ·)
   | .lent p x, .lent a y => if x == y then matchTy p a sub else none
   | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
   | _, _ => if p == a then some sub else none
@@ -465,9 +465,8 @@ partial def unify (a b : Ty) : B Bool := do
     let mut ok := true
     for (x, y) in xs.zip ys do ok := (← unify x y) && ok
     return ok
-  | .array x n, .array y m =>
-    let ok ← unify x y
-    return ok && (n == m || n.isNone || m.isNone)
+  | .array x n, .array y m => return (← unify x y) && (← unify n m)
+  | .number n, .number m => return n == m
   | .slice x, .slice y => unify x y
   | .adt k xs, .adt l ys =>
     if k != l || xs.length != ys.length then return false
@@ -760,8 +759,8 @@ associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .hidden ts _ | .trait _ ts => ts.any (occurs i)
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => occurs i e
-  | .arrow a b | .equal a b => occurs i a || occurs i b
+  | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => occurs i e
+  | .array a b | .arrow a b | .equal a b => occurs i a || occurs i b
   | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
   | _ => false
 
@@ -810,9 +809,10 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
   let mut vs := vs
   for i in [start:s.generics.size] do
     let g := s.generics[i]!
-    if g.kind != .type then continue
+    if g.kind == .logical then continue
     if s.params.any (fun p => occurs i p.ty) || s.writtenReceiver.any (occurs i) then continue
-    let default := g.default.map fun d => (readTy cx.w sc d).subst vs
+    let read := if g.kind == .const then constArg cx.w sc else (readTy cx.w sc ·)
+    let default := g.default.map fun d => (read d).subst vs
     if g.inContract then
       if let some d := default then
         if !(← contractInput n s sc i) then
@@ -838,7 +838,10 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   if given.size > own || (given.size < own && missingDefault) then report "P0201" written
   for i in [:min given.size own] do
     let g := given[i]!
-    if s.generics[offset+i]!.kind == .type then
+    if s.generics[offset+i]!.kind == .const then
+      for (code,pos) in countError cx.w cx.fi g (some (← scope)) do report code pos
+      vs := vs.set! (offset+i) (constArg cx.w (← scope) g)
+    else if s.generics[offset+i]!.kind == .type then
       if !isType (f.kind g) then
         report "P0209" g
         vs := vs.set! (offset+i) .error
@@ -1043,7 +1046,7 @@ def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   | .int name => return .ints [intDomain name]
   | .char => return .ints [(0, 0xD7FF), (0xE000, 0x10FFFF)]
   | .tuple ts => return .single ts
-  | .array e n => return .slice e n
+  | .array e n => return .slice e n.count
   | .slice e => return .slice e none
   | .adt key args =>
     let some a := (← read).w.adts[key]? | return .opaque
@@ -1239,7 +1242,7 @@ partial def lowerSlice (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pa
   let rest := subs.findIdx? (isRestPart f)
   let parts ← (subs.filter (fun s => !isRestPart f s)).toList.mapM (lowerPat · elem)
   let len := parts.length
-  if let .array _ (some n) := st then
+  if let .array _ (.number n) := st then
     if len > n || (rest.isNone && len != n) then return ← reported
   return .ctor (.slice len rest.isSome (rest.getD len)) parts
 end
@@ -1556,7 +1559,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     for s in subs do
       if f.kind s == "RestPat" then
         let written := subs.size - 1
-        if len.any (· > written) then
+        if len.count.any (· > written) then
           if ← linearTy elem then return some s
       else if f.kind s != "BindPat" then
         if let some at_ ← droppedPart s elem then return some at_
@@ -1733,7 +1736,9 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
     return none
   let mut arguments := #[]
   for (argument,parameter) in given.zip parameters do
-    if parameter.kind == .logical then
+    if parameter.kind != .type then
+      if parameter.kind == .const then
+        for (code,pos) in countError w sc.file argument (some sc) do report code pos
       arguments := arguments.push (readTraitArgument w sc (some parameter) argument)
     else if !isType (f.kind argument) then
       report "P0209" argument
@@ -1952,8 +1957,8 @@ partial def openNames (t : Ty) (out : Array (Ty × Bool) := #[]) : B (Array (Ty 
     if !g.closed && !out.any (·.1 == t) then return out.push (t, g.kind != .logical)
     return out
   | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.foldlM (fun o t => openNames t o) out
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => openNames e out
-  | .arrow a b | .equal a b => openNames b (← openNames a out)
+  | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => openNames e out
+  | .array a b | .arrow a b | .equal a b => openNames b (← openNames a out)
   | .any bs b | .fnPtr bs b _ => openNames b (← bs.foldlM (fun o t => openNames t o) out)
   | _ => return out
 
@@ -2125,17 +2130,17 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         | _ => fresh
       | none => fresh
     for p in parts do let _ ← expr p (some elem)
-    let t := Ty.array elem (some parts.size)
+    let t := Ty.array elem (.number parts.size)
     expect n t exp
     return t
   | "RepeatExpr" =>
     let elem ← expr parts[0]! none
     let length := parts[1]!
     let _ ← expr length (some (.int "usize"))
-    let nElems := if f.kind length == "Lit" then
-      ((f.children length)[0]?).bind (intValue ∘ f.text)
-      else none
-    let t := Ty.array elem nElems
+    -- what is not a `usize` was reported with the expression
+    for (code,pos) in countError (← read).w (← read).fi length (some (← scope)) do
+      if code == "P0207" && f.kind length != "Lit" then report code pos
+    let t := Ty.array elem (constArg (← read).w (← scope) length)
     expect n t exp
     return t
   | "IfExpr" => ifExpr n exp res
@@ -2757,8 +2762,8 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     match (← get).locals[d]? with
     | some l => return l.ty
     | none =>
-      -- a type parameter is not a value; a constant one is a value this
-      -- stage does not follow
+      -- a type parameter is not a value; a constant one is a value of the
+      -- type it is declared with (`types.param.const.value`)
       if k == "generic" then
         let gens := (← scope).generics
         if (gens.find? (·.decl == d)).map (·.kind) == some .type then
@@ -2770,6 +2775,8 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
           if let some bound := g.boundNodes[0]? then
             if let some path := f.child bound "PathType" then
               return readTy w (← scope) path
+        if let some path := (f.constParam d).bind (f.child · "PathType") then
+          return readTy w (← scope) path
       return .unknown
   | .item key =>
     -- a logical constant: a call of it (`const.logical`)
@@ -3168,7 +3175,7 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
     -- Do not turn an unknown head or an unrepresented caller into
     -- a negative answer. Source evidence can only recover impl lookup.
     let sc ← scope
-    if sc.generics.any (·.kind != .type) ||
+    if sc.generics.any (!·.kind matches .type | .const) ||
         (cx.w.files[cx.fi]!.src.child cx.sig.node "WhereClause").isSome then
       return .error reason
     -- The source fallback can still decide an absent implementation
@@ -3617,7 +3624,7 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
   -- logical values are compared in the logic, not at run time
-  | .indexConst _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
+  | .indexConst _ | .number _ | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
@@ -5063,7 +5070,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let rest := subs.find? (isRestPart f)
     let parts := subs.filter (fun s => !isRestPart f s)
     let (elem, len) ← match ← shallow t with
-      | .array e k => pure (e, k)
+      | .array e k => pure (e, k.count)
       | .slice e => pure (e, none)
       | .unknown | .error | .var _ =>
         for s in parts do pattern s .unknown mode
@@ -5079,7 +5086,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if let some namePat := (f.nodes r).find? (fun c => f.kind c == "IdentPat") then
           if let some tok := f.child namePat "Ident" then
             let rt := match len, mode with
-              | some k, .val => Ty.array elem (some (k - parts.size))
+              | some k, .val => Ty.array elem (.number (k - parts.size))
               | _, _ => Ty.slice elem
             let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut }
             modify fun s => { s with locals := s.locals.insert tok l }
@@ -6054,14 +6061,14 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0239", "P0293", "P0235", "P0236", "P0237", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0239", "P0293", "P0235", "P0236", "P0237", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "P0294", "P0295", "P0296", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any (mentions i)
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => mentions i e
-  | .arrow a b => mentions i a || mentions i b
+  | .slice e | .ptr e | .snap e | .lent e _ => mentions i e
+  | .array a b | .arrow a b => mentions i a || mentions i b
   | .fnPtr ps r _ => ps.any (mentions i) || mentions i r
   | _ => false
 
@@ -6117,8 +6124,10 @@ def defaultErrors (w : World) (sc : TyScope) (own : Nat) (bounds : Array TraitAp
     let some d := g.default | continue
     match g.kind with
     | .const =>
-      -- the parameter node holds its name; its type follows `:`
-      let some param := (List.range g.decl).reverse.find? (fun j => f.kind j == "ConstParam" && f.elems[j]!.next > g.decl) | continue
+      let earlier := {sc with generics := sc.generics.extract 0 i}
+      for (code, pos) in countError w sc.file d (some earlier) do out := out.push (code, pos)
+    | .other =>
+      let some param := f.constParam g.decl | continue
       let some written := f.child param "PathType" | continue
       let some name := (segments f written).1.back? | continue
       let ty := f.text name
@@ -6180,7 +6189,7 @@ def Measure.smaller (a b : Measure) : Bool := a.size < b.size && (a.moreOften b)
 def Measure.notLarger (a b : Measure) : Bool := a.size ≤ b.size && (a.moreOften b).isNone
 
 /-- The size of a type: the names and type parameters written in it, each
-occurrence counted; logical arguments count nothing. -/
+occurrence counted; logical and const arguments count nothing. -/
 partial def measure (gs : Array Generic) : Ty → Measure
   | .param i =>
     if (gs[i]?).all (·.kind == .type) then {size := 1, occurs := (Array.replicate (i+1) 0).set! i 1}
@@ -6188,6 +6197,7 @@ partial def measure (gs : Array Generic) : Ty → Measure
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.foldl (fun m t => m.add (measure gs t)) {size := 1}
   | .array e _ | .slice e | .ptr e | .snap e => ({size := 1} : Measure).add (measure gs e)
   | .arrow a b => (({size := 1} : Measure).add (measure gs a)).add (measure gs b)
+  | .number _ => {}
   | _ => {size := 1}
 
 def measureAll (gs : Array Generic) (ts : List Ty) : Measure :=
@@ -6667,7 +6677,8 @@ partial def pattern (w : World) : Ty → PatternM Pattern
   | .assoc .. => do modify fun (n, _) => (n, true); unconstrained
   | .adt k ts => return .node ("adt " ++ k) (← arguments w k ts)
   | .tuple ts => return .node "tuple" (← ts.mapM (pattern w))
-  | .array e n => return .node s!"array:{n}" [← pattern w e]
+  | .array e n => return .node "array" [← pattern w e, ← pattern w n]
+  | .number n => return .node s!"number:{n}" []
   | .slice e => return .node "slice" [← pattern w e]
   | .ptr e => return .node "Ptr" [← pattern w e]
   | .snap e => return .node "Snap" [← pattern w e]
@@ -7160,6 +7171,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   -- the type's bounds (`core.check.drop-def`)
   for (fi, pos) in dropHeadErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0259", w.files[fi]!.src.line pos) }
+  for (fi, pos) in constHeadErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0295", w.files[fi]!.src.line pos) }
   for (fi, pos) in headSkipped do
     let f := w.files[fi]!.src
     let stop := f.elems[pos]!.next
@@ -7393,6 +7406,20 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       match a.generics.find? (·.name == name) with
       | some g => logicalParamTy w sc g
       | none => (a.fields.find? (·.name == name)).map (·.ty)
+    -- `#[repr(align(n))]`: a power of two of at most 2^28, on a struct with
+    -- a field with bytes and without C's layout (`layout.repr.align`),
+    -- written where its classes are (`mod.spec.fields`)
+    let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    let g := w.files[si]!.src
+    if let some n := g.declaredAlign decl then
+      let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }
+      let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||
+        hasClass w a.file a.node "Logical" || hasClass w a.file a.node "Phantom" ||
+        match readCount w sc n with
+          | .ok (.number v) => v > 2 ^ 28 || v != 2 ^ v.log2
+          | _ => false
+      let codes := if wrong then #["P0296"] else (countError w si n (some sc)).map (·.1)
+      out := out.modify si fun r => { r with errors := r.errors ++ codes.map (·, g.line n) }
     let mut visited := []
     let declared := boundsOf w sc
     for (_, t) in namedFields f a.node do

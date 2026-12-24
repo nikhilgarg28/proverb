@@ -38,7 +38,9 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.InlineBlockLitmus
 import Proverb.CoreSpec.StaticBlockLitmus
+import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -118,6 +120,8 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.StaticBlockLitmus.programs base
+        ++ CoreSpec.Kernel.ConstParamLitmus.programs base
+        ++ CoreSpec.Kernel.InlineBlockLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
       let programs := programs.filter (wanted ·.1)
       for (name, P) in programs do

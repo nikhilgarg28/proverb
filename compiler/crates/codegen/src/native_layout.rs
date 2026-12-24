@@ -132,7 +132,19 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             fields: vec![0, word],
             ..Layout::scalar(word)
         },
-        Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
+        Type::Struct(s) => {
+            let s = &p.structs[s];
+            let mut l = tuple(s.fields.iter().map(|f| f.ty), p, out)?;
+            if let Some(declared) = s.align
+                && l.size != 0
+            {
+                let declared = u32::try_from(declared)
+                    .map_err(|_| "a declared alignment exceeds the supported object size")?;
+                l.align = l.align.max(declared);
+                l.size = align(l.size, l.align)?;
+            }
+            l
+        }
         Type::Enum(e) => {
             let mut l = Layout::scalar(4);
             let mut union_size = 0;
@@ -189,6 +201,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
                 fields: vec![
                     Field {
                         name: "flag".into(),
@@ -246,6 +259,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                align: None,
                 fields: [0, 2, 1, 3]
                     .into_iter()
                     .enumerate()
@@ -295,6 +309,7 @@ mod tests {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: fields
                 .iter()
                 .map(|&ty| Field {

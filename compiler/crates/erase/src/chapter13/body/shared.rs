@@ -16,6 +16,7 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
+use super::super::ty::number;
 use super::super::{
     RECORD_DROP_NONE, Table, bound_at, bound_at_in, bound_refs, bound_tables, runtime_members,
     trait_decl,
@@ -436,8 +437,14 @@ impl Fx<'_, '_> {
             Ty::Ptr { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
-                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                self.sole_pointer(&fields, |fx| fx.size(t))?
+                let word = u64::from(self.cx.target.pointer_width.bits() / 8);
+                if self.cx.declared_align(t).is_some_and(|n| n > word) {
+                    None
+                } else {
+                    let fields = self.cx.struct_fields(t)?;
+                    let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
+                    self.sole_pointer(&fields, |fx| fx.size(t))?
+                }
             }
             _ => None,
         };
@@ -618,6 +625,28 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A struct's layout at its declared alignment `n`, which one without
+    /// bytes does not have (`layout.repr.align`).
+    fn raised(&mut self, l: Layout, n: u64) -> Layout {
+        let empty = self.temp(RTy::Bool);
+        self.entry(Stmt::Assign(
+            Place::local(empty),
+            Value::Prim(
+                Op::Eq,
+                Overflow::Checked,
+                l.size.clone(),
+                self.cx.usize_const(0),
+            ),
+        ));
+        let raised = self.max(l.align.clone(), self.cx.usize_const(n));
+        let align = self.select_word(&Operand::Read(Place::local(empty)), l.align, raised);
+        Layout {
+            size: self.align_up(l.size, align.clone()),
+            align,
+            ..l
+        }
+    }
+
     /// A union type (`types.union`): an enum that stores no tag.
     fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
@@ -644,7 +673,11 @@ impl Fx<'_, '_> {
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                self.tuple_layout(&fields)?
+                let l = self.tuple_layout(&fields)?;
+                match self.cx.declared_align(t) {
+                    Some(n) => self.raised(l, n),
+                    None => l,
+                }
             }
             Ty::Named { name, .. } if self.cx.enums.contains_key(name.as_str()) => {
                 let types: Vec<Vec<Ty>> =
@@ -1988,8 +2021,9 @@ impl Fx<'_, '_> {
             self.entry_byte_cast(Value::Address(table), RTy::Record(0))
         } else {
             let (size, align) = self.witness(t)?;
+            // a const argument has no record: the glue is of its number
             let args: Vec<Ty> = match t {
-                Ty::Named { args, .. } => args.clone(),
+                Ty::Named { args, .. } => args.iter().filter(|u| !is_const(u)).cloned().collect(),
                 Ty::Tuple { elems, .. } => elems.clone(),
                 _ => vec![],
             };
@@ -1999,13 +2033,12 @@ impl Fx<'_, '_> {
             }
             // After the records, the member tables of the bounds the type
             // declares on each parameter, which its shared glue needs.
-            let ps = decl_params(self.cx, t);
-            let s: Subst = ps
-                .iter()
+            let ps = || decl_params(self.cx, t).iter().filter(|p| !p.r#const);
+            let s: Subst = ps()
                 .map(|p| p.name.clone())
                 .zip(args.iter().cloned())
                 .collect();
-            for (p, u) in ps.iter().zip(&args) {
+            for (p, u) in ps().zip(&args) {
                 for b in &bound_refs(self.cx, p) {
                     recs.push(self.entry_table(&bound_at_in(self.cx, b, &s, &self.scope), u)?);
                 }
@@ -2144,39 +2177,19 @@ impl Fx<'_, '_> {
     /// body; else the end of each part that may have cleanup, in order; for
     /// an enum, those of the variant it holds.
     fn glue_dyn(&mut self, x: LocalId, t: &Ty) -> Result<StmtId> {
-        let decl_drop = match t {
-            Ty::Named { name, args, .. } => self
-                .cx
-                .p
-                .structs
-                .iter()
-                .find(|d| d.name == *name)
-                .map(|d| &d.drop)
-                .or_else(|| {
-                    self.cx
-                        .p
-                        .enums
-                        .iter()
-                        .find(|d| d.name == *name)
-                        .map(|d| &d.drop)
-                })
-                .and_then(|d| d.clone())
-                .map(|f| (f, args.clone())),
-            _ => None,
-        };
-        if let Some((f, args)) = decl_drop {
+        if let (Some(f), Ty::Named { args, .. }) = (self.cx.drop_fn(t), t) {
             let sig = self
-                .read_sig(&f)
+                .read_sig(f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
-            for u in &args {
+            for u in args {
                 let r = self.record(u)?;
                 out.push(Arg::Value(r));
             }
             // The drop takes the type's own parameters with its bounds
             // (`core.check.drop-def`), whose tables the glue loaded.
-            let subst = bind(&sig.type_params, &args)?;
-            for (p, u) in sig.type_params.iter().zip(&args) {
+            let subst = bind(&sig.type_params, args)?;
+            for (p, u) in sig.type_params.iter().zip(args) {
                 for b in bound_refs(self.cx, p) {
                     let b = bound_at_in(self.cx, &b, &subst, &self.scope);
                     let Ty::Param { name } = u else {
@@ -2189,7 +2202,7 @@ impl Fx<'_, '_> {
                 }
             }
             out.push(Arg::Value(Operand::Read(Place::local(x))));
-            let g = self.shared_callee(&f);
+            let g = self.shared_callee(f);
             let u = self.temp(RTy::unit());
             return Ok(self.emit(Stmt::Assign(Place::local(u), Value::Call(g, out))));
         }
@@ -2852,9 +2865,10 @@ fn record_drop_abi() -> RTy {
     )
 }
 
-/// The name of the shared glue of the constructor of the struct, enum or
-/// tuple type `t`, and the type with each argument a type parameter: the
-/// constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple.
+fn is_const(t: &Ty) -> bool {
+    matches!(t, Ty::Const { .. })
+}
+
 /// The type parameters `t`'s declaration gives its arguments, with their
 /// bounds: a struct's or an enum's; none for a tuple.
 fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
@@ -2868,26 +2882,38 @@ fn decl_params<'a>(cx: &Cx<'a>, t: &Ty) -> &'a [c::TyParam] {
     }
 }
 
+/// The name of the shared glue of the constructor of the struct, enum or
+/// tuple type `t`, and the type with each argument a type parameter: the
+/// constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. A
+/// const argument stays as it is, and is part of the name: a shared body is
+/// not given one.
 fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
     match t {
-        Ty::Named { name, .. } => {
-            let params: Vec<String> =
-                match (cx.structs.get(name.as_str()), cx.enums.get(name.as_str())) {
-                    (Some(d), _) => d.type_params.iter().map(|q| q.name.clone()).collect(),
-                    (None, Some(d)) => d.type_params.iter().map(|q| q.name.clone()).collect(),
-                    (None, None) => {
-                        return Err(unsupported("a named type that is not a struct or an enum"));
-                    }
-                };
-            let open = Ty::Named {
-                name: name.clone(),
-                args: params.into_iter().map(|name| Ty::Param { name }).collect(),
-                indices: vec![],
+        Ty::Named { name, args, .. } => {
+            if !cx.structs.contains_key(name.as_str()) && !cx.enums.contains_key(name.as_str()) {
+                return Err(unsupported("a named type that is not a struct or an enum"));
+            }
+            let mut consts = vec![];
+            let mut open = vec![];
+            for (p, u) in decl_params(cx, t).iter().zip(args) {
+                if let Ty::Const { arg } = u {
+                    consts.push(number(arg)?);
+                }
+                open.push(if is_const(u) { u.clone() } else { p.arg() });
+            }
+            let shown: Vec<String> = consts.iter().map(u64::to_string).collect();
+            let of = match shown.is_empty() {
+                true => name.clone(),
+                false => format!("{name}<{}>", shown.join(", ")),
             };
             Ok((
-                format!("{}<{name}>", super::super::SHARED_GLUE),
-                open,
-                InstanceKey::SharedNamedGlue(name.clone()),
+                format!("{}<{of}>", super::super::SHARED_GLUE),
+                Ty::Named {
+                    name: name.clone(),
+                    args: open,
+                    indices: vec![],
+                },
+                InstanceKey::SharedNamedGlue(name.clone(), consts),
             ))
         }
         Ty::Tuple { elems, .. } => {
@@ -2920,6 +2946,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     let names: Vec<String> = match t {
         Ty::Named { args, .. } | Ty::Tuple { elems: args, .. } => args
             .iter()
+            .filter(|a| !is_const(a))
             .map(|a| match a {
                 Ty::Param { name } => name.clone(),
                 _ => unreachable!("an open constructor"),
@@ -3079,6 +3106,43 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     }
 }
 
+/// The calls of `Drop` functions that ending a value of type `t` makes in a
+/// shared body: of its type's own, or else of those of its parts
+/// (`Erase.dropTargets`). A value whose type mentions no type parameter is
+/// ended by its own concrete glue, which imposes nothing.
+fn drop_targets(cx: &Cx<'_>, t: &Ty, out: &mut Vec<c::Target>) {
+    if !mentions_param(t) {
+        return;
+    }
+    let t = cx.close(t, &vec![]);
+    if cx.classes().plain(&t) {
+        return;
+    }
+    let mut parts = |ts: &[Ty]| ts.iter().for_each(|u| drop_targets(cx, u, out));
+    match &t {
+        Ty::Named { args, .. } => {
+            if let Some(f) = cx.drop_fn(&t) {
+                out.push(c::Target {
+                    callee: Callee::Fn { g: f.into() },
+                    types: args.clone(),
+                    indices: vec![],
+                });
+                return;
+            }
+            for (_, u) in cx.struct_fields(&t).unwrap_or_default() {
+                parts(&[u]);
+            }
+            for (_, us) in cx.enum_variants(&t).unwrap_or_default() {
+                parts(&us);
+            }
+        }
+        Ty::Array { elem, .. } => parts(std::slice::from_ref(elem)),
+        Ty::Any { body, .. } => parts(std::slice::from_ref(body)),
+        Ty::Tuple { elems, .. } => parts(elems),
+        _ => {}
+    }
+}
+
 /// A generic body either requires its concrete ABI directly, or can
 /// share only if every dynamic callee it needs can share too. Concrete
 /// calls go through the ordinary instance and impose no such constraint.
@@ -3104,9 +3168,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     {
         return Some(Requirement::Concrete);
     }
-    // Closed witnesses must have static tables in all profiles. Until
-    // partial specialization is available, specialize the entire instance.
-    if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
+    // Closed witnesses must have static tables in all profiles, and a
+    // shared body is not given a const parameter's number. Until partial
+    // specialization is available, specialize the entire instance.
+    if (sig.type_params.iter()).any(|p| p.r#const || sig.closed.contains(&p.name)) {
         return Some(Requirement::Concrete);
     }
     let Some(body) = cx.body(name) else {
@@ -3114,10 +3179,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         return Some(Requirement::Concrete);
     };
     use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
-    let mut targets = vec![];
+    let mut targets: Vec<std::borrow::Cow<'_, c::Target>> = vec![];
     let mut concrete = false;
     instance_uses(&body, |request, _| match request {
-        InstanceUse::Call(target) => targets.push(target),
+        InstanceUse::Call(target) => targets.push(std::borrow::Cow::Borrowed(target)),
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
@@ -3125,8 +3190,14 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if concrete {
         return Some(Requirement::Concrete);
     }
+    let mut ended = vec![];
+    for t in sig.signature_types() {
+        drop_targets(cx, t, &mut ended);
+    }
+    body.written_types(&mut |t| drop_targets(cx, t, &mut ended));
+    targets.extend(ended.into_iter().map(std::borrow::Cow::Owned));
     let mut calls = vec![];
-    for target in targets {
+    for target in &targets {
         // A shared body has tables for its type parameters' bounds only, not
         // for the bounds an associated type of one declares: a member call
         // at such a receiver needs the instance's concrete type.

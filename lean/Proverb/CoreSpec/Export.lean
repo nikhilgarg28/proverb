@@ -130,17 +130,22 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
-/-- A type parameter not bounded `Phantom` is written without the field,
-so programs that do not use Phantom keep their form. -/
+/-- A type parameter not bounded `Phantom` is written without the field, as
+is one that is not a const parameter, so programs that use neither keep
+their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
-    | .obj kvs => .obj (if q.phantom then kvs else kvs.erase "phantom")
+    | .obj kvs =>
+      let kvs := if q.phantom then kvs else kvs.erase "phantom"
+      .obj (if q.const then kvs else kvs.erase "const")
     | j => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTyParam.fromJson?
-        (.obj (if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)))
+    | .obj kvs =>
+      let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
+        if kvs.contains k then kvs else kvs.insert k (.bool false)
+      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -304,6 +309,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.align.isSome then kvs else kvs.erase "align"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -313,6 +319,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j

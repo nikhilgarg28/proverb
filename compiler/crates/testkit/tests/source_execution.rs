@@ -844,3 +844,9 @@ fn an_assert_form_proves_only_its_condition() {
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
     }
 }
+
+/// Structs, enums, traits and functions sized by `const` parameters.
+#[test]
+fn const_parameters_size_types_and_functions() {
+    assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
+}

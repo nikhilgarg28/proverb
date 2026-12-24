@@ -560,12 +560,11 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             .iter()
             .enumerate()
             .map(|(i, q)| {
-                (
-                    q.name.clone(),
-                    c::Ty::Param {
-                        name: format!("${i}"),
-                    },
-                )
+                let named = c::TyParam {
+                    name: format!("${i}"),
+                    ..q.clone()
+                };
+                (q.name.clone(), named.arg())
             })
             .collect();
         let key = format!("{:?}", m.ty.subst_types(&sigma));

@@ -372,7 +372,7 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`.
+    /// `#[decreases(e)]` and the alignment of `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
@@ -385,6 +385,22 @@ impl P<'_> {
             self.bump();
             self.expr();
             self.expect(RParen, "`)`");
+        }
+        // `#[repr(align(e))]`: a const argument, an expression of the
+        // struct's const parameters (layout.repr.align)
+        if self.at_word(0, "repr")
+            && self.nth(1) == LParen
+            && self.at_word(2, "align")
+            && self.nth(3) == LParen
+        {
+            self.bump();
+            self.bump();
+            let align = self.open();
+            self.bump();
+            self.bump();
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(align, ReprAlign);
         }
         let mut depth = 1;
         while depth > 0 {

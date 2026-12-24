@@ -22,6 +22,9 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
 - A struct, and the payload of each enum variant, places its fields in
   order, each at the next multiple of its alignment, and rounds the total
   up to the largest alignment.
+- A struct declared with an alignment (`layout.repr.align`) that its fields
+  do not reach is aligned to it, and its size is rounded up to a multiple of
+  it. One without bytes is not.
 - An enum is a `u32` tag at 0. When some variant has a payload, the
   payloads share the space after the tag, starting at 4 rounded up to the
   largest payload alignment, and the size is rounded up to the enum's
@@ -74,7 +77,7 @@ def soleType (P : IProgram) (ts : List IType) : Option IType :=
 /-- Whether a value of the type is one pointer, alone or in structs. -/
 partial def isPointer (P : IProgram) : IType → Bool
   | .ptr _ => true
-  | .struct n => (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
+  | .struct n => (P.aligned.lookup n).all (· ≤ P.word / 8) && (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
   | _ => false
 
 /-- The variant of an enum that is stored as the null pointer. -/
@@ -110,7 +113,9 @@ partial def layout (P : IProgram) : IType → Except String Layout
     pure { size, align := if size == 0 then 1 else e.align }
   | .struct n => do
     let some fs := P.structs.lookup n | throw s!"no struct {n}"
-    tuple P (fs.map (·.2))
+    let l ← tuple P (fs.map (·.2))
+    let align := max l.align ((P.aligned.lookup n).getD 1)
+    if l.size == 0 then pure l else pure { l with align, size := ← alignUp l.size align }
   | .enum n => do
     let some vs := P.enums.lookup n | throw s!"no enum {n}"
     let payloads ← vs.mapM fun (_, ts) => tuple P ts

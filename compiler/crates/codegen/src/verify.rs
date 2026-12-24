@@ -161,6 +161,9 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
         if !types.contains_key(&Type::Struct(s)) {
             return Err(format!("{}: missing struct type", d.name));
         }
+        if d.align.is_some_and(|n| !n.is_power_of_two()) {
+            return Err(format!("{}: alignment is not a power of two", d.name));
+        }
         for f in &d.fields {
             valid_ty(f.ty)?;
         }
