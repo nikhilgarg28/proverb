@@ -312,6 +312,11 @@ fn facts_that_a_proof_does_not_need_do_not_slow_it() {
 }
 
 #[test]
+fn a_match_on_two_enums_proves_each_answer() {
+    assert_source_returns_42(include_str!("source-runs/match-on-two-enums.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
