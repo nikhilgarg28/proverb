@@ -320,12 +320,12 @@ logic-decide/bare-decider-is-not-read.reject.prvb:17 P0312: stopped: P0020 on li
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
 logic-decide/classical-does-not-compute.reject.prvb:6 P0312: not yet: this logical expression (BangExpr)
 logic-decide/classical-in-a-decider.reject.prvb:7 P0325: wrong: reports P0020
-logic-decide/decider-of-itself.reject.prvb:10 P0326: stopped: P0100 on line 4
-logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: stopped: P0100 on line 4
+logic-decide/decider-of-itself.reject.prvb:10 P0326: wrong: reports P0325
+logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: not yet: deriving `DecidableEq` for `Claim`
 logic-decide/else-knows-the-negation.reject.prvb:8 P0312: reported
 logic-decide/enum-without-the-derive.reject.prvb:8 P0325: reported
 logic-decide/generic-without-the-bound.reject.prvb:5 P0325: reported
-logic-decide/handwritten-is-closed.reject.prvb:26 P0312: stopped: P0100 on line 4
+logic-decide/handwritten-is-closed.reject.prvb:26 P0312: stopped: P0325 on line 25
 logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
 logic-decide/proof-of-something-else.reject.prvb:5 P0200: wrong: reports P0020
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
@@ -334,7 +334,7 @@ logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
 logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
 logic-decide/undecidable-body.reject.prvb:6 P0325: stopped: P0020 on line 5
 logic-decide/unmarked-fn.reject.prvb:7 P0325: reported
-logic-decide/wrong-decider.reject.prvb:13 P0312: stopped: P0100 on line 4
+logic-decide/wrong-decider.reject.prvb:13 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
