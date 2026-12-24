@@ -36,6 +36,7 @@ mod conditions;
 mod deciders;
 mod decisions;
 mod equations;
+mod quotient;
 mod term;
 mod trees;
 
@@ -3355,8 +3356,9 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = match holes::fill(k.view(), st, &def.value, &def.parameters) {
-            Ok(v) => Ok(v),
+        let value = c::tree::id(st, &def.value);
+        let value = match holes::fill(k.view(), st, value, &def.parameters) {
+            Ok(v) => Ok(c::tree::tree(st, v)),
             Err(holes::Unfilled::Unproved { id, l, why }) => {
                 if let Some(failed) = holes::misstated(k.view(), st, &l)
                     && let Some(error) = sources.failed_annotation(&name, &failed)
@@ -3760,9 +3762,7 @@ fn fill_sig(
         if let c::LogicalTy::Ty { r#type } = a
             && st.info(r#type.0).has_hole()
         {
-            let t = c::tree::tree(st, *r#type);
-            let filled = holes::fill_in(k, st, l, &t)?;
-            *r#type = c::tree::id(st, &filled);
+            *r#type = holes::fill_in(k, st, l, *r#type)?;
         }
         Ok(())
     };
@@ -12761,7 +12761,7 @@ impl<'a> Body<'a> {
     fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
         let result = c::Place::Loc { x: self.temp(q.ty) };
         self.write(result.clone(), call);
-        let (prop, proof) = logic::quotient_result(self.st, q.op, q.a, q.m, nonzero);
+        let (prop, proof) = quotient::of_operation(self.st, q.op, q.a, q.m, nonzero);
         let x = self.fresh("given");
         self.let_known(x.clone(), prop, proof);
         if self.level > 0 {
@@ -13531,7 +13531,7 @@ impl<'a> Body<'a> {
 
     /// A logical term of the body, its current values numbered on.
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
-    /// before the term's use (see [`logic::quotients`]).
+    /// before the term's use (see [`quotient::quotients`]).
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
         self.logic_with_openings(e).map(|(t, _)| t)
     }
@@ -13589,8 +13589,11 @@ impl<'a> Body<'a> {
 
     /// The facts of the quotients in `t`, a term that stands here.
     fn quotients(&mut self, t: &c::TmTree) {
-        for (a, m) in logic::quotients(t) {
-            for (prop, proof) in logic::quotient_gives(&a, &m) {
+        let written = self.id(t);
+        for (a, m) in quotient::quotients(self.st, written) {
+            for (prop, proof) in quotient::gives(self.st, a, m) {
+                let prop = c::tree::tree(self.st, prop);
+                let proof = c::tree::tree(self.st, proof);
                 // The fact stands before the term: its current values are
                 // numbered again, for where it stands.
                 let mut ids = BTreeMap::new();

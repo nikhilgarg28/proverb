@@ -790,138 +790,6 @@ pub(super) fn need(id: u32) -> String {
     format!("$need{id}")
 }
 
-/// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
-/// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
-/// met. Each gives its facts where it is written (owner decision of
-/// 2026-12-10: `%` acts as a call whose `gives` carry them; no rule yet).
-pub(super) fn quotients(t: &c::TmTree) -> Vec<(c::TmTree, c::TmTree)> {
-    fn closed(t: &c::TmTree, depth: u32) -> bool {
-        match t {
-            c::TmTree::Bound { i } => *i < depth,
-            c::TmTree::Var { .. }
-            | c::TmTree::Const { .. }
-            | c::TmTree::Nat { .. }
-            | c::TmTree::Sort { .. }
-            | c::TmTree::Now { .. } => true,
-            c::TmTree::App { f, a } => closed(f, depth) && closed(a, depth),
-            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-                closed(domain, depth) && closed(body, depth + 1)
-            }
-            c::TmTree::Field { t, .. } => closed(t, depth),
-            _ => false,
-        }
-    }
-    fn walk(t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
-        if let c::TmTree::App { f, a: m } = t
-            && let c::TmTree::App { f: head, a } = &**f
-            && let c::TmTree::Const { name, .. } = &**head
-            && matches!(name.as_str(), "Nat.mod" | "Nat.div")
-            && closed(a, 0)
-            && closed(m, 0)
-        {
-            let pair = ((**a).clone(), (**m).clone());
-            if !out.contains(&pair) {
-                out.push(pair);
-            }
-        }
-        match t {
-            c::TmTree::App { f, a } => {
-                walk(f, out);
-                walk(a, out);
-            }
-            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-                walk(domain, out);
-                walk(body, out);
-            }
-            c::TmTree::LetE { ty, value, body } => {
-                walk(ty, out);
-                walk(value, out);
-                walk(body, out);
-            }
-            c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => walk(t, out),
-            _ => {}
-        }
-    }
-    let mut out = vec![];
-    walk(t, &mut out);
-    out
-}
-
-/// What `a % m` and `a / m` on `Nat` give, as `(proposition, proof)`: the
-/// remainder is below a positive divisor (outright when the divisor is a
-/// positive numeral), and `a = (a / m) * m + a % m`, by the prelude's
-/// `Nat.mod_lt` and `Nat.div_mod_eq`.
-pub(super) fn quotient_gives(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::TmTree); 2] {
-    let positive = matches!(m, c::TmTree::Nat { n } if n.bytes().any(|b| b != b'0'));
-    quotient_facts(a, m, positive)
-}
-
-/// [`quotient_gives`] for a divisor known positive, such as a power of two
-/// at a numeral, whose `1 <= m` the kernel decides by computing.
-pub(super) fn quotient_gives_positive(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::TmTree); 2] {
-    quotient_facts(a, m, true)
-}
-
-/// What the run-time `a / m` or `a % m` gives, `nonzero` a proof of `m !=
-/// 0`: `a / m <= a` or `a % m < m`, as its proposition and proof. A program
-/// has many divisions, so both are built in the store, where the operands
-/// are shared.
-pub(super) fn quotient_result(
-    st: &mut proverb_store::terms::Store,
-    op: c::ArithOp,
-    a: c::Tm,
-    m: c::Tm,
-    nonzero: c::Tm,
-) -> (c::Tm, c::Tm) {
-    use c::terms::mk;
-    let div = op == c::ArithOp::Div;
-    let lemma = mk::c(st, if div { "Nat.div_le" } else { "Nat.mod_lt" }, &[]);
-    let proof = mk::apps(st, lemma, [a, m]);
-    if div {
-        let quotient = k::nat_op(st, "Nat.div", a, m);
-        return (k::nat_le(st, quotient, a), proof);
-    }
-    let positive = mk::c(st, "Nat.pos_of_ne_zero'", &[]);
-    let positive = mk::apps(st, positive, [m, nonzero]);
-    let rest = k::nat_op(st, "Nat.mod", a, m);
-    (k::nat_lt(st, rest, m), mk::app(st, proof, positive))
-}
-
-fn quotient_facts(a: &c::TmTree, m: &c::TmTree, positive: bool) -> [(c::TmTree, c::TmTree); 2] {
-    let r = t_::nat_op("Nat.mod", a.clone(), m.clone());
-    let q = t_::nat_op("Nat.div", a.clone(), m.clone());
-    let one = c::TmTree::Nat { n: "1".into() };
-    // A positive divisor: the fact holds outright, its premise `1 <= m`
-    // decided by the kernel (`Nat.ble.sound 1 m rfl`).
-    let below = if positive {
-        t_::nat_lt(r.clone(), m.clone())
-    } else {
-        pi(
-            t_::nat_le(one.clone(), m.clone()),
-            t_::nat_lt(r.clone(), m.clone()),
-        )
-    };
-    let split = t_::eq(
-        t_::c("Nat", &[]),
-        a.clone(),
-        t_::nat_op("Nat.add", t_::nat_op("Nat.mul", q, m.clone()), r),
-    );
-    let lemma = |name: &str| t_::apps(t_::c(name, &[]), [a.clone(), m.clone()]);
-    let below_proof = if positive {
-        let decided = t_::apps(
-            t_::c("Eq.refl", &[1]),
-            [t_::bool_ty(), t_::c("Bool.true", &[])],
-        );
-        t_::app(
-            lemma("Nat.mod_lt"),
-            t_::apps(t_::c("Nat.ble.sound", &[]), [one, m.clone(), decided]),
-        )
-    } else {
-        lemma("Nat.mod_lt")
-    };
-    [(below, below_proof), (split, lemma("Nat.div_mod_eq"))]
-}
-
 /// The name a binder of the scope stands under while a term is taken
 /// apart as if closed.
 fn binder_var(i: u32) -> String {
@@ -3778,7 +3646,7 @@ impl Types<'_> {
             }
             K::ByProcedure(t::Procedure::Compute, p) => {
                 let goal = self.written_goal(p, s)?;
-                let Some(proof) = super::search::by_compute(&goal) else {
+                let Some(proof) = super::trees::by_compute(&goal) else {
                     return Err(super::Unsupported {
                         node: p.node,
                         file: None,
@@ -8033,7 +7901,7 @@ mod decided_under_tests {
     fn a_choice_on_the_left_side_has_the_value_of_its_operator() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
-        let bool_ = prop(st, &t_::c("Bool", &[]));
+        let bool_ = prop(t_::id(st, &t_::c("Bool", &[])));
         let var = |x: &str| c::TmTree::Var { x: x.into() };
         let l = vec![
             ("a".to_string(), bool_.clone()),
@@ -8047,13 +7915,14 @@ mod decided_under_tests {
             (O::Implies, |a, b| !a || b),
         ];
         for (op, value) in ops {
-            let open = decided_under(op, var("a"), var("b"));
-            assert!(has_type(&k, st, &l, &open, &bool_), "{op:?}");
+            let open = t_::id(st, &decided_under(op, var("a"), var("b")));
+            assert!(has_type(&k, st, &l, open, &bool_), "{op:?}");
             for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
                 let d = decided_under(op, known(a), known(b));
-                let (is, other) = (known(value(a, b)), known(!value(a, b)));
-                assert!(same(&k, st, &[], &d, &is), "{op:?} at {a} and {b}");
-                assert!(!same(&k, st, &[], &d, &other), "{op:?} at {a} and {b}");
+                let [d, is, other] =
+                    [d, known(value(a, b)), known(!value(a, b))].map(|t| t_::id(st, &t));
+                assert!(same(&k, st, &[], d, is), "{op:?} at {a} and {b}");
+                assert!(!same(&k, st, &[], d, other), "{op:?} at {a} and {b}");
             }
         }
     }
