@@ -1,0 +1,27 @@
+//~ exit 42
+// A bounded type whose index is an earlier field, or an earlier component of
+// a tuple: its evidence names that sibling as the type does
+// (`core.check.evidence`, `types.tuple.dependent`).
+trait Weight { fn weight(&self) -> u32; }
+
+struct Sized<n: Nat> { v: u32 }
+struct Boxed<T: Weight> { item: T }
+impl<n: Nat> Weight for Sized<n> { fn weight(&self) -> u32 { self.v } }
+
+struct Held { n: Nat, w: Boxed<Sized<n>> }
+
+fn weigh<T: Weight>(t: &Boxed<T>) -> u32 { t.item.weight() }
+
+fn field(h: &Held) -> u32 { h.w.item.v }
+fn part(p: &(k: Nat, Boxed<Sized<k>>)) -> u32 { p.1.item.v }
+fn whole(p: &(k: Nat, Boxed<Sized<k>>)) -> u32 { weigh(&p.1) }
+
+// The function's own `n` is not the field's.
+fn build<n: Nat>(w: Boxed<Sized<n>>) -> Held { Held { n: n, w: w } }
+
+fn main() -> u32 {
+    let w: Boxed<Sized<4>> = Boxed { item: Sized { v: 20u32 } };
+    let h = build<4>(w);
+    let p: (k: Nat, Boxed<Sized<k>>) = (5, Boxed { item: Sized { v: 11u32 } });
+    field(&h).wrapping_add(part(&p)).wrapping_add(whole(&p))
+}

@@ -1,0 +1,22 @@
+//~ question: Can an implementation on a generic logical type rely on its supertrait's implementation there?
+//~ spec: core.check.evidence, core.check.trait, core.check.impl.founded
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+#[derive(Logical)]
+pub enum LG<T: Logical> {
+    A(T),
+    B,
+}
+pub trait Sz: Logical {
+    logic fn sz(a: Self) -> Nat;
+}
+impl<T: Sz + Logical> Sz for LG<T> {
+    logic fn sz(a: Self) -> Nat { 0 }
+}
+pub trait Sz2: Sz {
+    logic fn sz2(a: Self) -> Nat;
+}
+impl<T: Sz2 + Logical> Sz2 for LG<T> {
+    logic fn sz2(a: Self) -> Nat { 0 }
+}
