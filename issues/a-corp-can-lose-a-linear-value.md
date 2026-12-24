@@ -87,10 +87,10 @@ choice to each Corp, so it does not close this one.
 ## Which rule could refuse it
 
 Step 2 is the only step to refuse. Adopting a block, joining claims and giving
-an empty block back are all fine by themselves. Step 2 is allowed today
-because `mem.stores` asks one thing of a store: that the books hold afterwards
-with the claim that comes back. So there are two places for a rule: what
-`corp.trait` asks of the books, and what a store asks of that claim.
+an empty block back are all fine by themselves. Step 2 is allowed today because
+`stores` of `foundation::corp` asks one thing of a store: that the books hold
+afterwards with the claim that comes back. So there are two places for a rule:
+what `corp.trait` asks of the books, and what a store asks of that claim.
 
 A law on the books alone is not enough. Take "books with no claim out hold no
 value that may not be lost". It refuses the program above, but not one that
@@ -147,3 +147,9 @@ owned by a claim that is out. A store then asks that no other claim owns a part
 of the place. The Lean model proves that this is enough, for any number of
 Corps, and the Heap proves the laws in a prototype of std. The program above is
 refused there: `Sink` has no proof of the last law.
+
+### 2026-12-24, project thread "Build arenas in std"
+A separate session reviewed the RFC and found no way left to lose a value in
+safe code. Its findings changed the text: which values count, what no Corp can
+do any more, and what the model does and does not cover. The model now has the
+adopting and releasing of a block, which the program above starts with.

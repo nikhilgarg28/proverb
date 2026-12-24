@@ -23,8 +23,9 @@ The Heap proves the laws. `Box`, `Vec`, arenas and every program that uses
 them stay as they are. Only code that writes a Corp of its own, or is generic
 over one, has more to prove.
 
-The cost is a limit: a place that several holders may each write can't hold a
-value that may not be lost. No such place exists in std today.
+The cost is a limit: a place whose claim is shared, such as the inside of a
+lock, can't hold a value that may not be lost. So a `Mutex<Vec<u8>>` or a channel
+of `Box`es needs a later RFC. No such type exists in std today.
 
 ## Motivation
 
@@ -86,8 +87,8 @@ pub trait Corp {
 is all the claims that are out, joined.
 
 A claim may own a *part* of a place. The Heap lends a cell in two halves, each
-of which can read it, and then both halves own a part of the cell. A Corp that
-stores only values that may be lost can answer `false` everywhere.
+of which can read it, and then both halves own a part of the cell. A Corp whose
+books never let a value lie in its memory can answer `false` everywhere.
 
 ### What a store asks
 
@@ -102,8 +103,10 @@ pub logic fn alone<K: Corp>(y: K::Stake, l: Loc) -> Prop {
 }
 ```
 
-These rights are `writes` of `corp.trait`, and `stores` and `replaces` of
-RFC 0090. For a value that may be lost, they ask what they ask today.
+These rights are `writes` and `stores` of `corp.trait`, and `replaces`, which also
+changes the type of the value. `corp.trait` has named only `writes` until now, so
+this RFC writes `stores` down as `foundation::corp` has it. Moving a run of values
+is a take and a store of each, so it asks this at each place that a value goes to.
 
 `Sink` can't prove law 3, whatever its `owns` says. Its books hold while a
 value lies in a block and no claim is out, and by law 1 nothing owns the value
@@ -117,7 +120,7 @@ with. So no value in memory owns a part of it, not even the new value itself.
 
 Now go from a stored value to a value that owns a part of its claim, and on
 from there. A store can't close a circle, because a circle through the new
-place needs a value that owns a part of it. Nothing else puts a value in
+place needs a value that owns a part of it. Nothing else puts such a value in
 memory. So every such walk ends, and where it ends, the program itself holds a
 part of the claim (laws 2 and 3). A program that holds no claim owns nothing
 (law 1), so then no such value is left.
@@ -127,14 +130,19 @@ all other claims, whatever they are, and by law 3 the values stay owned.
 
 ### Which values count
 
-A value may be lost if its type is `Copy`. The memory's record of a stored
-value says only that (`mach.model`), and a retire already faults on any other
-value. So a `Vec` counts as one that may not be lost, although a program may
-drop it: losing it does not run its drop, and it loses the claims inside.
+A value may be lost if it holds nothing linear and no Share. That is what the
+memory's record of a stored value says (`copyable` in `mach.model`), and a write
+over any other value, or a retire of its block, faults already. So a `Vec` counts
+as one that may not be lost, although a program may drop it: it holds the claim
+to its cells, and losing it does not run its drop.
 
-A right for a generic `T` takes `copyable<T>()`. No lemma says yet that it is
-true for a type that is `Copy`, so a Corp that proves its rights for every `T`
-has to prove `alone` too. This RFC does not add that lemma.
+The rule asks nothing new of a store of a `u32`. But no proof can use that yet.
+`copyable<T>()` is only a name to a proof, also where `T` is `u32`. So until
+proofs know its value, every store proves `alone`, and a Corp that lets a `u32`
+lie in its memory has to say who owns it. This RFC does not change that, because
+a change needs care: with a known `copyable`, a borrow through one claim would
+have to exclude writes through another
+([issue](../../issues/proofs-do-not-know-which-values-may-be-lost.md)).
 
 ### The Heap
 
@@ -148,36 +156,47 @@ whole. So `Ptr`, `Grant`, `Box`, `Vec` and arenas need no change.
 - **A store that hides the claim.** The value can't contain the claim to its
   own place, and the claim can't end up in some other stored value during the
   store. Afterwards the writer may put it anywhere.
-- **A place with several writers, for a value that may not be lost.** Say a
-  Corp lets each of several claims write a cell, as a `RefCell` shared by
-  several `Rc`s would need. None of these claims is alone, so the cell can
-  hold a `u32` but not a `Vec` or a `Box`. In Rust, exactly this cell is what
-  makes a leak by a circle possible.
+- **A shared place, for a value that may not be lost.** After the store, someone
+  else than the writer still owns a part of the place, or takes it over. None of
+  the claims is alone then. This is about owning, not about who may write: it
+  also refuses a handle that puts a value into a place that a root claim, held
+  somewhere else, is responsible for.
 
-The second is the real cost. std has no such type today. Allowing it later
-means either showing in some other way that there is no circle, or letting a
-type say that its values may be lost, as Rust's proposed `Leak` trait would.
-Either one accepts more programs and refuses none that this RFC accepts.
+The second is the real cost. These need it, at a type like `Vec<u8>` or `Box<T>`:
+
+- a `RefCell` or a `Mutex` that several handles share,
+- a channel, or any queue that one side fills and the other empties,
+- the slot in which a task leaves its result for the one who waits for it.
+
+In Rust, the first of these is exactly what makes a leak by a circle possible.
+std has none of them today. Allowing them later means either showing in some
+other way that there is no circle, or letting a type say that its values may be
+lost, as Rust's proposed `Leak` trait would. Either one accepts more programs
+and refuses none that this RFC accepts.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `corp.owns` | `litmus/machine/corp-own-books.accept.prvb`, `litmus/machine/corp-value-unowned.reject.prvb`, `litmus/machine/store-with-owner.accept.prvb`, `litmus/machine/store-without-owner.reject.prvb`, `litmus/machine/unclaimed-value.accept.prvb` |
-| `corp.trait` | `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
+| `corp.owns` | `litmus/machine/corp-own-books.accept.prvb`, `litmus/machine/corp-value-unowned.reject.prvb`, `litmus/machine/store-with-owner.accept.prvb`, `litmus/machine/store-without-owner.reject.prvb`, `litmus/machine/write-with-owner.accept.prvb`, `litmus/machine/write-without-owner.reject.prvb`, `litmus/machine/unclaimed-value.accept.prvb` |
+| `corp.trait` | `litmus/machine/corp-own-books.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
 
 `corp-own-books` is a Corp outside std that proves all laws.
 `corp-value-unowned` is the same Corp, but it says that no claim owns
 anything, and law 3 is refused. The two `store-` examples differ only in the
-new condition. `unclaimed-value` proves, for every Corp, that a value nobody
-claims may be lost.
+new condition, and so do the two `write-` examples. `unclaimed-value` proves, for
+every Corp, that a value nobody claims may be lost.
 
-The two examples of `corp.trait` get the new members, and so does
+A Corp with a charter of its own takes about 600 lines, too many for an example.
+The program from the issue is one. The build has it as a test that must be
+refused, next to a copy whose books claim each value, which must run.
+
+The two older examples of `corp.trait` get the new members, and so does
 `litmus/machine/birth-corp-binding.accept.prvb` of `env.birth`. Their verdicts
 stay. The books in `corp-invalid-born` now also say that no value in memory
 must be ended, so that it still has just the one error it is about.
 
-The prototype checked all five new examples: three are accepted, and two are
+The prototype checked all seven new examples: four are accepted, and three are
 refused at the marked line with the marked error. Its branch does not have proof
 strategies (RFC 0101) yet, so there the proofs that open a definition were
 written with `rewrite`. Strategies of the same form were checked on main, with a
@@ -199,16 +218,20 @@ trait of the same shape.
 **What the model proves.** `lean/Proverb/Machine/Owns.lean`, on the build
 branch, has two theorems, for any number of Corps:
 
-- `led_to`: from each stored value that may not be lost, the program can get to
-  the value. It holds a part of its claim, or a stored value does that it can
-  get to in the same way.
+- `led_to`: each stored value that may not be lost is owned by the program or
+  through other values. The program holds a part of its claim, or a stored value
+  does for which the same is true.
 - `nothing_lost`: a program that starts with empty memory, and ends with
   nothing in its hands, has left only values in memory that may be lost.
 
-They cover stores, writes through a borrow, takes, exchanges, births and
-retires, in a program that runs one step at a time and does not abort. The
-model's trait has the same three laws. That the trait in `foundation` matches
-the model's was compared by reading, as for the other laws of `Corp`.
+They cover stores, writes through a borrow, takes, exchanges, births, retires,
+and blocks that a Corp adopts from an allocator and releases again, in a program
+that runs one step at a time and does not abort. As in the model of RFC 0107, a
+write through a borrow is one step, at the end of the borrow: the model does not
+say what other steps do while it is open. It has no bulk move, which counts as
+takes and stores. The model's trait has the same three laws. That the trait in
+`foundation` matches the model's was compared by reading, as for the other laws
+of `Corp`.
 
 ## Alternatives
 
@@ -249,10 +272,11 @@ the model's was compared by reading, as for the other laws of `Corp`.
 
 ## Unresolved questions
 
-None that blocks this RFC. When std gets a cell with several writers, its RFC
-has to say what the cell may hold.
+None that blocks this RFC. When std gets a place that several handles share, its
+RFC has to say what the place may hold.
 
 The build is one pull request: the Lean model, the trait and the three rights
-in `foundation`, the laws for the Heap, and the program from the issue as a
-test that must be refused. A prototype of all of it but the test exists on
-`claude/corp-owns`.
+in `foundation`, the laws for the Heap, and the two test programs. It needs
+[PR 611](https://github.com/nikhilgarg28/proverb/pull/611), which lets a law
+of a trait deny a member of the same trait, as law 1 does. A prototype of all
+of it but the tests exists on `claude/corp-owns`.

@@ -1,5 +1,5 @@
 //~ question: Can a program's own Corp say which claims own the values in its memory, and prove the three laws about them?
-//~ spec: corp.owns
+//~ spec: corp.trait, corp.owns
 //~ rfc: 0118
 
 use foundation::bytes::Addr;
