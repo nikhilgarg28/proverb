@@ -1,6 +1,8 @@
 //~ question: Is an implementation that changes the contract or returns an unproved value rejected (`Self` written as `T` and `x` written as `r`)?
 //~ spec: gen.trait.contract.restate, fn.contract.return
 
+use std::proof::Goal;
+
 trait Good {
     logic fn ok(n: Nat) -> Prop;
     logic fn law(n: Nat) -> @(Self::ok(n));
@@ -10,8 +12,7 @@ struct Wrap<T> { value: T }
 impl Good for u32 {
     logic fn ok(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => (n === n) by prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> (r: u32) gives(@(r === x && Self::ok(r))) {
         let proof: @(Self::ok(x)) = Self::law(x);
@@ -21,8 +22,8 @@ impl Good for u32 {
 impl<T: Good> Good for Wrap<T> {
     logic fn ok(n: Nat) -> Prop { T::ok(n) }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => T::ok(n) by prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        T::law(n)
+        let found = T::law(n);
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> (r: u32) gives(@(r === x && T::ok(r))) { //~ error[P0200]: this method's `needs` and `gives` are not the contract its trait declares
         let proof: @(Self::ok(x)) = Self::law(x);
@@ -31,7 +32,7 @@ impl<T: Good> Good for Wrap<T> {
 }
 logic fn good<T: Good>(n: Nat) -> Prop { T::ok(n) }
 fn certified(x: u32) -> (r: u32) gives(@(good<Wrap<u32>>(r))) {
-    rewrite good<Wrap<u32>>(x) => <Wrap<u32> as Good>::ok(x) by prove!(good<Wrap<u32>>(x) === unfold!(good<Wrap<u32>>(x)));
+    let known: @(good<Wrap<u32>>(x) <==> <Wrap<u32> as Good>::ok(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     let proof: @(<Wrap<u32> as Good>::ok(x)) = <Wrap<u32> as Good>::law(x);
     x
 }

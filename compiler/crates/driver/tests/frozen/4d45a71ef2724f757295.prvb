@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::ModelOf;
 trait Order {
     logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
@@ -10,13 +11,12 @@ impl Order for bool {
         a === true ==> b === true
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::below)).check()
     }
     fn compare(&self, b: &bool) -> (r: bool)
         gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self)))) {
-        rewrite Self::below(self,b) => (self === true ==> b === true) using prove!(Self::below(self,b) === unfold!(Self::below(self,b)));
-        rewrite Self::below(b,self) => (b === true ==> self === true) using prove!(Self::below(b,self) === unfold!(Self::below(b,self)));
+        let known: @(Self::below(self,b) <==> (self === true ==> b === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        let known2: @(Self::below(b,self) <==> (b === true ==> self === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
         if self { b } else { true }
     }
 }

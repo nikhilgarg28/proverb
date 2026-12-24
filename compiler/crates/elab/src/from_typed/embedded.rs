@@ -10,7 +10,7 @@
 //! scope that is searched each such proof is a variable. The proof that is found then has
 //! the ones it uses as local definitions.
 
-use super::term::{Tm, lets};
+use super::term::{Tm, head_const, lets};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{self, ShapeView, Terms, View};
 use proverb_store::fx::FxMap;
@@ -136,13 +136,18 @@ impl Walk<'_, '_> {
 
     /// The argument `t` of an application: its variable, where it is a large
     /// proof that names nothing bound outside it. A proof that names no local
-    /// stays: a goal without variables is one to compute.
+    /// stays: a goal without variables is one to compute. An `Eq.refl x` stays
+    /// too: it is large only where `x` is, and the search knows an `if` or a
+    /// match in logic by that argument.
     fn argument(&mut self, st: &mut Store, t: Tm) -> Tm {
         if self.size(st, t.0) <= LARGE {
             return t;
         }
         if let Some(u) = self.read.get(&t) {
             return *u;
+        }
+        if head_const(st, t) == Some("Eq.refl") {
+            return self.term(st, t);
         }
         let info = st.info(t.0);
         if !info.has_var() || !info.closed() || info.has_hole() || info.has_now() {
@@ -221,6 +226,30 @@ mod tests {
         let restored = aside.restore(st, found).expect("no capture");
         assert!(matches!(st.tm_view(restored), View::LetE { .. }));
         assert!(has_type(&k, st, &l, restored, &goal));
+    }
+
+    /// The condition of an `if` in logic can be as large as any term, and the
+    /// proof of `c = c` that the `if` ends with is what tells it from others.
+    #[test]
+    fn the_equation_of_a_logical_if_stays_and_a_proof_in_its_condition_does_not() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let x = mk::var(st, "x");
+        let large = (0..LARGE).fold(x, |n, _| tm!(st, ["Nat.succ" n]));
+        let refl = |st: &mut Store, x: Tm| tm!(st, ["Eq.refl" @[1] ["Nat"] x]);
+        let l = vec![("x".into(), prop(mk::c(st, "Nat", &[])))];
+        let equation = refl(st, large);
+        let goal = prop(on(st, large, equation));
+        assert!(SetAside::of(&k, st, &l, &goal).is_none());
+        let (h, eq) = (proof(st, x, 20), same(st, x));
+        let condition = tm!(st, [[fun eq large] h]);
+        let equation = refl(st, condition);
+        let goal = prop(on(st, large, equation));
+        let aside = SetAside::of(&k, st, &l, &goal).expect("the proof in the condition");
+        let embedded = mk::var(st, "$embedded0");
+        let condition = tm!(st, [[fun eq large] embedded]);
+        let equation = refl(st, condition);
+        assert_eq!(aside.goal, prop(on(st, large, equation)));
     }
 
     #[test]

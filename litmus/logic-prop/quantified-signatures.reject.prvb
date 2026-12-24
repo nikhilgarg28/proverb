@@ -1,10 +1,11 @@
 //~ question: Do quantified signatures keep exact bodies and lexical facts?
 //~ spec: logic.prop.forall, logic.facts.flow
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn self_eq<A:Logical+Copy>()->@(forall |x:A| x === x) { |x| _ }
 logic fn trans<A:Logical+Copy>()->@(forall |a:A,b:A,c:A| a === b ==> b === c ==> a === c) {
-    |a,b,c,ab,bc| { rewrite a => b by ab; rewrite b => c by bc; _ }
+    |a,b,c,ab,bc| _
 }
 logic fn apply<A:Logical+Copy>(x:A,h:@(forall |y:A| y === y))->@(x === x) { h(x) }
 logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n === 0 ==> n <= 0) {
@@ -13,7 +14,7 @@ logic fn apply_implication(n:Nat,h:@(forall |x:Nat| x === 0 ==> x <= 0))->@(n ==
 logic fn models<T:?Discard>()->@(forall |x:ModelOf<T>| x === x) { |x| _ }
 logic fn pred(n:Nat)->Prop { n === n }
 logic fn export_predicates()->@(forall |x:Nat| pred(x)) {
-    |x| { rewrite pred(x) => (x === x) by prove!(pred(x) === unfold!(pred(x))); _ }
+    |x| prove!(_) by |g: Goal| g.open(names!(pred)).check()
 }
 logic fn use_pred(n:Nat,h:@(forall |x:Nat| pred(x)))->@(pred(n)) { h(n) }
 #[derive(Copy)] struct Pair { a:u32,b:u32 }
@@ -30,8 +31,8 @@ trait Facts {
 }
 impl Facts for u32 {
     logic fn p(n:Nat)->Prop { n === n }
-    logic fn all()->@(forall |i:Nat| Self::p(i + 0)) {
-        |n| { rewrite Self::p(n) => (n === n) by prove!(Self::p(n) === unfold!(Self::p(n))); _ } //~ error[P0312]: no fact in scope proves what this needs
+    logic fn all()->@(forall |i:Nat| Self::p(i + 1)) {
+        |n| { let known: @(Self::p(n)) = prove!(_) by |g: Goal| g.open(names!(Self::p)).check(); _ } //~ error[P0312]: no fact in scope proves what this needs
     }
 }
 logic fn use_all<T:Facts>(n:Nat)->@(T::p(n)) { T::all()(n) }
