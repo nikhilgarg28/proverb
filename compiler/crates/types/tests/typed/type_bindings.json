@@ -201,7 +201,9 @@
   "paths": [
     "type_bindings::impl#5183030a28f975a462889706731256cf23fcdb26b9d2ef93f7ba1520ca32db76",
     "type_bindings::Wide",
-    "type_bindings::Words"
+    "type_bindings::Words",
+    "type_bindings::Source",
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c"
   ],
   "file": 27,
   "module": "type_bindings",
@@ -219,6 +221,18 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "super_impls": [
+        [
+          3,
+          {
+            "impl": {
+              "path": 4,
+              "args": [],
+              "impls": []
+            }
+          }
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []

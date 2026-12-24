@@ -134,6 +134,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
                 name: function.into(),
                 arguments: vec![ty::RTy::Bool],
             },
+            evidence: vec![],
         };
         for path in all {
             let mut broken = program.clone();
@@ -217,7 +218,7 @@ fn data_imports_can_be_requested_before_linking() {
                     records += 1;
                     assert_eq!(imports.len(), 1);
                 }
-                DataRef::Members(_, _) => {
+                DataRef::Members(_, _, _) => {
                     identities.insert(data.identity().unwrap());
                     for import in &imports {
                         if let key @ InstanceKey::Thunk { .. } = import.identity() {
