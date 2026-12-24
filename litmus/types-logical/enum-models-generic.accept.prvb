@@ -1,13 +1,14 @@
 //~ question: Do enum models support generic contracts, construction and carried proofs?
 //~ spec: types.logical.model.structural, fn.contract
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 #[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
 #[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
 #[derive(Copy)] struct Wrap<T:Copy> { value:T }
 logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T:?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => x === x by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn pass<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<T>>>(x,r))) {
