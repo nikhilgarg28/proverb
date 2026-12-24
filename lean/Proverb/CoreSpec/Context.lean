@@ -88,6 +88,11 @@ structure Inst (Tm LT : Type) where
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
 
+/-- The values of a struct's fields, or a tuple's components, for the names
+their siblings' types call them by. -/
+def Inst.fields {Tm LT : Type} (values : List (String × Tm)) : Inst Tm LT :=
+  { terms := values.map fun e => (fieldName e.1, e.2) }
+
 mutual
 /-- A runtime type with type parameters replaced, and with `tm` and `lt`
 applied to the terms and logical types in it. -/
@@ -500,7 +505,7 @@ def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
 /-- The fields of a struct value as arguments for the sibling names its
 field types mention (`core.check.unpack`). -/
 def siblings (t : Tm) (fields : List (String × CTy Tm LT)) : Inst Tm LT :=
-  { terms := fields.map fun f => (f.1, K.part t (.field f.1)) }
+  Inst.fields (fields.map fun f => (f.1, K.part t (.field f.1)))
 
 /-- The element type and the length of an array or a slice whose content is
 `t` (`core.check.element`). -/
@@ -539,8 +544,8 @@ structure Decls (Tm LT : Type) where
   anyType : CTy Tm LT → Prop := fun _ => True
   /-- `drop` exists for the type (`core.ctx.drop`). -/
   droppable : CTy Tm LT → Prop
-  /-- The fields of a struct type. A field's type mentions a sibling by its
-  name. -/
+  /-- The fields of a struct type. A field's type mentions a sibling `f` as
+  `fieldName f`. -/
   fields : CTy Tm LT → Option (List (String × CTy Tm LT))
   /-- The field is mentioned by the type of a sibling
   (`values.open.dependent`). -/

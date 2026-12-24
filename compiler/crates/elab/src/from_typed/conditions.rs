@@ -205,26 +205,27 @@ fn tested(states: &TmTree, value: bool, h: TmTree) -> Option<TmTree> {
         Some(equal) => (equal, true),
         None => (states, false),
     };
-    let Some((decider, x, y)) = search::decider(compared) else {
+    let Some(decider) = deciders::of(compared) else {
         let [_, b, _] = search::equation_of(states)?;
         return Some(match value {
             true => h,
             false => tr::apps(tr::c("Bool.eq_false.ne", &[]), [b.clone(), h]),
         });
     };
-    let of = |lemma: &str, h: TmTree| {
-        let lemma = tr::c(&format!("{decider}.{lemma}"), &[]);
-        tr::apps(lemma, [x.clone(), y.clone(), h])
-    };
     if !negated {
-        return Some(of(if value { "sound" } else { "refute" }, h));
+        return Some(match value {
+            true => decider.sound(h),
+            false => decider.refute(h),
+        });
     }
-    let equal = tr::apps(tr::c(decider, &[]), [x.clone(), y.clone()]);
-    let h = tr::apps(tr::c(&format!("Bool.not.{value}"), &[]), [equal, h]);
+    let h = tr::apps(
+        tr::c(&format!("Bool.not.{value}"), &[]),
+        [decider.term(), h],
+    );
     Some(match value {
-        true => of("refute", h),
+        true => decider.refute(h),
         // `!(x != y)` is `!!(x === y)`
-        false => tr::lam(states.clone(), tr::app(tr::bound(0), of("sound", h))),
+        false => tr::lam(states.clone(), tr::app(tr::bound(0), decider.sound(h))),
     })
 }
 
@@ -730,13 +731,11 @@ impl Body<'_> {
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
-            let proved = fx.join_kept(&j, &mut params)?;
+            let kept = fx.join_kept(&j, &mut params)?;
             if common {
                 fx.keep_common(&mut params);
             }
-            for h in proved {
-                fx.save_reads(h)?;
-            }
+            fx.after_kept(kept)?;
             let saved = mem::take(&mut fx.seg.frames);
             let start = fx.standing(known);
             Ok((saved, start, other(fx, came)?))

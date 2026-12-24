@@ -58,6 +58,18 @@ pub fn evidence_for(type_params: &[TyParam], es: &[super::Ev]) -> Vec<(String, V
 }
 
 impl Inst {
+    /// The values of a struct's fields, or a tuple's components, for the
+    /// names their siblings' types call them by ([`field_name`]).
+    pub fn fields<'a>(values: impl IntoIterator<Item = (&'a String, Tm)>) -> Inst {
+        Inst {
+            terms: values
+                .into_iter()
+                .map(|(f, t)| (field_name(f), t))
+                .collect(),
+            ..Inst::default()
+        }
+    }
+
     /// The newest binding of a name shadows older ones.
     pub fn bind(&self, x: &str, t: Tm) -> Inst {
         let mut terms = Vec::with_capacity(self.terms.len() + 1);
@@ -401,6 +413,19 @@ fn captured(
 
 fn is_final(x: &str) -> bool {
     x.starts_with("final ")
+}
+
+/// What the type of a struct's field calls an earlier field `f`, or a
+/// component of a tuple an earlier one, outside the struct
+/// (`core.syntax.decls`). No program binds a name spelled so, and an
+/// argument put in for a parameter of the struct is never taken for a field.
+pub fn field_name(f: &str) -> String {
+    format!("field {f}")
+}
+
+/// A name kept for what [`final_name`] and [`field_name`] name.
+pub(super) fn is_reserved(x: &str) -> bool {
+    is_final(x) || x.starts_with("field ")
 }
 
 pub use super::terms::mk::{app, apps, c};
@@ -941,6 +966,50 @@ impl LogicalTy {
     }
 }
 
+impl super::Evidence {
+    /// `Ty::map_free` on the types and terms of each piece (`Ev.mapAt`), so
+    /// that it stays evidence for the type that carries it.
+    fn map_free(
+        &self,
+        st: &mut Store,
+        d: u32,
+        f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm,
+    ) -> super::Evidence {
+        super::Evidence(self.0.iter().map(|e| e.map_free(st, d, f)).collect())
+    }
+}
+
+impl super::Ev {
+    fn map_free(
+        &self,
+        st: &mut Store,
+        d: u32,
+        f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm,
+    ) -> super::Ev {
+        match self {
+            super::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => super::Ev::Impl {
+                name: name.clone(),
+                types: types.iter().map(|t| t.map_free(st, d, f)).collect(),
+                indices: indices
+                    .iter()
+                    .map(|t| super::terms::map_free(st, *t, d, f))
+                    .collect(),
+                reqs: reqs.iter().map(|e| e.map_free(st, d, f)).collect(),
+            },
+            super::Ev::Bound { recv, k, via } => super::Ev::Bound {
+                recv: recv.map_free(st, d, f),
+                k: *k,
+                via: via.clone(),
+            },
+        }
+    }
+}
+
 impl Ty {
     /// The tuple of `elems`, none of them a proof.
     pub fn tuple(elems: Vec<Ty>) -> Ty {
@@ -998,7 +1067,7 @@ impl Ty {
                     .iter()
                     .map(|t| super::terms::map_free(st, *t, d, f))
                     .collect(),
-                evidence: evidence.clone(),
+                evidence: evidence.map_free(st, d, f),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -1023,7 +1092,7 @@ impl Ty {
                     .iter()
                     .map(|t| super::terms::map_free(st, *t, d, f))
                     .collect(),
-                evidence: evidence.clone(),
+                evidence: evidence.map_free(st, d, f),
             },
             Ty::Logical { ty } => Ty::Logical {
                 ty: ty.map_free(st, d, f),
@@ -1063,7 +1132,7 @@ impl Ty {
         let n = i as u32;
         elems[i].map_free(st, 0, &mut |st, j, d| {
             if j < n {
-                mk::var(st, &(i - 1 - j as usize).to_string())
+                mk::var(st, &field_name(&(i - 1 - j as usize).to_string()))
             } else {
                 mk::bound(st, j - n + d)
             }
@@ -1581,6 +1650,23 @@ use super::functions::Functions;
 struct Declarations<'p> {
     functions: Functions<'p>,
     immutable: crate::intern::FxMap<&'p str, usize>,
+}
+
+/// How the types of a declaration's fields name the fields before them.
+#[derive(Clone, Copy)]
+enum Siblings {
+    /// By [`field_name`].
+    Named,
+    /// Already bound inside the declaration (`fields_bound`).
+    Bound,
+}
+
+/// How a type argument is read by the logical part of a declaration.
+struct ArgImages<'a> {
+    /// Its snapshot, which its own name stands for.
+    snapshot: &'a dyn Fn(&mut Store, &Ty) -> Tm,
+    /// Its model, which `ModelOf` of it stands for.
+    model: &'a dyn Fn(&mut Store, &Ty) -> Tm,
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -3676,12 +3762,12 @@ impl Impls<'_, '_> {
     fn fields_at(
         &self,
         st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
-        model: &dyn Fn(&mut Store, &Ty) -> Tm,
+        images: ArgImages,
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
         es: &[super::Ev],
+        siblings: Siblings,
     ) -> Option<Vec<(String, Ty)>> {
         let fits = indices.len() == d.indices.len()
             && types.len() == d.type_params.len()
@@ -3696,29 +3782,33 @@ impl Impls<'_, '_> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let mut s = self.type_terms_ev(st, image, &types, &d.type_params, false, &evs);
+        let mut s = self.type_terms_ev(st, images.snapshot, &types, &d.type_params, false, &evs);
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
-            let m = model(st, t);
+            let m = (images.model)(st, t);
             s.push((model_name(a), m));
         }
-        let iota: Vec<(String, Tm)> = d
+        let mut iota: Vec<(String, Tm)> = d
             .indices
             .iter()
             .cloned()
             .zip(indices.iter().cloned())
             .collect();
         s.extend(iota.iter().cloned());
-        Some(
-            d.fields
-                .iter()
-                .map(|(f, t)| {
-                    let t = self.decl_ty_at(st, &d.type_params, &types, &evs, &iota, &s, t);
-                    (f.clone(), t)
-                })
-                .collect(),
-        )
+        let mut fields = Vec::with_capacity(d.fields.len());
+        for (f, t) in &d.fields {
+            let t = self.decl_ty_at(st, &d.type_params, &types, &evs, &iota, &s, t);
+            fields.push((f.clone(), t));
+            if let Siblings::Named = siblings {
+                // in the same substitution as the arguments, which it must
+                // not reach into; a field hides a parameter spelled as it
+                let name = mk::var(st, &field_name(f));
+                iota.insert(0, (f.clone(), name));
+                s.insert(0, (f.clone(), name));
+            }
+        }
+        Some(fields)
     }
 
     /// The variants of an enum at type arguments (`EnumDecl.variantsAt`).
@@ -3863,7 +3953,12 @@ impl Impls<'_, '_> {
                     None => image(st, t),
                 };
                 let d = &fields_bound(st, d);
-                let fields = self.fields_at(st, &image, &model, d, args, indices, &evidence.0)?;
+                let images = ArgImages {
+                    snapshot: &image,
+                    model: &model,
+                };
+                let bound = Siblings::Bound;
+                let fields = self.fields_at(st, images, d, args, indices, &evidence.0, bound)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -4260,7 +4355,13 @@ impl Impls<'_, '_> {
             let m = d.model.as_ref()?;
             let model = |st: &mut Store, u: &Ty| self.model_image(st, u);
             let bound = fields_bound(st, d);
-            let fields = self.fields_at(st, &image, &model, &bound, args, indices, &evidence.0)?;
+            let images = ArgImages {
+                snapshot: &image,
+                model: &model,
+            };
+            let siblings = Siblings::Bound;
+            let es = &evidence.0;
+            let fields = self.fields_at(st, images, &bound, args, indices, es, siblings)?;
             let mut parts = args_m;
             for (name, u) in fields {
                 let f = self.model_fn_fuel(st, fuel, &u);
@@ -4914,7 +5015,8 @@ impl<'p> Kernel<'p> {
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
 
-    /// The fields of a struct type.
+    /// The fields of a struct type. A field's type calls an earlier field
+    /// `f` by [`field_name`].
     pub fn fields_of_named(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Ty)>> {
         match t {
             Ty::Named {
@@ -4926,12 +5028,15 @@ impl<'p> Kernel<'p> {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
                 self.impls().fields_at(
                     st,
-                    &|st, t| self.image(st, t),
-                    &|st, t| self.model_image(st, t),
+                    ArgImages {
+                        snapshot: &|st, t| self.image(st, t),
+                        model: &|st, t| self.model_image(st, t),
+                    },
                     d,
                     args,
                     indices,
                     &evidence.0,
+                    Siblings::Named,
                 )
             }
             _ => None,
@@ -5053,33 +5158,6 @@ impl<'p> Kernel<'p> {
             }
         }
         out
-    }
-
-    pub fn infer_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<Term, String> {
-        self.with_env(st, |env| env.infer_in_context(domains, term))
-    }
-
-    pub fn whnf_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<Term, String> {
-        self.with_env(st, |env| env.whnf_in_context(domains, term))
-    }
-
-    pub fn sort_in_context(
-        &self,
-        st: &mut Store,
-        domains: &[Term],
-        term: &Term,
-    ) -> Result<u32, String> {
-        self.with_env(st, |env| env.sort_in_context(domains, term))
     }
 
     fn with_env<T>(
@@ -5354,6 +5432,15 @@ impl<'p> Kernel<'p> {
             .unwrap_or(false)
     }
 
+    /// The type of the definition `name`: for a lemma, what it states.
+    /// `None` when there is no such definition. It tells proof search which
+    /// lemmas it may write, and establishes no judgment.
+    pub fn statement(&self, st: &mut Store, name: &str) -> Option<Tm> {
+        self.with_env(st, |env| Ok(env.statement(name)))
+            .ok()?
+            .map(Tm::from)
+    }
+
     /// `t`, the definition `name` applied, with `name` unfolded once and
     /// its head then reduced as [`Self::reduce_head`] does: proof search
     /// reads a library definition through its body so. `None` when the
@@ -5396,6 +5483,29 @@ impl<'p> Kernel<'p> {
             })
             .ok()?;
         Some((embed_named_id(st, a.into(), &names, 0), w))
+    }
+
+    /// The weak head normal form of `t` under `l`, named definitions
+    /// unfolded; `None` when the kernel does not type `t`. A proof-building
+    /// convenience: what is built from it is checked when admitted.
+    pub fn whnf(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let (w, names) = self
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
+                Ok((env.whnf_id_here(lowered)?, scope.names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named_id(st, w.into(), &names, 0))
+    }
+
+    /// The universe the type `t` is in, under `l`; `None` when the kernel
+    /// does not take it as a type.
+    pub fn sort_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<u32> {
+        self.under(st, l, |scope, ids, env| {
+            let lowered = interned(ids, env, scope, *t)?;
+            env.sort_id_here(lowered)
+        })
+        .ok()
     }
 
     /// `w`, a value of the type `motive` states with `z := a`, cast along
@@ -6260,7 +6370,7 @@ impl<'p> Kernel<'p> {
     /// that sibling's type about another value.
     pub fn depended_on(&self, st: &mut Store, t: &Ty, f: &str) -> bool {
         self.fields_of(st, t)
-            .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(st, f)))
+            .is_some_and(|fs| fs.iter().any(|(_, u)| u.mentions(st, &field_name(f))))
     }
 
     /// A struct type declared `!Discard`: an open place of it keeps an

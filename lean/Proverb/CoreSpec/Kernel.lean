@@ -1174,17 +1174,26 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
+abbrev Bound := CoreSpec.Bound KTm KTy
+abbrev Ev := CoreSpec.Ev KTm KTy
+
+/-- Evidence with `tm d` and `lt d` applied to the terms and logical types in
+it, `d` as in `CTy.mapAt`: a type's evidence stays evidence for it when the
+type's own terms are replaced. -/
+partial def Ev.mapAt (tm : Nat → KTm → KTm) (lt : Nat → KTy → KTy) (d : Nat) : Ev → Ev
+  | .impl m ts is rs =>
+    .impl m (ts.map (CTy.mapAt tm lt d (Ev.mapAt tm lt))) (is.map (tm d)) (rs.map (Ev.mapAt tm lt d))
+  | .bound r k via => .bound (r.mapAt tm lt d (Ev.mapAt tm lt)) k via
 
 /-- Element `i` of the tuple `elems`, outside the tuple: each element before
 it that it mentions as a bound variable named by its position, as a
 struct's field names an earlier one (`types.tuple.dependent`). Inside
 element `i`, `bound k` is element `i - 1 - k`. -/
 def tupleElement (elems : List Ty) (i : Nat) : Ty :=
-  let f (j d : Nat) : KTm := if j < i then .var (toString (i - 1 - j)) else .bound (j - i + d)
-  (elems.getD i .never).mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
-abbrev Bound := CoreSpec.Bound KTm KTy
-abbrev Ev := CoreSpec.Ev KTm KTy
-
+  let f (j d : Nat) : KTm := if j < i then .var (fieldName (toString (i - 1 - j))) else .bound (j - i + d)
+  let tm (d : Nat) (t : KTm) : KTm := t.mapFree f d
+  let lt (d : Nat) (A : KTy) : KTy := A.mapFree f d
+  (elems.getD i .never).mapAt tm lt 0 (Ev.mapAt tm lt)
 
 /-- An enum: each variant with its payload types, which may mention the
 type parameters by name. -/
@@ -1640,7 +1649,19 @@ for a parameter: an argument's variable is never taken for a field. -/
 def StructDecl.fieldsBound (d : StructDecl) : StructDecl :=
   { d with fields := d.fields.mapIdx fun j (f, T) =>
       let σ := (d.fields.take j).reverse.mapIdx fun i e => (e.1, KTm.bound i)
-      (f, T.subst [] (KTm.instNames σ 0) (KTy.instNames σ 0)) }
+      let tm := KTm.instNames σ 0
+      let lt := KTy.instNames σ 0
+      (f, T.subst [] tm lt (Ev.mapAt (fun _ => tm) (fun _ => lt) 0)) }
+
+/-- The declaration with each field's mention of a field before it made the
+name kept for that field (`fieldName`), before any argument is put in for a
+parameter. -/
+def StructDecl.fieldsNamed (d : StructDecl) : StructDecl :=
+  { d with fields := d.fields.mapIdx fun j (f, T) =>
+      let σ := (d.fields.take j).map fun e => (e.1, KTm.var (fieldName e.1))
+      let tm := KTm.subst σ
+      let lt := KTy.subst σ
+      (f, T.subst [] tm lt (Ev.mapAt (fun _ => tm) (fun _ => lt) 0)) }
 
 /-- The record shape of a tuple or a payload: its components named by
 position. -/
@@ -2490,7 +2511,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is es => do
     let d ← P.structs.find? (·.name == n)
-    d.fieldsAt P (image P) (modelImage P) ts is es
+    d.fieldsNamed.fieldsAt P (image P) (modelImage P) ts is es
   | _ => none
 
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
@@ -2498,7 +2519,9 @@ names it (`values.open.dependent`): a write to it alone would leave that
 sibling's type about another value. -/
 def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
   match fieldsOf P T with
-  | some fs => fs.any fun (g, U) => g != f && U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
+  | some fs =>
+    let f := fieldName f
+    fs.any fun (_, U) => U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
 /-- `bs` with each bound after the bounds its trait's interface takes the
@@ -4247,6 +4270,37 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .openAny _ T _ _ b => T :: stmtTys b
   | _ => []
 
+/-- Every name a statement binds. -/
+partial def stmtNames : Stmt KTm KTy → List String
+  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .endE _ s | .clear _ s => stmtNames s
+  | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
+  | .release _ xs s => xs ++ stmtNames s
+  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
+  | .enter v _ _ key _ xs s => v :: key :: xs ++ stmtNames s
+  | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
+  | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
+  | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
+  | .loop _ xs ps _ ys qs b s =>
+    (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ stmtNames b ++ stmtNames s
+  | .openAny _ _ xs ys b => xs ++ ys ++ stmtNames b
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
+/-- Every name a signature binds. -/
+def sigNames (sig : FnSig KTm KTy) : List String :=
+  sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
+    ++ sig.needs.map (·.name) ++ [sig.result] ++ sig.gives.map (·.1)
+
+/-- Every name a declaration of the program binds, with the declaration's. -/
+def Program.names (P : Program) : List (String × List String) :=
+  P.sigs.map (fun f => (f.1, sigNames f.2)) ++ P.bodies.map (fun b => (b.1, stmtNames b.2))
+    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map stmtNames).getD []))
+    ++ P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices))
+    ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
+    ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)))
+    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1)))
+
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
   sig.params.map (·.2.2) ++ match sig.ret with
     | .owned R => [R]
@@ -4371,6 +4425,10 @@ def Program.check (P : Program) : Chk Unit := do
     if bodies.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
     bodies := bodies.insert name
+  -- `final x` and a field as its siblings call it are no program's names
+  for (decl, xs) in P.names do
+    if let some x := xs.find? reservedName then
+      throw { decl, rule := "core.syntax.functions", detail := s!"the name {x} is reserved" }
   -- A signature's types and entries name what it binds, and a call or an
   -- implementation puts arguments in by name, so each name is bound once:
   -- a member's apart from its trait's too.
