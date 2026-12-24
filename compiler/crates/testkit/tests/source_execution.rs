@@ -28,6 +28,11 @@ fn a_shared_accessor_yields_the_chosen_move_only_field() {
 }
 
 #[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
+}
+
+#[test]
 fn biconditional_contracts_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
 }
