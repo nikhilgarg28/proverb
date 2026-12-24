@@ -81,11 +81,30 @@ pub(super) fn concrete_entries(
         relations(st, p, &mut atoms);
     }
     let mut out = vec![];
+    if atoms.is_empty() {
+        return out;
+    }
+    // the kernel under the relations `l` holds on its type variables, so
+    // that a type written over them finds its implementation at them
+    let (scope, named) = held_relations(st, l);
+    let scoped;
+    let k = if scope.is_empty() {
+        k
+    } else {
+        scoped = k.scoped(k.scope.iter().cloned().chain(scope).collect());
+        &scoped
+    };
+    let rename =
+        |st: &mut Store, t: Tm| named.iter().fold(t, |t, &(x, y)| replace_term(st, t, x, y));
+    let witness = |st: &mut Store, x: Tm, interface: &str| {
+        let w = k.logical_witness(st, x, trait_of(interface))?;
+        Some(rename(st, w))
+    };
     for (n, (r, a)) in atoms.into_iter().enumerate() {
         let Some((x, _)) = k.type_of(st, l, &a) else {
             continue;
         };
-        let Some(pe) = k.logical_witness(st, x, trait_of(PARTIAL)) else {
+        let Some(pe) = witness(st, x, PARTIAL) else {
             continue;
         };
         // the relation the witness defines, which must be the one written
@@ -110,7 +129,10 @@ pub(super) fn concrete_entries(
         written.push((defined, r));
         let ty = match declared(st, l, a) {
             Some(t) => t,
-            None => k.written_type(st, x, trait_of(PARTIAL)),
+            None => {
+                let t = k.written_type(st, x, trait_of(PARTIAL));
+                rename(st, t)
+            }
         };
         written.push((x, ty));
         // the largest first, a term the smaller ones are parts of
@@ -119,7 +141,7 @@ pub(super) fn concrete_entries(
             let w = if interface == PARTIAL {
                 Some(pe)
             } else {
-                k.logical_witness(st, x, trait_of(interface))
+                witness(st, x, interface)
             };
             // a witness that names a definition not yet admitted, its own
             // member among them, gives no laws (`logic.hole.laws`)
@@ -140,6 +162,54 @@ pub(super) fn concrete_entries(
         }
     }
     out
+}
+
+/// The type variables `l` holds relation dictionaries for, each as a type
+/// parameter bounded by those relations, and how the terms the kernel
+/// writes for such a parameter (its model, and each bound's dictionary)
+/// are named in `l`.
+fn held_relations(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> (Vec<c::TyParam>, Vec<(Tm, Tm)>) {
+    let mut scope: Vec<c::TyParam> = vec![];
+    let mut named = vec![];
+    for (d, a) in l {
+        let Some((interface, _, args)) = prop_of(a).and_then(|ty| spine(st, ty)) else {
+            continue;
+        };
+        if members(interface).is_none() {
+            continue;
+        }
+        let interface = interface.to_owned();
+        // the type, then the dictionaries of the relation's supertraits
+        let Some(&ty) = args.first() else { continue };
+        let View::Var { x } = st.tm_view(ty) else {
+            continue;
+        };
+        let x = st.name(x).to_owned();
+        let bound = trait_of(&interface);
+        let at = scope.iter().position(|q| q.name == x).unwrap_or_else(|| {
+            named.push((mk::var(st, &c::kernel::model_name(&x)), ty));
+            scope.push(c::TyParam {
+                name: x.clone(),
+                r#const: false,
+                bounds: vec![],
+                maybe_linear: true,
+                copy: false,
+                phantom: false,
+            });
+            scope.len() - 1
+        });
+        if scope[at].bounds.iter().all(|b| b.r#trait != bound) {
+            scope[at].bounds.push(c::Bound::new(bound));
+            named.push((
+                mk::var(st, &c::kernel::dict_name(&x, bound)),
+                mk::var(st, d),
+            ));
+        }
+    }
+    (scope, named)
 }
 
 /// The parameters and the fields of the written dictionary `dict` of the
@@ -233,7 +303,7 @@ fn replace_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Tm {
             return Some(shift(st, to, depth));
         }
         match st.tm_view(u) {
-            View::App { .. } | View::Pi { .. } | View::Lam { .. } => None,
+            View::App { .. } | View::Pi { .. } | View::Lam { .. } | View::ShapeTy { .. } => None,
             _ => Some(u),
         }
     })

@@ -11,24 +11,14 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
 
-use super::search;
-
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
-    search::prop(c::tree::id(st, t))
+    super::search::prop(c::tree::id(st, t))
 }
 
-/// The proposition of `a`, where `a` is one ([`search::prop_of`]).
+/// The proposition of `a`, where `a` is one (`search::prop_of`).
 pub(super) fn prop_of(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
-    search::prop_of(a).map(|t| c::tree::tree(st, t))
-}
-
-/// A closed `goal` by computation ([`search::by_compute`]).
-pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
-    let st = &mut c::new_store();
-    let goal = c::tree::id(st, goal);
-    let proof = search::by_compute(st, goal)?;
-    Some(c::tree::tree(st, proof))
+    super::search::prop_of(a).map(|t| c::tree::tree(st, t))
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.

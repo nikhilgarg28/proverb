@@ -2,7 +2,7 @@
 //! This is not instance application: bounds and logical equalities are not
 //! discharged here. Unsupported head types return None, never a fake type.
 use crate::{
-    codes,
+    ImplId, codes,
     items::{GenericKind, ImplSig, Reader, Sigs},
     ty::{FastMap, IntTy, Kind, Std, Store, Ty},
 };
@@ -168,37 +168,39 @@ fn rigid(p: Pattern) -> Pattern {
 /// Match a qualified trait application's ordinary arguments as one
 /// system of equations, so repeated head variables stay linked. The
 /// actual side is rigid and shared by all candidates. If either side
-/// cannot be represented, keep the candidate for full selection.
-pub(crate) fn candidate_count(
+/// cannot be represented, keep the candidate for full selection. The
+/// result is how many implementations may apply, two for any more, and the
+/// one where there is one.
+pub(crate) fn candidates(
     sigs: &Sigs,
     store: &impl Store,
     interface: ItemId,
     actual: impl Iterator<Item = Ty>,
-) -> usize {
+) -> (usize, Option<ImplId>) {
     let actual = actual
         .map(|t| pattern(sigs, store, t).map(rigid))
         .collect::<Option<Vec<_>>>();
-    sigs.impls_of_trait
-        .get(&interface)
-        .into_iter()
-        .flatten()
-        .filter(|id| {
-            let imp = &sigs.impls[id.0 as usize];
-            let Some(args) = &imp.interface_args else {
-                return false;
-            };
-            let Some(actual) = &actual else {
-                return true;
-            };
-            let head = std::iter::once(imp.self_ty)
-                .chain(args.iter().copied())
-                .map(|t| pattern(sigs, store, t))
-                .collect::<Option<Vec<_>>>();
-            head.is_none_or(|head| overlap(&head, actual))
-        })
-        // Selection only distinguishes none, unique and ambiguous.
-        .take(2)
-        .count()
+    let may_apply = |id: &ImplId| {
+        let imp = &sigs.impls[id.0 as usize];
+        let Some(args) = &imp.interface_args else {
+            return false;
+        };
+        let Some(actual) = &actual else {
+            return true;
+        };
+        let head = std::iter::once(imp.self_ty)
+            .chain(args.iter().copied())
+            .map(|t| pattern(sigs, store, t))
+            .collect::<Option<Vec<_>>>();
+        head.is_none_or(|head| overlap(&head, actual))
+    };
+    let all = sigs.impls_of_trait.get(&interface).into_iter().flatten();
+    let mut found = all.copied().filter(may_apply);
+    // Selection only distinguishes none, unique and ambiguous.
+    match (found.next(), found.next()) {
+        (Some(_), Some(_)) => (2, None),
+        (only, _) => (usize::from(only.is_some()), only),
+    }
 }
 
 /// Filter only provably incompatible ordinary receiver shapes. This does

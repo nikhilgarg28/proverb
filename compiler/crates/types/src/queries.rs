@@ -2422,20 +2422,11 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                // The foundation also defines `first`. Query the fixture's
-                // declaration even when another package uses the same name.
-                let scope = sigs
-                    .fns
-                    .iter()
-                    .find(|f| {
-                        f.name == name
-                            && resolved
-                                .world
-                                .module(resolved.world.file(f.file).module)
-                                .path
-                                == ["query"]
-                    })
-                    .unwrap();
+                // std may declare a fn of this name as well
+                let world = &resolved.world;
+                let own = |f: &&FnSig| !world.in_std(world.file(f.file).module);
+                let mut own = sigs.fns.iter().filter(own);
+                let scope = own.find(|f| f.name == name).unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =

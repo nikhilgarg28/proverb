@@ -89,6 +89,9 @@ pub struct VariantSig {
     pub name: String,
     pub payload: Vec<Ty>,
     pub span: Span,
+    /// It stands for the forms with no name of their own.
+    #[serde(default)]
+    pub unlisted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -499,6 +502,14 @@ impl ImplSig {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, t)| *t)
+    }
+
+    /// Its own function `name`; none where the trait's default stands.
+    pub(crate) fn supplies(&self, sigs: &Sigs, name: &str) -> Option<FnId> {
+        self.methods
+            .iter()
+            .copied()
+            .find(|m| sigs.fns[m.0 as usize].name == name)
     }
 
     /// The value of associated member `name` at the index arguments
@@ -4236,6 +4247,8 @@ fn collect_file(
                             name: name.text(text).to_string(),
                             payload,
                             span: name.span(),
+                            unlisted: v.child(K::Attr).is_some()
+                                && proverb_resolve::package::unlisted_variant(v, text),
                         });
                     }
                 }

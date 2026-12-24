@@ -112,30 +112,8 @@ impl PendingProp {
             }
             let term = t_::id(st, ty);
             let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
-                let (node, diagnostic) = match e {
-                    super::holes::Unfilled::Unproved { id, why, .. } => {
-                        let h = self.holes.iter().find(|h| h.id == id);
-                        (
-                            h.map_or(self.node, |h| h.node),
-                            Some(
-                                super::Unproved {
-                                    file: self.file,
-                                    callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                                    why,
-                                }
-                                .into(),
-                            ),
-                        )
-                    }
-                    super::holes::Unfilled::Form => (self.node, None),
-                };
-                super::Unsupported {
-                    node,
-                    construct: "a proof in this condition".into(),
-                    internal: false,
-                    file: Some(self.file),
-                    diagnostic,
-                }
+                let form = "a condition whose proofs stand under this form";
+                super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;
             *ty = t_::tree(st, filled);
         }
@@ -844,7 +822,8 @@ impl<'a> Types<'a> {
         let mut own: Vec<(u32, c::TmTree)> = vec![];
         for (id, _) in t.holes() {
             if !own.iter().any(|(x, _)| *x == id) {
-                let new = self.fresh_hole(node, s)?;
+                let new = self.fresh_hole(node, "", s)?;
+                s.strategies.push((new, node));
                 own.push((id, c::TmTree::Hole { id: new }));
             }
         }

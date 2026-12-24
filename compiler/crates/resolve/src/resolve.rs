@@ -2033,8 +2033,8 @@ impl<'w> R<'w> {
             def = match def {
                 Def::Item(id) => {
                     let text = self.text(*name);
-                    match self.w.item(id).variants.iter().position(|(v, _)| v == text) {
-                        Some(i) => Def::Variant(id, i as u32),
+                    match self.w.item(id).variant(text, self.f.module) {
+                        Some(i) => Def::Variant(id, i),
                         None => Def::Member,
                     }
                 }
@@ -3824,12 +3824,7 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error
-            | Kind::Attr
-            | Kind::Vis
-            | Kind::UseItem
-            | Kind::TrustedNote
-            | Kind::ComputeProof => {}
+            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {
