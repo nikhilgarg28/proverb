@@ -146,6 +146,9 @@ pub(super) fn table(
     let label = c::print::bound(cx.st, bound);
     let mut out = Recipe::new(format!("{label} table for {rt}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
+    let assocs = &trait_decl(cx, family)?.assocs;
+    // Three words for the record of each associated type.
+    out.item.init.reserve_exact(entries + 3 * assocs.len());
     if entries > 0 {
         let members = Members {
             family: family.as_str().into(),
@@ -162,7 +165,7 @@ pub(super) fn table(
         out.item.init.extend((0..entries).map(Operand::Function));
         out.members = Some((members, entries));
     }
-    for a in &trait_decl(cx, family)?.assocs {
+    for a in assocs {
         let at = assoc_at(cx, bound, t, evidence, a);
         out.record(cx, &at, cx.rty(&at)?);
     }

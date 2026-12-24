@@ -272,7 +272,7 @@ struct Changes {
     logic: Vec<String>,
     now: Logic,
     /// by how much the number of functions that call each primitive grows
-    prims: BTreeMap<String, (i64, Option<c::FnSig>)>,
+    prims: BTreeMap<String, (i64, Option<Arc<c::FnSig>>)>,
     /// what the trait members that come give their traits
     members: FxMap<String, Declared>,
     /// how many declarations are elaborated for it
@@ -649,6 +649,7 @@ impl Assembly {
             match (before, *calls) {
                 (0, 1..) if own() => {
                     let sig = sig.expect("a primitive that a new body calls");
+                    let sig = Arc::unwrap_or_clone(sig);
                     fns.now.push((name.clone(), (name, sig)));
                 }
                 (1.., 0) if own() => fns.old.push(name),

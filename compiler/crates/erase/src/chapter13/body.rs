@@ -2363,15 +2363,19 @@ impl<'a, 'p> Fx<'a, 'p> {
         Ok(())
     }
 
-    /// The lowered function.
+    /// The lowered function. A live session keeps it.
     fn finish(
-        self,
+        mut self,
         name: String,
         linkage: crate::Linkage,
         params: Vec<Param>,
         result: TypeId,
         body: Option<StmtId>,
     ) -> Lowered {
+        self.stmts.shrink_to_fit();
+        self.locals.shrink_to_fit();
+        self.callees.shrink_to_fit();
+        self.tables.shrink_to_fit();
         Lowered {
             reads: self.reads,
             function: Function {

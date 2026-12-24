@@ -24,7 +24,7 @@ pub(super) struct Rows {
     pub bound: Vec<(String, c::BoundDecl)>,
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
-    pub prims: BTreeMap<String, c::FnSig>,
+    pub prims: BTreeMap<String, Arc<c::FnSig>>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }

@@ -1874,7 +1874,7 @@ impl Elaborated {
                 if let Some(b) = &mut f.body {
                     Arc::make_mut(b).1.ids(m);
                 }
-                f.prims.values_mut().for_each(|s| s.ids(m));
+                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
             }
             Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s) => s.ids(m),
@@ -1919,7 +1919,7 @@ pub struct ElabFn {
     pub origins: Arc<Origins>,
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
-    pub prims: BTreeMap<String, c::FnSig>,
+    pub prims: BTreeMap<String, Arc<c::FnSig>>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
@@ -3284,7 +3284,8 @@ pub(crate) fn elaborate_program_over(
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
-    fns.extend(prims);
+    let prims = prims.into_iter();
+    fns.extend(prims.map(|(name, sig)| (name, Arc::unwrap_or_clone(sig))));
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
     Ok((p, origins, logic))
@@ -5768,7 +5769,7 @@ fn intrinsic_body(
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
-) -> R<(c::Stmt, BTreeMap<String, c::FnSig>)> {
+) -> R<(c::Stmt, BTreeMap<String, Arc<c::FnSig>>)> {
     let i = sig.intrinsic.take().expect("an intrinsic");
     let key = f
         .attrs
@@ -5841,7 +5842,7 @@ fn intrinsic_body(
             }),
         }),
     };
-    Ok((body, BTreeMap::from([(g, prim)])))
+    Ok((body, BTreeMap::from([(g, prim.into())])))
 }
 
 /// The primitive a language item `intrinsic.<op>.<mode>.<type>` names
@@ -7055,7 +7056,7 @@ struct Body<'a> {
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
-    prims: BTreeMap<String, c::FnSig>,
+    prims: BTreeMap<String, Arc<c::FnSig>>,
     strings: BTreeMap<String, String>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
@@ -13141,7 +13142,7 @@ impl<'a> Body<'a> {
         } else {
             None
         };
-        self.prims.insert(g.clone(), sig);
+        self.prims.insert(g.clone(), sig.into());
         let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
         let call = c::RVal::Call {
             f: c::Target {
@@ -15727,7 +15728,7 @@ impl<'a> Body<'a> {
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
-                        self.prims.insert(g.clone(), sig);
+                        self.prims.insert(g.clone(), sig.into());
                         let b = self.temp(c::Ty::Bool);
                         self.write(
                             c::Place::Loc { x: b.clone() },
