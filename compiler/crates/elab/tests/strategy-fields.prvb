@@ -1,0 +1,168 @@
+// Fields of run-time structs and of tuples in the goals and the facts of a
+// strategy, also of what a call gives.
+use std::logical::Snap;
+use std::proof::Goal;
+
+pub struct Span {
+    pub from: u32,
+    pub at: Place,
+}
+
+pub struct Place {
+    pub line: u32,
+}
+
+logic fn same(s: Snap<Span>) -> Snap<Span> {
+    s
+}
+
+logic fn either(first: bool, a: Snap<Span>, b: Snap<Span>) -> Snap<Span> {
+    if first {
+        a
+    } else {
+        b
+    }
+}
+
+logic fn from_of(s: Snap<Span>) -> Snap<u32> {
+    s.from
+}
+
+logic fn line_of(s: Snap<Span>) -> Snap<u32> {
+    same(s).at.line
+}
+
+// No step is needed: the field of a call is a term like others.
+logic fn stated(s: Snap<Span>) -> @(same(s).at.line === same(s).at.line) {
+    _
+}
+
+logic fn opened(s: Snap<Span>) -> @(same(s).from === s.from && same(s).at.line === s.at.line) {
+    prove!(_) by |g: Goal| g.open(names!(same)).check()
+}
+
+logic fn simplified(s: Snap<Span>, n: Snap<u32>, h: @(s.from === n)) -> @(
+    same(same(s)).from === n
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(same)).check()
+}
+
+logic fn learnt(s: Snap<Span>, h: @(same(s).from === 3 && same(s).at.line === 4)) -> @(
+    s.at.line === 4
+) {
+    prove!(_) by |g: Goal| g.learn(names!(same)).check()
+}
+
+logic fn chosen(a: Snap<Span>, b: Snap<Span>) -> @(either(true, a, b).from === a.from) {
+    prove!(_) by |g: Goal| g.open(names!(either)).check()
+}
+
+logic fn chosen_by(first: bool, a: Snap<Span>, h: @(first)) -> @(
+    either(first, a, a).at.line === a.at.line
+) {
+    prove!(_) by |g: Goal| g.open(names!(either)).substitute().check()
+}
+
+// An equation puts a call where a variable was.
+logic fn replaced(
+    a: Snap<Span>,
+    b: Snap<Span>,
+    f: Snap<Span> -> Snap<Span>,
+    e: @(b === f(a)),
+    h: @(f(a).from === 3),
+) -> @(b.from === 3) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn searched(s: Snap<Span>, n: Snap<u32>, h: @(s.from === n)) -> @(same(s).from === n) {
+    prove!(_) by |g: Goal| g.search(names!(same))
+}
+
+// The statement of a lemma, and a body that reads a field of a call.
+logic fn is_same(s: Snap<Span>) -> @(from_of(same(s)) === s.from) {
+    prove!(_) by |g: Goal| g.open(names!(from_of, same)).check()
+}
+
+logic fn by_lemma(s: Snap<Span>, n: Snap<u32>, h: @(from_of(same(s)) === n)) -> @(s.from === n) {
+    prove!(_) by |g: Goal| g.learn(names!(is_same)).check()
+}
+
+logic fn in_body(s: Snap<Span>, n: Snap<u32>, e: @(same(s) === s), h: @(s.at.line === n)) -> @(
+    line_of(s) === n
+) {
+    prove!(_) by |g: Goal| g.open(names!(line_of)).substitute().check()
+}
+
+logic fn pair(a: Int, b: Int) -> (Int, Int) {
+    (a, b)
+}
+
+logic fn swapped(p: (Int, Int)) -> (Int, Int) {
+    (p.1, p.0)
+}
+
+logic fn parts(a: Int, b: Int) -> @(pair(a, b).0 === a && pair(a, b).1 === b) {
+    prove!(_) by |g: Goal| g.open(names!(pair)).check()
+}
+
+logic fn part(a: Int, b: Int, n: Int, h: @(pair(a, b).0 + 1 === n)) -> @(a + 1 === n) {
+    prove!(_) by |g: Goal| g.learn(names!(pair)).check()
+}
+
+logic fn swapped_twice(p: (Int, Int)) -> @(swapped(swapped(p)).0 === p.0) {
+    prove!(_) by |g: Goal| g.simplify(names!(swapped)).check()
+}
+
+logic fn written_out(a: Int, b: Int, c: Int, e: @(b === c)) -> @(swapped((a, b)).0 === c) {
+    prove!(_) by |g: Goal| g.simplify(names!(swapped)).substitute().check()
+}
+
+logic fn as_pair(p: (Int, Int)) -> @(swapped(p) === (p.1, p.0)) {
+    prove!(_) by |g: Goal| g.open(names!(swapped)).check()
+}
+
+logic fn inside(p: (Int, Int) -> Prop, a: Int, x: Int, y: Int, h: @(p((a, y))), e: @(x === a)) -> @(
+    p((x, y))
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn applied(p: (Int -> Int, Int), h: @(forall |x: Int| (p.0)(x) === p.1)) -> @(
+    (p.0)(4) === p.1
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A type parameter among the fields.
+pub struct Held<T> {
+    pub value: T,
+    pub count: u32,
+}
+
+logic fn held<T>(h: Snap<Held<T>>) -> Snap<Held<T>> {
+    h
+}
+
+logic fn holds<T>(h: Snap<Held<T>>) -> @(
+    held<T>(h).value === h.value && held<T>(h).count === h.count
+) {
+    prove!(_) by |g: Goal| g.open(names!(held)).check()
+}
+
+logic fn holds_bool(h: Snap<Held<bool>>, n: Snap<bool>, e: @(held<bool>(h).value === n)) -> @(
+    h.value === n
+) {
+    prove!(_) by |g: Goal| g.learn(names!(held)).check()
+}
+
+// In run-time code, of the values there.
+fn read(s: Span) -> (r: u32) gives(@(same(snap!(s)).from === snap!(r))) {
+    let _line: @(same(snap!(s)).at.line === snap!(s.at.line)) = prove!(_)
+        by |g: Goal| g.open(names!(same)).check();
+    let r = s.from;
+    let _from: @(same(snap!(s)).from === snap!(r)) = prove!(_)
+        by |g: Goal| g.open(names!(same)).check();
+    r
+}
+
+fn main() {}
