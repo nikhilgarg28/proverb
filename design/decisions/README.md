@@ -16,7 +16,9 @@ when it is out of date.
 | [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [In asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
 | [Assembly code calls only `asm fn`s, never ordinary functions; logical code is allowed in it](asm-code-calls-only-asm-fns.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
+| [Asm code runs the instructions that it names and the fixed jumps of its control flow](asm-code-runs-what-it-names.md) | 2026-12-24 22:20Z | `asm.code`, `asm.flow` (proposed) | — |
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
+| [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
 | [Asm code has labels with contracts and jump tables, and keeps `if` and loops](asm-labels-and-loops.md) | 2026-12-24 18:18Z | `asm.label`, `asm.label.table`, `asm.flow` (proposed) | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
@@ -25,7 +27,7 @@ when it is out of date.
 | [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |
 | [A register is a place of an ordinary union type, `Unset` or `Set`, with methods that read it as other types](asm-registers-are-unions.md) | 2026-12-24 18:10Z | `asm.reg`, `asm.reg.read` (proposed) | — |
 | [A register that assembly code has not given a value cannot be read until it is written](asm-registers-are-written-before-read.md) | 2026-12-24 04:09Z | `asm.reg.read` (proposed) | — |
-| [In asm code a register is a place with its bare name, and it is set by a method](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg`, `asm.input` (proposed) | — |
+| [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |

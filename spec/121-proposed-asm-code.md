@@ -40,8 +40,8 @@ parts of it that run are these and no others:
 
 - a call of an `asm fn`, `f(..)` or `inline f(..)`, as a statement or as `let () # (h) = f(..);`,
   which names what it proves (`fn.contract.explicit`);
-- `if` with a condition for its test (`asm.cond`), and `loop`, with `break`, `continue`, blocks
-  `{ .. }`, and labels on loops and on blocks (`asm.flow`);
+- `if` and `while` with a condition for their test (`asm.cond`), and `loop`, with `else`, `break`,
+  `continue`, blocks `{ .. }`, and labels on loops and on blocks (`asm.flow`);
 - `jump`, and the parts that it goes to (`asm.label`);
 - in an `asm fn`, `return;`, which goes to the end of its body;
 - in an `asm` block, its value (`asm.block`).
@@ -49,10 +49,10 @@ parts of it that run are these and no others:
 A declaration of stack data (`asm.stack`), and `let a = &p;` and `let a = &mut p;` for a register
 `p`, which name it (`values.alias`), emit nothing.
 
-So every instruction that asm code runs is one that the program writes. The inputs of a block, in
-brackets before it, are ordinary code that runs first (`asm.input`). In asm code any other code that
-would run is an error that names the construct: an operator, a store with `=`, an `else` of an `if`
-on a condition, a `while`, a call of another function, a `match`, a `for`, a `using`, a `?`, a
+So every instruction that asm code runs is one that the program names, or a jump that `asm.flow`
+lists. The inputs of a block, in brackets before it, are ordinary code that runs first
+(`asm.input`). In asm code any other code that would run is an error that names the construct: an
+operator, a store with `=`, a call of another function, a `match`, a `for`, a `using`, a `?`, a
 closure, an `asm` block in asm code. So asm code drops and allocates nothing, and calls no ordinary
 function.
 
@@ -729,13 +729,12 @@ mov(&mut rax, rdi.mem());                       // reject: no right to that memo
 r[asm.cond]
 A *condition* is an instruction declared with a result, `-> (b: bool)`: a
 conditional jump, which reads flags or a register, and whose opposite the architecture has too. It
-stands only as the whole test of an `if`, or there after one `!`. In the branch its `gives` is known
-with `true` in place of `b`, or `false` after a `!`, and past the `if` where the branch does not
-arrive the other of the two. `if h: c()` names that proof.
+stands only as the whole test of an `if` or a `while`, or there after one `!`. In a branch its
+`gives` is known, with `true` or `false` in place of `b`. `if h: c()` names that proof.
 An `if` on `cfg!` is selected by `cfg.helpers`. What stays of its test is no condition and emits
 nothing: where `p` holds, `if cfg!(p) { A }` emits only `A`, and its paths are those of an `if`.
-It may have an `else`, which emits nothing either. After `cfg!(p) &&` a condition stands as the
-whole test.
+After `cfg!(p) &&` a condition stands as the whole test. The test of a `while` in asm code has no
+`cfg!`.
 
 ```
 cmp(rdi, rsi);
@@ -743,41 +742,25 @@ if below() { mov(&mut rax, 1); }            // jae past the mov
 ```
 
 r[asm.flow]
-Control flow in asm code is one jump for each condition, `break`, `continue`, `return` and `jump`
-that the program writes, and no other. The code stands in the order it is written. What emits
-nothing does not count in these forms: logical code, a name for a register, a declaration, and plain
-braces. A call of an `asm fn` always counts, even one that emits nothing. Where several rows fit,
-the last one does:
+Control flow in asm code becomes these jumps and no others, in every build, with the code in the
+order it is written. What emits nothing does not count in these forms: logical code, a name for a
+register, a declaration, plain braces, and an `else` with nothing else in it. A call of an `asm fn`
+always counts, even one that emits nothing. Where several rows fit, the last one does:
 
 | Written | Becomes |
 |---|---|
 | `if c { A }` | a jump past `A` if not `c`; `A` |
+| `if c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump past `B`; `B` |
 | `if c { break; }`, and the same with `continue`, a label, `return`, or a jump to one part | a jump there if `c` |
 | `break;`, `continue;`, with a label or without, and `return;` | a jump there |
 | `'l: { A }` | `A`, in which `break 'l` is a jump to its end |
-| `loop { A }`, where no path reaches the end of `A` | `A` |
+| `loop { A }` | `A`; a jump to its top |
 | `loop { A if c { B } }`, where no path reaches the end of `B` or starts the loop's next round | `A`; a jump to the top if not `c`; `B` |
+| `while c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump to the start of `A` if `c`; `B` |
 
-Any other loop is an error, because a jump back to its top is not written. The error asks for
-`continue;` at the end. `else` and `while` need a jump too that no word of theirs stands for, so an
-`if` on a condition has no `else`, and there is no `while`. The errors name these forms, which give
-the same code:
-
-```
-'done: {                        // if below() { A } else { B }
-    if below() {
-        A
-        break 'done;
-    }
-    B
-}
-
-loop {                          // while below() { A }
-    if !below() { break; }
-    A
-    continue;
-}
-```
+So a `while` runs one jump in each round. Its test is written once and stands in the code twice,
+before the first round and after each one, where `continue` goes. In proofs it is one test at the
+top, as in any `while`.
 
 A jump that is never reached, and one to the instruction that comes next, are left
 out, until there is none. A statement that no path reaches is an error, as elsewhere
@@ -906,18 +889,17 @@ target asks for it, a part in a table starts with a landing instruction, such as
 j`.
 
 r[asm.flow.align]
-`#[align(N)]` before a `loop` in asm code makes the address of its top a multiple of
-`N`, a power of two from 2 to 128. The compiler puts instructions without effect before the top.
-They run where the loop is entered and not between its rounds.
+`#[align(N)]` before a `loop` or a `while` in asm code makes the address of the first instruction of
+its body a multiple of `N`, a power of two from 2 to 128. The compiler puts instructions without
+effect before it. They run where the loop is entered and not between its rounds.
 
 r[asm.flow.out-of-line]
-`#[out_of_line]` before an `if` on a condition `c` in asm code places its body behind the code of
-the function, or of the copy (`asm.fn.call`), that contains the asm code, with a jump there if `c`.
-It takes the place of the rows of `asm.flow` for this `if`. No path may reach the end of the body:
-the jump back is written, as `break 'on;` in `'on: { #[out_of_line] if c { A break 'on; } }`.
-Several such bodies stand in the order of their `if`s, and one inside another after it. No
-optimization hint (the hints RFC, PR 366) may stand in asm code, since a hint is a preference and
-here every place is fixed.
+`#[out_of_line]` before an `if` without `else` in asm code places its body behind the code of the
+function, or of the copy (`asm.fn.call`), that contains the asm code: a jump there if `c`, and at
+the body's end a jump back. It takes the place of the rows of `asm.flow` for this `if`. Several such
+bodies stand in the order of their `if`s, and one inside another after it. No optimization hint (the
+hints RFC, PR 366) may stand in asm code, since a hint is a preference and here every place is
+fixed.
 
 ## What is guaranteed
 

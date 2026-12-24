@@ -290,35 +290,27 @@ code never touches the stack pointer.
 
 ### Control flow
 
-`if`, `loop`, `break`, `continue` and labels work as in ordinary code, and so do kept bindings, so
-loops are proved in the way the reader knows. They add no instruction of their own: each jump is a
-word that the program writes (`asm.flow`). A test is a *condition*, an instruction such as `equal()`
-or `below()` that is one conditional jump. `&&` would be two jumps, so it is written as two `if`s.
-A loop goes back to its top by the test at its end, or by `continue;`:
+`if`, `else`, `loop`, `while`, `break`, `continue` and labels work as in ordinary code, and so do
+kept bindings, so loops are proved in the way the reader knows. Each becomes fixed jumps
+(`asm.flow`), the same in every build. They change no register and no flag. A test is a
+*condition*, an instruction such as `equal()` or `below()` that is one conditional jump. `if
+below()` is that one instruction: the `if` says where it goes. `&&` would be two jumps, so it is
+written as two `if`s.
 
 ```
-loop {
-    cmp(rcx, 4);
-    if below() { break; }
+cmp(rcx, 4);
+while !below() {                    // jb past the loop
     sub(&mut rcx, 4);
-    set = _;
-    continue;                       // jmp to the top
-}
+    cmp(rcx, 4);
+    set = _;                        // `rcx` and the flags are `Set` for the next round
+}                                   // jae to the top
 ```
 
-`else` and `while` each hide a jump, so asm code has neither. A label before a plain block gives the
-forward jumps to one point that hand-written code is full of, and says what `else` would:
+A round runs one jump, in a `while` as in a `loop` that ends in its test. With the test only at the
+top a `while` would run two. In a loop of one addition and one decrement, 1,000 rounds then took
+430 ns instead of 332 (`while_forms.c`, on the machine of the other measurements).
 
-```
-'done: {
-    if equal() {
-        mov(&mut rax, x);
-        break 'done;                // jmp past the other branch
-    }
-    mov(&mut rax, y);
-}
-```
-
+A label before a plain block gives the forward jumps to one point that hand-written code is full of.
 `#[out_of_line]` puts a rare branch behind the function's code.
 
 These cover 88% of the x86-64 functions that we looked at and that use no MMX or x87 register, and
@@ -360,12 +352,12 @@ table's address. With parts and tables 97% and 99% of those functions fit.
 
 ### What asm code cannot do
 
-**Between its braces, a block runs only instructions that the program writes.** The brackets hold
-ordinary code, which runs before the block: `[rax = a + b, rsi = xs.ptr()]`. In the braces the list
-in `asm.code` is closed. Whatever would make the compiler choose an instruction is an error there:
-operators, `match`, ordinary calls, destructors, and a store with `=`, where `mov_mem` says which
-instruction it is. All logical code is allowed, because it emits nothing. An ordinary call stands in
-an input, or between two blocks.
+**Between its braces, a block runs only instructions that the program names, and the jumps of its
+`if`s and loops.** The brackets hold ordinary code, which runs before the block: `[rax = a + b, rsi
+= xs.ptr()]`. In the braces the list in `asm.code` is closed. Whatever would make the compiler
+choose an instruction is an error there: operators, `match`, ordinary calls, destructors, and a
+store with `=`, where `mov_mem` says which instruction it is. All logical code is allowed, because
+it emits nothing. An ordinary call stands in an input, or between two blocks.
 
 A block's value may hold a proof, as any block's may. That is how a fact about something
 other than the value, such as a variable that the block stored, reaches the code after it.
@@ -605,7 +597,7 @@ part of the build.
 | Rule | Examples |
 |---|---|
 | `syntax.asm` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json`, `litmus-packages/asm-code/arch-not-named.reject.json`, `litmus-packages/asm-code/asm-in-logic.reject.json`, `litmus-packages/asm-code/trait-member.reject.json` |
-| `asm.code` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/instruction-by-path.accept.json`, `litmus-packages/asm-code/instruction-names-its-fact.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/logic-fn-beside-an-instruction.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/else-on-a-condition.reject.json`, `litmus-packages/asm-code/ordinary-arithmetic.reject.json`, `litmus-packages/asm-code/ordinary-call.reject.json`, `litmus-packages/asm-code/register-assigned.reject.json`, `litmus-packages/asm-code/store-by-assignment.reject.json`, `litmus-packages/asm-code/while-in-asm-code.reject.json` |
+| `asm.code` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/instruction-by-path.accept.json`, `litmus-packages/asm-code/instruction-names-its-fact.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/logic-fn-beside-an-instruction.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/while-with-else.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/ordinary-arithmetic.reject.json`, `litmus-packages/asm-code/ordinary-call.reject.json`, `litmus-packages/asm-code/register-assigned.reject.json`, `litmus-packages/asm-code/store-by-assignment.reject.json` |
 | `asm.proof` | `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/join-with-a-kept-fact.accept.json`, `litmus-packages/asm-code/proof-inside.accept.json`, `litmus-packages/asm-code/proof-names-any-register.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/proof-of-an-unset-register.reject.json` |
 | `asm.arch` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/feature-tested.accept.json`, `litmus-packages/asm-code/instruction-by-path.accept.json`, `litmus-packages/asm-code/logic-fn-beside-an-instruction.accept.json`, `litmus-packages/asm-code/arch-of-another-build-fn.reject.json`, `litmus-packages/asm-code/arch-of-another-build.reject.json`, `litmus-packages/asm-code/arch-other-register.reject.json`, `litmus-packages/asm-code/arch-unknown.reject.json`, `litmus-packages/asm-code/instruction-not-imported.reject.json`, `litmus-packages/asm-code/register-type-not-imported.reject.json` |
 | `asm.arch.has` | `litmus-packages/asm-code/feature-of-the-build.accept.json`, `litmus-packages/asm-code/feature-tested.accept.json`, `litmus-packages/asm-code/feature-of-a-register.reject.json`, `litmus-packages/asm-code/feature-unproved.reject.json` |
@@ -627,14 +619,14 @@ part of the build.
 | `asm.operand.order` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/fixed-register-as-a-result.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/address-register-changed-inside.reject.json`, `litmus-packages/asm-code/input-changed-inside.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
 | `asm.mem.address` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-a-part-of-a-tuple.accept.json`, `litmus-packages/asm-code/address-of-the-place-lent.accept.json`, `litmus-packages/asm-code/address-through-a-tuple-passed-on.accept.json`, `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/aligned-by-a-test.accept.json`, `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/alignment-of-a-part.accept.json`, `litmus-packages/asm-code/array-of-any-length.accept.json`, `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/call-with-the-address-of-stack-data.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-of-any-layout-is-aligned.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/input-of-an-end-address.accept.json`, `litmus-packages/asm-code/is-aligned.accept.json`, `litmus-packages/asm-code/length-from-an-address.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/next-of-a-list.accept.json`, `litmus-packages/asm-code/slice-with-elements-is-aligned.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/step-below-a-buffer.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-in-a-logic-fn.reject.json`, `litmus-packages/asm-code/address-in-a-result.reject.json`, `litmus-packages/asm-code/address-of-a-tuple-parameter.reject.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/address-out-of-range.reject.json`, `litmus-packages/asm-code/address-past-the-end.reject.json`, `litmus-packages/asm-code/address-through-an-accessor.reject.json`, `litmus-packages/asm-code/alignment-of-a-part.reject.json`, `litmus-packages/asm-code/array-of-no-known-length-may-be-unaligned.reject.json`, `litmus-packages/asm-code/distance-of-two-lent-slices.reject.json`, `litmus-packages/asm-code/empty-slice-may-be-unaligned.reject.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/equal-values-wrong-place.reject.json`, `litmus-packages/asm-code/guarded-address-gives-no-fact.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
 | `asm.mem.right` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/bool-from-memory.accept.json`, `litmus-packages/asm-code/bool-stored.accept.json`, `litmus-packages/asm-code/bytes-as-a-number.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/fill-a-new-cell.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/next-of-a-list.accept.json`, `litmus-packages/asm-code/pointer-from-memory.accept.json`, `litmus-packages/asm-code/right-and-logical-parameters.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/stores-into-one-slice.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/usize-from-memory.accept.json`, `litmus-packages/asm-code/equal-values-wrong-place.reject.json`, `litmus-packages/asm-code/marked-memory-operand.reject.json`, `litmus-packages/asm-code/memory-of-another-size.reject.json`, `litmus-packages/asm-code/no-right-to-memory.reject.json`, `litmus-packages/asm-code/number-into-a-bool.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
-| `asm.cond` | `litmus-packages/asm-code/cfg-before-a-condition.accept.json`, `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/loop-with-its-test-at-the-top.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
-| `asm.flow` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/cfg-if-in-asm-code.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loop-carries-a-register.accept.json`, `litmus-packages/asm-code/loop-with-its-test-at-the-top.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/continue-a-block.reject.json`, `litmus-packages/asm-code/else-on-a-condition.reject.json`, `litmus-packages/asm-code/loop-that-reaches-its-end.reject.json`, `litmus-packages/asm-code/never-reached.reject.json`, `litmus-packages/asm-code/while-in-asm-code.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json` |
+| `asm.cond` | `litmus-packages/asm-code/cfg-before-a-condition.accept.json`, `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/else-of-a-condition.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
+| `asm.flow` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/cfg-if-in-asm-code.accept.json`, `litmus-packages/asm-code/continue-in-a-while.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/else-of-a-condition.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loop-carries-a-register.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/while-with-else.accept.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/continue-a-block.reject.json`, `litmus-packages/asm-code/never-reached.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json` |
 | `asm.label` | `litmus-packages/asm-code/interpreter.accept.json`, `litmus-packages/asm-code/jump-ends-an-alias.accept.json`, `litmus-packages/asm-code/label-end-without-a-value.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json`, `litmus-packages/asm-code/part-under-cfg.accept.json`, `litmus-packages/asm-code/code-after-a-jump.reject.json`, `litmus-packages/asm-code/label-end-without-a-value.reject.json`, `litmus-packages/asm-code/label-of-a-loop.reject.json`, `litmus-packages/asm-code/label-of-another-block.reject.json`, `litmus-packages/asm-code/label-path-without-an-end.reject.json`, `litmus-packages/asm-code/label-reached-only-from-itself.reject.json`, `litmus-packages/asm-code/label-unused.reject.json`, `litmus-packages/asm-code/label-wrong-step.reject.json`, `litmus-packages/asm-code/part-without-its-jump.reject.json` |
 | `asm.label.check` | `litmus-packages/asm-code/interpreter.accept.json`, `litmus-packages/asm-code/label-carries-a-kept-fact.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json`, `litmus-packages/asm-code/label-keeps-the-opening.accept.json`, `litmus-packages/asm-code/label-with-stack-data.accept.json`, `litmus-packages/asm-code/label-knows-only-its-needs.reject.json`, `litmus-packages/asm-code/label-with-a-stale-kept-fact.reject.json`, `litmus-packages/asm-code/label-with-stack-data-on-one-path.reject.json` |
 | `asm.label.code` | `litmus-packages/asm-code/interpreter.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json`, `litmus-packages/asm-code/label-path-without-an-end.reject.json` |
 | `asm.label.table` | `litmus-packages/asm-code/interpreter.accept.json`, `litmus-packages/asm-code/table-argument-about-its-scratch.reject.json`, `litmus-packages/asm-code/table-index-past-the-end.reject.json`, `litmus-packages/asm-code/table-promises-too-little.reject.json`, `litmus-packages/asm-code/table-scratch-is-the-index.reject.json` |
 | `asm.flow.align` | `litmus-packages/asm-code/aligned-loop.accept.json`, `litmus-packages/asm-code/aligned-to-three.reject.json` |
-| `asm.flow.out-of-line` | `litmus-packages/asm-code/branch-out-of-line.accept.json`, `litmus-packages/asm-code/hint-in-asm-code.reject.json`, `litmus-packages/asm-code/out-of-line-falls-back.reject.json` |
+| `asm.flow.out-of-line` | `litmus-packages/asm-code/branch-out-of-line.accept.json`, `litmus-packages/asm-code/hint-in-asm-code.reject.json` |
 | `asm.exact` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/carry-lost.reject.json` |
 | `asm.instr` | `litmus-packages/asm-code/carry-as-a-bool.accept.json`, `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/bytes-above-are-unknown.reject.json`, `litmus-packages/asm-code/own-instruction.reject.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
 | `syntax.lex.names` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/jump-as-a-name.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json`, `litmus-packages/asm-code/asm-as-a-name.reject.json` |
@@ -794,12 +786,14 @@ places, have none.
 - **`aligned(xs, 32)` as a logic fn.** Its parameter would be the value of `xs`, which has no address.
   So `aligned` takes the pointer.
 - **`#[hint(unlikely)]` for `#[out_of_line]`.** The compiler may ignore a hint.
-- **`set`, stores with `=`, `else` and `while` in asm code**, as earlier versions had. Each
-  is easy to read, and each makes the compiler add something: a move between two instructions, for
-  which it has to spare the flags and may need a register, or a jump that no word stands for. The
-  owner asked for asm code in which nothing runs that is not written as asm. The cost is a
-  `continue;` in loops that test at the top, and a label and a `break` for an `else`.
-- **No `if` and `loop` either, only parts and jumps.** They add no instruction, and a part knows only
+- **Stores with `=`, `y = rax.get();`**, as earlier versions had. The compiler would choose an
+  instruction, may need a register for it, and has to spare the flags. The owner asked for asm code
+  in which nothing runs that is not written as asm.
+- **No `else` and no `while`.** One version left them out, because they add a jump that has no line of
+  its own. So does `if`, and a jump in a known place takes no choice from the program. Without them
+  an `else` was a labelled block with a `break`.
+- **A `while` whose test stands at its top only.** Each round would run two jumps.
+- **No `if` and `loop` either, only parts and jumps.** They cost nothing that the author does not see, and a part knows only
   what its contract says, so without them each loop would restate every fact that it needs.
 
 ## Prior art

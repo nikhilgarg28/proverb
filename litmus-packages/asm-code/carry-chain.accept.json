@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, does the carry of `add` reach `adc` across a move that the compiler makes?",
+  "question": "On x86-64, does the carry of `add` reach the `adc` that follows it?",
   "spec": [
     "asm.exact",
     "asm.input"

@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may asm code use `while` with a condition and an `else`?",
+  "spec": [
+    "asm.code",
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{above, cmp, mov, sub};\nfn halves(x: u64) -> u64 {\n    asm x86_64 [rcx = x, rax = x] {\n        cmp(rcx, 7);\n        let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n        let mut test: @(matches!(flags.carry, Set(_)) && matches!(flags.zero, Set(_))) = _;\n        while above() {\n            sub(&mut rcx, 7);\n            cmp(rcx, 7);\n            regs = _;\n            test = _;\n        } else {\n            mov(&mut rax, rcx);\n            regs = _;\n        }\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
