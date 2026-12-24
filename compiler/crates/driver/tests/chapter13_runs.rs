@@ -145,7 +145,7 @@ fn a_single_file_runs_a_range_loop() {
 }
 
 /// These archived inputs predate the built-in spelling (logic.forms).
-/// Keep their original bytes in `tests/frozen` and exercise only the
+/// Keep that spelling in `tests/frozen` and exercise only the
 /// reviewed substitutions here. In particular, preserve every contract.
 #[test]
 fn mutable_final_spelling_migrations() {
@@ -174,7 +174,7 @@ fn mutable_final_spelling_migrations() {
 /// More archived programs in the superseded spelling `final(x)`, each a
 /// write through an enum payload lent out by a `&mut` match, which states
 /// `final!(p)` as a case on `p` (M1-202). Only `final(` is replaced, as for
-/// M1-21; the originals stay unchanged in `tests/frozen`.
+/// M1-21; the originals keep `final(` in `tests/frozen`.
 #[test]
 fn payload_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
@@ -200,7 +200,7 @@ fn payload_final_spelling_migrations() {
 
 /// The rest of the archived programs in the superseded spelling `final(x)`
 /// whose current spelling runs unchanged otherwise (M1-611, as M1-21).
-/// The originals stay unchanged in `tests/frozen`.
+/// The originals keep `final(` in `tests/frozen`.
 #[test]
 fn remaining_final_spelling_migrations() {
     let scratch = &Workspace::new().0;
@@ -287,7 +287,7 @@ fn mixed_value_match_migration() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Frozen generic execution inputs recovered on Chapter 13, unchanged.
+/// Frozen generic execution inputs recovered on Chapter 13.
 /// Their original tests expected 42 on every backend and profile.
 #[test]
 fn recovered_generic_execution_inputs_return_42() {
@@ -521,7 +521,7 @@ fn a_header_function_the_c_library_defines_runs() {
 }
 
 #[test]
-fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
+fn computation_opens_named_functions_and_checks_disjunctions() {
     let source = include_str!("../../resolve/tests/ui/proof-procedure/app/main.prvb");
     let scratch = &Workspace::new().0;
     let failures = run_source("proof-procedure", source, 42, scratch);
@@ -529,15 +529,16 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
 
     // Keep the executable and its result identical for the first three.
     // Each unused definition must be checked before any proof is erased.
-    for (name, before, after) in [
+    for (name, before, after, unproved) in [
         (
             "opaque",
-            "rewrite identity(n) => n by prove!(identity(n) === unfold!(identity(n)));",
-            "",
+            "g.open(names!(identity)).compute()",
+            "g.compute()",
+            "`compute` could not prove `identity(n) === n`",
         ),
-        ("false-alternatives", "2 <= 3", "4 <= 3"),
-        ("local-proof", "by given", "by compute"),
-        ("false-sum", "2 + 5 === 7", "2 + 5 === 8"),
+        ("false-alternatives", "2 <= 3", "4 <= 3", " by compute\n"),
+        ("local-proof", "by given", "by compute", " by compute\n"),
+        ("false-sum", "2 + 5 === 7", "2 + 5 === 8", " by compute\n"),
     ] {
         let wrong = source.replace(before, after);
         assert_ne!(wrong, source);
@@ -548,7 +549,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {error}");
         assert!(
-            error.contains("error[P0312]: cannot prove ") && error.contains(" by compute\n"),
+            error.contains("error[P0312]: ") && error.contains(unproved),
             "{name}: {error}"
         );
     }
@@ -562,8 +563,10 @@ fn dependent_permission_results_erase_after_checking() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// The frozen legacy corpus programs these tests run, unchanged, one file
-/// per input id in `tests/frozen` (their litmus copies may be migrated).
+/// The frozen legacy corpus programs these tests run, one file per input
+/// id in `tests/frozen` (their litmus copies may be migrated). They are as
+/// captured, but for the proofs that used `rewrite`, which now use
+/// strategies (RFC 0120).
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -650,21 +653,13 @@ fn max_migrations_call_the_reflexivity_law() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// `a < b` on bool states `r = !a && b`, from which each side of the
+/// result's guarantee is proved with `before` opened (M1-605).
 #[test]
-fn bool_comparison_migration_branches_on_the_left_operand() {
-    // M1-605: `a < b` on bool states `r = !a && b`, and search splits on one
-    // atom only, so the original cannot prove `b` from `r`. The migration
-    // writes the comparison as a branch (owner choice, 12-15).
+fn a_bool_comparison_proves_its_opened_order() {
     let scratch = &Workspace::new().0;
     let id = "fd24aec09a206db3e052";
-    let original = frozen_source(id);
-    let comparison = "unfold!(before(a,b)));\n    a < b";
-    assert!(original.contains(comparison));
-    let migrated = original.replace(
-        comparison,
-        "unfold!(before(a,b)));\n    if a { false } else { b }",
-    );
-    let failures = run_source(id, &migrated, 42, scratch);
+    let failures = run_source(id, &frozen_source(id), 42, scratch);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 

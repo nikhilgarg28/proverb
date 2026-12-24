@@ -319,17 +319,26 @@ impl Build<'_> {
         let family = self.st.lam(never, unit);
         (never, family)
     }
-    pub fn enum_payload_type(&mut self, variants: &[Vec<Id>]) -> Result<Id> {
+    /// The types that the payloads of an enum are built from, from the last
+    /// variant to the first, each once.
+    fn enum_types(&mut self, variants: &[Vec<Id>]) -> Result<EnumTypes> {
         let (never, family) = self.no_variant();
-        let mut rest = self.call("PSigma", &[0, 1], [never, family]);
+        let mut rest = vec![self.call("PSigma", &[0, 1], [never, family])];
+        let mut parts = Vec::with_capacity(variants.len());
         let bool_ = self.c("Bool", &[]);
         let unit = self.c("PUnit", &[1]);
         for fields in variants.iter().rev() {
             let first = self.product_type(fields, unit)?;
-            let family = self.enum_family(first, rest)?;
-            rest = self.call("PSigma", &[1, 1], [bool_, family]);
+            let tags = self.enum_family(first, rest[rest.len() - 1])?;
+            parts.push((first, tags));
+            rest.push(self.call("PSigma", &[1, 1], [bool_, tags]));
         }
-        Ok(rest)
+        parts.reverse();
+        rest.reverse();
+        Ok(EnumTypes { parts, rest })
+    }
+    pub fn enum_payload_type(&mut self, variants: &[Vec<Id>]) -> Result<Id> {
+        Ok(self.enum_types(variants)?.rest[0])
     }
     pub fn enum_payload_value(
         &mut self,
@@ -337,25 +346,18 @@ impl Build<'_> {
         index: usize,
         values: &[Id],
     ) -> Result<Id> {
-        let (fields, rest) = variants
-            .split_first()
-            .ok_or("enum model: unknown variant")?;
-        let unit_type = self.c("PUnit", &[1]);
-        let (families, first) = self.product(fields, unit_type)?;
-        let rest_type = self.enum_payload_type(rest)?;
-        let family = self.enum_family(first, rest_type)?;
-        let (tag, value) = if index == 0 {
-            let unit = self.c("PUnit.unit", &[1]);
-            let value = self.product_value(fields, &families, values, unit)?;
-            ("Bool.false", value)
-        } else {
-            (
-                "Bool.true",
-                self.enum_payload_value(rest, index - 1, values)?,
-            )
-        };
-        let (bool_, tag) = (self.c("Bool", &[]), self.c(tag, &[]));
-        Ok(self.call("PSigma.mk", &[1, 1], [bool_, family, tag, value]))
+        let fields = variants.get(index).ok_or("enum model: unknown variant")?;
+        let types = self.enum_types(variants)?;
+        let (bool_, unit_type) = (self.c("Bool", &[]), self.c("PUnit", &[1]));
+        let families = self.families(fields, unit_type)?;
+        let unit = self.c("PUnit.unit", &[1]);
+        let mut value = self.product_value(fields, &families, values, unit)?;
+        let mut tag = self.c("Bool.false", &[]);
+        for &(_, tags) in types.parts[..=index].iter().rev() {
+            value = self.call("PSigma.mk", &[1, 1], [bool_, tags, tag, value]);
+            tag = self.c("Bool.true", &[]);
+        }
+        Ok(value)
     }
 
     /// The arm applied to the components of `payload`, a value of the product
@@ -395,56 +397,85 @@ impl Build<'_> {
         arms: &[Id],
         value: Id,
     ) -> Result<Id> {
-        match (variants.split_first(), arms.split_first()) {
-            (None, None) => {
-                let goal = self.st.app(family, value);
-                let (never, none) = self.no_variant();
-                let absurd = self.call("PSigma.fst", &[0, 1], [never, none, value]);
-                Ok(self.call("False.elim", &[level], [goal, absurd]))
-            }
-            (Some((fields, rest)), Some((&arm, arms))) => {
-                let bool_ = self.c("Bool", &[]);
-                let unit = self.c("PUnit", &[1]);
-                let first = self.product_type(fields, unit)?;
-                let rest_type = self.enum_payload_type(rest)?;
-                let tags = self.enum_family(first, rest_type)?;
-                let fst = self.call("PSigma.fst", &[1, 1], [bool_, tags, value]);
-                let snd = self.call("PSigma.snd", &[1, 1], [bool_, tags, value]);
-                let (nearest, next) = (self.st.bound(0), self.st.bound(1));
-                let motive = {
-                    let payloads = self.shift(tags, 1, 0)?;
-                    let payload = self.st.app(payloads, nearest);
-                    let goal = self.enum_goal(family, tags, 2, next, nearest)?;
-                    let goal = self.st.pi(payload, goal);
-                    self.st.lam(bool_, goal)
-                };
-                // Under the arm's binder the payload types, which may name
-                // outer binders, are shifted with everything else.
-                let on_first = {
-                    let fields = self.shift_all(fields, 1)?;
-                    let arm = self.shift(arm, 1, 0)?;
-                    let body = self.apply_fields(&fields, arm, nearest)?;
-                    self.st.lam(first, body)
-                };
-                // the rest at `fun w => family ⟨true, w⟩`
-                let on_rest = {
-                    let yes = self.c("Bool.true", &[]);
-                    let goal = self.enum_goal(family, tags, 1, yes, nearest)?;
-                    let rest_family = self.st.lam(rest_type, goal);
-                    let rest_family = self.shift(rest_family, 1, 0)?;
-                    let rest = rest
-                        .iter()
-                        .map(|v| self.shift_all(v, 1))
-                        .collect::<Result<Vec<_>>>()?;
-                    let arms = self.shift_all(arms, 1)?;
-                    let body = self.enum_cases(&rest, rest_family, level, &arms, nearest)?;
-                    self.st.lam(rest_type, body)
-                };
-                Ok(self.call("Bool.rec", &[level], [motive, on_first, on_rest, fst, snd]))
-            }
-            _ => Err("enum cases: the arms and the variants differ in number".into()),
+        if variants.len() != arms.len() {
+            return Err("enum cases: the arms and the variants differ in number".into());
         }
+        let types = self.enum_types(variants)?;
+        let cases = Cases {
+            variants,
+            types,
+            arms,
+            level,
+        };
+        self.enum_cases_from(&cases, 0, family, value)
     }
+
+    /// The cases from variant `n` on, under the binder of the payload of
+    /// each variant before it: `family` and `value` are read here, and what
+    /// `cases` holds was built outside those `n` binders.
+    fn enum_cases_from(&mut self, cases: &Cases, n: usize, family: Id, value: Id) -> Result<Id> {
+        let level = cases.level;
+        let Some(fields) = cases.variants.get(n) else {
+            let goal = self.st.app(family, value);
+            let (never, none) = self.no_variant();
+            let absurd = self.call("PSigma.fst", &[0, 1], [never, none, value]);
+            return Ok(self.call("False.elim", &[level], [goal, absurd]));
+        };
+        let depth = u32::try_from(n).expect("fewer variants than binders");
+        let bool_ = self.c("Bool", &[]);
+        let (first, tags) = cases.types.parts[n];
+        let first = self.shift(first, depth, 0)?;
+        let tags = self.shift(tags, depth, 0)?;
+        let rest_type = self.shift(cases.types.rest[n + 1], depth, 0)?;
+        let fst = self.call("PSigma.fst", &[1, 1], [bool_, tags, value]);
+        let snd = self.call("PSigma.snd", &[1, 1], [bool_, tags, value]);
+        let (nearest, next) = (self.st.bound(0), self.st.bound(1));
+        let motive = {
+            let payloads = self.shift(tags, 1, 0)?;
+            let payload = self.st.app(payloads, nearest);
+            let goal = self.enum_goal(family, tags, 2, next, nearest)?;
+            let goal = self.st.pi(payload, goal);
+            self.st.lam(bool_, goal)
+        };
+        // Under the arm's binder the payload types, which may name outer
+        // binders, are shifted with everything else.
+        let on_first = {
+            let fields = self.shift_all(fields, depth + 1)?;
+            let arm = self.shift(cases.arms[n], depth + 1, 0)?;
+            let body = self.apply_fields(&fields, arm, nearest)?;
+            self.st.lam(first, body)
+        };
+        // the rest at `fun w => family ⟨true, w⟩`
+        let on_rest = {
+            let yes = self.c("Bool.true", &[]);
+            let goal = self.enum_goal(family, tags, 1, yes, nearest)?;
+            let rest_family = self.st.lam(rest_type, goal);
+            let rest_family = self.shift(rest_family, 1, 0)?;
+            let body = self.enum_cases_from(cases, n + 1, rest_family, nearest)?;
+            self.st.lam(rest_type, body)
+        };
+        Ok(self.call("Bool.rec", &[level], [motive, on_first, on_rest, fst, snd]))
+    }
+}
+
+/// What the nested pairs of an enum's payload are made of
+/// ([`Build::enum_types`]).
+struct EnumTypes {
+    /// For each variant, the product of its fields, and the family that
+    /// takes a tag to that product or to `rest` after the variant.
+    parts: Vec<(Id, Id)>,
+    /// For each variant, the payloads of it and those after it; last, the
+    /// type of no payload.
+    rest: Vec<Id>,
+}
+
+/// The parts of a case analysis that stay the same from one variant to the
+/// next ([`Build::enum_cases`]).
+struct Cases<'a> {
+    variants: &'a [Vec<Id>],
+    types: EnumTypes,
+    arms: &'a [Id],
+    level: u32,
 }
 
 /// The common domain of an integer snapshot and its named range

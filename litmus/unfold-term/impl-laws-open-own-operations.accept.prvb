@@ -1,6 +1,8 @@
 //~ question: Can implementation laws open their own logical operations?
 //~ spec: logic.unfold.privacy, gen.trait.laws
 
+use std::proof::Goal;
+
 trait Order { logic fn le(a: Nat,b: Nat) -> Prop; logic fn refl(a: Nat) -> @(Self::le(a,a)); }
 struct S {}
-impl Order for S { logic fn le(a: Nat,b: Nat) -> Prop { a <= b } logic fn refl(a: Nat) -> @(Self::le(a,a)) { rewrite Self::le(a,a) => (a <= a) by prove!(Self::le(a,a) === unfold!(Self::le(a,a))); _ } }
+impl Order for S { logic fn le(a: Nat,b: Nat) -> Prop { a <= b } logic fn refl(a: Nat) -> @(Self::le(a,a)) { prove!(_) by |g: Goal| g.open(names!(Self::le)).check() } }
