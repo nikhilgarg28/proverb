@@ -232,10 +232,23 @@ impl Lower<'_> {
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
+            // a variable of a snapshot type, written as the type or as
+            // the term `ShapeTy s` naming it (`types.logical.snapshot`)
             View::Var { x } => {
                 let x = st.name(x);
+                let named = |a: &LogicalTy| match a {
+                    LogicalTy::Ty { r#type } => match st.tm_view(*r#type) {
+                        View::ShapeTy { s } => Some(s),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let written = |a: &LogicalTy| match a {
+                    LogicalTy::Defined { r#type, .. } => named(r#type),
+                    _ => named(a),
+                };
                 lookup(self.scope.l, x)
-                    .and_then(LogicalTy::shape)
+                    .and_then(|a| a.shape().or_else(|| written(a)))
                     .map(|s| (s, At::HERE))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }

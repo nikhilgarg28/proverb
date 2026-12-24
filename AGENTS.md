@@ -226,6 +226,7 @@ cargo xtask questions             # write QUESTIONS.md from the open issues (gen
 cargo xtask decisions             # write design/decisions/README.md, the index of owner decisions
 cargo xtask rfcs                  # numbered RFCs and their decision status
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
+cargo xtask targets               # rewrite target_config's table of targets from what the installed rustc says of them
 cargo xtask pr-check --base origin/main
 cargo xtask diff-run              # litmus-chapter13 mains: chapter 13 erasure + C, Cranelift and LLVM against Lean's run (needs `lake build core-run`, LLVM 23 or 19)
 cargo xtask diff-run --fuzz 200    # the same for random chapter 13 programs from lean/Proverb/CoreSpec/Fuzz.lean, plus a mutant of each the compiler's checker must reject with the model's error (needs `lake build export core-run`)

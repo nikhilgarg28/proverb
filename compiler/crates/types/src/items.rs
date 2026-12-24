@@ -149,7 +149,9 @@ pub struct ParamSig {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnId(pub u32);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct ImplId(pub u32);
 
 /// A bound's binding `Tr<N = U>`: the projection `<X as Tr<..>>::N` is
@@ -3768,44 +3770,65 @@ pub(crate) fn inherit_values(sigs: &mut Sigs) {
     }
 }
 
-/// The bounds that a logic function has by the supertraits of its own.
+/// The bounds that a logic definition has by the supertraits of its own.
+///
+/// Such a definition is a kernel term, closed or, for an implementation's
+/// logic member, open over the implementation's parameters, which its
+/// witness is too. Unlike a runtime body it has no Core scope to supply the
+/// dictionaries of supertraits. Make simple inherited bounds explicit here,
+/// after merging shards, so calls and definitions agree on the binders: for
+/// a standalone logic fn, and for an implementation with logic members, its
+/// bounds and its members' alike (`core.check.trait`).
 pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
+    let model = resolved.world.lang_item("model");
+    let mut logical_impls = std::collections::BTreeSet::new();
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
-        if !f.logic {
+        if !f.logic || f.trait_owner.is_some() {
             continue;
         }
-        // A standalone logic definition is a closed kernel term. Unlike a
-        // runtime body it has no Core scope to supply the dictionaries of
-        // supertraits. Make simple inherited bounds explicit here, after
-        // merging shards, so calls and definitions agree on the binders.
-        if f.owner.is_none() && f.trait_owner.is_none() {
-            let mut i = 0;
-            while i < f.bounds.len() {
-                let b = &f.bounds[i];
-                i += 1;
-                let receiver = b.receiver;
-                if !matches!(sigs.interner.global_kind(receiver), Kind::Param(_)) {
-                    continue;
-                }
-                let Some(tr) = sigs.traits.get(&b.interface) else {
-                    continue;
-                };
-                for parent in &tr.bounds {
-                    if !parent.arguments.is_empty()
-                        || !matches!(sigs.interner.global_kind(parent.receiver), Kind::Param(0))
-                        || Some(parent.interface) == resolved.world.lang_item("model")
-                    {
-                        continue;
-                    }
-                    let bound = TraitApplication {
-                        receiver,
-                        ..parent.clone()
-                    };
-                    if !f.bounds.contains(&bound) {
-                        f.bounds.insert(i, bound);
-                    }
-                }
+        explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
+        logical_impls.extend(f.owner);
+    }
+    // An implementation and its members are pending together.
+    for imp in logical_impls {
+        let bounds = &mut sigs.impls[imp.0 as usize].bounds;
+        explicit_supers(&sigs.interner, &sigs.traits, model, bounds);
+    }
+}
+
+/// `bounds` with, after each bound on a type parameter, the simple
+/// supertraits of its trait at that parameter, transitively, each once.
+fn explicit_supers(
+    interner: &crate::ty::Interner,
+    traits: &crate::record::ItemTable<TraitSig>,
+    model: Option<ItemId>,
+    bounds: &mut Vec<TraitApplication>,
+) {
+    let mut i = 0;
+    while i < bounds.len() {
+        let b = &bounds[i];
+        i += 1;
+        let receiver = b.receiver;
+        if !matches!(interner.global_kind(receiver), Kind::Param(_)) {
+            continue;
+        }
+        let Some(tr) = traits.get(&b.interface) else {
+            continue;
+        };
+        for parent in &tr.bounds {
+            if !parent.arguments.is_empty()
+                || !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+                || Some(parent.interface) == model
+            {
+                continue;
+            }
+            let bound = TraitApplication {
+                receiver,
+                ..parent.clone()
+            };
+            if !bounds.contains(&bound) {
+                bounds.insert(i, bound);
             }
         }
     }

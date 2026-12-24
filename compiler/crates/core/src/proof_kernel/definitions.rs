@@ -266,7 +266,7 @@ mod tests {
         let row = |name: &str| Definition {
             name: name.into(),
             r#type: Term::Sort { level: 1 },
-            value: Term::Sort { level: 0 },
+            value: Term::Sort { level: 0 }.into(),
             opaque_body: false,
         };
         let original = Definitions::from(vec![row("first"), row("second")]);

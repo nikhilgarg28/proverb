@@ -83,7 +83,7 @@ impl Rows {
                 rows.definitions.push(Definition {
                     name: restate::name(path),
                     r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?,
+                    value: lower(&adapter.1)?.into(),
                     opaque_body: true,
                 });
             }

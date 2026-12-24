@@ -401,6 +401,7 @@ pub fn emit_impl(
     // read through the view
     let mut store = crate::ty::Types::new(&sigs.interner);
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+    let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let empty = Body {
         local: store.into_local(),
         ..Body::default()
@@ -523,6 +524,17 @@ pub fn emit_impl(
         };
         where_impls.push(e.impl_ref(decl, found)?);
     }
+    let mut super_impls = Vec::new();
+    for (interface, found) in &supers {
+        let Some(found) = found else {
+            return unsupported(
+                decl,
+                "an implementation whose trait's supertraits are not met",
+            );
+        };
+        let at = e.path(item_path(resolved, sigs, *interface));
+        super_impls.push((at, e.impl_ref(decl, found)?));
+    }
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -530,6 +542,7 @@ pub fn emit_impl(
         locals,
         wheres,
         where_impls,
+        super_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -3145,7 +3158,7 @@ impl<'a> Emit<'a> {
                     if self.sigs.adts.get(&id).is_some_and(|a| a.tuple)) =>
             {
                 // `Name(p, ..)`: a struct pattern by position
-                let Kind::Adt(id, _) = self.view.kind(ty) else {
+                let Kind::Adt(id, _) = self.view.kind(self.carrier(ty)) else {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 };
                 let arity = self.sigs.adts[&id].fields.len();
@@ -3172,7 +3185,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::StructPat => {
-                if !matches!(self.view.kind(ty), Kind::Adt(..)) {
+                if !matches!(self.view.kind(self.carrier(ty)), Kind::Adt(..)) {
                     return unsupported(p, "a struct pattern of a value that is not a struct");
                 }
                 let mut fields = Vec::new();
@@ -3486,16 +3499,21 @@ impl<'a> Emit<'a> {
     }
 
     /// The variant a variant pattern names, and how many values it holds.
-    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
-        // Structural models and snapshots have the variants of their
-        // runtime enum (`types.logical.snapshot`).
-        let carrier = match self.view.kind(ty) {
+    /// The type whose constructors a pattern of a `ty` value names:
+    /// structural models and snapshots have the variants and fields of
+    /// their runtime type (`types.logical.snapshot`).
+    fn carrier(&self, ty: Ty) -> Ty {
+        match self.view.kind(ty) {
             Kind::Associated(tr, _, args, _) if Some(tr) == self.sigs.model_trait => {
                 self.view.list(args)[0]
             }
             Kind::Std(Std::Snap, args) => self.view.list(args)[0],
             _ => ty,
-        };
+        }
+    }
+
+    fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        let carrier = self.carrier(ty);
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
             (self.variant_def(p), self.view.kind(carrier))
         else {
@@ -4682,7 +4700,7 @@ impl<'a> Emit<'a> {
             inside: self.ty(at, types.1)?,
             held,
             key,
-            pin: self.declare(at, "held", held, false),
+            pin: self.declare(at, "_", held, false),
             parts,
         })
     }

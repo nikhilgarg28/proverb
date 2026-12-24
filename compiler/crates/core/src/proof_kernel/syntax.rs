@@ -1,5 +1,6 @@
 //! Closed kernel syntax shared by the compiler and its prelude packer.
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +40,8 @@ pub enum Term {
 pub struct Definition {
     pub name: String,
     pub r#type: Term,
-    pub value: Term,
+    /// Shared: a program, its checker and its library hold one copy.
+    pub value: Arc<Term>,
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }

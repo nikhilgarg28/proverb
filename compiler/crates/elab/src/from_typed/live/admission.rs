@@ -439,7 +439,7 @@ mod tests {
                 false => logic.definitions.push(Definition {
                     name: name.clone(),
                     r#type: Term::Sort { level: 1 },
-                    value: term(uses),
+                    value: term(uses).into(),
                     opaque_body: false,
                 }),
             }

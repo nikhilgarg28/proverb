@@ -507,7 +507,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
     Definition {
         name: any_const(skeleton),
         r#type,
-        value,
+        value: value.into(),
         opaque_body: true,
     }
 }

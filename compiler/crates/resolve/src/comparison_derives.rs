@@ -11,7 +11,7 @@ use template::Declaration;
 pub(super) const PREFIX: &str = "ProverbComparison";
 
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
-    ["logic.partial_equiv", "logic.equiv"]
+    ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"]
         .into_iter()
         .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
 }
@@ -157,12 +157,21 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             .first()
             .map(|d| d.3)
             .or_else(|| model.first().map(|m| m.1));
+        // the law proofs open `PartialEquiv`'s relation by its path
+        let partial_equiv = world
+            .lang_item("logic.partial_equiv")
+            .map(|id| import(world, id, &prefix, &mut imports))
+            .unwrap_or_default();
         for (relation, path, id, at) in direct {
             let what = format!(
                 "the `{}` implementation derived for `{name}`",
                 world.item(id).name
             );
-            let item = input.expand(relation, &path, &receiver, &path);
+            let laws = template::Laws {
+                partial_equiv: &partial_equiv,
+                model_of: None,
+            };
+            let item = input.expand(relation, &path, &receiver, &path, &laws);
             generate(&mut suffix, item, at, what);
         }
         for (relation, at) in model {
@@ -191,7 +200,11 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 "the `{}` implementation derived for the model of `{name}`",
                 world.item(trait_id).name
             );
-            let item = input.expand(relation, &path, &target, &bound);
+            let laws = template::Laws {
+                partial_equiv: &partial_equiv,
+                model_of: Some(&model_of),
+            };
+            let item = input.expand(relation, &path, &target, &bound, &laws);
             generate(&mut suffix, item, at, what);
         }
         let start = output.text_len();
