@@ -10330,7 +10330,7 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Term || self.logical_value(e) => {
+            } if self.logical_value(e) => {
                 let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
                 let value = self.logic_term(e)?;
@@ -13665,10 +13665,13 @@ impl<'a> Body<'a> {
     }
 
     /// Whether `e` computes nothing at run time (`logic.classify`), so that
-    /// a local it defines is its value: it reads a logical local or one of
-    /// its fields, or its type is logical and it builds a value of it or
-    /// calls a logic function.
+    /// a local it defines is its value: it is a term, it reads a logical
+    /// local or one of its fields, or its type is logical and it builds a
+    /// value of it or calls a logic function.
     fn logical_value(&mut self, e: &t::Expr) -> bool {
+        if matches!(e.role, t::Role::Term | t::Role::Prop) {
+            return true;
+        }
         fn root(e: &t::Expr) -> &t::Expr {
             match &e.kind {
                 t::ExprKind::Use { place, .. } => root(place),

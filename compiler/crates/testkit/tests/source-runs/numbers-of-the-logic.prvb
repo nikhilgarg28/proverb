@@ -1,7 +1,7 @@
 //~ exit 42
-// Where run-time code takes a `Nat` or an `Int`, what is written there is
-// logic: a run-time value is its model, and the arithmetic is that of the
-// numbers of the logic, which no width bounds.
+// Where run-time code takes a `Nat`, an `Int` or a `Prop`, what is written
+// there is logic: a run-time value is its model, and the arithmetic is that
+// of the numbers of the logic, which no width bounds.
 struct Counted {
     value: u64,
     size: Nat,
@@ -29,7 +29,25 @@ fn bounds(x: Nat, c: u64, d: u64) needs(@(d <= c)) {
     prove!(sum >= c);
 }
 
+logic fn chosen(p: Prop, n: Nat) -> Nat { n }
+
+fn propositions(x: u32, set: bool) needs(@(x < 3)) {
+    let small: Prop = x < 3;
+    prove!(small);
+    let not_small: Prop = !(x === 3 || !set);
+    let named: Prop = true;
+    if set {
+        let on: Prop = set;
+        prove!(on);
+    }
+    let same: Nat = chosen(x === 2 && set, x);
+    prove!(same >= 0);
+    let (p, n): (Prop, Nat) = (x < 5, (x));
+    prove!(n < 5);
+}
+
 fn main() -> u32 {
+    propositions(2, true);
     let c: u32 = 20;
     bounds(c, 7, 3);
     let counted = Counted { value: 22, size: c + c, offset: c };

@@ -1645,13 +1645,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
+    /// The same, for types that may not be known in full yet.
+    fn reads_as_model(&mut self, found: Ty, expected: Ty) -> bool {
+        let (found, expected) = (self.resolved_type(found), self.resolved_type(expected));
+        self.by_model(found, expected)
+    }
+
     /// Record that `n`, of the type `found`, stands in run-time code for its
     /// model, a value of `expected`.
     fn read_as_model(&mut self, n: Node<'r>, found: Ty, expected: Ty) {
-        if !self.logic_number(expected) {
+        let logical = |t: Ty| self.logic_number(t) || self.kind(t) == Kind::Prop;
+        if !logical(expected) {
             return;
         }
-        if !self.logic_number(found) {
+        if !logical(found) {
             self.models.push(n.index());
         }
         if self.kind(expected) == Kind::LogicInt
@@ -2485,7 +2492,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => found,
         };
         if let Some(ety) = ety
-            && self.logic
             && self.kind(found) == Kind::Bool
             && self.kind(ety) == Kind::Prop
         {
@@ -6345,7 +6351,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     tys.push(if places {
                         self.yielded_component(part, e.as_ref(), self.f.ret_places[i])
                     } else {
-                        self.check(part, e.as_ref())
+                        let found = self.check(part, e.as_ref());
+                        match e {
+                            // a part read as its model is one
+                            Some(e) if !self.logic && self.reads_as_model(found, e.ty) => e.ty,
+                            _ => found,
+                        }
                     });
                 }
                 let l = self.tys.mk_list(&tys);
@@ -6553,13 +6564,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
-            // an operator where a number of the logic is expected is the
-            // logic's, on the models of what it reads
+            // an operator where a number or a proposition of the logic is
+            // expected is the logic's, on the models of what it reads
             K::BinExpr | K::PrefixExpr
                 if !self.logic
                     && exp.is_some_and(|e| {
                         let expected = self.resolved_type(e.ty);
-                        self.logic_number(expected)
+                        self.logic_number(expected) || self.kind(expected) == Kind::Prop
                     }) =>
             {
                 let t = self.logical(|s| s.check_inner(n, exp));
