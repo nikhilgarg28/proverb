@@ -17,19 +17,6 @@ fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
 fn-contract/sparse-unit-arguments.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 fn-contract/unit-inputs-before-erasure.accept.prvb P0300
-fn-result/index-own-names.accept.prvb P0200
-fn-result/key-as-tuple.accept.prvb P0200
-fn-result/key-bound-by-tuple.accept.prvb P0100
-fn-result/key-from-tail-call.accept.prvb P0200
-fn-result/key-leaves-block.accept.prvb P0200
-fn-result/key-not-in-type.accept.prvb P0300
-fn-result/key-of-later-call.accept.prvb P0100
-fn-result/key-of-member.accept.prvb P0200
-fn-result/key-of-own-type.accept.prvb P0200
-fn-result/key-own-names.accept.prvb P0200
-fn-result/key-per-arm.accept.prvb P0200
-fn-result/scope-mut-own-key.accept.prvb P0201
-fn-result/scope-own-key.accept.prvb P0200
 gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
 gen-equiv-laws/derive-writes-laws.accept.prvb P0203
 gen-equiv-laws/generic-symm.accept.prvb P0312
@@ -77,7 +64,7 @@ logic-decide/named-condition.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-as-logical-result.accept.prvb P0300
+logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103
@@ -138,8 +125,8 @@ perm-deed/trait-members-deed-proofs.accept.prvb P0312
 perm-deed/unnamed-deed-output-gives-variant-3.accept.prvb P0201
 perm-deed/unnamed-deed-output-gives.accept.prvb P0201
 perm-fungible/charter-fungible.accept.prvb P0300
-perm-fungible/opaque-permission-contract-variant-3.accept.prvb P0200
-perm-fungible/opaque-permission-contract.accept.prvb P0200
+perm-fungible/opaque-permission-contract-variant-3.accept.prvb P0300
+perm-fungible/opaque-permission-contract.accept.prvb P0300
 perm-fungible/record-requirement-fungible-variant-2.accept.prvb P0300
 perm-fungible/record-requirement-fungible.accept.prvb P0300
 perm-fungible/record-requirement-law-bounds.accept.prvb P0300
@@ -170,7 +157,7 @@ perm-record/owned-record-transfer-variant-4.accept.prvb P0300
 perm-record/owned-record-transfer.accept.prvb P0300
 perm-record/owned-records-move-fields.accept.prvb P0312
 perm-record/owned-wrapper-identity.accept.prvb P0300
-perm-record/packed-permissions-opaque-index.accept.prvb P0200
+perm-record/packed-permissions-opaque-index.accept.prvb P0300
 perm-record/requirements-shared-permission-values-variant-2.accept.prvb P0300
 perm-record/requirements-shared-permission-values.accept.prvb P0300
 perm-record/shared-permissions-in-bodies.accept.prvb P0300
@@ -193,7 +180,6 @@ type-numeric/checked-shifts.accept.prvb P0312
 type-numeric/integer-bytes.accept.prvb P0312
 type-numeric/lexicographic.accept.prvb P0312
 type-numeric/logical-division.accept.prvb P0312
-type-numeric/logical-result.accept.prvb P0300
 type-numeric/native-byte-roundtrip.accept.prvb P0312
 type-numeric/pointer-identity.accept.prvb P0300
 type-numeric/pointer-order.accept.prvb P0300
@@ -228,7 +214,6 @@ values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0300
 values-alias/alias-returned-final.accept.prvb P0300
 values-alias/alias-slice.accept.prvb P0300
-values-element/fact-about-old-version-kept.accept.prvb P0312
 values-exclusive/access-ends-with-expression.accept.prvb P0300
 values-match/match-moves-per-arm.accept.prvb P0100
 values-modes/modes-at-call-site.accept.prvb P0300

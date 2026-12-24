@@ -1,0 +1,11 @@
+//~ exit 42
+// The proof that `i + 1` fits mentions the range's facts, which the proof
+// that it is in bounds splits.
+fn main() -> u32 {
+    let mut data = [0u32; 64];
+    data[2] = 42;
+    for i in 0usize..62usize {
+        data[i + 1] = data[i].wrapping_add(data[i + 2]);
+    }
+    data[1]
+}
