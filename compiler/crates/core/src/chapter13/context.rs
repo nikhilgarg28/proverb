@@ -286,13 +286,12 @@ pub struct Hold {
     pub held: Vec<(RPlace, Mode)>,
     pub kind: HoldKind,
     pub entered: bool,
-    /// The place pinned by `enter`, until `exit` moves it: held by `&`
-    /// meanwhile (`core.check.enter.pinned`).
-    pub pinned: Option<RPlace>,
     /// The hold's own place while a scope is entered through it by `&mut`:
     /// held by `&mut` until `exit`, so nothing reads or writes it past what
     /// the scope lent (`core.check.enter.exclusive`).
     pub own: Option<RPlace>,
+    /// The implementation's `exit` at the key `enter` returned: the only
+    /// function that ends this entry (`core.check.enter.pinned`).
     pub exit_fn: Option<Target>,
     pub exited: bool,
 }
@@ -304,7 +303,6 @@ impl Hold {
             held,
             kind: HoldKind::Path,
             entered: false,
-            pinned: None,
             own: None,
             exit_fn: None,
             exited: false,
@@ -415,19 +413,17 @@ impl State {
     pub fn any_held(&self, mut test: impl FnMut(&RPlace, Mode) -> bool) -> bool {
         self.holds.iter().any(|h| {
             h.held.iter().any(|e| test(&e.0, e.1))
-                || h.pinned.as_ref().is_some_and(|p| test(p, Mode::Shr))
                 || h.own.as_ref().is_some_and(|p| test(p, Mode::Mut))
         })
     }
 
-    /// Every place a hold in force keeps held, with its mode; a pinned
-    /// place is held by `&`, an exclusive scope's own place by `&mut`.
+    /// Every place a hold in force keeps held, with its mode; an
+    /// exclusive scope's own place is held by `&mut`.
     pub fn held(&self) -> impl Iterator<Item = (&RPlace, Mode)> {
         self.holds.iter().flat_map(|h| {
             h.held
                 .iter()
                 .map(|e| (&e.0, e.1))
-                .chain(h.pinned.iter().map(|p| (p, Mode::Shr)))
                 .chain(h.own.iter().map(|p| (p, Mode::Mut)))
         })
     }
