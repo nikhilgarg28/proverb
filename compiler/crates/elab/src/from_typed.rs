@@ -41,6 +41,7 @@ mod embedded;
 mod equations;
 mod projection;
 mod quotient;
+mod telescope;
 mod term;
 mod trees;
 
