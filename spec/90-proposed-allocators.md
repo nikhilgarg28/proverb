@@ -29,12 +29,13 @@ of it in order before its body runs, so a frame that does not fit reaches the
 guard page.
 
 r[static.mut.block]
-A `static mut` of type `foundation::mem::StaticBlock<N, ALIGN>` declares
+A `static mut` of type `std::mem::StaticBlock<N, ALIGN>` declares
 `N` uninitialized bytes aligned to `ALIGN` and takes no space in the program
 file. Its initializer is `StaticBlock::uninit()`. Its `acquire` gives a pointer, its location `a`,
-and a `Fresh<a, N, ALIGN, NAME>`, where `NAME` is the identity of that
-static, or `None` if it was acquired and not released. Its `release` needs
-that `Fresh`.
+and a `Fresh<a, N, ALIGN, {NAME.id()}>`, where `NAME.id()` is the identity
+of that static, or `None` if it was acquired and not released. Its
+`release` takes that `Fresh` by value. `ALIGN` is a power of two and at
+most 4096.
 
 r[corp.adopt]
 `foundation::corp::adopt<K>` takes a `Fresh<a, n, al, from>` and a proof that

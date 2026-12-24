@@ -107,20 +107,22 @@ safe because a `Fresh` holds no Corp's Shares, so no Corp's books depend
 on it.
 
 ```
-const MMAP: AllocId = AllocId::named(1);
+const LIBC: AllocId = AllocId::named(1);
 
-use "sys/mman.h" {
-    trusted "mmap: n fresh bytes, page aligned, or MAP_FAILED"
-    fn mmap_anon(size: usize)
-        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>, at: @(p.loc() === a && n === size))>
-        needs(@(size > 0));
-    trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: Fresh<a, n, al, MMAP>) needs(@(p.loc() === a));
+use "stdlib.h" {
+    trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
+    fn aligned_alloc(align: usize, size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
+        needs(@(align === 4096 && size > 0));
+    trusted "free(3): takes back a block aligned_alloc gave"
+    fn free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, LIBC>) needs(@(p.loc() === a));
 }
 ```
 
-`munmap` takes the `Fresh` as a parameter, not in `needs`, because the call
-finds the size and alignment from the value it is given.
+`free` takes the `Fresh` as a parameter, not in `needs`, because the call
+finds the size and alignment from the value it is given. `mmap` reports a
+failure as `MAP_FAILED`, which is not the null pointer that `None` stands
+for, so a program binds it through a C function that returns null instead.
 
 With the origin in the `Fresh`, the guarantees of `mem.alloc.guarantees`
 (not freed twice, not freed to the wrong allocator, not freed through an
@@ -181,24 +183,39 @@ A frame larger than a page must touch each of its pages in order
 (`mem.block`), so that it reaches the guard page and does not
 pass over it.
 
-**A static.** A `static mut` of type `StaticBlock<N, ALIGN>` declares
-uninitialized storage that takes no space in the program file:
+**A static.** A `static mut` of type `std::mem::StaticBlock<N, ALIGN>`
+declares uninitialized storage that takes no space in the program file:
 
 ```
 static mut POOL: StaticBlock<{1 << 20}, 4096> = StaticBlock::uninit();
 
-fn first_page() -> Option<(a: Loc, page: Raw<a, {1 << 20}>)> needs(&Globals, &Heap) {
-    let (a, p, block) = POOL.acquire()?;      // None while someone holds it
-    Some((a, Raw::adopt(p)))
-}
+let (a, p, block, at) = POOL.acquire()?;              // None while someone holds it
+let raw = Raw<a, {1 << 20}>::adopt<4096, {POOL.id()}>(p);
+..
+let (q, back) = raw.release<4096, {POOL.id()}>();     // once nothing uses the bytes
+POOL.release(q, back);
 ```
 
 `acquire` and `release` are those of every `static mut`
-(`static.mut.acquire`), with a `Fresh<a, N, ALIGN, POOL>` in place of the
-cell permission. A run-time flag records whether the block is out, so it is
-handed out once until it is released. The origin is the static itself, so
-one static's block is not given back to another. A program that never
-releases it keeps it for the whole run.
+(`static.mut.acquire`), with a `Fresh<a, N, ALIGN, {POOL.id()}>` in place
+of the cell permission. `release` takes that `Fresh` by value, so its type
+says which block goes back. The origin is the static's own identity,
+written `{POOL.id()}`: `id` is an ordinary logic function, and a static is
+a type argument nowhere else. Giving a block to another static is a
+mismatch of two types (P0200).
+
+`Heap::release` says that the block it gives has the alignment and origin
+it was adopted with as facts about the claim, not in the type. The caller
+moves the block to its static's type with those proofs,
+`block by (same_align, same_origin)`. A block for `free` needs the same
+step.
+
+A run-time flag records whether the block is out, so it is handed out once
+until it is released. A program that never releases it keeps it for the
+whole run. The flag is a plain `bool`: `acquire` needs `&Globals`, and the
+machine model has one thread. `StaticBlock` is in `std`, not `foundation`,
+because of that permission. `ALIGN` is at most 4096, one page, because
+loaders promise no more.
 
 ### Adoption (`corp.adopt`)
 
@@ -470,7 +487,7 @@ The [Lean ledger](https://github.com/nikhilgarg28/proverb/pull/359) checks
 exclusive loans and backing release. The build must still link each
 ledger exchange with its source interval permission.
 
-`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `MMAP` stand for the
+`AllocId` stays opaque (`mem.alloc.id`). `SYS` and `LIBC` stand for the
 identities `System::id()` and `Pages::id()`: an opaque type has no
 complete constant to write in a spec, so an identity is always an
 allocator's `id`, and `Global::id()` is `System::id()` unless the program
@@ -775,7 +792,7 @@ shown here.
 | `corp.trait` | At a Corp's asset a Share is created only by `adopt` and given up only by `release`, in place of "a birth" and "a retire". |
 | `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp. |
 | `heap.grant` | A Grant is made from Heap `Bytes` (`into_grant`) and given back to them (`from_grant`); `try_alloc`, `alloc` and `free` become `Box`'s and the allocators' business. Allocation still needs the root permission `Heap`. |
-| `mem.alloc.id` | `SYS` and `MMAP` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
+| `mem.alloc.id` | `SYS` and `LIBC` are constants; an allocator written in Proverb takes its identity from a ledger asset it creates. |
 | `mem.alloc.block` | `Block` is the ledger entry of an allocator written in Proverb only; a C allocator's entry is the origin of its `Fresh`. |
 | `mem.alloc.sys` | The C binding gives and takes a `Fresh` whose origin is `SYS`; `System` is checked code that adopts and releases through `Heap`. |
 | `mem.alloc.trait` | `Allocator: Fungible` has `logic fn id() -> AllocId`, one per type; `alloc` needs `&Heap` and gives a `Raw<a, n>` of Heap `Bytes` with a receipt issued by `Self::id()`. `free` needs that issuer and positive size. |
