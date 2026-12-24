@@ -84,35 +84,46 @@ than 128 deep.
 
 An *instance* is a runtime function with a type for each type parameter and a
 number for each const parameter that its body may use: its own, those of its
-implementation, and `Self` in a default method. It needs other instances:
+implementation, and `Self` in a default method. A closure is a function of its
+own here. The parameters that its body may use are those of the function it is
+written in, the types of that function's closure parameters among them, and
+those of the method that it implements. An instance needs other instances:
 
 - of each function that its body calls, also by an operator, `for` or `?`, and
   of each function whose address it takes;
-- of the `drop` of each type of which its body ends a value, and of each value
-  that such a value holds;
-- where it makes a trait value, of what the value's member tables and type
-  record hold (`gen.any.compile`).
+- of `drop` for each type that implements `Drop`, among the types of the values
+  that its body ends and of all that such values can hold;
+- where it makes a trait value, or calls a method with type parameters of its
+  own through one, of all functions that the member tables and type records it
+  passes hold or lead to (`gen.any.compile`).
 
-Whether that code can run makes no difference. The types are those that the
-body gives, with the instance's own types in place of the type parameters and
-with each associated type replaced by its definition. Logical arguments are
-erased and take no part.
+Whether that code can run, and whether a value is there, makes no difference.
+The types are those that the body gives, with the instance's own types in place
+of the type parameters and with each associated type replaced by its
+definition. Logical arguments are erased and take no part.
 
-`u32`, and a struct, enum or union without type parameters, *nest* 1 deep. A
-type with parts nests one deeper than the deepest of them: its type arguments,
-its elements, what it points to, or its parameters and result. `Wrap<u32>` and
-`(u32, bool)` nest 2 deep. The parts of a trait-value type include the types
-that its bounds name. The type arguments of a closure's type are all type
-parameters that its body may use, the types of closure parameters among them.
+A type with parts *nests* one deeper than the deepest of them: its type
+arguments, its elements, what it points to, or its parameters and result. The
+parts of a trait-value type include the types that its bounds name. The type
+arguments of a closure's type are the type parameters that its body may use.
+Any other type nests 1 deep. So `u32`, `()` and a struct without type
+parameters nest 1 deep, and `Wrap<u32>` and `(u32, bool)` nest 2 deep. The
+limit also holds for the types whose member tables and type records an instance
+passes.
 
 The program needs an instance of every function, used or not, in which each
-type parameter stands for an *unknown type*. It also needs one of every default
-method for each implementation that inherits it and meets the method's own
-bounds. An unknown type nests 1 deep. These are unknown types too:
+type parameter stands for an *unknown type* of its own and each const parameter
+for an unknown number. It also needs one of every default method for each
+implementation that inherits it, if the implementation meets the method's own
+bounds whatever its type parameters are. Unknown types nest 1 deep. There are
+three more kinds:
 
-- an associated type of an unknown type, unless a bound says which type it is;
-- a type that is introduced by taking a trait value apart;
-- a type parameter of a method in a trait value's member table, which holds one
+- An associated type that has no definition here, such as one of an unknown
+  type, unless a bound says which type it is. All of these count as the same
+  unknown type.
+- A type that is introduced by taking a trait value apart. One place in the
+  source introduces the same unknown type in every instance.
+- A type parameter of a method in a trait value's member table, which holds one
   body for all of them.
 
 A method call needs nothing if only a bound says that there is an
@@ -123,6 +134,9 @@ So a function that leads back to itself at ever larger types is rejected. A
 runtime counter that would end the calls makes no difference. Recursion is
 allowed where the types stay the same, repeat, or stop growing.
 
+A const argument or an array length that is computed from a const parameter, as
+in `up<{ N + 1 }>`, is rejected, because its numbers could grow without end.
+
 The limit is part of the language: checking, development builds and release
 builds reject the same programs. The check reads the bodies of the functions
 called, also in other modules and packages, although a call is otherwise
@@ -130,10 +144,12 @@ checked against the signature alone (`mod.check`). An implementation may also
 give up, with an error, on a program that needs one function with more than a
 million different lists of types and numbers.
 
-A declared type may not lead back to itself, through the types that its fields
-hold or point to, at ever larger type arguments, as
-`struct Grow<T> { next: Ptr<Grow<(T, T)>> }` does. This is checked on the
-declarations alone, whether the type is used or not, and without a limit.
+A declared type may not lead back to itself, through the types written in its
+fields, at ever larger type arguments, as
+`struct Grow<T> { next: Ptr<Grow<(T, T)>> }` does. Types that are type
+arguments or parts of a function type count too, and an associated type counts
+as larger than its arguments. This is checked on the declarations alone,
+whether the type is used or not, and without a limit.
 
 r[core.check.impl.founded]
 Bound resolution and associated-type normalization must satisfy a static

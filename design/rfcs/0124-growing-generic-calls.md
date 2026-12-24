@@ -1,6 +1,6 @@
 # RFC 0124: Generic calls that grow a type
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/growing-generic-calls.md
 - **Supersedes:** none
 
@@ -25,7 +25,8 @@ search for implementations on 2026-12-23
 
 Accepting this RFC authorizes the build. Nothing of it is on `main`. A trial in the
 compiler gives the outcome of every example below, and the accepted ones run in
-development and release builds. The trial doesn't cover trait values.
+development and release builds. The trial covers neither trait values nor calls through a
+bound on a derived trait, because the compiler can't build those programs yet.
 
 ## Motivation
 
@@ -82,15 +83,15 @@ types and numbers, so only finitely many types nest at most 128 deep. Endless
 instances therefore need a deeper one at some point.
 
 That argument needs one thing: a program can't compute a const argument from a const
-parameter, as in `up<{ N + 1 }>`. `types.param.const` still allows it. The owner has
-since [decided against it](../decisions/rfc-0058-const-generics.md), and the compiler
-rejects it. If it comes back, it needs a rule of its own, because its numbers can grow
-without end while no type gets deeper.
+parameter, as in `up<{ N + 1 }>`, because such numbers can grow without end while no
+type gets deeper. The rule now says so. `types.param.const` still allows it, but the
+owner has since [decided against it](../decisions/rfc-0058-const-generics.md), and the
+compiler already rejects it.
 
 An instance needs all that its body can use, whether or not that code can run:
 functions it calls or takes the address of, operators, `for`, `?`, the `drop` of
-values that end and of all that they hold, and the methods behind a trait value that it
-makes. Proofs and logical arguments are erased and take no part.
+values that end and of all that they can hold, and the methods behind a trait value
+that it makes. Proofs and logical arguments are erased and take no part.
 
 ### Functions on their own
 
@@ -106,8 +107,10 @@ fn deep<T>(again: bool, x: T) -> u32 {
 
 Some calls can't be judged there. `s.next()` below belongs to a type that only the
 caller knows, so what it needs counts where `S` is known. `S::Next` is an unknown type
-as well and nests 1 deep, unless a bound says which type it is. This program needs `run`
-for `Ping` and for `Pong`, and is accepted:
+as well and nests 1 deep, unless a bound says which type it is. So is `S::Next::Next`,
+and both count as the same type. Checked by itself, `run` therefore needs `run` for `S`
+and for one more type. The whole program needs it for `Ping` and for `Pong` too, and is
+accepted:
 
 ```proverb-loose
 fn run<S: State>(more: u32, s: S) -> u32 {
@@ -121,20 +124,20 @@ that covers every type, such as `derive impl<T> Relay for T`, is used for an unk
 type too.
 
 A default method is checked for each implementation that inherits it. An
-implementation that doesn't meet a bound on the method itself, such as
-`where Self: Small`, can't use the method and is left out.
+implementation that may not meet a bound on the method itself, such as
+`where Self: Small`, is left out. Its uses are checked where the types are known.
 
 Behind a trait value, a method with type parameters of its own has one body for all
-callers. Its parameters are unknown types there, so a call through a trait value needs
-that one body and no more.
+callers. Its parameters are unknown types there. The caller hands it the member tables
+of the types it is called with, so the functions in those tables count at the call.
 
 ### Closures
 
 A closure's type has as its arguments all type parameters of the function and the
 implementation around it, `Self` in a default method among them, whether it uses them
 or not. It is so in Rust as well. (`gen.any.closed` is about something else, and counts
-only what a closure mentions.) This
-matters where two functions pass each other closures:
+only what a closure mentions.) This matters where two functions pass each other
+closures:
 
 ```proverb-loose
 fn f(n: u32, k: |u32| -> u32) -> u32 {
@@ -161,14 +164,16 @@ can count in binary with its types, for example, and needs about 2^128 of them b
 one nests too deep. Such a program only exists to break a compiler. So that the check
 always ends in practice, the compiler may give up when one function is needed with
 more than a million different types. This is a limit of the compiler, as running out
-of memory is. `small-types-without-end` below is rejected this way in practice.
+of memory is. `small-types-without-end` below is rejected this way in practice. So is a
+function of ten type parameters that calls itself with all their orders, which needs 3.6
+million instances. Release builds of it run out of memory today.
 
 ### Declared types
 
 A declared type may not lead back to itself at ever larger types either, as
 `struct Grow<T> { next: Ptr<Grow<(T, T)>> }` does. That part of the rule keeps its
-meaning and its check: it looks at the declarations alone, and has no limit. Only its
-wording is new, because today's rule names it in half a sentence.
+check, which looks at the declarations alone, has no limit, and rejects a few types that
+would end. Only the wording is new, because today's rule names it in half a sentence.
 
 ### The error
 
@@ -212,31 +217,27 @@ method calls when the check runs.
 
 ### Cost
 
-The compiler doesn't have to follow the instances of every program. It first estimates
-how deep the type for each type parameter can get, from the functions alone, taking a
-method called on a type parameter to be that of any implementation, and an associated
-type to be the deepest that any implementation gives. Only functions for which the
-estimate passes 128 are followed with their real types. The outcome is the same.
+The check follows the instances that a release build would compile, without compiling
+them. Equal types are stored once, so a type that doubles with each step costs no more
+than another. `check` and development builds, which don't make these instances, do the
+same work.
 
 The trial ran on every program in `litmus/`, `examples/`, `perf/` and the standard
-library. 1,336 programs are accepted by today's check. All of them stay accepted. The
-deepest type that any of them needs nests 4 deep, and the estimate accepts each one
-without following it.
+library. 1,336 programs are accepted by today's check. All of them stay accepted, and
+the deepest type that any of them needs nests 4 deep.
 
 | Best time in the trial | Time |
 |---|---|
-| Today's check, small program | 10.0 ms |
-| New check: reading all functions | 4.3 ms |
-| New check: the estimate | 1.8 ms |
-| New check: following every instance of a small program and the standard library (7,100), although the estimate makes it unnecessary | 1.6 ms |
-| Following 400 chains of 5 adapters (2,800 instances) | 0.5 ms |
-| Rejecting an endless program | 0.1 to 0.3 ms |
-| Giving up after a million instances | 1.4 to 3.5 s |
+| Today's check, small program | 9.4 ms |
+| New check, small program: reading all functions | 4.3 ms |
+| New check, small program: following its instances and those of the standard library (7,100) | 1.6 ms |
+| Following 400 chains of 5 adapters (3,600 more instances) | 0.8 ms |
+| Rejecting an endless program | under 1 ms after reading |
+| Giving up after a million instances | 0.7 to 4 s |
 
-Reading and estimating the standard library's own functions, nearly all of the first
-two rows, can be stored with the library. When its adapters have a `fold` of their
-own, programs with iterator chains will be followed. The fourth row shows what that
-costs: about 0.2 µs for each instance that a release build compiles.
+So following costs about 0.25 µs for each instance that a release build compiles.
+Reading and following the standard library's own functions, nearly all of the time
+above, can be stored with the library.
 
 ### What stays as it is
 
@@ -256,6 +257,10 @@ doesn't change that.
 - **Count the calls that grow a type** instead of measuring types. The second draft
   did. It needs definitions of when a call grows a type and when it can come back.
   Whether a program was accepted could then depend on code that it never uses.
+- **Estimate first** how deep each parameter's type can get, and follow only functions
+  that may pass the limit. The trial had this. It took as long as following all
+  instances of a small program, and the last review found programs where it was wrong.
+  The compiler may still do it for large programs, if the outcome stays the same.
 - **Limit how many instances a program may need**, as part of the language. A very
   large ordinary program could pass the limit, or the limit is too high to stop an
   endless one quickly.

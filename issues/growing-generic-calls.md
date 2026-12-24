@@ -42,8 +42,18 @@ the outcome that the RFC states.
 The third review confirmed the rule and found gaps in its text: const arguments that
 are computed, associated types that a bound names, default methods with a bound on
 `Self`, implementations for all types, methods with type parameters behind a trait
-value, and types in declarations. The rule now covers each of them, except for computed
-const arguments, which the owner has decided against. The review also found an endless
-program that the trial's estimate missed (`type-by-trait-argument-grows`). The estimate
-is fixed, and following every instance gives the same outcome as the estimate on all
-examples and on all 1,340 programs of the repository that reach the check.
+value, and types in declarations. The rule now covers each of them. The review also
+found an endless program that the trial's estimate missed
+(`type-by-trait-argument-grows`).
+
+### 2026-12-24, check of the revised text
+
+A fourth independent review looked at the text alone. It found that the rule didn't say
+when two unknown types are the same, which left `next-type-by-trait` without a clear
+outcome. It also found that calls through trait values could hide endless instances,
+that "the `drop` of each type" had two readings, and that the exclusion of computed const
+arguments was only in the RFC. The rule now says all of this. The estimate was wrong for
+three more programs, so the trial follows every instance instead, which takes as long.
+
+No review has looked at the text since. The parts on trait values, const parameters and
+bounds on `Self` can't be tried yet, because the compiler can't build such programs.
