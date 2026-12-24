@@ -344,7 +344,7 @@ impl Atoms {
                 } else if let Some(k) = numeral(st, *b) {
                     (*b, k, *a, true)
                 } else {
-                    return self.nonlinear(t);
+                    return self.nonlinear(st, t);
                 };
                 Ok(Kind::Mul {
                     k,
@@ -353,13 +353,19 @@ impl Atoms {
                     right,
                 })
             }
-            ("Nat.div" | "Nat.mod", _) => self.nonlinear(t),
+            ("Nat.div" | "Nat.mod", _) => self.nonlinear(st, t),
             _ => Ok(Kind::Atom(self.index(t)?)),
         }
     }
 
-    fn nonlinear(&mut self, t: Tm) -> Result<Kind, GaveUp> {
-        self.nonlinear.push(t);
+    /// `t` as an atom that the error names if the goal is not proved. An
+    /// `Int` is divided by dividing its two parts, which is one quotient as
+    /// written.
+    fn nonlinear(&mut self, st: &Store, t: Tm) -> Result<Kind, GaveUp> {
+        let dividend = |t| spine(st, t).and_then(|(_, args)| args.first().copied());
+        if !dividend(t).is_some_and(|a| matches!(spine(st, a), Some(("Lin.ineg", _)))) {
+            self.nonlinear.push(t);
+        }
         Ok(Kind::Atom(self.index(t)?))
     }
 
@@ -1524,9 +1530,10 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
 }
 
 /// The facts of an `Int` term `x`'s parts (`Lin.*_pn`): a sum's,
-/// difference's, negation's and multiple's by a numeral are equations of
-/// its operands' parts; `m - n` of naturals', of `m` and `n`; a signed
-/// snapshot's are its bound (`Lin.mag_pos`, `Lin.mag_neg`).
+/// difference's, negation's, multiple's, quotient's and remainder's by a
+/// numeral are equations of its operands' parts; `m - n` of naturals', of
+/// `m` and `n`; a signed snapshot's are its bound (`Lin.mag_pos`,
+/// `Lin.mag_neg`).
 fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
     let (px, nx) = int_parts(st, x);
     // A constructor's parts are naturals by computing (`Eq.refl`).
@@ -1565,11 +1572,7 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
             eq_facts(st, nx, pa, h, out);
         }
         ("Int.mul", &[a, b]) => {
-            let lit = |t: Tm| match spine(st, int_value(st, t)) {
-                Some(("Int.ofNat", a)) if a.len() == 1 && numeral(st, a[0]).is_some() => Some(a[0]),
-                _ => None,
-            };
-            let (k, t, [lp, ln]) = match (lit(a), lit(b)) {
+            let (k, t, [lp, ln]) = match (literal(st, a), literal(st, b)) {
                 (Some(k), _) => (k, b, ["Lin.mul_pos", "Lin.mul_neg"]),
                 (None, Some(k)) => (k, a, ["Lin.mul_pos_r", "Lin.mul_neg_r"]),
                 (None, None) => return,
@@ -1580,6 +1583,24 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
                 let lemma = konst(st, lemma);
                 let h = tm!(st, [lemma k t]);
                 eq_facts(st, part, product, h, out);
+            }
+        }
+        // Rounding toward zero divides the two parts: each is a quotient or
+        // remainder on `Nat`, which has its own facts ([`quotient_facts`]).
+        (op @ ("Int.tdiv" | "Int.tmod"), &[a, m]) => {
+            let Some(m) = literal(st, m).filter(|m| numeral(st, *m) > Some(Z::zero())) else {
+                return;
+            };
+            let (op, lemmas) = match op {
+                "Int.tdiv" => ("Nat.div", ["Lin.tdiv_pos", "Lin.tdiv_neg"]),
+                _ => ("Nat.mod", ["Lin.tmod_pos", "Lin.tmod_neg"]),
+            };
+            let (pa, na) = int_parts(st, a);
+            for ((part, of), lemma) in [(px, pa), (nx, na)].into_iter().zip(lemmas) {
+                let (op, lemma) = (konst(st, op), konst(st, lemma));
+                let value = tm!(st, [op of m]);
+                let h = tm!(st, [lemma m a]);
+                eq_facts(st, part, value, h, out);
             }
         }
         ("Int.subNatNat", &[m, n]) => {
@@ -1598,6 +1619,16 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
             out.push(Fact::Le(nx, succ(st, bound), h));
         }
         _ => {}
+    }
+}
+
+/// The natural that the `Int` numeral `t` is, where it is not negative.
+fn literal(st: &Store, t: Tm) -> Option<Tm> {
+    match spine(st, int_value(st, t)) {
+        Some(("Int.ofNat", args)) if args.len() == 1 && numeral(st, args[0]).is_some() => {
+            Some(args[0])
+        }
+        _ => None,
     }
 }
 
