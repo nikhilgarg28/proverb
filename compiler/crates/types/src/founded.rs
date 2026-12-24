@@ -1215,7 +1215,8 @@ pub(crate) fn member_evidence(
 /// (`core.check.evidence`), and an interface may take the dictionaries of
 /// those with logical members (`core.check.trait`), so the
 /// implementation's witness takes them too. Each is the supertrait and its
-/// evidence, `None` where it is not met.
+/// evidence, `None` where it is not met: first those the trait declares, in
+/// its order. One trait can be there more than once, at other arguments.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1253,7 +1254,7 @@ pub(crate) fn super_evidence(
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if goals.iter().any(|g| g.interface == goal.interface) {
+            if goals.contains(&goal) {
                 continue;
             }
             if let Some(s) = sigs.traits.get(&goal.interface) {
