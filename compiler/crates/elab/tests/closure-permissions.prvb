@@ -38,12 +38,18 @@ fn handles<k: Lifetime>(r: Ref<k, u32>) -> bool needs(alive: &Alive<k>) {
         && given(r, |x| x.get() < 9)
 }
 
+// A written list has the entries that `wrap` declares.
+fn by_hand() -> bool needs(ab: &Abort) {
+    wrap(|x| { assert!(x < 4); true }) # (&ab)
+}
+
 fn main() -> u32 needs(Abort) {
     let limit = 5u32;
     if !below(&limit) { return 1; }
     if !wrap(|x| { assert!(x == 3); true }) { return 2; }
     if !outer(|x| { assert!(x < 3); true }) { return 3; }
-    let mut n = 4u32;
+    if !by_hand() { return 4; }
+    let mut n = 5u32;
     using limit.lend() as r { if handles(r) { n = 42; } }
     n
 }

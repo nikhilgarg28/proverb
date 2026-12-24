@@ -852,11 +852,17 @@ pub(crate) fn contract_inputs<'a>(
     sig: &FnSig,
 ) -> Result<Vec<Option<Node<'a>>>, &'static str> {
     if let Some(args) = call.child(K::Args) {
-        return Ok(args
+        let mut slots: Vec<_> = args
             .children()
             .filter(|child| is_expr(child.kind()))
             .map(Some)
-            .collect());
+            .collect();
+        // The declaration does not show what its closures borrow, and
+        // neither does a list written for it.
+        if slots.len() + sig.closures() == sig.needs.len() {
+            slots.resize(sig.needs.len(), None);
+        }
+        return Ok(slots);
     }
     let named = call.child(K::NamedPerms).ok_or("`#` with no entries")?;
     let labels = sig
@@ -9567,10 +9573,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(list) = call.child(K::Args) {
             let expected = f.needs.len();
             if arguments.len() != expected {
-                let count = if expected == 2 {
-                    "two".to_owned()
-                } else {
-                    expected.to_string()
+                let count = match expected - f.closures() {
+                    2 => "two".to_owned(),
+                    n => n.to_string(),
                 };
                 self.report(
                     Diagnostic::new(

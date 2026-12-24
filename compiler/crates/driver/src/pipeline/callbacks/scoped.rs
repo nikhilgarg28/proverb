@@ -193,7 +193,7 @@ impl Signature<'_> {
             Tokens::ident(format!("{prefix}Call"))
         };
         let interface = Tokens::ident(format!("{prefix}Interface"));
-        let generic = Tokens::ident(format!("{prefix}Callback"));
+        let generic = Tokens::closure(prefix);
         let mut types = Tokens::default();
         let generics = self.item.child(K::Generics);
         let mut type_args = Tokens::default();

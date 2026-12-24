@@ -385,6 +385,14 @@ impl FnSig {
         let inputs = self.needs.iter().filter(|q| q.permission.is_some()).count();
         self.contract_tys.iter().enumerate().skip(inputs)
     }
+
+    /// How many type parameters stand for a parameter of closure type. Each
+    /// adds a last entry to `needs`, for what the closure borrows
+    /// (`expansion::borrow_needs`).
+    pub(crate) fn closures(&self) -> usize {
+        let closure = |g: &&Generic| g.name.starts_with("$Closure");
+        self.generics.iter().filter(closure).count()
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

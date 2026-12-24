@@ -66,6 +66,14 @@ impl Tokens {
         }));
     }
 
+    /// The type parameter that stands for a parameter of closure type. Its
+    /// name can't be written in a program.
+    pub fn closure(suffix: &str) -> Self {
+        let mut result = Self::default();
+        result.push(Kind::Ident, &format!("$Closure{suffix}"), false);
+        result
+    }
+
     pub fn ident(name: impl AsRef<str>) -> Self {
         let name = name.as_ref();
         assert!(
@@ -365,8 +373,7 @@ pub fn closure_parameter(
         Tokens::literal("()")
     };
     let interface = Tokens::ident(iface);
-    let mut generic = Tokens::default();
-    generic.push(K::Ident, &format!("$Closure{pos}"), false);
+    let generic = Tokens::closure(&pos.to_string());
     let bound = crate::quote!([generic] ": ::std::ops::" [interface] "<" [args] [result] ">");
     let function = item.child(K::Ident)?;
     let mut declarations = Tokens::default();
