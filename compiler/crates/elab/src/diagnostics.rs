@@ -2,7 +2,7 @@
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, Why};
-use proverb_syntax::{Code, Diagnostic, Kind, Node, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, Span, Tree};
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -49,12 +49,24 @@ impl Failure {
     }
 }
 
-fn source_error(error: &SourceError, at: Node<'_>) -> Diagnostic {
+fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    Diagnostic::new(Code(error.code), error.message.render(), at.span(), "here")
-        .help(error.help.clone())
+    let mut span = at.span();
+    let mut used = None;
+    if let SourceMessage::NoHeldAtExit(by) = error.message {
+        used = by;
+        // a block that just ends is left at its closing brace
+        if at.kind() == Kind::Block {
+            span = Span::new(span.end - 1, span.end);
+        }
+    }
+    let mut d = Diagnostic::new(Code(error.code), error.message.render(), span, "here");
+    if let Some(by) = used {
+        d = d.also(tree.node(by.0).span(), "this used the permission up");
+    }
+    d.help(error.help.clone())
 }
 
 /// A strategy that found no proof, at the strategy.
@@ -71,7 +83,8 @@ pub fn elaboration(
     if let Some((error, node)) = &stop.diagnostic
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
-        return Ok((error.file, source_error(error, f.parsed.tree.node(node.0))));
+        let tree = &f.parsed.tree;
+        return Ok((error.file, source_error(error, tree.node(node.0), tree)));
     }
     let failure = if stop.internal {
         Failure::new(
@@ -150,7 +163,7 @@ pub fn rejection<'a>(
         && let Some((error, node)) = f.failed_annotation(term)
         && let Some((tree, _)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0))));
+        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(at) = f.logical_bindings.get(*index)
@@ -158,7 +171,7 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node),
+            Some(error) => source_error(&error, node, tree),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
@@ -167,7 +180,7 @@ pub fn rejection<'a>(
         && let Some((error, node)) = f.rejected_proof()
         && let Some((tree, _)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0))));
+        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
     }
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);

@@ -45,9 +45,14 @@ pub const RECURSIVE_PROP: Code = Code(239);
 /// equality
 pub const NOT_AN_EQUALITY: Code = Code(267);
 
+/// A `using` block is left where it holds no permission for its scope's
+/// `exit` (`ops.using.deed`).
+pub const NO_PERMISSION_AT_EXIT: Code = Code(316);
+
 /// Every code elaboration reports.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
+    NO_PERMISSION_AT_EXIT,
     GROWING_RECURSION,
     NOT_YET,
     COMPILER_BUG,
