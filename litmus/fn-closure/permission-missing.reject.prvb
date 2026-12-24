@@ -1,0 +1,10 @@
+//~ question: Does a closure get a permission that is not in scope where it is written?
+//~ spec: fn.closure.permission, fn.closure.type
+//~ rfc: 0123
+
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+
+fn check() -> bool {
+    both(|x| { assert!(x > 0); true }) //~ error[P0224]: no local of type `Abort` is in scope
+}
+//~ if-run: `check` can end the process, and its signature does not say so

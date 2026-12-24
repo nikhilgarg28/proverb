@@ -1,0 +1,15 @@
+//~ question: Can a function consume a permission that the closure it is passed borrows?
+//~ spec: fn.closure.permission
+//~ rfc: 0123
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn finish<k: Lifetime>(alive: Alive<k>, f: |u32| -> bool) -> (Alive<k>, bool) {
+    let ok = f(1);
+    (alive, ok)
+}
+
+fn bad<k: Lifetime>(r: Ref<k, u32>, alive: Alive<k>) -> (Alive<k>, bool) {
+    finish(alive, [r] |x| x < r.get()) //~ error[P0224]: no local of type `Alive` is in scope
+}
+//~ if-run: the closure reads through `r` with a permission that `finish` owns

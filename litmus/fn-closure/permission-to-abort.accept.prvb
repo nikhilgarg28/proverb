@@ -1,0 +1,14 @@
+//~ question: Can a closure assert where it is written with `Abort`, passed to a function that does not name it?
+//~ spec: fn.closure.permission
+//~ rfc: 0123
+
+use std::perm::Abort;
+
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+
+fn check(limit: u32) -> bool needs(&Abort) {
+    both([limit] |x| { assert!(x < limit); true })
+}
+
+//~ run: check(5) => true
+//~ run: check(2) => abort

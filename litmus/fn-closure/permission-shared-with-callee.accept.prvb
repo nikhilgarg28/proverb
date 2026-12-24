@@ -1,0 +1,13 @@
+//~ question: Can a closure and the function it is passed to borrow one permission together?
+//~ spec: fn.closure.permission
+//~ rfc: 0123
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn first<k: Lifetime>(r: Ref<k, u32>, f: |u32| -> bool) -> bool needs(&Alive<k>) {
+    f(r.get())
+}
+
+fn same<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&Alive<k>) {
+    first(r, [r] |x| x == r.get())
+}

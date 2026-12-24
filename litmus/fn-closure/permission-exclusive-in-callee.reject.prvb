@@ -1,0 +1,12 @@
+//~ question: Can a function use a permission exclusively while the closure it is passed borrows it?
+//~ spec: fn.closure.permission
+//~ rfc: 0123
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn change<k: Lifetime>(r: Ref<k, u32>, f: |u32| -> bool) -> bool needs(&mut Alive<k>) { f(1) }
+
+fn bad<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) {
+    change(r, [r] |x| x < r.get()) //~ error[P0224]: no local of type `Alive` is in scope
+}
+//~ if-run: the closure reads through `r` while `change` holds the only permission to

@@ -1,0 +1,12 @@
+//~ question: Can a closure use a permission from where it is written exclusively?
+//~ spec: fn.closure.permission
+//~ rfc: 0123
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+fn change<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { true }
+
+fn bad<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) {
+    both([r] |x| change(r)) //~ error[P0224]: no local of type `Alive` is in scope
+}
