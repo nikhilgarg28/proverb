@@ -23,7 +23,7 @@ async fn host() -> Result<()> {
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(demo::compiler()),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )?;
     let result = async {
         let pool = Pool::new(service.client(), "/proc/self/exe", 2)?;
@@ -31,7 +31,6 @@ async fn host() -> Result<()> {
         for input in [20, 0] {
             let run = image.run("main", input).await?;
             println!("main({input}) = {}", run.value);
-            image.flush_promotions().await?;
         }
         Ok(())
     }

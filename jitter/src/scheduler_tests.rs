@@ -33,7 +33,7 @@ async fn hosted_shards_require_independent_runtime_progress() {
             Config::default(),
             Arc::new(Memory::default()),
             Arc::new(demo::compiler()),
-            Arc::new(demo::Llvm),
+            Arc::new(demo::Native),
         )
         .is_err()
     );
@@ -50,7 +50,7 @@ async fn shared_demand(hosted: bool) {
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = s.client();
@@ -117,7 +117,7 @@ async fn demand_during_a_packed_lookup_promotes_the_single_compiler_request() ->
         },
         store.clone(),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )?;
     let c = service.client();
     let demand = async {
@@ -156,7 +156,7 @@ async fn demand_joins_a_full_shard_and_shares_prefetch_failure() {
         cfg,
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = service.client();
@@ -198,7 +198,7 @@ async fn demand_beats_already_queued_prefetch() {
         cfg,
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = s.client();
@@ -242,7 +242,7 @@ async fn timed_out_job_is_retryable() {
         cfg,
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = s.client();
@@ -279,7 +279,7 @@ impl Codegen for Backend {
         self.0
     }
     fn emit(&self, f: &Function, ir: &[u8]) -> Result<Vec<u8>> {
-        demo::Llvm.emit(f, ir)
+        demo::Native.emit(f, ir)
     }
 }
 struct Version(&'static str);
@@ -332,7 +332,7 @@ async fn failed_request_does_not_poison_subsequent_lookups() {
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = s.client();
@@ -363,7 +363,7 @@ async fn changed_declaration_environment_is_a_cache_miss() {
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(demo::compiler()),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let c = s.client();
@@ -384,7 +384,7 @@ async fn demand_joining_prefetch_only_records_its_own_wait() {
         Config::default(),
         Arc::new(Memory::default()),
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )
     .unwrap();
     let log = Timings::default();
@@ -422,7 +422,7 @@ async fn demand_joining_prefetch_only_records_its_own_wait() {
         follower.object_ns,
         Some(follower.stages.queue_ns + follower.stages.shared_wait_ns)
     );
-    assert!(follower.orc_ns.is_none());
+    assert!(follower.link_ns.is_none());
     s.shutdown().await.unwrap();
 }
 
@@ -440,7 +440,7 @@ async fn an_eager_writer_can_seed_ir_without_a_service() -> Result<()> {
         Config::default(),
         store,
         Arc::new(compiler),
-        Arc::new(demo::Llvm),
+        Arc::new(demo::Native),
     )?;
     let client = service.client();
     let first = client.request(f.clone(), Demand).await?;
@@ -464,7 +464,7 @@ async fn only_invalid_cached_ir_is_recompiled() -> Result<()> {
             match ir {
                 b"invalid" => Err(anyhow::anyhow!("bad schema").context(crate::InvalidIr)),
                 b"unavailable" => anyhow::bail!("backend unavailable"),
-                _ => demo::Llvm.emit(f, ir),
+                _ => demo::Native.emit(f, ir),
             }
         }
     }

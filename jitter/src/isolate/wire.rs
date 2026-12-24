@@ -1,137 +1,91 @@
-//! One private duplex stream per test. Metadata is length-prefixed JSON.
-//! Objects follow their reply header as raw bytes.
-use crate::Timing;
+//! What the compiler, its worker and the processes that run tests send each
+//! other. Every message is a few words, as both ends are one executable.
 use rustix::net::*;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     io::{self, IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Sent only by a successfully initialized blank factory.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct Ready {
-    pub orc: std::time::Duration,
-}
+/// To the worker, with the space's memory.
+pub(super) const START: u8 = 1;
+/// To the worker: a socket for the process to fork, and its image's slots.
+pub(super) const FORK: u8 = 2;
+/// From a forked process: a pidfd of itself.
+pub(super) const PID: u8 = 3;
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Init {
-    pub factory: bool,
-    pub roots: Vec<String>,
-    pub timed: bool,
-    pub memory_bytes: u64,
-}
-#[derive(Serialize, Deserialize)]
-pub(super) struct Call {
-    pub entry: String,
-    pub arg: u64,
-    pub promote: bool,
-}
-#[derive(Serialize, Deserialize)]
-pub(super) enum Outcome {
+/// What a run says, with one word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Event {
+    /// It called a function that has no address yet, and waits for one.
+    Need(u32),
     Return(u64),
     Abort(u64),
 }
-#[derive(Serialize, Deserialize)]
-pub(super) enum Event {
-    Need(String),
-    Data(String),
-    Ready,
-    Done {
-        value: Result<Outcome, String>,
-        loaded: Vec<String>,
-        events: Vec<Timing>,
-    },
-}
-#[derive(Serialize, Deserialize)]
-pub(super) struct Header {
-    pub size: usize,
-    pub stage: Option<Timing>,
-    pub error: Option<String>,
-}
 
-pub(super) const MAX: usize = 64 * 1024 * 1024;
-fn check(n: usize) -> io::Result<()> {
-    if n > MAX {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "oversized image message",
-        ));
-    }
-    Ok(())
-}
-
-fn frame(v: &impl Serialize) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(128);
-    bytes.extend_from_slice(&[0; 4]);
-    serde_json::to_writer(&mut bytes, v)?;
-    let size = bytes.len() - 4;
-    check(size)?;
-    bytes[..4].copy_from_slice(&(size as u32).to_le_bytes());
-    Ok(bytes)
-}
-
-pub(super) fn send(stream: &mut impl Write, v: &impl Serialize) -> io::Result<()> {
-    stream.write_all(&frame(v)?)
-}
-pub(super) fn recv<T: DeserializeOwned>(stream: &mut impl Read) -> io::Result<T> {
-    let mut len = [0; 4];
-    stream.read_exact(&mut len)?;
-    let n = u32::from_le_bytes(len) as usize;
-    check(n)?;
-    let mut bytes = vec![0; n];
-    stream.read_exact(&mut bytes)?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-pub(super) async fn write(
-    stream: &mut tokio::net::UnixStream,
-    v: &impl Serialize,
-) -> io::Result<()> {
-    stream.write_all(&frame(v)?).await
-}
-
-/// Ship metadata and its raw payload in one write when they fit. A stream
-/// can accept a prefix of either slice, including just part of the length.
-pub(super) async fn write_payload(
-    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
-    v: &impl Serialize,
-    payload: &[u8],
-) -> io::Result<()> {
-    let header = frame(v)?;
-    let mut parts = &mut [IoSlice::new(&header), IoSlice::new(payload)][..];
-    while !parts.is_empty() {
-        let n = stream.write_vectored(parts).await?;
-        if n == 0 {
-            return Err(io::ErrorKind::WriteZero.into());
+impl Event {
+    pub fn words(self) -> [u64; 2] {
+        match self {
+            Self::Need(function) => [0, function.into()],
+            Self::Return(value) => [1, value],
+            Self::Abort(payload) => [2, payload],
         }
-        IoSlice::advance_slices(&mut parts, n);
     }
-    Ok(())
+
+    pub fn read([kind, value]: [u64; 2]) -> io::Result<Self> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "unknown event");
+        match kind {
+            0 => (u32::try_from(value).map(Self::Need)).map_err(|_| invalid()),
+            1 => Ok(Self::Return(value)),
+            2 => Ok(Self::Abort(value)),
+            _ => Err(invalid()),
+        }
+    }
 }
 
-pub(super) async fn read<T: DeserializeOwned>(
-    stream: &mut tokio::net::UnixStream,
-) -> io::Result<T> {
-    let n = stream.read_u32_le().await? as usize;
-    check(n)?;
-    let mut bytes = vec![0; n];
-    stream.read_exact(&mut bytes).await?;
-    Ok(serde_json::from_slice(&bytes)?)
+fn bytes(words: &[u64]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-// A single byte associates exactly one descriptor with each launch, even
-// when many tasks concurrently send to the same template control socket.
-pub(super) const IMAGE: u8 = 4;
-pub(super) const FORK: u8 = 1;
-pub(super) const PROMOTE: u8 = 2;
-pub(super) const PID: u8 = 3;
-pub(super) fn pass(sock: &impl AsFd, fd: &impl AsFd, tag: u8) -> io::Result<()> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+fn words<const N: usize>(bytes: &[u8]) -> [u64; N] {
+    let (chunks, _) = bytes.as_chunks();
+    std::array::from_fn(|i| u64::from_le_bytes(chunks[i]))
+}
+
+pub(super) fn send(stream: &mut impl Write, message: &[u64]) -> io::Result<()> {
+    stream.write_all(&bytes(message))
+}
+
+pub(super) fn recv<const N: usize>(stream: &mut impl Read) -> io::Result<[u64; N]> {
+    let mut buffer = vec![0; N * 8];
+    stream.read_exact(&mut buffer)?;
+    Ok(words(&buffer))
+}
+
+pub(super) async fn write(
+    stream: &mut (impl AsyncWriteExt + Unpin),
+    message: &[u64],
+) -> io::Result<()> {
+    stream.write_all(&bytes(message)).await
+}
+
+pub(super) async fn read<const N: usize>(
+    stream: &mut (impl AsyncReadExt + Unpin),
+) -> io::Result<[u64; N]> {
+    let mut buffer = vec![0; N * 8];
+    stream.read_exact(&mut buffer).await?;
+    Ok(words(&buffer))
+}
+
+const MOST: usize = 2;
+
+/// One byte with the descriptors that belong to it, which arrive together
+/// also when several tasks send to one socket.
+pub(super) fn pass(sock: &impl AsFd, fds: &[BorrowedFd], tag: u8) -> io::Result<()> {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST))];
     let mut buf = SendAncillaryBuffer::new(&mut space);
-    let fds = [fd.as_fd()];
-    if !buf.push(SendAncillaryMessage::ScmRights(&fds)) {
+    if !buf.push(SendAncillaryMessage::ScmRights(fds)) {
         return Err(io::Error::other("descriptor buffer full"));
     }
     let n = sendmsg(sock, &[IoSlice::new(&[tag])], &mut buf, SendFlags::NOSIGNAL)?;
@@ -140,25 +94,33 @@ pub(super) fn pass(sock: &impl AsFd, fd: &impl AsFd, tag: u8) -> io::Result<()> 
     }
     Ok(())
 }
-pub(super) fn receive(sock: &impl AsFd) -> io::Result<(u8, OwnedFd)> {
-    let mut tag = [0];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+
+pub(super) fn receive<const N: usize>(sock: &impl AsFd, tag: u8) -> io::Result<[OwnedFd; N]> {
+    let mut got = [0];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST))];
     let mut buf = RecvAncillaryBuffer::new(&mut space);
     let msg = recvmsg(
         sock,
-        &mut [IoSliceMut::new(&mut tag)],
+        &mut [IoSliceMut::new(&mut got)],
         &mut buf,
         RecvFlags::CMSG_CLOEXEC,
     )?;
     if msg.bytes == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    if let Some(RecvAncillaryMessage::ScmRights(mut fds)) = buf.drain().next()
-        && let Some(fd) = fds.next()
-    {
-        return Ok((tag[0], fd));
+    let mut fds = Vec::with_capacity(N);
+    for message in buf.drain() {
+        if let RecvAncillaryMessage::ScmRights(more) = message {
+            fds.extend(more);
+        }
     }
-    Err(io::Error::other("missing descriptor"))
+    match fds.try_into() {
+        Ok(fds) if got == [tag] => Ok(fds),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected message",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -166,34 +128,26 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn partial_payload_writes_preserve_framing() {
-        // Cut through the length, JSON and payload. Verify against the
-        // blocking reader used by the template, including an empty error.
+    async fn messages_arrive_whole_however_they_are_cut() {
         for capacity in [1, 7, 64] {
             let (mut tx, mut rx) = tokio::io::duplex(capacity);
-            let body = [0x9a; 257];
-            let mut received = Vec::new();
+            let events = [
+                Event::Need(u32::MAX),
+                Event::Return(u64::MAX),
+                Event::Abort(3),
+            ];
             let send = async {
-                write_payload(&mut tx, &("a", body.len()), &body)
-                    .await
-                    .unwrap();
-                write_payload(&mut tx, &("b", 0), &[]).await.unwrap();
-                drop(tx);
+                for event in events {
+                    write(&mut tx, &event.words()).await.unwrap();
+                }
             };
-            let (_, result) = tokio::join!(send, rx.read_to_end(&mut received));
-            result.unwrap();
-            let mut input = &received[..];
-            assert_eq!(
-                recv::<(String, usize)>(&mut input).unwrap(),
-                ("a".into(), body.len())
-            );
-            assert_eq!(&input[..body.len()], &body);
-            input = &input[body.len()..];
-            assert_eq!(
-                recv::<(String, usize)>(&mut input).unwrap(),
-                ("b".into(), 0)
-            );
-            assert!(input.is_empty());
+            let receive = async {
+                for event in events {
+                    assert_eq!(Event::read(read(&mut rx).await.unwrap()).unwrap(), event);
+                }
+            };
+            tokio::join!(send, receive);
         }
+        assert!(Event::read([0, 1 << 32]).is_err() && Event::read([3, 0]).is_err());
     }
 }

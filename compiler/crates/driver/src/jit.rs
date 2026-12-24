@@ -37,7 +37,6 @@ struct Compiler {
     data: BTreeMap<String, jitter::Initializer>,
     reused_data: usize,
     backend: native::UnitBackend,
-    revision: jitter::Key,
     packed: AtomicU64,
     decoded: AtomicU64,
 }
@@ -63,10 +62,6 @@ struct View(Arc<Compiler>);
 
 #[async_trait::async_trait]
 impl jitter::Revision for View {
-    fn id(&self) -> jitter::Key {
-        self.0.revision
-    }
-
     fn zeroed(&self) -> &[jitter::Zeroed] {
         &self.0.storage
     }
@@ -156,12 +151,12 @@ struct DataRecipe {
     functions: Vec<(u32, String)>,
 }
 
-/// One idle template per session. The session fixes native options,
-/// worker limits and runtime. Only the single coordinator takes this slot.
+/// The last image of a session, for a request that needs no other. The
+/// session fixes native options, worker limits and runtime. Only the single
+/// coordinator takes this slot.
 #[derive(Default)]
 pub struct Resources {
     idle: Mutex<Option<Box<Runner>>>,
-    base: Mutex<Option<jitter::isolate::Base>>,
     pub(super) factory: Option<jitter::isolate::ImageFactory>,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
@@ -170,21 +165,15 @@ pub struct Resources {
 
 impl Drop for Resources {
     fn drop(&mut self) {
-        if let Err(e) = self.release(false) {
+        if let Err(e) = self.retire() {
             eprintln!("warning: closing Jitter image: {e:#}");
         }
     }
 }
 impl Resources {
     pub(super) fn retire(&self) -> Result<()> {
-        self.release(true)
-    }
-    fn release(&self, save: bool) -> Result<()> {
         let idle = self.idle.lock().expect("idle runner").take();
-        if let Some(runner) = idle {
-            *self.base.lock().expect("Jitter base") = runner.close(save)?;
-        }
-        Ok(())
+        idle.map_or(Ok(()), |runner| runner.close())
     }
 
     fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
@@ -206,7 +195,8 @@ impl Resources {
     }
 }
 
-/// Opt in separately: the worker sends extra data for every materialization.
+/// Opt in separately: this keeps a row for each function that is compiled
+/// or linked.
 pub(super) fn trace_objects() -> bool {
     std::env::var_os("PROVERB_JITTER_TIMINGS").is_some()
 }
@@ -255,7 +245,7 @@ impl Runner {
                 timings.mark("jitter-image-reuse");
                 return Ok(Some(*runner));
             }
-            runner.close(false)?;
+            runner.close()?;
         }
         let mut data = BTreeMap::new();
         let mut previous = std::mem::take(&mut *resources.recipes.lock().expect("data recipes"));
@@ -318,11 +308,6 @@ impl Runner {
             entries.len() == bridges.len(),
             "missing selected test bridge"
         );
-        // Image IDs are process-local. Stable artifact identities use only
-        // the instance inputs, compiler and code generator, never this counter.
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut revision = [0; 32];
-        revision[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         let compiler = Arc::new(Compiler {
             catalog,
             items: Mutex::default(),
@@ -330,7 +315,6 @@ impl Runner {
             data,
             reused_data,
             storage,
-            revision,
             packed: AtomicU64::default(),
             decoded: AtomicU64::default(),
             backend: native::UnitBackend::new(options).map_err(anyhow::Error::msg)?,
@@ -339,16 +323,19 @@ impl Runner {
         let program = View(compiler.clone());
         timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
-        let base = resources.base.lock().expect("Jitter base").take();
         let trace = trace_objects().then(jitter::Timings::default);
         let (service, image, factory_hit) = runtime.block_on(async {
-            let mut service = Service::start_on_host(
-                jitter::Config::default(),
-                store,
-                compiler.clone(),
-                compiler.clone(),
-            )?;
-            if base.is_none() && crate::kv::database().and_then(|db| db.gravel()).is_some() {
+            let cores = std::thread::available_parallelism().map_or(1, usize::from);
+            let config = jitter::Config {
+                shards: cores,
+                codegen_jobs: cores,
+                ..Default::default()
+            };
+            let mut service =
+                Service::start_on_host(config, store, compiler.clone(), compiler.clone())?;
+            // A worker that ran an image before has what the next one needs.
+            let fresh = (resources.factory.as_ref()).is_none_or(|factory| !factory.is_warm());
+            if fresh && crate::kv::database().and_then(|db| db.gravel()).is_some() {
                 let mut anchor = blake3::Hasher::new();
                 anchor.update(&compiler.environment);
                 // Fixed-width symbol digests of selected test bridges only.
@@ -367,24 +354,23 @@ impl Runner {
                 ..Default::default()
             };
             timings.mark("jitter-service");
-            let prepared = match &resources.factory {
-                Some(factory) => factory
-                    .prepare_revision(&pool, program, &limits, base)
-                    .await
-                    .map(|(image, reused, work)| {
-                        timings.stages.push(serde_json::json!({
-                            "stage":"jitter-worker", "ms":0.0, "prestarted":work.prestarted,
-                            "acquire_ns":work.acquire.as_nanos(),
-                            "orc_ns":work.orc.map(|d| d.as_nanos()),
-                        }));
-                        timings.reuse("jitter-base", work.inherited, work.checked - work.inherited);
-                        (image, Some(reused))
-                    }),
-                None => pool
-                    .prepare(program, &[], limits)
-                    .await
-                    .map(|image| (image, None)),
-            };
+            let prepared =
+                match &resources.factory {
+                    Some(factory) => factory.prepare(&pool, program, &[], &limits).await.map(
+                        |(image, worker)| {
+                            timings.stages.push(serde_json::json!({
+                                "stage":"jitter-worker", "ms":0.0, "prestarted":worker.prestarted,
+                                "acquire_ns":worker.acquire.as_nanos(),
+                                "start_ns":worker.start.map(|d| d.as_nanos()),
+                            }));
+                            (image, Some(worker.reused))
+                        },
+                    ),
+                    None => pool
+                        .prepare(program, &[], limits)
+                        .await
+                        .map(|image| (image, None)),
+                };
             match prepared {
                 Ok((image, hit)) => Ok((service, image, hit)),
                 Err(error) => {
@@ -418,24 +404,12 @@ impl Runner {
         })
     }
 
-    fn close(self, save: bool) -> Result<Option<jitter::isolate::Base>> {
-        self.runtime.block_on(async {
-            // Only this runner owns the template after test workers join.
-            // Wait for cancellation to release the promoter's snapshot.
-            let retired = match Arc::try_unwrap(self.image) {
-                Ok(image) if save => image.detach().await,
-                Ok(image) => image.retire().await.map(|()| None),
-                Err(_) => Err(anyhow::anyhow!(
-                    "Jitter image still in use after joining workers"
-                )),
-            };
-            self.service.shutdown().await?;
-            retired
-        })
+    fn close(self) -> Result<()> {
+        drop(self.image);
+        self.runtime.block_on(self.service.shutdown())
     }
 
     pub fn finish(mut self, resources: &Resources, timings: &mut Timings) -> Result<()> {
-        let flushed = self.runtime.block_on(self.image.promotion_barrier());
         if let Some(log) = &self.trace {
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-materializations", "ms":0.0, "events":log.take()
@@ -445,8 +419,14 @@ impl Runner {
             self.runtime.block_on(self.service.finish_preload());
         }
         let client = self.service.client();
+        let links = &self.image.links;
         timings.reuse(
-            "jitter-template",
+            "jitter-link",
+            links.taken_over.swap(0, Ordering::Relaxed) as usize,
+            links.linked.swap(0, Ordering::Relaxed) as usize,
+        );
+        timings.reuse(
+            "jitter-runner",
             usize::from(self.reused),
             usize::from(!self.reused),
         );
@@ -516,13 +496,10 @@ impl Runner {
                 "resolved":demanded,"digest_only":digest_only,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));
-        // Never carry a failed promotion barrier across requests.
-        if resources.factory.is_some() && flushed.is_ok() && self.image.is_live() {
+        if resources.factory.is_some() && self.image.is_live() {
             *resources.idle.lock().expect("idle runner") = Some(Box::new(self));
-        } else {
-            self.close(false)?;
+            return Ok(());
         }
-        flushed?;
-        Ok(())
+        self.close()
     }
 }

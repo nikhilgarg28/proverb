@@ -9,13 +9,11 @@ anyhow = "1"
 async-trait = "0.1"
 blake3 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "macros", "net", "io-util"] }
-libloading = "0.8"
-llvm-sys = { version = "191", features = ["no-llvm-linking", "disable-alltargets-init"] }
 object = { version = "0.40", default-features = false, features = ["read", "elf", "std", "write_std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-rustix = { version = "1", features = ["net", "param", "process"] }
+rustix = { version = "1", features = ["fs", "mm", "net", "param", "process"] }
 jitter-store = { path = "store", default-features = false }
 
 [features]
@@ -25,6 +23,14 @@ lmdb = ["jitter-store/lmdb"]
 [workspace]
 members = ["store"]
 resolver = "3"
+
+[[bin]]
+name = "jitter-worker"
+
+[dev-dependencies]
+# The tests use the example compiler.
+jitter = { path = ".", features = ["demo"] }
+tempfile = "3"
 
 [[example]]
 name = "embed"

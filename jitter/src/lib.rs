@@ -1,21 +1,22 @@
-//! Jitter. Lazy linking and sharded artifact resolution.
+//! Jitter runs functions of a program as they are compiled, each run in a
+//! process of its own.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-compile_error!("Jitter targets x86-64 Linux with LLVM 19.");
+compile_error!("Jitter targets x86-64 Linux.");
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 mod engine;
 pub mod isolate;
-mod orc;
+mod link;
 mod revision;
 #[cfg(test)]
 mod scheduler_tests;
+mod space;
 pub use jitter_store as store;
 pub use revision::{Initializer, Revision, Snapshot, Zeroed};
 mod timing;
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 pub use engine::{Client, Config, Service, Stats};
-pub use orc::Execution;
 use std::{collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
 use tokio::sync::{mpsc, oneshot};
@@ -88,7 +89,6 @@ impl Function {
 }
 #[derive(Clone)]
 pub struct Program {
-    digest: Key,
     functions: Arc<BTreeMap<String, Function>>,
 }
 impl Program {
@@ -96,17 +96,12 @@ impl Program {
     pub fn new(sources: BTreeMap<String, Bytes>, environment: Key) -> Result<Self> {
         ensure!(!sources.is_empty(), "empty program");
         let mut functions = BTreeMap::new();
-        let mut digest = blake3::Hasher::new();
-        digest.update(&environment);
         for (name, source) in sources {
             let f = Function::new(&name, source, environment)?;
-            // BTreeMap gives a canonical order. Each entry has a fixed width.
-            digest.update(&hash(&[name.as_bytes(), &f.source_digest]));
             functions.insert(name, f);
         }
         Ok(Self {
             functions: Arc::new(functions),
-            digest: digest.finalize().into(),
         })
     }
     fn contains(&self, name: &str) -> bool {

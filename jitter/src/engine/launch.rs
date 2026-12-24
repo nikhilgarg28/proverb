@@ -171,7 +171,7 @@ mod tests {
                 Config::default(),
                 cache.clone(),
                 Arc::new(demo::compiler()),
-                Arc::new(demo::Llvm),
+                Arc::new(demo::Native),
             )?;
             service.preload([7; 32]);
             let launch = service.launch.as_ref().unwrap();

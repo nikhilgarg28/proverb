@@ -3,7 +3,7 @@ use crate::{Bytes, ChannelCompiler, Function, Program, hash, valid_name};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-mod llvm;
+mod native;
 
 pub const EXAMPLE: &str = include_str!("../examples/demo.jit");
 pub fn program(text: &str) -> Result<Program> {
@@ -67,4 +67,4 @@ pub fn compiler() -> ChannelCompiler {
     client
 }
 
-pub use llvm::Llvm;
+pub use native::Native;

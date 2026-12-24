@@ -9,12 +9,10 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
-    /// The application reached a cold ORC call stub.
+    /// A run called a function that had no address yet.
     Lazy,
-    /// A body linked in a shared image before any tests start.
+    /// A body linked for an image before any run starts.
     Prelink,
-    /// A successful child fault led to linking in the parent.
-    Promotion,
     /// An explicit object request without linking.
     Demand,
     Prefetch,
@@ -57,8 +55,8 @@ pub struct Timing {
     pub source: Option<Source>,
     /// Time to successful object delivery, including queueing and handoff.
     pub object_ns: Option<u64>,
-    /// From receipt of an object through the ORC Ready notification.
-    pub orc_ns: Option<u64>,
+    /// From receipt of an object until every run can call the body.
+    pub link_ns: Option<u64>,
     /// Request to completion, or time to failure for a failed request.
     pub total_ns: u64,
     pub stages: Stages,
@@ -85,7 +83,7 @@ impl Timings {
             origin,
             source: None,
             object_ns: None,
-            orc_ns: None,
+            link_ns: None,
             total_ns: 0,
             stages: Stages::default(),
             error: None,
@@ -111,12 +109,6 @@ impl Probe {
     fn update(&self, f: impl FnOnce(&mut Timing)) {
         f(&mut self.row.lock().unwrap_or_else(|e| e.into_inner()));
     }
-    pub(crate) fn import(&self, host: Timing) {
-        self.update(|row| {
-            row.stages = host.stages;
-            row.source = host.source;
-        });
-    }
     pub(crate) fn dequeue(&self) {
         let elapsed = ns(self.start.elapsed());
         self.update(|row| row.stages.queue_ns = elapsed);
@@ -137,8 +129,8 @@ impl Probe {
         let elapsed = ns(self.start.elapsed());
         let mut row = self.row.lock().unwrap_or_else(|e| e.into_inner()).clone();
         row.total_ns = elapsed;
-        if row.origin == Origin::Lazy {
-            row.orc_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
+        if matches!(row.origin, Origin::Lazy | Origin::Prelink) {
+            row.link_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
         }
         if row.source == Some(Source::Joined) && row.object_ns.is_none() {
             row.stages.shared_wait_ns = elapsed.saturating_sub(row.stages.queue_ns);

@@ -2,6 +2,7 @@ mod launch;
 use crate::{Bytes, Codegen, Compiler, Function, Key, Priority, store::Store};
 use crate::{
     Source, Timings,
+    link::Object,
     timing::{Stage, Trace},
 };
 use anyhow::{Context, Result, ensure};
@@ -108,8 +109,8 @@ impl Service {
 
     /// Run the same shard mailboxes on the current multi-thread Tokio
     /// runtime. The embedder must keep its timer enabled and drive the
-    /// runtime until shutdown. Synchronous ORC callbacks must run outside
-    /// the pool. Blocking code generation still uses the CPU semaphore.
+    /// runtime until shutdown. Blocking code generation still uses the CPU
+    /// semaphore.
     pub fn start_on_host(
         cfg: Config,
         store: Arc<dyn Store>,
@@ -172,7 +173,7 @@ impl Service {
                 continue;
             }
             // Construct each runtime on its owner thread. Report initialization
-            // errors before exposing the service to ORC.
+            // errors before anyone can use the service.
             let (ready, started) = std::sync::mpsc::sync_channel(1);
             threads.push(
                 thread::Builder::new()
@@ -283,7 +284,18 @@ impl Client {
             .timings
             .as_ref()
             .map(|log| log.start(f.name(), p.into()));
-        let result = if p == Priority::Demand
+        let result = self.fetch(f, p, trace.clone()).await;
+        if let Some(probe) = trace {
+            if result.is_ok() {
+                probe.object();
+            }
+            probe.finish(result.as_ref().err().map(ToString::to_string));
+        }
+        result
+    }
+    /// A request that belongs to an operation with a timing of its own.
+    pub(crate) async fn fetch(&self, f: Function, p: Priority, trace: Trace) -> Result<Bytes> {
+        if p == Priority::Demand
             && let Some(window) = self.window.upgrade()
         {
             let (_, key) = f.keys(&window.compiler, &window.backend);
@@ -305,15 +317,8 @@ impl Client {
             }
             result
         } else {
-            self.request_inner(f, p, trace.clone()).await
-        };
-        if let Some(probe) = trace {
-            if result.is_ok() {
-                probe.object();
-            }
-            probe.finish(result.as_ref().err().map(ToString::to_string));
+            self.request_inner(f, p, trace).await
         }
-        result
     }
     async fn request_inner(&self, f: Function, p: Priority, trace: Trace) -> Result<Bytes> {
         let (reply, rx) = oneshot::channel();
@@ -327,20 +332,6 @@ impl Client {
             .await
             .map_err(|_| anyhow::anyhow!("shard closed"))?;
         rx.await
-            .context("shard stopped")?
-            .map_err(|e| anyhow::anyhow!("{e}"))
-    }
-    pub(crate) fn blocking_request(&self, f: Function, trace: Trace) -> Result<Bytes> {
-        let (reply, rx) = oneshot::channel();
-        self.sender(&f, Priority::Demand)
-            .blocking_send(Job {
-                function: f,
-                priority: Priority::Demand,
-                reply,
-                trace,
-            })
-            .map_err(|_| anyhow::anyhow!("shard closed"))?;
-        rx.blocking_recv()
             .context("shard stopped")?
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -533,37 +524,7 @@ impl Workers {
 
 // Structural sanity only. This is not a native-code sandbox.
 fn validate(f: &Function, data: &[u8]) -> Result<()> {
-    use object::{Object, ObjectSymbol};
-    let o = object::File::parse(data)?;
-    ensure!(
-        o.format() == object::BinaryFormat::Elf
-            && o.kind() == object::ObjectKind::Relocatable
-            && o.architecture() == object::Architecture::X86_64,
-        "wrong native target"
-    );
-    let name = f.body();
-    let mut found = false;
-    for s in o.symbols().filter(|s| s.is_global()) {
-        if s.is_undefined() {
-            let import = s.name()?;
-            ensure!(
-                crate::orc::is_runtime_helper(import)
-                    || import
-                        .strip_prefix("jitter_call_")
-                        .or_else(|| import.strip_prefix("jitter_data_"))
-                        .is_some_and(crate::valid_name),
-                "unexpected import {import}"
-            );
-        } else {
-            ensure!(
-                !found && s.name()? == name && s.kind() == object::SymbolKind::Text,
-                "unexpected export"
-            );
-            found = true;
-        }
-    }
-    ensure!(found, "missing implementation {name}");
-    Ok(())
+    Object::parse(data, &f.body()).map(drop)
 }
 
 impl Client {
