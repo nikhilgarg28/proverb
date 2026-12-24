@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, may a load use a `Grant` for the cell that its pointer leads to?",
+  "spec": [
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::heap::{Grant, Slot};\nfn load<l: Loc, f: Frac>(p: Ptr<u64>, g: &Grant<u64, l, f>) -> (r: u64)\n    needs(@(p.loc() === l), @(g.slot() === Slot::Init(7)))\n    gives(@(r === 7))\n{\n    asm {\n        cpu.rdi = p;\n        mov(&mut cpu.rax, cpu.rdi.mem(&g));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

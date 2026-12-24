@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may an instruction read 8 bytes of a register of which only the lowest is known?",
+  "spec": [
+    "asm.reg.read",
+    "asm.fn.gives"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64, b: u8) -> u64 {\n    asm {\n        cpu.rcx = x;\n        cpu.rdx = b;\n        mov8_low(&mut cpu.rax, cpu.rdx);\n        add(&mut cpu.rcx, cpu.rax);\n        cpu.rcx\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`add` reads 8 bytes of `rax`, and `mov8_low` leaves 1 known"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may a condition read the zero flag after `mul`, which leaves it undefined?",
+  "spec": [
+    "asm.reg.contents",
+    "asm.instr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64, y: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        cpu.rcx = y;\n        mul(cpu.rcx);\n        if equal() { mov(&mut cpu.rax, 1); }\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the zero flag holds nothing here: `mul` leaves it undefined"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

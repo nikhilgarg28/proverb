@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a caller read a register that the function it called used as scratch?",
+  "spec": [
+    "asm.fn.gives"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nasm fn mul_add(acc: &mut Gpr<u64>, hi: &mut Gpr, t: &mut Gpr, b: Gpr<u64>)\n    needs(a: Rdx<u64>, f: &mut Flags, @Has(Bmi2))\n    gives(hi: Gpr<u64>)\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rdx = x;\n        mul_add(&mut cpu.rax, &mut cpu.r9, &mut cpu.r8, cpu.rdx);\n        cpu.r8\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`t` of `mul_add` says nothing about what `r8` holds afterwards"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

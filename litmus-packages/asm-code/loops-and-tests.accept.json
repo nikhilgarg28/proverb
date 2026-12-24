@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may asm code use `loop`, `if` with a condition, and `break`?",
+  "spec": [
+    "asm.code",
+    "asm.cond",
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn powers(x: u64) -> u64 {\n    asm {\n        cpu.rcx = x;\n        mov(&mut cpu.rax, 1);\n        loop {\n            cmp(cpu.rcx, 0);\n            if equal() { break; }\n            add(&mut cpu.rax, cpu.rax);\n            sub(&mut cpu.rcx, 1);\n        }\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

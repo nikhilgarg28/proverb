@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a loop read, at its top, a register that only its first round has?",
+  "spec": [
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn step(a: &mut Gpr<u64>, t: &mut Gpr<u64>)\n    needs(f: &mut Flags)\n    gives(t: Gpr)\n{\n    add(&mut a, t);\n}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        cpu.rdx = x;\n        cpu.rcx = x;\n        loop {\n            step(&mut cpu.rax, &mut cpu.rdx);\n            sub(&mut cpu.rcx, 1);\n            if equal() { break; }\n        }\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`rdx` holds nothing at the top of this loop: `step` leaves it empty on the way back"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

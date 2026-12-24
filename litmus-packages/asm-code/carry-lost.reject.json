@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may `adc` read the carry after `xor`-style zeroing in between has set the flags?",
+  "spec": [
+    "asm.exact",
+    "asm.fn.needs"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add128(a: u64, b: u64, c: u64, d: u64) -> (lo: u64, hi: u64)\n    needs(@(a + c >= 18446744073709551616), @(b + d + 1 < 18446744073709551616))\n    gives(@(hi === b + d + 1))\n{\n    asm {\n        cpu.rax = a;\n        cpu.rdx = b;\n        add(&mut cpu.rax, c);\n        zero(&mut cpu.rcx);\n        adc(&mut cpu.rdx, d);\n        (cpu.rax, cpu.rdx)\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

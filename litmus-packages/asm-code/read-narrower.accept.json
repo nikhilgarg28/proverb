@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, does an instruction on 32 bits read the low half of a register that holds a `u64`?",
+  "spec": [
+    "asm.reg.read"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(x: u64) -> (r: u32)\n    gives(@(r === x % 4294967296))\n{\n    asm {\n        cpu.rcx = x;\n        mov32(&mut cpu.rax, cpu.rcx.read<u32>());\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

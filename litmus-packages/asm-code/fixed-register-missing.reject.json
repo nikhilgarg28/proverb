@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is `mul` refused in an `asm fn` whose signature lacks `rdx`?",
+  "spec": [
+    "asm.fn.needs"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn f(b: Gpr<u64>)\n    needs(a: &mut Rax<u64>, g: &mut Flags)\n{\n    mul(b);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mul` changes `rdx`, which `f` does not have in its signature"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

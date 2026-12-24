@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, is a comparison known in the branch that its condition guards?",
+  "spec": [
+    "asm.cond",
+    "asm.proof"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn less(x: u64, y: u64) -> (r: u64)\n    gives(@(r <= x), @(r <= y))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rcx = y;\n        cmp(cpu.rax, cpu.rcx);\n        if above() { mov(&mut cpu.rax, cpu.rcx); }\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

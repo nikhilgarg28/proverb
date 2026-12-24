@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a store go through a shared borrow?",
+  "spec": [
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u64])\n    needs(@(0 < xs.len()))\n{\n    asm {\n        cpu.rdi = xs.ptr();\n        mov(cpu.rdi.mem(&mut xs[0]), 0);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`xs` is borrowed by `&` and cannot be lent by `&mut`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

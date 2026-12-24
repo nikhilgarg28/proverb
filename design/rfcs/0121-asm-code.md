@@ -1,0 +1,406 @@
+# RFC 0121: Asm code
+
+- **Status:** draft
+- **Issue:** issues/asm-code.md
+- **Supersedes:** none
+
+## Summary
+
+```
+let (sum, high) = asm {
+    cpu.rdx = x;
+    cpu.rcx = y;
+    cpu.rax = z;
+    mulx(&mut cpu.r9, &mut cpu.r8, cpu.rcx);    // mulx r9, r8, rcx
+    add(&mut cpu.rax, cpu.r8);                  // add rax, r8
+    (cpu.rax, cpu.r9)
+};
+```
+
+An `asm` block names the machine instructions to run and the registers they use.
+Each instruction is a function with a contract, an `asm fn`, so the checker
+proves asm code as it proves any other code. The compiler emits exactly the
+instructions written.
+
+One rule is new in kind: what a register holds follows the last write to it. The rest
+reuses places, borrows, `needs`, `gives` and kept bindings.
+
+Accepting this RFC authorizes [chapter 121](../../spec/121-proposed-asm-code.md): the
+two syntactic forms, the module `std::arch` with trusted instructions for
+x86-64 and aarch64, and the revisions of six existing rules listed at that chapter's
+end. It reverses no recorded decision.
+
+This PR is design only. Nothing here is built. A throwaway prototype
+applied the register rules to the programs named under "What was tried", and
+nothing else has run.
+
+## Motivation
+
+A compiler loses to a person in a few places again and again: carry chains, wide
+multiplication, vector code with shuffles, branch-free code that has to stay so,
+and loops whose registers are chosen by hand. Shipped libraries write these in
+assembly. We expect AI agents to write such code well, for a given CPU. In C and
+Rust it is a string that the compiler does not understand, inside `unsafe`.
+
+This is libgcrypt's addition of two big numbers. Its loop keeps the carry in the
+flag from round to round, which no C compiler does reliably:
+
+```
+fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)
+    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))
+{
+    asm {
+        cpu.rsi = a.ptr(); cpu.rdi = r.ptr(); cpu.rdx = b.ptr(); cpu.rcx = n;
+        lea(&mut cpu.rsi, cpu.rsi.index(cpu.rcx, 8));
+        lea(&mut cpu.rdi, cpu.rdi.index(cpu.rcx, 8));
+        lea(&mut cpu.rdx, cpu.rdx.index(cpu.rcx, 8));
+        neg(&mut cpu.rcx);
+        zero(&mut cpu.rax);                                     // xor eax, eax
+        let mut left: @(2^64 <= cpu.rcx + n) = _;               // no code
+        loop {
+            let i: Nat = cpu.rcx + n - 2^64;                    // this round's limb; no code
+            mov(&mut cpu.rax, cpu.rsi.index(cpu.rcx, 8).mem(&a[i]));
+            mov(&mut cpu.r10, cpu.rdx.index(cpu.rcx, 8).mem(&b[i]));
+            adc(&mut cpu.rax, cpu.r10);
+            mov(cpu.rdi.index(cpu.rcx, 8).mem(&mut r[i]), cpu.rax);
+            inc(&mut cpu.rcx);                                  // leaves the carry alone
+            if equal() { break; }                               // jne to the top
+            left = _;
+        }
+        mov(&mut cpu.rax, cpu.rcx);
+        adc(&mut cpu.rax, cpu.rax);
+        cpu.rax
+    }
+}
+```
+
+(`2^64` stands here for the number.) The machine code is the 13 instructions that
+libgcrypt ships. Every load and store is proved to be inside its slice. If someone puts an
+instruction between `adc` and the next round that changes the carry, reading the carry
+is an error, or its value is another one in the proof.
+
+## Design
+
+### Registers are places
+
+In an `asm` block, `cpu.rax` is a place, like a field of a struct. It is borrowed and
+named as one: `&mut cpu.rax` lends it to an instruction, and `let acc = &mut
+cpu.rax;` gives it a name. There is one `rax`, so ordinary borrowing already says
+that two values cannot be in it at once.
+
+`cpu` comes with the block, as `self` comes with a method. It is not a value. A
+program cannot store it, pass it on or make one, so registers never leave asm code.
+The stack pointer has no field.
+
+### What a register holds
+
+The type of `cpu.rax` is `Rax<T>`, where `T` is what it holds now. A write sets `T`:
+
+```
+cpu.rax = xs.ptr();                             // Rax<Ptr<u64>>
+mov(&mut cpu.rax, cpu.rax.mem(&xs[0]));         // Rax<u64>
+```
+
+A register starts with nothing readable, and a call may leave it so. Reading it
+then is an error that says why. This is how the compiler already treats `let x: u64;`,
+with the type added.
+
+A register has no tag, so an enum of what it may hold would need a run-time value that
+does not exist. The point in the program always knows. Three questions are left, and each
+has one answer.
+
+**An instruction reads another type.** The bits are what they are, so reading a
+`u64` as a `u32` or a `[u32; 4]` as a `[u8; 16]` is allowed and costs nothing. The value
+is what `transmute` of RFC 0111 gives. For a type like `bool`, not every byte is a
+value, so it takes a proof. No number is ever read as a pointer. This is implicit where a
+parameter asks for a type, because it happens at every ninth instruction in shipped x86-64
+code. A proof writes it out as `cpu.rax.read<u32>()`.
+
+**An instruction writes a part.** `Gpr<u32, 8>` is a register with a `u32` in its lowest
+bytes and zeros up to the 8th. That is what a 32-bit instruction leaves on x86-64 and
+aarch64. `Gpr<u8>` says that one byte is known and nothing about the others, which is what
+`mov8_low` leaves. A later read may use only the known bytes. The difference is in the
+signature of each instruction, so the language needs no table of CPU quirks.
+
+**Paths meet.** Where both leave the same type, it stays. Where the types differ, the bits
+that both know stay, as an unsigned integer. Where one path left nothing, nothing stays.
+
+### Instructions are functions
+
+```
+asm fn mulx(hi: &mut Gpr, lo: &mut Gpr, b: Place<u64>)
+    needs(a: Rdx<u64>, @Has(Bmi2))
+    gives(hi: Gpr<u64>, lo: Gpr<u64>, @(final!(lo) + final!(hi) * 2^64 === a * b));
+```
+
+- **`Gpr`** is any general register, chosen by the caller. Written without a type, the
+  function cannot read it before it writes it.
+- **`needs`** lists the registers that the instruction fixes, here `rdx`, and flags. A call
+  does not repeat them. There is only one `rdx`, so the call cannot find a wrong one.
+- **`gives`** says what each register holds afterwards. A register that `gives` leaves out
+  is scratch, and nobody can read it.
+
+A program's own `asm fn` looks the same and has a body:
+
+```
+asm fn mul_add(acc: &mut Gpr<u64>, hi: &mut Gpr, t: &mut Gpr, b: Gpr<u64>)
+    needs(a: Rdx<u64>, f: &mut Flags, @Has(Bmi2), @(a * b + acc < 2^64))
+    gives(hi: Gpr<u64>, @(final!(acc) === acc + a * b))
+{
+    mulx(&mut hi, &mut t, b);
+    add(&mut acc, t);
+}
+```
+
+It is proved once, for every choice of registers. It sees only the registers in its
+signature. A call puts the body in place: there is one form of call, no
+call instruction and nothing to choose. The cost is code size, and that an `asm fn`
+cannot call itself.
+
+`&`, `&mut` and no mark mean what they do elsewhere, with one addition that hardware
+needs. An instruction reads its inputs before it writes, so a register that it takes with no
+mark may also be one that it writes: `add(&mut cpu.rax, cpu.rax)`. A function with a body
+reads its inputs at any time, so there they are held for the whole call.
+
+### Operands and memory
+
+A register alone never gives access to memory. A memory operand is an address and a right:
+
+```
+mov(&mut cpu.rax, cpu.rdi.index(cpu.rcx, 8).at(16).mem(&xs[i]));    // mov rax, [rdi+rcx*8+16]
+```
+
+`&xs[i]` is an ordinary borrow. It emits nothing, its bound is proved, and so is that the
+address is that of `xs[i]`. A `Grant` can stand in the place of the borrow. So a pointer
+still means nothing without its permission, and a wrong address is a failed proof.
+
+`Value<T>` takes a register, a memory operand or a constant, `Place<T>` the first two. Where
+an instruction cannot encode a combination, its `needs` says so with a proposition that is
+decided by computing: `@one_memory(d, s)`, `@imm32(s)`, `@aligned(s, 16)`.
+
+A variable of the surrounding function, or stack data declared with `let` in asm code, can be
+an operand too: `add(&mut cpu.rax, s[0])`. The compiler places it and writes the address. Asm
+code never touches the stack pointer.
+
+### Control flow
+
+`if`, `loop`, `while`, `break`, `continue` and labels work as in ordinary code, and so do
+kept bindings, so loops are proved in the way the reader knows. Each becomes fixed jumps
+(`asm.flow`). A test is a *condition*, an instruction such as `equal()` or
+`below()` that is one conditional jump. `&&` would be two jumps, so it is written as
+two `if`s.
+
+### What asm code cannot do
+
+The list in `asm.code` is closed. Asm code calls only `asm fn`s, moves plain values in and
+out, and jumps. Whatever would make the compiler choose instructions is an error:
+operators, `match`, ordinary calls, destructors. All logical code is allowed, because it
+emits nothing.
+
+### Architectures and CPU features
+
+`std::arch::x86_64` and `std::arch::aarch64` hold the registers and instructions. Asm code
+finds them by name without a `use`, and code for another architecture is behind
+`#[cfg(target_arch = "..")]`. One ordinary function holds the contract, and each
+version has to meet it:
+
+```
+fn sum(xs: &[u32]) -> (r: u32) gives(@(r === total(xs))) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() { return sum_avx2(xs); }
+    #[cfg(target_arch = "aarch64")]
+    return sum_neon(xs);
+    ..                                          // the portable version
+}
+```
+
+`has_avx2()` proves `@Has(Avx2)`, which the AVX2 instructions need. A build for a CPU that
+always has it proves it without the test. So an unsupported instruction is a
+compile error and never a crash.
+
+### Exactly these instructions
+
+Between a block's first and last instruction the machine code is what is written, in that
+order (`asm.exact`). The compiler's own work, such as moves in and out and saving registers,
+stays outside. A block that runs is never removed, repeated or moved past another block.
+
+### Trust
+
+The contract of each instruction in `std::arch` is assumed. It is the one new thing to
+believe, together with the backend placing the code as `asm.exact` says. Accepting the RFC adds these
+rows to [the trust model](../TRUST.md):
+
+| ID | What it asserts | What would detect a violation |
+|---|---|---|
+| `trusted.instructions` | Each instruction of `std::arch` does what its contract says on every CPU with the features it needs, changes nothing that its signature does not name, never faults under its `needs`, and its text assembles to that instruction | Contracts generated from vendors' formal models where these exist (Arm publishes one); each contract run against the CPU on random and edge inputs |
+| `trusted.cpu-features` | `has_f()` answers for every CPU that the program may run on, and a target's features are there | Comparison with the operating system's own report |
+
+`trusted.backend` gains: placing a block's instructions unchanged with the registers
+they name, and keeping the code around them correct for what the block's signature
+changes.
+
+## What was tried
+
+**Shipped code against the rules.** A script followed every register and flag through
+3,068 x86-64 and 996 aarch64 functions of hand-written assembly from thirteen libraries, among them
+OpenSSL, libgcrypt, GMP, x264, libvpx, glibc and LuaJIT. It asks whether the
+register rules and control flow above can express the function. It
+proves nothing about memory.
+
+| Share of functions that fit | x86-64 | aarch64 |
+|---|---|---|
+| Each register read at exactly the type last written | 5% | 28% |
+| Also read at the instruction's type | 13% | 45% |
+| Also partial writes, and instructions with one register twice | 24% | 46% |
+| Also constants in memory | 43% | 46% |
+| Also loop labels | 49% | 53% |
+| Also rare code out of line | 54% | 55% |
+| Also other asm functions expanded in place, and C calls between blocks | 77% | 85% |
+
+The rest needs MMX or x87 (12% of x86-64), computed jumps (5% and 11%, mostly LuaJIT), jumps
+into the middle of a loop (3% and 4%), or a different stack, system calls and CPU modes
+(under 3% and 1%). The RFC leaves these out.
+
+**Whole routines.** Eight shipped routines were rewritten in this syntax and run through a
+prototype that applies the rules, writes the machine code, and turns the program into
+ordinary Proverb with stand-ins for the instructions, which the compiler then checked.
+
+| Routine | Machine code next to the shipped code | Every access in bounds |
+|---|---|---|
+| libgcrypt big-number add | same 13 instructions | proved, with raised search limits |
+| libgcrypt multiply and add | same 17 | proved, with raised search limits |
+| OpenSSL constant-time compare | one jump in place of a second `ret` | proved, with raised search limits |
+| OpenSSL AES, one block | same 16, except how the round count is read | proved |
+| OpenSSL negation for P-256 | same 28 | proved |
+| ChaCha rounds from one `asm fn` | not compared | proved |
+| libvpx 16 by 16 SAD | same, without two sign extensions | not proved: products of row and stride |
+| libgcrypt add for aarch64 | same 24 | not checked: needs loop labels |
+
+The seven x86-64 routines agree with C on 200,000 random inputs. What they compute is not
+proved. Twenty-four wrong programs, one for each rule, were all refused.
+
+**What it showed about proof search.** Each instruction adds the facts of its contract, flags
+included. Today's search stops at 32 facts and 32 unknowns, which a loop of 13 instructions
+reaches. In a test of straight-line code, 25 loads from one slice were proved and 50 were not,
+while 400 additions checked in half a second. The build has to let facts about overwritten
+registers go, and choose facts by what the goal mentions, before large blocks are practical.
+
+## Rules
+
+| Rule | Examples |
+|---|---|
+| `syntax.asm` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/trait-member.reject.json` |
+| `asm.code` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/ordinary-arithmetic.reject.json`, `litmus-packages/asm-code/ordinary-call.reject.json` |
+| `asm.proof` | `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/proof-inside.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/proof-names-unreadable.reject.json` |
+| `asm.arch` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/arch-other-register.reject.json` |
+| `asm.arch.has` | `litmus-packages/asm-code/feature-tested.accept.json`, `litmus-packages/asm-code/feature-unproved.reject.json` |
+| `asm.cpu` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/arch-other-register.reject.json`, `litmus-packages/asm-code/cpu-as-a-value.reject.json`, `litmus-packages/asm-code/stack-pointer.reject.json` |
+| `asm.reg.type` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/register-type-of-a-local.reject.json` |
+| `asm.reg.contents` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/proof-names-unreadable.reject.json`, `litmus-packages/asm-code/read-empty.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
+| `asm.reg.read` | `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/number-as-pointer.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json` |
+| `asm.reg.join` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/scratch-across-rounds.reject.json`, `litmus-packages/asm-code/written-on-one-path.reject.json` |
+| `asm.move` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/move-out-to-a-variable.accept.json`, `litmus-packages/asm-code/move-an-array.reject.json` |
+| `asm.stack` | `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/stack-data-unwritten.reject.json` |
+| `asm.block` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/return-from-a-block.reject.json` |
+| `asm.block.gives` | `litmus-packages/asm-code/block-exports-a-fact.accept.json`, `litmus-packages/asm-code/block-keeps-its-facts.reject.json` |
+| `asm.fn` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/asm-fn-as-a-value.reject.json`, `litmus-packages/asm-code/outside-the-signature.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
+| `asm.fn.needs` | `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/carry-lost.reject.json`, `litmus-packages/asm-code/fixed-register-missing.reject.json` |
+| `asm.fn.gives` | `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/broken-promise.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json`, `litmus-packages/asm-code/scratch-after-the-call.reject.json` |
+| `asm.fn.expand` | `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/expands-to-itself.reject.json` |
+| `asm.operand` | `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/large-constant.reject.json` |
+| `asm.operand.fits` | `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/two-memory-operands.reject.json` |
+| `asm.operand.order` | `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/input-changed-inside.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
+| `asm.mem.address` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
+| `asm.mem.right` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/no-right-to-memory.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
+| `asm.cond` | `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/condition-joined.reject.json` |
+| `asm.flow` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/condition-joined.reject.json` |
+| `asm.flow.unlikely` | `litmus-packages/asm-code/unlikely-out-of-line.accept.json`, `litmus-packages/asm-code/other-hint.reject.json` |
+| `asm.exact` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/carry-lost.reject.json` |
+| `asm.instr` | `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/own-instruction.reject.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
+
+Every case is for an x86-64 build with the features every such CPU has, unless its
+source selects another. `asm.exact` is about machine code, which these cases cannot show; the build
+tests it by comparing the instructions of an object file with the source.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | Register types exist only in signatures of `asm fn`s. An `asm fn` is an item with visibility and generics, not a value, and not a trait member. A block has an ordinary type. |
+| Contracts, logic and proofs | Asm code is proved by ordinary means. `needs` finds a register by its type. `addr!(p)` is about a place and is allowed only in asm code, since a logic function of a value cannot know an address. |
+| Ownership and permissions | Registers borrow as struct fields do. Memory is reached only through a borrow or a permission. Values that are not plain cannot enter a register. |
+| Erasure and runtime behavior | Logical code and rights erase. The rest is emitted as written. |
+| Modules, compilation and caching | A body is checked once, at its declaration. As with a generic function, code that calls an `asm fn` is compiled again when its body changes, and not checked again. Checking depends on the target's architecture and features. `std` is prebuilt for one target today and needs a prebuilt copy for each target first. |
+| Constants | Evaluating a constant that reaches asm code is an error. |
+| C interoperability | None. A C call stands between two blocks. A block may stand in an exported function. |
+| Diagnostics | An unreadable register names the write, call or path that left it so. A read of too many bytes names both counts. |
+| Loop labels (RFC 0097, draft) | Asm code uses its labels. Without them, about 6% of the scanned functions do not fit. A block is not left by a label outside it. |
+| Fixed layouts and transmute (RFC 0111, proposed) | `asm.reg.read` and `asm.mem.right` use its classes and `transmute.value`. |
+| Optimization hints (RFC 0096, PR 366, proposed) | It changes two of its rules. An asm block's layout is fixed, so its `hint.condition` does not apply in asm code, except that `unlikely` moves a branch out of line, and there it is exact and not a preference (`asm.flow.unlikely`). Its `hint.function` does not apply to an `asm fn`, which is always expanded in place. `asm.flow.unlikely` waits for that RFC. Hints stay useful for ordinary code. |
+| Machine model (RFC 0082) | It is sequential, so instructions that order memory between threads, atomic ones and non-temporal stores wait for a model with threads. |
+| Trust model and Lean model | Two new trusted rows and a wider `trusted.backend`, above. The core gains asm blocks with register places, whose contents change type, and the checks of `asm.reg.*`, `asm.operand.order` and `asm.fn.gives`. The elaborator stays untrusted: the core checker itself decides what each register holds. The Lean model comes first. A spike (PR 439) proved, for a small machine and an earlier form of this design, that asm code changes nothing it was not lent and that registers may be chosen late. |
+
+## Alternatives
+
+- **Intrinsics and hints only.** Each instruction as an ordinary function, with
+  registers left to the compiler, as C and Rust have. Flags cannot pass from one call to the
+  next, and compilers may replace the instructions. In one of our tests clang replaced four AVX2
+  intrinsics with other instructions.
+- **A string of assembly with a trusted contract**, as in Rust and C. It is the smallest to
+  build, and proves nothing. A register that the block forgets to list breaks the code
+  around it without a warning in all of Rust, C, C++ and Zig, which we tried.
+- **Only blocks, no `asm fn`.** Instructions would still be functions with registers in their
+  signatures, and pieces that keep flags alive could not be shared.
+- **Any code in a block, with the compiler choosing registers for the ordinary lines.** A small edit to
+  such a line can change the flags or the registers around it. It can be added later.
+- **An enum of what a register holds.** The tag would exist only in proofs, each read would
+  need a proof of which it is, and the point in the program already decides it.
+- **Contents as plain bits, with their meaning only in facts.** Every vector instruction then needs a
+  conversion in its contract, and every load needs a fact to say what was loaded.
+- **`let a: Rax<u64> = x;`**, where a register is declared as a variable. It needs a rule against
+  two variables in one register, which places give for free.
+- **A separate name for each width**, `cpu.eax` beside `cpu.rax`. Two names for one place need a
+  rule about which pairs overlap.
+- **Letting an author say "any free register".** An `asm fn` can, with `Gpr`. In a block it would
+  help when a program is changed. It can be added without changing these rules.
+
+## Prior art
+
+- **[Rust inline assembly](https://doc.rust-lang.org/reference/inline-assembly.html)** and
+  [GCC's](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html): a block of text with lists of
+  inputs, outputs and clobbers that the compiler believes. We take the placement of a block in
+  a function, and derive the lists from contracts.
+- **[Jasmin](https://github.com/jasmin-lang/jasmin)**: one variable is one register, loops and
+  functions are structured, and compilation keeps the instructions. It is a separate language,
+  with proofs in EasyCrypt.
+- **[Typed assembly language](https://www.cs.cornell.edu/talc/papers.html)**: the type of a register
+  changes with each instruction, and code states what registers hold where it is entered. This
+  is the source of `asm.reg.contents`.
+- **[Vale](https://www.microsoft.com/en-us/research/publication/vale-verifying-high-performance-cryptographic-assembly-code/)**: verified assembly with contracts on
+  instructions, written in Dafny and F\*. It shows that ordinary proof search handles such code, and
+  what its size costs.
+- **[Arm's machine-readable architecture](https://alastairreid.github.io/ARM-v8a-xml-release)**
+  and [Sail](https://www.cl.cam.ac.uk/~pes20/sail/sail-popl2019.pdf): formal instruction semantics to generate
+  contracts from.
+
+## Unresolved questions
+
+The owner's choices are on [asm-code](../../issues/asm-code.md), each with a recommendation. The RFC is
+written for the recommended ones, and they block the build.
+
+Implementation, each step a PR of its own after acceptance:
+
+1. The Lean model: register places, contents, joins, operands, expansion.
+2. One prebuilt `std` for each target, and `std::arch` with its register types.
+3. Parser, resolution and types, with their reference models.
+4. Core and elaboration, and the proof search work named above.
+5. The LLVM backend: a block whose registers are all named is one opaque inline assembly
+   statement, with the lists taken from the checked code, so no assembler of our own is needed. Then the C
+   backend in the same way. The development backend has no assembler and may use LLVM for
+   functions with asm code.
+6. Instructions in order of use. On x86-64 the first 300 mnemonics cover 71% of the scanned
+   functions, on aarch64 the first 200 cover 83%.
+
+Verification: the cases above once they parse, the Lean and Rust checkers compared on random asm code,
+every instruction's contract run against hardware, the eight routines compiled and compared with their shipped
+instructions, and `xtask bench` for blocks of 25 to 400 instructions.

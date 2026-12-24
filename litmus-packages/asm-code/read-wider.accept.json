@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, is a `u32` that `mov32` wrote readable as a `u64`, since the upper half is then 0?",
+  "spec": [
+    "asm.reg.read",
+    "asm.fn.gives"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn widen(x: u32) -> (r: u64)\n    gives(@(r === x))\n{\n    asm {\n        cpu.rcx = x;\n        mov32(&mut cpu.rax, cpu.rcx);\n        cpu.rax.read<u64>()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

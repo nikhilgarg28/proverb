@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may one register hold a pointer and later a number?",
+  "spec": [
+    "asm.reg.contents",
+    "asm.mem.right",
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn first(xs: &[u64]) -> (r: u64)\n    needs(@(0 < xs.len()))\n    gives(@(r === xs[0]))\n{\n    asm {\n        cpu.rax = xs.ptr();\n        mov(&mut cpu.rax, cpu.rax.mem(&xs[0]));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may `add` take a constant that its encoding has no room for?",
+  "spec": [
+    "asm.operand.fits",
+    "asm.operand"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        add(&mut cpu.rax, 4294967296);\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`add` needs `imm32(s)`, and 4294967296 does not fit"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

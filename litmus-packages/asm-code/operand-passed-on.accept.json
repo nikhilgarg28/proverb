@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an `asm fn` hand its operand to an instruction if it asks for what that one needs?",
+  "spec": [
+    "asm.operand",
+    "asm.operand.fits"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn add_wide(lo: &mut Gpr<u64>, hi: &mut Gpr<u64>, s: Value<u64>)\n    needs(f: &mut Flags, @imm32(s))\n    gives(f.carry: Carry<bool>,\n          @(final!(lo) + final!(hi) * 18446744073709551616\n                + num(final!(f.carry)) * 340282366920938463463374607431768211456\n            === lo + hi * 18446744073709551616 + s))\n{\n    add(&mut lo, s);\n    adc(&mut hi, 0);\n}\nfn f(x: u64, y: u64) -> (lo: u64, hi: u64)\n    gives(@(lo + hi * 18446744073709551616 === x + y))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rdx = 0;\n        add_wide(&mut cpu.rax, &mut cpu.rdx, y);\n        (cpu.rax, cpu.rdx)\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

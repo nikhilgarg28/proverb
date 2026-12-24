@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, can libgcrypt's `_gcry_mpih_add_n` be written with its carry kept in the flag from round to round?",
+  "spec": [
+    "asm.exact",
+    "asm.flow",
+    "asm.mem.right",
+    "asm.mem.address",
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)\n    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))\n{\n    asm {\n        cpu.rsi = a.ptr();\n        cpu.rdi = r.ptr();\n        cpu.rdx = b.ptr();\n        cpu.rcx = n;\n        lea(&mut cpu.rsi, cpu.rsi.index(cpu.rcx, 8));\n        lea(&mut cpu.rdi, cpu.rdi.index(cpu.rcx, 8));\n        lea(&mut cpu.rdx, cpu.rdx.index(cpu.rcx, 8));\n        neg(&mut cpu.rcx);\n        zero(&mut cpu.rax);\n        let mut left: @(18446744073709551616 <= cpu.rcx + n) = _;\n        loop {\n            let i: Nat = cpu.rcx + n - 18446744073709551616;\n            mov(&mut cpu.rax, cpu.rsi.index(cpu.rcx, 8).mem(&a[i]));\n            mov(&mut cpu.r10, cpu.rdx.index(cpu.rcx, 8).mem(&b[i]));\n            adc(&mut cpu.rax, cpu.r10);\n            mov(cpu.rdi.index(cpu.rcx, 8).mem(&mut r[i]), cpu.rax);\n            inc(&mut cpu.rcx);\n            if equal() { break; }\n            left = _;\n        }\n        mov(&mut cpu.rax, cpu.rcx);\n        adc(&mut cpu.rax, cpu.rax);\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may asm code keep a value in stack data and read it back?",
+  "spec": [
+    "asm.stack",
+    "asm.operand"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn spill(x: u64, y: u64) -> (r: u64)\n    needs(@(x < 100), @(y < 100))\n    gives(@(r === x + y))\n{\n    asm {\n        let mut s: [u64; 2];\n        cpu.rax = x;\n        mov(&mut s[0], cpu.rax);\n        mov(&mut cpu.rax, y);\n        add(&mut cpu.rax, s[0]);\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
