@@ -208,19 +208,13 @@ impl<'a> Differ<'a> {
     /// Whether what else is rewritten does not depend on the declaration's
     /// text, but for what is generated for it.
     fn apart(&self, file: File<'_>, item: Node<'_>) -> Option<()> {
-        let shared = item.subtree().any(|n| match n.kind() {
-            Kind::ClosureType => true,
-            Kind::Ident => self.trace.shares(file.text(n)),
-            _ => false,
-        });
-        (!shared).then_some(())
+        (!self.trace.joins(item, |name| file.text(name))).then_some(())
     }
 }
 
 /// Whether a declaration writes a callback or the type of one.
 pub(super) fn has_callbacks(item: Node<'_>) -> bool {
-    let callback = |n: Node<'_>| matches!(n.kind(), Kind::ClosureExpr | Kind::ClosureType);
-    item.subtree().any(callback)
+    item.callbacks().next().is_some()
 }
 
 /// A declaration of the new source, and what was copied for it.

@@ -81,6 +81,14 @@ impl Trace {
         shares(self, name, 8)
     }
 
+    /// Whether a declaration can be expanded together with others: it has a
+    /// callback type, or names something that is.
+    fn joins<'t>(&self, item: Node<'t>, text: impl Fn(Node<'t>) -> &'t str) -> bool {
+        let mut callbacks = item.callbacks();
+        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
+        callbacks.any(|n| n.kind() == Kind::ClosureType) || names.any(|n| self.shares(text(n)))
+    }
+
     /// Record the import aliases of a file.
     fn alias(&mut self, file: &FileInput) {
         let (parsed, text) = (&file.parsed, &file.text);
@@ -121,14 +129,12 @@ impl Trace {
         if callbacks::crowds(source) {
             return Some(false);
         }
-        Some(item.subtree().all(|n| match n.kind() {
-            Kind::ClosureExpr | Kind::ClosureType => false,
-            Kind::Ident => {
-                let name = n.span().start - span.start..n.span().end - span.start;
-                !self.shares(&source[name.start as usize..name.end as usize])
-            }
-            _ => true,
-        }))
+        let name = |n: Node<'_>| {
+            let name = n.span().start - span.start..n.span().end - span.start;
+            &source[name.start as usize..name.end as usize]
+        };
+        let mut names = item.subtree().filter(|n| n.kind() == Kind::Ident);
+        Some(!splice::has_callbacks(item) && !names.any(|n| self.shares(name(n))))
     }
 }
 

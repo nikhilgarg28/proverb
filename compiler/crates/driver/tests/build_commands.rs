@@ -7984,6 +7984,82 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// A proof is found again when an edit changes a strategy that it runs, or a
+/// definition that the strategy opens. The closures of proofs are no
+/// callbacks, so none of these edits expands anything.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"found\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let base = [
+        ("RUNS", "g.linear()"),
+        ("SMALL", "n < 10"),
+        ("OPENS", "g.open(names!(small)).linear()"),
+        ("VALUE", "7u32"),
+    ];
+    let program = |edit: Option<(&str, &str)>| {
+        let text = "use std::proof::{Goal, Proof};
+            logic fn runs(g: Goal) -> Option<Proof> { RUNS }
+            logic fn finds(g: Goal) -> Option<Proof> { runs(g) }
+            logic fn small(n: Nat) -> Prop { SMALL }
+            logic fn weaker(a: Nat, _h: @(a < 3)) -> @(a <= 3) { prove!(_) by finds }
+            fn last() -> u32 {
+                let k = 5u32;
+                let _h: @(small(k)) = prove!(_) by |g: Goal| OPENS;
+                k
+            }
+            fn other() -> u32 { VALUE }
+            #[test] fn report() -> Result<(), u32> { Err(last().wrapping_mul(other())) }"
+            .to_owned();
+        let pieces = base.iter().map(|&(name, piece)| match edit {
+            Some((edited, piece)) if edited == name => (name, piece),
+            _ => (name, piece),
+        });
+        pieces.fold(text, |text, (name, piece)| text.replace(name, piece))
+    };
+    let none = Some(("RUNS", "Option::None"));
+    let tries =
+        "match g.linear() { Option::Some(p) => Option::Some(p), Option::None => Option::None }";
+    let tries = Some(("RUNS", tries));
+    for (i, (edit, says)) in [
+        (None, Ok(35)),
+        (Some(("VALUE", "8u32")), Ok(40)),
+        (none, Err("a <= 3")),
+        (None, Ok(35)),
+        (Some(("SMALL", "n < 5")), Err("5 < 5")),
+        (Some(("SMALL", "n < 6")), Ok(35)),
+        (Some(("OPENS", "g.linear()")), Err("small(5)")),
+        (None, Ok(35)),
+        (tries, Ok(35)),
+        (none, Err("a <= 3")),
+        (Some(("VALUE", "9u32")), Ok(45)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/lib.prvb", program(edit));
+        let (events, done) = request();
+        let shown = format!("revision {i}, {edit:?}: {events:?}");
+        match says {
+            Ok(code) => {
+                let report = events.iter().find(|e| e["event"] == "finished");
+                let report = report.unwrap_or_else(|| panic!("{shown}"));
+                assert_eq!(report["code"], code, "{shown}");
+            }
+            Err(goal) => assert!(shown.contains(goal) && shown.contains("P0312"), "{shown}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        assert_eq!(revision_counts(stages, "callback-expansion"), [], "{shown}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// Declarations of each kind that lean on each other's headers.
 #[cfg(feature = "kv")]
 const DECLARED_PROGRAM: &str = r#"

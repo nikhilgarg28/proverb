@@ -206,6 +206,44 @@ impl TokenEdit {
     }
 }
 
+/// The callback literals and callback types among some rows, in order. A
+/// closure in logic is a function or a proof there, and never a callback.
+fn callbacks(row: impl Fn(u32) -> Elem, rows: std::ops::Range<u32>) -> impl Iterator<Item = u32> {
+    let mut at = rows.start;
+    std::iter::from_fn(move || {
+        while at < rows.end {
+            let (i, e) = (at, row(at));
+            at = if is_logic(&row, i, e) { e.next } else { i + 1 };
+            if matches!(e.kind, Kind::ClosureExpr | Kind::ClosureType) {
+                return Some(i);
+            }
+        }
+        None
+    })
+}
+
+/// Whether everything in the node at `i` is logic, whatever stands around it.
+fn is_logic(row: impl Fn(u32) -> Elem, i: u32, e: Elem) -> bool {
+    match e.kind {
+        Kind::ProofType
+        | Kind::ProveExpr
+        | Kind::AssumeExpr
+        | Kind::UnfoldExpr
+        | Kind::QuantExpr
+        | Kind::RewriteStmt => true,
+        // `logic` stands before the keyword of the declaration
+        Kind::FnItem | Kind::ConstItem => {
+            let children = std::iter::successors(Some(i + 1), |&at| Some(row(at).next));
+            let mut children = children
+                .take_while(|&at| at < e.next)
+                .map(|at| row(at).kind);
+            children.find(|kind| matches!(kind, Kind::Logic | Kind::Fn | Kind::Const))
+                == Some(Kind::Logic)
+        }
+        _ => false,
+    }
+}
+
 /// The base tree and its address directory are immutable. Every replaced
 /// function has one current, declaration-relative slice. No patch points
 /// to an older slice or requires walking a chain of revisions.
@@ -905,21 +943,18 @@ impl Tree {
     /// Whether the tree has a callback literal or a callback type. A new
     /// revision looks only at the functions that were replaced.
     pub fn has_callbacks(&self) -> bool {
-        let callback = |e: &Elem| matches!(e.kind, Kind::ClosureExpr | Kind::ClosureType);
+        let any = |rows: &[Elem]| callbacks(|i| rows[i as usize], 0..rows.len() as u32).next();
         let Some(base) = self.elems.base() else {
-            return self.flat().iter().any(callback);
+            return any(self.flat()).is_some();
         };
         let found = self.shared.callbacks.get_or_init(|| {
-            (0..)
-                .zip(base.iter())
-                .filter(|(_, e)| callback(e))
-                .map(|(i, _)| i)
-                .collect()
+            let rows = 0..base.len() as u32;
+            callbacks(|i| base[i as usize], rows).collect()
         });
         match self.elems.edited() {
             None => !found.is_empty(),
             Some(edited) => {
-                edited.regions.iter().any(|r| r.elems.iter().any(callback))
+                edited.regions.iter().any(|r| any(&r.elems).is_some())
                     || found.iter().any(|&i| !edited.replaces(i))
             }
         }
@@ -1297,6 +1332,13 @@ impl<'t> Node<'t> {
     pub fn subtree(self) -> impl Iterator<Item = Node<'t>> {
         let mut cursor = self.cursor();
         (self.index..self.next()).map(move |i| cursor.at(i))
+    }
+
+    /// The callback literals and callback types in this node, in order.
+    pub fn callbacks(self) -> impl Iterator<Item = Node<'t>> {
+        let mut cursor = self.cursor();
+        let row = move |i| self.tree.element(i);
+        callbacks(row, self.index..self.next()).map(move |i| cursor.at(i))
     }
 
     #[inline]

@@ -381,6 +381,33 @@ mod tests {
     }
 
     #[test]
+    fn closures_in_logic_are_no_callbacks() {
+        let logic = [
+            "logic fn f() -> Nat { g(|y: Nat| y) }",
+            "pub logic fn f(p: |Nat| -> Nat) -> Nat { p(1) }",
+            "fn f() { let h: @(p) = prove!(_) by |g: Goal| g.check(); }",
+            "impl S { fn a() {} logic fn f() -> Nat { g(|y: Nat| y) } }",
+        ];
+        for text in logic {
+            assert!(!parse_direct_captures(text).tree.has_callbacks(), "{text}");
+            let mut parsed = parse_direct_captures(&format!("{text} fn k() {{ }}"));
+            let mut before = format!("{text} fn k() {{ }}");
+            for (body, found) in [("m(|y| y)", true), ("m(1u32)", false)] {
+                let next = format!("{text} fn k() {{ {body} }}");
+                parsed = reparse_module(&before, &parsed, &next).unwrap();
+                let tree = &parsed.tree;
+                assert_eq!(tree.has_callbacks(), found, "{next}");
+                assert_eq!(
+                    tree.root().callbacks().count(),
+                    usize::from(found),
+                    "{next}"
+                );
+                before = next;
+            }
+        }
+    }
+
+    #[test]
     fn captures_in_an_edited_body_parse_as_in_a_whole_file() {
         let text = "fn f(x: u32) { g(x) }\nfn g(x: u32) {}\n";
         let old = parse_direct_captures(text);

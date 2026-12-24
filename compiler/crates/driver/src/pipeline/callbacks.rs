@@ -918,8 +918,7 @@ pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec
         let tree = tree(file);
         let mut sites = Vec::new();
         if tree.has_callbacks() {
-            let callback = |n: &Node<'_>| matches!(n.kind(), K::ClosureExpr | K::ClosureType);
-            sites.extend(tree.all().filter(callback).map(|n| n.index()));
+            sites.extend(tree.root().callbacks().map(|n| n.index()));
         }
         if !declares.is_empty() {
             let uses = &resolved.files[file.0 as usize].uses;

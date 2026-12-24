@@ -224,11 +224,7 @@ impl Expansion {
             if !places.iter().any(inside) && (hit.is_empty() || !made()) {
                 continue;
             }
-            let shares = |n: Node<'_>| {
-                n.kind() == Kind::ClosureType
-                    || n.kind() == Kind::Ident && self.trace.shares(source.text(n))
-            };
-            if item.subtree().any(shares) {
+            if self.trace.joins(item, |name| source.text(name)) {
                 return None;
             }
             owners.push(item.span().start);
