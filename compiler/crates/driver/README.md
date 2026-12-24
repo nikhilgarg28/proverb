@@ -260,8 +260,11 @@ forwarding edges with the requesting target and manifest table. Use
 `--test` to compare the production and test graphs, or `--json` for structured
 output.
 
-`proverb test` checks production targets independently, then checks unit and
-integration targets with cfg(test), including when listing or filtering tests.
+`proverb test` checks unit and integration targets with cfg(test) and runs
+the selected tests. After their results it checks the production targets
+independently, including when listing or filtering tests. A mistake there
+fails the command. If a target with tests has an error, the command stops
+at it. A diagnostic that several targets have is printed once.
 The runner builds one executable per target and invokes selected tests in
 fresh children. A passing test needs a successful outcome and exit. The
 runner finishes the selected tests in a failing target. Use `--no-fail-fast` to
@@ -305,8 +308,8 @@ manifest source and the existing logical `unfold!(...)` form.
 ## Chapter 13 test execution
 
 `proverb test` elaborates the generated report wrappers in their
-own modules. The compiler checks production and test feature unions before
-applying filters. It checks each report's two fields and retains the verified
+own modules. The compiler checks a test target as a whole before it applies
+filters, and production targets after the results. It checks each report's two fields and retains the verified
 runtime interface for root selection. A selected static brings its stored
 function addresses into the executable closure.
 
@@ -587,8 +590,8 @@ flag indicates a page update, which can also require a validation scan.
 reparses. `parse-files` also counts full file parses among misses.
 
 Each request reads the manifests and checks the requested source snapshot. Separate sessions
-check production and test feature unions before filtering. The driver
-keeps the term store, raw elaborated declarations, checked solutions,
+check test targets before filtering, and production targets after the
+results. The driver keeps the term store, raw elaborated declarations, checked solutions,
 lowered instances and verified interface per target. Dropping a target
 releases its session. At 64 store layers the driver replaces the target's
 term store to bound the cost of searching past revisions. This restarts
@@ -723,8 +726,9 @@ for subsequent edits. Only a missing page
 or one with fewer than half its eligible inputs matching is repacked.
 Pages above 1 MiB are skipped. A warm target bypasses the page directory.
 
-The first load of a test target can seed its portable body directory
-from the corresponding production target. Both use the same item
+The first load of a production target can seed its portable body directory
+from the corresponding test target, or the other way round in a session
+that starts from saved edits. Both use the same item
 namespace in the database. Each lookup checks the archive, declaration, content and
 current dependency answers, then decodes in the test namespace. The
 sibling supplies no numbered exports, source positions, signature tables
@@ -857,8 +861,8 @@ bodies), `erased-instance` (including library instances), `linked-instance`
 (functions relocated into the current image), `verified-type-table`
 (reuse of the runtime type index and layout cycle checks), `verified-foreign`
 (reuse of the C interface and export checks) and `verified-interface`
-(one per target). A first test build can report reused erased instances
-from its production sibling. Only frozen library functions at
+(one per target). A first build of several test targets can report reused
+erased instances from one before. Only frozen library functions at
 store-independent arguments can cross this boundary. Both targets check
 their own program and link their own image.
 

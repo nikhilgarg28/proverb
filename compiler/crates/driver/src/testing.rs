@@ -595,7 +595,8 @@ After --: [FILTER ...] --exact --skip FILTER --list --ignored --include-ignored
 \
   --test-threads N --timeout D
 
-After the results it checks the code that no chosen test reaches, as `check` does.
+After the results it checks the library without its tests, and the code that no
+chosen test reaches, as `check` does.
 ";
 
 fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), String> {
@@ -799,21 +800,22 @@ fn overlap<T: Send>(
     let mut prod = production.clone();
     prod.threads = workers - test.threads;
     let mut work = timings.sibling();
+    let mut diagnostics = pipeline::Diagnostics::new();
     thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(8 << 20)
             .spawn_scoped(scope, move || {
                 work.mark("start");
-                let outcome = pipeline::Diagnostics::collect(|| load(&test, &mut work));
+                let outcome = diagnostics.collect(|| load(&test, &mut work));
                 work.mark("test-load");
-                (outcome, work)
+                (outcome, diagnostics, work)
             });
         let Ok(worker) = worker else {
             verify(production, timings)?;
             return Ok(None);
         };
         let production = verify(&prod, timings);
-        let ((outcome, diagnostics), work) = worker.join().expect("test frontend panicked");
+        let (outcome, diagnostics, work) = worker.join().expect("test frontend panicked");
         production?;
         timings.join_sibling(work);
         diagnostics.publish();
@@ -821,32 +823,183 @@ fn overlap<T: Send>(
     })
 }
 
+/// Loads the targets of one command.
+struct Loader<'a> {
+    resolution: &'a Resolution,
+    flags: &'a HarnessOptions,
+    inputs: Vec<PathBuf>,
+    /// Shared only across adjacent loads. A live target keeps its own
+    /// successful graph inputs even if a sibling has different generics.
+    growth: Option<proverb_core::generics::chapter13::GrowthSession>,
+}
+
+impl Loader<'_> {
+    fn load(
+        &mut self,
+        (graph, root): (&PackageGraph, usize),
+        options: &Options,
+        timings: &mut Timings,
+        live: Option<&mut Session>,
+    ) -> Result<Target> {
+        let package = PackageInput {
+            resolution: self.resolution,
+            graph,
+            root,
+        };
+        let key = Key::new(options, &package);
+        let loaded = pipeline::load_in(
+            options,
+            timings,
+            &mut self.inputs,
+            Some(package),
+            live.map(|session| (Some(self.flags), &mut session.target(&key).frontend)),
+            self.growth.as_mut(),
+            pipeline::Consumer::TestRunner,
+        )?;
+        Ok(Target::new(loaded, Some(key), options.clone()))
+    }
+
+    /// Load the targets with their tests, each to run in its directory.
+    fn tests(
+        &mut self,
+        targets: Vec<(Options, PathBuf)>,
+        timings: &mut Timings,
+        mut live: Option<&mut Session>,
+    ) -> Result<Vec<Pending>> {
+        if targets.is_empty() {
+            return Ok(vec![]);
+        }
+        let (configs, directories): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
+        let graph = PackageGraph::load(&configs, self.resolution)?;
+        timings.mark("test-graph");
+        let mut pending = vec![];
+        for (root, (config, directory)) in configs.iter().zip(directories).enumerate() {
+            let live = live.as_deref_mut();
+            let target = self.load((&graph, root), config, timings, live)?;
+            timings.mark("test-load");
+            pending.push(Pending { target, directory });
+        }
+        Ok(pending)
+    }
+
+    /// Load and check the targets as others use them, without their tests.
+    fn production(
+        &mut self,
+        configs: &[Options],
+        timings: &mut Timings,
+        mut live: Option<&mut Session>,
+    ) -> Result<Vec<Target>> {
+        if configs.is_empty() {
+            return Ok(vec![]);
+        }
+        let graph = PackageGraph::load(configs, self.resolution)?;
+        timings.mark("production-graph");
+        let mut checked = vec![];
+        for (root, config) in configs.iter().enumerate() {
+            let mut target = self.load((&graph, root), config, timings, live.as_deref_mut())?;
+            timings.mark("production-load");
+            let live = live.as_deref_mut();
+            check(&mut target, config, timings, live, None, self.flags)?;
+            timings.mark("production-check");
+            checked.push(target);
+        }
+        Ok(checked)
+    }
+
+    /// Both targets of a library in a pinned revision. Production comes
+    /// first: the test target is restored from the pages that it has read.
+    /// The latter is still to load where the two cannot overlap.
+    fn pinned(
+        &mut self,
+        config: &Options,
+        (test, directory): (&Options, &Path),
+        timings: &mut Timings,
+        session: &mut Session,
+    ) -> Result<(Target, Option<Pending>)> {
+        let graph = PackageGraph::load(std::slice::from_ref(config), self.resolution)?;
+        timings.mark("production-graph");
+        let mut target = self.load((&graph, 0), config, timings, Some(session))?;
+        timings.mark("production-load");
+        // Keep serial and audit paths intact.
+        let fork = proverb_work::workers(config.threads) > 1
+            && !config.verify_incremental
+            && !config.types
+            && !config.core
+            && config.trust_report.is_none()
+            && std::env::var_os("PROVERB_WIDE_READS").is_none();
+        let mut frontend = fork.then(|| {
+            let key = target.key.as_ref().expect("a target of a package");
+            session.fork(key)
+        });
+        let flags = self.flags;
+        let mut verify = |options: &Options, timings: &mut Timings| {
+            let live = Some(&mut *session);
+            check(&mut target, options, timings, live, None, flags)?;
+            timings.mark("production-check");
+            Ok::<_, Failure>(())
+        };
+        let Some(frontend) = &mut frontend else {
+            verify(config, timings)?;
+            return Ok((target, None));
+        };
+        let result = overlap(config, test, timings, verify, |test, work| {
+            let graph = PackageGraph::load(std::slice::from_ref(test), self.resolution)?;
+            work.mark("test-graph");
+            let package = PackageInput {
+                resolution: self.resolution,
+                graph: &graph,
+                root: 0,
+            };
+            let key = Key::new(test, &package);
+            let loaded = pipeline::load_in(
+                test,
+                work,
+                &mut self.inputs,
+                Some(package),
+                Some((Some(flags), frontend)),
+                self.growth.as_mut(),
+                pipeline::Consumer::TestRunner,
+            )?;
+            Ok((loaded, key))
+        });
+        // A rejected speculative request cannot seed a later edit.
+        if result.is_err() {
+            session.modules.finish(true);
+        }
+        let pending = result?.map(|(loaded, key)| {
+            std::mem::swap(&mut session.target(&key).frontend, frontend);
+            Pending {
+                target: Target::new(loaded, Some(key), test.clone()),
+                directory: directory.to_owned(),
+            }
+        });
+        Ok((target, pending))
+    }
+}
+
 fn run(
+    options: &Options,
+    flags: &HarnessOptions,
+    timings: &mut Timings,
+    live: Option<&mut Session>,
+) -> Result<bool> {
+    pipeline::once(|| run_targets(options, flags, timings, live))
+}
+
+fn run_targets(
     options: &Options,
     flags: &HarnessOptions,
     timings: &mut Timings,
     mut live: Option<&mut Session>,
 ) -> Result<bool> {
-    let mut inputs = Vec::new();
     if let Some(directory) = &options.standard {
-        let loaded = pipeline::load(
-            options,
-            timings,
-            &mut inputs,
-            None,
-            pipeline::Consumer::Complete,
-        )?;
-        return run_loaded(
-            vec![Pending {
-                target: Target::new(loaded, None, options.clone()),
-                directory: directory.parent().unwrap().to_owned(),
-            }],
-            vec![],
-            flags,
-            timings,
-            None,
-            None,
-        );
+        let complete = pipeline::Consumer::Complete;
+        let loaded = pipeline::load(options, timings, &mut Vec::new(), None, complete)?;
+        let pending = Pending {
+            target: Target::new(loaded, None, options.clone()),
+            directory: directory.parent().unwrap().to_owned(),
+        };
+        return run_loaded(vec![pending], flags, timings, None, None, |_, _| Ok(vec![]));
     }
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
@@ -858,12 +1011,10 @@ fn run(
     let packages = resolution.select_packages(options)?;
     let mut production = Vec::new();
     let mut targets = Vec::new();
-    let mut directories = Vec::new();
     for config in &packages {
         let (directory, normal, tests) = crate::manifest::test_targets(config)?;
         production.extend(normal);
-        directories.extend(std::iter::repeat_n(directory, tests.len()));
-        targets.extend(tests);
+        targets.extend(tests.into_iter().map(|test| (test, directory.clone())));
     }
     if production.is_empty() && targets.is_empty() {
         return Err(Failure::new(
@@ -872,137 +1023,42 @@ fn run(
             "Check the package and target selectors.",
         ));
     }
-    // Production and test targets have separate feature unions. Validate both
-    // before filtering or launching any target.
     let pinned = live
-        .as_ref()
-        .is_some_and(|session| session.modules.pinned());
-    if pinned && (production.len() != 1 || targets.len() != 1) {
+        .as_deref_mut()
+        .filter(|session| session.modules.pinned());
+    if pinned.is_some() && (production.len() != 1 || targets.len() != 1) {
         return Err(Failure::new(
             903,
             "saved edits require one production and test target",
             "Select one library.",
         ));
     }
-    // Share only across adjacent loads. A live target keeps its own
-    // successful graph inputs even if a sibling has different generics.
-    let multiple = production.len() + targets.len() > 1;
-    let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
-    let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
     timings.mark("manifest");
-    let mut sibling = None;
-    let mut checked = Vec::with_capacity(production.len());
-    if !production.is_empty() {
-        let graph = PackageGraph::load(&production, &resolution)?;
-        timings.mark("production-graph");
-        for (root, config) in production.iter().enumerate() {
-            let package = PackageInput {
-                resolution: &resolution,
-                graph: &graph,
-                root,
-            };
-            let key = Key::new(config, &package);
-            let loaded = load(
-                config,
-                flags,
-                timings,
-                &mut inputs,
-                package,
-                (live.as_deref_mut()).map(|session| (session, &key)),
-                growth.as_mut(),
-            )?;
-            timings.mark("production-load");
-            let mut target = Target::new(loaded, Some(key.clone()), config.clone());
-            // Only a first, pinned revision has one immutable source and
-            // exactly one sibling. Keep ordinary, serial and audit paths intact.
-            let fork = live
-                .as_deref_mut()
-                .filter(|s| {
-                    s.modules.pinned()
-                        && proverb_work::workers(config.threads) > 1
-                        && !config.verify_incremental
-                        && !config.types
-                        && !config.core
-                        && config.trust_report.is_none()
-                        && std::env::var_os("PROVERB_WIDE_READS").is_none()
-                })
-                .map(|s| s.fork(&key));
-            let mut verify = |options: &Options, timings: &mut Timings| {
-                let live = live.as_deref_mut();
-                check(&mut target, options, timings, live, library.as_ref(), flags)?;
-                timings.mark("production-check");
-                Ok::<_, Failure>(())
-            };
-            if let Some(mut frontend) = fork {
-                let target = &targets[0];
-                let result = overlap(config, target, timings, verify, |test, work| {
-                    let graph = PackageGraph::load(std::slice::from_ref(test), &resolution)?;
-                    work.mark("test-graph");
-                    let package = PackageInput {
-                        resolution: &resolution,
-                        graph: &graph,
-                        root: 0,
-                    };
-                    let key = Key::new(test, &package);
-                    let loaded = pipeline::load_in(
-                        test,
-                        work,
-                        &mut inputs,
-                        Some(package),
-                        Some((Some(flags), &mut frontend)),
-                        growth.as_mut(),
-                        pipeline::Consumer::TestRunner,
-                    )?;
-                    Ok((loaded, key))
-                });
-                let session = live.as_deref_mut().unwrap();
-                match &result {
-                    Ok(Some((_, key))) => session.target(key).frontend = frontend,
-                    Ok(None) => {}
-                    // A rejected speculative request cannot seed a later edit.
-                    Err(_) => session.modules.finish(true),
-                }
-                sibling = result?;
-            } else {
-                verify(config, timings)?;
-            }
-            checked.push(target);
-        }
+    let mut loader = Loader {
+        resolution: &resolution,
+        flags,
+        inputs: Vec::new(),
+        growth: (production.len() + targets.len() > 1).then(Default::default),
+    };
+    let mut checked = None;
+    let mut pending = vec![];
+    if let Some(session) = pinned {
+        let (test, directory) = &targets[0];
+        let test = (test, &**directory);
+        let (target, tests) = loader.pinned(&production[0], test, timings, session)?;
+        checked = Some(vec![target]);
+        pending.extend(tests);
     }
-    let mut pending = Vec::new();
-    if let Some((loaded, key)) = sibling {
-        pending.push(Pending {
-            target: Target::new(loaded, Some(key), targets.pop().unwrap()),
-            directory: directories.pop().unwrap(),
-        });
-    } else if !targets.is_empty() {
-        let graph = PackageGraph::load(&targets, &resolution)?;
-        timings.mark("test-graph");
-        for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
-            let package = PackageInput {
-                resolution: &resolution,
-                graph: &graph,
-                root,
-            };
-            let key = Key::new(&config, &package);
-            let loaded = load(
-                &config,
-                flags,
-                timings,
-                &mut inputs,
-                package,
-                (live.as_deref_mut()).map(|session| (session, &key)),
-                growth.as_mut(),
-            )?;
-            timings.mark("test-load");
-            pending.push(Pending {
-                target: Target::new(loaded, Some(key), config),
-                directory,
-            });
-        }
+    if pending.is_empty() {
+        pending = loader.tests(targets, timings, live.as_deref_mut())?;
     }
-    drop(growth);
-    run_loaded(pending, checked, flags, timings, live, library)
+    let library = (live.is_none() && pending.len() > 1).then(std::cell::OnceCell::new);
+    // Production and test targets have separate feature unions, so each is
+    // checked for itself. What is wrong with the library is mostly wrong with
+    // its tests too, so these come first, and their results do not wait.
+    run_loaded(pending, flags, timings, live, library, |timings, live| {
+        checked.map_or_else(|| loader.production(&production, timings, live), Ok)
+    })
 }
 
 /// A target that is loaded.
@@ -1033,16 +1089,16 @@ struct Pending {
     directory: PathBuf,
 }
 
-/// Check these targets and run their tests. Then translate the code of them
-/// that no test reaches, and of those that were `checked` before: a test run
-/// says what cannot be translated wherever it is, but not before its results.
+/// Check these targets and run their tests. Then check the targets of
+/// `production`, and translate the code of all that no test reaches: a test
+/// run says what is wrong wherever it is, but not before its results.
 fn run_loaded(
     mut pending: Vec<Pending>,
-    checked: Vec<Target>,
     flags: &HarnessOptions,
     timings: &mut Timings,
     mut live: Option<&mut Session>,
     library: Option<std::cell::OnceCell<LibraryInstances>>,
+    production: impl FnOnce(&mut Timings, Option<&mut Session>) -> Result<Vec<Target>>,
 ) -> Result<bool> {
     let mut programs = Vec::with_capacity(pending.len());
     for Pending { target, .. } in &mut pending {
@@ -1054,6 +1110,7 @@ fn run_loaded(
     }
     drop(library);
     let passed = run_checked(&pending, programs, flags, timings, live.as_deref())?;
+    let checked = production(timings, live.as_deref_mut())?;
     if !flags.list {
         let tested = pending.iter().map(|pending| &pending.target);
         for target in checked.iter().chain(tested) {
@@ -1335,26 +1392,6 @@ pub(crate) fn report_exports_at(
 
 pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[&Test]) -> Result<()> {
     report_exports(ir, tests)?.apply(ir).map_err(backend_error)
-}
-
-fn load(
-    options: &Options,
-    flags: &HarnessOptions,
-    timings: &mut Timings,
-    inputs: &mut Vec<PathBuf>,
-    package: PackageInput<'_>,
-    live: Option<(&mut Session, &Key)>,
-    growth: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
-) -> Result<pipeline::Loaded> {
-    pipeline::load_in(
-        options,
-        timings,
-        inputs,
-        Some(package),
-        live.map(|(session, key)| (Some(flags), &mut session.target(key).frontend)),
-        growth,
-        pipeline::Consumer::TestRunner,
-    )
 }
 
 /// A test whose report bridge takes roots is run as `main` is (RFC 0080

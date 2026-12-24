@@ -8,10 +8,13 @@ import sys
 
 
 def records(row, name, count=2):
+    """The records of a stage. Two are production's and the test target's."""
     stages = [s for s in row["stages"] if s["stage"] == name]
     if len(stages) != count:
         raise RuntimeError(f"{name} expected {count} records, got {len(stages)}")
-    return stages
+    # The test target goes first, but for one restored from the pages of the other.
+    restored = row["fresh"] and row["sample"] and row.get("ranges")
+    return stages[::-1] if count == 2 and not restored else stages
 
 
 def budget(row, name, limits, field="recomputed"):
@@ -239,14 +242,14 @@ def check(row, workload):
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
-        if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
+        if tests["hits"] or production["hits"] != n - 1 or production["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
         # A present page requires no batch prefetch. A changed row
         # alone can consult the historical store by point lookup.
         pages = (n + 2 + 127) // 128
-        if (production["restart_matches"] != n - 2 or production["restart_writes"]
-                or production["restart_pages"] != pages):
-            raise RuntimeError(f"unexpected restart coverage {production}")
+        if (tests["restart_matches"] != n or tests["restart_writes"]
+                or tests["restart_pages"] != pages):
+            raise RuntimeError(f"unexpected restart coverage {tests}")
         # Audit runs still allow no compiler batches. Jitter asks once
         # whether an earlier process stored any object.
         extra = int(row["mode"] == "jitter")
@@ -256,10 +259,10 @@ def check(row, workload):
         # The many literal functions share one portable payload per
         # page, despite distinct source and signature dependencies.
         # The edited method has a unique old body. No consumer needs it.
-        loaded = production["restart_loaded"]
-        available = production["restart_recipes"]
-        if not (0 < loaded < available <= pages + 5):
-            raise RuntimeError(f"expected demand-driven payloads {production}")
+        loaded = tests["restart_loaded"]
+        available = tests["restart_recipes"]
+        if not (0 < loaded < available <= pages + 7):
+            raise RuntimeError(f"expected demand-driven payloads {tests}")
         budget(row, "typed-body", (1, 2))
         return
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):

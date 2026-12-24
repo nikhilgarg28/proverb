@@ -2770,7 +2770,7 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
     let test = success(w.run(&["test", "--no-run", "--timings"]));
     assert_eq!(
         stage_counts(&text(&test), "typed-body").collect::<Vec<_>>(),
-        [(typed, 0), (typed, 2)]
+        [(typed, 2), (typed, 0)]
     );
     // the dev build's entries are still there
     lib("parse((parse(x)))");
@@ -3049,7 +3049,7 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
     // body changes, leaving ordinary, b and both report bridges intact.
     assert_eq!(
         stage_counts(&log, "typed-body").collect::<Vec<_>>(),
-        [(1, 0), (4, 1)],
+        [(4, 1), (1, 0)],
         "{log}"
     );
     assert_eq!(log.matches("chapter13-check").count(), 2, "{log}");
@@ -7020,8 +7020,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
         // No test is in the library as others use it, so it is only checked.
         assert_eq!(counts.len(), 2, "{log}");
-        assert_eq!(counts[0], (0, 0));
-        assert!(counts[1].1 > 0, "{counts:?}");
+        assert!(counts[0].1 > 0, "{counts:?}");
+        assert_eq!(counts[1], (0, 0));
         (log, rows)
     };
     let (log, lazy) = run(&["--jit", "--release", "--cache", "-j", "2"]);
@@ -7230,7 +7230,7 @@ fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
             // the one that `later` uses in a clean build, but it does not
             // move that one.
             for kind in ["erased-instance", "linked-instance"] {
-                let counts = revision_counts(stages, kind)[1];
+                let counts = revision_counts(stages, kind)[0];
                 assert!(counts.0 > 0 && counts.1 == 2, "{kind}: {counts:?}");
             }
         }
@@ -7277,7 +7277,7 @@ fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
         if let Some(erased) = erased {
             let stages = done["stages"].as_array().unwrap();
             // the function and its caller
-            assert_eq!(revision_counts(stages, "erased-instance")[1].1, erased);
+            assert_eq!(revision_counts(stages, "erased-instance")[0].1, erased);
         }
     }
     drop(request);
@@ -7322,7 +7322,7 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
             let linked = revision_counts(stages, "linked-instance");
             assert_eq!(linked, revision_counts(stages, "erased-instance"));
             // No test reaches anything in the library as others use it.
-            assert_eq!((linked[0], linked[1].1), ((0, 0), 2));
+            assert_eq!((linked[0].1, linked[1]), (2, (0, 0)));
             assert_eq!(
                 revision_counts(stages, "verified-type-table"),
                 [(1, 0), (1, 0)]
@@ -7332,8 +7332,8 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
                 [(1, 0), (1, 0)]
             );
             // The caller changes too, and its bridge is published again.
-            assert_eq!(checks[0], (0, 0));
-            assert!(checks[1].0 > 0 && checks[1].1 >= 2, "{checks:?}");
+            assert!(checks[0].0 > 0 && checks[0].1 >= 2, "{checks:?}");
+            assert_eq!(checks[1], (0, 0));
         }
     }
     drop(request);
@@ -7381,8 +7381,8 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
             if code > 10 {
                 for name in ["erased-instance", "linked-instance"] {
                     let counts = revision_counts(stages, name);
-                    assert_eq!((counts.len(), counts[0]), (2, (0, 0)));
-                    assert!(counts[1].0 > 0 && counts[1].1 == 1, "{name} {counts:?}");
+                    assert_eq!((counts.len(), counts[1]), (2, (0, 0)));
+                    assert!(counts[0].0 > 0 && counts[0].1 == 1, "{name} {counts:?}");
                 }
             }
         }
@@ -7638,18 +7638,18 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
         let first = restart("Nat", "0", None);
         assert_eq!(first["restart_writes"], 1);
         let stale = restart("Nat", "1", Some("P0312"));
-        assert_eq!(stale["restart_matches"], 2, "{stale}");
+        assert_eq!(stale["restart_matches"], 4, "{stale}");
         assert_eq!(stale["restart_writes"], 0);
         let repaired = restart("Nat", "0", None);
-        assert_eq!(repaired["restart_matches"], 3);
+        assert_eq!(repaired["restart_matches"], 5, "{repaired}");
         let invalid = restart("bool", "true", Some("P0200"));
-        assert_eq!(invalid["restart_matches"], 1);
+        assert_eq!(invalid["restart_matches"], 3, "{invalid}");
         restart("Nat", "0", None);
     }
 }
 
 #[test]
-fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
+fn chapter13_live_sibling_replay_rechecks_equations_of_its_own() {
     for verify in [false, true] {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
@@ -7663,8 +7663,8 @@ fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
             w.write(
                 "src/lib.prvb",
                 format!(
-                    "#[cfg(not(test))] logic fn zero() -> Nat {{ 0 }}
-                 #[cfg(test)] logic fn zero() -> Nat {{ {value} }}
+                    "#[cfg(test)] logic fn zero() -> Nat {{ 0 }}
+                 #[cfg(not(test))] logic fn zero() -> Nat {{ {value} }}
                  logic fn law() -> @(zero() === 0) {{ prove!(zero() === unfold!(zero())) }}
                  fn shared() -> u32 {{ 23u32 }}
                  #[test] fn report() {{}}"
@@ -7726,7 +7726,7 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
             if value != 0 {
                 // A retained type derivation for law cannot prove it under
                 // the changed equation. No erasure or guest may run.
-                assert_eq!(revision_counts(stages, "typed-export"), [(1, 2)]);
+                assert_eq!(revision_counts(stages, "typed-export"), [(3, 2)]);
                 assert!(revision_counts(stages, "erased-instance").is_empty());
                 assert!(!events.iter().any(|e| e["event"] == "finished"));
                 assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
@@ -7765,8 +7765,8 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
                 "{name} at {value}"
             );
         }
-        assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-        assert_eq!(revision_counts(stages, "elaborated-decl"), [(1, 1), (3, 1)]);
+        assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (1, 1)]);
+        assert_eq!(revision_counts(stages, "elaborated-decl"), [(3, 1), (1, 1)]);
         for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
             assert_eq!(stage["declarations_reused"], true);
             assert_eq!(stage["visited"], 1);
@@ -8456,6 +8456,60 @@ fn total() -> u32 {
     );
 }
 
+/// Results come first. Then the library is checked as others use it, and a
+/// mistake there fails the command. What both versions have is reported once.
+#[test]
+fn test_results_come_before_errors_in_the_library_without_tests() {
+    let steps = [
+        ("7u32", "7u32", ["W0001", "finished"].as_slice()),
+        ("7u32", "true", &["W0001", "finished", "P0200"]),
+        ("true", "7u32", &["W0001", "P0200"]),
+        ("true", "true", &["W0001", "P0200"]),
+        ("7u32", "7u32", &["W0001", "finished"]),
+    ];
+    let exercise = |w: &Workspace, run: &mut dyn FnMut() -> (Vec<Value>, bool)| {
+        for (tested, untested, expected) in steps {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "use std::cmp::Ordering;
+                     #[cfg(test)] fn value() -> u32 {{ {tested} }}
+                     #[cfg(not(test))] fn value() -> u32 {{ {untested} }}
+                     #[test] fn report() {{ let _ = value(); }}"
+                ),
+            );
+            let (rows, success) = run();
+            let shown = rows.iter().filter_map(|row| match row["event"].as_str() {
+                None => row["code"].as_str(),
+                event => event.filter(|e| *e == "finished"),
+            });
+            assert_eq!(shown.collect::<Vec<_>>(), expected, "{rows:?}");
+            assert_eq!(success, !expected.contains(&"P0200"), "{rows:?}");
+        }
+    };
+    let new = || {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"ordered\"\n");
+        w
+    };
+    let w = new();
+    exercise(&w, &mut || {
+        let out = w.run(&["test", "--json"]);
+        let rows = String::from_utf8(out.stdout).unwrap();
+        let rows = rows.lines().map(|row| serde_json::from_str(row).unwrap());
+        (rows.collect(), out.status.success())
+    });
+    let w = new();
+    let (mut child, mut request) = live_session(w.command(&["test", "--session"]), w.0.join("log"));
+    exercise(&w, &mut || {
+        let (events, done) = request();
+        (events, done["success"] == true)
+    });
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
 /// A session can start from a program with errors. What it finds of the rest
 /// is kept until the program is right, whatever is edited before that.
 #[test]
@@ -8467,7 +8521,7 @@ fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     // How many declarations are checked, and the errors or the result.
     for (point, sum, other, visited, expected) in [
-        ("x: u32", "p.x + true", "7", 4, Err(1)),
+        ("x: u32", "p.x + true", "7", 6, Err(1)),
         // The error stays, beside another function's edit.
         ("x: u32", "p.x + true", "8", 2, Err(1)),
         ("x: u32", "p.x + true", "true", 2, Err(2)),
@@ -8583,8 +8637,8 @@ fn chapter13_live_generic_method_reenters_its_impl_scope() {
         }
         if matches!(i, 1 | 2) {
             let stages = done["stages"].as_array().unwrap();
-            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
-            assert_eq!(revision_counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (1, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (1, 1)]);
         }
     }
     drop(request);
@@ -8638,9 +8692,9 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (5, 1)]);
-            assert_eq!(revision_counts(stages, "elaborated-decl"), [(6, 1), (8, 1)]);
-            assert_eq!(revision_counts(stages, "checked-body"), [(3, 1), (5, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(5, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "elaborated-decl"), [(8, 1), (6, 1)]);
+            assert_eq!(revision_counts(stages, "checked-body"), [(5, 1), (3, 1)]);
             assert_single_body_per_target(stages);
         }
     }
@@ -8777,7 +8831,7 @@ fn chapter13_live_body_splices_survive_module_discovery() {
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(3, 1), (1, 1)]);
             assert_single_body_per_target(stages);
         }
     }
@@ -8831,8 +8885,8 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
                 if !verify && matches!(i, 1 | 2) {
                     let stages = done["stages"].as_array().unwrap();
                     assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
-                    assert_eq!(revision_counts(stages, "typed-export"), [(4, 1), (6, 1)]);
-                    assert_eq!(revision_counts(stages, "checked-body"), [(4, 1), (6, 1)]);
+                    assert_eq!(revision_counts(stages, "typed-export"), [(6, 1), (4, 1)]);
+                    assert_eq!(revision_counts(stages, "checked-body"), [(6, 1), (4, 1)]);
                 }
             } else {
                 assert!(runs.is_empty(), "{events:?}");
@@ -9247,7 +9301,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     let args = ["test", "--session", "--timings", "total"];
     let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    // of the library, and of its tests
+    // of the tests, and of the library without them
     let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
     w.write("src/lib.prvb", file(&[]));
     request();
@@ -9334,7 +9388,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             2,
             kept,
         ),
-        (&[], base, [(1, 0), (1, 1)]),
+        (&[], base, [(1, 1), (1, 0)]),
         // other declarations that nothing with a callback names
         (
             &[(
@@ -9362,7 +9416,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             base,
             new,
         ),
-        (&[], base, [(1, 0), (1, 1)]),
+        (&[], base, [(1, 1), (1, 0)]),
         // what every caller is expanded with, and a type
         (
             &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
@@ -9467,7 +9521,7 @@ fn chapter13_live_function_lists_keep_other_results() {
         let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let mut failed = false;
-        // What is checked again, in the library and in its tests: what
+        // What is checked again, with the tests and without them: what
         // stands in the edited source, and what calls a moved function.
         for (step, (text, codes, checked)) in [
             (source("", "", ""), Some(vec![2]), None),
@@ -9482,7 +9536,7 @@ fn chapter13_live_function_lists_keep_other_results() {
                 Some([1, 1]),
             ),
             // a test and the function that reports it
-            (source("", "", test), Some(vec![1, 2]), Some([0, 2])),
+            (source("", "", test), Some(vec![1, 2]), Some([2, 0])),
             (source("", "", &new.replace("one", "missing")), None, None),
             (source("", "", new), Some(vec![2]), Some([1, 1])),
             // a generic function, and one that a lookup by name can meet
@@ -9817,10 +9871,11 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        assert_eq!(counts, [(1, 0), expected], "{log}");
         if extra.contains("Wrap") {
+            assert_eq!(counts, [expected], "{log}");
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
+            assert_eq!(counts, [expected, (1, 0)], "{log}");
             assert!(out.status.success(), "{log}");
             assert!(log.contains("verify-growth"), "{log}");
         }
@@ -10185,9 +10240,9 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
                 assert!(hits > 0);
                 assert_eq!(entry["hits"], hits);
             } else if i == 2 {
-                // Both targets lose the edited leaf in memory. The test
-                // target can still find the new result with production's.
-                assert_eq!(hits + misses, [4, 6][index]);
+                // Both targets lose the edited leaf in memory. Production
+                // can still find the new result with the test target's.
+                assert_eq!(hits + misses, [6, 4][index]);
                 assert_eq!(misses, 1 - index as u64);
                 if verify {
                     assert_eq!(entry["hits"], hits + misses - 1);
@@ -10195,18 +10250,19 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             }
         }
         // Raw elaboration is reusable independently of proof admission.
-        // Only production reached elaboration for the rejected edit, so
-        // reverting it rebuilds one raw declaration there and none in tests.
+        // Only the test target reached elaboration for the rejected edit, so
+        // reverting it rebuilds one raw declaration there and none without
+        // tests.
         let raw = counts("elaborated-decl");
         // Both targets stream declarations independent of scheduling.
-        // A rejected production edit never reaches the test target.
+        // What the test target rejects is not checked without tests.
         let environments: Vec<_> = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")
             .map(|e| e["environment_reused"].as_bool().unwrap())
             .collect();
-        // On revert the test headers still match. Production last
-        // elaborated the rejected contract and must rebuild its view.
+        // On revert the headers of production still match. The test target
+        // last elaborated the rejected contract and must rebuild its view.
         let mut expected = vec![matches!(i, 1 | 2 | 5)];
         if i != 3 {
             expected.push(i != 0 && i < 6);
@@ -10231,13 +10287,13 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         let visited = hits.map(|hits| if verify { hits } else { 0 });
         assert_eq!(prepared, visited.collect::<Vec<_>>(), "request {i}");
         match i {
-            0 => assert_eq!(raw, [(0, 4), (0, 6)]),
-            1 => assert_eq!(raw, [(4, 0), (6, 0)]),
-            2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
-            3 => assert_eq!(raw, [(3, 1)]),
-            4 => assert_eq!(raw, [(3, 1), (6, 0)]),
-            7 => assert_eq!(raw, [(2, 2), (4, 2)]),
-            6 => assert_eq!(raw, [(2, 2), (3, 3)]),
+            0 => assert_eq!(raw, [(0, 6), (0, 4)]),
+            1 => assert_eq!(raw, [(6, 0), (4, 0)]),
+            2 | 5 => assert_eq!(raw, [(5, 1), (3, 1)]),
+            3 => assert_eq!(raw, [(5, 1)]),
+            4 => assert_eq!(raw, [(5, 1), (4, 0)]),
+            7 => assert_eq!(raw, [(4, 2), (2, 2)]),
+            6 => assert_eq!(raw, [(3, 3), (2, 2)]),
             _ => unreachable!(),
         }
         if i == 3 {
@@ -10257,16 +10313,16 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         // Both independent sessions keep their admitted logic across it.
         let admission = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("admitted-logic"), [admission; 2], "revision {i}");
-        // Production publishes the linked IR directly. Test publication
-        // exports a bridge but can recycle the previous unpinned image.
+        // Test publication exports a bridge but can recycle the previous
+        // unpinned image. Production publishes the linked IR directly.
         let copies = counts("published-function");
         assert_eq!(copies.len(), 2);
-        assert_eq!(copies[0].1, 0);
+        assert_eq!(copies[1].1, 0);
         match i {
-            0 => assert_eq!(copies[1].0, 0),
-            6 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
-            1 | 4 | 7 => assert_eq!(copies[1].1, 0),
-            2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
+            0 => assert_eq!(copies[0].0, 0),
+            6 => assert!(copies[0].0 > 0 && copies[0].1 == 1, "{copies:?}"),
+            1 | 4 | 7 => assert_eq!(copies[0].1, 0),
+            2 | 5 => assert_eq!(copies[0].1, 1, "revision {i}"),
             _ => unreachable!(),
         }
         // Even header edits in this sequence relocate into the existing
@@ -10274,7 +10330,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
-        let [library, (hits, work)] = counts("verified-ir-body")[..] else {
+        let [(hits, work), library] = counts("verified-ir-body")[..] else {
             panic!("two targets")
         };
         assert_eq!(library, (0, 0));
@@ -10292,13 +10348,13 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
-            for (expected, (hits, work)) in [1, 2].into_iter().zip(both.clone()) {
+            for (expected, (hits, work)) in [2, 1].into_iter().zip(both.clone()) {
                 let linked = matches!(name, "erased-instance" | "linked-instance");
                 // No test reaches anything in the library as others use it.
                 if expected == 1 && name != "checked-body" {
                     let work = u64::from(!linked && i == 0);
                     let hit = u64::from(!linked && i != 0);
-                    assert_eq!(both[0], (hit, work), "{i} {name}");
+                    assert_eq!(both[1], (hit, work), "{i} {name}");
                     continue;
                 }
                 match i {
@@ -10481,11 +10537,11 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             let both = counts(stages, stage);
             assert_eq!(both.len(), 2);
             let library = if stage == "elaborated-decl" { work } else { 0 };
-            assert_eq!((both[0].1, both[1].1), (library, work), "{i} {stage}");
+            assert_eq!((both[0].1, both[1].1), (work, library), "{i} {stage}");
         }
         let checked = counts(stages, "checked-body");
         // The library has three bodies, and its tests add two.
-        let expected = [3, 5].map(|bodies| (bodies - recomputed, recomputed));
+        let expected = [5, 3].map(|bodies| (bodies - recomputed, recomputed));
         assert_eq!(checked, expected, "revision {i}");
         if jitter {
             let recipes = counts(stages, "jitter-data");
@@ -10542,16 +10598,16 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         if i == 0 {
             // Only what the test reaches is lowered.
             let both = counts(stages, "erased-instance");
-            assert_eq!((both.len(), both[0]), (2, (0, 0)));
-            assert!(both[1].1 > 0, "{both:?}");
+            assert_eq!((both.len(), both[1]), (2, (0, 0)));
+            assert!(both[0].1 > 0, "{both:?}");
             continue;
         }
-        assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
+        assert_eq!(counts(stages, "checked-body"), [(3, 1), (1, 1)]);
         let erased = counts(stages, "erased-instance");
-        assert_eq!((erased.len(), erased[0]), (2, (0, 0)));
-        assert!(erased[1].0 > 0 && erased[1].1 == 0, "{erased:?}");
+        assert_eq!((erased.len(), erased[1]), (2, (0, 0)));
+        assert!(erased[0].0 > 0 && erased[0].1 == 0, "{erased:?}");
         assert_eq!(counts(stages, "linked-instance"), erased);
-        assert_eq!(counts(stages, "verified-interface"), [(1, 0), (0, 1)]);
+        assert_eq!(counts(stages, "verified-interface"), [(0, 1), (1, 0)]);
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1, "{stages:?}");
@@ -10583,7 +10639,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         let raw = counts(stages, "elaborated-decl");
         if i == 1 {
             assert_eq!(done["success"], false);
-            assert_eq!(raw, [(1, 1)]);
+            assert_eq!(raw, [(3, 1)]);
             assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
             assert!(events.iter().all(|e| e.get("event").is_none()));
             assert!(counts(stages, "erased-instance").is_empty());
@@ -10591,7 +10647,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             comparisons(stages, 2, 2, 2);
             assert_eq!(done["success"], true, "{events:?}");
             if i == 2 {
-                assert_eq!(raw, [(1, 1), (4, 0)]);
+                assert_eq!(raw, [(3, 1), (2, 0)]);
             }
         }
     }
@@ -11428,7 +11484,7 @@ fn accessor_fact_timing_is_a_caller_dependency() {
             "{stages:?}"
         );
         assert_eq!(
-            revision_counts(stages, "elaborated-decl")[0],
+            revision_counts(stages, "elaborated-decl")[1],
             (0, 2),
             "{fact}"
         );

@@ -16,7 +16,7 @@ use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
-pub(crate) use reports::{Diagnostics, Reports, emit, report};
+pub(crate) use reports::{Diagnostics, Reports, emit, once, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
@@ -1278,24 +1278,24 @@ pub fn load_in(
     warnings += report_files(types, &mut checked.files.iter().map(|f| &f.diags[..]))?;
     // a warning is stored with the front end's result, so that a run that
     // reuses it reports the warning again (RFC 0050 W1)
-    if warnings > 0
+    if warnings.all > 0
         && let Some(c) = &mut cache
     {
         c.pending_components = None;
     }
-    if warnings > 0 && !options.json {
-        emit(false, crate::warning_count(warnings));
+    if warnings.new > 0 && !options.json {
+        emit(false, crate::warning_count(warnings.new));
     }
     if checked.errors() > 0 {
         return Err(Failure::reported());
     }
-    if options.deny_warnings && warnings > 0 {
-        emit(false, crate::denied_warnings(warnings));
+    if options.deny_warnings && warnings.all > 0 {
+        emit(false, crate::denied_warnings(warnings.all));
         return Err(Failure::reported());
     }
     if let Some(c) = &mut cache
         && let Some(plan) = c.component_builder.take()
-        && warnings == 0
+        && warnings.all == 0
     {
         c.pending_components = timings.measure("snapshot-index", || {
             plan.finish(&resolved, options.test_build)

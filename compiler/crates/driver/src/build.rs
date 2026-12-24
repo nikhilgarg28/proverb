@@ -290,7 +290,7 @@ pub(crate) fn finish_chapter13_check(
     );
     let warnings = unused.warnings(|file, node| loaded.files[file as usize].span_of(node));
     let warnings = warnings.iter().map(|(file, d)| (*file as usize, d));
-    let warnings = reports.print(&loaded.files, warnings, options.json);
+    let warnings = reports.print(&loaded.files, warnings, options.json).all;
     if warnings > 0 && !options.json {
         eprintln!("{}", crate::warning_count(warnings));
     }

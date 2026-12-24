@@ -170,7 +170,7 @@ def check_mixed_replay(row):
         counts = [(s["reused"], s["recomputed"]) for s in row["stages"]
                   if s["stage"] == "typed-export"]
         n = row["functions"]
-        if counts != [(n - 2, 1), (n, 1)]:
+        if counts != [(n, 1), (n - 2, 1)]:
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
@@ -182,12 +182,12 @@ def check_moving_replay(row):
     n = row["functions"]
     bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
               for s in row["stages"] if s["stage"] == "resident-bodies"]
-    if bodies != [(1, n - 2, True), (1, n, True)]:
+    if bodies != [(1, n, True), (1, n - 2, True)]:
         raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
 
 
 def check_leaf_replay(row):
-    """Check both the library and test target, independently of wall time."""
+    """Check both the test target and the library, independently of wall time."""
     if not row["sample"]:
         return
     n = row["functions"]
@@ -210,10 +210,10 @@ def check_leaf_replay(row):
         ("external-projections", [(other_files, 0)] * 2),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("resolved-environment", [(1, 0), (1, 0)]),
-        ("typed-export", [(n - 2, 1), (n, 1)]),
-        ("elaborated-decl", [(n - 2 + headers, 1), (n + headers, 1)]),
-        ("checked-body", [(n - 2, 1), (n, 1)]),
-        ("erased-instance", [0, erased]),
+        ("typed-export", [(n, 1), (n - 2, 1)]),
+        ("elaborated-decl", [(n + headers, 1), (n - 2 + headers, 1)]),
+        ("checked-body", [(n, 1), (n - 2, 1)]),
+        ("erased-instance", [erased, 0]),
         ("resident-bodies", [(True, True, 1)] * 2),
         ("elaboration-ready", [(True, 1)] * 2),
         ("admission-work", [(True, 1)] * 2),
