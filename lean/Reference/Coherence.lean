@@ -157,8 +157,15 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
         let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
         for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
           match a with
-          | .number _ => out := out.push (fi, head)
-          | .param _ => if seen.contains a then out := out.push (fi, head) else seen := a :: seen
+          -- the first wrong one of each type is reported
+          | .number _ =>
+            out := out.push (fi, head)
+            break
+          | .param _ =>
+            if seen.contains a then
+              out := out.push (fi, head)
+              break
+            seen := a :: seen
           | _ => pure ()
   return out
 

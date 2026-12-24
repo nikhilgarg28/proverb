@@ -2048,6 +2048,7 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for &ty in types {
                 const_arguments(&sigs.interner, sigs, ty, &mut consts);
             }
+            // the first wrong one of each type is reported
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
@@ -2073,6 +2074,7 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         .note("an implementation is for every value of a type's const parameters, so that which functions a type has never depends on a number")
                         .help("give the implementation one const parameter for each, as in `impl<const N: usize> Buf<N>`"),
                 ));
+                break;
             }
         }
     }
