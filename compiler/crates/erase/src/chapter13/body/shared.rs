@@ -2033,7 +2033,7 @@ impl Fx<'_, '_> {
     /// bound's member table; for a struct, enum or tuple, the shared glue of
     /// its constructor, which reads its arguments' records from the record.
     fn record_drop_dyn(&mut self, t: &Ty) -> Result<Operand> {
-        if self.cx.classes().plain(t) {
+        if self.cx.plain(t) {
             return Ok(Operand::Function(self.record_drop_none()));
         }
         match t {
@@ -2199,7 +2199,7 @@ impl Fx<'_, '_> {
             for (u, at) in ts.iter().zip(offs) {
                 let Some(at) = at else { continue };
                 let skip = if fx.is_dyn(u) {
-                    fx.cx.classes().plain(u)
+                    fx.cx.plain(u)
                 } else {
                     !fx.cleanup(u)?
                 };
