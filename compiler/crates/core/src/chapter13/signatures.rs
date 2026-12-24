@@ -1,6 +1,6 @@
 //! A checked image can answer directory and admission queries without
 //! constructing every signature. Ordinary Core and client rows stay dense.
-use super::{FnSig, Ty, bodies::References, terms};
+use super::{FnSig, Ty, bodies::References, exactly, terms};
 use crate::layered::LayeredVec;
 use proverb_store::{
     Bytes,
@@ -274,7 +274,7 @@ impl Signatures {
         if !self.same(other) {
             return None;
         }
-        let mut changes = self.local.client_changes(&other.local)?;
+        let mut changes = exactly(|| self.local.client_changes(&other.local))?;
         for i in &mut changes {
             *i += self.offset()
         }
@@ -285,10 +285,10 @@ impl Signatures {
     pub fn changed_positions(&self, other: &Self) -> Vec<usize> {
         if !self.same(other) {
             return (0..self.len().max(other.len()))
-                .filter(|&i| self.get(i) != other.get(i))
+                .filter(|&i| exactly(|| self.get(i) != other.get(i)))
                 .collect();
         }
-        let mut changes = self.local.changed_positions(&other.local);
+        let mut changes = exactly(|| self.local.changed_positions(&other.local));
         for i in &mut changes {
             *i += self.offset()
         }
@@ -301,7 +301,7 @@ impl Signatures {
         }
     }
     pub(crate) fn matches_clients(&self, other: &Self, f: impl Fn(&Named) -> bool) -> bool {
-        self.same(other) && self.local.matches_clients(&other.local, f)
+        self.same(other) && exactly(|| self.local.matches_clients(&other.local, f))
     }
     pub(crate) fn has_clients(&self) -> bool {
         self.local.layers().1.next().is_some()
@@ -316,11 +316,13 @@ impl Signatures {
         }
     }
     pub(super) fn starts_with(&self, first: &Self) -> bool {
-        if self.same(first) {
-            self.local.starts_with(&first.local)
-        } else {
-            self.iter().take(first.len()).eq(first.iter())
-        }
+        exactly(|| {
+            if self.same(first) {
+                self.local.starts_with(&first.local)
+            } else {
+                self.iter().take(first.len()).eq(first.iter())
+            }
+        })
     }
     pub(super) fn suffix(self, n: usize) -> Self {
         if let Some(n) = n.checked_sub(self.offset()) {
@@ -473,6 +475,7 @@ mod tests {
                 name: "T".into(),
                 args: vec![],
                 indices: vec![term],
+                evidence: Default::default(),
             }),
         )]
         .into();

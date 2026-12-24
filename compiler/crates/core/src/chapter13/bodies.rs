@@ -2,7 +2,7 @@
 //! ordinary functions without reconstructing statement trees. Only the
 //! stamped sysroot uses this format. Source, Core interchange, and client
 //! edits always carry the actual statements.
-use super::{Shape, Stmt, Tm, ids::Ids, terms};
+use super::{Shape, Stmt, Tm, exactly, ids::Ids, terms};
 use crate::generics::chapter13::{InstanceUse, SavedUse, instance_uses};
 use crate::layered::LayeredVec;
 use proverb_store::{
@@ -192,7 +192,7 @@ impl Bodies {
     /// Every position at which the tables differ, in order, with those that
     /// only the longer one has, if both are shared tables of one library.
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
-        self.0.client_changes(&other.0)
+        exactly(|| self.0.client_changes(&other.0))
     }
     pub(crate) fn layers(&self) -> (&Arc<Vec<Row>>, impl Iterator<Item = &Named>) {
         let (base, clients) = self.0.layers();
@@ -202,7 +202,7 @@ impl Bodies {
         Self(self.0.after(&base.0))
     }
     pub(crate) fn starts_with(&self, base: &Self) -> bool {
-        self.0.starts_with(&base.0)
+        exactly(|| self.0.starts_with(&base.0))
     }
     pub(crate) fn suffix(self, n: usize) -> Self {
         Self(self.0.into_suffix(n).collect())

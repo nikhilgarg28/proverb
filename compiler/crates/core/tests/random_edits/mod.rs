@@ -106,6 +106,7 @@ fn renamed(p: &Value, prefix: &str) -> Value {
         "structs",
         "enums",
         "traits",
+        "impls",
         "statics",
     ] {
         let rows = p.get(table).and_then(Value::as_array).into_iter().flatten();
@@ -142,15 +143,16 @@ macro_rules! exchange {
         let (table, old, new) = (&mut $table, &$old, &$new);
         for row in old.iter() {
             if !new.iter().any(|now| $name(now) == $name(row)) {
-                let at = (0..table.len()).rfind(|&i| table[i] == *row);
+                let at = (0..table.len()).rfind(|&i| c::exactly(|| table[i] == *row));
                 at.map(|i| table.swap_remove(i));
             }
         }
         for row in new.iter() {
             let before = old.iter().find(|old| $name(old) == $name(row));
-            let at = before.and_then(|old| (0..table.len()).rfind(|&i| table[i] == *old));
+            let at =
+                before.and_then(|old| (0..table.len()).rfind(|&i| c::exactly(|| table[i] == *old)));
             match at {
-                Some(i) if table[i] == *row => {}
+                Some(i) if c::exactly(|| table[i] == *row) => {}
                 Some(i) => table[i] = row.clone(),
                 None => table.push(row.clone()),
             }
@@ -183,11 +185,9 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
     exchange!(all.traits, old.traits, new.traits, |d: &c::TraitDecl| d
         .name
         .clone());
-    exchange!(all.impls, old.impls, new.impls, |d: &c::Impl| (
-        d.r#trait.clone(),
-        d.ty.clone(),
-        d.args.clone()
-    ));
+    exchange!(all.impls, old.impls, new.impls, |d: &c::Impl| d
+        .name
+        .clone());
     exchange!(all.fns, old.fns, new.fns, |f: &(String, c::FnSig)| f
         .0
         .clone());

@@ -116,7 +116,7 @@ def main : IO UInt32 := do
     bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
-  let canOpen := access.destructible (.named "Locked" [] [])
+  let canOpen := access.destructible (.named "Locked" [] [] [])
   unless canOpen (some "app::vault") && canOpen (some "app::vault::child") &&
       !canOpen (some "app::vault2") && !canOpen none &&
       !access.destructible .bool none && access.destructible (.tuple []) none do
@@ -147,7 +147,7 @@ def main : IO UInt32 := do
   -- struct not declared Phantom keeps its own, even with only unit fields.
   let tokP (phantom : Bool) : Kernel.Program :=
     { P with structs := P.structs ++ [{ name := "Tok0", fields := [("_seal", .tuple [])], plain := true, phantom }] }
-  let tok : Kernel.Ty := .named "Tok0" [] []
+  let tok : Kernel.Ty := .named "Tok0" [] [] []
   for (name, ok) in [
       ("a Phantom struct erases", match Erase.rty (tokP true) tok with
         | .ok .erased => true | _ => false),
@@ -227,41 +227,57 @@ def main : IO UInt32 := do
     IO.println s!"{if ok then "ok  " else "FAIL"} holes, {t.name}: {shown}"
   -- A substituted method bound can still contain a projection. Only
   -- the implementation at the projected argument supplies evidence.
-  let srcTy : Ty := .named "Origin" [] []
-  let worker : Ty := .named "Worker" [] []
-  let proj : Ty := .assoc "Source" "Value" [srcTy] []
+  let srcTy : Ty := .named "Origin" [] [] []
+  let worker : Ty := .named "Worker" [] [] []
+  let srcEv : Ev := .impl "src" [] [] []
+  let workEv : Ev := .impl "work" [] [] []
+  let proj : Ty := .assoc "Source" "Value" [srcTy] [] [srcEv]
   for width in [8, 16, 32, 64] do
     let value : Ty := .int width false false
     let program := { P with impls := [
-      { ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
-      { ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
+        { name := "src", ty := srcTy, trait := "Source", witness := .var "s", assocTys := [("Value", value)] },
+        { name := "work", ty := worker, trait := "Operation", args := [value], witness := .var "w" }] }
     -- A caller cannot supply an unrelated type for a projection, even
-    -- if that type satisfies all of the method's own bounds.
-    let source : TraitDecl := { name := "Source", interface := .var "source", assocs := ["Value"], defaults := [("get", "defaultGet")] }
-    let get : FnSig KTm KTy := { typeParams := [
-      { name := "Self", maybeLinear := true, bounds := [
-        { trait := "Source", bindings := [("Value", .param "$where0")] }] },
-      { name := "$where0" }] }
-    let refined := { program with traits := [source], fns := [("defaultGet", get)] }
+    -- if that type satisfies all of the method's own bounds; nor leave out
+    -- the evidence for what the default asks beyond the trait.
+    let hidden : TyParam := { name := "$where0" }
+    let member : FnSig KTm KTy := { typeParams := [hidden] }
+    let source : TraitDecl :=
+      { name := "Source", interface := .var "source", assocs := ["Value"], members := [("get", member)],
+        defaults := [("get", "defaultGet")] }
+    let own : Bound := { trait := "Source", bindings := [("Value", .param "$where0")] }
+    let get (more : List Bound) : FnSig KTm KTy :=
+      { typeParams := [{ name := "Self", maybeLinear := true, bounds := own :: more }, hidden] }
+    let refined (more : List Bound) := { program with traits := [source], fns := [("defaultGet", get more)] }
+    let call (actual : Ty) (evidence : List Ev) : Target KTm KTy :=
+      { callee := .member "Source" [srcTy] "get" [], types := [actual], evidence }
     for actual in [value, worker] do
-      let target := { callee := .member "Source" [srcTy] "get" [], types := [actual] : Target KTm KTy }
-      unless (oracle refined).memberBounds target == (actual == value) do
+      unless (oracle (refined [])).memberBounds (call actual [srcEv]) == (actual == value) do
         IO.println s!"FAIL receiver equality at width {width}"
         bad := bad + 1
+    let marked := refined [{ trait := "Marked" }]
+    let marked := { marked with impls := marked.impls ++
+      [{ name := "mark", ty := srcTy, trait := "Marked", witness := .var "m" }] }
+    for (evidence, want) in [([srcEv, .impl "mark" [] [] []], true), ([srcEv], false),
+        ([srcEv, workEv], false), ([], false)] do
+      unless (oracle marked).memberBounds (call value evidence) == want do
+        IO.println s!"FAIL evidence for a default's own requirement at width {width}"
+        bad := bad + 1
     let member : FnSig KTm KTy := { typeParams := [{ name := "F", bounds := [
-      { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] []] }] }] }
-    let applied := substSig program [("Self", srcTy)] [] member
+      { trait := "Operation", args := [.assoc "Source" "Value" [.param "Self"] [] []] }] }] }
+    let applied := substSig program [("Self", srcTy)] [{ name := "Self", bounds := [{ trait := "Source" }] }]
+      member [] [("Self", [srcEv])]
     unless (applied.typeParams.flatMap (·.bounds) |>.flatMap (·.args)) == [value] do
       IO.println s!"FAIL member substitution at width {width}"
       bad := bad + 1
     for arg in [proj, .int width true false] do
-      let accepted := (oracle program).implements worker { trait := "Operation", args := [arg] }
+      let accepted := (oracle program).proves workEv worker { trait := "Operation", args := [arg] }
       unless accepted == (arg == proj) do
         IO.println s!"FAIL projected method bound at width {width}"
         bad := bad + 1
   -- Test termination by form (RFC 0044) and finite types (RFC 0045)
   -- separately so subsequent program checks cannot mask their verdicts.
-  let wrap (T : Ty) : Ty := .named "Wrap" [T] []
+  let wrap (T : Ty) : Ty := .named "Wrap" [T] [] []
   let tp : Ty := .param "T"
   let src : Bound := { trait := "Src" }
   let impl0 : Impl := { ty := wrap tp, trait := "Tr", witness := .var "w" }
@@ -276,10 +292,10 @@ def main : IO UInt32 := do
     ("smaller receiver with larger arguments", boundCase (wrap tp) tp (wrap (wrap tp)), "ok"),
     ("bound on a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [{ trait := "Tr" }] }] }] }, "ok"),
     ("bound on a fresh parameter", { P with impls := [{ impl0 with typeParams := [{ name := "T" }, { name := "U", bounds := [{ trait := "Tr" }] }] }] }, "core.check.impl.founded"),
-    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
-    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [])] }] }, "ok"),
-    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [])] }] }, "core.check.impl.founded.assoc"),
-    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] []] [])] }] }, "core.check.impl.founded.assoc")]
+    ("head names an associated type", { P with impls := [{ impl0 with ty := .assoc "Src" "Item" [tp] [] [], typeParams := [{ name := "T" }] }] }, "core.check.impl.founded"),
+    ("associated type of a part", { P with impls := [{ impl0 with typeParams := [{ name := "T", bounds := [src] }], assocTys := [("N", .assoc "Src" "Item" [tp] [] [])] }] }, "ok"),
+    ("associated type of a larger type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [wrap (wrap tp)] [] [])] }] }, "core.check.impl.founded.assoc"),
+    ("nested associated type", { P with impls := [{ impl0 with typeParams := [{ name := "T" }], assocTys := [("N", .assoc "Tr" "N" [.assoc "Src" "Item" [tp] [] []] [] [])] }] }, "core.check.impl.founded.assoc")]
   for (name, Q, want) in formCases do
     let rule := match Q.foundedOk with | .ok _ => "ok" | .error e => e.rule
     let ok := rule == want
@@ -288,13 +304,13 @@ def main : IO UInt32 := do
   let chain (held : Ty) : StructDecl := { name := "Chain", fields := [("next", held)] }
   let pairDecl : StructDecl := { name := "Pair", typeParams := [{ name := "A" }, { name := "B" }], fields := [("a", .param "A"), ("b", .param "B")] }
   let boxed : StructDecl := { name := "Boxed", typeParams := [{ name := "T" }], fields := [("at", .ptr (.param "T"))] }
-  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [])] }
+  let holder : StructDecl := { name := "Holder", typeParams := [{ name := "T" }], fields := [("out", .assoc "Shape" "Out" [.param "T"] [] [])] }
   let finiteCases : List (String × Program × String) := [
-    ("holds itself", { P with structs := [chain (.named "Chain" [] [])] }, "types.decl.finite"),
-    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] []))] }, "ok"),
-    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] []] [])] }, "types.decl.finite"),
-    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] []] [])] }, "ok"),
-    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [])] }] }, "types.decl.finite"),
+    ("holds itself", { P with structs := [chain (.named "Chain" [] [] [])] }, "types.decl.finite"),
+    ("behind a pointer", { P with structs := [chain (.ptr (.named "Chain" [] [] []))] }, "ok"),
+    ("through an argument", { P with structs := [pairDecl, chain (.named "Pair" [u8, .named "Chain" [] [] []] [] [])] }, "types.decl.finite"),
+    ("argument behind a pointer", { P with structs := [boxed, chain (.named "Boxed" [.named "Chain" [] [] []] [] [])] }, "ok"),
+    ("through an associated type", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", .named "Holder" [u8] [] [])] }] }, "types.decl.finite"),
     ("associated type elsewhere", { P with structs := [holder], impls := [{ ty := u8, trait := "Shape", witness := .var "w", assocTys := [("Out", u8)] }] }, "ok")]
   for (name, Q, want) in finiteCases do
     let rule := match Q.finiteOk with | .ok _ => "ok" | .error e => e.rule

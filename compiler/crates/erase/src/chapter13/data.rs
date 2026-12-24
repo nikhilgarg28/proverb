@@ -26,6 +26,7 @@ pub(super) struct Members {
     family: Name,
     label: String,
     types: Arc<[Ty]>,
+    evidence: Arc<[c::Ev]>,
     receiver: RTy,
     arguments: Arc<[u8]>,
 }
@@ -44,7 +45,7 @@ impl Members {
             arguments: self.arguments.clone(),
         };
         let name = format!("{}.{member}", self.label);
-        Instance::new(&name, self.types.clone(), key)
+        Instance::new(&name, self.types.clone(), self.evidence.clone(), key)
     }
 
     /// What stands for a member that nothing calls through a table.
@@ -54,7 +55,7 @@ impl Members {
             member: member.into(),
         };
         let name = format!("{}.{member}<uncalled>", self.family);
-        Instance::new(&name, vec![], key)
+        Instance::new(&name, vec![], vec![], key)
     }
 }
 
@@ -126,7 +127,16 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
-pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recipe> {
+/// The static of `table` at the concrete type `t`, `evidence` the type's
+/// evidence for a member table's trait (`core.check.evidence`): its thunks
+/// call the functions the implementation it names gives.
+pub(super) fn table(
+    cx: &Cx<'_>,
+    table: &Table,
+    t: &Ty,
+    evidence: &[c::Ev],
+    rt: RTy,
+) -> Result<Recipe> {
     let Table::Members(bound) = table else {
         let mut out = Recipe::new(format!("record for {rt}"), RTy::record(0));
         out.record(cx, t, rt);
@@ -143,6 +153,7 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
             types: std::iter::once(t.clone())
                 .chain(bound.args.iter().cloned())
                 .collect(),
+            evidence: evidence.into(),
             receiver: rt,
             // A type argument may select a different implementation even
             // when it has no runtime value. Do not require its layout here.
@@ -152,7 +163,7 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
         out.members = Some((members, entries));
     }
     for a in &trait_decl(cx, family)?.assocs {
-        let at = assoc_at(cx, bound, t, a);
+        let at = assoc_at(cx, bound, t, evidence, a);
         out.record(cx, &at, cx.rty(&at)?);
     }
     Ok(out)
@@ -164,15 +175,20 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
     if rt.is_runtime() && !cx.classes().plain(t) {
         let key = InstanceKey::RecordDrop(Some(*rt));
-        Instance::new(RECORD_DROP, vec![t.clone()], key)
+        Instance::new(RECORD_DROP, vec![t.clone()], vec![], key)
     } else {
-        Instance::new(RECORD_DROP_NONE, vec![], InstanceKey::RecordDrop(None))
+        Instance::new(
+            RECORD_DROP_NONE,
+            vec![],
+            vec![],
+            InstanceKey::RecordDrop(None),
+        )
     }
 }
 
 /// The associated type `a` of the trait of `b`, at its arguments, at the
 /// concrete type `t`.
-fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
+fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, evidence: &[c::Ev], a: &str) -> Ty {
     cx.close(
         &Ty::Assoc {
             r#trait: b.r#trait.clone(),
@@ -181,6 +197,7 @@ fn assoc_at(cx: &Cx<'_>, b: &c::Bound, t: &Ty, a: &str) -> Ty {
                 .collect(),
             name: a.to_string(),
             indices: vec![],
+            evidence: c::Evidence(evidence.to_vec()),
         },
         &vec![],
     )

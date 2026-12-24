@@ -59,7 +59,7 @@ macro_rules! tables {
             }
             fn holds(&self, i: usize, $row: &Self::Row) -> bool {
                 let $there = &self[i];
-                $same
+                c::exactly(|| $same)
             }
             fn push(&mut self, row: Self::Row) {
                 self.push(row)
@@ -573,8 +573,8 @@ impl ElaborationCache {
         program.impls = edited.impls.clone();
         program.definitions = edited.definitions.clone();
         program.inductives = edited.inductives.clone();
-        if program != *edited {
-            let rows = difference(&program, edited);
+        if c::exactly(|| program != *edited) {
+            let rows = c::exactly(|| difference(&program, edited));
             panic!("an edit left another program: {rows}");
         }
         assert!(
@@ -878,7 +878,8 @@ impl Snapshot {
                 Err(e) => return Some(Err(e.in_file(tree.file))),
             };
             if let Some((fns, holes, member)) = signatures.remove(&key) {
-                if (&fns, &holes, &member) != (&rows.fns, &rows.unfilled.signature, &rows.member) {
+                let now = (&rows.fns, &rows.unfilled.signature, &rows.member);
+                if c::exactly(|| (&fns, &holes, &member) != now) {
                     return None;
                 }
                 rows.fns.clear();

@@ -243,10 +243,14 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "terms::omit_empty")]
         proofs: Vec<usize>,
     },
+    /// A struct, enum or union at type arguments and indices, with the
+    /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     FnPtr {
         modes: Vec<Mode>,
@@ -257,11 +261,16 @@ pub enum Ty {
         params: Vec<Ty>,
         ret: Box<Ty>,
     },
+    /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
+    /// evidence for the trait, `<X as I>::N[e]`, by which it normalizes
+    /// (`core.ty.assoc`, `core.check.evidence`).
     Assoc {
         r#trait: String,
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     Never,
     Param {
@@ -289,6 +298,58 @@ pub enum Ty {
 /// A type binder of a trait value type: its bounds and whether it is
 /// `?Discard`.
 pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
+/// no part in type equality: evidence is canonical, so equal types carry
+/// equal evidence, and two types that differ only in it are one type. Only
+/// [`exactly`] tells them apart.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Evidence(pub Vec<Ev>);
+
+impl Evidence {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether no evidence may be left out when written: only in the tree
+    /// form, as [`terms::omit_empty`]; the stored form writes every field.
+    pub fn omit(&self) -> bool {
+        terms::omit_empty(&self.0)
+    }
+}
+
+impl PartialEq for Evidence {
+    fn eq(&self, other: &Self) -> bool {
+        !EXACT.get() || self.0 == other.0
+    }
+}
+
+impl Eq for Evidence {}
+
+impl std::hash::Hash for Evidence {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+thread_local! {
+    /// Set inside [`exactly`].
+    static EXACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs a comparison that also compares the evidence types carry, on this
+/// thread. What was found for a type or a declaration is only good for
+/// another one if this finds the two equal: the evidence is a claim of the
+/// program's, and what a type is by it depends on it.
+pub fn exactly<R>(compare: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            EXACT.set(self.0);
+        }
+    }
+    let _before = Before(EXACT.replace(true));
+    compare()
+}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this
@@ -420,6 +481,10 @@ pub enum Operand {
         g: String,
         types: Vec<Ty>,
         indices: Vec<Tm>,
+        /// The evidence for each bound of `g`'s type parameters at `types`
+        /// (`core.check.evidence`).
+        #[serde(default)]
+        evidence: Vec<Ev>,
     },
 }
 
@@ -499,6 +564,30 @@ pub enum Callee {
     },
 }
 
+/// Evidence that a requirement `X: I<B..; t..>` holds
+/// (`core.check.evidence`, `Syntax.Ev`): an implementation by name, at its
+/// type parameters' types and its logical indices, with the evidence of its
+/// requirements (each bound of each of its type parameters, in declaration
+/// order); or a bound in scope, the `k`-th of those its receiver has (a
+/// type parameter, or an associated type of one), followed along `via`,
+/// each step the position of a supertrait in the trait's list. Elaboration
+/// writes it; Core checks it and selects nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ev {
+    Impl {
+        name: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+        reqs: Vec<Ev>,
+    },
+    Bound {
+        recv: Ty,
+        k: usize,
+        via: Vec<usize>,
+    },
+}
+
 /// `f ::= g<T..; t..> | I::m<T..; t..>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -506,6 +595,31 @@ pub struct Target {
     pub callee: Callee,
     pub types: Vec<Ty>,
     pub indices: Vec<Tm>,
+    /// The evidence for each bound of the callee's type parameters at
+    /// `types`, in declaration order, after, for a trait member, the
+    /// receiver's `Self: I` and what the member's default asks beyond it
+    /// (`core.check.call`, `core.check.evidence`).
+    #[serde(default)]
+    pub evidence: Vec<Ev>,
+}
+
+impl Target {
+    /// The evidence for the bounds of the callee's own type parameters,
+    /// `type_params`. A trait member call's evidence starts with that for
+    /// the enclosing parameters (`Context.Target.ownEvidence`).
+    pub fn own_evidence(&self, type_params: &[TyParam]) -> &[Ev] {
+        match self.callee {
+            Callee::Member { .. } => member_evidence(&self.evidence, type_params),
+            Callee::Fn { .. } => &self.evidence,
+        }
+    }
+}
+
+/// The last pieces of a member call's evidence: those for the bounds of the
+/// member's own type parameters (`Kernel.TraitDecl.ownEv`).
+pub fn member_evidence<'e>(evs: &'e [Ev], type_params: &[TyParam]) -> &'e [Ev] {
+    let own: usize = type_params.iter().map(|q| q.bounds.len()).sum();
+    &evs[evs.len().saturating_sub(own)..]
 }
 
 /// `r` of `core.syntax.statements`.
@@ -578,12 +692,16 @@ pub enum RVal {
         ty: Ty,
         proofs: Vec<Tm>,
     },
-    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
-    /// with the witnesses given (`core.any.construct`).
+    /// `Any<..>[C..; t..; e..](o)`, a trait value built from the payload
+    /// `o` with the witnesses given and the evidence that each type witness
+    /// meets each bound of its binder, binder by binder
+    /// (`core.any.construct`, `core.check.evidence`).
     AnyMk {
         ty: Ty,
         witnesses: Vec<Ty>,
         logical: Vec<Tm>,
+        #[serde(default)]
+        evidence: Vec<Ev>,
         o: Operand,
     },
 }
@@ -1401,6 +1519,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Its name, by which evidence names it (`core.check.evidence`):
+    /// unique in the program.
+    #[serde(default)]
+    pub name: String,
     /// `impl<a..>`: the parameters its receiver and arguments are written
     /// in. Each occurs in the receiver or an argument, and each of its
     /// functions takes them first, by these names (`core.syntax.decls`).
@@ -1431,6 +1553,25 @@ pub struct Impl {
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
+    /// The evidence that its receiver meets each supertrait of its trait,
+    /// in the trait's order, at its head and under its own parameters and
+    /// bounds (`core.check.evidence`).
+    #[serde(default)]
+    pub supers: Vec<Ev>,
+    /// For each associated type it gives, the evidence that its definition
+    /// meets each bound the trait declares on it, in the trait's order
+    /// (`core.check.evidence`).
+    #[serde(default)]
+    pub assoc_evidence: Vec<(String, Vec<Ev>)>,
+    /// For each member it gives its own function in place of a default that
+    /// asks more of an associated type: for each hidden type parameter of
+    /// the member, fixed to a projection whose receiver does not meet its
+    /// trait by this implementation or by a bound of the member, the
+    /// evidence by which the receiver does. The function's signature is
+    /// compared at the types these give. One left out leaves its projection
+    /// as written (`core.check.evidence`).
+    #[serde(default)]
+    pub member_evidence: Vec<(String, Vec<(String, Ev)>)>,
 }
 
 /// The kernel's prelude as the Lean model exports it
@@ -1690,21 +1831,24 @@ impl Program {
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
         let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
-        (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
-            && keeps(&self.scope_trait, &base.scope_trait)
-            && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
-            && self.inductives.starts_with(&base.inductives)
-            && self.definitions.starts_with(&base.definitions)
-            && self.structs.starts_with(&base.structs)
-            && self.enums.starts_with(&base.enums)
-            && self.traits.starts_with(&base.traits)
-            && self.impls.starts_with(&base.impls)
-            && self.fns.starts_with(&base.fns)
-            && self.erased_fns.starts_with(&base.erased_fns)
-            && self.bodies.starts_with(&base.bodies)
-            && self.statics.starts_with(&base.statics)
-            && self.bound.starts_with(&base.bound)
-            && self.reserved.starts_with(&base.reserved)
+        let extends = || {
+            (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+                && keeps(&self.scope_trait, &base.scope_trait)
+                && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && self.inductives.starts_with(&base.inductives)
+                && self.definitions.starts_with(&base.definitions)
+                && self.structs.starts_with(&base.structs)
+                && self.enums.starts_with(&base.enums)
+                && self.traits.starts_with(&base.traits)
+                && self.impls.starts_with(&base.impls)
+                && self.fns.starts_with(&base.fns)
+                && self.erased_fns.starts_with(&base.erased_fns)
+                && self.bodies.starts_with(&base.bodies)
+                && self.statics.starts_with(&base.statics)
+                && self.bound.starts_with(&base.bound)
+                && self.reserved.starts_with(&base.reserved)
+        };
+        exactly(extends)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {

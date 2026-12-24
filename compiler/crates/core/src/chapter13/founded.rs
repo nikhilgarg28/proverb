@@ -6,15 +6,27 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
+use super::kernel::logical_names;
 use super::lookup::declared;
 use super::naming::{Row, Table};
-use crate::chapter13::{EnumDecl, Impl, Program, StructDecl, Ty};
+use crate::chapter13::{EnumDecl, Impl, Program, StructDecl, Ty, TyParam};
 use crate::intern::FxSet;
+use proverb_store::terms::Store;
 
 type Chk<T> = Result<T, CoreError>;
 
+/// What the terms of logical types are read by: the store they are in, and
+/// the implementation's type parameters, which they name in their own way.
+#[derive(Clone, Copy)]
+struct Terms<'a> {
+    st: &'a Store,
+    params: &'a [TyParam],
+}
+
 /// Count type nodes and parameter occurrences in one walk. Parameter names
-/// are borrowed and repeated once per occurrence. Logical types weigh zero.
+/// are borrowed and repeated once per occurrence. A logical type counts
+/// the constants and the type parameters its term names, each occurrence
+/// counted; its logical variables count nothing.
 #[derive(Clone, Default)]
 struct Measure<'a> {
     size: usize,
@@ -23,8 +35,18 @@ struct Measure<'a> {
 }
 
 impl<'a> Measure<'a> {
-    fn add(&mut self, t: &'a Ty) {
-        if matches!(t, Ty::Logical { .. }) {
+    fn of(terms: Terms<'a>, t: &'a Ty) -> Self {
+        let mut measure = Self::default();
+        measure.add(terms, t);
+        measure
+    }
+
+    fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
+        if let Ty::Logical { ty } = t {
+            let before = self.params.len();
+            let params = terms.params.iter().map(|q| q.name.as_str());
+            self.size += logical_names(terms.st, params, ty, &mut self.params);
+            self.size += self.params.len() - before;
             return;
         }
         self.size += 1;
@@ -32,22 +54,22 @@ impl<'a> Measure<'a> {
             Ty::Param { name } => self.params.push(name),
             Ty::Assoc { .. } => self.associated = true,
             Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.add(t)
+                self.add(terms, t)
             }
             Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
-                self.extend(ts);
+                self.extend(terms, ts);
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                self.add(ret);
-                self.extend(params);
+                self.add(terms, ret);
+                self.extend(terms, params);
             }
             _ => {}
         }
     }
 
-    fn extend(&mut self, ts: &'a [Ty]) {
+    fn extend(&mut self, terms: Terms<'a>, ts: &'a [Ty]) {
         for t in ts {
-            self.add(t);
+            self.add(terms, t);
         }
     }
 
@@ -66,9 +88,9 @@ impl<'a> Measure<'a> {
 }
 
 pub(super) fn names_assoc(t: &Ty) -> bool {
-    let mut measure = Measure::default();
-    measure.add(t);
-    measure.associated
+    let mut goals = vec![];
+    assoc_goals(t, &mut goals);
+    !goals.is_empty()
 }
 
 /// Compare receivers first. Only a tie in size requires comparing
@@ -79,15 +101,13 @@ struct Goal<'a> {
 }
 
 impl<'a> Goal<'a> {
-    fn new(t: &'a Ty, args: &'a [Ty]) -> Self {
-        let mut receiver = Measure::default();
-        receiver.add(t);
-        Self::with_receiver(receiver, args)
+    fn new(terms: Terms<'a>, t: &'a Ty, args: &'a [Ty]) -> Self {
+        Self::with_receiver(terms, Measure::of(terms, t), args)
     }
 
-    fn with_receiver(receiver: Measure<'a>, args: &'a [Ty]) -> Self {
+    fn with_receiver(terms: Terms<'a>, receiver: Measure<'a>, args: &'a [Ty]) -> Self {
         let mut full = receiver.clone();
-        full.extend(args);
+        full.extend(terms, args);
         Self { receiver, full }
     }
 
@@ -118,14 +138,19 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
 
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
 /// implementation.
-pub fn founded_ok(p: &Program) -> Chk<()> {
-    check_impls(p.impls.iter())
+pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
+    check_impls(st, p.impls.iter())
 }
 
-// The only input to this judgment is the implementation itself. In
-// particular it cannot resolve associated types against later impls.
-pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
+// The only input to this judgment is the implementation itself, with the
+// terms it writes. In particular it cannot resolve associated types against
+// later impls.
+pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
     for i in impls {
+        let terms = Terms {
+            st,
+            params: &i.type_params,
+        };
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
         let owner = i
@@ -139,7 +164,7 @@ pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> 
             )
             .or_decl(owner))
         };
-        let head = Goal::new(&i.ty, &i.args);
+        let head = Goal::new(terms, &i.ty, &i.args);
         if head.full.associated {
             return bad(
                 Rule::CheckImplFounded,
@@ -149,6 +174,7 @@ pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> 
         for q in &i.type_params {
             for b in &q.bounds {
                 let goal = Goal::with_receiver(
+                    terms,
                     Measure {
                         size: 1,
                         params: vec![&q.name],
@@ -178,8 +204,7 @@ pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> 
                 // a binding `N = U` names no associated type, and only
                 // parameters of the head
                 for (n, u) in &b.bindings {
-                    let mut binding = Measure::default();
-                    binding.add(u);
+                    let binding = Measure::of(terms, u);
                     if binding.associated {
                         return bad(
                             Rule::CheckImplFounded,
@@ -201,7 +226,7 @@ pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> 
             let mut goals = vec![];
             assoc_goals(t, &mut goals);
             for g in goals {
-                let goal = g.split_first().map(|(t, args)| Goal::new(t, args));
+                let goal = g.split_first().map(|(t, args)| Goal::new(terms, t, args));
                 if goal.as_ref().is_some_and(|x| x.full.associated) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
@@ -480,17 +505,17 @@ mod tests {
     use serde_json::json;
 
     fn program(v: serde_json::Value) -> Program {
+        program_in(&mut crate::chapter13::new_store(), v)
+    }
+
+    fn program_in(st: &mut Store, v: serde_json::Value) -> Program {
         let mut base = json!({"definitions": [], "structs": [], "enums": [], "traits": [],
             "impls": [], "fns": [],
             "erasedFns": [], "bodies": []});
         for (k, x) in v.as_object().unwrap() {
             base[k] = x.clone();
         }
-        // The founding checks read no terms: the store the ids are in can go.
-        crate::chapter13::terms::with_store(&mut crate::chapter13::new_store(), || {
-            serde_json::from_value(base)
-        })
-        .unwrap()
+        crate::chapter13::terms::with_store(st, || serde_json::from_value(base)).unwrap()
     }
 
     fn rule(r: Chk<()>) -> &'static str {
@@ -542,13 +567,17 @@ mod tests {
                 .unwrap()
         };
         let checks = admit(&base);
-        assert!(checks.founded_ok(&base).is_ok());
+        let st = &crate::chapter13::new_store();
+        assert!(checks.founded_ok(st, &base).is_ok());
         for client in [&extended, &invalid, &base] {
-            assert_eq!(checks.founded_ok(client), founded_ok(client));
+            assert_eq!(checks.founded_ok(st, client), founded_ok(st, client));
         }
         let bad_prefix = admit(&invalid);
         for _ in 0..2 {
-            assert_eq!(bad_prefix.founded_ok(&invalid), founded_ok(&invalid));
+            assert_eq!(
+                bad_prefix.founded_ok(st, &invalid),
+                founded_ok(st, &invalid)
+            );
         }
     }
 
@@ -619,7 +648,65 @@ mod tests {
         ];
         for (name, i, want) in cases {
             let p = program(json!({"impls": [i]}));
-            assert_eq!(rule(founded_ok(&p)), want, "{name}");
+            assert_eq!(
+                rule(founded_ok(&crate::chapter13::new_store(), &p)),
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    /// A generic logical type names its parameters through their model
+    /// variables: `LG T::model` has size 2 and mentions `T`, and
+    /// `LG (LG T::model)` has size 3.
+    #[test]
+    fn logical_heads_name_their_parameters() {
+        let lgt = |t: serde_json::Value| json!({"app": {"f": {"const": {"levels": [], "name": "LG"}}, "a": t}});
+        let lg = |t: serde_json::Value| json!({"logical": {"ty": {"ty": {"type": lgt(t)}}}});
+        let model = |x: &str| json!({"var": {"x": format!("{x}::model")}});
+        let bound = |tr: &str, args: serde_json::Value| json!([{"name": "T", "bounds": [{"trait": tr, "args": args}]}]);
+        let none = json!([{"name": "T", "bounds": []}]);
+        let cases = [
+            (
+                "bound on the parameter",
+                lg(model("T")),
+                bound("Tr", json!([])),
+                json!([]),
+                "ok",
+            ),
+            (
+                "associated type of the parameter",
+                lg(model("T")),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", param("T"))]]),
+                "ok",
+            ),
+            (
+                "associated type of a smaller logical type",
+                lg(lgt(model("T"))),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", lg(model("T")))]]),
+                "ok",
+            ),
+            (
+                "associated type of the head itself",
+                lg(model("T")),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", lg(model("T")))]]),
+                "core.check.impl.founded.assoc",
+            ),
+            (
+                "parameter only as a logical variable",
+                lg(json!({"var": {"x": "n"}})),
+                bound("Tr", json!([])),
+                json!([]),
+                "core.check.impl.founded",
+            ),
+        ];
+        for (name, head, params, assocs, want) in cases {
+            let mut st = crate::chapter13::new_store();
+            let p = program_in(&mut st, json!({"impls": [imp(head, "Tr", params, assocs)]}));
+            assert_eq!(rule(founded_ok(&st, &p)), want, "{name}");
         }
     }
 
@@ -634,7 +721,8 @@ mod tests {
                 json!([]),
             );
             i["args"] = json!([head_arg]);
-            rule(founded_ok(&program(json!({"impls": [i]}))))
+            let p = program(json!({"impls": [i]}));
+            rule(founded_ok(&crate::chapter13::new_store(), &p))
         };
         assert_eq!(check(t.clone(), wrap(t.clone()), t.clone()), "ok");
         // Smaller, but T occurs twice in the goal and just once in the head.

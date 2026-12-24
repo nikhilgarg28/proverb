@@ -325,7 +325,7 @@ fn same_runtime_header(
         }};
     }
     compare!(
-        path, file, module, node, lang, langs, opened_bodies;
+        path, file, module, node, lang, langs, opened_bodies, type_impls;
         type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
         result, result_parts, logical_results, gives, decreases, attrs,
     )
@@ -462,7 +462,7 @@ impl Snapshot {
         if !self.same_store(st) {
             return None;
         }
-        if std::ptr::eq(self.env.as_ref(), env) || *self.env == *env {
+        if std::ptr::eq(self.env.as_ref(), env) || c::exactly(|| *self.env == *env) {
             return Some(self);
         }
 
@@ -474,7 +474,7 @@ impl Snapshot {
         let source = std::mem::replace(&mut old.source_logic, env.source_logic.clone());
         let gives = std::mem::replace(&mut old.gives, env.gives.clone());
         let proofs = std::mem::replace(&mut old.fn_proofs, env.fn_proofs.clone());
-        if old != env {
+        if c::exactly(|| old != env) {
             return None;
         }
         // Ordinary calls to built-in logical items can inline an elided

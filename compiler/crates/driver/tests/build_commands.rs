@@ -8176,123 +8176,20 @@ fn alone(n: u32) -> u32 { n }
 #[test] fn report() -> Result<(), u32> { Err(alone(total())) }
 "#;
 
-/// An edit of any declaration redoes what it reaches, and nothing else.
-#[test]
-fn chapter13_live_edits_of_any_declaration_stay_sparse() {
+/// Replacements in a program's text, what its test then reports or the error,
+/// and how many declarations each target elaborates again.
+type LiveEdit<'a> = (&'a [(&'a str, &'a str)], Result<u32, &'a str>, Option<u32>);
+
+/// Follow the edits in one session, which never starts over.
+fn live_edits(program: &str, edits: &[LiveEdit<'_>]) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
     let mut command = w.command(&["test", "--session", "--timings", "report"]);
     command.env("PROVERB_KV_DIR", w.0.join("db"));
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    let mut source = DECLARED_PROGRAM.to_string();
-    // What the test reports or the error, and how many declarations each
-    // target elaborates again.
-    for (edits, expected, again) in [
-        (&[][..], Ok(16), None),
-        (
-            &[
-                ("Point { x: u32 }", "Point { x: u32, y: bool }"),
-                ("Point { x: 3 }", "Point { x: 4, y: true }"),
-            ],
-            Ok(18),
-            Some(4),
-        ),
-        (
-            &[
-                ("Dot, Line(u32)", "Dot, Line(u32), Wide"),
-                ("Shape::Dot => 1", "Shape::Dot | Shape::Wide => 1"),
-            ],
-            Ok(18),
-            Some(4),
-        ),
-        (&[("Shape::Line(4)", "Shape::Wide")], Ok(15), Some(1)),
-        (
-            &[
-                ("type Count = u32", "type Count = u64"),
-                (
-                    "wrapping_add(count(1))",
-                    "wrapping_add(u32::truncate(count(1)))",
-                ),
-            ],
-            Ok(15),
-            Some(2),
-        ),
-        (&[("wrapping_mul(2)", "wrapping_mul(3)")], Ok(19), Some(1)),
-        // An implementation's own member takes the place of the default.
-        (
-            &[("{ self.x } }", "{ self.x } fn double(&self) -> u32 { 9 } }")],
-            Ok(16),
-            Some(4),
-        ),
-        // Another implementation, then a call that finds it.
-        (
-            &[(
-                "impl Size for Shape",
-                "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
-            )],
-            Ok(16),
-            Some(2),
-        ),
-        (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
-        // A proof that rests on a definition whose user has the same text.
-        (
-            &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
-            Ok(22),
-            Some(2),
-        ),
-        (
-            &[("{ 5u32 === n }\nlogic", "{ n === 6u32 }\nlogic")],
-            Err("P0312"),
-            Some(2),
-        ),
-        (
-            &[("{ n === 6u32 }\nlogic", "{ n === 5u32 }\nlogic")],
-            Ok(22),
-            Some(2),
-        ),
-        // A signature that shows what its callers cannot name, because of
-        // the definition that it opens.
-        (
-            &[("{ n === 5u32 }\nlogic", "{ hidden(n) }\nlogic")],
-            Err("P0250"),
-            None,
-        ),
-        // The edit before had an error, and this one undoes it.
-        (
-            &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
-            Ok(22),
-            Some(0),
-        ),
-        (&[("alone(n: u32)", "alone(n: bool)")], Err("P0200"), None),
-        (&[("{ self.x } fn", "{ self.x + } fn")], Err("P0010"), None),
-        (&[("{ self.x + } fn", "{ self.y } fn")], Err("P0200"), None),
-        (
-            &[
-                ("{ self.y } fn", "{ self.x } fn"),
-                ("alone(n: bool)", "alone(n: u32)"),
-            ],
-            Ok(22),
-            Some(0),
-        ),
-        // What a function promises, which its caller needs.
-        (
-            &[(
-                "five() -> (n: u32) gives(@(n === 5u32))",
-                "five() -> (n: u32)",
-            )],
-            Err("P0312"),
-            Some(2),
-        ),
-        (
-            &[(
-                "five() -> (n: u32) {",
-                "five() -> (n: u32) gives(@(n === 5u32)) {",
-            )],
-            Ok(22),
-            Some(2),
-        ),
-    ] {
+    let mut source = program.to_string();
+    for &(edits, expected, again) in edits {
         for (from, to) in edits {
             assert_eq!(source.matches(from).count(), 1, "{from}");
             source = source.replace(from, to);
@@ -8322,6 +8219,195 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// An edit of any declaration redoes what it reaches, and nothing else.
+#[test]
+fn chapter13_live_edits_of_any_declaration_stay_sparse() {
+    live_edits(
+        DECLARED_PROGRAM,
+        &[
+            (&[][..], Ok(16), None),
+            (
+                &[
+                    ("Point { x: u32 }", "Point { x: u32, y: bool }"),
+                    ("Point { x: 3 }", "Point { x: 4, y: true }"),
+                ],
+                Ok(18),
+                Some(4),
+            ),
+            (
+                &[
+                    ("Dot, Line(u32)", "Dot, Line(u32), Wide"),
+                    ("Shape::Dot => 1", "Shape::Dot | Shape::Wide => 1"),
+                ],
+                Ok(18),
+                Some(4),
+            ),
+            (&[("Shape::Line(4)", "Shape::Wide")], Ok(15), Some(1)),
+            (
+                &[
+                    ("type Count = u32", "type Count = u64"),
+                    (
+                        "wrapping_add(count(1))",
+                        "wrapping_add(u32::truncate(count(1)))",
+                    ),
+                ],
+                Ok(15),
+                Some(2),
+            ),
+            (&[("wrapping_mul(2)", "wrapping_mul(3)")], Ok(19), Some(1)),
+            // An implementation's own member takes the place of the default.
+            (
+                &[("{ self.x } }", "{ self.x } fn double(&self) -> u32 { 9 } }")],
+                Ok(16),
+                Some(4),
+            ),
+            // Another implementation, then a call that finds it.
+            (
+                &[(
+                    "impl Size for Shape",
+                    "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
+                )],
+                Ok(16),
+                Some(2),
+            ),
+            (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
+            // A proof that rests on a definition whose user has the same text.
+            (
+                &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
+                Ok(22),
+                Some(2),
+            ),
+            (
+                &[("{ 5u32 === n }\nlogic", "{ n === 6u32 }\nlogic")],
+                Err("P0312"),
+                Some(2),
+            ),
+            (
+                &[("{ n === 6u32 }\nlogic", "{ n === 5u32 }\nlogic")],
+                Ok(22),
+                Some(2),
+            ),
+            // A signature that shows what its callers cannot name, because of
+            // the definition that it opens.
+            (
+                &[("{ n === 5u32 }\nlogic", "{ hidden(n) }\nlogic")],
+                Err("P0250"),
+                None,
+            ),
+            // The edit before had an error, and this one undoes it.
+            (
+                &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
+                Ok(22),
+                Some(0),
+            ),
+            (&[("alone(n: u32)", "alone(n: bool)")], Err("P0200"), None),
+            (&[("{ self.x } fn", "{ self.x + } fn")], Err("P0010"), None),
+            (&[("{ self.x + } fn", "{ self.y } fn")], Err("P0200"), None),
+            (
+                &[
+                    ("{ self.y } fn", "{ self.x } fn"),
+                    ("alone(n: bool)", "alone(n: u32)"),
+                ],
+                Ok(22),
+                Some(0),
+            ),
+            // What a function promises, which its caller needs.
+            (
+                &[(
+                    "five() -> (n: u32) gives(@(n === 5u32))",
+                    "five() -> (n: u32)",
+                )],
+                Err("P0312"),
+                Some(2),
+            ),
+            (
+                &[(
+                    "five() -> (n: u32) {",
+                    "five() -> (n: u32) gives(@(n === 5u32)) {",
+                )],
+                Ok(22),
+                Some(2),
+            ),
+        ],
+    );
+}
+
+/// Every use of an implementation names it, also one far away through the
+/// bounds of others: a function made for a type, a table and a struct that
+/// holds a value of it.
+#[test]
+fn chapter13_live_edits_of_implementations_reach_their_uses() {
+    let program = r#"
+trait Named { fn id(&self) -> u32; }
+trait Marked { fn mark(&self) -> u32; }
+trait Weight: Named { fn weight(&self) -> u32 { self.id() } }
+trait Holds { type In: Weight; fn inner(&self) -> Self::In; }
+struct Small { v: u32 }
+struct Boxed<T: Weight> { item: T }
+impl Named for Small { fn id(&self) -> u32 { self.v } }
+impl Marked for Small { fn mark(&self) -> u32 { 3 } }
+impl Weight for Small {}
+impl Holds for Small { type In = Small; fn inner(&self) -> Small { Small { v: self.v } } }
+impl<T: Weight> Named for Boxed<T> { fn id(&self) -> u32 { self.item.id().wrapping_add(10) } }
+impl<T: Weight> Marked for Boxed<T> { fn mark(&self) -> u32 { 2000 } }
+impl<T: Weight> Weight for Boxed<T> {
+    fn weight(&self) -> u32 { self.item.weight().wrapping_add(100) }
+}
+fn weigh<T: Weight>(t: &T) -> u32 { t.weight() }
+fn deep<T: Holds>(t: &T) -> u32 { t.inner().weight() }
+fn total() -> u32 {
+    let b = Boxed { item: Small { v: 1 } };
+    weigh(&b).wrapping_add(deep(&b.item)).wrapping_add(b.id())
+}
+#[test] fn report() -> Result<(), u32> { Err(total()) }
+"#;
+    let own = "impl Weight for Small { fn weight(&self) -> u32 { 5 } }";
+    let simple = "impl Holds for Small { type In = Small; fn inner(&self) -> Small { Small { v: self.v } } }";
+    let holds = "impl Holds for Small { type In = Boxed<Small>; fn inner(&self) -> Boxed<Small> { Boxed { item: Small { v: self.v } } } }";
+    live_edits(
+        program,
+        &[
+            (&[], Ok(113), None),
+            // Its own member in place of the default.
+            (&[("impl Weight for Small {}", own)], Ok(121), None),
+            // Another associated type, whose layout is another one.
+            (&[(simple, holds)], Ok(221), None),
+            // The bounds lead to `Named` on another way.
+            (
+                &[("trait Weight: Named", "trait Weight: Marked + Named")],
+                Ok(221),
+                None,
+            ),
+            // It goes, and comes back as another one.
+            (&[(holds, "// none")], Err("P0225"), None),
+            (&[("// none", simple)], Ok(121), None),
+            (&[(own, "impl Weight for Small {}")], Ok(113), None),
+            // More bounds, so more evidence for the same function.
+            (
+                &[
+                    (
+                        "impl<T: Weight> Weight for Boxed<T>",
+                        "impl<T: Weight + Marked> Weight for Boxed<T>",
+                    ),
+                    (
+                        "struct Boxed<T: Weight>",
+                        "struct Boxed<T: Weight + Marked>",
+                    ),
+                    ("impl<T: Weight> Named", "impl<T: Weight + Marked> Named"),
+                    ("impl<T: Weight> Marked", "impl<T: Weight + Marked> Marked"),
+                    (
+                        "self.item.weight().wrapping_add(100)",
+                        "self.item.weight().wrapping_add(self.item.mark())",
+                    ),
+                ],
+                Ok(16),
+                None,
+            ),
+            (&[("{ 3 }", "{ 4 }")], Ok(17), None),
+        ],
+    );
 }
 
 /// A session can start from a program with errors. What it finds of the rest
@@ -10687,6 +10773,8 @@ fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
 fn twice<S: Scope>(s: &S) -> u32 {
     using s as _x { using s as _y { within(&s, 2u32) } }
 }
+fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
+fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
     let mut x = 5u32;
     let y = 7u64;
@@ -11705,6 +11793,8 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
 
     // Reorder just the formal bounds. The stored guarantee now names
     // Read<u32>, while the body still forwards Read<u64>. Both model as Nat.
+    // The evidence each call carries names its bound by position, so Core
+    // finds the swap where it checks that evidence (RFC 0089).
     let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
     let both = program["program"]["fns"]
         .as_array_mut()
@@ -11722,7 +11812,7 @@ fn core_rechecks_the_dictionary_used_by_a_generic_guarantee() {
     let rejected = ws.run(&["check", "--core", "changed.json"]);
     assert_eq!(rejected.status.code(), Some(1));
     assert!(
-        text(&rejected).contains("core.check.join"),
+        text(&rejected).contains("core.check.evidence"),
         "{}",
         text(&rejected)
     );

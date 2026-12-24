@@ -1,4 +1,4 @@
-//! Declarations found by name, and implementations by trait and receiver,
+//! Declarations found by name, and implementations also by trait and receiver,
 //! without a search through the program.
 
 use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
@@ -88,7 +88,12 @@ impl Keyed for Impl {
         key((self.r#trait.as_str(), nominal(&self.ty)))
     }
     fn other_keys(&self) -> impl Iterator<Item = u64> {
-        std::iter::once(key(self.r#trait.as_str()))
+        [key(self.r#trait.as_str()), key(self.name.as_str())].into_iter()
+    }
+}
+impl Named for Impl {
+    fn name(&self) -> &str {
+        &self.name
     }
 }
 
