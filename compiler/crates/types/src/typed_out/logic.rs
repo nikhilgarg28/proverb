@@ -1146,9 +1146,7 @@ impl<'a> Emit<'a> {
         if matches!(self.def_of_path(n), Some(Def::Local(_))) {
             return None;
         }
-        let Some(Def::Variant(id, v)) = self.variant_def(n) else {
-            return None;
-        };
+        let (id, v) = self.enum_variant(n)?;
         let variant = &self.sigs.adts[&id].variants[v as usize];
         variant.payload.is_empty().then(|| t::ExprKind::Variant {
             variant: variant.name.clone(),
@@ -1162,10 +1160,7 @@ impl<'a> Emit<'a> {
         if f.kind() != K::PathExpr {
             return None;
         }
-        match self.variant_def(f) {
-            Some(Def::Variant(id, v)) => Some((id, v)),
-            _ => None,
-        }
+        self.enum_variant(f)
     }
 
     /// `V(a, ..)` in logical code: the structural model's variant, its

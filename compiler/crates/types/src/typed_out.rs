@@ -3564,6 +3564,16 @@ impl<'a> Emit<'a> {
         self.def_at(tok)
     }
 
+    /// The enum's variant a path names. An arm of a proposition is none: it
+    /// builds a proof only with an `@` (`logic.prop.build`), and the tree of
+    /// a program with that error is still asked for.
+    fn enum_variant(&self, p: Node<'_>) -> Option<(proverb_resolve::ItemId, u32)> {
+        match self.variant_def(p) {
+            Some(Def::Variant(id, v)) if self.sigs.adts.contains_key(&id) => Some((id, v)),
+            _ => None,
+        }
+    }
+
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s inherent `impl` that its signature never
     /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
@@ -6349,7 +6359,7 @@ impl<'a> Emit<'a> {
         }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
-            && let Some(Def::Variant(id, v)) = self.variant_def(f)
+            && let Some((id, v)) = self.enum_variant(f)
         {
             let variant = &self.sigs.adts[&id].variants[v as usize];
             let written: Vec<Node<'a>> = match n.child(K::Args) {
