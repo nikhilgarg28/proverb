@@ -1,7 +1,7 @@
 //! Map failed source obligations back to the syntax that introduced them.
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
-use proverb_core::chapter13::error::{Cause, CoreError, Rule};
+use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, Why};
 use proverb_syntax::{Code, Diagnostic, Kind, Node, Span, Tree};
 
 /// An error that may have no source site, e.g. a missing declaration.
@@ -49,8 +49,10 @@ impl Failure {
     }
 }
 
-fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &str) -> Diagnostic {
-    let message = error.message.render(at.text(text));
+fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
+    if let SourceMessage::Unfound(e) = &error.message {
+        return unfound(e, at);
+    }
     let mut span = at.span();
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
@@ -60,11 +62,18 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &str) -> D
             span = Span::new(span.end - 1, span.end);
         }
     }
-    let mut d = Diagnostic::new(Code(error.code), message, span, "here");
+    let mut d = Diagnostic::new(Code(error.code), error.message.render(), span, "here");
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
     d.help(error.help.clone())
+}
+
+/// A strategy that found no proof, at the strategy.
+fn unfound(e: &Unfound, at: Node<'_>) -> Diagnostic {
+    let d = Diagnostic::new(Code(e.code), e.message.clone(), at.span(), e.label.clone());
+    let d = e.notes.iter().fold(d, |d, n| d.note(n.clone()));
+    d.help(e.help.clone())
 }
 
 pub fn elaboration(
@@ -74,10 +83,8 @@ pub fn elaboration(
     if let Some((error, node)) = &stop.diagnostic
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
-        return Ok((
-            error.file,
-            source_error(error, f.parsed.tree.node(node.0), &f.parsed.tree, &f.text),
-        ));
+        let tree = &f.parsed.tree;
+        return Ok((error.file, source_error(error, tree.node(node.0), tree)));
     }
     let failure = if stop.internal {
         Failure::new(
@@ -114,8 +121,16 @@ pub fn rejection<'a>(
     file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
 ) -> Result<(u32, Diagnostic), Failure> {
     let mut failure = chapter13_failure(e);
-    if let Some(why) = &e.why {
-        failure.notes.push(why.to_string());
+    match e.why.as_deref() {
+        Some(Why::Note(why)) => failure.notes.push(why.to_string()),
+        Some(Why::Broken(what)) => {
+            failure = Failure::new(
+                crate::codes::COMPILER_BUG.0,
+                format!("the compiler broke one of its own rules: {what}"),
+                crate::codes::COMPILER_BUG_HELP,
+            );
+        }
+        Some(Why::Strategy(_)) | None => {}
     }
     let decl = match &e.cause {
         Some(Cause::ErasedCycle(caller)) => caller,
@@ -146,12 +161,9 @@ pub fn rejection<'a>(
     };
     if let Some(Cause::NestedBinding(term)) = &e.cause
         && let Some((error, node)) = f.failed_annotation(term)
-        && let Some((tree, text)) = file(error.file)
+        && let Some((tree, _)) = file(error.file)
     {
-        return Ok((
-            error.file,
-            source_error(&error, tree.node(node.0), tree, text),
-        ));
+        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(at) = f.logical_bindings.get(*index)
@@ -159,23 +171,24 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node, tree, text),
+            Some(error) => source_error(&error, node, tree),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
-        && let Some((tree, text)) = file(error.file)
+        && let Some((tree, _)) = file(error.file)
     {
-        return Ok((
-            error.file,
-            source_error(&error, tree.node(node.0), tree, text),
-        ));
+        return Ok((error.file, source_error(&error, tree.node(node.0), tree)));
     }
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
     };
+    if let Some(Why::Strategy(e)) = e.why.as_deref() {
+        let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
+        return Ok((f.file, unfound(e, tree.node(node.0))));
+    }
     if let Some(Cause::MissingBounds(id)) = &e.cause
         && let Some(node) = f.origins.bounds.get(id)
     {
@@ -189,27 +202,6 @@ pub fn rejection<'a>(
         )
         .help(failure.help);
         return Ok((f.file, d));
-    }
-    let holes = match &e.cause {
-        Some(Cause::Hole(id)) => std::slice::from_ref(id),
-        Some(Cause::Holes(ids)) => ids,
-        _ => &[],
-    };
-    if let &[id] = holes
-        && crate::from_typed::by_compute_hole(id)
-        && let Some(node) = f.origins.node_at(&e.path)
-    {
-        let mut goals = vec![];
-        by_compute(tree.node(node.0), text, &mut goals);
-        // one statement can have several, and the error is of one of them
-        let error = SourceError::cannot_compute(f.file);
-        return Ok((
-            f.file,
-            match goals.as_slice() {
-                [goal] => source_error(&error, *goal, tree, text),
-                _ => failure.at(tree.node(node.0), text),
-            },
-        ));
     }
     // a written proof returned along the rewrites in force that does not
     // prove the result: the return's failure, as without them
@@ -257,22 +249,6 @@ pub fn rejection<'a>(
         );
     }
     Ok((f.file, failure.at(at, text)))
-}
-
-/// The propositions `P` of each `prove!(P) by compute` in `at`.
-fn by_compute<'t>(at: Node<'t>, text: &str, out: &mut Vec<Node<'t>>) {
-    if at.kind() == Kind::ProveExpr
-        && at
-            .children()
-            .last()
-            .is_some_and(|n| n.text(text) == "compute")
-        && let Some(goal) = at.child(Kind::ParenExpr)
-    {
-        out.extend(goal.children().find(|n| !n.is_token()));
-    }
-    for n in at.children() {
-        by_compute(n, text, out);
-    }
 }
 
 /// Source diagnostics for failed premises of the checked program. A
@@ -443,7 +419,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this method's `needs` and `gives` are not the contract its trait declares",
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
         ),
-        None | Some(Cause::Holes(_)) => match e.rule {
+        None => match e.rule {
             Rule::ElabHole => Failure::new(
                 312,
                 "no fact in scope proves what this needs",

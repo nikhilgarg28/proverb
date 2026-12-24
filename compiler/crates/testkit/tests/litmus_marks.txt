@@ -447,7 +447,7 @@ logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
 logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
-logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0312 on line 11
+logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: wrong: reports P0312
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
 logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported

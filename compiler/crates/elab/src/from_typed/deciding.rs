@@ -230,7 +230,7 @@ pub(super) fn decider_name(path: &str) -> String {
 pub(super) fn shown(path: &str) -> String {
     match path.strip_suffix(".decide") {
         Some(f) => format!("decide!({f}(..))"),
-        None => super::lifted::stated_by(path).unwrap_or(path).to_string(),
+        None => super::holes::signature_of(path).to_string(),
     }
 }
 
