@@ -355,6 +355,8 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => some t
+  -- a raw pointer is read as itself: its address and its location
+  | .ptr _ => some t
   | _ => none
 
 /-- A part's model: its written `Model` implementation's `M`, else its
