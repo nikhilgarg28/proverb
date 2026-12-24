@@ -29,7 +29,7 @@ use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
 };
-use super::{Equation, Fact, Gives, GoalId, Host, condition};
+use super::{Equation, Fact, Gives, GoalId, Host, Opening, condition};
 
 /// Rounds of saturation between two case splits.
 const ROUNDS: usize = 12;
@@ -178,6 +178,8 @@ struct Broad<'h, 'a, 'p> {
     spells: FxMap<Tm, bool>,
     /// [`Self::calls`] of each term asked for.
     calls: FxMap<Tm, Rc<[Tm]>>,
+    ifs: FxMap<Tm, Rc<[Tm]>>,
+    matched: FxMap<Tm, Rc<[Tm]>>,
     /// What each call compared by [`Self::congruences`] is.
     sorts: FxMap<Tm, Sort>,
     steps: usize,
@@ -210,6 +212,8 @@ impl Host<'_, '_> {
             conditions: FxMap::default(),
             spells: FxMap::default(),
             calls: FxMap::default(),
+            ifs: FxMap::default(),
+            matched: FxMap::default(),
             sorts: FxMap::default(),
             steps: 0,
         };
@@ -498,7 +502,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// What the equation `proof : p` between data says at once: of the
     /// fields, where both sides are one constructor, and that it can't be,
     /// where they are two. Its right side is also compared with what else
-    /// its left side equals. `x === f(x)`, which can't replace `x`, is read
+    /// its left side equals, and a term with no literal of its own gets that
+    /// of a term it equals. `x === f(x)`, which can't replace `x`, is read
     /// from right to left, and `x === S { a: x.a + 1, .. }` as the equations
     /// of its fields.
     fn values(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
@@ -514,16 +519,31 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return self.learn(b, turned, says);
         }
         let mut said = vec![(proof, p)];
-        for Fact { says, proof } in &b.facts {
+        let mut passed = vec![];
+        for Fact { says, proof: h } in &b.facts {
             let st = &mut *self.host.logic.st;
-            if let Some([_, u, z]) = data_equation(st, *says)
-                && u == x
-                && z != y
-            {
+            let Some([_, u, z]) = data_equation(st, *says) else {
+                continue;
+            };
+            if u == x && z != y {
                 // `y === z` from `x === y` and `x === z`
                 let body = tm!(st, ["Eq" @[1] ty {1} z]);
-                said.push((along.forward(st, body, *proof), eq(st, ty, y, z)));
+                said.push((along.forward(st, body, *h), eq(st, ty, y, z)));
+            } else if u == y && is_literal(st, z, ty) {
+                passed.push(((x, y, proof), (z, *h)));
+            } else if z == x && is_literal(st, y, ty) {
+                passed.push(((u, x, *h), (y, proof)));
             }
+        }
+        for ((x, y, by), (z, h)) in passed {
+            if self.has_literal(b, x, ty) {
+                continue;
+            }
+            let st = self.st();
+            let body = tm!(st, ["Eq" @[1] ty x {1}]);
+            let proof = Along::new(ty, y, z, h).forward(st, body, by);
+            let says = eq(st, ty, x, z);
+            self.bind(b, proof, says);
         }
         if is_const(self.st(), ty, "Bool") {
             // what a call opens to has the value of the call
@@ -546,6 +566,10 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             self.own_fields(b, *h, *q);
         }
         let logic = &mut self.host.logic;
+        said.retain(|(_, q)| {
+            let sides = data_equation(logic.st, *q);
+            sides.is_some_and(|[ty, x, y]| ![x, y].iter().any(|t| stays(logic.st, *t, ty)))
+        });
         let absurd = falsehood(logic.st);
         if let Some(h) = constructors_differ(logic.k, logic.st, &b.l, absurd, &said) {
             return self.learn(b, h, absurd);
@@ -554,6 +578,14 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         for (h, q) in injections_of(logic.k, logic.st, &b.l, &said) {
             self.bind(b, h, q);
         }
+    }
+
+    /// Is some literal of the type `ty` known to equal `x`?
+    fn has_literal(&mut self, b: &Branch, x: Tm, ty: Tm) -> bool {
+        let st = self.st();
+        b.facts.iter().any(|f| {
+            data_equation(st, f.says).is_some_and(|[_, u, z]| u == x && is_literal(st, z, ty))
+        })
     }
 
     /// Learn `x === S { a: x.a + 1, .. }`, proved by `proof`, with `x` as
@@ -598,6 +630,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             binders.push(Binder { var, ty, premise });
             concl = instantiate(self.st(), body, var);
         }
+        let opened = self.calls_opened(b, concl);
         b.l.truncate(n);
         let values = binders.iter().filter(|b| !b.premise);
         let vars: Vec<Tm> = values.map(|b| b.var).collect();
@@ -612,7 +645,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         if let Some(left) = left {
             triggers.push(vec![left]);
         } else {
-            let mut all: Vec<Tm> = self.calls(concl).to_vec();
+            let mut all = opened;
             for b in binders.iter().filter(|b| b.premise) {
                 all.extend(self.calls(b.ty).iter());
             }
@@ -638,6 +671,30 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         }));
     }
 
+    /// The calls in the conclusion `p` of a quantified fact, and in what the
+    /// propositions among them open to: `no_rec(recs, l)` speaks of `recs(l)`.
+    fn calls_opened(&mut self, b: &Branch, p: Tm) -> Vec<Tm> {
+        let mut out: Vec<Tm> = self.calls(p).to_vec();
+        let mut i = 0;
+        while let Some(&call) = out.get(i) {
+            i += 1;
+            if !self.is_prop(b, call) {
+                continue;
+            }
+            for name in self.opens.clone() {
+                let Some(to_open) = self.opens_call(name, call) else {
+                    continue;
+                };
+                if let Some(e) = self.opened(b, to_open) {
+                    let calls = self.calls(e.right);
+                    let new: Vec<Tm> = calls.iter().copied().filter(|t| !out.contains(t)).collect();
+                    out.extend(new);
+                }
+            }
+        }
+        out
+    }
+
     // ---- saturation ----
 
     /// Open each call of a definition that it may open: did one?
@@ -656,38 +713,58 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
 
     /// Learn what `call` opens to by the definition `name`: is it a call of
     /// that, and new?
-    fn open_call(&mut self, b: &mut Branch, name: usize, mut call: Tm) -> bool {
-        let Ok(gives) = self.host.gives(name) else {
+    fn open_call(&mut self, b: &mut Branch, name: usize, call: Tm) -> bool {
+        let Some(open) = self.opens_call(name, call) else {
             return false;
         };
+        if b.made.insert(Made::Open(open.call), ()).is_some() {
+            return false;
+        }
+        self.steps += 1;
+        let Some(e) = self.opened(b, open) else {
+            return false;
+        };
+        let says = e.states(self.st());
+        self.fact_at_ifs(b, e.proof, says);
+        true
+    }
+
+    /// How the definition `name` opens `t`, if it is a call of that.
+    fn opens_call(&mut self, name: usize, t: Tm) -> Option<ToOpen> {
+        let gives = self.host.gives(name).ok()?;
         let Gives::Definition {
             path,
             arity: takes,
             opens: Some(opens),
         } = &*gives
         else {
-            return false;
+            return None;
         };
         let st = &*self.host.logic.st;
-        if head(st, call) != *path {
-            return false;
+        if head(st, t) != *path {
+            return None;
         }
         // a call that gives a function may be applied at once
+        let mut call = t;
         for _ in *takes..arity(st, call) {
-            if let Some((f, _)) = app(st, call) {
-                call = f;
-            }
+            (call, _) = app(st, call)?;
         }
-        if arity(st, call) != *takes || b.made.insert(Made::Open(call), ()).is_some() {
-            return false;
-        }
-        self.steps += 1;
-        let Some(e) = self.host.opened(&b.l, *path, *takes, *opens, call) else {
-            return false;
-        };
-        let says = e.states(self.st());
-        self.fact_at_ifs(b, e.proof, says);
-        true
+        (arity(st, call) == *takes).then_some(ToOpen {
+            call,
+            path: *path,
+            takes: *takes,
+            opens: *opens,
+        })
+    }
+
+    fn opened(&mut self, b: &Branch, open: ToOpen) -> Option<Equation> {
+        let ToOpen {
+            call,
+            path,
+            takes,
+            opens,
+        } = open;
+        self.host.opened(&b.l, path, takes, opens, call)
     }
 
     /// One round of instances: did it find a new one? A `loose` round takes
@@ -801,8 +878,26 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         self.bind(b, proof, p);
     }
 
+    /// [`ifs`], each term's once.
+    fn ifs(&mut self, t: Tm) -> Rc<[Tm]> {
+        let st = &*self.host.logic.st;
+        self.ifs
+            .entry(t)
+            .or_insert_with(|| ifs(st, t).into())
+            .clone()
+    }
+
+    /// [`matched`], each term's once.
+    fn matched(&mut self, t: Tm) -> Rc<[Tm]> {
+        let st = &*self.host.logic.st;
+        self.matched
+            .entry(t)
+            .or_insert_with(|| matched(st, t).into())
+            .clone()
+    }
+
     fn decide_ifs(&mut self, b: &Branch, mut proof: Tm, mut p: Tm) -> (Tm, Tm) {
-        for d in ifs(self.st(), p) {
+        for &d in self.ifs(p).iter() {
             if !occurs(self.st(), d, p) {
                 continue;
             }
@@ -820,7 +915,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
 
     /// The first `if` of `p` whose condition is known, its value and why.
     fn decided_if(&mut self, b: &Branch, p: Tm) -> Option<(Tm, bool, Tm)> {
-        ifs(self.st(), p).into_iter().find_map(|d| {
+        self.ifs(p).iter().find_map(|&d| {
             let (value, h) = self.condition(b, d)?;
             Some((d, value, h))
         })
@@ -1051,7 +1146,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     fn matches_read(&mut self, b: &mut Branch, equations: &[Equation]) -> bool {
         let n = b.facts.len();
         for i in 0..n {
-            let on = matched(self.st(), b.facts[i].says);
+            let on = self.matched(b.facts[i].says);
             for e in equations.iter().filter(|e| on.contains(&e.left)) {
                 let Fact { says, proof } = b.facts[i];
                 if b.made.insert(Made::rewrite(says, e), ()).is_some() {
@@ -1603,15 +1698,14 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// The condition to split on: an `if`'s, what a call opens to, or a
     /// comparison that an implication waits for.
     fn undecided(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
-        let st = self.st();
-        let mut all = ifs(st, goal);
+        let mut all = self.ifs(goal).to_vec();
         for f in &b.facts {
-            all.extend(ifs(st, f.says));
-            all.extend(opens_to(st, f.says));
+            all.extend(self.ifs(f.says).iter());
+            all.extend(opens_to(self.st(), f.says));
         }
         for p in &b.pending {
             for (_, q) in &p.premises {
-                comparisons(st, *q, &mut all);
+                comparisons(self.st(), *q, &mut all);
             }
         }
         all.into_iter().find(|d| {
@@ -1647,8 +1741,17 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     }
 }
 
-/// `x === t` for a variable `x`. A number or a `bool` only where `t` is a
-/// variable too: `linear` and the facts about conditions use the others.
+/// A call and the definition that opens it.
+struct ToOpen {
+    call: Tm,
+    path: Tm,
+    takes: usize,
+    opens: Opening,
+}
+
+/// `x === t` for a variable `x`. A number only where `t` is a variable or a
+/// call, which rules may match, and a `bool` only where it is a variable:
+/// `linear` and the facts about conditions use the others.
 struct Variable {
     is: Along,
     /// The fact that says so, which may be `t === x`.
@@ -1688,8 +1791,12 @@ impl Variable {
         let [ty, a, b] = eq_parts(st, fact.says)?;
         let is_var = |st: &Store, t| matches!(st.tm_view(t), View::Var { .. });
         let named = is_var(st, a) && is_var(st, b);
-        let number = arithmetic(st, fact.says) || is_const(st, ty, "Bool");
-        if ty == mk::sort(st, 0) || number && !named {
+        let is = |st: &Store, t| is_var(st, t) || is_call(st, t);
+        let left_to_others = match is_number(st, ty) {
+            true => !is(st, a) || !is(st, b),
+            false => is_const(st, ty, "Bool") && !named,
+        };
+        if ty == mk::sort(st, 0) || left_to_others {
             return None;
         }
         let is = Along::new(ty, a, b, fact.proof);
@@ -1863,6 +1970,13 @@ fn is_literal(st: &Store, t: Tm, ty: Tm) -> bool {
     };
     let member = name.strip_prefix(ty);
     member.is_some_and(|m| m.starts_with('.') && m != ".rec")
+}
+
+/// Whether `t`, of the type `ty`, is a name or a call that is no literal, and
+/// so doesn't become one before it is opened.
+fn stays(st: &Store, t: Tm, ty: Tm) -> bool {
+    let named = matches!(st.tm_view(t), View::Var { .. }) || is_value(st, t) || is_call(st, t);
+    named && !is_literal(st, t, ty)
 }
 
 /// Whether `t` reads a field, `s.f`: `S.rec(motive, |.., f, ..| f, s)`.

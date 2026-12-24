@@ -438,6 +438,57 @@ logic fn at_any(xs: List<Nat>, i: Nat, _small: @(forall |k: Nat| k < len(xs) ==>
     prove!(_) by |g: Goal| g.search(names!())
 }
 
+// A name for the number that a call gives, where a lemma speaks of the call.
+logic fn twice(n: Nat) -> Nat {
+    n + n
+}
+
+logic fn fits(n: Nat, k: Nat) -> Prop {
+    k <= n + k
+}
+
+logic fn twice_fits(i: Nat, k: Nat) -> @(fits(i * twice(k), k)) {
+    prove!(_) by |g: Goal| g.search(names!(fits))
+}
+
+logic fn size_fits(n: Nat, k: Nat, _size: @(twice(k) === n)) -> @(forall |i: Nat| fits(i * n, k)) {
+    prove!(_) by |g: Goal| g.search(names!(twice_fits))
+}
+
+// A call that equals another one has the value of that.
+logic fn joined_sides(a: Sides, b: Sides) -> Sides {
+    Sides { left: join(a.left, b.left), right: join(a.right, b.right) }
+}
+
+logic fn nothing_of(a: Part, b: Part) -> @(join(a, b) === Part::Nothing ==> a === Part::Nothing) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!()),
+        Part::Whole(_n, _k) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Whole(_m, _j) => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+        },
+        Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+    }
+}
+
+logic fn no_sides_of(a: Sides, b: Sides) -> @(
+    joined_sides(a, b) === no_sides() ==> a === no_sides()
+) {
+    prove!(_) by |g: Goal| g.search(names!(joined_sides, no_sides, nothing_of))
+}
+
+// A `forall` fact that names a proposition speaks of what that opens to.
+logic fn free(v: View, p: Place) -> Prop {
+    (v.parts)(p) === Part::Nothing
+}
+
+logic fn free_there(v: View, i: Nat, _all: @(forall |p: Place| p.block === i ==> free(v, p))) -> @(
+    forall |p: Place| p.block === i ==> (v.parts)(p) === Part::Nothing
+) {
+    prove!(_) by |g: Goal| g.search(names!(free))
+}
+
 // The same in run-time code, where a loop says how its variable was found.
 logic fn small(n: Nat) -> Prop {
     n < 10
