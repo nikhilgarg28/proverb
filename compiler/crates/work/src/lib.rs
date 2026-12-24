@@ -2,7 +2,7 @@
 //! order. It publishes in input order, including the first error.
 pub mod graph;
 mod indexed;
-pub use indexed::{map_items, try_for_each_index};
+pub use indexed::{for_each_mut, map_items, try_for_each_index};
 use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};

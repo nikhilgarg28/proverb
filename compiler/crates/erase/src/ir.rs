@@ -256,6 +256,14 @@ impl<T: Clone> Rows<T> {
         self.0.get_mut(slot).map(Arc::make_mut)
     }
 
+    /// Change every row, on several threads.
+    pub fn for_each_mut(&mut self, threads: usize, f: impl Fn(&mut T) + Sync)
+    where
+        T: Send + Sync,
+    {
+        proverb_work::for_each_mut(&mut self.0, threads, |row| f(Arc::make_mut(row)));
+    }
+
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.0.iter_mut().map(Arc::make_mut)
     }

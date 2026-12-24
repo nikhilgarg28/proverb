@@ -72,9 +72,35 @@ pub fn map_items<T: Send>(count: usize, threads: usize, f: impl Fn(usize) -> T +
         .collect()
 }
 
+/// Change each of these items. They go to the workers in runs, so that a
+/// small change is not a trip to the counter.
+pub fn for_each_mut<T: Send>(items: &mut [T], threads: usize, f: impl Fn(&mut T) + Sync) {
+    let n = lanes(items.len(), threads);
+    if n <= 1 {
+        return items.iter_mut().for_each(f);
+    }
+    let run = items.len().div_ceil(8 * n);
+    let runs: Vec<_> = items.chunks_mut(run).map(Mutex::new).collect();
+    let Ok(()) = try_for_each_index(runs.len(), n, |i| {
+        runs[i].lock().unwrap().iter_mut().for_each(&f);
+        Ok::<_, Infallible>(())
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_item_changes_once() {
+        for threads in [1, 2, 5] {
+            for count in [0, 1, 3, 97] {
+                let mut items: Vec<_> = (0..count).collect();
+                for_each_mut(&mut items, threads, |item| *item += 1000);
+                assert!(items.into_iter().eq(1000..1000 + count));
+            }
+        }
+    }
 
     #[test]
     fn fixed_jobs_keep_input_order_and_visit_every_index_once() {

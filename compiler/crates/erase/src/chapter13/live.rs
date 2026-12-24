@@ -1002,13 +1002,11 @@ impl<C> LiveSession<C> {
         });
         let (revision, mut rest) = linked?;
         let result = verify(&revision)?;
-        let written = match revision.patch {
-            _ if keep => vec![],
-            Some((_, patch)) => patch.functions,
-            None => (0..revision.ir.functions.len()).collect(),
-        };
+        let written = revision.patch.map(|(_, patch)| patch.functions);
         drop(revision.ir);
-        rest.strip(written);
+        if !keep {
+            rest.strip(written, threads);
+        }
         link.rest = Some(rest);
         Ok(Some(result))
     }
@@ -1401,18 +1399,23 @@ impl Snapshot {
         Ok((revision, snapshot))
     }
 
-    /// Keep only what a caller has to know of these functions, which have
-    /// been verified.
-    fn strip(&mut self, slots: Vec<usize>) {
+    /// Keep only what a caller has to know of these functions, or of all.
+    /// They have been verified.
+    fn strip(&mut self, slots: Option<Vec<usize>>, threads: usize) {
         let functions = &mut Arc::make_mut(&mut self.ir).functions;
-        for i in slots {
-            let Some(function) = functions.get_mut(i) else {
-                continue;
-            };
+        let strip = |function: &mut crate::ir::Function| {
             let params = function.params.iter().map(|param| param.local.0 + 1);
             function.locals.truncate(params.max().unwrap_or(0));
             function.locals.shrink_to_fit();
             function.statements = vec![];
+        };
+        match slots {
+            None => functions.for_each_mut(threads, strip),
+            Some(slots) => {
+                for slot in slots {
+                    functions.get_mut(slot).map(strip);
+                }
+            }
         }
     }
 }
