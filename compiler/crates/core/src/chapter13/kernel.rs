@@ -1764,6 +1764,20 @@ struct Telescope {
     lineage: Vec<proverb_store::terms::Layer>,
 }
 
+impl Telescope {
+    /// Make the tables for up to `n` entries. What they hold of closed
+    /// terms they share.
+    fn tables(&mut self, n: usize) {
+        while self.ids.len() <= n {
+            let memo = self.ids.first().map(|ids| ids.memo.beside());
+            self.ids.push(Ids {
+                memo: memo.unwrap_or_default(),
+                ..Ids::default()
+            });
+        }
+    }
+}
+
 /// What deciding a type's classes needs: the declarations, the type
 /// parameters in scope, and a normalizer that replaces associated types
 /// where it can.
@@ -5175,9 +5189,10 @@ impl<'p> Kernel<'p> {
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
             let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let memo = Memo::default();
             for ids in &mut tele.ids {
                 ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-                ids.memo = Memo::default();
+                ids.memo = memo.beside();
             }
         }
         tele.lineage = lineage;
@@ -5188,16 +5203,14 @@ impl<'p> Kernel<'p> {
         for (x, a) in wanted.skip(p) {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
+            let before = tele.full.len() - 1;
+            tele.tables(before);
             // an entry is lowered under those before it, as `telescope`
             let scope = Scope {
                 program,
                 l: &tele.full,
                 names: &tele.names,
             };
-            let before = tele.full.len() - 1;
-            if tele.ids.len() <= before {
-                tele.ids.resize_with(before + 1, Ids::default);
-            }
             let memo = &mut tele.ids[before].memo;
             if let Ok(t) = lower_ty_id(st, &scope, memo, a) {
                 let value = match a {
@@ -5215,9 +5228,7 @@ impl<'p> Kernel<'p> {
                 return Err(why);
             }
             let at = tele.full.len();
-            if tele.ids.len() <= at {
-                tele.ids.resize_with(at + 1, Ids::default);
-            }
+            tele.tables(at);
             let scope = Scope {
                 program,
                 l: &tele.full,
