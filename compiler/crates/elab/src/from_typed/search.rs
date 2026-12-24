@@ -38,7 +38,7 @@ use super::term::{
     konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
     under, used, value_parts,
 };
-use super::{deciders, decisions, equations as steps};
+use super::{by_form, deciders, decisions, equations as steps};
 
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(t: Tm) -> c::LogicalTy {
@@ -812,7 +812,7 @@ pub(super) fn order_le(
 
 /// A branch records IsBool. A function postcondition such as `gives(@c)`
 /// can instead supply its kernel equation. Both carry the same evidence.
-fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
+pub(super) fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
     if let View::IsBool { t, value } = st.tm_view(t) {
         return Some((t, value));
     }
@@ -1049,7 +1049,13 @@ fn snapshot_type(st: &Store, ty: Tm) -> bool {
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, at every depth (`logic.hole.fact`): `a && b && ..`
 /// nests one level per conjunct.
-fn split_fact(k: &c::kernel::Kernel<'_>, st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
+pub(super) fn split_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    p: Tm,
+    t: Tm,
+    out: &mut Vec<(Tm, Tm)>,
+) {
     // A fact under a `let` is its body at the value.
     let t = match st.tm_view(t) {
         View::LetE { value, body, .. } => instantiate(st, body, value),
@@ -1105,7 +1111,11 @@ fn split_fact(k: &c::kernel::Kernel<'_>, st: &mut Store, p: Tm, t: Tm, out: &mut
 
 /// [`split_fact`] of every fact in scope, newest first, each read through
 /// the definitions it names, and what the laws of `==` add to them.
-fn facts(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
+pub(super) fn facts(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(Tm, Tm)> {
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
@@ -2908,7 +2918,7 @@ fn fresh(l: &[(String, c::LogicalTy)], stems: &[&str]) -> usize {
 /// Core uses Pi both for implications and for quantified data. Even
 /// when the result ignores the binder, only a proof can be supplied by
 /// modus ponens (logic.hole.narrow). Check this in the original context.
-fn proof_domain(
+pub(super) fn proof_domain(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -2940,11 +2950,9 @@ fn implication(st: &mut Store, t: Tm) -> Option<(Tm, Tm)> {
 /// The name of a fact [`forward_step`] adds.
 const FORWARD: &str = "$forward";
 
-/// The goal with the facts that one modus ponens step adds: for each fact
-/// `h : p -> q` in scope (a conjunction's part included) and a fact
-/// `a : p` there, the fact `q`, as `(fun (x: q) => ..) (h a)`. Once per
-/// search ([`solve`]), and only where the facts are syntactically the
-/// premise.
+/// The goal with the facts that the others give by their form
+/// ([`forward_facts`]), each as `(fun (x: q) => ..) (h a)`. Once per search
+/// ([`solve`]).
 fn forward_step(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -2956,7 +2964,8 @@ fn forward_step(
     with_facts(st, l, FORWARD, added, |st, wider| derive(k, st, wider, a))
 }
 
-/// The facts [`forward_step`] adds to `known`, each with its proof.
+/// The facts [`forward_step`] adds to `known`, each with its proof: what
+/// they give by their form ([`by_form::given`]).
 fn forward_facts(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -2964,36 +2973,10 @@ fn forward_facts(
     known: &Facts,
 ) -> Vec<(Tm, Tm)> {
     // each field of an equation between values of one constructor or of
-    // one record shape, which may be the premise of a fact below
+    // one record shape, which may be the premise of another fact
     let mut fields = injections_of(k, st, l, known);
     fields.extend(record_fields_of_equations(k, st, l, known));
-    let mut added: Vec<(Tm, Tm)> = vec![];
-    let states = |facts: &Facts, q: Tm| facts.iter().any(|(_, u)| *u == q);
-    for (p, q) in fields {
-        if !states(known, q) && !states(&added, q) {
-            added.push((p, q));
-        }
-    }
-    let fields = added.len();
-    for &(h, t) in known {
-        let Some((domain, q)) = implication(st, t) else {
-            continue;
-        };
-        if is_const(st, q, "False") || states(known, q) || states(&added, q) {
-            continue;
-        }
-        let premise = known
-            .iter()
-            .chain(&added[..fields])
-            .find(|(_, u)| *u == domain);
-        let Some(&(p, _)) = premise else {
-            continue;
-        };
-        if proof_domain(k, st, l, domain) {
-            added.push((mk::app(st, h, p), q));
-        }
-    }
-    added
+    by_form::given(k, st, l, known, fields)
 }
 
 /// What `find` proves with the facts `added`, named from `prefix`, in scope.
