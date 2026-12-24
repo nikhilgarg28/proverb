@@ -506,6 +506,8 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
+  need (kindsMatch typeParams f.types)
+    (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
   need (O.memberBounds f) (err "core.check.trait" "the receiver does not meet the member bounds")
   let types := (typeParams.map TyParam.name).zip f.types
   let σ ← indices K O L { types, params := typeParams } f.indices generic
@@ -695,6 +697,11 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let T ← constTy c
     need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
+  | .param n => do
+    let T : CTy Tm LT := .int D.usize false true
+    need (O.hasType S.logic (K.constParam n) (K.snap T))
+      (err "core.check.const" s!"{n} is not a const parameter in scope")
+    pure (T, K.constParam n, S)
   | .fnAddr g types idx => do
     let some sig := D.sig (.fn g) | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
@@ -1194,8 +1201,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (.array U (.lit os.length), K.array U ts, S1)
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
-    need (O.copy T || n == 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
-    pure (.array T (.lit n), K.repeated T t n, S1)
+    need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
+    pure (.array T n, K.repeated T t n, S1)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")

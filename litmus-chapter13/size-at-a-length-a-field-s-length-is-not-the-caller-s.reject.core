@@ -1,9 +1,6 @@
 #[plain]
 struct Pair { a: bool, b: bool }
 
-#[plain]
-struct Tag<; a> { b: bool }
-
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
 #[plain]
@@ -22,7 +19,9 @@ struct Padded { a: u8, b: u32, c: u8 }
 
 struct Link { v: u64, next: Ptr<Link> }
 
-struct Hold<; n> { x: [u8; n] }
+struct Hold<const n: usize> { x: [u8; n] }
+
+struct Tag<const n: usize> {  }
 
 enum Opt { None, Some(bool) }
 
@@ -49,7 +48,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-impl Has for Tag<; n> {
+impl<const n: usize> Has for Tag<n> {
     witness := Bool.true;
     type Out = [u8; n];
 }
@@ -81,9 +80,9 @@ fn equal(x: usize, y: usize; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (res
     return (true)
 }
 
-fn main<; n: Nat>(p: [u8; n]) -> (result: val bool) {
+fn main<const n: usize>(p: [u8; n]) -> (result: val bool) {
     var a: usize;
-    a := size_of<Hold<; 5>>();
+    a := size_of<Hold<5>>();
     var b: usize;
     b := size_of<Wrap<[u8; n]>>();
     var r: bool;

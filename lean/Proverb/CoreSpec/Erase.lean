@@ -70,6 +70,8 @@ inductive RTy where
   | named (name : String) (args : List RTy)
   | fnPtr (ps : List (IMode × RTy)) (r : RTy)
   | never
+  /-- A const argument, which only an application of a declaration holds. -/
+  | const (n : Nat)
   | erased
   /-- The member table of a trait: a function pointer per runtime member,
   of the shared ABI (`thunkAbi`), then a size and an alignment per
@@ -106,6 +108,7 @@ partial def RTy.show : RTy → String
       | .value => "" | .shared => "&" | .mutable => "&mut ") ++ RTy.show t
     "fn(" ++ ", ".intercalate (ps.map p) ++ ") -> " ++ r.show
   | .never => "!"
+  | .const n => toString n
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
@@ -139,7 +142,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .float w => pure (.float w)
   | .ptr t => return .ptr (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
-  | .array _ (.param _) => throw (unsupported "an array whose length is a parameter")
+  | .const (.lit n) => pure (.const n)
+  | .array _ (.param _) | .const (.param _) => throw (unsupported "an unsubstituted const parameter")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
@@ -174,6 +178,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .fnPtr ps r => .fnPtr (ps.map fun p => match p.1 with
       | .value => .val | .shared => .shr | .mutable => .mut) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
+  | .const n => .const (.lit n)
   | .erased => .logical .none
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
 
@@ -739,7 +744,7 @@ def glueBody (p : IPlace) (t : Kernel.Ty) : FxM IStmt := do
     return ← glueCall (← callee P f args) p
   if let .array elem len := t then
     -- Each element's glue, first to last, in a loop over the index.
-    let .lit n := len | throw (EraseError.of (unsupported "an array whose length is a parameter"))
+    let .lit n := len | throw (EraseError.of (unsupported "an unsubstituted const parameter"))
     let g ← glue P elem
     let i ← temp (← wordR)
     let done ← temp .bool
@@ -797,17 +802,6 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
 def mentionsParam : Kernel.Ty → Bool :=
   anyComponent fun | .param _ => true | _ => false
 
-/-- A bound length in the ABI requires a concrete instance, unlike an
-ordinary logical index. -/
-def hasOpenLength (sig : FnSig KTm KTy) : Bool :=
-  let depends := anyComponent fun
-    | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
-    | _ => false
-  !sig.generic.isEmpty && (sig.params.any (fun (_, _, t) => depends t) ||
-    match sig.ret with
-    | .owned t => depends t
-    | .places cs => cs.any fun (_, t) => depends t)
-
 /-- A key for a type, up to its indices (which do not change a layout). -/
 partial def tyKey : Kernel.Ty → String
   | .int w s _ => s!"int {w} {s}"
@@ -815,8 +809,9 @@ partial def tyKey : Kernel.Ty → String
   | .char => "char"
   | .float w => s!"float {w}"
   | .ptr t => s!"ptr ({tyKey t})"
-  | .array t (.lit n) => s!"array ({tyKey t}) {n}"
-  | .array t (.param n) => s!"array ({tyKey t}) {n}"
+  | .array t n => s!"array ({tyKey t}) {tyKey (.const n)}"
+  | .const (.lit n) => s!"{n}"
+  | .const (.param n) => n
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -947,22 +942,39 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b s).args.any mentionsParam)
 
+/-- The functions of the `Drop` implementations that ending a value of type
+`t` calls: its type's own, or else those of its parts (`glueDyn`). -/
+partial def dropTargets (t : Kernel.Ty) : List (Target KTm KTy) :=
+  let t := normTy P t
+  if isPlain P t then [] else
+  match dropFn P t, t with
+  | some (f, types), _ => [{ callee := .fn f, types }]
+  | none, .array u _ | none, .any _ _ u => dropTargets u
+  | none, .tuple ts .. => ts.flatMap dropTargets
+  | none, .named .. =>
+    ((structFields P t).toOption.getD []).flatMap (dropTargets ·.2) ++
+      ((enumVariants P t).toOption.getD []).flatMap fun v => v.2.flatMap dropTargets
+  | none, _ => []
+
 /-- A Closed type parameter requires specialization in every profile
-(`gen.any.compile`). A declaration without a body has only its declared
+(`gen.any.compile`), and so does a const parameter: a shared body is not
+given its value. A declaration without a body has only its declared
 ABI, so there is no shared definition to call. Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
-along calls that would need the callee's shared body. -/
+along calls that would need the callee's shared body, those that ending a
+value of a type the function writes makes included. -/
 partial def forcedSpecialize : List String :=
-  let generic := P.bodies.filter fun (n, _) => match runtimeSig P n with
-    | some sig => !sig.typeParams.isEmpty
-    | none => false
+  let generic := P.bodies.filterMap fun (n, b) => do
+    let sig ← runtimeSig P n
+    guard !sig.typeParams.isEmpty
+    pure (n, bodyTargets b ++ (sigTys sig ++ stmtTys b).flatMap (dropTargets P))
   let rec go (forced : List String) : List String :=
-    let more := generic.filterMap fun (n, b) =>
-      if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
+    let more := generic.filterMap fun (n, targets) =>
+      if !forced.contains n && targets.any (needsSpecializing P forced) then some n else none
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    else if sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1114,6 +1126,7 @@ partial def itype : RTy → RM (Option IType)
           (s!"{a}.pointer", .bool)]
       setStruct name fields
     pure (some (.struct name))
+  | .const _ => throw (unsupported "a const argument where a type is needed")
   | t@(.record n) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
@@ -1438,16 +1451,22 @@ def recordDropAbi : RTy := .fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple
 
 /-- The name of the shared glue of the constructor of the struct, enum or
 tuple type `t`, and the type with each argument a type parameter: the
-constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. -/
+constructor's own for a struct or an enum, `T0`, `T1`, .. for a tuple. A
+const argument stays as it is, and is part of the name: a shared body is
+not given one. -/
 def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
   match t with
-  | .named n _ _ =>
+  | .named n args _ =>
     let ps := match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ => some (d.typeParams.map TyParam.name)
       | none, some d => some (d.typeParams.map TyParam.name)
       | none, none => none
     match ps with
-    | some ps => pure (s!"{sharedGlueName}<{n}>", .named n (ps.map .param) [])
+    | some ps =>
+      let consts := args.filter (·.isConst)
+      let of := if consts.isEmpty then n else s!"{n}<{", ".intercalate (consts.map tyKey)}>"
+      pure (s!"{sharedGlueName}<{of}>",
+        .named n ((ps.zip args).map fun (p, u) => if u.isConst then u else .param p) [])
     | none => throw (unsupported "a named type that is not a struct or an enum")
   | .tuple es .. =>
     pure (s!"{sharedGlueName}<tuple {es.length}>", .tuple ((List.range es.length).map fun i => .param s!"T{i}"))
@@ -1525,7 +1544,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
     else do
       let (size, align) ← witness P t
       let args := match t with
-        | .named _ as _ => as
+        | .named _ as _ => as.filter (!·.isConst)
         | .tuple es .. => es
         | _ => []
       let mut recs := []
@@ -1533,8 +1552,9 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
         recs := recs ++ [← record u]
       -- After the records, the member tables of the bounds the type
       -- declares on each parameter, which its shared glue needs.
-      let s := ((declParams P t).map (·.name)).zip args
-      for (p, u) in (declParams P t).zip args do
+      let params := (declParams P t).filter (!·.const)
+      let s := (params.map (·.name)).zip args
+      for (p, u) in params.zip args do
         for b in boundRefs P p do
           recs := recs ++ [← entryTable P (boundAt P b s) u]
       let drop ← recordDropDyn P t
@@ -1824,7 +1844,14 @@ partial def indexOf : Operand KTm KTy → LM Index
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
       pure (.local tmp)
+  | .param n => do pure (.literal (← constValue n))
   | _ => throwE (unsupported "an index that is not an integer")
+
+/-- The number the const parameter `n` is in this instance. -/
+partial def constValue (n : String) : LM Nat := do
+  let .const (.lit n) ← liftM (closeTy P (.const (.param n)))
+    | throwE (unsupported "an unsubstituted const parameter")
+  pure n
 
 partial def operand : Operand KTm KTy → LM (Option IOperand)
   | .copy p | .move p => do
@@ -1842,6 +1869,7 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     | .erased _ => pure none
     | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
   | .const c => do pure (some (← liftE (constant c)))
+  | .param n => do pure (some (← liftM (wordC (← constValue n))))
   | .fnAddr g types _ => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     pure (some (.function (← liftM (callee P g types))))
@@ -3859,7 +3887,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let word := P.usize
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
-    if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty || hasOpenLength sig then continue
+    if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
     if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
   let forced := forcedSpecialize P

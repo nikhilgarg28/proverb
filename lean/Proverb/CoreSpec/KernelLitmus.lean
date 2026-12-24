@@ -3664,7 +3664,7 @@ def seqCases : List TraitCase :=
    case "another element of an array literal" (u32Main 3)
      (withArray 3 lit (readAt 1 (refl E32 (intConst 3 32 false)))) "core.check.join",
    case "an element of a repeated value" (u32Main 7)
-     (withArray 3 (.repeated (u32c 7) 3) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
+     (withArray 3 (.repeated (u32c 7) (.lit 3)) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
    case "the len of a range of an array, computed"
      { params := [], ret := .owned usz, gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat 2)))] }
      (.var "a" (.array u32 (.lit 4)) (.assign (loc "a") (.array u32 [u32c 1, u32c 2, u32c 3, u32c 4])
@@ -3825,34 +3825,41 @@ def sizeCases : List TraitCase :=
    sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
    sizeCase "two type parameters have not one size" T (.param "U") rejected params]
 
-/-- Lengths and sizes in `fn main<; n: Nat>(p: [u8; n])`: a length that `main`'s
-type names is `main`'s, and one from a declaration or an implementation is that
-declaration's own, even where both are called `n`. `struct Hold<; n: Nat>
-{ x: F }` for a field `F` that is `[u8; n]` in the end. -/
+/-- Lengths and sizes in `fn main<const n: usize>(p: [u8; n])`: a length that
+`main`'s type names is `main`'s, and one of a declaration or an implementation
+is the argument given for it, even where both are called `n`.
+`struct Hold<const n: usize> { x: F }` for a field `F` that is `[u8; n]` in
+the end. -/
 def lengthCases : List TraitCase :=
   let bytes : Ty := .array u8 (.param "n")
-  let tag (n : KTm) : Ty := .named "Tag" [] [n]
-  let hold5 : Ty := .named "Hold" [] [.nat 5]
+  let (n, five) : Ty × Ty := (.const (.param "n"), .const (.lit 5))
+  let params : List TyParam := [{ name := "n", const := true }]
+  let tag (n : Ty) : Ty := .named "Tag" [n] []
+  let hold (n : Ty) : Ty := .named "Hold" [n] []
   let has : TraitDecl := { name := "Has", interface := flagTrait.interface, assocs := ["Out"] }
-  -- `impl<; n: Nat> Has for Tag<; n> { type Out = [u8; n]; }`
+  -- `impl<const n: usize> Has for Tag<n> { type Out = [u8; n]; }`
   let hasImpl : Impl :=
-    { indices := [("n", .ty (c "Nat"))], ty := tag (v "n"), trait := "Has"
+    { typeParams := params, ty := tag n, trait := "Has"
       witness := star, assocTys := [("Out", bytes)] }
-  let out (n : KTm) : Ty := .assoc "Has" "Out" [tag n] []
+  let out (n : Ty) : Ty := .assoc "Has" "Out" [tag n] []
   let case (name : String) (field A B : Ty) (expect : String) : TraitCase :=
     let t := sizeCase name A B expect
     { t with
       traits := [has], impls := [flagImpl, hasImpl]
-      structs := t.structs ++ [{ name := "Hold", indices := ["n"], fields := [("x", field)] }]
-      sig := { t.sig with generic := [("n", .ty (c "Nat"))], params := [("p", .val, bytes)] } }
+      structs := t.structs ++ [{ name := "Hold", typeParams := params, fields := [("x", field)] },
+        { name := "Tag", typeParams := params, fields := [], phantom := true }]
+      sig := { t.sig with typeParams := params, params := [("p", .val, bytes)] } }
   -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
   let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
   let rejected := "core.check.call"
   [case "a struct at the caller's array has one size" bytes (wrapOf bytes) (wrapOf bytes) "ok",
-   case "a field's length is not the caller's" bytes hold5 (wrapOf bytes) rejected,
-   case "a field's length behind an associated type is not the caller's" (out (v "n")) hold5 (wrapOf bytes) rejected,
-   case "a field's length in a trait value is not the caller's" hidden hold5 (.named "Hold" [] [v "n"]) rejected,
-   case "an implementation's length is not the caller's" bytes (out (.nat 5)) (wrapOf bytes) rejected]
+   case "a field's length is not the caller's" bytes (hold five) (wrapOf bytes) rejected,
+   case "a field's length is the argument" bytes (hold five) (.array u8 (.lit 5)) "ok",
+   case "a field's length is the caller's where it is the argument" bytes (hold n) (wrapOf bytes) "ok",
+   case "a field's length behind an associated type is not the caller's" (out n) (hold five) (wrapOf bytes) rejected,
+   case "a field's length in a trait value is not the caller's" hidden (hold five) (hold n) rejected,
+   case "an implementation's length is not the caller's" bytes (out five) (wrapOf bytes) rejected,
+   case "an implementation's length is the argument" bytes (out five) (.array u8 (.lit 5)) "ok"]
 
 /-- What a target fixes of layouts: the width of its pointers and how it
 aligns scalars. -/

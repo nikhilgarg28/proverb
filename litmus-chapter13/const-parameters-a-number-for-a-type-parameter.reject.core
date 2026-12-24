@@ -1,0 +1,187 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Buf<const N: usize> { b: [u8; N] }
+
+#[drop(own_drop)]
+struct Own<T, const N: usize> { v: T, p: Ptr<u8> }
+
+struct Around<T> { o: Own<T, 9> }
+
+struct Packed<T, const N: usize> { b: [u8; N], v: T }
+
+#[plain]
+struct Tag<; k> {  }
+
+struct StaticBlock<; n, al> { key: Nat, bytes: Ptr<u8>, out: Ptr<bool> }
+
+#[linear]
+struct Held<; k> {  }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Maybe<T: ?Discard> { Some(T), None }
+
+#[plain]
+enum MaybeBuf<const N: usize> { Some([u8; N]), None }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Sized {
+    interface := fun _: Sort 1 => Bool;
+    fn size(self: &Self) -> (result: val u8);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl<const N: usize> Sized for Buf<N> {
+    witness := Bool.true;
+    size = size;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn fill<const N: usize>(x: u8) -> (result: val Buf<N>) {
+    var b: [u8; N];
+    b := [copy x; N];
+    var r: Buf<N>;
+    r := Buf<N> { b = copy b };
+    return (move r)
+}
+
+fn size<const N: usize>(b: &Buf<N>) -> (result: val u8) {
+    var r: u8;
+    r := to_byte(N);
+    return (copy r)
+}
+
+fn count<const N: usize>(b: &Buf<N>) -> (result: val usize; same: Eq.{1} (PSigma.{1, 0} Nat u64.fits) result (PSigma.mk.{1, 0} Nat u64.fits N N::fits)) {
+    return (N; Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) (PSigma.mk.{1, 0} Nat u64.fits N N::fits))
+}
+
+fn tagged<const N: usize>() -> (result: val Tag<; N>) {
+    var t: Tag<; N>;
+    t := Tag<; N> {  };
+    return (move t)
+}
+
+fn take_tag(t: Tag<; 4>) -> (result: val ()) {
+    return (())
+}
+
+fn through<const M: usize>(x: u8) -> (result: val u8) {
+    var b: Buf<M>;
+    b := fill<M>(copy x);
+    var r: u8;
+    r := size<M>(&b);
+    return (copy r)
+}
+
+fn size_of_any<T: Sized>(x: &T) -> (result: val u8) {
+    var r: u8;
+    r := Sized<T>::size(&x);
+    return (copy r)
+}
+
+#[drop_def]
+fn own_drop<T, const N: usize>(self: &mut Own<T, N>) -> (result: val ()) {
+    var n: u8;
+    n := to_byte(N);
+    var stored: ();
+    stored := store<u8>(copy self.p, copy n);
+    return (())
+}
+
+fn drop_around<T>(x: T, p: Ptr<u8>) -> (result: val ()) {
+    var o: Own<T, 9>;
+    o := Own<T, 9> { v = move x, p = copy p };
+    var a: Around<T>;
+    a := Around<T> { o = move o };
+    var u: ();
+    u := drop<Around<T>>(move a);
+    return (())
+}
+
+fn drop_packed<T>(x: T, y: T) -> (result: val ()) {
+    var bx: [u8; 3];
+    bx := [0u8; 3];
+    var px: Packed<T, 3>;
+    px := Packed<T, 3> { b = copy bx, v = move x };
+    var ux: ();
+    ux := drop<Packed<T, 3>>(move px);
+    var by: [u8; 20];
+    by := [0u8; 20];
+    var py: Packed<T, 20>;
+    py := Packed<T, 20> { b = copy by, v = move y };
+    var uy: ();
+    uy := drop<Packed<T, 20>>(move py);
+    return (())
+}
+
+#[intrinsic(convert wrapping)]
+fn to_byte(a0: usize) -> (result: val u8);
+
+#[intrinsic(add wrapping)]
+fn add(a0: u8, a1: u8) -> (result: val u8);
+
+#[intrinsic(drop)]
+fn drop<T>(x: T) -> (result: val ());
+
+fn agree<; x: PSigma.{1, 0} Nat u64.fits, y: PSigma.{1, 0} Nat u64.fits>(; same: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (result: val ());
+
+#[intrinsic(reserve_static)]
+fn acquire<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>) -> (result: val Maybe<(Ptr<u8>, Held<; self.key>)>);
+
+#[intrinsic(return_static)]
+fn release<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>, p: Ptr<u8>, h: Held<; self.key>) -> (result: val ());
+
+#[intrinsic(load)]
+fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);
+
+#[intrinsic(store)]
+fn store<T: ?Discard>(p: Ptr<T>, v: T) -> (result: val ());
+
+fn main() -> (result: val u8) {
+    var u: ();
+    u := drop<4>(1u8);
+    return (0u8)
+}

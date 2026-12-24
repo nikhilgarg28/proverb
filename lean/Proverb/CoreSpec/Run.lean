@@ -120,6 +120,12 @@ frame's arguments and its associated types normalized. -/
 def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
   normTy P (T.subst fr.types id id)
 
+/-- A const argument as the number it is at run time. -/
+def constValue (fr : Frame) (n : Len) : M Nat :=
+  match n.subst fr.types with
+  | .lit n => pure n
+  | .param a => stuck s!"no value of the const parameter {a}"
+
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
   | .never => some []
@@ -464,6 +470,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
+  | .param n => return [.int (← constValue fr (.param n))]
   | .fnAddr g ts _ => pure [.fn g (ts.map (close P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
@@ -755,7 +762,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
-    pure ((List.replicate n cs).flatten)
+    pure ((List.replicate (← constValue fr n) cs).flatten)
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]

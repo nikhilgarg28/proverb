@@ -26,6 +26,7 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.StaticBlockLitmus
+import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -63,18 +64,6 @@ private def payloadShape : Shape :=
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
 #guard partOf (.setField (.var "r") "0" (.var "n")) (.field "0") == .var "n"
 #guard partOf (.setField (.var "r") "1" (.var "n")) (.field "0") == .field (.var "r") "0"
-
--- Only a length bound by this signature defers automatic root selection.
--- An unbound name must still reach layout validation.
-private def lengthSig : FnSig KTm KTy :=
-  { generic := [("N", .ty (.const "Nat" []))], ret := .owned .bool }
-
-#guard !Erase.hasOpenLength lengthSig
-#guard Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "N"))] }
-#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.lit 3))] }
-#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "M"))] }
-#guard Erase.hasOpenLength
-  { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
 -- Mirror the Rust admission test against Lean's native kernel. Packing
 -- succeeds only when the record lives above the payload universe.
@@ -488,7 +477,9 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
-  for (t, returned) in StaticBlockLitmus.cases do
+  for (group, P, t, returned) in StaticBlockLitmus.cases.map ("static blocks", P, ·) ++
+      ConstParamLitmus.cases.map ("const parameters", P, ·) ++
+      ConstParamLitmus.narrowCases.map ("const parameters", ConstParamLitmus.narrow P, ·) do
     let Q := traitProgram P t
     let (got, rule) := match Q.check with
       | .ok _ => ("ok", "ok")
@@ -505,7 +496,7 @@ def main : IO UInt32 := do
             | .error _ => false
     let ok := rule == t.expect && ran
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} static blocks, {t.name}: {got}{if ran then "" else ", and its run differs"}"
+    IO.println s!"{if ok then "ok  " else "FAIL"} {group}, {t.name}: {got}{if ran then "" else ", and its run differs"}"
   for t in filledCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
