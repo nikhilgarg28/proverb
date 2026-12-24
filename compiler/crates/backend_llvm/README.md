@@ -55,6 +55,11 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
   foreign function carries no such promise.
+- A borrowed slice is passed as the address of its elements and its length, so
+  the same promise is about the elements. Behind the address of the two, LLVM
+  can't tell the elements of two slices apart. The function keeps the pair in a
+  slot of its own: erasure never returns the address of the pair
+  (`Cx::descriptor`). A foreign function takes the address of the pair.
 - Every element of a borrowed slice parameter is `dereferenceable`, so that a
   search may load several elements before it knows that it needs them all.
   Only a function that runs a loop, or calls one that does, says so. Inlined
