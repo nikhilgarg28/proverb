@@ -2672,6 +2672,13 @@ impl CheckedLogicEnv {
         self.telescope.entries.len()
     }
 
+    /// The number of entries of the kept telescope that the store in place
+    /// still has: none once a term of one was made in a store that is gone.
+    pub(crate) fn held_telescope(&mut self) -> usize {
+        self.own();
+        self.telescope.entries.len()
+    }
+
     /// Keep the first `keep` entries of the kept telescope and extend it
     /// by `more`, each checked as [`Self::check_under`] checks its
     /// entries. When one does not check, the telescope keeps those before
