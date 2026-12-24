@@ -1,0 +1,12 @@
+{
+  "question": "Do `a[..]`, `a[0..]` and `a[0..3]` name one slice of an array of length three?",
+  "spec": [
+    "core.check.element"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn same(x: &[u32], y: &[u32]) needs(@(x === y)) {}\n\nfn go(a: &[u32; 3], b: &[u32]) needs(@(a[..] === b)) {\n    same(&a[0..], &b);\n    same(&a[0..3], &b);\n}\n"
+  }
+}

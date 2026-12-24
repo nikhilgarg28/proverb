@@ -1,0 +1,12 @@
+{
+  "question": "Is an index a call finds in `a[..]` in bounds of `a`?",
+  "spec": [
+    "core.check.element"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn position(s: &[u32]) -> (i: usize) gives(@(i < s.len())) {\n    loop {}\n}\n\nfn read(a: &[u32; 3]) -> u32 {\n    let i = position(&a[..]);\n    a[i]\n}\n"
+  }
+}

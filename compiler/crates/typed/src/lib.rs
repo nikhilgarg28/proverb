@@ -489,7 +489,9 @@ pub struct ImplDecl {
     /// What meets each supertrait with logical members of the implemented
     /// trait at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary takes it too (`core.check.trait`). Those the trait
+    /// declares come first, in its order; one trait may be there at
+    /// several arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
     /// What meets each bound the implemented trait declares on each of its
