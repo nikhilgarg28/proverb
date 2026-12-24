@@ -21,6 +21,7 @@ use super::props::{Recursion, Smaller};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree as t_;
 use proverb_typed as t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -4514,7 +4515,7 @@ impl Types<'_> {
         }
         let (structs, enums) = &self.env.adts;
         active.push(name.to_string());
-        let out = if let Some(d) = enums.iter().find(|d| d.name == name) {
+        let out = if let Some(d) = declared(enums, name) {
             let sub: Vec<(&str, &c::ShapeTree)> = d
                 .type_params
                 .iter()
@@ -4533,7 +4534,7 @@ impl Types<'_> {
                 name: name.to_string(),
                 variants,
             })
-        } else if let Some(d) = structs.iter().find(|d| d.name == name) {
+        } else if let Some(d) = declared(structs, name) {
             let sub: Vec<(&str, &c::ShapeTree)> = d
                 .type_params
                 .iter()
@@ -7853,7 +7854,7 @@ impl Types<'_> {
     /// by the argument's (`Kernel.modelOfTy`).
     fn own_model_type(&self, node: t::NodeId, path: &str, args: &[t::TyId]) -> R<c::TmTree> {
         let own = &self.env.own_models[path];
-        let Some(d) = self.env.adts.0.iter().find(|d| d.name == path) else {
+        let Some(d) = declared(&self.env.adts.0, path) else {
             return unsupported(node, "a struct's own model before its declaration");
         };
         let mut sigma = vec![];

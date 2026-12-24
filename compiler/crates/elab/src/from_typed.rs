@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proverb_core::chapter13::lookup::{Named, name_key};
+use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use std::fmt;
@@ -7854,7 +7854,7 @@ impl<'a> Body<'a> {
         matches!(self.tys.d.ty(*ty), t::Ty::Adt {path, ..}
             if { let name = self.tys.d.path_of(*path);
                  self.linear_struct_named(name)
-                     || self.tys.env.adts.1.iter().any(|e| e.linear && e.name == name) })
+                     || declared(&self.tys.env.adts.1, name).is_some_and(|e| e.linear) })
     }
 
     fn linear_struct_named(&self, name: &str) -> bool {
@@ -8699,7 +8699,7 @@ impl<'a> Body<'a> {
     /// when every field is plain.
     fn drop_fields(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
         if let c::Ty::Named { name, .. } = ty
-            && self.tys.env.adts.1.iter().any(|e| e.name == *name)
+            && declared(&self.tys.env.adts.1, name).is_some()
         {
             // Core ends a drop's `self` only whole or open, never moved
             // apart by a `case`, so an enum's payloads cannot be dropped
@@ -8746,8 +8746,8 @@ impl<'a> Body<'a> {
             return None;
         };
         let env = self.tys.env;
-        let s = env.adts.0.iter().find(|d| d.name == *name).map(|d| &d.drop);
-        let e = env.adts.1.iter().find(|d| d.name == *name).map(|d| &d.drop);
+        let s = declared(&env.adts.0, name).map(|d| &d.drop);
+        let e = declared(&env.adts.1, name).map(|d| &d.drop);
         s.or(e)?.as_deref()
     }
 
@@ -8826,9 +8826,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
             }
-            c::Ty::Named { name, args, .. }
-                if self.tys.env.adts.1.iter().any(|e| e.name == *name) =>
-            {
+            c::Ty::Named { name, args, .. } if declared(&self.tys.env.adts.1, name).is_some() => {
                 // A join agrees only on whole locals moved on every path
                 // (`values.open.join`), so a part of a place is moved to a
                 // local first, which the drop then ends.
@@ -8866,7 +8864,7 @@ impl<'a> Body<'a> {
                 indices,
                 ..
             } => {
-                let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+                let Some(d) = declared(&self.tys.env.adts.0, name) else {
                     return unsupported(self.at, "dropping a value of this type");
                 };
                 let sigma: Vec<(String, c::Ty)> = d
@@ -9292,7 +9290,7 @@ impl<'a> Body<'a> {
     /// Take the enum apart and end its remaining payloads. A linear enum
     /// requires a successful by-value pattern before we may do this.
     fn consume_enum(&mut self, p: c::Place, name: &str, args: &[c::Ty]) -> R<()> {
-        let e = self.tys.env.adts.1.iter().find(|e| e.name == name).cloned();
+        let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
         let sigma: Vec<(String, c::Ty)> = e
             .type_params
@@ -9353,7 +9351,7 @@ impl<'a> Body<'a> {
         let Some(v) = tested else {
             return unsupported(node, "a guarded arm that binds the whole value");
         };
-        let e = self.tys.env.adts.1.iter().find(|e| e.name == name).cloned();
+        let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
         let sigma: Vec<(String, c::Ty)> = e
             .type_params
@@ -12441,7 +12439,7 @@ impl<'a> Body<'a> {
                     // only which names the type mentions matters here
                     evidence: _,
                 } => {
-                    let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+                    let Some(d) = declared(&self.tys.env.adts.0, name) else {
                         return unsupported(node, "a field of a value of this type");
                     };
                     let args = d
@@ -14724,7 +14722,7 @@ impl<'a> Body<'a> {
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
             && let c::Ty::Named { name, args, .. } = ty
-            && self.tys.env.adts.1.iter().any(|e| e.name == name)
+            && declared(&self.tys.env.adts.1, &name).is_some()
         {
             commit = Some((place.clone(), name, args));
         }
@@ -15929,7 +15927,7 @@ impl<'a> Body<'a> {
     /// A union type (`types.union`): an enum whose tag is logical.
     fn is_union(&self, ty: &c::Ty) -> bool {
         matches!(ty, c::Ty::Named { name, .. }
-            if self.tys.env.adts.1.iter().any(|e| e.name == *name && e.union))
+            if declared(&self.tys.env.adts.1, name).is_some_and(|e| e.union))
     }
 
     /// Whether an arm's code is `unreachable(_)`: a call of the language
@@ -16023,7 +16021,7 @@ impl<'a> Body<'a> {
         let c::Ty::Named { name, args, .. } = ty else {
             return unsupported(self.at, "matching a value of this type");
         };
-        let Some(e) = self.tys.env.adts.1.iter().find(|e| e.name == *name) else {
+        let Some(e) = declared(&self.tys.env.adts.1, name) else {
             return unsupported(self.at, "matching a value of this type");
         };
         let sigma: Vec<(String, c::Ty)> = e
@@ -16684,7 +16682,7 @@ impl<'a> Body<'a> {
         let c::Ty::Named { name, .. } = ty else {
             return None;
         };
-        let e = self.tys.env.adts.1.iter().find(|e| e.name == *name)?;
+        let e = declared(&self.tys.env.adts.1, name)?;
         let (_, us) = e.variants.iter().find(|(w, _)| w == v)?;
         Some(us.iter().filter(|u| !u.is_logical()).count())
     }
