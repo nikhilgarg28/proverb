@@ -433,6 +433,12 @@ impl Env {
                 def.adapter = None;
             }
         }
+        self.share();
+    }
+
+    /// Makes what this view holds so far shared by its clones, and keeps
+    /// all of it: the library's own bodies are still to be elaborated.
+    fn share(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
         self.model_inductives.freeze();
@@ -908,7 +914,7 @@ impl Env {
         // Clients extend a clone of the completed environment. Share its
         // declarations even when the library was built directly from source.
         let mut env = Env::empty(pointer_width).with(st, decls);
-        env.freeze();
+        env.share();
         env
     }
 
