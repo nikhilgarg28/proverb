@@ -6,6 +6,7 @@ use super::{Edited, Rewritten, Trace};
 use crate::pipeline::callbacks;
 use crate::testing::ReportWrapper;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, expansion::Assembly, identity};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// One revision of a file.
@@ -26,6 +27,22 @@ impl<'a> File<'a> {
 
     pub(super) fn text(self, node: Node<'_>) -> &'a str {
         self.read(node.span())
+    }
+
+    /// What tells an item from the others of the file.
+    fn key(self, item: Node<'a>) -> (Kind, Cow<'a, str>) {
+        (item.kind(), identity::head(item, self.text))
+    }
+
+    /// The generated names of an item: its own, or those in the head of an
+    /// implementation.
+    fn names(self, item: Node<'_>) -> impl Iterator<Item = &'a str> {
+        let own = item.child(Kind::Ident).map(|name| self.text(name));
+        let head = own.is_none().then(|| {
+            let end = members(item).map_or(item.span().end, |list| list.span().start);
+            callbacks::generated(self.read(Span::new(item.span().start, end)))
+        });
+        own.into_iter().chain(head.into_iter().flatten())
     }
 }
 
@@ -423,12 +440,22 @@ pub(super) fn splice(
     let dropped = (changes.dropped.iter())
         .map(|kept| Some(to.read(splicer.expanded(*kept)?)))
         .collect::<Option<Vec<_>>>()?;
-    for item in Generated::new(to, generated).without(dropped) {
-        let span = item.span();
-        splicer.out.space("\n");
-        let place = |old| source(&splicer.moves, old);
-        (splicer.out).keep(to.text, span.start..span.end, [item], place)?;
+    let stays = Generated::new(to, generated).without(dropped);
+    let mut left = Vec::new();
+    for (item, stays) in generated.iter().zip(stays) {
+        let (span, out) = (item.span(), &mut splicer.out);
+        out.space("\n");
+        let start = out.end().1;
+        if stays {
+            let place = |old| source(&splicer.moves, old);
+            out.keep(to.text, span.start..span.end, [*item], place)?;
+        } else {
+            // Its source is gone, and nothing is ever reported about it.
+            out.keep(to.text, span.start..span.end, [*item], Some)?;
+            left.push(Span::new(start, out.end().1));
+        }
     }
+    let left = Left::new(left, splicer.out.end().1);
     let ordinals = match &new.parsed.ordinals {
         Some(ordinals) => Some(
             (ordinals.iter())
@@ -455,7 +482,94 @@ pub(super) fn splice(
         text: new.text.rewritten(text, map),
         wrappers: wrappers.into(),
         places: splicer.places.into(),
+        left,
     })
+}
+
+/// The items of a file that were generated for functions which are back in
+/// their source.
+#[derive(Clone)]
+pub(super) struct Left {
+    items: Vec<Span>,
+    /// Where the file ends. What the next round generates follows.
+    end: u32,
+}
+
+impl Left {
+    fn new(items: Vec<Span>, end: u32) -> Option<Self> {
+        (!items.is_empty()).then_some(Self { items, end })
+    }
+
+    /// In the order of the text.
+    pub(super) fn items(&self) -> &[Span] {
+        &self.items
+    }
+
+    pub(super) fn moved(&mut self, translate: &dyn Fn(u32) -> u32) {
+        for span in &mut self.items {
+            *span = Span::new(translate(span.start), translate(span.end));
+        }
+        self.end = translate(self.end);
+    }
+
+    /// Put each item that the last round generated again where the one that
+    /// it replaces stands, so that all of them keep their order. Drop the
+    /// others that name something which is new, or every one that is left
+    /// if `all`. The generated items of the file begin at `start`.
+    pub(super) fn settle(
+        self,
+        parsed: &mut Parsed,
+        text: &mut SourceText,
+        start: u32,
+        all: bool,
+    ) -> Option<Self> {
+        let file = File { parsed, text };
+        let items = file.items();
+        let len = file.text.len() as u32;
+        let new = starting(&items, self.end, len);
+        if new.is_empty() && !all {
+            return Some(self);
+        }
+        let names = new.iter().flat_map(|item| item.child(Kind::Ident));
+        let declared: HashSet<_> = names.map(|name| file.text(name)).collect();
+        let mut again: HashMap<_, Vec<_>> = HashMap::new();
+        for item in new.iter().rev() {
+            again.entry(file.key(*item)).or_default().push(*item);
+        }
+        let mut placed = HashSet::new();
+        let mut order = Vec::with_capacity(items.len());
+        for item in starting(&items, start, self.end) {
+            let at = item.span().start;
+            if self.items.binary_search_by_key(&at, |s| s.start).is_err() {
+                order.push((*item, false));
+            } else if let Some(new) = again.get_mut(&file.key(*item)).and_then(Vec::pop) {
+                placed.insert(new.index());
+                order.push((new, false));
+            } else if !all && !file.names(*item).any(|name| declared.contains(name)) {
+                order.push((*item, true));
+            }
+        }
+        let rest = new.iter().filter(|item| !placed.contains(&item.index()));
+        order.extend(rest.map(|item| (*item, false)));
+
+        let mut out = Assembly::new(file.parsed.tree.root());
+        let source = starting(&items, 0, start);
+        out.copy(file.text, 0..start, source.iter().copied());
+        let mut left = Vec::new();
+        for (item, is_left) in order {
+            out.space("\n");
+            let (span, start) = (item.span(), out.end().1);
+            out.copy(file.text, span.start..span.end, [item]);
+            if is_left {
+                left.push(Span::new(start, out.end().1));
+            }
+        }
+        let end = out.end().1;
+        let (tree, whole, map) = out.finish();
+        *text = text.rewritten(whole, map);
+        parsed.tree = tree;
+        Self::new(left, end)
+    }
 }
 
 /// The generated items of a file, by what they are called.
@@ -479,10 +593,8 @@ impl<'a> Generated<'a> {
             if item.child(Kind::Ident).is_some() {
                 return Vec::new();
             }
-            let end = members(*item).map_or(item.span().end, |list| list.span().start);
-            let head = file.read(Span::new(item.span().start, end));
-            let names = callbacks::generated(head).filter_map(|name| declared.get(name).copied());
-            names.collect()
+            let names = file.names(*item);
+            names.filter_map(|n| declared.get(n).copied()).collect()
         };
         Self {
             items,
@@ -527,9 +639,9 @@ impl<'a> Generated<'a> {
         used
     }
 
-    /// The items without those that only `dropped` uses. A function whose
-    /// items another one uses is never dropped alone.
-    fn without(&self, dropped: Vec<&'a str>) -> Vec<Node<'a>> {
+    /// Which of the items stay without `dropped`: all but those that only it
+    /// uses. A function whose items another one uses is never dropped alone.
+    fn without(&self, dropped: Vec<&'a str>) -> Vec<bool> {
         let mut unused = vec![false; self.items.len()];
         self.mark(&mut unused, dropped);
         let mut used = unused.iter().map(|unused| !unused).collect::<Vec<_>>();
@@ -539,7 +651,6 @@ impl<'a> Generated<'a> {
             .zip(&unused)
             .filter(|(_, unused)| !**unused);
         self.mark(&mut used, texts.map(|(text, _)| *text).collect());
-        let items = self.items.iter().zip(used).filter(|(_, used)| *used);
-        items.map(|(item, _)| *item).collect()
+        used
     }
 }

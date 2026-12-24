@@ -3,7 +3,7 @@
 use proverb_resolve::organization::FileInput;
 use proverb_resolve::{Def, FileId, Resolved, captures};
 use proverb_syntax::{
-    Kind as K, Node,
+    Kind as K, Node, Span,
     diag::Invented,
     expansion::{Input, Tokens, expand_expressions},
     quote,
@@ -723,6 +723,8 @@ pub(super) struct Scope<'a> {
     pub(super) files: &'a [FileId],
     /// The functions of these files.
     pub(super) functions: &'a [FnId],
+    /// Where some of them have items that an expansion may write again.
+    pub(super) left: &'a [(FileId, &'a [Span])],
     pub(super) threads: usize,
 }
 
@@ -733,7 +735,7 @@ pub(super) struct Round<'a> {
     pub(super) scope: Scope<'a>,
     pub(super) resolved: &'a Resolved,
     pub(super) checked: &'a Selected,
-    pub(super) names: &'a Names,
+    pub(super) names: &'a Names<'a>,
 }
 
 /// What every generated name begins with. The parameters and bindings of
@@ -770,7 +772,8 @@ pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
 /// Names for generated items, `kind` with the function that writes the
 /// callback and the callback's place in it. An edit of one declaration
 /// leaves the names that belong to every other one as they were.
-pub(super) struct Names {
+pub(super) struct Names<'a> {
+    resolved: &'a Resolved,
     /// What tells each function of a file with callbacks from the others of
     /// its name: what it is a member of, and its place among equals.
     owners: HashMap<(FileId, u32), String>,
@@ -779,8 +782,8 @@ pub(super) struct Names {
     taken: Vec<String>,
 }
 
-impl Names {
-    pub(super) fn new(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
+impl<'a> Names<'a> {
+    pub(super) fn new(resolved: &'a Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
         let file = |id: FileId| resolved.world.file(id);
         let mut functions = (scope.functions.iter())
             .map(|id| &sigs.fns[id.0 as usize])
@@ -819,12 +822,23 @@ impl Names {
             })
             .collect();
         let words = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
-            let words: HashSet<_> = Invented::words(&file(scope.files[i]).text).collect();
+            let id = scope.files[i];
+            let text = file(id).text.as_str();
+            let left = scope.left.iter().find(|(file, _)| *file == id);
+            let left = left.map_or(&[][..], |&(_, left)| left);
+            let starts = [0].into_iter().chain(left.iter().map(|s| s.end as usize));
+            let ends = left.iter().map(|s| s.start as usize).chain([text.len()]);
+            let parts = starts.zip(ends).map(|(start, end)| &text[start..end]);
+            let words: HashSet<_> = parts.flat_map(Invented::words).collect();
             words.into_iter().map(str::to_owned).collect::<Vec<_>>()
         });
         let mut taken = words.concat();
         taken.sort_unstable();
-        Self { owners, taken }
+        Self {
+            resolved,
+            owners,
+            taken,
+        }
     }
 
     /// The name for what stands at the node `at` of the function's file. No
@@ -833,13 +847,20 @@ impl Names {
         unused(&self.taken, format!("{kind}{}", self.site(f, at)))
     }
 
-    /// A node of a function. No two places of a package have the same, and
-    /// none begins with that of another: a name has its length before it.
+    /// A node of a function, by its place among those of its kind, which an
+    /// edit of the rest of the function leaves as it is. No two places of a
+    /// package have the same, and none begins with that of another: a name
+    /// has its length before it.
     fn site(&self, f: &FnSig, at: u32) -> String {
         let owner = self.owners.get(&(f.file, f.node));
         let owner = owner.map_or("_0", String::as_str);
-        let (file, at, len) = (f.file.0, at.wrapping_sub(f.node), f.name.len());
-        format!("{file}_{owner}_{at}_{len}{}", f.name)
+        let tree = &self.resolved.world.file(f.file).parsed.tree;
+        let kind = tree.node(at).kind();
+        let before = tree.node(f.node).subtree();
+        let before = before.take_while(|n| n.index() < at);
+        let nth = before.filter(|n| n.kind() == kind).count();
+        let (file, kind, len) = (f.file.0, kind as u16, f.name.len());
+        format!("{file}_{owner}_{kind}_{nth}_{len}{}", f.name)
     }
 }
 
@@ -1106,12 +1127,16 @@ impl Rewriting<'_> {
         });
         trace.begin(&file.parsed.tree, file.text.len());
         let FileInput { parsed, text, .. } = Arc::make_mut(file);
-        expand_expressions(parsed, text, slot, changes, |indices, translate| {
+        let changed = expand_expressions(parsed, text, slot, changes, |indices, translate| {
             trace.moved(translate);
             for test in wrappers.into_iter().flat_map(Arc::make_mut) {
                 test.remap(indices, translate);
             }
-        })
+        });
+        if changed {
+            trace.settle(parsed, text);
+        }
+        changed
     }
 }
 

@@ -51,6 +51,10 @@ type Places = Arc<Vec<(u32, u32)>>;
 pub(super) struct Trace {
     /// Those of each file that was rewritten.
     places: Vec<Option<Places>>,
+    /// What each file has left of an earlier expansion. It stays until the
+    /// functions are expanded again, so that an item which comes back is the
+    /// one that it was for every later stage.
+    left: Vec<Option<splice::Left>>,
     /// The names of functions whose callers are rewritten with them, or
     /// whose bodies are copied.
     names: Arc<HashSet<String>>,
@@ -97,8 +101,10 @@ impl Trace {
     pub(super) fn files(&mut self, files: usize) -> impl Iterator<Item = FileTrace<'_>> {
         if self.places.len() < files {
             self.places.resize(files, None);
+            self.left.resize(files, None);
         }
-        self.places.iter_mut().map(FileTrace)
+        let files = self.places.iter_mut().zip(&mut self.left);
+        files.map(|(places, left)| FileTrace { places, left })
     }
 
     /// Whether the function at `at` neither writes a callback nor names
@@ -127,12 +133,15 @@ impl Trace {
 }
 
 /// The record of one file.
-pub(super) struct FileTrace<'a>(&'a mut Option<Places>);
+pub(super) struct FileTrace<'a> {
+    places: &'a mut Option<Places>,
+    left: &'a mut Option<splice::Left>,
+}
 
 impl FileTrace<'_> {
     /// Record the file's declarations before its first rewriting.
     pub(super) fn begin(&mut self, tree: &proverb_syntax::Tree, len: usize) {
-        self.0.get_or_insert_with(|| {
+        self.places.get_or_insert_with(|| {
             let items = tree.root().children().flat_map(splice::declarations);
             let starts = items.map(|n| n.span().start).chain([len as u32]);
             Arc::new(starts.map(|at| (at, at)).collect())
@@ -140,9 +149,29 @@ impl FileTrace<'_> {
     }
 
     pub(super) fn moved(&mut self, translate: &dyn Fn(u32) -> u32) {
-        for (_, at) in self.0.iter_mut().flat_map(Arc::make_mut) {
+        for (_, at) in self.places.iter_mut().flat_map(Arc::make_mut) {
             *at = translate(*at);
         }
+        if let Some(left) = &mut *self.left {
+            left.moved(translate);
+        }
+    }
+
+    /// Drop what was left of an earlier expansion where the file has it again
+    /// by now, or all of it if nothing more is expanded in the file.
+    pub(super) fn settle(&mut self, parsed: &mut Parsed, text: &mut SourceText) {
+        let all = !parsed.tree.has_callbacks();
+        self.drop_left(parsed, text, all);
+    }
+
+    /// Returns whether there was anything left.
+    fn drop_left(&mut self, parsed: &mut Parsed, text: &mut SourceText, all: bool) -> bool {
+        let start = self.places.as_ref().and_then(|places| places.last());
+        let Some((left, &(_, start))) = self.left.take().zip(start) else {
+            return false;
+        };
+        *self.left = left.settle(parsed, text, start, all);
+        true
     }
 }
 
@@ -173,6 +202,7 @@ struct Rewritten {
     text: SourceText,
     wrappers: FileWrappers,
     places: Places,
+    left: Option<splice::Left>,
 }
 
 impl<'a> From<&'a Arc<FileInput>> for splice::File<'a> {
@@ -253,7 +283,9 @@ impl Expansion {
             let Some(file) = file else { continue };
             let row = Arc::make_mut(&mut to[slot]);
             (row.parsed, row.text) = (file.parsed, file.text);
-            self.trace.places[slot] = Some(file.places);
+            let (places, left) = (&mut self.trace.places[slot], &mut self.trace.left[slot]);
+            (*places, *left) = (Some(file.places), file.left);
+            FileTrace { places, left }.settle(&mut row.parsed, &mut row.text);
         }
         (self.from, self.from_wrappers) = (inputs.clone(), wrappers.clone());
     }
@@ -337,6 +369,7 @@ impl Expansion {
             text,
             wrappers,
             places,
+            left: None,
         }))
     }
 }
@@ -505,6 +538,7 @@ pub(super) fn expand_callbacks(
                 let scope = callbacks::Scope {
                     files: &files,
                     functions: &callbacks::functions(sigs, start),
+                    left: &[],
                     threads: options.threads,
                 };
                 callbacks::readers(&provisional, scope, sigs)
@@ -513,6 +547,7 @@ pub(super) fn expand_callbacks(
         let scope = callbacks::Scope {
             files: &files,
             functions: &callbacks::functions(&checked.sigs, start),
+            left: &[],
             threads: options.threads,
         };
         let files = &mut Arc::make_mut(&mut inputs.files).as_mut_slice()[first..];

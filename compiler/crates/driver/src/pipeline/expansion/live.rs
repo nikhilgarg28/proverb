@@ -85,6 +85,8 @@ impl Expansion {
             match next.round(&rounds.live, &resolved) {
                 None => return Ok(None),
                 Some(Ok(true)) => {}
+                // What is wrong is told of the program alone.
+                Some(_) if next.clear() => {}
                 Some(Ok(false)) => break,
                 Some(Err(found)) => {
                     reports = found;
@@ -93,7 +95,7 @@ impl Expansion {
             }
             // The session takes this revision on in place.
             drop(resolved);
-            resolved = rounds.resolve(&next.to);
+            resolved = next.resolve(&mut rounds);
         }
         // An edit that leaves something to do is not followed: the next one
         // goes on from the last expansion that was complete.
@@ -113,6 +115,31 @@ impl Expansion {
         Ok(Some((Expanded::Resolved(outcome), open)))
     }
 
+    /// Drop what is left of earlier expansions, and say whether anything was.
+    fn clear(&mut self) -> bool {
+        let count = self.to.files.len();
+        let files = Arc::make_mut(&mut self.to.files).as_mut_slice();
+        let mut any = false;
+        for (file, mut trace) in files.iter_mut().zip(self.trace.files(count)) {
+            if trace.left.is_some() {
+                let file = Arc::make_mut(file);
+                any |= trace.drop_left(&mut file.parsed, &mut file.text, true);
+            }
+        }
+        any
+    }
+
+    /// Resolve this revision. What is left of earlier expansions can name
+    /// something that is gone, and is dropped if anything is wrong.
+    fn resolve(&mut self, rounds: &mut Rounds<'_>) -> Arc<Resolved> {
+        let resolved = rounds.resolve(&self.to);
+        if resolved.errors() == 0 || !self.clear() {
+            return resolved;
+        }
+        drop(resolved);
+        rounds.resolve(&self.to)
+    }
+
     /// Put every function that the edit reaches back to its source.
     fn reopen(
         &self,
@@ -125,7 +152,7 @@ impl Expansion {
         loop {
             let mut next = self.clone();
             next.take(step, inputs, wrappers);
-            let resolved = rounds.resolve(&next.to);
+            let resolved = next.resolve(rounds);
             let first = resolved.world.files.len() - inputs.files.len();
             let mut places: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
             if resolved.errors() == 0 {
@@ -221,9 +248,15 @@ impl Expansion {
             .filter(|(_, file)| file.parsed.tree.has_callbacks())
             .map(|(slot, _)| FileId((first + slot) as u32));
         let files: Vec<_> = open.collect();
+        let left = self.trace.left.clone();
+        let left = left.iter().enumerate();
+        let left = left.filter_map(|(slot, left)| {
+            Some((FileId((first + slot) as u32), left.as_ref()?.items()))
+        });
         let scope = callbacks::Scope {
             files: &files,
             functions: &live.bodies.functions(resolved, &files)?,
+            left: &left.collect::<Vec<_>>(),
             threads: live.threads,
         };
         let readers = callbacks::readers(resolved, scope, live.bodies.signatures(resolved)?);
