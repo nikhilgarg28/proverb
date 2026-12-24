@@ -796,6 +796,7 @@ fn sibling_arguments_exclude_nested_store_local_indices() {
                 name: "Family".into(),
                 args: vec![c::Ty::Bool],
                 indices,
+                evidence: c::Evidence::default(),
             }],
             proofs: vec![],
         }),

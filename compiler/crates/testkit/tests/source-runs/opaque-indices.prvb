@@ -3,6 +3,7 @@
 // parameter has a run-time type, which holds that value's model
 // (`logic.capture`). The old path does not compile it.
 //~ exit 2
+use std::proof::Goal;
 use std::alloc::{AllocId};
 
 struct Owned<a: AllocId> { v: u32 }
@@ -38,7 +39,7 @@ fn across<a: AllocId, b: AllocId, T: Tagged<a>>(t: &T, _x: &Owned<a>, y: &Owned<
 logic fn small(n: u32) -> Prop { n < 5 }
 
 fn checked(n: u32) -> (r: u32) needs(@(n < 3)) gives(@(small(r))) {
-    rewrite small(n) => (n < 5) by prove!(small(n) === unfold!(small(n)));
+    let known: @(small(n)) = prove!(_) by |g: Goal| g.open(names!(small)).check();
     n
 }
 

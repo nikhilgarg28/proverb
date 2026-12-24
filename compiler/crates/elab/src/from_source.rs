@@ -112,6 +112,7 @@ pub fn foreign_declarations(
                         name: item_path(resolved, sigs, a),
                         args: vec![],
                         indices: vec![],
+                        evidence: Default::default(),
                     },
                     _ => {
                         return Err(Box::new((
@@ -1285,11 +1286,11 @@ logic fn projected<A,B>(x: Snap<Pair<A,B>>) -> @(model!(x).second === model!(x.s
     }
 
     #[test]
-    fn an_explicit_rewrite_survives_renaming_the_predicate_to_equiv() {
+    fn an_opened_predicate_may_be_named_equiv() {
         let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
 fn identity(x: u32) -> (r: u32)
     gives(@(relation(x))) {
-    rewrite relation(x) => x === x by prove!(relation(x) === unfold!(relation(x)));
+    let known: @(relation(x)) = prove!(unfold!(relation(x)));
     x
 }"#;
         for name in ["relation", "equiv"] {
@@ -1297,7 +1298,7 @@ fn identity(x: u32) -> (r: u32)
             check_example(&named).unwrap();
             let closed = named
                 .lines()
-                .filter(|line| !line.contains("rewrite"))
+                .filter(|line| !line.contains("let known"))
                 .collect::<Vec<_>>()
                 .join("\n");
             assert!(check_example(&closed).is_err());
@@ -1336,7 +1337,7 @@ fn identity(x: u32) -> (r: u32)
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {
-    rewrite same(n) => n === n by prove!(same(n) === unfold!(same(n)));
+    let known: @(same(n)) = prove!(unfold!(same(n)));
     n
 }
 fn example(stop: bool) {
@@ -1600,8 +1601,7 @@ trait Family {
 impl Family for u32 {
     logic fn pred(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::pred(n)) {
-        rewrite Self::pred(n) => (n === n) by prove!(Self::pred(n) === unfold!(Self::pred(n)));
-        _
+        prove!(unfold!(Self::pred(n)))
     }
 }
 "#;
@@ -1695,6 +1695,28 @@ fn inspect(x: u8) {
             (
                 "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
                 "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
+            ),
+            // so also of a value computed from places
+            (
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { prove!(z + 1 > 3 || y > 3); z = 0; }",
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { z = 0; prove!(z + 1 > 3 || y > 3); }",
+            ),
+            (
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 1)); }",
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 2)); }",
+            ),
+            (
+                "if h: x / 2 < 4 { let k: @(x / 2 < 4) = h; }",
+                "if h: x / 2 < 4 { let k: @(x / 2 < 3) = h; }",
+            ),
+            // a name proves in the other branch that the condition is false
+            (
+                "if h: x < 4 { } else { let g = h; let k: @(!(x < 4)) = g; }",
+                "if h: x < 4 { } else { let g = h; let k: @(x < 4) = g; }",
+            ),
+            (
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(x < 4 && a)) = h; }",
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(z < 4 && a)) = h; }",
             ),
             // a proof a branch or a test assigns goes on with the paths that
             // ran it, and one that writes what it reads assigns it again

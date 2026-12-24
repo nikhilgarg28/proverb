@@ -143,10 +143,10 @@ partial def ty : CTy KTm KTy → String
   | .str => "str"
   | .tuple [t] .. => "(" ++ ty t ++ ",)"
   | .tuple ts .. => "(" ++ commas (ts.map ty) ++ ")"
-  | .named n args is => n ++ generics (args.map ty) (is.map term)
+  | .named n args is _ => n ++ generics (args.map ty) (is.map term)
   | .fnPtr ms ps r => "fn(" ++ commas ((ms.zip ps).map fun (m, p) => mode m ++ ty p) ++ ") -> " ++ ty r
   | .externFn ps r => "extern fn(" ++ commas (ps.map ty) ++ ") -> " ++ ty r
-  | .assoc i n args is => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
+  | .assoc i n args is _ => i ++ "::" ++ n ++ generics (args.map ty) (is.map term)
   | .never => "!"
   | .param n => n
   | .logical A => kty A
@@ -185,7 +185,7 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
-  | .fnAddr g tys is => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -240,7 +240,7 @@ def rval : RVal KTm KTy → String
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
-  | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
+  | .anyMk t Cs ts _ o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
 
 /-- `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
 when nothing is listed. -/

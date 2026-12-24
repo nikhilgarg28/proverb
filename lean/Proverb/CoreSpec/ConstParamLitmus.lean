@@ -35,30 +35,30 @@ def onN : List TyParam := [constParam "N"]
 def bytes (n : Len) : Ty := .array u8 n
 def lenN : Len := .param "N"
 
-def buf (n : Ty) : Ty := .named "Buf" [n] []
+def buf (n : Ty) : Ty := .named "Buf" [n] [] []
 def bufDecl : StructDecl :=
   { name := "Buf", typeParams := onN, fields := [("b", bytes lenN)], plain := true }
 
-def maybeBuf (n : Ty) : Ty := .named "MaybeBuf" [n] []
+def maybeBuf (n : Ty) : Ty := .named "MaybeBuf" [n] [] []
 def maybeBufDecl : EnumDecl :=
   { name := "MaybeBuf", typeParams := onN, variants := [("Some", [bytes lenN]), ("None", [])], plain := true }
 
-def own (t n : Ty) : Ty := .named "Own" [t, n] []
+def own (t n : Ty) : Ty := .named "Own" [t, n] [] []
 def ownDecl : StructDecl :=
   { name := "Own", typeParams := [{ name := "T" }, constParam "N"], fields := [("v", T), ("p", .ptr u8)]
     drop := some "own_drop" }
 /-- `struct Around<T> { o: Own<T, 9> }`, which has no `Drop` of its own. -/
-def around (t : Ty) : Ty := .named "Around" [t] []
+def around (t : Ty) : Ty := .named "Around" [t] [] []
 def aroundDecl : StructDecl :=
   { name := "Around", typeParams := [{ name := "T" }], fields := [("o", own T (lit 9))] }
 
 /-- `struct Packed<T, const N: usize> { b: [u8; N], v: T }`, likewise. -/
-def packed (t n : Ty) : Ty := .named "Packed" [t, n] []
+def packed (t n : Ty) : Ty := .named "Packed" [t, n] [] []
 def packedDecl : StructDecl :=
   { name := "Packed", typeParams := [{ name := "T" }, constParam "N"], fields := [("b", bytes lenN), ("v", T)] }
 
 /-- `struct Tag<k: Nat> {}` -/
-def tag (k : KTm) : Ty := .named "Tag" [] [k]
+def tag (k : KTm) : Ty := .named "Tag" [] [k] []
 def tagDecl : StructDecl := { name := "Tag", indices := ["k"], fields := [], plain := true, phantom := true }
 
 /-- `N as u8` in `x`, then `rest`. -/
@@ -103,7 +103,7 @@ def fns : List (String × KernelLitmus.Sig × Option S) := [
       let_ "r" u8 (call "size" [.const (.param "M")] [loc_ "b"]) <| .ret (.copy (loc "r")) []),
   -- a shared body in the profile that shares them
   ("size_of_any", { typeParams := [{ name := "T", bounds := ["Sized"] }], params := [("x", .shr, T)], ret := .owned u8 },
-    some <| let_ "r" u8 (.call { callee := .member "Sized" [T] "size" } [loc_ "x"] [] [] []) <|
+    some <| let_ "r" u8 (.call { callee := .member "Sized" [T] "size", evidence := [.bound T 0 []] } [loc_ "x"] [] [] []) <|
       .ret (.copy (loc "r")) []),
   -- `drop(&mut self) { store(self.p, N as u8) }`
   ("own_drop", { typeParams := [{ name := "T" }, constParam "N"], params := [("self", .mut, own T N)]
@@ -132,7 +132,9 @@ def sizedTrait : TraitDecl :=
   { name := "Sized", interface := .lam (.sort 1) boolTy
     members := [("size", { params := [("self", .shr, .param "Self")], ret := .owned u8 })] }
 def sizedBuf : Impl :=
-  { typeParams := onN, ty := buf N, trait := "Sized", witness := star, members := [("size", "size")] }
+  { name := "sized_buf", typeParams := onN, ty := buf N, trait := "Sized", witness := star, members := [("size", "size")] }
+/-- The evidence that `Buf<n>` is `Sized`. -/
+def sizedEv (n : Nat) : Ev := .impl "sized_buf" [lit n] [] []
 
 def ret (n : Int) : S := .ret (int n 8 false) []
 
@@ -162,9 +164,9 @@ def agree (x y : KTm) (proof : KTm) (rest : S) : S :=
   let_ "agreed" unit (.call { callee := .fn "agree", indices := [x, y] } [] [.term proof] [] []) rest
 
 /-- `struct At<T, const A: usize>`, aligned to `A`. -/
-def at_ (t a : Ty) : Ty := .named "At" [t, a] []
+def at_ (t a : Ty) : Ty := .named "At" [t, a] [] []
 def A : Ty := .const (.param "A")
-def maybe (t : Ty) : Ty := .named "Maybe" [t] []
+def maybe (t : Ty) : Ty := .named "Maybe" [t] [] []
 
 /-- `fn layout<T, const A: usize>() -> u8 { <query><<type>>() as u8 }`, called
 at `<t, a>`. -/
@@ -203,8 +205,8 @@ def cases : List (TraitCase × Option Int) := [
         [("Some", some ["x"], let_ "r" u8 (.use (.copy (.elem (loc "x") (ixc 2) (embed (numeralLe 3 3))))) <|
             .ret (.copy (loc "r")) []), ("None", some [], ret 1)]), some 5),
   (case_ "an implementation for every number"
-    (filled "b" 4 7 <| let_ "x" u8 (.call { callee := .member "Sized" [buf (lit 4)] "size" } [loc_ "b"] [] [] []) <|
-      filled "d" 30 7 <| let_ "y" u8 (call "size_of_any" [buf (lit 30)] [loc_ "d"]) <|
+    (filled "b" 4 7 <| let_ "x" u8 (.call { callee := .member "Sized" [buf (lit 4)] "size", evidence := [sizedEv 4] } [loc_ "b"] [] [] []) <|
+      filled "d" 30 7 <| let_ "y" u8 (.call { callee := .fn "size_of_any", types := [buf (lit 30)], evidence := [sizedEv 30] } [loc_ "d"] [] [] []) <|
       add "r" "x" "y" <| .ret (.copy (loc "r")) []), some 34),
   (case_ "a value's drop knows its number" (statics := [static_ "FIRST"])
     (StaticBlockLitmus.acquire "a" "FIRST" (ret 1) <|
@@ -281,11 +283,11 @@ def cases : List (TraitCase × Option Int) := [
     "core.check.const", none),
   -- Implementations.
   (case_ "two implementations that meet at a number" (ret 0) (impls :=
-    [{ ty := buf (lit 4), trait := "Sized", witness := star, members := [("size", "size_four")] }])
+    [{ name := "sized_four", ty := buf (lit 4), trait := "Sized", witness := star, members := [("size", "size_four")] }])
     (more := [("size_four", { params := [("b", .shr, buf (lit 4))], ret := .owned u8 }, some (ret 4))])
     "core.check.trait", none),
   (case_ "an implementation's number that its type does not name" (ret 0) (impls :=
-    [{ typeParams := onN, ty := u8, trait := "Sized", witness := star, members := [("size", "size_byte")] }])
+    [{ name := "sized_byte", typeParams := onN, ty := u8, trait := "Sized", witness := star, members := [("size", "size_byte")] }])
     (more := [("size_byte", { typeParams := onN, params := [("b", .shr, u8)], ret := .owned u8 }, some (ret 1))])
     "core.check.trait", none),
   (case_ "an implementation's function at a type for its number" (ret 0) (more :=
@@ -310,7 +312,7 @@ that is no alignment. -/
 def oddCases : List TraitCase := [
   oddCase "a struct aligned to no alignment" odd,
   oddCase "a pointer to a struct aligned to no alignment" (.ptr odd),
-  oddCase "a pointer in a struct to one aligned to no alignment" (.ptr (.named "Behind" [T] [])),
+  oddCase "a pointer in a struct to one aligned to no alignment" (.ptr (.named "Behind" [T] [] [])),
   case_ "a borrowed struct aligned to no alignment" (structs := [atDecl])
     (let_ "r" u8 (call "holds" [] [.val (int 9 8 false)]) <| .ret (.copy (loc "r")) [])
     (more := [("holds", { params := [("x", .val, u8)], ret := .owned u8 },

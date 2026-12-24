@@ -36,10 +36,10 @@ def maybeDecl : EnumDecl :=
   { name := "Maybe", typeParams := [{ name := "T", maybeLinear := true }]
     variants := [("Some", [.param "T"]), ("None", [])], plain := true }
 
-def block (n al : KTm) : Ty := .named "StaticBlock" [] [n, al]
-def held (k : KTm) : Ty := .named "Held" [] [k]
+def block (n al : KTm) : Ty := .named "StaticBlock" [] [n, al] []
+def held (k : KTm) : Ty := .named "Held" [] [k] []
 def given (k : KTm) : Ty := .tuple [.ptr u8, held k]
-def maybe (k : KTm) : Ty := .named "Maybe" [given k] []
+def maybe (k : KTm) : Ty := .named "Maybe" [given k] [] []
 
 def self : String × Mode × Ty := ("self", .shr, block (v "n") (v "al"))
 def selfKey : KTm := .field (v "self") "key"

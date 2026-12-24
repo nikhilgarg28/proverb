@@ -438,6 +438,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
+#[test]
 fn a_loop_indexes_beside_its_counter() {
     assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
 }
@@ -445,6 +450,11 @@ fn a_loop_indexes_beside_its_counter() {
 #[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }
 
 #[test]
@@ -732,13 +742,33 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 }
 
 #[test]
+fn facts_that_a_proof_does_not_need_do_not_slow_it() {
+    assert_source_returns_42(include_str!("source-runs/many-conditional-facts.prvb"));
+}
+
+#[test]
+fn a_match_on_two_enums_proves_each_answer() {
+    assert_source_returns_42(include_str!("source-runs/match-on-two-enums.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
 
 #[test]
+fn a_tuple_type_names_a_local() {
+    assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
+}
+
+#[test]
 fn generic_while_conditions_execute_in_both_profiles() {
     assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
+}
+
+#[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
 }
 
 #[test]
@@ -804,6 +834,11 @@ fn a_remainder_by_one_subtraction_is_the_remainder() {
 }
 
 #[test]
+fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
+    assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
+}
+
+#[test]
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
 }
@@ -811,6 +846,11 @@ fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
 #[test]
 fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
     assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
 /// A definition adds only what it says: the bound is exact, and a variable
@@ -977,6 +1017,42 @@ fn a_programs_own_corp_keeps_a_value_that_may_not_be_lost() {
 }
 
 #[test]
+fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
+    assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
+}
+
+/// `h` proves what the `matches!` says, and nothing of a local that has the
+/// name of a binding.
+#[test]
+fn a_named_matches_states_no_more_than_its_guard() {
+    for (condition, body, code) in [
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "let g: @(matches!(o, Option::Some(n) if n < 4)) = h;",
+            "P0200",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "prove!(k < 5);",
+            "P0312",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "} else { let g: @(!matches!(o, Option::Some(_))) = h;",
+            "P0200",
+        ),
+        ("matches!(o, Option::Some(k) if small(k))", "", "P0300"),
+    ] {
+        let source = format!(
+            "use std::option::Option;\nfn small(x: u32) -> bool {{ x < 5 }}\nfn f(o: Option<u32>, k: u32) {{ if h: {condition} {{ {body} }} }}"
+        );
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn an_assert_form_stops_the_program_unless_its_condition_holds() {
     let source = include_str!("source-runs/assert-form.prvb");
     assert_source_returns_42(source);
@@ -1027,4 +1103,32 @@ fn an_assert_form_proves_only_its_condition() {
 #[test]
 fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
+}
+
+#[test]
+fn a_loop_s_exit_knows_what_its_condition_came_to() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
+}
+
+/// What a loop's exit knows of its condition is about the values the
+/// condition read, and is known only where every exit knows it
+/// (`logic.facts.loop-exit`, `logic.version`).
+#[test]
+fn a_loop_s_exit_knows_only_its_condition() {
+    const SMALL: &str = "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) { x < 7 }\n";
+    const AT: &str = "fn f(xs: &[u32]) needs(@(0 < xs.len())) { let mut at = 0usize; \
+        let mut h: @(at < xs.len()) = _; while xs[at] != 7 { at = 0; h = _; } ";
+    for source in [
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ if v == 9 {{ break; }} v = 0; }} prove!(v < 7); }}"
+        ),
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ v = 0; }} v = 9; prove!(v < 7); }}"
+        ),
+        format!("{AT}at = 0; h = _; prove!(xs[at] === 7); }}"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
 }

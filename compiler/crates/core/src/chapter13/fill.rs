@@ -7,7 +7,7 @@
 //! pass resolves later needs no change.
 
 use super::terms::{Terms, View};
-use super::{Arg, Callee, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use super::{Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -17,6 +17,23 @@ pub trait Map {
     fn lty(&mut self, a: &LogicalTy) -> LogicalTy;
     /// Each runtime type of a body: left as it is unless a map says.
     fn ty(&mut self, _: &mut Ty) {}
+    /// Each piece of evidence of a body, whose types are left as a body's
+    /// are and whose indices are terms.
+    fn ev(&mut self, e: &mut Ev) {
+        match e {
+            Ev::Impl {
+                types,
+                indices,
+                reqs,
+                ..
+            } => {
+                types.iter_mut().for_each(|t| self.ty(t));
+                indices.iter_mut().for_each(|t| *t = self.tm(*t));
+                reqs.iter_mut().for_each(|e| self.ev(e));
+            }
+            Ev::Bound { recv, .. } => self.ty(recv),
+        }
+    }
 }
 
 /// Writing the fills `fs` in, in a store.
@@ -42,6 +59,10 @@ fn types(ts: &mut [Ty], m: &mut dyn Map) {
     ts.iter_mut().for_each(|t| m.ty(t));
 }
 
+fn evs(es: &mut [Ev], m: &mut dyn Map) {
+    es.iter_mut().for_each(|e| m.ev(e));
+}
+
 impl Target {
     fn map(&mut self, m: &mut dyn Map) {
         if let Callee::Member { args, indices, .. } = &mut self.callee {
@@ -50,6 +71,7 @@ impl Target {
         }
         types(&mut self.types, m);
         terms(&mut self.indices, m);
+        evs(&mut self.evidence, m);
     }
 }
 
@@ -79,10 +101,14 @@ impl Operand {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
             Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
-                types: ts, indices, ..
+                g: _,
+                types: ts,
+                indices,
+                evidence,
             } => {
                 types(ts, m);
-                terms(indices, m)
+                terms(indices, m);
+                evs(evidence, m)
             }
         }
     }
@@ -165,11 +191,13 @@ impl RVal {
                 ty,
                 witnesses,
                 logical,
+                evidence,
                 o,
             } => {
                 m.ty(ty);
                 types(witnesses, m);
                 terms(logical, m);
+                evs(evidence, m);
                 o.map(m)
             }
         }
@@ -343,6 +371,27 @@ fn listed_map(ls: &mut [Listed], m: &mut dyn Map) {
     }
 }
 
+/// The name of the `n`th parameter found for the placeholder `x`
+/// (`elab.join.common`).
+pub fn found_name(x: &str, n: usize) -> String {
+    format!("{x}.{n}")
+}
+
+/// Which of the parameters found for the placeholder `x` is named `y`.
+pub fn found_index(x: &str, y: &str) -> Option<usize> {
+    y.strip_prefix(x)?.strip_prefix('.')?.parse().ok()
+}
+
+/// The `n`th parameter found for the placeholder `x`, of type `t`: a value
+/// where `t` is a shape's type, and otherwise a fact.
+pub fn found_param(st: &Store, x: &str, n: usize, t: Tm) -> (String, LogicalTy) {
+    let a = match st.tm_view(t) {
+        View::ShapeTy { s } => LogicalTy::Snap { s },
+        _ => LogicalTy::Ty { r#type: t },
+    };
+    (found_name(x, n), a)
+}
+
 impl Stmt {
     /// The statements written directly in this one: its continuation, a
     /// join point's or loop's body, and the arms of a `case`.
@@ -409,7 +458,7 @@ impl Stmt {
                     LogicalTy::Ty { r#type } if let Some(facts) = spliced(*r#type) => facts
                         .iter()
                         .enumerate()
-                        .map(|(n, p)| (format!("{x}.{n}"), LogicalTy::Ty { r#type: *p }))
+                        .map(|(n, p)| found_param(st, &x, n, *p))
                         .collect(),
                     _ => vec![(x, a)],
                 })

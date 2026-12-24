@@ -13,6 +13,20 @@ use super::{Len, TmTree as Tm, Ty};
 /// The trait bound to the prelude's `Typed` (`core.check.bound`).
 pub const TYPED: &str = "Typed";
 
+/// The evidence name that a type is `Typed` by its structure
+/// (`Kernel.typedImplName`, `core.check.evidence`).
+pub const STRUCTURE: &str = "typed.structure";
+
+/// The evidence that `t` is `Typed` by its structure.
+pub fn structure(t: &Ty) -> super::Ev {
+    super::Ev::Impl {
+        name: STRUCTURE.to_string(),
+        types: vec![t.clone()],
+        indices: vec![],
+        reqs: vec![],
+    }
+}
+
 pub fn atom(n: u64) -> Tm {
     app(c("TypeId.Atom", &[]), nat(n as u128))
 }
@@ -57,6 +71,7 @@ pub fn type_id_of(dict: &dyn Fn(&str) -> Tm, t: &Ty) -> Option<Tm> {
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => {
             let mut parts = vec![path(name)];
             parts.extend(all(args)?);

@@ -3,7 +3,7 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 9,
   "tys": [
@@ -52,7 +52,7 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 31,
   "tys": [
@@ -101,7 +101,7 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 354,
   "tys": [
@@ -153,7 +153,7 @@
     "foundation::logical::Model",
     "runtime_models::Opt"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 55,
   "tys": [
@@ -356,7 +356,37 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ],
+    [
+      4,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            3
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -365,7 +395,7 @@
     "runtime_models::Opt",
     "foundation::logical::Model"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 146,
   "tys": [
@@ -519,7 +549,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -528,7 +574,7 @@
     "runtime_models::R",
     "foundation::logical::Model"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 210,
   "tys": [
@@ -647,7 +693,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      3,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            2
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -658,7 +720,7 @@
     "runtime_models::get",
     "foundation::logical::Model"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 267,
   "tys": [
@@ -910,7 +972,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     "runtime_models::Pair",
     "foundation::logical::Model"
   ],
-  "file": 51,
+  "file": 52,
   "module": "runtime_models",
   "node": 423,
   "tys": [
@@ -1054,5 +1116,21 @@ no tree: node 408: a call the compiler could not resolve to a function
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 2,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }

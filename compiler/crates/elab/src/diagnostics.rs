@@ -194,13 +194,16 @@ pub fn rejection<'a>(
     {
         let at = tree.node(node.0);
         let access = at.text(text);
-        let d = Diagnostic::new(
+        let mut d = Diagnostic::new(
             crate::codes::PROOF_NOT_FOUND,
             format!("cannot prove that `{access}` is in bounds"),
             at.span(),
             "a bounds proof is needed here",
-        )
-        .help(failure.help);
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(failure.help);
         return Ok((f.file, d));
     }
     // a written proof returned along the rewrites in force that does not

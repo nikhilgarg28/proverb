@@ -1071,11 +1071,71 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
+/// A bound's trait and what meets it, `None` where it is not met.
+pub(crate) type AssocMet = (ItemId, Option<crate::check::CallImpl>);
+
+/// What meets each bound the trait an implementation implements declares
+/// on each of its associated types, at the type the implementation gives
+/// it, under its bounds: the implementation carries that evidence
+/// (`core.check.evidence`). Each associated type with bounds, in the
+/// trait's order, with each bound's trait and evidence, `None` where it is
+/// not met.
+pub(crate) fn assoc_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<(String, Vec<AssocMet>)> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    let mut solver = Solver {
+        sigs,
+        own: Some(id),
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &imp.bounds);
+    let mut out = vec![];
+    for a in &tr.associated {
+        if a.bounds.is_empty() || a.logical {
+            continue;
+        }
+        // one with its own logical parameters is met at each of them
+        let own = imp.associated.iter().find(|v| v.name == a.name);
+        let value = own.and_then(|v| v.indexed_value);
+        let Some(value) = value.or_else(|| imp.associated_value(&a.name)) else {
+            continue;
+        };
+        let met = a
+            .bounds
+            .iter()
+            .map(|r| {
+                let goal = TraitApplication {
+                    interface: r.interface,
+                    receiver: value,
+                    arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+                };
+                (r.interface, solver.evidence(store, &goal, 0))
+            })
+            .collect();
+        out.push((a.name.clone(), met));
+    }
+    out
+}
+
 /// What meets each bound of the struct or enum `item`'s type parameters
 /// at the arguments `args`, one per bound, in the order of the parameters
 /// and then of the bounds on each, under the bounds `assumed` of the
 /// declaration whose type it is, and never by `own`, the implementation
-/// that declaration is part of. `None` where a bound is not met.
+/// that declaration is part of: a bounded type instance carries that
+/// evidence (`core.check.instance`, `core.check.evidence`). `None` where a
+/// bound is not met.
 pub(crate) fn instance_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1110,12 +1170,97 @@ pub(crate) fn instance_evidence(
     out
 }
 
-/// What meets each supertrait with logical members of the trait an
+/// What meets the trait of the projection `<parts[0] as item<parts[1..]>>`
+/// whose receiver is not a type parameter, under the bounds `assumed`:
+/// the evidence Core normalizes the projection by
+/// (`core.check.evidence`).
+pub(crate) fn projection_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    assumed: &[TraitApplication],
+    item: ItemId,
+    parts: &[Ty],
+) -> Option<crate::check::CallImpl> {
+    let (&receiver, arguments) = parts.split_first()?;
+    let mut solver = Solver {
+        sigs,
+        own,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, assumed);
+    let goal = TraitApplication {
+        interface: item,
+        receiver,
+        arguments: arguments.to_vec(),
+    };
+    solver.evidence(store, &goal, 0)
+}
+
+/// What meets the trait of each projection that a hidden type parameter of
+/// the trait member `member` is fixed to ([`crate::items::projected`]), at
+/// the implementation `id`, by the parameter's position. One whose receiver
+/// is a parameter needs none (Core has it from the implementation itself or
+/// from a bound), and one not met is left out: the implementation is valid
+/// without it, and only the default needed it (`core.check.evidence`).
+pub(crate) fn member_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+    member: &crate::items::FnSig,
+) -> Vec<(u32, crate::check::CallImpl)> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let head: Vec<Ty> = std::iter::once(app.receiver)
+        .chain(app.arguments.iter().copied())
+        .collect();
+    // the projection's trait, receiver and arguments, where it is of an
+    // associated type of the head
+    let of_head = |store: &crate::ty::Types<'_>, t: Ty| {
+        let Kind::Associated(item, _, args, _) = store.kind(t) else {
+            return None;
+        };
+        let parts = store.list(args).to_vec();
+        let mut root = *parts.first()?;
+        if matches!(store.kind(root), Kind::Param(_)) {
+            return None;
+        }
+        while let Kind::Associated(_, _, args, _) = store.kind(root) {
+            root = *store.list(args).first()?;
+        }
+        match store.kind(root) {
+            Kind::Param(i) if i as usize >= head.len() => None,
+            _ => Some((item, parts)),
+        }
+    };
+    let mut out = vec![];
+    for (n, t) in crate::items::projected(sigs, member)
+        .into_iter()
+        .enumerate()
+    {
+        let Some((item, parts)) = of_head(store, t) else {
+            continue;
+        };
+        let parts: Vec<Ty> = parts.iter().map(|p| store.subst(*p, &head)).collect();
+        if let Some(met) = projection_evidence(sigs, store, Some(id), &imp.bounds, item, &parts) {
+            out.push((n as u32, met));
+        }
+    }
+    out
+}
+
+/// What meets each supertrait, transitively, of the trait an
 /// implementation implements, at its receiver and arguments, under its
-/// bounds: an interface may take those dictionaries (`core.check.trait`),
-/// so the implementation's witness takes them too. For a trait with an
-/// interface, also what meets each supertrait with associated types, which
-/// a logical member may name.
+/// bounds: the implementation carries that evidence
+/// (`core.check.evidence`), and an interface may take the dictionaries of
+/// those with logical members (`core.check.trait`), so the
+/// implementation's witness takes them too. Each is the supertrait and its
+/// evidence, `None` where it is not met: first those the trait declares, in
+/// its order. One trait can be there more than once, at other arguments. For
+/// a trait with an interface, each has also the supertrait's associated
+/// types, which a logical member may name.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1159,29 +1304,28 @@ pub(crate) fn super_evidence(
             .collect();
         for r in on_self {
             let receiver = store.subst(r.receiver, &head);
-            let arguments: Vec<Ty> = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
-            if goals.iter().any(|g| g.interface == r.interface) {
-                continue;
-            }
-            let arguments = match sigs.traits.get(&r.interface) {
-                Some(s) => {
-                    let arguments = trait_types(s, arguments);
-                    let next = trait_head(store, s, receiver, &arguments);
-                    todo.push((s, next));
-                    arguments
-                }
-                None => arguments,
-            };
-            goals.push(TraitApplication {
+            let arguments = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
+            let required = sigs.traits.get(&r.interface);
+            let goal = TraitApplication {
                 interface: r.interface,
                 receiver,
-                arguments,
-            });
+                arguments: match required {
+                    Some(s) => trait_types(s, arguments),
+                    None => arguments,
+                },
+            };
+            if goals.contains(&goal) {
+                continue;
+            }
+            if let Some(s) = required {
+                let next = trait_head(store, s, receiver, &goal.arguments);
+                todo.push((s, next));
+            }
+            goals.push(goal);
         }
     }
     let own = logical(sigs, store, &app.interface, 0);
     let typed = |i: &ItemId| (sigs.traits.get(i)).is_some_and(|t| !t.associated.is_empty());
-    goals.retain(|g| logical(sigs, store, &g.interface, 0) || (own && typed(&g.interface)));
     let mut out = vec![];
     for g in goals {
         let evidence = solver.evidence(store, &g, 0);

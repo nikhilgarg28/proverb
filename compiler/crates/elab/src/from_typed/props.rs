@@ -26,8 +26,8 @@ use super::logic::Scope;
 use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::lower::TypeDecls;
 use proverb_core::chapter13::tree as t_;
-use proverb_core::layered::LayeredVec;
 use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
 use proverb_store::terms::Store;
 use proverb_typed as t;
@@ -103,7 +103,7 @@ impl PendingProp {
         &self,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
-        models: &LayeredVec<Inductive>,
+        types: TypeDecls<'_>,
     ) -> R<Inductive> {
         let mut filled = self.clone();
         for (_, ty) in &mut filled.ctors {
@@ -117,7 +117,7 @@ impl PendingProp {
             })?;
             *ty = t_::tree(st, filled);
         }
-        filled.inductive(models)
+        filled.inductive(types)
     }
 
     /// The constants it uses, itself apart.
@@ -130,11 +130,11 @@ impl PendingProp {
         used
     }
 
-    /// The kernel's declaration, once nothing is left to find, `models` the
-    /// model inductives its conditions may name.
-    pub(super) fn inductive(&self, models: &LayeredVec<Inductive>) -> R<Inductive> {
+    /// The kernel's declaration, once nothing is left to find, `types` those
+    /// its conditions may name.
+    pub(super) fn inductive(&self, types: TypeDecls<'_>) -> R<Inductive> {
         let lower = |t: &c::TmTree| {
-            t_::lower_closed_at(models, t).or_else(|_| {
+            t_::lower_closed_at(types, t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",

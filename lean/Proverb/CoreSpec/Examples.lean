@@ -81,11 +81,11 @@ abbrev Ty := CTy String LTy
 
 /-- `struct Tok { .. }`: neither `Copy` nor plain, so it is moved and never
 dropped implicitly, as a `!Discard` permission is (RFC 0080). -/
-def tok : Ty := .named "Tok" [] []
+def tok : Ty := .named "Tok" [] [] []
 /-- `struct Cell { v: bool, own: Tok }`. -/
-def cell : Ty := .named "Cell" [] []
+def cell : Ty := .named "Cell" [] [] []
 /-- `struct Pair { a: Cell, c: Cell }`. -/
-def pair : Ty := .named "Pair" [] []
+def pair : Ty := .named "Pair" [] [] []
 def usize : Ty := .int 64 false false
 def flags : Ty := .array .bool (.lit 2)
 
@@ -104,13 +104,15 @@ def bothSig : FnSig String LTy :=
 
 def decls : Decls String LTy where
   sig
-    | .fn "consume" => some consumeSig
-    | .fn "peek" => some peekSig
-    | .fn "sink" => some sinkSig
-    | .fn "both" => some bothSig
-    | _ => none
+    | .fn "consume", _ => some consumeSig
+    | .fn "peek", _ => some peekSig
+    | .fn "sink", _ => some sinkSig
+    | .fn "both", _ => some bothSig
+    | _, _ => none
+  memberBounds _ := True
   erasable _ := False
   implements _ _ := False
+  proves _ _ _ := False
   copy
     | .bool | .int _ _ _ => True
     | _ => False
@@ -119,8 +121,8 @@ def decls : Decls String LTy where
     | _ => False
   droppable _ := False
   fields
-    | .named "Cell" [] [] => some [("v", .bool), ("own", tok)]
-    | .named "Pair" [] [] => some [("a", cell), ("c", cell)]
+    | .named "Cell" [] [] _ => some [("v", .bool), ("own", tok)]
+    | .named "Pair" [] [] _ => some [("a", cell), ("c", cell)]
     | _ => none
   dependedOn _ _ := False
   destructible _ _ := True
@@ -180,7 +182,7 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -468,7 +470,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -579,7 +581,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all

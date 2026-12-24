@@ -13,8 +13,10 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::model_fn_name;
-use super::terms::{ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift};
-use super::{LogicalTy, Shape};
+use super::terms::{
+    Parts, ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift,
+};
+use super::{EnumDecl, LogicalTy, Program, Shape, StructDecl};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{Inductive, stored};
 use crate::runtime_model::{self, ModelOrigin};
@@ -22,11 +24,30 @@ use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Info, Store, Sym};
 use std::rc::Rc;
 
-/// What lowering needs to know besides the term: the program's inductive
-/// types, the logical context, and the names of the binders the term is
-/// under, outermost first.
+/// The type declarations of a program: what lowering reads of it
+/// (`Kernel.TypeDecls`).
+#[derive(Clone, Copy)]
+pub struct TypeDecls<'a> {
+    pub inductives: &'a LayeredVec<Inductive>,
+    pub structs: &'a LayeredVec<StructDecl>,
+    pub enums: &'a LayeredVec<EnumDecl>,
+}
+
+impl Program {
+    pub fn types(&self) -> TypeDecls<'_> {
+        TypeDecls {
+            inductives: &self.inductives,
+            structs: &self.structs,
+            enums: &self.enums,
+        }
+    }
+}
+
+/// What lowering needs to know besides the term: the program's type
+/// declarations, the logical context, and the names of the binders the
+/// term is under, outermost first.
 pub struct Scope<'a> {
-    pub inds: &'a LayeredVec<Inductive>,
+    pub types: TypeDecls<'a>,
     pub l: &'a [(String, LogicalTy)],
     pub names: &'a [String],
 }
@@ -46,6 +67,9 @@ pub struct Memo {
     /// Lowered terms and shapes, by what each sees of its context.
     parts: FxMap<(Id, Ctx), Tm>,
     products: FxMap<(Shape, Ctx, At), Rc<Product>>,
+    /// Whether a shape holds a value with its own model
+    /// ([`Lo::holds_own_model`]).
+    own: FxMap<Shape, bool>,
     ctors: FxMap<Tm, Rc<CtorsAt>>,
     /// The field values an [`At`] reads a shape at.
     fills: Vec<Rc<Vec<Tm>>>,
@@ -701,6 +725,11 @@ impl Lo<'_> {
             }
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(ctx, inner)?;
+                if self.holds_own_model(source) {
+                    return Err(
+                        "the structural model of a value that holds one with its own model".into(),
+                    );
+                }
                 let value = self.tm(ctx, inner)?;
                 let r = self.tm(ctx, r)?;
                 return self.model(ctx, k, source, value, r);
@@ -787,7 +816,8 @@ impl Lo<'_> {
         let name = self.st.name(name);
         let ind = self
             .scope
-            .inds
+            .types
+            .inductives
             .iter()
             .find(|i| i.name == name)
             .ok_or_else(|| format!("a model at {name}, which is not an inductive type"))?;
@@ -875,6 +905,59 @@ impl Lo<'_> {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
         })
+    }
+
+    /// A value of shape `s` is modeled through a struct with its own model
+    /// (`types.logical.model.replace`): it is one, or a part that its model
+    /// reads is. [`View::Model`] is the structural model, so it is not the
+    /// model of such a value (`Kernel.Shape.holdsOwnModel`).
+    fn holds_own_model(&mut self, s: Shape) -> bool {
+        if let Some(&own) = self.memo.own.get(&s) {
+            return own;
+        }
+        let types = self.scope.types;
+        let own = match self.st.shape_view(s) {
+            ShapeView::Proof { .. } => false,
+            ShapeView::Scalar { r#type } => match self.st.tm_view(r#type) {
+                View::ShapeTy { s } => self.holds_own_model(s),
+                _ => match self.seq_elem(r#type) {
+                    Some(elem) => self.holds_own_model(elem),
+                    None => false,
+                },
+            },
+            ShapeView::Record { name, fields } => {
+                let name = self.st.name(name);
+                match types.structs.iter().find(|d| d.name == name) {
+                    Some(d) if d.own.is_some() => true,
+                    // seen by its snapshot, whatever it holds
+                    Some(d) if d.model.is_none() => false,
+                    _ => self.part_holds_own_model(fields),
+                }
+            }
+            ShapeView::Enum { name, variants } => {
+                let name = self.st.name(name);
+                let modeled = types
+                    .enums
+                    .iter()
+                    .any(|d| d.name == name && d.model.is_some());
+                modeled
+                    && self.st.parts_items(variants).into_iter().any(|(_, p)| {
+                        match self.st.shape_view(p) {
+                            ShapeView::Record { fields, .. } => self.part_holds_own_model(fields),
+                            _ => false,
+                        }
+                    })
+            }
+        };
+        self.memo.own.insert(s, own);
+        own
+    }
+
+    fn part_holds_own_model(&mut self, parts: Parts) -> bool {
+        self.st
+            .parts_items(parts)
+            .into_iter()
+            .any(|(_, s)| self.holds_own_model(s))
     }
 
     /// The model of `value`, a snapshot of shape `s` written at `k`, at the
@@ -1090,8 +1173,9 @@ mod tests {
     use crate::chapter13::terms::{corpus_terms_for_tests, intern};
 
     fn alone(st: &mut Store, names: &[String], t: Tm) -> Result<Id, String> {
+        let program = Program::default();
         let scope = Scope {
-            inds: &LayeredVec::new(),
+            types: program.types(),
             l: &[],
             names,
         };
@@ -1166,9 +1250,9 @@ mod tests {
                 }
                 let l = [("v".to_owned(), LogicalTy::Snap { s })];
                 let names = ["v".to_owned()];
-                let inds = LayeredVec::new();
+                let program = Program::default();
                 let scope = Scope {
-                    inds: &inds,
+                    types: program.types(),
                     l: &l,
                     names: &names,
                 };
@@ -1237,8 +1321,9 @@ mod tests {
         let mut memo = Memo::default();
         let (mut lowered, mut refused) = (0, 0);
         for &t in &terms {
+            let program = Program::default();
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                types: program.types(),
                 l: &[],
                 names: &names,
             };

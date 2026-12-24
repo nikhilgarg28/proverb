@@ -14,7 +14,9 @@ pointer, a trait value or an associated type has none.
 The encoding is generic in the carrier (`KeyAlg`): the kernel builds kernel
 terms, this file proves things about any carrier whose atoms and
 applications are injective and distinct (`KeyAlg.Lawful`). The theorem that
-matters is `key_inj`: two ground types with the same key are the same type.
+matters is `key_inj`: two ground types with the same key are the same type,
+the evidence they carry left out (`bare`), as in every comparison of types
+(`core.check.evidence`).
 It is what keeps two Corps' blocks apart, each Corp's books seeing only the
 blocks tagged with its own key. -/
 
@@ -46,7 +48,7 @@ mutual
 /-- A type's key, a type parameter's by `param`. -/
 def enc : CTy Tm LT → Option α
   | .param a => param a
-  | .named n ts [] => (encs ts).map fun ks => spine A 1 (path A n :: ks)
+  | .named n ts [] _ => (encs ts).map fun ks => spine A 1 (path A n :: ks)
   | .int w s z => some (spine A 2 [A.atom w, A.atom (if s then 1 else 0), A.atom (if z then 1 else 0)])
   | .bool => some (spine A 3 [])
   | .char => some (spine A 4 [])
@@ -162,9 +164,9 @@ def tag : CTy Tm LT → Nat
 theorem enc_tag {b : CTy Tm LT} {k : α} (h : genc A b = some k) :
     ∃ ps, k = spine A (tag b) ps := by
   match b, h with
-  | .named n ts [], h =>
+  | .named n ts [] _, h =>
     simp only [genc, enc, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact ⟨_, rfl⟩
-  | .named n ts (_ :: _), h => simp [genc, enc] at h
+  | .named n ts (_ :: _) _, h => simp [genc, enc] at h
   | .int .., h | .float _, h | .bool, h | .char, h | .str, h | .never, h | .const (.lit _), h =>
     simp only [genc, enc, Option.some.injEq] at h; subst h; exact ⟨_, rfl⟩
   | .ptr _, h | .slice _, h | .array _ (.lit _), h =>
@@ -182,27 +184,42 @@ theorem enc_head (L : A.Lawful) {b : CTy Tm LT} {hd : Nat} {ps : List α}
   exact ((spine_inj L e).1).symm
 
 mutual
+/-- A type without the evidence it carries at any place a key reads. -/
+def bare : CTy Tm LT → CTy Tm LT
+  | .named n ts is _ => .named n (bares ts) is []
+  | .ptr t => .ptr (bare t)
+  | .slice t => .slice (bare t)
+  | .array t n => .array (bare t) n
+  | .tuple ts ps => .tuple (bares ts) ps
+  | t => t
+
+def bares : List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => bare t :: bares ts
+end
+
+mutual
 theorem enc_inj (L : A.Lawful) :
-    ∀ (a b : CTy Tm LT) (k : α), genc A a = some k → genc A b = some k → a = b
-  | .named n ts [], b, k, ha, hb => by
+    ∀ (a b : CTy Tm LT) (k : α), genc A a = some k → genc A b = some k → bare a = bare b
+  | .named n ts [] _, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨ks, hts, rfl⟩ := ha
     have ht := enc_head L hb
     match b, hb, ht with
-    | .named n' ts' [], hb, _ =>
+    | .named n' ts' [] _, hb, _ =>
       simp only [genc, enc, Option.map_eq_some_iff] at hb
       obtain ⟨ks', hts', e⟩ := hb
       obtain ⟨_, hl⟩ := spine_inj L e
       simp only [List.cons.injEq] at hl
       obtain ⟨hp, hk⟩ := hl
       subst hk
-      rw [path_inj L hp, encs_inj L ts ts' _ hts hts']
-    | .named _ _ (_ :: _), hb, _ => simp [genc, enc] at hb
+      simp only [bare]; rw [path_inj L hp, encs_inj L ts ts' _ hts hts']
+    | .named _ _ (_ :: _) _, hb, _ => simp [genc, enc] at hb
     | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht | .str, _, ht
     | .never, _, ht | .ptr _, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
     | .logical _, _, ht | .any .., _, ht | .const _, _, ht => simp [tag] at ht
-  | .named _ _ (_ :: _), _, _, ha, _ => by simp [genc, enc] at ha
+  | .named _ _ (_ :: _) _, _, _, ha, _ => by simp [genc, enc] at ha
   | .ptr t, b, k, ha, hb => by
     simp only [genc, enc, Option.map_eq_some_iff] at ha
     obtain ⟨k1, h1, rfl⟩ := ha
@@ -214,7 +231,7 @@ theorem enc_inj (L : A.Lawful) :
       have := (spine_inj L e).2
       simp only [List.cons.injEq, and_true] at this
       subst this
-      rw [enc_inj L t t' _ h1 h2]
+      simp only [bare]; rw [enc_inj L t t' _ h1 h2]
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .slice _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
@@ -230,7 +247,7 @@ theorem enc_inj (L : A.Lawful) :
       have := (spine_inj L e).2
       simp only [List.cons.injEq, and_true] at this
       subst this
-      rw [enc_inj L t t' _ h1 h2]
+      simp only [bare]; rw [enc_inj L t t' _ h1 h2]
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .array .., _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
@@ -247,7 +264,7 @@ theorem enc_inj (L : A.Lawful) :
       simp only [List.cons.injEq, and_true] at this
       obtain ⟨hk, hn⟩ := this
       subst hk
-      rw [L.atom_inj hn, enc_inj L t t' _ h1 h2]
+      simp only [bare]; rw [L.atom_inj hn, enc_inj L t t' _ h1 h2]
     | .array _ (.param _), hb, _ => simp [genc, enc] at hb
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
@@ -274,7 +291,7 @@ theorem enc_inj (L : A.Lawful) :
       obtain ⟨ks', hts', e⟩ := hb
       have hk := (spine_inj L e).2
       subst hk
-      rw [encs_inj L ts ts' _ hts hts']
+      simp only [bare]; rw [encs_inj L ts ts' _ hts hts']
     | .tuple _ (_ :: _), hb, _ => simp [genc, enc] at hb
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .array .., _, ht
@@ -315,7 +332,7 @@ theorem enc_inj (L : A.Lawful) :
     simp [genc, enc] at ha
 
 theorem encs_inj (L : A.Lawful) : ∀ (as bs : List (CTy Tm LT)) (ks : List α),
-    gencs A as = some ks → gencs A bs = some ks → as = bs
+    gencs A as = some ks → gencs A bs = some ks → bares as = bares bs
   | [], [], _, _, _ => rfl
   | [], _ :: _, ks, ha, hb => by
     simp only [gencs, encs, Option.some.injEq] at ha
@@ -333,19 +350,20 @@ theorem encs_inj (L : A.Lawful) : ∀ (as bs : List (CTy Tm LT)) (ks : List α),
     simp only [List.cons.injEq] at h
     obtain ⟨hk, hks⟩ := h
     subst hk; subst hks
-    rw [enc_inj L a b k1 e1 f1, encs_inj L as bs ks1 e2 f2]
+    simp only [bares]; rw [enc_inj L a b k1 e1 f1, encs_inj L as bs ks1 e2 f2]
 end
 
-/-- **Different types have different keys.** -/
+/-- **Different types have different keys**: two of one key differ at most
+in the evidence they carry. -/
 theorem key_inj (L : A.Lawful) {a b : CTy Tm LT} {k : α}
-    (ha : genc A a = some k) (hb : genc A b = some k) : a = b :=
+    (ha : genc A a = some k) (hb : genc A b = some k) : bare a = bare b :=
   enc_inj L a b k ha hb
 
 mutual
 /-- A ground type's key does not depend on `param`. -/
 theorem enc_ground (p : String → Option α) :
     ∀ (t : CTy Tm LT) (k : α), genc A t = some k → enc A p t = some k
-  | .named n ts [], k, h => by
+  | .named n ts [] _, k, h => by
     simp only [genc, enc, Option.map_eq_some_iff] at h ⊢
     obtain ⟨ks, hs, e⟩ := h
     exact ⟨ks, encs_ground p ts ks hs, e⟩
@@ -360,7 +378,7 @@ theorem enc_ground (p : String → Option α) :
   | .int .., _, h | .float _, _, h | .bool, _, h | .char, _, h | .str, _, h | .never, _, h
   | .const (.lit _), _, h => by
     simpa [genc, enc] using h
-  | .named _ _ (_ :: _), _, h | .array _ (.param _), _, h | .const (.param _), _, h
+  | .named _ _ (_ :: _) _, _, h | .array _ (.param _), _, h | .const (.param _), _, h
   | .tuple _ (_ :: _), _, h
   | .fnPtr .., _, h | .externFn .., _, h | .assoc .., _, h | .param _, _, h | .logical _, _, h
   | .any .., _, h => by simp [genc, enc] at h

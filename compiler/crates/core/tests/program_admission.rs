@@ -53,7 +53,7 @@ fn inline_and_ordinary_functions_share_lookup_but_not_body_slots() {
     let kernel = c::kernel::Kernel::new(&mut st, &program);
     for (name, erased) in [("worker", true), ("main", false)] {
         let sig = kernel
-            .sig(&mut st, &c::Callee::Fn { g: name.into() })
+            .sig(&mut st, &c::Callee::Fn { g: name.into() }, &[])
             .unwrap();
         assert_eq!(sig.erased, erased, "{name}");
     }
@@ -199,6 +199,7 @@ fn cached_library_requires_its_declarations_and_store() {
     // library functions. It still has to name an actual trait.
     let mut client = p;
     client.impls.push(c::Impl {
+        name: "client_impl".into(),
         r#trait: "UnknownTrait".into(),
         ty: c::Ty::Bool,
         members: vec![("run".into(), "main".into())],
@@ -208,6 +209,9 @@ fn cached_library_requires_its_declarations_and_store() {
         args: vec![],
         trait_indices: vec![],
         assoc_tys: vec![],
+        supers: vec![],
+        assoc_evidence: vec![],
+        member_evidence: vec![],
         assoc_binders: vec![],
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
@@ -616,7 +620,7 @@ fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
             goal: &c::LogicalTy,
         ) -> Option<c::Tm> {
             let scoped = context.kernel.scoped(vec![]);
-            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() })?;
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() }, &[])?;
             if sig.gives.is_empty() {
                 Intro.solve(context, st, l, goal)
             } else {

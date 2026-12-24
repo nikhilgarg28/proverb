@@ -378,6 +378,13 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The expressions of run-time code whose value stands where a number of
+    /// the logic is expected, and is read as its model
+    /// (`types.logical.model.structural`), sorted.
+    pub models: Vec<u32>,
+    /// The expressions of run-time code whose value is a `Nat`, or has one
+    /// as its model, and stands where an `Int` is expected, sorted.
+    pub to_int: Vec<u32>,
     /// The type arguments of each declared proposition applied in logical
     /// code, by the application's node.
     pub prop_types: FastMap<u32, Vec<Ty>>,
@@ -716,6 +723,10 @@ struct Fcx<'c, 'r> {
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    /// `Body::models`
+    models: Vec<u32>,
+    /// `Body::to_int`
+    to_int: Vec<u32>,
     /// `Body::prop_types`
     prop_types: Vec<(u32, Vec<Ty>)>,
     /// the declared proposition whose arms are being checked
@@ -1086,6 +1097,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             names_allowed: false,
             props: Vec::new(),
             to_nat: Vec::new(),
+            models: Vec::new(),
+            to_int: Vec::new(),
             prop_types: Vec::new(),
             declaring: None,
             matched: None,
@@ -1765,6 +1778,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 | (Kind::Int(_) | Kind::Nat | Kind::Char, Kind::LogicInt)
                 | (Kind::Bool, Kind::Prop)
         )
+    }
+
+    /// The same, for types that may not be known in full yet.
+    fn reads_as_model(&mut self, found: Ty, expected: Ty) -> bool {
+        let (found, expected) = (self.resolved_type(found), self.resolved_type(expected));
+        self.by_model(found, expected)
+    }
+
+    /// Record that `n`, of the type `found`, stands in run-time code for its
+    /// model, a value of `expected`.
+    fn read_as_model(&mut self, n: Node<'r>, found: Ty, expected: Ty) {
+        let logical = |t: Ty| self.logic_number(t) || self.kind(t) == Kind::Prop;
+        if !logical(expected) {
+            return;
+        }
+        if !logical(found) {
+            self.models.push(n.index());
+        }
+        if self.kind(expected) == Kind::LogicInt
+            && !matches!(self.kind(found), Kind::Int(i) if i.signed())
+        {
+            self.to_int.push(n.index());
+        }
+    }
+
+    /// Whether `t` is a number of the logic, which no run-time operator
+    /// computes (`logic.classify`).
+    fn logic_number(&self, t: Ty) -> bool {
+        matches!(self.kind(t), Kind::Nat | Kind::LogicInt)
     }
 
     fn fits(&self, var: u32, t: Ty) -> bool {
@@ -2593,7 +2635,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => found,
         };
         if let Some(ety) = ety
-            && self.logic
             && self.kind(found) == Kind::Bool
             && self.kind(ety) == Kind::Prop
         {
@@ -2609,9 +2650,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.to_nat.push(n.index());
             return;
         }
+        let by_model = ety.is_some_and(|ety| self.by_model(found, ety));
+        if let Some(ety) = ety
+            && by_model
+            && !self.logic
+        {
+            self.read_as_model(n, found, ety);
+        }
         if let (Some(exp), Some(ety)) = (exp, ety)
             && self.shallow(found) != self.common.never
-            && !self.by_model(found, ety)
+            && !by_model
             && !(self.logic && self.numbers_known(found, ety))
             && !self.unify(found, ety)
             && !self.own_model(found, ety)
@@ -4559,6 +4607,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.sort_unstable();
                     to_nat.dedup();
                     to_nat
+                },
+                models: {
+                    let mut models = self.models;
+                    models.sort_unstable();
+                    models.dedup();
+                    models
+                },
+                to_int: {
+                    let mut to_int = self.to_int;
+                    to_int.sort_unstable();
+                    to_int.dedup();
+                    to_int
                 },
                 prop_types,
                 unwritten: {
@@ -6530,7 +6590,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     tys.push(if places {
                         self.yielded_component(part, e.as_ref(), self.f.ret_places[i])
                     } else {
-                        self.check(part, e.as_ref())
+                        let found = self.check(part, e.as_ref());
+                        match e {
+                            // a part read as its model is one
+                            Some(e) if !self.logic && self.reads_as_model(found, e.ty) => e.ty,
+                            _ => found,
+                        }
                     });
                 }
                 let l = self.tys.mk_list(&tys);
@@ -6744,6 +6809,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let t = self.mk(Kind::Proof);
                 if let Some(exp) = exp {
                     self.unify(exp.ty, t);
+                }
+                t
+            }
+            // an operator where a number or a proposition of the logic is
+            // expected is the logic's, on the models of what it reads
+            K::BinExpr | K::PrefixExpr
+                if !self.logic
+                    && exp.is_some_and(|e| {
+                        let expected = self.resolved_type(e.ty);
+                        self.logic_number(expected) || self.kind(expected) == Kind::Prop
+                    }) =>
+            {
+                let t = self.logical(|s| s.check_inner(n, exp));
+                if let Some(e) = exp
+                    && self.kind(t) == Kind::Nat
+                {
+                    let expected = self.resolved_type(e.ty);
+                    self.read_as_model(n, t, expected);
                 }
                 t
             }
@@ -7817,7 +7900,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let l = self.tys.mk_list(&args);
                     self.mk(Kind::Adt(id, l))
                 }
-                None => self.unknown(),
+                None => match self.arm_without_proof(n, Some(Def::Variant(id, i)), &[]) {
+                    Some(proof) => proof,
+                    None => self.unknown(),
+                },
             },
             // the propositions `False` and `True`
             Some(Def::Planned(i))
@@ -8390,7 +8476,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Some(Def::Variant(id, i)) => {
                 let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return self.unchecked_args(&args);
+                    return match self.arm_without_proof(n, def, &args) {
+                        Some(proof) => proof,
+                        None => self.unchecked_args(&args),
+                    };
                 };
                 let (mut targs, model) = self.adt_arguments(id, expected);
                 // a dependent tuple argument of the type expected: the

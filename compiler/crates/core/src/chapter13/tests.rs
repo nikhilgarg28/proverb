@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1116;
+const CORPUS_SIZE: usize = 1176;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -882,6 +882,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         name: "Item".into(),
         args: vec![Ty::Param { name: "T".into() }],
         indices: vec![index],
+        evidence: Default::default(),
     };
     sig.type_params.push(TyParam {
         name: "T".into(),
@@ -1939,6 +1940,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         name: "Key".into(),
         args: vec![Ty::Param { name: recv.into() }],
         indices: vec![],
+        evidence: Default::default(),
     };
     program.traits.push(TraitDecl {
         name: "Sub".into(),
@@ -2017,6 +2019,7 @@ fn field_indices_instantiate_the_model_function_of_the_argument() {
             name: "Grant".into(),
             args: vec![argument],
             indices: vec![],
+            evidence: Default::default(),
         };
         let snapshot = k.image(&mut st, &grant);
         assert!(!snapshot.any_var(&st, &|x| x == "T::model_of"));

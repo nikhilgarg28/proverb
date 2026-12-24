@@ -1,0 +1,38 @@
+//~ question: Are the parts of a denied `||` known, and the other part of a denied `&&`?
+//~ spec: logic.hole.fact, fn.contract.return
+//~ rfc: 0119
+
+fn outside(i: usize, lo: usize, hi: usize) -> (r: bool)
+    gives(@(r <==> (i < lo || i >= hi)))
+{
+    i < lo || i >= hi
+}
+
+fn get(v: &[u32], i: usize, lo: usize, hi: usize) -> u32
+    needs(@(hi <= v.len()))
+{
+    if outside(i, lo, hi) {
+        return 0;
+    }
+    v[i]
+}
+
+fn not_both(x: u32, y: u32) {
+    if y > 3 && x < 7 {
+        return;
+    }
+    if y > 3 {
+        let ok: @(x >= 7) = _;
+    }
+}
+
+// the right side of the `&&` may use the left, as `v[i]` does
+fn in_turn(v: &[u32], i: usize, h: @(!(i < v.len() && v[i] < 5))) {
+    if i < v.len() {
+        let ok: @(v[i] >= 5) = _;
+    }
+}
+
+logic fn neither(p: Prop, x: Nat, h: @(!(p || x < 7))) -> @(x >= 7) {
+    _
+}

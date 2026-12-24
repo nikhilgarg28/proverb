@@ -16,7 +16,6 @@ fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
 fn-contract/sparse-unit-arguments.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 fn-contract/unit-inputs-before-erasure.accept.prvb P0300
-gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
 gen-exact-equiv/option-model.accept.prvb P0312
 gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300
@@ -47,7 +46,6 @@ logic-decide/named-condition.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100

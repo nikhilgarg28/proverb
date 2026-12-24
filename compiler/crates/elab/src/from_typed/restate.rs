@@ -550,6 +550,20 @@ pub(super) fn runtime(
             callee: c::Callee::Fn { g: path.into() },
             types: sig.type_params.iter().map(c::TyParam::arg).collect(),
             indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+            // each bound by itself (`core.check.evidence`)
+            evidence: sig
+                .type_params
+                .iter()
+                .flat_map(|p| {
+                    (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                        recv: c::Ty::Param {
+                            name: p.name.clone(),
+                        },
+                        k,
+                        via: vec![],
+                    })
+                })
+                .collect(),
         },
         args,
         binds,

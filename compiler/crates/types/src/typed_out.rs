@@ -267,8 +267,8 @@ fn emit_function(
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.owner = f.owner;
     e.more = Some(&more);
-    e.assumed = &f.bounds;
     e.equalities = &f.equalities;
+    e.assumed = &f.bounds;
     e.projected_copy = &f.projected_copy;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
@@ -276,9 +276,9 @@ fn emit_function(
         e.returning = Some(decl);
     }
     let (mut kind, end) = e.fn_decl(decl, f)?;
-    // what meets a bound may be indexed by the declaration's locals
+    // the types evidence names may be indexed by the declaration's locals
     e.locals = std::mem::take(&mut kind.locals);
-    e.type_impls(decl);
+    e.type_impls(decl)?;
     kind.locals = std::mem::take(&mut e.locals);
     let kind = if f.logic {
         t::DeclKind::LogicFn(kind)
@@ -424,6 +424,25 @@ pub fn emit_impl(
     let mut store = crate::ty::Types::with_local(&sigs.interner, std::mem::take(&mut header.local));
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
+    let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
+    let mut member_met = Vec::new();
+    if let Some((Def::Item(interface), _)) = &imp.interface
+        && let Some(tr) = sigs.traits.get(interface)
+    {
+        for m in &tr.methods {
+            let member = &sigs.fns[m.0 as usize];
+            if imp
+                .methods
+                .iter()
+                .any(|g| sigs.fns[g.0 as usize].name == member.name)
+            {
+                let met = crate::founded::member_evidence(sigs, &mut store, id, member);
+                if !met.is_empty() {
+                    member_met.push((member.name.clone(), met));
+                }
+            }
+        }
+    }
     let empty = Body {
         local: store.into_local(),
         ..header
@@ -431,9 +450,9 @@ pub fn emit_impl(
     let more = Default::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
-    e.assumed = &imp.bounds;
     e.more = Some(&more);
     e.equalities = &imp.equalities;
+    e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
@@ -519,15 +538,22 @@ pub fn emit_impl(
                 }
             }
         }
-        let value = emitted.and_then(|()| e.written_ty(written, value));
+        let found = assoc_met.iter().position(|(name, _)| *name == a.name);
+        let found = found.map(|i| assoc_met.remove(i).1).unwrap_or_default();
+        let value = emitted.and_then(|()| {
+            let value = e.written_ty(written, value)?;
+            Ok((value, e.trait_mets(member, &found)?))
+        });
         e.body = outer;
         let locals = std::mem::replace(&mut e.locals, outer_locals);
         e.local_index = outer_index;
+        let (value, met) = value?;
         assoc_values.push(t::AssocValue {
             name: a.name.clone(),
             indices,
             locals,
-            value: value?,
+            value,
+            met,
         });
     }
     let mut members = Vec::new();
@@ -569,7 +595,19 @@ pub fn emit_impl(
             super_types.push((at, n.clone(), e.ty(decl, *t)?));
         }
     }
-    e.type_impls(decl);
+    let mut assoc_impls = Vec::new();
+    for (name, met) in &assoc_met {
+        assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
+    }
+    let mut member_impls = Vec::new();
+    for (name, met) in &member_met {
+        let refs = met
+            .iter()
+            .map(|(n, found)| Ok((*n, e.impl_ref(decl, found)?)))
+            .collect::<R<Vec<_>>>()?;
+        member_impls.push((name.clone(), refs));
+    }
+    e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -579,6 +617,8 @@ pub fn emit_impl(
         where_impls,
         super_impls,
         super_types,
+        assoc_impls,
+        member_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -620,13 +660,6 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
-    /// the declaration's bounds, under which [`Self::type_impls`] finds
-    /// what meets those of a type's parameters
-    assumed: &'a [crate::items::TraitApplication],
-    /// The instances of bounded structs and enums emitted since the last
-    /// [`Self::type_impls`], each with its declaration and its arguments.
-    bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
-    type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
     /// Where the types the search for them makes are kept, those of the
     /// signature and those of the body, for the view to read. `None` for a
     /// declaration that records none.
@@ -638,6 +671,9 @@ struct Emit<'a> {
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
+    /// The bindings of each run-time `matches!` whose guard is being stated,
+    /// with the logical ones that its proposition has in their place.
+    stated_bindings: Vec<(t::LocalId, t::LocalId)>,
     /// by the token that declares the local
     local_index: FastMap<u32, t::LocalId>,
     /// The key local of each `using` scope, by the node the typer names
@@ -681,7 +717,23 @@ struct Emit<'a> {
     return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    /// the declaration's bounds, under which what meets a bounded type
+    /// instance's bounds is found
+    assumed: &'a [crate::items::TraitApplication],
+    /// The instances of bounded structs and enums emitted since the last
+    /// [`Self::type_impls`], each with its declaration and its arguments:
+    /// that finds what meets their bounds.
+    bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    /// The projections emitted since then whose receiver is not a type
+    /// parameter, each with its trait and its receiver and arguments: it
+    /// finds what meets the trait, by which Core normalizes them.
+    projected: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
     projected_copy: &'a [Ty],
+    /// The projections a function's hidden type parameters `$whereN` stand
+    /// for, each with its parameter's name: [`Self::finish`] writes the
+    /// parameter in the projection's place.
+    hidden: Vec<(t::TyId, String)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -780,15 +832,14 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
-            assumed: &[],
             bounded: Vec::new(),
-            type_impls: Vec::new(),
             more: None,
             strategies: BTreeMap::new(),
             tys: Vec::new(),
             ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
+            stated_bindings: Vec::new(),
             local_index: FastMap::default(),
             scope_keys: FastMap::default(),
             moves: false,
@@ -806,18 +857,32 @@ impl<'a> Emit<'a> {
             returning: None,
             return_value: None,
             equalities: &[],
+            assumed: &[],
+            projected: Vec::new(),
+            type_impls: Vec::new(),
             projected_copy: &[],
+            hidden: Vec::new(),
         }
     }
 
-    fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+    fn finish(
+        mut self,
+        path: t::PathId,
+        file: FileId,
+        node: u32,
+        kind: t::DeclKind,
+    ) -> t::TypedDecl {
+        // Every type is interned by now, those evidence names among them,
+        // so the signature, the body and the evidence use the same TyId.
+        for (id, name) in std::mem::take(&mut self.hidden) {
+            self.tys[id.0 as usize] = t::Ty::Param(name);
+        }
         let decl = self.resolved.world.file(file).parsed.tree.node(node);
         let lang = self.lang_item(decl);
         t::TypedDecl {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
-            type_impls: self.type_impls,
             strategies: self.strategies.into_iter().collect(),
             path,
             paths: self.paths,
@@ -830,21 +895,40 @@ impl<'a> Emit<'a> {
             tys: self.tys,
             terms: self.terms,
             kind,
+            type_impls: self.type_impls,
         }
     }
 
-    /// What meets the bounds of each instance of a bounded struct or enum
-    /// emitted since the last call (`TypedDecl.type_impls`), under the
-    /// declaration's own bounds. One first emitted for what meets another
-    /// has none recorded.
-    fn type_impls(&mut self, at: Node<'_>) {
-        let bounded = std::mem::take(&mut self.bounded);
-        let kept = self.more.and_then(|m| m.iter().find(|m| m.get().is_none()));
-        let Some(kept) = kept.filter(|_| !bounded.is_empty()) else {
-            return;
+    /// What meets the bounds of each bounded struct or enum instance
+    /// written since the last call, and the trait of each such projection
+    /// (`TypedDecl.type_impls`, `core.check.evidence`): found under the
+    /// declaration's bounds, in its types and the more the search makes,
+    /// which a cell of `more` holds and the view then reads. An instance
+    /// first written by that evidence itself has none recorded.
+    fn type_impls(&mut self, at: Node<'_>) -> R<()> {
+        if self.bounded.is_empty() && self.projected.is_empty() {
+            return Ok(());
+        }
+        let Some(kept) = self.more.and_then(|m| m.iter().find(|m| m.get().is_none())) else {
+            return Ok(());
         };
-        let mut store = crate::ty::Types::with_local(&self.sigs.interner, self.view.local.clone());
-        let met: Vec<_> = bounded
+        let bounded = std::mem::take(&mut self.bounded);
+        let projected = std::mem::take(&mut self.projected);
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let projections: Vec<_> = projected
+            .iter()
+            .map(|(_, item, parts)| {
+                crate::founded::projection_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    parts,
+                )
+            })
+            .collect();
+        let found: Vec<_> = bounded
             .iter()
             .map(|(_, item, args)| {
                 crate::founded::instance_evidence(
@@ -858,14 +942,27 @@ impl<'a> Emit<'a> {
             })
             .collect();
         self.view.local = kept.get_or_init(|| store.into_local());
-        for ((id, ..), met) in bounded.iter().zip(&met) {
-            let refs = met
-                .iter()
-                .map(|m| self.impl_ref(at, m.as_ref()?).ok())
-                .collect::<Option<Vec<_>>>();
-            self.type_impls.extend(refs.map(|refs| (*id, refs)));
+        for ((id, _, _), met) in bounded.iter().zip(found) {
+            let id = *id;
+            let mut refs = vec![];
+            for m in &met {
+                let Some(m) = m else {
+                    return unsupported(at, "a bounded type whose bounds are not met");
+                };
+                refs.push(self.impl_ref(at, m)?);
+            }
+            self.type_impls.push((id, refs));
+        }
+        // a projection none meets keeps no evidence: Core leaves it abstract
+        for ((id, _, _), met) in projected.iter().zip(projections) {
+            if let Some(m) = met {
+                let r = self.impl_ref(at, &m)?;
+                self.type_impls.push((*id, vec![r]));
+            }
         }
         self.bounded.clear();
+        self.projected.clear();
+        Ok(())
     }
 
     // ---- tables ------------------------------------------------------
@@ -1439,27 +1536,43 @@ impl<'a> Emit<'a> {
             Kind::Error => return unsupported(at, "a type with an error"),
         };
         let id = self.intern(out);
-        // a bounded instance, whose bounds `Self::type_impls` meets once the
-        // signature or the body is emitted; a parameter's are its own
-        if args.is_none()
-            && self.more.is_some()
-            && let Kind::Adt(item, l) = self.view.kind(ty)
-            && let Some(adt) = self.sigs.adts.get(&item)
-            && adt
-                .bounds
-                .iter()
-                .any(|b| match self.sigs.interner.global_kind(b.receiver) {
-                    Kind::Param(i) => (self.view.list(l).get(i as usize))
-                        .is_some_and(|&a| !matches!(self.view.kind(a), Kind::Param(_))),
-                    _ => false,
-                })
-            && self.type_impls.iter().all(|(t, _)| *t != id)
-            && self.bounded.iter().all(|(t, ..)| *t != id)
-        {
-            let parts = self.view.list(l).to_vec();
-            self.bounded.push((id, item, parts));
+        if args.is_none() {
+            self.note_bounds(id, ty);
         }
         Ok(id)
+    }
+
+    /// Notes the emitted type `id` of the checked type `ty` for
+    /// [`Self::type_impls`], once, where it carries evidence: an instance of
+    /// a bounded struct or enum for its bounds (`core.check.instance`), and
+    /// a projection whose receiver is not a type parameter for its trait
+    /// (`core.check.evidence`). The same checked type with other index
+    /// terms is another emitted type.
+    fn note_bounds(&mut self, id: t::TyId, ty: Ty) {
+        let (item, l, projected) = match (self.view.kind(ty), &self.tys[id.0 as usize]) {
+            (Kind::Adt(item, l), t::Ty::Adt { .. })
+                if (self.sigs.adts.get(&item)).is_some_and(|a| !a.bounds.is_empty()) =>
+            {
+                (item, l, false)
+            }
+            (Kind::Associated(item, _, l, _), t::Ty::Assoc { .. }) => (item, l, true),
+            _ => return,
+        };
+        let parts = self.view.list(l).to_vec();
+        if projected
+            && parts
+                .first()
+                .is_none_or(|&r| matches!(self.view.kind(r), Kind::Param(_)))
+        {
+            return;
+        }
+        let noted = match projected {
+            true => &mut self.projected,
+            false => &mut self.bounded,
+        };
+        if !noted.iter().any(|(t, ..)| *t == id) && !self.type_impls.iter().any(|(t, _)| *t == id) {
+            noted.push((id, item, parts));
+        }
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -1564,11 +1677,13 @@ impl<'a> Emit<'a> {
             indices.push(t::TermId(self.terms.len() as u32));
             self.terms.push(term.clone());
         }
-        Ok(self.intern(t::Ty::Adt {
+        let id = self.intern(t::Ty::Adt {
             path,
             args,
             indices,
-        }))
+        });
+        self.note_bounds(id, ty);
+        Ok(id)
     }
 
     /// Whether `ty` has a proof part: a tuple's or a type argument's, at
@@ -1894,7 +2009,7 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
-        self.type_impls(decl);
+        self.type_impls(decl)?;
         let end = SignatureEnd {
             paths: self.paths.len(),
             tys: self.tys.len(),
@@ -1944,11 +2059,7 @@ impl<'a> Emit<'a> {
                 None => None,
             }
         };
-        // Finish interning before replacing the shared projection node:
-        // the signature and all body occurrences use the same TyId.
-        for (id, name) in aliases {
-            self.tys[id.0 as usize] = t::Ty::Param(name);
-        }
+        self.hidden = aliases;
         let function = t::FnDecl {
             type_params,
             wheres,
@@ -2509,6 +2620,54 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// What meets each of a declaration's `bounds`, given in their order,
+    /// as its typed tree lists them: by type parameter, the `projected`
+    /// types a function's bounds are on after those it declares, and each
+    /// parameter's in the order written (`Self::type_params`). A `where`
+    /// clause can bound an earlier parameter after a later one.
+    fn impl_refs<'c>(
+        &mut self,
+        at: Node<'_>,
+        bounds: &[crate::items::TraitApplication],
+        projected: &[Ty],
+        met: impl ExactSizeIterator<Item = &'c CallImpl>,
+    ) -> R<Vec<t::ImplRef>> {
+        if met.len() != bounds.len() {
+            return unsupported(at, "a requirement met by none of the bounds declared");
+        }
+        let mut order: Vec<_> = bounds.iter().zip(met).collect();
+        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
+            Kind::Param(i) => (0, i as usize),
+            _ => (
+                1,
+                projected
+                    .iter()
+                    .position(|p| *p == b.receiver)
+                    .unwrap_or(projected.len()),
+            ),
+        });
+        order
+            .into_iter()
+            .map(|(_, c)| self.impl_ref(at, c))
+            .collect()
+    }
+
+    /// What meets each bound of an associated type, as
+    /// [`crate::founded::assoc_evidence`] found it.
+    fn trait_mets(
+        &mut self,
+        at: Node<'_>,
+        met: &[crate::founded::AssocMet],
+    ) -> R<Vec<t::TraitMet>> {
+        met.iter()
+            .map(|(interface, found)| {
+                let bound = self.path(item_path(self.resolved, self.sigs, *interface));
+                let found = found.as_ref().map(|f| self.impl_ref(at, f)).transpose()?;
+                Ok((bound, found))
+            })
+            .collect()
+    }
+
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
@@ -2516,13 +2675,25 @@ impl<'a> Emit<'a> {
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)
             }
-            CallImpl::Builtin { goal, .. } => t::ImplRef::Builtin {
-                r#trait: self.path(item_path(self.resolved, self.sigs, goal.interface)),
-                ty: self.ty(at, goal.receiver)?,
-            },
+            CallImpl::Builtin { goal, nested } => {
+                let Kind::Tuple(elems) = self.view.kind(goal.receiver) else {
+                    return unsupported(at, "a built-in implementation for no tuple");
+                };
+                t::ImplRef::Builtin {
+                    r#trait: self.path(item_path(self.resolved, self.sigs, goal.interface)),
+                    elems: (self.view.list(elems).to_vec().into_iter())
+                        .map(|t| self.ty(at, t))
+                        .collect::<R<_>>()?,
+                    impls: (nested.iter())
+                        .map(|c| self.impl_ref(at, c))
+                        .collect::<R<_>>()?,
+                }
+            }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
-                let generics = &self.sigs.impls[id.0 as usize].generics;
+                let crate::items::ImplSig {
+                    generics, bounds, ..
+                } = &self.sigs.impls[id.0 as usize];
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2542,10 +2713,7 @@ impl<'a> Emit<'a> {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-                    impls: nested
-                        .iter()
-                        .map(|c| self.impl_ref(at, c))
-                        .collect::<R<Vec<_>>>()?,
+                    impls: self.impl_refs(at, bounds, &[], nested.iter())?,
                 }
             }
         })
@@ -2670,10 +2838,8 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Hole,
             });
         }
-        let impls = found
-            .iter()
-            .map(|c| self.impl_ref(n, c))
-            .collect::<R<Vec<_>>>()?;
+        let projected = crate::items::projected(self.sigs, sig);
+        let impls = self.impl_refs(n, &sig.bounds, &projected, found.iter())?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic
@@ -3799,6 +3965,22 @@ impl<'a> Emit<'a> {
         self.def_at(tok)
     }
 
+    /// The variant `v` of the enum `id`, that `n` builds. An arm of a
+    /// proposition is none: it builds a proof only with an `@`
+    /// (`logic.prop.build`), and the tree of a program with that error is
+    /// still asked for.
+    fn enum_variant(
+        &self,
+        n: Node<'_>,
+        id: proverb_resolve::ItemId,
+        v: u32,
+    ) -> R<&'a crate::items::VariantSig> {
+        match self.sigs.adts.get(&id) {
+            Some(adt) => Ok(&adt.variants[v as usize]),
+            None => unsupported(n, "an arm of a proposition without its proof"),
+        }
+    }
+
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s inherent `impl` that its signature never
     /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
@@ -3862,9 +4044,37 @@ impl<'a> Emit<'a> {
 
     // ---- expressions -------------------------------------------------
 
+    /// The term `n` stands for where a number of the logic is expected: a
+    /// run-time value is read as its model, and a `Nat` where an `Int` is
+    /// due is that `Int` (`types.logical.model.structural`).
+    fn logic_number(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let e = self.term(n)?;
+        if self.body.to_int.binary_search(&n.index()).is_err() {
+            return Ok(e);
+        }
+        Ok(t::Expr {
+            node: e.node,
+            ty: self.intern(t::Ty::IntLogic),
+            role: t::Role::Term,
+            kind: t::ExprKind::ToInt(Box::new(e)),
+        })
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // parentheses change nothing of what stands in them
+        if n.kind() == K::ParenExpr
+            && let Some(inner) = n.children().find(|c| !c.is_token())
+        {
+            return self.value(inner);
+        }
+        if [&self.body.models, &self.body.to_int]
+            .iter()
+            .any(|read| read.binary_search(&n.index()).is_ok())
+        {
+            return self.logic_number(n);
+        }
         // The accessor result already carries the borrow mode. Export
         // the yielded place, as for an accessor without an explicit &.
         if n.kind() == K::RefExpr
@@ -4031,11 +4241,13 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Local(local),
             });
         }
-        Ok(Some(self.intern(t::Ty::Adt {
+        let id = self.intern(t::Ty::Adt {
             path,
             args,
             indices,
-        })))
+        });
+        self.note_bounds(id, ty);
+        Ok(Some(id))
     }
 
     fn def_of_path(&self, n: Node<'_>) -> Option<Def> {
@@ -4177,15 +4389,12 @@ impl<'a> Emit<'a> {
             self.logic = was;
             return term;
         }
-        // a numeral or arithmetic of a mathematical number type (`Nat`,
-        // `Int`) has no run-time form: it is a term, as in logic
-        // (`logic.classify`)
+        // a numeral or an operator of a type of the logic (`Nat`, `Int`,
+        // `Prop`) has no run-time form: it is a term (`logic.classify`)
         if matches!(n.kind(), K::Lit | K::BinExpr | K::PrefixExpr | K::ParenExpr)
-            && self
-                .body
-                .exprs
-                .get(&n.index())
-                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt))
+            && self.body.exprs.get(&n.index()).is_some_and(|&ty| {
+                matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt | Kind::Prop)
+            })
         {
             return self.term(n);
         }
@@ -4283,7 +4492,7 @@ impl<'a> Emit<'a> {
                         }
                     }
                     Some(Def::Variant(id, v)) => {
-                        let variant = &self.sigs.adts[&id].variants[v as usize];
+                        let variant = self.enum_variant(n, id, v)?;
                         if !variant.payload.is_empty() {
                             return unsupported(n, "a variant that holds values, as a function");
                         }
@@ -5648,15 +5857,8 @@ impl<'a> Emit<'a> {
             kind: t::ExprKind::LogicOp { op, args },
         };
         if let t::ExprKind::Prim { op, args, .. } = &e.kind {
-            let cmp = match op {
-                P::Eq => Some(L::Eq),
-                P::Ne => Some(L::Ne),
-                P::Lt => Some(L::Lt),
-                P::Le => Some(L::Le),
-                P::Gt => Some(L::Gt),
-                P::Ge => Some(L::Ge),
-                _ => None,
-            };
+            let cmp = matches!(op, P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge);
+            let cmp = op.in_logic().filter(|_| cmp);
             if let (Some(cmp), [a, b]) = (cmp, &args[..])
                 && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
             {
@@ -5690,21 +5892,33 @@ impl<'a> Emit<'a> {
                 return Ok(logic(op, vec![a, b]));
             }
         }
-        // `matches!(s, p if g)` states itself over models (`logic.matches`)
+        // `matches!(s, p if g)` states itself over models (`logic.matches`),
+        // with what `g` states inside it, where `p`'s bindings are in scope
         if let t::ExprKind::Matches {
             scrutinee,
             pat,
             guard,
         } = &e.kind
         {
-            let m = self.model_of(scrutinee)?;
-            let shape = self.shape_matches(node, m, pat)?;
-            return Ok(match guard {
-                None => shape,
-                Some(g) => {
-                    let g = self.condition_prop(g)?;
-                    logic(L::And, vec![shape, g])
-                }
+            let scrutinee = Box::new(self.model_of(scrutinee)?);
+            let mut ties = vec![];
+            let pat = self.model_pattern(pat, &mut ties)?;
+            let outer = self.stated_bindings.len();
+            let bindings = ties
+                .iter()
+                .map(|&(logical, runtime, ..)| (runtime, logical));
+            self.stated_bindings.extend(bindings);
+            let guard = guard.as_ref().map(|g| self.condition_prop(g)).transpose();
+            self.stated_bindings.truncate(outer);
+            return Ok(t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Matches {
+                    scrutinee,
+                    pat,
+                    guard: guard?.map(Box::new),
+                },
             });
         }
         let truth = t::Expr {
@@ -5718,13 +5932,23 @@ impl<'a> Emit<'a> {
     }
 
     /// The model of a run-time operand of a condition: a literal as the
-    /// number it is, a place read as its `Model` (`logic.capture`).
+    /// number it is, a place read as its `Model` (`logic.capture`), a length,
+    /// and what an operator makes of such values, as logic writes it.
     fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        if let Some(binding) = self.stated_binding(e)? {
+            return Ok(binding);
+        }
         // a logical value, as logic reads it, is its own model
         if e.role == t::Role::Term {
             return Ok(e.clone());
         }
-        let ty = self.model_tid(e.node, e.ty)?;
+        let not_read = || {
+            Err(Unsupported::new(
+                e.node.0,
+                "a named branch whose condition reads a value that is not a place",
+            ))
+        };
+        let mut ty = self.model_tid(e.node, e.ty)?;
         let kind = match &e.kind {
             t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
             t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
@@ -5734,12 +5958,33 @@ impl<'a> Emit<'a> {
             t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
                 t::ExprKind::Model(Box::new(e.clone()))
             }
-            _ => {
-                return Err(Unsupported::new(
-                    e.node.0,
-                    "a named branch whose condition reads a value that is not a place",
-                ));
+            t::ExprKind::Len { base } => t::ExprKind::Len { base: base.clone() },
+            t::ExprKind::Prim { op, args, .. } if self.number(ty) => {
+                let Some(op) = op.in_logic() else {
+                    return not_read();
+                };
+                let args = args
+                    .iter()
+                    .map(|a| self.model_of(a))
+                    .collect::<R<Vec<_>>>()?;
+                // `a - b` is an `Int` in logic, also of two `Nat`s, and so is
+                // what an operator makes of it
+                let shift = matches!(op, t::LogicOp::Shl | t::LogicOp::Shr);
+                let of = if shift { &args[..1] } else { &args[..] };
+                let int = |a: &t::Expr| self.tys[a.ty.0 as usize] == t::Ty::IntLogic;
+                if op == t::LogicOp::Sub || of.iter().any(int) {
+                    ty = self.intern(t::Ty::IntLogic);
+                }
+                t::ExprKind::LogicOp { op, args }
             }
+            // A cast keeps the number. Logic has no term for a `Nat` as an
+            // `Int`, or for the other way round.
+            t::ExprKind::Cast { value, .. }
+                if self.number(ty) && self.model_tid(value.node, value.ty)? == ty =>
+            {
+                return self.model_of(value);
+            }
+            _ => return not_read(),
         };
         Ok(t::Expr {
             node: e.node,
@@ -5747,6 +5992,11 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind,
         })
+    }
+
+    /// Whether `ty` is a number of logic.
+    fn number(&self, ty: t::TyId) -> bool {
+        matches!(self.tys[ty.0 as usize], t::Ty::Nat | t::Ty::IntLogic)
     }
 
     /// The model of a run-time type (`types.logical.model.structural`):
@@ -5806,6 +6056,39 @@ impl<'a> Emit<'a> {
             }
         };
         Ok(self.intern(model))
+    }
+
+    /// The place `e` in the guard of a run-time `matches!`, where it is one of
+    /// the pattern's bindings or a part of one, as the proposition of that
+    /// `matches!` names it.
+    fn stated_binding(&mut self, e: &t::Expr) -> R<Option<t::Expr>> {
+        let kind = match &e.kind {
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
+                return self.stated_binding(place);
+            }
+            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
+            t::ExprKind::Local(x) => {
+                let mut bindings = self.stated_bindings.iter();
+                let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {
+                    return Ok(None);
+                };
+                t::ExprKind::Local(logical)
+            }
+            t::ExprKind::Field { base, field } => match self.stated_binding(base)? {
+                Some(base) => t::ExprKind::Field {
+                    base: Box::new(base),
+                    field: field.clone(),
+                },
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(t::Expr {
+            node: e.node,
+            ty: self.model_tid(e.node, e.ty)?,
+            role: t::Role::Term,
+            kind,
+        }))
     }
 
     /// A place read as its model, for a named arm's proposition.
@@ -6659,7 +6942,7 @@ impl<'a> Emit<'a> {
             && f.kind() == K::PathExpr
             && let Some(Def::Variant(id, v)) = self.variant_def(f)
         {
-            let variant = &self.sigs.adts[&id].variants[v as usize];
+            let variant = self.enum_variant(n, id, v)?;
             let written: Vec<Node<'a>> = match n.child(K::Args) {
                 Some(list) => list.children().filter(|c| !c.is_token()).collect(),
                 None => Vec::new(),
@@ -6772,7 +7055,7 @@ impl<'a> Emit<'a> {
                 self.logical_parameter(sig, p.mode, p.ty)
             };
             if logical {
-                callee.logical.push(self.term(a)?);
+                callee.logical.push(self.logic_number(a)?);
             } else {
                 args.push(self.argument(a, m)?);
             }
@@ -7293,8 +7576,8 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
-    e.assumed = &adt.bounds;
     e.more = Some(&more);
+    e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
@@ -7371,7 +7654,7 @@ pub fn emit_adt(
                 }
             }
             let fields = out;
-            e.type_impls(decl);
+            e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             let align = (adt.align.map(|n| e.length(decl, n, None))).transpose()?;
             t::DeclKind::Struct(t::StructDecl {
@@ -7408,7 +7691,7 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
-            e.type_impls(decl);
+            e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,

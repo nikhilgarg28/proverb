@@ -153,6 +153,12 @@ impl<'a> Emit<'a> {
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        let id = self.read_written_ty(syntax, ty)?;
+        self.note_bounds(id, ty);
+        Ok(id)
+    }
+
+    fn read_written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
         let syntax = syntax.unparenthesized_type();
         if syntax.kind() == K::ProofType {
             return self.proof_ty(syntax);
@@ -671,7 +677,12 @@ impl<'a> Emit<'a> {
             K::WitnessExpr => return self.build_proof(n),
             K::PathExpr => match self.prop_lit(n) {
                 Some(e) => return Ok(e),
-                None => return self.read(n),
+                None => {
+                    if let Some(Def::Variant(id, v)) = self.variant_def(n) {
+                        self.enum_variant(n, id, v)?;
+                    }
+                    return self.read(n);
+                }
             },
             K::FieldExpr => return self.read(n),
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
@@ -1176,7 +1187,7 @@ impl<'a> Emit<'a> {
         let Some(Def::Variant(id, v)) = self.variant_def(n) else {
             return None;
         };
-        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let variant = &self.sigs.adts.get(&id)?.variants[v as usize];
         variant.payload.is_empty().then(|| t::ExprKind::Variant {
             variant: variant.name.clone(),
             fields: Vec::new(),
@@ -1199,7 +1210,7 @@ impl<'a> Emit<'a> {
     /// payload the terms written (`types.logical.model.structural`).
     fn logic_variant(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (id, v) = self.variant_callee(n).expect("a variant callee");
-        let variant = &self.sigs.adts[&id].variants[v as usize];
+        let variant = self.enum_variant(n, id, v)?;
         let name = variant.name.clone();
         let arity = variant.payload.len();
         let written: Vec<Node<'a>> = match n.child(K::Args) {
