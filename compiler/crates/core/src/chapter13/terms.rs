@@ -1507,6 +1507,37 @@ mod tests {
         assert!(checked > 1000);
     }
 
+    /// A hole keeps its request under a new number, while filling it takes
+    /// the request away.
+    #[test]
+    fn a_renumbered_hole_keeps_its_request() {
+        let app = |f: Tm, a: Tm| Tm::App {
+            f: Box::new(f),
+            a: Box::new(a),
+        };
+        let hole = |id| Tm::Hole { id };
+        let step = || Tm::Const {
+            name: "step".into(),
+            levels: vec![],
+        };
+        // hole 1 asked of `step`, whose own proof is hole 2, beside hole 3
+        let asked = |outer, inner| app(hole(outer), app(step(), hole(inner)));
+        let t = app(app(step(), asked(1, 2)), hole(3));
+        let ids = [(1, 11), (2, 12)];
+        assert_eq!(t.renumber(&ids), app(app(step(), asked(11, 12)), hole(3)));
+        // a hole that keeps its number still has its request read
+        assert_eq!(
+            t.renumber(&[(2, 12)]),
+            app(app(step(), asked(1, 12)), hole(3))
+        );
+        assert_eq!(
+            t.fill(&[(1, hole(11))]),
+            app(app(step(), hole(11)), hole(3))
+        );
+        let now = |id| Tm::Now { id, x: "x".into() };
+        assert_eq!(now(1).renumber(&ids), now(11));
+    }
+
     #[test]
     fn term_ids_read_and_write_as_trees() {
         let t: Tm =

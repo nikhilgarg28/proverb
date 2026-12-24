@@ -38,6 +38,10 @@ pub mod option;
 #[path = "perm/perm.prvb"]
 pub mod perm;
 
+// Proof strategies (RFC 0101).
+#[path = "proof/proof.prvb"]
+pub mod proof;
+
 // `PartialEquiv`, `Equiv`, `PartialEq` and `Eq` for `()` and tuples
 // (`gen.std.tuple-impl`); in a package without module roots the file is
 // part of `logical`.

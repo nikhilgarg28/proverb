@@ -5,6 +5,7 @@
 // (`ops.deref`: the traits are not declared yet). `release` below is the
 // body `drop` will have; until then a box is linear, as its Grant is.
 
+use std::proof::Goal;
 use std::alloc::Raw;
 use foundation::corp::{self, Claim, State};
 use foundation::logical;
@@ -47,7 +48,6 @@ impl<T: ?Discard> State<HeapStake, Loc> for Full<T> {
 
 impl<T: ?Discard> Full<T> {
     logic fn good(self: Snap<Self>, a: Loc) -> @(Self::holds(self, a)) {
-        rewrite Self::holds(self, a) => unfold!(Self::holds(self, a));
         _
     }
 }
@@ -57,7 +57,6 @@ logic fn full<T: ?Discard>(v: Snap<T>) -> Snap<Full<T>> {
 }
 
 logic fn full_is<T: ?Discard>(v: Snap<T>) -> @(full<T>(v).value === v) {
-    rewrite full<T>(v) => unfold!(full<T>(v));
     _
 }
 
@@ -113,8 +112,8 @@ fn seal<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>, v: Snap<T>) -> (c: Claim<Heap
 logic fn value_of_state<T: ?Discard>(c: Snap<Full<T>>, v: Snap<T>, e: @(c === full<T>(v))) -> @(
     c.value === v
 ) {
-    rewrite c => full<T>(v) by e;
-    full_is<T>(v)
+    let found = full_is<T>(v);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (
@@ -145,19 +144,18 @@ fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (
 logic fn stake_of<T: ?Discard>(c: Snap<Full<T>>, a: Loc, v: Snap<T>, e: @(c.value === v)) -> @(
     Full::stake(c, a) === cell_of<T>(a, filled<T>(v))
 ) {
-    rewrite v => c.value by logical::sym(e);
-    _
+    let known = logical::sym(e);
+    let found: @(Full::stake(c, a) === cell_of<T>(a, filled<T>(c.value))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Transport pointer locations through a cast.
 logic fn same_loc(x: Loc, y: Loc, z: Loc, e: @(x === y), h: @(y === z)) -> @(x === z) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
@@ -184,7 +182,6 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.state.value === v)) -> @(
         Self::value(b) === v
     ) {
-        rewrite Self::value(b) => unfold!(Self::value(b));
         e
     }
 
@@ -272,8 +269,8 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
                 corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.a, v)
             ) =
                 full_reads<T>(self.cell.state, self.a);
-            rewrite self.ptr.loc() => self.a by self.at;
-            _
+            let step: @(self.ptr.loc() === self.a) = self.at;
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let out = &corp::borrow<
             T,
@@ -315,8 +312,8 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
                 )
             ) =
                 full_writes<T>(self.cell.state, self.a);
-            rewrite self.ptr.loc() => self.a by self.at;
-            _
+            let step: @(self.ptr.loc() === self.a) = self.at;
+            prove!(_) by |g: Goal| g.substitute().check()
         };
         let after: @(forall |x: Snap<T>| full<T>(x).value === x) = full_values<T>();
         let out = &mut corp::borrow_mut<
@@ -474,11 +471,7 @@ fn convert_box<
     let dst = snap!(y);
     let out = storage.fill<U>(y);
     let after: @(Box::value(snap!(out)) === dst) = _;
-    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = {
-        rewrite Box::value(snap!(out)) => dst by after;
-        rewrite U::encoded(dst) => T::encoded(src) by same;
-        rewrite src => old by before;
-        _
-    };
+    let kept: @(U::encoded(Box::value(snap!(out))) === T::encoded(old)) = prove!(_)
+        by |g: Goal| g.search(names!());
     out
 }

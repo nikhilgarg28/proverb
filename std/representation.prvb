@@ -1,6 +1,9 @@
 // Move a value into a representation R chosen by the two types.
 // R may contain arbitrary logical fields and linear permissions. Its
 // snapshot describes the result but cannot supply the value itself.
+
+use std::proof::Goal;
+
 pub trait Encode<R: ?Discard> {
     logic fn encoded(x: Snap<Self>) -> Snap<R>;
 
@@ -23,15 +26,13 @@ logic fn transport<R: ?Discard, U: ?Discard + Decode<R>>(
     e: @(y === x),
     h: @(U::accepts(x)),
 ) -> @(U::accepts(y)) {
-    rewrite y => x by e;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn chain<R: ?Discard>(x: Snap<R>, y: Snap<R>, z: Snap<R>, e: @(x === y), f: @(y === z)) -> @(
     x === z
 ) {
-    rewrite x => y by e;
-    f
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // The caller chooses R and proves that the destination accepts the
@@ -67,10 +68,8 @@ impl Encode<u32> for u32 {
 
     fn encode(self) -> (r: u32) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
         let r = self;
-        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
-            _
-        };
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         r
     }
 }
@@ -85,18 +84,15 @@ impl Decode<u32> for u32 {
         gives(@(Self::encoded(snap!(out)) === snap!(r)))
     {
         let out = r;
-        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
-            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
-            _
-        };
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         out
     }
 }
 
 impl TotalDecode<u32> for u32 {
     logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
-        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
     }
 }
 
@@ -107,10 +103,8 @@ impl Encode<u32> for f32 {
 
     fn encode(self) -> (r: u32) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
         let r = self.to_bits();
-        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
-            _
-        };
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         r
     }
 }
@@ -125,18 +119,15 @@ impl Decode<u32> for f32 {
         gives(@(Self::encoded(snap!(out)) === snap!(r)))
     {
         let out = f32::from_bits(r);
-        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
-            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
-            _
-        };
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         out
     }
 }
 
 impl TotalDecode<u32> for f32 {
     logic fn accepts_all(x: Snap<u32>) -> @(Self::accepts(x)) {
-        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
     }
 }
 
@@ -147,10 +138,8 @@ impl Encode<u64> for u64 {
 
     fn encode(self) -> (r: u64) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
         let r = self;
-        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
-            _
-        };
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         r
     }
 }
@@ -165,18 +154,15 @@ impl Decode<u64> for u64 {
         gives(@(Self::encoded(snap!(out)) === snap!(r)))
     {
         let out = r;
-        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
-            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
-            _
-        };
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         out
     }
 }
 
 impl TotalDecode<u64> for u64 {
     logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
-        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
     }
 }
 
@@ -187,10 +173,8 @@ impl Encode<u64> for f64 {
 
     fn encode(self) -> (r: u64) gives(@(snap!(r) === Self::encoded(snap!(self)))) {
         let r = self.to_bits();
-        let exact: @(snap!(r) === Self::encoded(snap!(self))) = {
-            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self)));
-            _
-        };
+        let exact: @(snap!(r) === Self::encoded(snap!(self))) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         r
     }
 }
@@ -205,17 +189,14 @@ impl Decode<u64> for f64 {
         gives(@(Self::encoded(snap!(out)) === snap!(r)))
     {
         let out = f64::from_bits(r);
-        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = {
-            rewrite Self::encoded(snap!(out)) => unfold!(Self::encoded(snap!(out)));
-            _
-        };
+        let exact: @(Self::encoded(snap!(out)) === snap!(r)) = prove!(_)
+            by |g: Goal| g.open(names!(Self::encoded)).check();
         out
     }
 }
 
 impl TotalDecode<u64> for f64 {
     logic fn accepts_all(x: Snap<u64>) -> @(Self::accepts(x)) {
-        rewrite Self::accepts(x) => unfold!(Self::accepts(x));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::accepts)).check()
     }
 }

@@ -10,6 +10,8 @@
 // An arena that was given no page starts with one of no bytes, so that both
 // kinds are one.
 
+use std::proof::Goal;
+
 // A piece of a page: out on loan, or kept.
 #[derive(Logical, Copy)]
 enum Slot {
@@ -29,15 +31,13 @@ logic fn both_is(x: HeapStake, y: HeapStake) -> @(
 
 // Stakes are above the level of the library's equality lemmas.
 logic fn back<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
-    rewrite x => y by e;
     _
 }
 
 logic fn follow<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(
     x === z
 ) {
-    rewrite x => y by e;
-    f
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn no_bytes() -> HeapStake {
@@ -45,29 +45,21 @@ logic fn no_bytes() -> HeapStake {
 }
 
 logic fn both_sym(x: HeapStake, y: HeapStake) -> @(both(x, y) === both(y, x)) {
-    rewrite both(x, y) => unfold!(both(x, y));
-    rewrite both(y, x) => unfold!(both(y, x));
     <HeapStake as Charter>::comm(x, y)
 }
 
 logic fn both_assoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
     both(both(x, y), z) === both(x, both(y, z))
 ) {
-    rewrite both(both(x, y), z) => unfold!(both(both(x, y), z));
-    rewrite both(x, y) => unfold!(both(x, y));
-    rewrite both(x, both(y, z)) => unfold!(both(x, both(y, z)));
-    rewrite both(y, z) => unfold!(both(y, z));
     <HeapStake as Charter>::assoc(x, y, z)
 }
 
 logic fn none_left(x: HeapStake) -> @(both(no_bytes(), x) === x) {
-    rewrite both(no_bytes(), x) => both(x, no_bytes()) by both_sym(no_bytes(), x);
-    none_right(x)
+    let found = none_right(x);
+    prove!(_) by |g: Goal| g.search(names!(both_sym, no_bytes))
 }
 
 logic fn none_right(x: HeapStake) -> @(both(x, no_bytes()) === x) {
-    rewrite both(x, no_bytes()) => unfold!(both(x, no_bytes()));
-    rewrite no_bytes() => unfold!(no_bytes());
     <HeapStake as Charter>::unit(x)
 }
 
@@ -75,9 +67,7 @@ logic fn none_right(x: HeapStake) -> @(both(x, no_bytes()) === x) {
 logic fn both_swap(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
     both(x, both(y, z)) === both(y, both(x, z))
 ) {
-    rewrite both(x, both(y, z)) => both(both(x, y), z) by back(both_assoc(x, y, z));
-    rewrite both(x, y) => both(y, x) by both_sym(x, y);
-    both_assoc(y, x, z)
+    prove!(_) by |g: Goal| g.search(names!(back, both_assoc, both_sym))
 }
 
 logic fn kept_of(s: Slot) -> HeapStake {
@@ -170,8 +160,8 @@ logic fn no_loan(l: List<Slot>, i: Nat, past: @(len(l) <= i)) -> @(loan(l, i) ==
         List::Nil => prove!(loan(List::Nil, i) === unfold!(loan(List::Nil, i))),
         List::Cons(s, rest) => {
             let size = len_cons(s, rest);
-            rewrite loan(List::Cons(s, rest), i) => loan(rest, i) by loan_old(s, rest, i, _);
-            no_loan(rest, i, _)
+            let found = no_loan(rest, i, _);
+            prove!(_) by |g: Goal| g.simplify(names!(loan_old)).check()
         },
     }
 }
@@ -179,33 +169,25 @@ logic fn no_loan(l: List<Slot>, i: Nat, past: @(len(l) <= i)) -> @(loan(l, i) ==
 logic fn loan_new(s: Slot, rest: List<Slot>, i: Nat, new: @(i === len(rest))) -> @(
     loan(List::Cons(s, rest), i) === loan_of(s)
 ) {
-    rewrite loan(List::Cons(s, rest), i) => unfold!(loan(List::Cons(s, rest), i));
-    rewrite decide!(i === len(rest)) => true by eq_decide(i, len(rest), new);
-    _
+    prove!(_) by |g: Goal| g.search(names!(loan))
 }
 
 logic fn loan_old(s: Slot, rest: List<Slot>, i: Nat, old: @(i !== len(rest))) -> @(
     loan(List::Cons(s, rest), i) === loan(rest, i)
 ) {
-    rewrite loan(List::Cons(s, rest), i) => unfold!(loan(List::Cons(s, rest), i));
-    rewrite decide!(i === len(rest)) => false by ne_decide(i, len(rest), old);
-    _
+    prove!(_) by |g: Goal| g.search(names!(loan))
 }
 
 logic fn mark_new(s: Slot, rest: List<Slot>, i: Nat, new: @(i === len(rest))) -> @(
     mark(List::Cons(s, rest), i) === List::Cons(held(s), rest)
 ) {
-    rewrite mark(List::Cons(s, rest), i) => unfold!(mark(List::Cons(s, rest), i));
-    rewrite decide!(i === len(rest)) => true by eq_decide(i, len(rest), new);
-    _
+    prove!(_) by |g: Goal| g.search(names!(mark))
 }
 
 logic fn mark_old(s: Slot, rest: List<Slot>, i: Nat, old: @(i !== len(rest))) -> @(
     mark(List::Cons(s, rest), i) === List::Cons(s, mark(rest, i))
 ) {
-    rewrite mark(List::Cons(s, rest), i) => unfold!(mark(List::Cons(s, rest), i));
-    rewrite decide!(i === len(rest)) => false by ne_decide(i, len(rest), old);
-    _
+    prove!(_) by |g: Goal| g.search(names!(mark))
 }
 
 logic fn mark_nil(i: Nat) -> @(mark(List::Nil, i) === List::Nil) {
@@ -215,24 +197,17 @@ logic fn mark_nil(i: Nat) -> @(mark(List::Nil, i) === List::Nil) {
 logic fn mark_len(l: List<Slot>, i: Nat) -> @(len(mark(l, i)) === len(l)) {
     match l {
         List::Nil => {
-            rewrite mark(List::Nil, i) => List::Nil by mark_nil(i);
             _
         },
         List::Cons(s, rest) => {
             let size = len_cons(s, rest);
             if decide!(i === len(rest)) {
-                rewrite mark(List::Cons(s, rest), i)
-                    => List::Cons(held(s), rest)
-                    by mark_new(s, rest, i, _);
                 let same = len_cons(held(s), rest);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(mark_new)).check()
             } else {
-                rewrite mark(List::Cons(s, rest), i)
-                    => List::Cons(s, mark(rest, i))
-                    by mark_old(s, rest, i, _);
                 let same = len_cons(s, mark(rest, i));
                 let ih = mark_len(rest, i);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(mark_old)).check()
             }
         },
     }
@@ -244,36 +219,23 @@ logic fn mark_other(l: List<Slot>, i: Nat, j: Nat, other: @(j !== i)) -> @(
 ) {
     match l {
         List::Nil => {
-            rewrite mark(List::Nil, i) => List::Nil by mark_nil(i);
             _
         },
         List::Cons(s, rest) => if decide!(i === len(rest)) {
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(held(s), rest)
-                by mark_new(s, rest, i, _);
-            rewrite loan(List::Cons(held(s), rest), j)
-                => loan(rest, j)
-                by loan_old(held(s), rest, j, _);
-            rewrite loan(List::Cons(s, rest), j) => loan(rest, j) by loan_old(s, rest, j, _);
-            _
+            prove!(_) by |g: Goal| g.search(names!(mark_new, loan_old, held))
         } else {
             let size = mark_len(rest, i);
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(s, mark(rest, i))
-                by mark_old(s, rest, i, _);
-            if decide!(j === len(rest)) {
-                rewrite loan(List::Cons(s, mark(rest, i)), j)
-                    => loan_of(s)
-                    by loan_new(s, mark(rest, i), j, _);
-                rewrite loan(List::Cons(s, rest), j) => loan_of(s) by loan_new(s, rest, j, _);
-                _
-            } else {
-                rewrite loan(List::Cons(s, mark(rest, i)), j)
-                    => loan(mark(rest, i), j)
-                    by loan_old(s, mark(rest, i), j, _);
-                rewrite loan(List::Cons(s, rest), j) => loan(rest, j) by loan_old(s, rest, j, _);
-                mark_other(rest, i, j, other)
-            }
+            let known2: @(
+                loan(List::Cons(s, mark(rest, i)), j) === loan(List::Cons(s, rest), j)
+            ) = {
+                if decide!(j === len(rest)) {
+                    prove!(_) by |g: Goal| g.substitute().simplify(names!(loan_new, mark)).check()
+                } else {
+                    let found = mark_other(rest, i, j, other);
+                    prove!(_) by |g: Goal| g.search(names!(loan_old, mark))
+                }
+            };
+            prove!(_) by |g: Goal| g.search(names!(mark_old))
         },
     }
 }
@@ -291,9 +253,6 @@ logic fn kept_cons(s: Slot, rest: List<Slot>) -> @(
 }
 
 logic fn all_held(s: Slot) -> @(all_of(held(s)) === all_of(s)) {
-    rewrite held(s) => unfold!(held(s));
-    rewrite all_of(s) => unfold!(all_of(s));
-    rewrite all_of(unfold!(held(s))) => unfold!(all_of(unfold!(held(s))));
     match s {
         Slot::Out(_x) => _,
         Slot::Kept(_x) => _,
@@ -303,48 +262,24 @@ logic fn all_held(s: Slot) -> @(all_of(held(s)) === all_of(s)) {
 // The pieces are the same ones.
 logic fn mark_all(l: List<Slot>, i: Nat) -> @(all(mark(l, i)) === all(l)) {
     match l {
-        List::Nil => {
-            rewrite mark(List::Nil, i) => List::Nil by mark_nil(i);
-            _
-        },
-        List::Cons(s, rest) => if decide!(i === len(rest)) {
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(held(s), rest)
-                by mark_new(s, rest, i, _);
-            rewrite all(List::Cons(held(s), rest))
-                => both(all_of(held(s)), all(rest))
-                by all_cons(held(s), rest);
-            rewrite all(List::Cons(s, rest)) => both(all_of(s), all(rest)) by all_cons(s, rest);
-            rewrite all_of(held(s)) => all_of(s) by all_held(s);
-            _
-        } else {
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(s, mark(rest, i))
-                by mark_old(s, rest, i, _);
-            rewrite all(List::Cons(s, mark(rest, i)))
-                => both(all_of(s), all(mark(rest, i)))
-                by all_cons(s, mark(rest, i));
-            rewrite all(List::Cons(s, rest)) => both(all_of(s), all(rest)) by all_cons(s, rest);
-            rewrite all(mark(rest, i)) => all(rest) by mark_all(rest, i);
-            _
-        },
+        List::Nil => prove!(_)
+            by |g: Goal| g
+                .search(names!(mark_nil, mark_new, all_cons, held, all_held, mark_old, mark)),
+        List::Cons(_s, _rest) => prove!(_)
+            by |g: Goal| g
+                .search(names!(mark_nil, mark_new, all_cons, held, all_held, mark_old, mark)),
     }
 }
 
 logic fn out_is(s: Slot, x: Span) -> @(loan_of(s) === Option::Some(x) ==> s === Slot::Out(x)) {
-    rewrite loan_of(s) => unfold!(loan_of(s));
     match s {
-        Slot::Out(y) => |h: @(Option::Some(y) === Option::Some(x))| {
-            rewrite y => x by prove!(y === x);
-            _
-        },
-        Slot::Kept(_y) => |h: @(Option::None === Option::Some(x))| unreachable(_),
+        Slot::Out(_y) => prove!(_) by |g: Goal| g.search(names!(loan_of)),
+        Slot::Kept(_y) => prove!(_) by |g: Goal| g.search(names!(loan_of)),
     }
 }
 
 logic fn nil_loan(i: Nat, x: Span) -> @(loan(List::Nil, i) === Option::Some(x) ==> false) {
-    rewrite loan(List::Nil, i) => unfold!(loan(List::Nil, i));
-    |h: @(Option::None === Option::Some(x))| unreachable(_)
+    prove!(_) by |g: Goal| g.search(names!(loan))
 }
 
 // What comes back joins the claim.
@@ -357,45 +292,18 @@ logic fn mark_kept(l: List<Slot>, i: Nat, x: Span, out: @(loan(l, i) === Option:
             unreachable(_)
         },
         List::Cons(s, rest) => if decide!(i === len(rest)) {
-            let is: @(loan_of(s) === Option::Some(x)) = {
-                rewrite loan_of(s)
-                    => loan(List::Cons(s, rest), i)
-                    by logical::sym(loan_new(s, rest, i, _));
-                out
-            };
-            rewrite s => Slot::Out(x) by out_is(s, x)(is);
-            rewrite mark(List::Cons(Slot::Out(x), rest), i)
-                => List::Cons(held(Slot::Out(x)), rest)
-                by mark_new(Slot::Out(x), rest, i, _);
-            rewrite held(Slot::Out(x)) => unfold!(held(Slot::Out(x)));
-            rewrite kept(List::Cons(Slot::Kept(x), rest))
-                => both(kept_of(Slot::Kept(x)), kept(rest))
-                by kept_cons(Slot::Kept(x), rest);
-            rewrite kept(List::Cons(Slot::Out(x), rest))
-                => both(kept_of(Slot::Out(x)), kept(rest))
-                by kept_cons(Slot::Out(x), rest);
-            rewrite kept_of(Slot::Kept(x)) => unfold!(kept_of(Slot::Kept(x)));
-            rewrite kept_of(Slot::Out(x)) => unfold!(kept_of(Slot::Out(x)));
-            rewrite both(no_bytes(), kept(rest)) => kept(rest) by none_left(kept(rest));
-            _
+            let is: @(loan_of(s) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.learn(names!(loan_new)).check();
+            let known9 = out_is(s, x)(is);
+            prove!(_)
+                by |g: Goal| g
+                    .open(names!(out_is, mark_new, held, kept_cons, kept_of, none_left, kept))
+                    .check()
         } else {
-            let older: @(loan(rest, i) === Option::Some(x)) = {
-                rewrite loan(rest, i)
-                    => loan(List::Cons(s, rest), i)
-                    by logical::sym(loan_old(s, rest, i, _));
-                out
-            };
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(s, mark(rest, i))
-                by mark_old(s, rest, i, _);
-            rewrite kept(List::Cons(s, mark(rest, i)))
-                => both(kept_of(s), kept(mark(rest, i)))
-                by kept_cons(s, mark(rest, i));
-            rewrite kept(List::Cons(s, rest)) => both(kept_of(s), kept(rest)) by kept_cons(s, rest);
-            rewrite kept(mark(rest, i))
-                => both(bytes_of(x), kept(rest))
-                by mark_kept(rest, i, x, older);
-            both_swap(kept_of(s), bytes_of(x), kept(rest))
+            let older: @(loan(rest, i) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.search(names!(loan_old));
+            let found = both_swap(kept_of(s), bytes_of(x), kept(rest));
+            prove!(_) by |g: Goal| g.search(names!(mark_old, kept_cons, mark))
         },
     }
 }
@@ -424,41 +332,26 @@ logic fn mark_count(l: List<Slot>, i: Nat, x: Span, out: @(loan(l, i) === Option
             unreachable(_)
         },
         List::Cons(s, rest) => if decide!(i === len(rest)) {
-            let is: @(loan_of(s) === Option::Some(x)) = {
-                rewrite loan_of(s)
-                    => loan(List::Cons(s, rest), i)
-                    by logical::sym(loan_new(s, rest, i, _));
-                out
-            };
-            rewrite s => Slot::Out(x) by out_is(s, x)(is);
-            rewrite mark(List::Cons(Slot::Out(x), rest), i)
-                => List::Cons(held(Slot::Out(x)), rest)
-                by mark_new(Slot::Out(x), rest, i, _);
-            rewrite held(Slot::Out(x)) => unfold!(held(Slot::Out(x)));
+            let is: @(loan_of(s) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.search(names!(loan_new));
             let a = count_out(x, rest);
             let b = count_kept(x, rest);
-            _
+            prove!(_) by |g: Goal| g.search(names!(out_is, mark_new, held))
         } else {
-            let older: @(loan(rest, i) === Option::Some(x)) = {
-                rewrite loan(rest, i)
-                    => loan(List::Cons(s, rest), i)
-                    by logical::sym(loan_old(s, rest, i, _));
-                out
-            };
-            rewrite mark(List::Cons(s, rest), i)
-                => List::Cons(s, mark(rest, i))
-                by mark_old(s, rest, i, _);
+            let older: @(loan(rest, i) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.learn(names!(loan_old)).check();
+            let known = mark_old(s, rest, i, _);
             let ih = mark_count(rest, i, x, older);
             match s {
                 Slot::Out(y) => {
                     let a = count_out(y, rest);
                     let b = count_out(y, mark(rest, i));
-                    _
+                    prove!(_) by |g: Goal| g.open(names!(mark_old)).check()
                 },
                 Slot::Kept(y) => {
                     let a = count_kept(y, rest);
                     let b = count_kept(y, mark(rest, i));
-                    _
+                    prove!(_) by |g: Goal| g.open(names!(mark_old)).check()
                 },
             }
         },
@@ -474,10 +367,7 @@ logic fn none_first(s: Slot, rest: List<Slot>) -> @(
             let more = count_out(x, rest);
             |h: @(count(List::Cons(Slot::Out(x), rest)) === 0)| unreachable(_)
         },
-        Slot::Kept(x) => {
-            rewrite count(List::Cons(Slot::Kept(x), rest)) => count(rest) by count_kept(x, rest);
-            rewrite kept_of(Slot::Kept(x)) => unfold!(kept_of(Slot::Kept(x)));
-            rewrite all_of(Slot::Kept(x)) => unfold!(all_of(Slot::Kept(x)));
+        Slot::Kept(_x) => {
             |h: @(count(rest) === 0)| _
         },
     }
@@ -487,17 +377,11 @@ logic fn none_first(s: Slot, rest: List<Slot>) -> @(
 logic fn none_out(l: List<Slot>, none: @(count(l) === 0)) -> @(kept(l) === all(l)) {
     match l {
         List::Nil => {
-            rewrite kept(List::Nil) => unfold!(kept(List::Nil));
-            rewrite all(List::Nil) => unfold!(all(List::Nil));
             _
         },
         List::Cons(s, rest) => {
             let first: @(kept_of(s) === all_of(s) && count(rest) === 0) = none_first(s, rest)(none);
-            rewrite kept(List::Cons(s, rest)) => both(kept_of(s), kept(rest)) by kept_cons(s, rest);
-            rewrite all(List::Cons(s, rest)) => both(all_of(s), all(rest)) by all_cons(s, rest);
-            rewrite kept_of(s) => all_of(s) by prove!(kept_of(s) === all_of(s));
-            rewrite kept(rest) => all(rest) by none_out(rest, _);
-            _
+            prove!(_) by |g: Goal| g.open(names!(kept_cons, all_cons)).check()
         },
     }
 }
@@ -528,7 +412,6 @@ logic fn part_is(x: Span, skip: Nat, size: Nat) -> @(
     part(x, skip, size).at === x.at.byte(skip) && part(x, skip, size).len === size
         && part(x, skip, size).align === x.align
 ) {
-    rewrite part(x, skip, size) => unfold!(part(x, skip, size));
     _
 }
 
@@ -591,46 +474,18 @@ logic fn cut_bytes(
             _,
             _,
         );
-    rewrite both(
-        bytes_of(part(rest, 0, pad)),
-        both(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left))),
-    )
-        => <HeapStake as Charter>::join(
-            bytes_of(part(rest, 0, pad)),
-            both(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left))),
-        )
-        by both_is(
-            bytes_of(part(rest, 0, pad)),
-            both(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left))),
-        );
-    rewrite both(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left)))
-        => <HeapStake as Charter>::join(
-            bytes_of(part(rest, pad, size)),
-            bytes_of(part(rest, pad + size, left)),
-        )
-        by both_is(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left)));
-    rewrite <HeapStake as Charter>::join(
-        bytes_of(part(rest, pad, size)),
-        bytes_of(part(rest, pad + size, left)),
-    )
-        => bytes_of(part(rest, pad, size + left))
-        by back(b);
-    a
+    prove!(_) by |g: Goal| g.search(names!(both_is, part, both, back))
 }
 
 // `x` out of the middle of what holds it.
 logic fn both_pick(p: HeapStake, x: HeapStake, q: HeapStake, k: HeapStake) -> @(
     both(both(p, both(x, q)), k) === both(x, both(q, both(p, k)))
 ) {
-    rewrite both(both(p, both(x, q)), k)
-        => both(p, both(both(x, q), k))
-        by both_assoc(p, both(x, q), k);
-    rewrite both(both(x, q), k) => both(x, both(q, k)) by both_assoc(x, q, k);
-    rewrite both(p, both(x, both(q, k)))
-        => both(x, both(p, both(q, k)))
-        by both_swap(p, x, both(q, k));
-    rewrite both(p, both(q, k)) => both(q, both(p, k)) by both_swap(p, q, k);
-    _
+    let known5 = both_assoc(p, both(x, q), k);
+    let known6 = both_assoc(x, q, k);
+    let known7 = both_swap(p, x, both(q, k));
+    let known8 = both_swap(p, q, k);
+    prove!(_) by |g: Goal| g.search(names!(both_assoc, both, both_swap))
 }
 
 // The claim splits into the loan's part and what the arena still has.
@@ -651,43 +506,23 @@ logic fn cut_unused(
     let p: HeapStake = bytes_of(part(rest, 0, pad));
     let x: HeapStake = bytes_of(part(rest, pad, size));
     let q: HeapStake = bytes_of(part(rest, pad + size, left));
-    rewrite unused(rest, l) => unfold!(unused(rest, l));
-    rewrite unused(part(rest, pad + size, left), cut(rest, pad, size, l))
-        => unfold!(unused(part(rest, pad + size, left), cut(rest, pad, size, l)));
-    rewrite kept(cut(rest, pad, size, l)) => both(p, kept(l)) by cut_kept(rest, pad, size, l);
-    rewrite bytes_of(rest) => both(p, both(x, q)) by cut_bytes(rest, pad, size, left, total);
-    both_pick(p, x, q, kept(l))
+    let known = cut_kept(rest, pad, size, l);
+    let known2 = cut_bytes(rest, pad, size, left, total);
+    let found = both_pick(p, x, q, kept(l));
+    prove!(_) by |g: Goal| g.open(names!(unused)).substitute().check()
 }
 
 logic fn cut_kept(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
     kept(cut(rest, pad, size, l)) === both(bytes_of(part(rest, 0, pad)), kept(l))
 ) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let x: Slot = Slot::Out(part(rest, pad, size));
-    let p: Slot = Slot::Kept(part(rest, 0, pad));
-    rewrite kept(List::Cons(x, List::Cons(p, l)))
-        => both(kept_of(x), kept(List::Cons(p, l)))
-        by kept_cons(x, List::Cons(p, l));
-    rewrite kept(List::Cons(p, l)) => both(kept_of(p), kept(l)) by kept_cons(p, l);
-    rewrite kept_of(x) => unfold!(kept_of(x));
-    rewrite kept_of(p) => unfold!(kept_of(p));
-    none_left(both(bytes_of(part(rest, 0, pad)), kept(l)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn cut_all(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
     all(cut(rest, pad, size, l))
         === both(bytes_of(part(rest, pad, size)), both(bytes_of(part(rest, 0, pad)), all(l)))
 ) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let x: Slot = Slot::Out(part(rest, pad, size));
-    let p: Slot = Slot::Kept(part(rest, 0, pad));
-    rewrite all(List::Cons(x, List::Cons(p, l)))
-        => both(all_of(x), all(List::Cons(p, l)))
-        by all_cons(x, List::Cons(p, l));
-    rewrite all(List::Cons(p, l)) => both(all_of(p), all(l)) by all_cons(p, l);
-    rewrite all_of(x) => unfold!(all_of(x));
-    rewrite all_of(p) => unfold!(all_of(p));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Its pages have the bytes they had.
@@ -702,34 +537,23 @@ logic fn cut_whole(
     let p: HeapStake = bytes_of(part(rest, 0, pad));
     let x: HeapStake = bytes_of(part(rest, pad, size));
     let q: HeapStake = bytes_of(part(rest, pad + size, left));
-    rewrite whole(rest, l) => unfold!(whole(rest, l));
-    rewrite whole(part(rest, pad + size, left), cut(rest, pad, size, l))
-        => unfold!(whole(part(rest, pad + size, left), cut(rest, pad, size, l)));
-    rewrite all(cut(rest, pad, size, l)) => both(x, both(p, all(l))) by cut_all(rest, pad, size, l);
-    rewrite bytes_of(rest) => both(p, both(x, q)) by cut_bytes(rest, pad, size, left, total);
-    rewrite both(q, both(x, both(p, all(l))))
-        => both(x, both(q, both(p, all(l))))
-        by both_swap(q, x, both(p, all(l)));
-    back(both_pick(p, x, q, all(l)))
+    let known = cut_all(rest, pad, size, l);
+    let known2 = cut_bytes(rest, pad, size, left, total);
+    let known3 = both_swap(q, x, both(p, all(l)));
+    let found = back(both_pick(p, x, q, all(l)));
+    prove!(_) by |g: Goal| g.simplify(names!(whole)).substitute().check()
 }
 
 logic fn cut_len(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
     len(cut(rest, pad, size, l)) === len(l) + 2
 ) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let a = len_cons(Slot::Kept(part(rest, 0, pad)), l);
-    let b =
-        len_cons(Slot::Out(part(rest, pad, size)), List::Cons(Slot::Kept(part(rest, 0, pad)), l));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn cut_count(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
     count(cut(rest, pad, size, l)) === count(l) + 1
 ) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let a = count_kept(part(rest, 0, pad), l);
-    let b = count_out(part(rest, pad, size), List::Cons(Slot::Kept(part(rest, 0, pad)), l));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // A kept piece answers to no number.
@@ -737,12 +561,7 @@ logic fn kept_silent(x: Span, l: List<Slot>, j: Nat) -> @(
     loan(List::Cons(Slot::Kept(x), l), j) === loan(l, j)
 ) {
     if decide!(j === len(l)) {
-        rewrite loan(l, j) => Option::None by no_loan(l, j, _);
-        rewrite loan(List::Cons(Slot::Kept(x), l), j)
-            => loan_of(Slot::Kept(x))
-            by loan_new(Slot::Kept(x), l, j, _);
-        rewrite loan_of(Slot::Kept(x)) => unfold!(loan_of(Slot::Kept(x)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(no_loan, loan_new, loan_of)).check()
     } else {
         loan_old(Slot::Kept(x), l, j, _)
     }
@@ -752,22 +571,7 @@ logic fn kept_silent(x: Span, l: List<Slot>, j: Nat) -> @(
 logic fn cut_loan(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
     loan(cut(rest, pad, size, l), len(l) + 1) === Option::Some(part(rest, pad, size))
 ) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let more = len_cons(Slot::Kept(part(rest, 0, pad)), l);
-    rewrite loan(
-        List::Cons(Slot::Out(part(rest, pad, size)), List::Cons(Slot::Kept(part(rest, 0, pad)), l)),
-        len(l) + 1,
-    )
-        => loan_of(Slot::Out(part(rest, pad, size)))
-        by loan_new(
-            Slot::Out(part(rest, pad, size)),
-            List::Cons(Slot::Kept(part(rest, 0, pad)), l),
-            len(l) + 1,
-            _,
-        );
-    rewrite loan_of(Slot::Out(part(rest, pad, size)))
-        => unfold!(loan_of(Slot::Out(part(rest, pad, size))));
-    _
+    prove!(_) by |g: Goal| g.simplify(names!(cut, loan_new, part, loan_of)).check()
 }
 
 logic fn cut_other(
@@ -778,24 +582,15 @@ logic fn cut_other(
     j: Nat,
     other: @(j !== len(l) + 1),
 ) -> @(loan(cut(rest, pad, size, l), j) === loan(l, j)) {
-    rewrite cut(rest, pad, size, l) => unfold!(cut(rest, pad, size, l));
-    let more = len_cons(Slot::Kept(part(rest, 0, pad)), l);
-    rewrite loan(
-        List::Cons(Slot::Out(part(rest, pad, size)), List::Cons(Slot::Kept(part(rest, 0, pad)), l)),
-        j,
-    )
-        => loan(List::Cons(Slot::Kept(part(rest, 0, pad)), l), j)
-        by loan_old(
-            Slot::Out(part(rest, pad, size)),
-            List::Cons(Slot::Kept(part(rest, 0, pad)), l),
-            j,
-            _,
-        );
-    kept_silent(part(rest, 0, pad), l, j)
+    let found: @(loan((unfold!(cut(rest, pad, size, l))), j) === loan(l, j)) = {
+        let more = len_cons(Slot::Kept(part(rest, 0, pad)), l);
+        let found = kept_silent(part(rest, 0, pad), l, j);
+        prove!(_) by |g: Goal| g.open(names!(loan_old, part)).check()
+    };
+    found
 }
 
 logic fn out_at(l: List<Slot>, j: Nat) -> @((out_of(l).at)(j) === loan(l, j)) {
-    rewrite out_of(l) => unfold!(out_of(l));
     _
 }
 
@@ -823,17 +618,7 @@ logic fn lend_add(
     (out_of(cut(rest, pad, size, l)).at)(len(l) + 1)
         === Option::Some(Span { at: at, len: n, align: al })
 ) {
-    rewrite at => rest.at.byte(pad) by here;
-    rewrite n => size by same;
-    rewrite al => rest.align by align;
-    rewrite (out_of(cut(rest, pad, size, l)).at)(len(l) + 1)
-        => loan(cut(rest, pad, size, l), len(l) + 1)
-        by out_at(cut(rest, pad, size, l), len(l) + 1);
-    rewrite loan(cut(rest, pad, size, l), len(l) + 1)
-        => Option::Some(part(rest, pad, size))
-        by cut_loan(rest, pad, size, l);
-    rewrite part(rest, pad, size) => unfold!(part(rest, pad, size));
-    _
+    prove!(_) by |g: Goal| g.substitute().simplify(names!(out_at, cut, cut_loan, part)).check()
 }
 
 logic fn lend_keep(
@@ -847,11 +632,8 @@ logic fn lend_keep(
     forall |j: Nat| j !== len(l) + 1 ==> (out_of(cut(rest, pad, size, l)).at)(j) === (out.at)(j)
 ) {
     |j: Nat| |other: @(j !== len(l) + 1)| {
-        rewrite (out_of(cut(rest, pad, size, l)).at)(j)
-            => loan(cut(rest, pad, size, l), j)
-            by out_at(cut(rest, pad, size, l), j);
-        rewrite (out.at)(j) => loan(l, j) by says(j);
-        cut_other(rest, pad, size, l, j, other)
+        let found = cut_other(rest, pad, size, l, j, other);
+        prove!(_) by |g: Goal| g.search(names!(out_at, cut))
     }
 }
 
@@ -863,9 +645,8 @@ logic fn settle_keep(
     says: @(forall |j: Nat| (out.at)(j) === loan(l, j)),
 ) -> @(forall |j: Nat| j !== i ==> (out_of(mark(l, i)).at)(j) === (out.at)(j)) {
     |j: Nat| |other: @(j !== i)| {
-        rewrite (out_of(mark(l, i)).at)(j) => loan(mark(l, i), j) by out_at(mark(l, i), j);
-        rewrite (out.at)(j) => loan(l, j) by says(j);
-        mark_other(l, i, j, other)
+        let found = mark_other(l, i, j, other);
+        prove!(_) by |g: Goal| g.search(names!(out_at, mark))
     }
 }
 
@@ -876,45 +657,26 @@ logic fn settle_unused(
     x: Span,
     out: @(loan(l, i) === Option::Some(x)),
 ) -> @(both(bytes_of(x), unused(rest, l)) === unused(rest, mark(l, i))) {
-    rewrite unused(rest, l) => unfold!(unused(rest, l));
-    rewrite unused(rest, mark(l, i)) => unfold!(unused(rest, mark(l, i)));
-    rewrite kept(mark(l, i)) => both(bytes_of(x), kept(l)) by mark_kept(l, i, x, out);
-    both_swap(bytes_of(x), bytes_of(rest), kept(l))
+    let found = both_swap(bytes_of(x), bytes_of(rest), kept(l));
+    prove!(_) by |g: Goal| g.search(names!(unused, mark_kept))
 }
 
 logic fn settle_whole(rest: Span, l: List<Slot>, i: Nat) -> @(
     whole(rest, mark(l, i)) === whole(rest, l)
 ) {
-    rewrite whole(rest, l) => unfold!(whole(rest, l));
-    rewrite whole(rest, mark(l, i)) => unfold!(whole(rest, mark(l, i)));
-    rewrite all(mark(l, i)) => all(l) by mark_all(l, i);
-    _
+    prove!(_) by |g: Goal| g.open(names!(whole, mark_all)).check()
 }
 
 // The arena goes on to another page and keeps the rest of the last one.
 logic fn turn_unused(page: Span, rest: Span, l: List<Slot>) -> @(
     unused(page, List::Cons(Slot::Kept(rest), l)) === both(bytes_of(page), unused(rest, l))
 ) {
-    rewrite unused(page, List::Cons(Slot::Kept(rest), l))
-        => unfold!(unused(page, List::Cons(Slot::Kept(rest), l)));
-    rewrite unused(rest, l) => unfold!(unused(rest, l));
-    rewrite kept(List::Cons(Slot::Kept(rest), l))
-        => both(kept_of(Slot::Kept(rest)), kept(l))
-        by kept_cons(Slot::Kept(rest), l);
-    rewrite kept_of(Slot::Kept(rest)) => unfold!(kept_of(Slot::Kept(rest)));
     _
 }
 
 logic fn turn_whole(page: Span, rest: Span, l: List<Slot>) -> @(
     whole(page, List::Cons(Slot::Kept(rest), l)) === both(bytes_of(page), whole(rest, l))
 ) {
-    rewrite whole(page, List::Cons(Slot::Kept(rest), l))
-        => unfold!(whole(page, List::Cons(Slot::Kept(rest), l)));
-    rewrite whole(rest, l) => unfold!(whole(rest, l));
-    rewrite all(List::Cons(Slot::Kept(rest), l))
-        => both(all_of(Slot::Kept(rest)), all(l))
-        by all_cons(Slot::Kept(rest), l);
-    rewrite all_of(Slot::Kept(rest)) => unfold!(all_of(Slot::Kept(rest)));
     _
 }
 
@@ -931,26 +693,18 @@ logic fn turn_says(
 logic fn end_unused(rest: Span, l: List<Slot>, none: @(count(l) === 0)) -> @(
     unused(rest, l) === whole(rest, l)
 ) {
-    rewrite unused(rest, l) => unfold!(unused(rest, l));
-    rewrite whole(rest, l) => unfold!(whole(rest, l));
-    rewrite kept(l) => all(l) by none_out(l, none);
-    _
+    prove!(_) by |g: Goal| g.open(names!(unused, whole, none_out)).check()
 }
 
 // A new arena has its page and no pieces.
 logic fn start_unused(page: Span) -> @(unused(page, List::Nil) === bytes_of(page)) {
-    rewrite unused(page, List::Nil) => unfold!(unused(page, List::Nil));
-    rewrite kept(List::Nil) => unfold!(kept(List::Nil));
     none_right(bytes_of(page))
 }
 
 logic fn start_says(out: Out, new: @(out === loans::none())) -> @(
     forall |j: Nat| (out.at)(j) === loan(List::Nil, j)
 ) {
-    |j: Nat| {
-        rewrite loan(List::Nil, j) => unfold!(loan(List::Nil, j));
-        loans::none_at(out, j, new)
-    }
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // ---------------------------------------------------------------------
@@ -965,8 +719,6 @@ logic fn spans(a: Loc, n: Nat, al: Nat) -> Span {
 logic fn spans_is(x: Span, a: Loc, n: Nat, al: Nat, is: @(x === spans(a, n, al))) -> @(
     (x.at === a && x.len === n && x.align === al) && x === Span { at: a, len: n, align: al }
 ) {
-    rewrite x => spans(a, n, al) by is;
-    rewrite spans(a, n, al) => unfold!(spans(a, n, al));
     _
 }
 
@@ -981,13 +733,7 @@ logic fn spans_at(
     is: @(x === spans(a, n, al)),
     same: @((b === a && m === n) && bl === al),
 ) -> @(x === spans(b, m, bl)) {
-    let at: @(b === a) = _;
-    let len: @(m === n) = _;
-    let align: @(bl === al) = _;
-    rewrite b => a by at;
-    rewrite m => n by len;
-    rewrite bl => al by align;
-    is
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // A page from the allocator `source`, which gets it back when the arena is
@@ -1040,25 +786,11 @@ logic fn pages_push<P: Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
 ) {
     match l {
         List::Nil => {
-            rewrite append(List::Nil, List::Cons(p, List::Nil))
-                => List::Cons(p, List::Nil)
-                by append_nil(List::Cons(p, List::Nil));
             pages_cons(p, List::Nil, x)
         },
         List::Cons(q, more) => {
-            rewrite append(List::Cons(q, more), List::Cons(p, List::Nil))
-                => List::Cons(q, append(more, List::Cons(p, List::Nil)))
-                by append_cons(q, more, List::Cons(p, List::Nil));
-            rewrite pages(List::Cons(q, append(more, List::Cons(p, List::Nil))), x)
-                => both(bytes_of(x(q)), pages(append(more, List::Cons(p, List::Nil)), x))
-                by pages_cons(q, append(more, List::Cons(p, List::Nil)), x);
-            rewrite pages(List::Cons(q, more), x)
-                => both(bytes_of(x(q)), pages(more, x))
-                by pages_cons(q, more, x);
-            rewrite pages(append(more, List::Cons(p, List::Nil)), x)
-                => both(bytes_of(x(p)), pages(more, x))
-                by pages_push(more, p, x);
-            both_swap(bytes_of(x(q)), bytes_of(x(p)), pages(more, x))
+            let found = both_swap(bytes_of(x(q)), bytes_of(x(p)), pages(more, x));
+            prove!(_) by |g: Goal| g.search(names!(append_cons, pages_cons))
         },
     }
 }
@@ -1075,7 +807,6 @@ fn restate<x: HeapStake>(h: Holding<HeapStake, Heap, x>, y: HeapStake, same: @(x
 logic fn join_is<x: HeapStake>(a: HeapStake, b: HeapStake, e: @(x === both(a, b))) -> @(
     x === <HeapStake as Charter>::join(a, b)
 ) {
-    rewrite <HeapStake as Charter>::join(a, b) => both(a, b) by back(both_is(a, b));
     e
 }
 
@@ -1087,9 +818,7 @@ logic fn joined_is(
     is: @(j === <HeapStake as Charter>::join(a, b)),
     e: @(both(a, b) === x),
 ) -> @(j === x) {
-    rewrite j => <HeapStake as Charter>::join(a, b) by is;
-    rewrite <HeapStake as Charter>::join(a, b) => both(a, b) by back(both_is(a, b));
-    e
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Splits a claim written with `both`, and joins two.
@@ -1128,9 +857,7 @@ logic fn later_pages(l: List<Snap<Page>>) -> HeapStake {
 logic fn later_none(l: List<Snap<Page>>, none: @(l === List::Nil)) -> @(
     later_pages(l) === no_bytes()
 ) {
-    rewrite l => List::Nil by none;
-    rewrite later_pages(List::Nil) => unfold!(later_pages(List::Nil));
-    pages_nil<Snap<Page>>(|p: Snap<Page>| place(p))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn later_push(
@@ -1141,12 +868,8 @@ logic fn later_push(
     more: @(m === append(l, List::Cons(p, List::Nil))),
     is: @(x === place(p)),
 ) -> @(later_pages(m) === both(bytes_of(x), later_pages(l))) {
-    rewrite m => append(l, List::Cons(p, List::Nil)) by more;
-    rewrite later_pages(append(l, List::Cons(p, List::Nil)))
-        => unfold!(later_pages(append(l, List::Cons(p, List::Nil))));
-    rewrite later_pages(l) => unfold!(later_pages(l));
-    rewrite x => place(p) by is;
-    pages_push(l, p, |p: Snap<Page>| place(p))
+    let found = pages_push(l, p, |p: Snap<Page>| place(p));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Every page of a list is from the allocator `from`, `by` giving each one's.
@@ -1161,7 +884,6 @@ logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) ->
 logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
     all_by<P>(List::Nil, by, from)
 ) {
-    rewrite all_by<P>(List::Nil, by, from) => unfold!(all_by<P>(List::Nil, by, from));
     _
 }
 
@@ -1184,7 +906,6 @@ logic fn all_by_prepend<P: Logical + Copy>(
     one: @(by(p) === from),
     rest: @(all_by(more, by, from)),
 ) -> @(all_by(List::Cons(p, more), by, from)) {
-    rewrite all_by(List::Cons(p, more), by, from) => unfold!(all_by(List::Cons(p, more), by, from));
     _
 }
 
@@ -1198,9 +919,6 @@ logic fn all_by_push<P: Logical + Copy>(
 ) -> @(all_by(l, by, from) ==> all_by(append(l, List::Cons(p, List::Nil)), by, from)) {
     match l {
         List::Nil => |h: @(all_by<P>(List::Nil, by, from))| {
-            rewrite append(List::Nil, List::Cons(p, List::Nil))
-                => List::Cons(p, List::Nil)
-                by append_nil(List::Cons(p, List::Nil));
             all_by_prepend(p, List::Nil, by, from, one, h)
         },
         List::Cons(q, more) => |h: @(all_by(List::Cons(q, more), by, from))| {
@@ -1208,9 +926,6 @@ logic fn all_by_push<P: Logical + Copy>(
                 all_by_cons(q, more, by, from, h);
             let rest: @(all_by(append(more, List::Cons(p, List::Nil)), by, from)) =
                 all_by_push(more, p, by, from, one)(_);
-            rewrite append(List::Cons(q, more), List::Cons(p, List::Nil))
-                => List::Cons(q, append(more, List::Cons(p, List::Nil)))
-                by append_cons(q, more, List::Cons(p, List::Nil));
             all_by_prepend(q, append(more, List::Cons(p, List::Nil)), by, from, _, rest)
         },
     }
@@ -1267,8 +982,7 @@ logic fn all_by_same<P: Logical + Copy>(
     same: @(l === m),
     h: @(all_by(l, by, from)),
 ) -> @(all_by(m, by, from)) {
-    rewrite m => l by logical::sym(same);
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn sourced(l: List<Snap<Page>>, from: Issuer) -> Prop {
@@ -1278,9 +992,7 @@ logic fn sourced(l: List<Snap<Page>>, from: Issuer) -> Prop {
 logic fn sourced_none(l: List<Snap<Page>>, from: Issuer, none: @(l === List::Nil)) -> @(
     sourced(l, from)
 ) {
-    rewrite l => List::Nil by none;
-    rewrite sourced(List::Nil, from) => unfold!(sourced(List::Nil, from));
-    all_by_nil<Snap<Page>>(|p: Snap<Page>| p.source, from)
+    prove!(_) by |g: Goal| g.simplify(names!(sourced)).check()
 }
 
 logic fn sourced_same(
@@ -1290,8 +1002,7 @@ logic fn sourced_same(
     was: @(sourced(l, from)),
     same: @(m === l),
 ) -> @(sourced(m, from)) {
-    rewrite m => l by same;
-    was
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn sourced_push(
@@ -1304,10 +1015,8 @@ logic fn sourced_push(
     one: @(p.source === from),
 ) -> @(sourced(m, from)) {
     let old: @(unfold!(sourced(l, from))) = was;
-    rewrite m => append(l, List::Cons(p, List::Nil)) by more;
-    rewrite sourced(append(l, List::Cons(p, List::Nil)), from)
-        => unfold!(sourced(append(l, List::Cons(p, List::Nil)), from));
-    all_by_push(l, p, |p: Snap<Page>| p.source, from, one)(old)
+    let found = all_by_push(l, p, |p: Snap<Page>| p.source, from, one)(old);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn sourced_pop(
@@ -1321,7 +1030,6 @@ logic fn sourced_pop(
     let apart: @(sourced(append(m, List::Cons(p, List::Nil)), from)) =
         sourced_same(l, append(m, List::Cons(p, List::Nil)), from, was, logical::sym(last));
     let old: @(unfold!(sourced(append(m, List::Cons(p, List::Nil)), from))) = apart;
-    rewrite sourced(m, from) => unfold!(sourced(m, from));
     all_by_pop(m, p, |p: Snap<Page>| p.source, from)(old)
 }
 
@@ -1336,9 +1044,7 @@ logic fn top_by(top: Snap<Option<Page>>, from: Issuer) -> Prop {
 logic fn top_by_none(top: Snap<Option<Page>>, from: Issuer, none: @(top === Option::None)) -> @(
     top_by(top, from)
 ) {
-    rewrite top_by(top, from) => unfold!(top_by(top, from));
-    rewrite top => Option::None by none;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn top_by_some(
@@ -1348,9 +1054,7 @@ logic fn top_by_some(
     some: @(top === Option::Some(p)),
     one: @(p.source === from),
 ) -> @(top_by(top, from)) {
-    rewrite top => Option::Some(p) by some;
-    rewrite top_by(Option::Some(p), from) => unfold!(top_by(Option::Some(p), from));
-    one
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn top_by_is(
@@ -1373,8 +1077,7 @@ logic fn top_by_same(
     was: @(top_by(top, from)),
     same: @(now === top),
 ) -> @(top_by(now, from)) {
-    rewrite now => top by same;
-    was
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // ---------------------------------------------------------------------
@@ -1461,41 +1164,16 @@ logic fn agree_lent(
     let here: @(g.rest.at === g.page.at.byte(used)) = _;
     let is = part_is(g.rest, pad + size, left);
     let at: @(part(g.rest, pad + size, left).at === g.page.at.byte(used + pad + size)) = {
-        rewrite part(g.rest, pad + size, left).at
-            => g.rest.at.byte(pad + size)
-            by prove!(part(g.rest, pad + size, left).at === g.rest.at.byte(pad + size));
-        rewrite g.rest.at => g.page.at.byte(used) by here;
-        rewrite used + pad + size => used + (pad + size);
-        Loc::byte_add(g.page.at, used, pad + size)
+        let found = Loc::byte_add(g.page.at, used, pad + size);
+        prove!(_) by |g: Goal| g.search(names!())
     };
     let more = cut_count(g.rest, pad, size, g.l);
-    rewrite agree(
-        lent(g, pad, size, left),
-        out_of(cut(g.rest, pad, size, g.l)),
-        base,
-        end,
-        align,
-        used + pad + size,
-        live + 1,
-    )
-        => unfold!(
-            agree(
-                lent(g, pad, size, left),
-                out_of(cut(g.rest, pad, size, g.l)),
-                base,
-                end,
-                align,
-                used + pad + size,
-                live + 1,
-            )
-        );
-    rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
     let says: @(
         forall |j: Nat|
             (out_of(cut(g.rest, pad, size, g.l)).at)(j) === loan(cut(g.rest, pad, size, g.l), j)
     ) =
         |j: Nat| out_at(cut(g.rest, pad, size, g.l), j);
-    _
+    prove!(_) by |g: Goal| g.simplify(names!(agree, lent)).check()
 }
 
 // Loan `i` comes back.
@@ -1520,12 +1198,9 @@ logic fn agree_returned(
 ) -> @(agree(returned(g, i), out_of(mark(g.l, i)), base, end, align, used, fewer)) {
     let was = agree_parts(g, out, base, end, align, used, live, h);
     let less = mark_count(g.l, i, x, is);
-    rewrite agree(returned(g, i), out_of(mark(g.l, i)), base, end, align, used, fewer)
-        => unfold!(agree(returned(g, i), out_of(mark(g.l, i)), base, end, align, used, fewer));
-    rewrite returned(g, i) => unfold!(returned(g, i));
     let says: @(forall |j: Nat| (out_of(mark(g.l, i)).at)(j) === loan(mark(g.l, i), j)) =
         |j: Nat| out_at(mark(g.l, i), j);
-    _
+    prove!(_) by |g: Goal| g.open(names!(agree, returned)).check()
 }
 
 // The arena goes on to a new page.
@@ -1553,14 +1228,10 @@ logic fn agree_turned(
     let first: @(page.at === page.at.byte(0)) = logical::sym(Loc::byte_zero(page.at));
     let same = count_kept(g.rest, g.l);
     let says = turn_says(out, g.rest, g.l, _);
-    rewrite agree(turned(g, page), out, at, size, al, 0, live)
-        => unfold!(agree(turned(g, page), out, at, size, al, 0, live));
-    rewrite turned(g, page) => unfold!(turned(g, page));
-    _
+    prove!(_) by |g: Goal| g.open(names!(agree, turned)).check()
 }
 
 logic fn count_nil() -> @(count(List::Nil) === 0) {
-    rewrite count(List::Nil) => unfold!(count(List::Nil));
     _
 }
 
@@ -1582,10 +1253,7 @@ logic fn agree_opened(
     let first: @(page.at === page.at.byte(0)) = logical::sym(Loc::byte_zero(page.at));
     let none = count_nil();
     let says = start_says(out, new);
-    rewrite agree(opened(page), out, at, size, al, 0, 0)
-        => unfold!(agree(opened(page), out, at, size, al, 0, 0));
-    rewrite opened(page) => unfold!(opened(page));
-    _
+    prove!(_) by |g: Goal| g.open(names!(agree, opened)).check()
 }
 
 // ---------------------------------------------------------------------
@@ -1699,7 +1367,6 @@ logic fn padded(
         let more: @((q + 1) * align === q * align + align) = logical::succ_mul(q, align);
         multiple_of(used + pad, align, q + 1, _)
     };
-    rewrite fits(used, end, size, align, pad) => unfold!(fits(used, end, size, align, pad));
     _
 }
 
@@ -1779,7 +1446,6 @@ logic fn as_loc(a: Loc) -> Loc {
 }
 
 logic fn as_loc_is(a: Loc) -> @(a === as_loc(a)) {
-    rewrite as_loc(a) => unfold!(as_loc(a));
     _
 }
 
@@ -1788,7 +1454,6 @@ logic fn as_nat(n: Nat) -> Nat {
 }
 
 logic fn as_nat_is(n: Nat) -> @(n === as_nat(n)) {
-    rewrite as_nat(n) => unfold!(as_nat(n));
     _
 }
 
@@ -1798,7 +1463,6 @@ logic fn number(l: List<Slot>) -> Nat {
 }
 
 logic fn number_is(l: List<Slot>) -> @(number(l) === len(l) + 1) {
-    rewrite number(l) => unfold!(number(l));
     _
 }
 
@@ -1813,9 +1477,8 @@ logic fn lent_unused(
     b: Books,
     is: @(b === lent(g, pad, size, left)),
 ) -> @(unused(g.rest, g.l) === both(bytes_of(part(g.rest, pad, size)), unused(b.rest, b.l))) {
-    rewrite b => lent(g, pad, size, left) by is;
-    rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
-    cut_unused(g.rest, pad, size, left, g.l, total)
+    let found = cut_unused(g.rest, pad, size, left, g.l, total);
+    prove!(_) by |g: Goal| g.simplify(names!(lent)).check()
 }
 
 logic fn lent_whole<sum: HeapStake>(
@@ -1829,9 +1492,8 @@ logic fn lent_whole<sum: HeapStake>(
     was: @(whole(g.rest, g.l) === sum),
 ) -> @(whole(b.rest, b.l) === sum) {
     let same: @(whole(b.rest, b.l) === whole(g.rest, g.l)) = {
-        rewrite b => lent(g, pad, size, left) by is;
-        rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
-        cut_whole(g.rest, pad, size, left, g.l, total)
+        let found = cut_whole(g.rest, pad, size, left, g.l, total);
+        prove!(_) by |g: Goal| g.simplify(names!(lent)).check()
     };
     follow(same, was)
 }
@@ -1846,9 +1508,7 @@ logic fn lent_front(
     now: Span,
     was: @(g.page === now),
 ) -> @(b.page === now) {
-    rewrite b => lent(g, pad, size, left) by is;
-    rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
-    was
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn lent_out(
@@ -1861,10 +1521,7 @@ logic fn lent_out(
     next: Out,
     says: @(next === out_of(b.l)),
 ) -> @(next === out_of(cut(g.rest, pad, size, g.l))) {
-    rewrite next => out_of(b.l) by says;
-    rewrite b => lent(g, pad, size, left) by is;
-    rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn lent_free(
@@ -1874,8 +1531,8 @@ logic fn lent_free(
     i: Nat,
     last: @(i === len(g.l) + 1),
 ) -> @((out.at)(i) === Option::None) {
-    rewrite i => len(g.l) + 1 by last;
-    lend_free(out, g.l, says)
+    let found = lend_free(out, g.l, says);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn lent_enter(
@@ -1893,9 +1550,8 @@ logic fn lent_enter(
     count: @(n === size),
     align: @(al === g.rest.align),
 ) -> @((next.at)(i) === Option::Some(Span { at: a, len: n, align: al })) {
-    rewrite i => len(g.l) + 1 by last;
-    rewrite next => out_of(cut(g.rest, pad, size, g.l)) by is;
-    lend_add(g.rest, pad, size, g.l, a, n, al, at, count, align)
+    let found = lend_add(g.rest, pad, size, g.l, a, n, al, at, count, align);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn lent_keep(
@@ -1909,9 +1565,8 @@ logic fn lent_keep(
     i: Nat,
     last: @(i === len(g.l) + 1),
 ) -> @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)) {
-    rewrite i => len(g.l) + 1 by last;
-    rewrite next => out_of(cut(g.rest, pad, size, g.l)) by is;
-    lend_keep(out, g.rest, pad, size, g.l, says)
+    let found = lend_keep(out, g.rest, pad, size, g.l, says);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn lent_agree(
@@ -1936,11 +1591,8 @@ logic fn lent_agree(
     more: Nat,
     one: @(more === live + 1),
 ) -> @(agree(b, next, base, end, align, to, more)) {
-    rewrite to => used + pad + size by up_to;
-    rewrite more => live + 1 by one;
-    rewrite b => lent(g, pad, size, left) by is;
-    rewrite next => out_of(cut(g.rest, pad, size, g.l)) by says;
-    agree_lent(g, out, base, end, align, used, live, was, pad, size, left, total)
+    let found = agree_lent(g, out, base, end, align, used, live, was, pad, size, left, total);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The bytes of a loan out of the claim, and its entry in the ledger.
@@ -2023,9 +1675,8 @@ logic fn returned_unused(
     b: Books,
     is: @(b === returned(g, i)),
 ) -> @(both(bytes_of(x), unused(g.rest, g.l)) === unused(b.rest, b.l)) {
-    rewrite b => returned(g, i) by is;
-    rewrite returned(g, i) => unfold!(returned(g, i));
-    settle_unused(g.rest, g.l, i, x, was)
+    let found = settle_unused(g.rest, g.l, i, x, was);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn returned_front(
@@ -2036,9 +1687,7 @@ logic fn returned_front(
     now: Span,
     was: @(g.page === now),
 ) -> @(b.page === now) {
-    rewrite b => returned(g, i) by is;
-    rewrite returned(g, i) => unfold!(returned(g, i));
-    was
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn returned_whole<sum: HeapStake>(
@@ -2049,9 +1698,8 @@ logic fn returned_whole<sum: HeapStake>(
     was: @(whole(g.rest, g.l) === sum),
 ) -> @(whole(b.rest, b.l) === sum) {
     let same: @(whole(b.rest, b.l) === whole(g.rest, g.l)) = {
-        rewrite b => returned(g, i) by is;
-        rewrite returned(g, i) => unfold!(returned(g, i));
-        settle_whole(g.rest, g.l, i)
+        let found = settle_whole(g.rest, g.l, i);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     follow(same, was)
 }
@@ -2064,8 +1712,8 @@ logic fn returned_keep(
     next: Out,
     new: @(next === out_of(mark(g.l, i))),
 ) -> @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)) {
-    rewrite next => out_of(mark(g.l, i)) by new;
-    settle_keep(out, g.l, i, says)
+    let found = settle_keep(out, g.l, i, says);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn returned_agree(
@@ -2087,9 +1735,8 @@ logic fn returned_agree(
     next: Out,
     new: @(next === out_of(mark(g.l, i))),
 ) -> @(agree(b, next, base, end, align, used, fewer)) {
-    rewrite b => returned(g, i) by is;
-    rewrite next => out_of(mark(g.l, i)) by new;
-    agree_returned(g, out, base, end, align, used, live, was, i, x, lent, fewer, one)
+    let found = agree_returned(g, out, base, end, align, used, live, was, i, x, lent, fewer, one);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // Whose loan `i` was.
@@ -2105,8 +1752,7 @@ logic fn loan_was(
     is: @(x === Span { at: a, len: n, align: al }),
     was: @((out.at)(i) === Option::Some(Span { at: a, len: n, align: al })),
 ) -> @(loan(g.l, i) === Option::Some(x)) {
-    rewrite x => Span { at: a, len: n, align: al } by is;
-    logical::trans(logical::sym(says(i)), was)
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // A loan's bytes go back to the claim, and its entry to the ledger. `x` is
@@ -2156,8 +1802,6 @@ fn settle_bytes<k: Asset<Loans>, out: Out, a: Loc, n: Nat, i: Nat, al: Nat>(
 logic fn returned_out(g: Books, i: Nat, b: Books, is: @(b === returned(g, i))) -> @(
     out_of(b.l) === out_of(mark(g.l, i))
 ) {
-    rewrite b => returned(g, i) by is;
-    rewrite returned(g, i) => unfold!(returned(g, i));
     _
 }
 
@@ -2180,11 +1824,8 @@ logic fn lent_at(
     start: Nat,
     starts: @(start === used + pad),
 ) -> @(base.byte(start) === a) {
-    rewrite start => used + pad by starts;
-    rewrite base => g.page.at by here;
-    rewrite a => g.rest.at.byte(pad) by at;
-    rewrite g.rest.at => g.page.at.byte(used) by rest;
-    logical::sym(Loc::byte_add(g.page.at, used, pad))
+    let found = logical::sym(Loc::byte_add(g.page.at, used, pad));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn rest_power(
@@ -2192,8 +1833,7 @@ logic fn rest_power(
     power: @(is_pow2(g.page.align)),
     same: @(g.rest.align === g.page.align),
 ) -> @(is_pow2(g.rest.align)) {
-    rewrite g.rest.align => g.page.align by same;
-    power
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // It is aligned as it was asked to be.
@@ -2212,11 +1852,8 @@ logic fn lent_align(
 ) -> @(align <= first_align(part(g.rest, pad, size))) {
     let is = part_is(g.rest, pad, size);
     let at: @(part(g.rest, pad, size).at === g.page.at.byte(used + pad)) = {
-        rewrite part(g.rest, pad, size).at
-            => g.rest.at.byte(pad)
-            by prove!(part(g.rest, pad, size).at === g.rest.at.byte(pad));
-        rewrite g.rest.at => g.page.at.byte(used) by prove!(g.rest.at === g.page.at.byte(used));
-        Loc::byte_add(g.page.at, used, pad)
+        let found = Loc::byte_add(g.page.at, used, pad);
+        prove!(_) by |g: Goal| g.search(names!())
     };
     first_align_least(g.page, part(g.rest, pad, size), used + pad, align, whole, power, _, m, _)
 }
@@ -2272,8 +1909,7 @@ fn next_align(align: usize, power: @(is_pow2(align))) -> (al: usize)
 logic fn power_of(x: Span, al: Nat, power: @(is_pow2(x.align)), same: @(al === x.align)) -> @(
     is_pow2(al)
 ) {
-    rewrite al => x.align by same;
-    power
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // A block from the allocator `from`, as a page and the claim to its bytes,
@@ -2360,8 +1996,7 @@ logic fn issued_by(
     is: @(i === from),
     named: @(id === from),
 ) -> @(i === id) {
-    rewrite id => from by named;
-    is
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // Gives one page back.
@@ -2411,16 +2046,13 @@ logic fn taken_some(
     is: @(top === Option::Some(p)),
     at: @(x === place(p)),
 ) -> @(taken(top, l) === both(bytes_of(x), later_pages(l))) {
-    rewrite top => Option::Some(p) by is;
-    rewrite x => place(p) by at;
-    prove!(taken(Option::Some(p), l) === unfold!(taken(Option::Some(p), l)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn taken_none(top: Snap<Option<Page>>, l: List<Snap<Page>>, is: @(top === Option::None)) -> @(
     taken(top, l) === later_pages(l)
 ) {
-    rewrite top => Option::None by is;
-    prove!(taken(Option::None, l) === unfold!(taken(Option::None, l)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn front_some(
@@ -2431,16 +2063,13 @@ logic fn front_some(
     is: @(top === Option::Some(p)),
     at: @(x === place(p)),
 ) -> @(front(root, top) === x) {
-    rewrite top => Option::Some(p) by is;
-    rewrite x => place(p) by at;
-    prove!(front(root, Option::Some(p)) === unfold!(front(root, Option::Some(p))))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn front_none(root: Span, top: Snap<Option<Page>>, is: @(top === Option::None)) -> @(
     front(root, top) === root
 ) {
-    rewrite top => Option::None by is;
-    prove!(front(root, Option::None) === unfold!(front(root, Option::None)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The page `p` was the one lent from, and goes on the list of those left.
@@ -2453,8 +2082,8 @@ logic fn shelved(
     more: @(m === append(l, List::Cons(p, List::Nil))),
 ) -> @(later_pages(m) === taken(top, l)) {
     let two = taken_some(top, p, l, place(p), is, _);
-    rewrite taken(top, l) => both(bytes_of(place(p)), later_pages(l)) by two;
-    later_push(l, p, m, place(p), more, _)
+    let found = later_push(l, p, m, place(p), more, _);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn later_same(
@@ -2464,8 +2093,7 @@ logic fn later_same(
     is: @(later_pages(m) === all),
     same: @(now === m),
 ) -> @(later_pages(now) === all) {
-    rewrite now => m by same;
-    is
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn pushed_same(
@@ -2476,8 +2104,7 @@ logic fn pushed_same(
     alike: @(before === l),
     pushed: @(m === append(before, List::Cons(p, List::Nil))),
 ) -> @(m === append(l, List::Cons(p, List::Nil))) {
-    rewrite l => before by logical::sym(alike);
-    pushed
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The page lent from is `p` again.
@@ -2490,10 +2117,7 @@ logic fn some_again(
     has: @(now === Option::Some(q)),
     same: @(q === p),
 ) -> @(now === was) {
-    rewrite was => Option::Some(p) by had;
-    rewrite now => Option::Some(q) by has;
-    rewrite q => p by same;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // What `shelve` says when the list has grown, and when it could not.
@@ -2510,8 +2134,7 @@ logic fn shelf_grown(
     (ok ==> now === Option::None && later_pages(m) === taken(was, l))
         && (ok === false ==> now === was && m === l)
 ) {
-    rewrite ok => true by is;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn shelf_kept(
@@ -2527,7 +2150,6 @@ logic fn shelf_kept(
     (ok ==> now === Option::None && later_pages(m) === taken(was, l))
         && (ok === false ==> now === was && m === l)
 ) {
-    rewrite ok => false by is;
     _
 }
 
@@ -2632,13 +2254,11 @@ fn shelve<B: ?Discard + Allocator>(
 
 // A proof under an equation of its proposition, both ways.
 logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
-    rewrite p => q by same;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn opened_by<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
-    rewrite q => p by logical::sym(same);
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // No page is left where there was none.
@@ -2658,10 +2278,7 @@ logic fn turned_unused(
     b: Books,
     is: @(b === turned(g, x)),
 ) -> @(both(c, unused(g.rest, g.l)) === unused(b.rest, b.l)) {
-    rewrite c => bytes_of(x) by made;
-    rewrite b => turned(g, x) by is;
-    rewrite turned(g, x) => unfold!(turned(g, x));
-    back(turn_unused(x, g.rest, g.l))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The same books, over the same pages in other words.
@@ -2672,8 +2289,7 @@ logic fn kept_whole<root: HeapStake>(
     was: @(whole(g.rest, g.l) === both(root, old)),
     same: @(new === old),
 ) -> @(whole(g.rest, g.l) === both(root, new)) {
-    rewrite new => old by same;
-    was
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
@@ -2685,16 +2301,15 @@ logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
     more: @(new === both(bytes_of(x), old)),
 ) -> @(whole(b.rest, b.l) === both(root, new)) {
     let one: @(whole(b.rest, b.l) === both(bytes_of(x), whole(g.rest, g.l))) = {
-        rewrite b => turned(g, x) by is;
-        rewrite turned(g, x) => unfold!(turned(g, x));
-        turn_whole(x, g.rest, g.l)
+        let found = turn_whole(x, g.rest, g.l);
+        prove!(_) by |g: Goal| g.open(names!(turned)).check()
     };
     let two: @(both(bytes_of(x), whole(g.rest, g.l)) === both(root, both(bytes_of(x), old))) = {
-        rewrite whole(g.rest, g.l) => both(root, old) by was;
-        both_swap(bytes_of(x), root, old)
+        let found = both_swap(bytes_of(x), root, old);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
-    rewrite new => both(bytes_of(x), old) by more;
-    follow(one, two)
+    let found = follow(one, two);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn turned_agree(
@@ -2715,8 +2330,9 @@ logic fn turned_agree(
     b: Books,
     is: @(b === turned(g, x)),
 ) -> @(agree(b, out, at, size, al, 0, live)) {
-    rewrite b => turned(g, x) by is;
-    agree_turned(g, out, base, end, align, used, live, was, x, at, size, al, here, aligned)
+    let found =
+        agree_turned(g, out, base, end, align, used, live, was, x, at, size, al, here, aligned);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The last page of the list, set apart from the rest of what `c` claims.
@@ -2732,9 +2348,8 @@ logic fn popped(
     is: @(x === place(p)),
 ) -> @(c === both(bytes_of(x), both(root, later_pages(m)))) {
     let more = later_push(m, p, l, x, last, is);
-    rewrite c => both(root, later_pages(l)) by was;
-    rewrite later_pages(l) => both(bytes_of(x), later_pages(m)) by more;
-    both_swap(root, bytes_of(x), later_pages(m))
+    let found = both_swap(root, bytes_of(x), later_pages(m));
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn same_pages(
@@ -2745,8 +2360,7 @@ logic fn same_pages(
     was: @(c === both(root, later_pages(l))),
     same: @(m === l),
 ) -> @(c === both(root, later_pages(m))) {
-    rewrite m => l by same;
-    was
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn no_later(
@@ -2756,9 +2370,8 @@ logic fn no_later(
     was: @(c === both(root, later_pages(l))),
     none: @(l === List::Nil),
 ) -> @(c === root) {
-    rewrite c => both(root, later_pages(l)) by was;
-    rewrite later_pages(l) => no_bytes() by later_none(l, none);
-    none_right(root)
+    let found = none_right(root);
+    prove!(_) by |g: Goal| g.substitute().open(names!(later_none)).check()
 }
 
 // Gives the pages on the list back to their allocator, and leaves the claim
@@ -2807,9 +2420,8 @@ fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
 logic fn opened_unused(x: Span, b: Books, is: @(b === opened(x))) -> @(
     bytes_of(x) === unused(b.rest, b.l)
 ) {
-    rewrite b => opened(x) by is;
-    rewrite opened(x) => unfold!(opened(x));
-    back(start_unused(x))
+    let found = back(start_unused(x));
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn opened_agree(
@@ -2827,12 +2439,11 @@ logic fn opened_agree(
     new: @(out === loans::none()),
     none: @(used === 0 && live === 0),
 ) -> @(agree(b, out, at, size, al, used, live)) {
-    rewrite b => opened(x) by is;
     let first: @(used === 0) = _;
     let last: @(live === 0) = _;
-    rewrite used => 0 by first;
-    rewrite live => 0 by last;
-    agree_opened(x, out, at, size, al, here, aligned, new)
+    let known: @(0 === 0 && 0 === 0) = prove!(_) by |g: Goal| g.substitute().check();
+    let found = agree_opened(x, out, at, size, al, here, aligned, new);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn opened_whole(
@@ -2844,12 +2455,6 @@ logic fn opened_whole(
     bare: @(top === Option::None),
     none: @(l === List::Nil),
 ) -> @(whole(b.rest, b.l) === both(bytes_of(x), taken(top, l))) {
-    rewrite b => opened(x) by is;
-    rewrite opened(x) => unfold!(opened(x));
-    rewrite whole(x, List::Nil) => unfold!(whole(x, List::Nil));
-    rewrite all(List::Nil) => unfold!(all(List::Nil));
-    rewrite taken(top, l) => later_pages(l) by taken_none(top, l, bare);
-    rewrite later_pages(l) => no_bytes() by later_none(l, none);
     _
 }
 
@@ -2857,9 +2462,7 @@ logic fn opened_whole(
 logic fn opened_front(x: Span, b: Books, is: @(b === opened(x)), now: Span, at: @(now === x)) -> @(
     b.page === now
 ) {
-    rewrite b => opened(x) by is;
-    rewrite opened(x) => unfold!(opened(x));
-    logical::sym(at)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The same page and the same list, for a snapshot written another way.
@@ -2871,9 +2474,7 @@ logic fn taken_same(
     one: @(now === top),
     two: @(m === l),
 ) -> @(taken(now, m) === taken(top, l)) {
-    rewrite now => top by one;
-    rewrite m => l by two;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn front_same(
@@ -2884,8 +2485,7 @@ logic fn front_same(
     was: @(page === front(root, top)),
     same: @(now === top),
 ) -> @(page === front(root, now)) {
-    rewrite now => top by same;
-    was
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // The arena goes on to the page `x`, with the last one on the list.
@@ -2899,8 +2499,8 @@ logic fn taken_more(
     at: @(x === place(p)),
     listed: @(later_pages(l) === old),
 ) -> @(taken(top, l) === both(bytes_of(x), old)) {
-    rewrite old => later_pages(l) by logical::sym(listed);
-    taken_some(top, p, l, x, is, at)
+    let found = taken_some(top, p, l, x, is, at);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn turned_front(
@@ -2911,9 +2511,7 @@ logic fn turned_front(
     now: Span,
     at: @(now === x),
 ) -> @(b.page === now) {
-    rewrite b => turned(g, x) by is;
-    rewrite turned(g, x) => unfold!(turned(g, x));
-    logical::sym(at)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The page it lends from, set apart from the others.
@@ -2923,36 +2521,24 @@ logic fn taken_split(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> @(
     match top {
         Some(p) => {
             let is: @(top === Option::Some(p)) = _;
-            rewrite top => Option::Some(p) by is;
-            rewrite taken(Option::Some(p), l)
-                => both(bytes_of(place(p)), later_pages(l))
-                by taken_some(Option::Some(p), p, l, place(p), _, _);
-            rewrite taken(Option::Some(p), List::Nil) => bytes_of(place(p)) by taken_one(p);
-            _
+            let known4 = taken_some(Option::Some(p), p, l, place(p), _, _);
+            let known5 = taken_one(p);
+            prove!(_) by |g: Goal| g.search(names!(taken_some, place, taken_one))
         },
         None => {
             let is: @(top === Option::None) = _;
-            rewrite top => Option::None by is;
-            rewrite taken(Option::None, l) => later_pages(l) by taken_none(Option::None, l, _);
-            rewrite taken(Option::None, List::Nil) => no_bytes() by taken_nothing();
-            back(none_left(later_pages(l)))
+            let found = back(none_left(later_pages(l)));
+            prove!(_) by |g: Goal| g.simplify(names!(taken_none, taken_nothing)).check()
         },
     }
 }
 
 logic fn taken_one(p: Snap<Page>) -> @(taken(Option::Some(p), List::Nil) === bytes_of(place(p))) {
     let empty: @(later_pages(List::Nil) === no_bytes()) = later_none(List::Nil, _);
-    rewrite taken(Option::Some(p), List::Nil)
-        => both(bytes_of(place(p)), later_pages(List::Nil))
-        by taken_some(Option::Some(p), p, List::Nil, place(p), _, _);
-    rewrite later_pages(List::Nil) => no_bytes() by empty;
     none_right(bytes_of(place(p)))
 }
 
 logic fn taken_nothing() -> @(taken(Option::None, List::Nil) === no_bytes()) {
-    rewrite taken(Option::None, List::Nil)
-        => later_pages(List::Nil)
-        by taken_none(Option::None, List::Nil, _);
     later_none(List::Nil, _)
 }
 
@@ -2967,9 +2553,8 @@ logic fn taken_apart(
 ) -> @(c === both(both(bytes_of(root), taken(top, List::Nil)), later_pages(l))) {
     let split: @(taken(top, l) === both(taken(top, List::Nil), later_pages(l))) =
         taken_split(top, l);
-    rewrite c => both(bytes_of(root), taken(top, l)) by was;
-    rewrite taken(top, l) => both(taken(top, List::Nil), later_pages(l)) by split;
-    back(both_assoc(bytes_of(root), taken(top, List::Nil), later_pages(l)))
+    let found = back(both_assoc(bytes_of(root), taken(top, List::Nil), later_pages(l)));
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // The pieces of an arena that was emptied: the page it was made with, if it
@@ -3004,9 +2589,7 @@ logic fn cleared_front(
     is: @(b === cleared(g, root, top)),
     was: @(g.page === front(root, top)),
 ) -> @(b.page === front(root, top)) {
-    rewrite b => cleared(g, root, top) by is;
-    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
-    was
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn spare_all(
@@ -3015,40 +2598,33 @@ logic fn spare_all(
     top: Snap<Option<Page>>,
     now: @(page === front(root, top)),
 ) -> @(whole(page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) {
-    rewrite page => front(root, top) by now;
-    match top {
+    let found: @(
+        whole(front(root, top), spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))
+    ) = match top {
         Some(p) => {
             let is: @(top === Option::Some(p)) = _;
-            rewrite top => Option::Some(p) by is;
-            rewrite front(root, Option::Some(p))
-                => place(p)
-                by front_some(root, Option::Some(p), p, place(p), _, _);
-            rewrite spare(root, Option::Some(p))
-                => List::Cons(Slot::Kept(root), List::Nil)
-                by spare_some(root, p);
-            rewrite taken(Option::Some(p), List::Nil) => bytes_of(place(p)) by taken_one(p);
-            rewrite whole(place(p), List::Cons(Slot::Kept(root), List::Nil))
-                => both(bytes_of(place(p)), whole(root, List::Nil))
-                by turn_whole(place(p), root, List::Nil);
-            rewrite whole(root, List::Nil) => bytes_of(root) by start_whole(root);
-            both_sym(bytes_of(place(p)), bytes_of(root))
+            let known7 = front_some(root, Option::Some(p), p, place(p), _, _);
+            let known8 = spare_some(root, p);
+            let known9 = taken_one(p);
+            let found = both_sym(bytes_of(place(p)), bytes_of(root));
+            prove!(_)
+                by |g: Goal| g
+                    .search(
+                        names!(front_some, place, spare_some, taken_one, turn_whole, start_whole),
+                    )
         },
         None => {
             let is: @(top === Option::None) = _;
-            rewrite top => Option::None by is;
-            rewrite front(root, Option::None) => root by front_none(root, Option::None, _);
-            rewrite spare(root, Option::None) => List::Nil by spare_none(root);
-            rewrite taken(Option::None, List::Nil) => no_bytes() by taken_nothing();
-            rewrite whole(root, List::Nil) => bytes_of(root) by start_whole(root);
-            back(none_right(bytes_of(root)))
+            let found = back(none_right(bytes_of(root)));
+            prove!(_)
+                by |g: Goal| g.learn(names!(front_none, spare_none, taken_nothing, start_whole))
+                    .check()
         },
-    }
+    };
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn start_whole(page: Span) -> @(whole(page, List::Nil) === bytes_of(page)) {
-    rewrite whole(page, List::Nil)
-        => unused(page, List::Nil)
-        by back(end_unused(page, List::Nil, count_nil()));
     start_unused(page)
 }
 
@@ -3056,23 +2632,9 @@ logic fn start_whole(page: Span) -> @(whole(page, List::Nil) === bytes_of(page))
 logic fn spare_count(root: Span, top: Snap<Option<Page>>) -> @(count(spare(root, top)) === 0) {
     let none = count_nil();
     match top {
-        Some(p) => {
-            let is: @(top === Option::Some(p)) = _;
-            rewrite top => Option::Some(p) by is;
-            rewrite spare(root, Option::Some(p))
-                => List::Cons(Slot::Kept(root), List::Nil)
-                by spare_some(root, p);
-            rewrite count(List::Cons(Slot::Kept(root), List::Nil))
-                => count(List::Nil)
-                by count_kept(root, List::Nil);
-            none
-        },
-        None => {
-            let is: @(top === Option::None) = _;
-            rewrite top => Option::None by is;
-            rewrite spare(root, Option::None) => List::Nil by spare_none(root);
-            none
-        },
+        Some(_p) => prove!(_)
+            by |g: Goal| g.open(names!(spare_some, count_kept, spare_none)).check(),
+        None => prove!(_) by |g: Goal| g.open(names!(spare_some, count_kept, spare_none)).check(),
     }
 }
 
@@ -3097,13 +2659,10 @@ logic fn none_lent_of(
             let same: @(count(List::Cons(Slot::Kept(x), rest)) === count(rest)) =
                 count_kept(x, rest);
             let fewer: @(count(rest) === 0) = {
-                rewrite count(rest) => count(List::Cons(Slot::Kept(x), rest)) by logical::sym(same);
                 none
             };
-            rewrite loan(List::Cons(Slot::Kept(x), rest), i)
-                => loan(rest, i)
-                by kept_silent(x, rest, i);
-            more(fewer)
+            let found = more(fewer);
+            prove!(_) by |g: Goal| g.open(names!(kept_silent)).check()
         },
         Slot::Out(x) => |none: @(count(List::Cons(Slot::Out(x), rest)) === 0)| {
             let one: @(count(List::Cons(Slot::Out(x), rest)) === count(rest) + 1) =
@@ -3121,15 +2680,13 @@ logic fn cleared_unused(
     b: Books,
     is: @(b === cleared(g, root, top)),
 ) -> @(both(bytes_of(root), taken(top, List::Nil)) === unused(b.rest, b.l)) {
-    rewrite b => cleared(g, root, top) by is;
-    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
     let every: @(whole(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
         spare_all(g.page, root, top, now);
     let free: @(unused(g.page, spare(root, top)) === whole(g.page, spare(root, top))) =
         end_unused(g.page, spare(root, top), spare_count(root, top));
     let same: @(unused(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
         follow(free, every);
-    back(same)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn cleared_whole(
@@ -3142,10 +2699,8 @@ logic fn cleared_whole(
     l: List<Snap<Page>>,
     bare: @(l === List::Nil),
 ) -> @(whole(b.rest, b.l) === both(bytes_of(root), taken(top, l))) {
-    rewrite b => cleared(g, root, top) by is;
-    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
-    rewrite l => List::Nil by bare;
-    spare_all(g.page, root, top, now)
+    let found = spare_all(g.page, root, top, now);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn cleared_agree(
@@ -3172,16 +2727,11 @@ logic fn cleared_agree(
             let one: @(loan(g.l, j) === Option::None) = none_lent(g.l, j)(idle);
             let two: @(loan(spare(root, top), j) === Option::None) =
                 none_lent(spare(root, top), j)(quiet);
-            rewrite loan(spare(root, top), j) => Option::None by two;
-            rewrite (out.at)(j) => loan(g.l, j) by read(j);
-            one
+            let known3 = read(j);
+            prove!(_) by |g: Goal| g.substitute().check()
         };
     let first: @(g.page.at === g.page.at.byte(0)) = logical::sym(Loc::byte_zero(g.page.at));
-    rewrite b => cleared(g, root, top) by is;
-    rewrite agree(cleared(g, root, top), out, base, end, align, 0, live)
-        => unfold!(agree(cleared(g, root, top), out, base, end, align, 0, live));
-    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
-    _
+    prove!(_) by |g: Goal| g.substitute().simplify(names!(agree, cleared)).check()
 }
 
 // What an arena with no pages on its list holds at the end: the page `x` it
@@ -3199,12 +2749,8 @@ logic fn bare_root(
     bare: @(top === Option::None),
     gone: @(l === List::Nil),
 ) -> @(all === c) {
-    rewrite all => both(bytes_of(root), taken(top, l)) by was;
-    rewrite taken(top, l) => later_pages(l) by taken_none(top, l, bare);
-    rewrite later_pages(l) => no_bytes() by later_none(l, gone);
-    rewrite root => x by first;
-    rewrite c => bytes_of(x) by is;
-    none_right(bytes_of(x))
+    let found = none_right(bytes_of(x));
+    prove!(_) by |g: Goal| g.substitute().open(names!(taken_none, later_none)).check()
 }
 
 logic fn bare_top(
@@ -3223,15 +2769,11 @@ logic fn bare_top(
     at: @(y === place(p)),
     gone: @(l === List::Nil),
 ) -> @(all === both(bytes_of(y), c)) {
-    rewrite all => both(bytes_of(root), taken(top, l)) by was;
-    rewrite taken(top, l)
-        => both(bytes_of(y), later_pages(l))
-        by taken_some(top, p, l, y, last, at);
-    rewrite later_pages(l) => no_bytes() by later_none(l, gone);
-    rewrite both(bytes_of(y), no_bytes()) => bytes_of(y) by none_right(bytes_of(y));
-    rewrite root => x by first;
-    rewrite c => bytes_of(x) by is;
-    both_sym(bytes_of(x), bytes_of(y))
+    let known7 = taken_some(top, p, l, y, last, at);
+    let known8 = later_none(l, gone);
+    let known9 = none_right(bytes_of(y));
+    let found = both_sym(bytes_of(x), bytes_of(y));
+    prove!(_) by |g: Goal| g.search(names!(taken_some, later_none, none_right))
 }
 
 // All that the books held is back, once nothing is lent.
@@ -3326,15 +2868,13 @@ logic fn says_next_is(s: Says, busy: Nat) -> @(
     (says_next(s, busy).loans === s.loans && says_next(s, busy).root === s.root)
         && says_next(s, busy).busy === busy
 ) {
-    rewrite says_next(s, busy) => unfold!(says_next(s, busy));
     _
 }
 
 logic fn page_same(now: Home, was: Home, x: Span, same: @(now === was), is: @(was.page === x)) -> @(
     now.page === x
 ) {
-    rewrite now => was by same;
-    is
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The page `x` is the one that was given.
@@ -3345,14 +2885,15 @@ logic fn root_is(
     len: @(g.len === x.len),
     align: @(g.align === x.align),
 ) -> @(x === g.root()) {
-    rewrite g.root() => spans(g.at, g.len, g.align);
-    rewrite spans(g.at, g.len, g.align) => unfold!(spans(g.at, g.len, g.align));
-    rewrite g.at => x.at by at;
-    rewrite g.len => x.len by len;
-    rewrite g.align => x.align by align;
-    match x {
+    let known: @(g.root() === spans(g.at, g.len, g.align)) = _;
+    let known2: @(
+        spans(g.at, g.len, g.align) === Span { at: x.at, len: x.len, align: x.align }
+    ) = prove!(_) by |g: Goal| g.open(names!(spans)).substitute().check();
+    let flat: @(x === Span { at: x.at, len: x.len, align: x.align }) = match x {
         Span { at: _a, len: _n, align: _l } => _,
-    }
+    };
+    let whole: @(g.root() === Span { at: x.at, len: x.len, align: x.align }) = _;
+    _
 }
 
 impl Body {
@@ -4076,7 +3617,6 @@ logic fn meet_bad(y: State) -> @(meet(State::Bad, y) === State::Bad) {
 }
 
 logic fn meet_unit(x: State) -> @(meet(x, State::Nothing) === x) {
-    rewrite meet(x, State::Nothing) => unfold!(meet(x, State::Nothing));
     match x {
         State::Nothing => _,
         State::Is(_b) => _,
@@ -4089,7 +3629,6 @@ logic fn meet_two(b: Seen, c: Seen) -> @(meet(State::Is(b), State::Is(c)) === St
 }
 
 logic fn meet_clash(x: State) -> @(meet(x, State::Bad) === State::Bad) {
-    rewrite meet(x, State::Bad) => unfold!(meet(x, State::Bad));
     match x {
         State::Nothing => _,
         State::Is(_b) => _,
@@ -4099,37 +3638,18 @@ logic fn meet_clash(x: State) -> @(meet(x, State::Bad) === State::Bad) {
 
 logic fn meet_comm(x: State, y: State) -> @(meet(x, y) === meet(y, x)) {
     match x {
-        State::Nothing => {
-            rewrite meet(State::Nothing, y) => y by meet_none(y);
-            rewrite meet(y, State::Nothing) => y by meet_unit(y);
-            _
+        State::Nothing => prove!(_)
+            by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+        State::Is(_b) => match y {
+            State::Nothing => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+            State::Is(_c) => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+            State::Bad => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
         },
-        State::Is(b) => match y {
-            State::Nothing => {
-                rewrite meet(State::Is(b), State::Nothing)
-                    => State::Is(b)
-                    by meet_unit(State::Is(b));
-                rewrite meet(State::Nothing, State::Is(b))
-                    => State::Is(b)
-                    by meet_none(State::Is(b));
-                _
-            },
-            State::Is(c) => {
-                rewrite meet(State::Is(b), State::Is(c)) => State::Bad by meet_two(b, c);
-                rewrite meet(State::Is(c), State::Is(b)) => State::Bad by meet_two(c, b);
-                _
-            },
-            State::Bad => {
-                rewrite meet(State::Is(b), State::Bad) => State::Bad by meet_clash(State::Is(b));
-                rewrite meet(State::Bad, State::Is(b)) => State::Bad by meet_bad(State::Is(b));
-                _
-            },
-        },
-        State::Bad => {
-            rewrite meet(State::Bad, y) => State::Bad by meet_bad(y);
-            rewrite meet(y, State::Bad) => State::Bad by meet_clash(y);
-            _
-        },
+        State::Bad => prove!(_)
+            by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
     }
 }
 
@@ -4138,58 +3658,30 @@ logic fn meet_assoc(x: State, y: State, z: State) -> @(
 ) {
     match x {
         State::Nothing => {
-            rewrite meet(State::Nothing, y) => y by meet_none(y);
-            rewrite meet(State::Nothing, meet(y, z)) => meet(y, z) by meet_none(meet(y, z));
             _
         },
-        State::Is(b) => match y {
+        State::Is(_b) => match y {
             State::Nothing => {
-                rewrite meet(State::Is(b), State::Nothing)
-                    => State::Is(b)
-                    by meet_unit(State::Is(b));
-                rewrite meet(State::Nothing, z) => z by meet_none(z);
                 _
             },
-            State::Is(c) => {
-                rewrite meet(State::Is(b), State::Is(c)) => State::Bad by meet_two(b, c);
-                rewrite meet(State::Bad, z) => State::Bad by meet_bad(z);
+            State::Is(_c) => {
                 match z {
                     State::Nothing => {
-                        rewrite meet(State::Is(c), State::Nothing)
-                            => State::Is(c)
-                            by meet_unit(State::Is(c));
-                        rewrite meet(State::Is(b), State::Is(c)) => State::Bad by meet_two(b, c);
                         _
                     },
-                    State::Is(d) => {
-                        rewrite meet(State::Is(c), State::Is(d)) => State::Bad by meet_two(c, d);
-                        rewrite meet(State::Is(b), State::Bad)
-                            => State::Bad
-                            by meet_clash(State::Is(b));
+                    State::Is(_d) => {
                         _
                     },
                     State::Bad => {
-                        rewrite meet(State::Is(c), State::Bad)
-                            => State::Bad
-                            by meet_clash(State::Is(c));
-                        rewrite meet(State::Is(b), State::Bad)
-                            => State::Bad
-                            by meet_clash(State::Is(b));
                         _
                     },
                 }
             },
             State::Bad => {
-                rewrite meet(State::Is(b), State::Bad) => State::Bad by meet_clash(State::Is(b));
-                rewrite meet(State::Bad, z) => State::Bad by meet_bad(z);
-                rewrite meet(State::Is(b), State::Bad) => State::Bad by meet_clash(State::Is(b));
                 _
             },
         },
         State::Bad => {
-            rewrite meet(State::Bad, y) => State::Bad by meet_bad(y);
-            rewrite meet(State::Bad, z) => State::Bad by meet_bad(z);
-            rewrite meet(State::Bad, meet(y, z)) => State::Bad by meet_bad(meet(y, z));
             _
         },
     }
@@ -4204,41 +3696,28 @@ logic fn good(x: State) -> Prop {
 }
 
 logic fn good_none() -> @(good(State::Nothing)) {
-    rewrite good(State::Nothing) => unfold!(good(State::Nothing));
     _
 }
 
 logic fn good_is(b: Seen) -> @(good(State::Is(b))) {
-    rewrite good(State::Is(b)) => unfold!(good(State::Is(b)));
     _
 }
 
 logic fn good_bad() -> @(good(State::Bad) ==> false) {
-    rewrite good(State::Bad) => unfold!(good(State::Bad));
     _
 }
 
 logic fn good_part(x: State, y: State) -> @(good(meet(x, y)) ==> good(x)) {
     match x {
-        State::Nothing => {
-            let yes = good_none();
-            |_h: @(good(meet(State::Nothing, y)))| yes
-        },
-        State::Is(b) => {
-            let yes = good_is(b);
-            |_h: @(good(meet(State::Is(b), y)))| yes
-        },
-        State::Bad => {
-            rewrite meet(State::Bad, y) => State::Bad by meet_bad(y);
-            |h: @(good(State::Bad))| h
-        },
+        State::Nothing => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
+        State::Is(_b) => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
+        State::Bad => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
     }
 }
 
 logic fn book_of(x: State, y: State, e: @(x === y)) -> @(
     ArenaBook { of: x } === ArenaBook { of: y }
 ) {
-    rewrite x => y by e;
     _
 }
 
@@ -4262,21 +3741,12 @@ impl Charter for ArenaBook {
     }
 
     logic fn comm(x: ArenaBook, y: ArenaBook) -> @(Self::join(x, y) === Self::join(y, x)) {
-        rewrite Self::join(x, y) => unfold!(Self::join(x, y));
-        rewrite Self::join(y, x) => unfold!(Self::join(y, x));
-        rewrite meet(x.of, y.of) => meet(y.of, x.of) by meet_comm(x.of, y.of);
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::join, meet_comm)).check()
     }
 
     logic fn assoc(x: ArenaBook, y: ArenaBook, z: ArenaBook) -> @(
         Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
     ) {
-        rewrite Self::join(x, y) => unfold!(Self::join(x, y));
-        rewrite Self::join(y, z) => unfold!(Self::join(y, z));
-        rewrite Self::join(ArenaBook { of: meet(x.of, y.of) }, z)
-            => unfold!(Self::join(ArenaBook { of: meet(x.of, y.of) }, z));
-        rewrite Self::join(x, ArenaBook { of: meet(y.of, z.of) })
-            => unfold!(Self::join(x, ArenaBook { of: meet(y.of, z.of) }));
         book_of(
             meet(meet(x.of, y.of), z.of),
             meet(x.of, meet(y.of, z.of)),
@@ -4285,40 +3755,28 @@ impl Charter for ArenaBook {
     }
 
     logic fn unit(x: ArenaBook) -> @(Self::join(x, Self::empty()) === x) {
-        rewrite Self::empty() => unfold!(Self::empty());
-        rewrite Self::join(x, ArenaBook { of: State::Nothing })
-            => unfold!(Self::join(x, ArenaBook { of: State::Nothing }));
         book_unit(x)
     }
 
     logic fn valid_part(x: ArenaBook, y: ArenaBook, v: @(Self::valid(Self::join(x, y)))) -> @(
         Self::valid(x)
     ) {
-        rewrite Self::join(x, y) => unfold!(Self::join(x, y));
-        rewrite Self::valid(ArenaBook { of: meet(x.of, y.of) })
-            => unfold!(Self::valid(ArenaBook { of: meet(x.of, y.of) }));
-        rewrite Self::valid(x) => unfold!(Self::valid(x));
         good_part(x.of, y.of)(v)
     }
 
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
-        rewrite Self::empty() => unfold!(Self::empty());
-        rewrite Self::valid(ArenaBook { of: State::Nothing })
-            => unfold!(Self::valid(ArenaBook { of: State::Nothing }));
         good_none()
     }
 }
 
 impl ArenaBook {
     logic fn valid_is(x: ArenaBook) -> @(<Self as Charter>::valid(x) === good(x.of)) {
-        rewrite <Self as Charter>::valid(x) => unfold!(<Self as Charter>::valid(x));
         _
     }
 
     logic fn join_is(x: ArenaBook, y: ArenaBook) -> @(
         <Self as Charter>::join(x, y) === ArenaBook { of: meet(x.of, y.of) }
     ) {
-        rewrite <Self as Charter>::join(x, y) => unfold!(<Self as Charter>::join(x, y));
         _
     }
 }
@@ -4331,12 +3789,8 @@ logic fn all_of_it(b: Seen) -> ArenaBook {
 logic fn all_valid(b: Seen, s: ArenaBook, is: @(s === all_of_it(b))) -> @(
     <ArenaBook as Charter>::valid(s)
 ) {
-    rewrite s => all_of_it(b) by is;
-    rewrite all_of_it(b) => unfold!(all_of_it(b));
-    rewrite <ArenaBook as Charter>::valid(ArenaBook { of: State::Is(b) })
-        => good(State::Is(b))
-        by ArenaBook::valid_is(ArenaBook { of: State::Is(b) });
-    good_is(b)
+    let found = good_is(b);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Whoever holds all of the state holds the only part of it.
@@ -4344,21 +3798,12 @@ logic fn step_part(b: Seen, c: Seen, f: State) -> @(
     good(meet(State::Is(b), f)) ==> good(meet(State::Is(c), f))
 ) {
     match f {
-        State::Nothing => {
-            rewrite meet(State::Is(c), State::Nothing) => State::Is(c) by meet_unit(State::Is(c));
-            let yes = good_is(c);
-            |_h: @(good(meet(State::Is(b), State::Nothing)))| yes
-        },
-        State::Is(d) => {
-            rewrite meet(State::Is(b), State::Is(d)) => State::Bad by meet_two(b, d);
-            rewrite meet(State::Is(c), State::Is(d)) => State::Bad by meet_two(c, d);
-            |h: @(good(State::Bad))| h
-        },
-        State::Bad => {
-            rewrite meet(State::Is(b), State::Bad) => State::Bad by meet_clash(State::Is(b));
-            rewrite meet(State::Is(c), State::Bad) => State::Bad by meet_clash(State::Is(c));
-            |h: @(good(State::Bad))| h
-        },
+        State::Nothing => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
+        State::Is(_d) => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
+        State::Bad => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
     }
 }
 
@@ -4366,13 +3811,6 @@ logic fn valid_joined(b: Seen, f: ArenaBook) -> @(
     <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), f))
         === good(meet(State::Is(b), f.of))
 ) {
-    rewrite all_of_it(b) => unfold!(all_of_it(b));
-    rewrite <ArenaBook as Charter>::join(ArenaBook { of: State::Is(b) }, f)
-        => ArenaBook { of: meet(State::Is(b), f.of) }
-        by ArenaBook::join_is(ArenaBook { of: State::Is(b) }, f);
-    rewrite <ArenaBook as Charter>::valid(ArenaBook { of: meet(State::Is(b), f.of) })
-        => good(meet(State::Is(b), f.of))
-        by ArenaBook::valid_is(ArenaBook { of: meet(State::Is(b), f.of) });
     _
 }
 
@@ -4388,26 +3826,19 @@ logic fn step(
         <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, f))
             ==> <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(t, f))
 ) {
-    rewrite s => all_of_it(b) by was;
-    rewrite t => all_of_it(c) by is;
-    |f: ArenaBook| {
-        rewrite <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), f))
-            => good(meet(State::Is(b), f.of))
-            by valid_joined(b, f);
-        rewrite <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(c), f))
-            => good(meet(State::Is(c), f.of))
-            by valid_joined(c, f);
-        step_part(b, c, f.of)
-    }
+    let found: @(
+        forall |f: ArenaBook|
+            <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), f))
+                ==> <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(c), f))
+    ) =
+        |f: ArenaBook| {
+            step_part(b, c, f.of)
+        };
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn state_of(c: Seen, t: ArenaBook, is: @(t === all_of_it(c))) -> @(t.of === State::Is(c)) {
-    let shape: @(all_of_it(c) === ArenaBook { of: State::Is(c) }) = prove!(
-        all_of_it(c) === unfold!(all_of_it(c))
-    );
-    let same: @(t === ArenaBook { of: State::Is(c) }) = logical::trans(is, shape);
-    rewrite t => ArenaBook { of: State::Is(c) } by same;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn state_same(b: Seen, c: Seen) -> @(State::Is(b) === State::Is(c) ==> b === c) {
@@ -4422,13 +3853,8 @@ logic fn two_states(
     was: @(s === all_of_it(b)),
     is: @(t.of === State::Is(c)),
 ) -> @(<ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, t)) ==> false) {
-    rewrite s => all_of_it(b) by was;
-    rewrite <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), t))
-        => good(meet(State::Is(b), t.of))
-        by valid_joined(b, t);
-    rewrite t.of => State::Is(c) by is;
-    rewrite meet(State::Is(b), State::Is(c)) => State::Bad by meet_two(b, c);
-    good_bad()
+    let found = good_bad();
+    prove!(_) by |g: Goal| g.substitute().open(names!(valid_joined, meet_two)).check()
 }
 
 logic fn same_state(
@@ -4439,14 +3865,7 @@ logic fn same_state(
     was: @(s.of === State::Is(b)),
     is: @(t.of === State::Is(c)),
 ) -> @(s === t ==> b === c) {
-    |same: @(s === t)| {
-        let one: @(State::Is(b) === State::Is(c)) = {
-            rewrite State::Is(b) => s.of by logical::sym(was);
-            rewrite s => t by same;
-            is
-        };
-        state_same(b, c)(one)
-    }
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // Two arenas of one key are one arena.
@@ -4489,8 +3908,6 @@ logic fn fits_first(
     new: @(used === 0),
     room: @(size <= end),
 ) -> @(fits(used, end, size, align, 0)) {
-    rewrite used => 0 by new;
-    rewrite fits(0, end, size, align, 0) => unfold!(fits(0, end, size, align, 0));
     let first = multiple_zero(align);
     _
 }
@@ -4520,7 +3937,6 @@ logic fn lease_is(
     is: @(s === size && al === align),
     mine: @(loans === own),
 ) -> @(n === s && i === Issuer::Ledger(loans) && b >= al) {
-    rewrite loans => own by mine;
     _
 }
 
@@ -4652,8 +4068,6 @@ logic fn home(page: Span, from: Issuer) -> Home {
 logic fn home_is(h: Home, page: Span, from: Issuer, is: @(h === home(page, from))) -> @(
     h.page === page && h.from === from
 ) {
-    rewrite h => home(page, from) by is;
-    rewrite home(page, from) => unfold!(home(page, from));
     _
 }
 
@@ -4665,8 +4079,7 @@ logic fn home_at(
     same: @(y === x),
     is: @(h === home(x, from)),
 ) -> @(h === home(y, from)) {
-    rewrite y => x by same;
-    is
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn home_of(
@@ -4676,12 +4089,7 @@ logic fn home_of(
     one: @(h.page === page),
     two: @(h.from === from),
 ) -> @(h === home(page, from)) {
-    rewrite home(page, from) => unfold!(home(page, from));
-    rewrite page => h.page by logical::sym(one);
-    rewrite from => h.from by logical::sym(two);
-    match h {
-        Home { page: _p, from: _f } => _,
-    }
+    prove!(_) by |g: Goal| g.search(names!(home))
 }
 
 // The page the arena `k` was made with.
@@ -4713,9 +4121,7 @@ logic fn page_at(
     by: @(from === source),
     is: @(is_page(given, x, source)),
 ) -> @(is_page(given, y, from)) {
-    rewrite y => x by same;
-    rewrite from => source by by;
-    is
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn is_page_none(
@@ -4724,8 +4130,7 @@ logic fn is_page_none(
     source: Issuer,
     is: @(given === Option::None),
 ) -> @(is_page(given, x, source) === (x.len === 0)) {
-    rewrite given => Option::None by is;
-    prove!(is_page(Option::None, x, source) === unfold!(is_page(Option::None, x, source)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn is_page_some(
@@ -4738,8 +4143,7 @@ logic fn is_page_some(
     is_page(given, x, source)
         === ((g.at === x.at && g.len === x.len) && (g.align === x.align && g.source === source))
 ) {
-    rewrite given => Option::Some(g) by is;
-    prove!(is_page(Option::Some(g), x, source) === unfold!(is_page(Option::Some(g), x, source)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // `says` comes first, as it does in the body.
@@ -4779,7 +4183,6 @@ logic fn belongs_is(
     ledger: @(says.loans === k.loans),
     root: @(says.root === home(first_page(k), from)),
 ) -> @(belongs(k, from, says)) {
-    rewrite belongs(k, from, says) => unfold!(belongs(k, from, says));
     _
 }
 
@@ -4787,7 +4190,6 @@ logic fn belongs_is(
 logic fn says_same(a: Says, b: Says, e: @(a === b)) -> @(
     (a.loans === b.loans && a.root === b.root) && a.busy === b.busy
 ) {
-    rewrite a => b by e;
     _
 }
 
@@ -4813,8 +4215,7 @@ logic fn ledger_named(
     h: @(i === Issuer::Ledger(a)),
     e: @(a === b),
 ) -> @(i === Issuer::Ledger(b)) {
-    rewrite b => a by logical::sym(e);
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // The key of an arena that was made with the page `x` of `source`.
@@ -4833,8 +4234,6 @@ logic fn key_is(
     (k.loans === loans && k.state === state) && (k.page === x.at && k.room === x.len)
         && (k.source === source && k.align === x.align)
 ) {
-    rewrite k => key_of(loans, state, x, source) by is;
-    rewrite key_of(loans, state, x, source) => unfold!(key_of(loans, state, x, source));
     _
 }
 
@@ -4856,14 +4255,7 @@ logic fn key_page(
     source: Issuer,
     is: @(k === key_of(loans, state, x, source)),
 ) -> @(first_page(k) === x) {
-    rewrite k => key_of(loans, state, x, source) by is;
-    rewrite first_page(key_of(loans, state, x, source))
-        => unfold!(first_page(key_of(loans, state, x, source)));
-    rewrite key_of(loans, state, x, source) => unfold!(key_of(loans, state, x, source));
-    rewrite spans(x.at, x.len, x.align) => unfold!(spans(x.at, x.len, x.align));
-    match x {
-        Span { at: _a, len: _n, align: _l } => _,
-    }
+    prove!(_) by |g: Goal| g.search(names!(first_page, key_of, spans))
 }
 
 // The arena goes on with the body `next`, which says the same of its ledger
@@ -4971,8 +4363,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     }
 
     logic fn live_is(s: Snap<Self>) -> @(s.live() === s.says.busy) {
-        rewrite s.live() => unfold!(s.live());
-        _
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 
     fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
@@ -5185,7 +4576,6 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
 
     // The arena's loans are its body's.
     logic fn id_is() -> @(<Self as Allocator>::id() === Issuer::Ledger(k.loans)) {
-        rewrite <Self as Allocator>::id() => unfold!(<Self as Allocator>::id());
         _
     }
 
@@ -5264,8 +4654,7 @@ logic fn body_from(
 ) -> @(id === from) {
     let parts = home_is(root, page, id, is);
     let mine: @(root.from === id) = _;
-    rewrite id => root.from by logical::sym(mine);
-    own
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn says_agree(
@@ -5277,10 +4666,7 @@ logic fn says_agree(
     first: @(x.says === a),
     second: @(y.says === b),
 ) -> @(a === b) {
-    let same: @(x.says === y.says) = {
-        rewrite x => y by e;
-        _
-    };
+    let same: @(x.says === y.says) = _;
     logical::trans(logical::sym(first), logical::trans(same, second))
 }
 
@@ -5293,19 +4679,15 @@ logic fn stakes_agree(
     first: @(a === all_of_it(x)),
     second: @(b === all_of_it(y)),
 ) -> @(a === b) {
-    rewrite a => all_of_it(x) by first;
-    rewrite x => y by e;
-    logical::sym(second)
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn seen_body(x: Seen, y: Seen, e: @(x === y)) -> @(x.body === y.body) {
-    rewrite x => y by e;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn seen_given(x: Seen, y: Seen, e: @(x === y)) -> @(x.given === y.given) {
-    rewrite x => y by e;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
