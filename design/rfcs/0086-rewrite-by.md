@@ -1,6 +1,7 @@
 # RFC 0086: A rewrite takes its proof after `by`
 
-- **Status:** accepted
+- **Status:** superseded
+- **Superseded by:** RFC 0120
 - **Issue:** issues/rewrite-proof-keyword.md
 - **Supersedes:** none
 

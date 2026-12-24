@@ -1,0 +1,45 @@
+//~ question: Does a denied conclusion deny the premise, for a premise that arithmetic then uses?
+//~ spec: logic.hole.fact, logic.hole.principle, fn.contract.return
+//~ rfc: 0119
+
+fn small(x: u32) -> (r: bool)
+    gives(@(r <==> x < 7))
+{
+    x < 7
+}
+
+fn after(x: u32) {
+    if small(x) {
+        return;
+    }
+    let ok: @(x >= 7) = _;
+}
+
+logic fn negated(p: Prop, x: Nat, h: @(x < 7 ==> !p), k: @(p)) -> @(x >= 7) {
+    _
+}
+
+logic fn both_parts(p: Prop, q: Prop, x: Nat, h: @(x < 7 ==> p && q), n: @(!q)) -> @(x >= 7) {
+    _
+}
+
+logic fn on_a_bool(b: bool, x: Nat, h: @(x < 7 ==> b), n: @(b === false)) -> @(x >= 7) {
+    _
+}
+
+logic fn on_its_negation(b: bool, x: Nat, h: @(x < 7 ==> !b), k: @(b)) -> @(x >= 7) {
+    _
+}
+
+logic fn nested(p: Prop, q: Prop, x: Nat, h: @(x < 7 ==> (p ==> q)), k: @(p), n: @(!q)) -> @(x >= 7) {
+    _
+}
+
+logic fn turned(a: Nat, b: Nat, x: Nat, h: @(x < 7 ==> a === b), n: @(b !== a)) -> @(x >= 7) {
+    _
+}
+
+// what one implication gives is the premise, or the denied conclusion, of the next
+logic fn in_turn(p: Prop, q: Prop, x: Nat, h: @(x < 7 ==> p), k: @(p ==> q), n: @(!q)) -> @(x >= 7) {
+    _
+}
