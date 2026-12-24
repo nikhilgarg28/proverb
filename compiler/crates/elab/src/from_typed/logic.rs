@@ -5494,7 +5494,7 @@ impl Types<'_> {
         // A genuinely dependent proof binder remains distinguishable
         // from an implication in Core. For a constant codomain we still
         // need source provenance to prevent implicit instantiation.
-        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !super::fuel::mentions_bound0(&body) {
+        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !mentions(&body, 0) {
             return unsupported(l.node, "a nondependent quantifier over proof values");
         }
         Ok(pi(domain, body))
