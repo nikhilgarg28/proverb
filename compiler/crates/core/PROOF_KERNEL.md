@@ -122,9 +122,9 @@ annotations. For proof-valued definitions, elaboration builds that equation
 only for declarations that source might explicitly open. Other proof-valued
 bodies are admitted directly as ordinary checked opaque definitions. Explicit
 source unfolding expressions return the pointwise equality as an ordinary proof.
-Standard equality helpers and explicit rewrites use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
+Standard equality helpers and proof strategies use checked `Eq.rec` transport. No reduction rule, assumed equation or runtime state is added.
 
-For equality of record snapshots, an explicit rewrite can change the
+For equality of record snapshots, replacing along an equation can change the
 proposition stored in a neighboring proof field. Elaboration generalizes
 the affected visible proof fields, checks reflexivity in the rewritten
 telescope, and uses `Eq.rec` to recover the original goal. The original
@@ -249,10 +249,9 @@ Enum arms are exhaustive by resolved variant identity; explicit variants with
 simple payload bindings and a final wildcard are represented. Constructors
 preserve actual tags, payload models and nominal origin. Generic constructors
 require explicit enum type arguments and checked class evidence. Each arm has
-its own checked condition/constructor equation; branch facts and rewrite
-scopes end at the block. Explicitly returned proofs can escape. Runtime callers
-use ordinary unfolding equations and explicit rewrites to connect logical
-selection to actual runtime branches. Runtime type parameters enter pure logic
+its own checked condition/constructor equation; branch facts end at the block.
+Explicitly returned proofs can escape. Runtime callers use ordinary unfolding
+equations to connect logical selection to actual runtime branches. Runtime type parameters enter pure logic
 through abstract model parameters, including transitive model requirements of
 logical helpers; this does not make a runtime value a logical value or waive
 Copy/Discard evidence.
@@ -319,8 +318,7 @@ reuse the entry value for a new comparison. Existing runtime type/ownership
 checks still apply. Signed and other-width comparison certificates remain work.
 
 Natural strict-order weakening is an ordinary proof built with Nat.le.rec,
-rechecked by both kernels. It can be used after a declared implication and before
-or after an explicit equation rewrite. Search filters use only incompatible fixed
+rechecked by both kernels. It can be used after a declared implication. Search filters use only incompatible fixed
 constructor heads; they never require syntactic equality of arguments or levels.
 The comparison-certificate generator independently varies operation, type,
 operands, overwrite order, returned result, call continuation and proof validity.
@@ -386,13 +384,13 @@ Neither adapter adds an axiom or makes a certificate from unchecked inference.
 
 Mixed proof-valued blocks execute their runtime prefix before checking the final
 value. Only an explicitly exported proof survives the initializer's lexical
-scope; anonymous facts and rewrites do not. Pure logical blocks keep their own
+scope; anonymous facts do not. Pure logical blocks keep their own
 logical evaluator. Conditional proof values may run a runtime prefix in each
 arm, return early, nest, or update a kept proof. A branch join admits the named
 result only from all continuing predecessors. Coverage maps every explicit value
 leaf to exactly one source boundary; omitted, duplicate or misdirected exports
 reject even if their result is unused. New joined bindings retain their recorded
-lexical owner, while anonymous facts and rewrites still end with their blocks.
+lexical owner, while anonymous facts still end with their blocks.
 Proof-valued alias tails without frontend metadata, further condition-fact forms
 and divergence propagation from let initializers retain the gaps tracked in
 `issues/generic-proof-completion.md`.
@@ -440,7 +438,7 @@ substitute the declaration's actual type arguments. The source declaration's
 visibility applies at every projection, including through aliases and returned
 models. This metadata carries neither values nor proof facts; all generated
 projections still check against their actual model types. Unfolding an observer
-produces an ordinary equality usable by the existing rewrite helpers.
+produces an ordinary equality.
 Indexed/associated/recursive models, custom `Model` implementations,
 general logical carrier values and mutable/projected charter effects remain
 explicit integration work. Model-returning trait members and arbitrary

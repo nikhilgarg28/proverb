@@ -1249,15 +1249,6 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
-    /// are terms of one type, or two propositions; `proof` proves
-    /// `from === to`, or `from <==> to` for propositions, and `None` is a
-    /// hole. It holds from here to the end of the enclosing block.
-    Rewrite {
-        from: Box<Expr>,
-        to: Box<Expr>,
-        proof: Option<Box<Expr>>,
-    },
 }
 
 /// One place a `using` block enters (`ExprKind::Using`).

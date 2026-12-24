@@ -210,32 +210,23 @@ impl ProofSearch {
     /// not find, which the program can split ([`split_needed`]).
     pub(super) fn split_needed(
         &self,
-        id: u32,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<Tm> {
-        if super::holes::is_written(id) {
-            return None;
-        }
         split_needed(k, st, l, prop_of(a)?)
     }
 
-    /// The proof of `a` for the hole `id`, which `hole` is with its
-    /// request.
+    /// The proof of `a` for `hole`, which is a hole with its request.
     pub(super) fn solution(
         &self,
-        id: u32,
         hole: Tm,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        if super::holes::is_written(id) {
-            return written(id, k, st, l, a).ok_or(None);
-        }
         if let View::App { .. } = st.tm_view(hole) {
             return super::strategy::prove(self, k, st, l, hole, a).map_err(Some);
         }
@@ -269,35 +260,14 @@ fn check(
 
 pub(super) const END_FACT: &str = "$end.";
 
-/// The marker fact `{WRITTEN_FACT}{n}.{x}` (a `True`, erased) names the
-/// written proof `x` that the hole `n` of [`super::holes::written_proof`] stands
-/// for.
-pub(super) const WRITTEN_FACT: &str = "$written.";
+/// The marker fact `{CONTINUED_FACT}{n}.{x}` (a `True`, erased) names the
+/// fact `x` of a `?`'s operand, for the hole `n` of
+/// [`super::holes::continued`].
+pub(super) const CONTINUED_FACT: &str = "$continued.";
 
-/// The written proof a marker names, met at `a` along the rewrites in
-/// force and nothing else: a proof that does not use it is no proof of
-/// what was written.
-fn written(
-    id: u32,
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    a: &c::LogicalTy,
-) -> Option<Tm> {
-    let x = written_name(id, l)?;
-    let only: Vec<(String, c::LogicalTy)> = l
-        .iter()
-        .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
-        .cloned()
-        .collect();
-    let p = solve_whole(k, st, &only, a, None, &mut None)?;
-    let x = mk::var(st, x);
-    occurs(st, x, p).then_some(p)
-}
-
-/// The proof the hole `id` stands for, by its marker fact.
-fn written_name(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
-    let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
+/// The fact of the operand of the `?` whose proof is the hole `id`.
+fn operand_fact(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
+    let marker = format!("{CONTINUED_FACT}{}.", id % super::holes::LIMIT);
     l.iter().find_map(|(y, _)| y.strip_prefix(&marker))
 }
 
@@ -351,21 +321,15 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
-/// The proof of `a` for the hole `id`, which has no request, or why
-/// arithmetic did not find one.
-fn solve_id(
+/// The proof of `a` for a hole with no request, or why arithmetic did not
+/// find one.
+fn solve_hole(
     plans: Option<&super::linear::Plans>,
-    id: u32,
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Result<Tm, Option<super::linear::GaveUp>> {
-    // A written proof must never fall through to automatic search for
-    // another proof of the same proposition.
-    if super::holes::is_written(id) {
-        return written(id, k, st, l, a).ok_or(None);
-    }
     if let Some(p) = stored_comparison(k, st, l, a) {
         return Ok(p);
     }
@@ -395,27 +359,24 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<c::Tm, Option<Why>> {
-        let Some(id) = context.hole else {
+        if context.hole.is_none() {
             return Err(None);
-        };
+        }
         let kernel = context.kernel;
         let l = visible(l);
         if let Some(request) = context.request {
             let proof = super::strategy::prove(self, kernel, st, &l, request, a);
             return proof.map_err(Some);
         }
-        let why = match solve_id(self.plans(), id, kernel, st, &l, a) {
+        let why = match solve_hole(self.plans(), kernel, st, &l, a) {
             Ok(p) => return Ok(p),
             Err(why) => why,
         };
-        if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
+        if let Some(fact) = self.split_needed(kernel, st, &l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
         }
         if let Some(why) = why {
             return Err(Some(note(&why)));
-        }
-        if super::holes::is_written(id) {
-            return Err(None);
         }
         // Computation or a transformed goal may have failed without
         // running arithmetic on the proposition the user wrote.
@@ -469,8 +430,8 @@ impl c::check::Search for ProofSearch {
     ) -> Option<(c::Tm, c::Tm)> {
         let l = visible(l);
         match st.tm_view(*value) {
-            View::Hole { id } if super::holes::is_written(id) => {
-                continued(context.kernel, st, &l, written_name(id, &l)?)
+            View::Hole { id } if super::holes::is_continued(id) => {
+                continued(context.kernel, st, &l, operand_fact(id, &l)?)
             }
             View::Hole { .. } => None,
             View::Var { x } => {
@@ -683,7 +644,7 @@ fn proofs(
         }
         let goal = prop(goal);
         // what the search proposes is checked before it is taken
-        let p = search.solution(id, hole, k, st, l, &goal)?;
+        let p = search.solution(hole, k, st, l, &goal)?;
         if !has_type(k, st, l, p, &goal) {
             return Err(None);
         }
@@ -1745,34 +1706,15 @@ fn solve_reporting(
     {
         return Some(p);
     }
-    // `rewrite t => u;` in force (`logic.rewrite.compare`), and what a
-    // join point keeps of a listed place's value (`elab.join.common`):
-    // the goal and the facts are compared with each `t` replaced by its
-    // `u`, the written rewrites first
-    let written = rewrites(st, l);
+    // What a join point keeps of a listed place's value
+    // (`elab.join.common`): the goal and the facts are compared with each
+    // `t` replaced by its `u`
     let joined = join_values(st, l, goal);
-    if !joined.is_empty() {
-        let eqs: Vec<Along> = written.iter().copied().chain(joined).collect();
-        if let Some(p) = along(k, st, l, goal, &eqs, "$rewritten:")
-            && has_type(k, st, l, p, a)
-        {
-            return Some(p);
-        }
-    }
-    if !written.is_empty() {
-        if let Some(p) = along(k, st, l, goal, &written, "$rewritten:") {
-            return Some(p);
-        }
-        // A conjunction whose parts are compared along the rewrites one by
-        // one: rewriting the whole may leave a part ill-typed (a proof's
-        // proposition inside an equation of proofs), while that part needs
-        // no rewrite and the other does.
-        if let Some([p, q]) = args_of(st, goal, "And")
-            && let Some(hp) = solve_t(k, st, l, p)
-            && let Some(hq) = solve_t(k, st, l, q)
-        {
-            return Some(tm!(st, ["And.intro" p q hp hq]));
-        }
+    if !joined.is_empty()
+        && let Some(p) = along(k, st, l, goal, &joined, "$rewritten:")
+        && has_type(k, st, l, p, a)
+    {
+        return Some(p);
     }
     // The library's `pow(2, n)` is the prelude's `pow2(n)`, which Core's
     // shifts state and `linear` computes at numerals: the goal and the
@@ -2143,28 +2085,6 @@ fn pow_apps(st: &Store, t: Tm, out: &mut Vec<Tm>) {
         }
         false
     });
-}
-
-/// The rewrites in force where `l` stands, in the order written
-/// (`logic.rewrite`): elaboration states each `rewrite t => u by h;` of
-/// a run-time body as the fact `$rewrite{n} : t = u`. The caller has already
-/// removed facts from closed blocks.
-fn rewrites(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
-    let mut out = vec![];
-    for (x, a) in l {
-        let Some(n) = x.strip_prefix("$rewrite") else {
-            continue;
-        };
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let Some((level, [ty, t, v])) = prop_of(a).and_then(|eq| eq_at(st, eq)) else {
-            continue;
-        };
-        let h = mk::var(st, x);
-        out.push(Along { level, ty, t, v, h });
-    }
-    out
 }
 
 /// The facts a join point keeps of its listed places' values
@@ -5809,7 +5729,7 @@ mod comparison_tests {
     }
 
     #[test]
-    fn written_rewrite_keeps_the_carrier_universe_in_both_directions() {
+    fn a_join_value_keeps_the_carrier_universe_in_both_directions() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let ty = T::Sort { u: 1 };
@@ -5821,12 +5741,15 @@ mod comparison_tests {
                 ("x".into(), prop(st, &ty)),
                 ("y".into(), prop(st, &ty)),
                 ("P".into(), prop(st, &pred)),
-                ("$rewrite0".into(), prop(st, &eq)),
+                (
+                    format!("{}0.eq", super::super::common::PLACEHOLDER),
+                    prop(st, &eq),
+                ),
                 ("given".into(), prop(st, &at(source))),
             ];
             let goal = id(st, &at(target));
             let ty = super::prop(goal);
-            let mut eqs = rewrites(st, &l);
+            let mut eqs = join_values(st, &l, goal);
             let proof = along(&k, st, &l, goal, &eqs, "$test:").unwrap();
             assert!(has_type(&k, st, &l, proof, &ty));
             eqs[0].level = 1;
@@ -5902,24 +5825,6 @@ mod comparison_tests {
     }
 
     #[test]
-    fn written_proof_must_use_the_named_fact() {
-        let st = &mut c::new_store();
-        let k = c::kernel::Kernel::new(st, c::prelude());
-        let goal = prop(st, &konst("True"));
-        let hole = super::super::holes::written_proof(7);
-        let mut l = vec![
-            ("given".into(), goal.clone()),
-            ("other".into(), goal.clone()),
-            (format!("{WRITTEN_FACT}7.given"), goal.clone()),
-        ];
-        // Automatic search would choose the newer fact instead.
-        let given = id(st, &var("given"));
-        assert_eq!(solve_id(None, hole, &k, st, &l, &goal), Ok(given));
-        l[0].1 = prop(st, &konst("Nat"));
-        assert_eq!(solve_id(None, hole, &k, st, &l, &goal), Err(None));
-    }
-
-    #[test]
     fn order_uses_conversion_and_only_the_visible_conjuncts() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
@@ -5957,13 +5862,13 @@ mod comparison_tests {
         let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let goal = prop(st, &le);
         assert_eq!(
-            solve_id(None, 1, &k, st, &l, &goal),
+            solve_hole(None, &k, st, &l, &goal),
             Err(Some(GaveUp::NotImplied))
         );
         // A failed conjunct runs arithmetic, but does not explain
         // failure at the enclosing conjunction.
         let both = prop(st, &and_prop(le, konst("True")));
-        assert_eq!(solve_id(None, 2, &k, st, &l, &both), Err(None));
+        assert_eq!(solve_hole(None, &k, st, &l, &both), Err(None));
     }
 
     #[test]
@@ -6293,18 +6198,6 @@ mod comparison_tests {
             let target = prop(st, &contract(both, var("y")));
             assert_eq!(stored_comparison(&k, st, &locals, &target), None);
         }
-
-        // A written argument is mandatory even when the stored comparison
-        // shortcut can prove exactly this goal from the other premises.
-        let mut marked = locals.to_vec();
-        marked.push(("unrelated".into(), prop(st, &konst("True"))));
-        marked.push((
-            format!("{WRITTEN_FACT}7.unrelated"),
-            prop(st, &konst("True")),
-        ));
-        assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
-        let hole = super::super::holes::written_proof(7);
-        assert_eq!(solve_id(None, hole, &k, st, &marked, &target), Err(None));
     }
 
     #[test]

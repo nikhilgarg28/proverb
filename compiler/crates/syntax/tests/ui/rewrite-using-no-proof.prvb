@@ -1,5 +1,0 @@
-// RFC 0086: the old `using` is reported even when no proof follows it.
-logic fn no_proof(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
-    rewrite a => b using ;
-    _
-}
