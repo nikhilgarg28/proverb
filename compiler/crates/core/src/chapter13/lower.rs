@@ -20,6 +20,7 @@ use crate::proof_kernel::stored;
 use crate::runtime_model::{Build, ModelOrigin, Moved};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym, View as KernelView};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What lowering needs to know besides the term: the program, for its
@@ -47,7 +48,45 @@ pub struct Memo {
     /// ([`Lower::holds_own_model`]).
     own: FxMap<Shape, bool>,
     moved: Moved,
+    closed: Rc<RefCell<Closed>>,
 }
+
+impl Memo {
+    /// For another scope of the same program and store.
+    pub fn beside(closed: &Rc<RefCell<Closed>>) -> Memo {
+        Memo {
+            closed: closed.clone(),
+            ..Memo::default()
+        }
+    }
+}
+
+/// What the shapes with no variable in them were lowered to, which is the
+/// same under every [`Scope`] of a program: most are the snapshots of types
+/// like `Option<u32>`, which many variables of many scopes have.
+#[derive(Default)]
+pub struct Closed {
+    types: FxMap<Shape, Id>,
+    products: FxMap<Shape, Rc<Product>>,
+    payloads: FxMap<Shape, Payloads>,
+}
+
+impl Closed {
+    /// Forget what is not among the first `nodes` of the store.
+    pub fn keep(&mut self, nodes: u32) {
+        let kept = |id: &Id| id.0 < nodes;
+        self.types.retain(|s, t| kept(&s.0) && kept(t));
+        self.products.retain(|s, p| {
+            let mut parts = p.types.iter().chain(&p.families).chain([&p.unit]);
+            kept(&s.0) && parts.all(kept)
+        });
+        self.payloads
+            .retain(|s, p| kept(&s.0) && p.iter().flatten().all(kept));
+    }
+}
+
+/// The types of the components of each variant's payload.
+type Payloads = Rc<[Vec<Id>]>;
 
 /// The binders a part is under inside the term being lowered, by number:
 /// the same shapes, outermost first, have the same number.
@@ -166,6 +205,12 @@ impl Lower<'_> {
             st: self.st,
             moved: &mut self.memo.moved,
         }
+    }
+
+    /// Whether `s` means the same wherever it stands.
+    fn closed(&self, s: Shape) -> bool {
+        let info = self.st.info(s.0);
+        info.closed() && !info.has_var()
     }
 
     /// The name and the fields of a record shape; `None` for another shape.
@@ -378,9 +423,15 @@ impl Lower<'_> {
             return Err("a struct value of a type that is not a struct".into());
         };
         if self.plain(&fields) {
+            let closed = self.closed(s);
             let key = (s, at, k);
-            if let Some(p) = self.memo.products.get(&key) {
-                return Ok(RecordTypes::Plain(Rc::clone(p)));
+            let found = if closed {
+                self.memo.closed.borrow().products.get(&s).cloned()
+            } else {
+                self.memo.products.get(&key).cloned()
+            };
+            if let Some(p) = found {
+                return Ok(RecordTypes::Plain(p));
             }
             let types = self.shapes(at, k, &fields)?;
             let (tail, unit) = self.marker(name)?;
@@ -390,7 +441,11 @@ impl Lower<'_> {
                 families,
                 unit,
             });
-            self.memo.products.insert(key, Rc::clone(&p));
+            if closed {
+                self.memo.closed.borrow_mut().products.insert(s, p.clone());
+            } else {
+                self.memo.products.insert(key, p.clone());
+            }
             return Ok(RecordTypes::Plain(p));
         }
         // field `j`'s type is under the `j` field binders before it
@@ -507,7 +562,7 @@ impl Lower<'_> {
                     .iter()
                     .position(|e| e.0 == v)
                     .ok_or_else(|| format!("no variant {}", self.st.name(v)))?;
-                let payloads = self.payloads(at, &variants)?;
+                let payloads = self.payloads(at, s)?;
                 let values = self.tms(at, &self.st.tms_items(values))?;
                 self.build().enum_payload_value(&payloads, i, &values)?
             }
@@ -520,10 +575,10 @@ impl Lower<'_> {
             }
             View::ShapeTy { s } => self.shape(at, s)?,
             View::Cases { s, t, r, u, arms } => {
-                let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
+                let ShapeView::Enum { .. } = self.st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
-                let payloads = self.payloads(at, &self.st.parts_items(variants))?;
+                let payloads = self.payloads(at, s)?;
                 let arms = self.tms(at, &self.st.tms_items(arms))?;
                 let family = self.tm(at, r)?;
                 let value = self.tm(at, t)?;
@@ -673,6 +728,19 @@ impl Lower<'_> {
 
     /// The type of the snapshots of shape `s`.
     fn shape(&mut self, at: Under, s: Shape) -> Result<Id, String> {
+        if !self.closed(s) {
+            return self.shape_in(at, s);
+        }
+        let found = self.memo.closed.borrow().types.get(&s).copied();
+        if let Some(t) = found {
+            return Ok(t);
+        }
+        let t = self.shape_in(at, s)?;
+        self.memo.closed.borrow_mut().types.insert(s, t);
+        Ok(t)
+    }
+
+    fn shape_in(&mut self, at: Under, s: Shape) -> Result<Id, String> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => self.tm(at, r#type),
             ShapeView::Record { name, fields } => {
@@ -685,8 +753,8 @@ impl Lower<'_> {
                 let types = self.shapes(at, At::HERE, &fields)?;
                 self.build().product_type(&types, tail)
             }
-            ShapeView::Enum { variants, .. } => {
-                let payloads = self.payloads(at, &self.st.parts_items(variants))?;
+            ShapeView::Enum { .. } => {
+                let payloads = self.payloads(at, s)?;
                 self.build().enum_payload_type(&payloads)
             }
         }
@@ -791,9 +859,20 @@ impl Lower<'_> {
         (mk::as_const(st, head) == Some("List")).then_some(e)
     }
 
-    /// The types of each variant's payload's components.
-    fn payloads(&mut self, at: Under, variants: &[(Sym, Shape)]) -> Result<Vec<Vec<Id>>, String> {
-        variants
+    /// The payloads of the enum shape `s`; none for another shape.
+    fn payloads(&mut self, at: Under, s: Shape) -> Result<Payloads, String> {
+        let closed = self.closed(s);
+        if closed {
+            let found = self.memo.closed.borrow().payloads.get(&s).cloned();
+            if let Some(payloads) = found {
+                return Ok(payloads);
+            }
+        }
+        let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
+            return Ok([].into());
+        };
+        let variants = self.st.parts_items(variants);
+        let payloads: Payloads = variants
             .iter()
             .map(|e| {
                 let Some((_, fields)) = self.record(e.1) else {
@@ -804,7 +883,12 @@ impl Lower<'_> {
                 }
                 self.shapes(at, At::HERE, &fields)
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if closed {
+            let known = &mut self.memo.closed.borrow_mut().payloads;
+            known.insert(s, payloads.clone());
+        }
+        Ok(payloads)
     }
 
     /// No field is a proof or mentions a field before it: the record's

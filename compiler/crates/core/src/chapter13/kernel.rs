@@ -13,7 +13,7 @@
 
 use super::context::RProj;
 use super::lookup::declared;
-use super::lower::{Memo, Scope, lower_id, lower_ty_id};
+use super::lower::{Closed, Memo, Scope, lower_id, lower_ty_id};
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Ev, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm,
@@ -1989,6 +1989,8 @@ struct Telescope {
     /// table goes when its telescope does; what the store's lineage no
     /// longer keeps goes from all of them.
     ids: Vec<Ids>,
+    /// What was lowered whatever the telescope.
+    closed: Rc<RefCell<Closed>>,
     lineage: Vec<proverb_store::terms::Layer>,
 }
 
@@ -5537,8 +5539,9 @@ impl<'p> Kernel<'p> {
             let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
             for ids in &mut tele.ids {
                 ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-                ids.memo = Memo::default();
+                ids.memo = Memo::beside(&tele.closed);
             }
+            tele.closed.borrow_mut().keep(nodes);
         }
         tele.lineage = lineage;
         tele.full.truncate(p);
@@ -5556,7 +5559,8 @@ impl<'p> Kernel<'p> {
             };
             let before = tele.full.len() - 1;
             if tele.ids.len() <= before {
-                tele.ids.resize_with(before + 1, Ids::default);
+                tele.ids
+                    .resize_with(before + 1, || Ids::beside(&tele.closed));
             }
             let memo = &mut tele.ids[before].memo;
             if let Ok(t) = lower_ty_id(st, &scope, memo, a) {
@@ -5576,7 +5580,7 @@ impl<'p> Kernel<'p> {
             }
             let at = tele.full.len();
             if tele.ids.len() <= at {
-                tele.ids.resize_with(at + 1, Ids::default);
+                tele.ids.resize_with(at + 1, || Ids::beside(&tele.closed));
             }
             let scope = Scope {
                 program,
@@ -6952,6 +6956,15 @@ struct Ids {
     /// By Core id, those the kernel took in.
     taken: std::collections::HashMap<Tm, Id>,
     memo: Memo,
+}
+
+impl Ids {
+    fn beside(closed: &Rc<RefCell<Closed>>) -> Ids {
+        Ids {
+            memo: Memo::beside(closed),
+            ..Ids::default()
+        }
+    }
 }
 
 /// `t` lowered and interned under the kept telescope, once per telescope.

@@ -172,10 +172,22 @@ fn ops(t: u32) -> Option<[Op; 3]> {
 }
 
 /// A node: a tag and three operands, unused ones zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Node {
     pub tag: u32,
     pub ops: [u32; 3],
+}
+
+/// Making a term is mostly looking its nodes up, so the four words go in at
+/// once: both halves of the product depend on all of them.
+impl std::hash::Hash for Node {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let [a, b, c] = self.ops;
+        let pair = |low: u32, high: u32| u64::from(low) | u64::from(high) << 32;
+        let product = u128::from(pair(self.tag, a) ^ 0x9e37_79b9_7f4a_7c15)
+            * u128::from(pair(b, c) ^ 0xd1b5_4a32_d192_ed03);
+        state.write_u64(product as u64 ^ (product >> 64) as u64);
+    }
 }
 
 impl Node {
@@ -530,10 +542,12 @@ impl Frozen {
         };
         start..end
     }
-    fn list(&self, i: u32) -> Vec<u32> {
+    fn list_items(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
         self.list_range(i)
             .map(|k| self.word(self.l.list_data + 4 * k))
-            .collect()
+    }
+    fn list(&self, i: u32) -> Vec<u32> {
+        self.list_items(i).collect()
     }
     /// Probe index `which` for an entry `is` accepts, from `hash`.
     fn probe(&self, which: usize, hash: u64, is: impl Fn(u32) -> bool) -> Option<u32> {
@@ -554,10 +568,14 @@ impl Frozen {
         self.probe(0, fnv(n.bytes()), |i| self.node(i) == *n)
     }
     fn find_name(&self, s: &str) -> Option<u32> {
-        self.probe(1, fnv(s.bytes()), |i| self.name(i) == s)
+        self.probe(1, fnv(s.bytes()), |i| {
+            self.b()[self.name_range(i)] == *s.as_bytes()
+        })
     }
     fn find_list(&self, items: &[u32]) -> Option<u32> {
-        self.probe(2, list_hash(items), |i| self.list(i) == items)
+        self.probe(2, list_hash(items), |i| {
+            self.list_items(i).eq(items.iter().copied())
+        })
     }
 
     /// The hash of entry `i` of index `which`.
@@ -1061,21 +1079,26 @@ impl Store {
         )
     }
 
+    // Each thing is in one layer only, and mostly it was made not long ago.
+    // So the search begins with this layer.
+
     fn find_node(&self, n: &Node) -> Option<u32> {
+        if let Some(&own) = self.index.get(n) {
+            return Some(own);
+        }
         // What stands on something of this layer is not below it.
         let base = self.base.as_ref().filter(|_| n.within(self.base_counts));
-        let below = base.and_then(|b| b.find_node(n));
-        below.or_else(|| self.index.get(n).copied())
+        base?.find_node(n)
     }
 
     fn find_name(&self, name: &str) -> Option<u32> {
-        let below = self.base.as_ref().and_then(|b| b.find_name(name));
-        below.or_else(|| self.name_index.get(name).copied())
+        let own = self.name_index.get(name).copied();
+        own.or_else(|| self.base.as_ref()?.find_name(name))
     }
 
     fn find_list(&self, items: &[u32]) -> Option<u32> {
-        let below = self.base.as_ref().and_then(|b| b.find_list(items));
-        below.or_else(|| self.list_index.get(items).copied())
+        let own = self.list_index.get(items).copied();
+        own.or_else(|| self.base.as_ref()?.find_list(items))
     }
 
     /// How many nodes the store holds, with its base's.
