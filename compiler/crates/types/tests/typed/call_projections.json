@@ -82,9 +82,9 @@
     "call_projections::impl#0c75aebe1a8892fce2e3a364e0e6369a98d515b27e74b378e32a61180a65828f",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
+    "call_projections::impl#0c75aebe1a8892fce2e3a364e0e6369a98d515b27e74b378e32a61180a65828f::step",
     "std::perm::Fungible",
-    "std::perm::impl#09897fefe4a7494a100e8b603617101e760673bb2b51c2841dc16058e73c3493"
+    "std::perm::impl#0d256b3d377fa178d76a6a7313d3d354f4164bd8e62ed628e21446026f89bf60"
   ],
   "file": 27,
   "module": "call_projections",

@@ -928,7 +928,7 @@ def flipCase (ps : List (String × Ty)) (facts : List (KTm × KTm)) (expect : St
 /-- The structural model of a value (`KTm.model`) is not its model when it
 is modeled through a struct with its own model, wherever that struct is. -/
 def ownModelCases : List TraitCase :=
-  let flip : Ty := .named "Flip" [] []
+  let flip : Ty := .named "Flip" [] [] []
   let bools := Shape.record "Flip" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy)])
   let tup (Ms : List KTm) := KTm.shapeTy (positional "()" (Ms.map .scalar))
   let at_ (T : Ty) (M : KTm) (name : String) (swapped : Bool := false)
@@ -951,8 +951,8 @@ def ownModelCases : List TraitCase :=
   at_ (.tuple [flip, .bool]) (tup [.shapeTy bools, boolTy]) (swapped := true)
     "a tuple whose model type is its snapshot type, with a struct" ++
   at_ (.array flip (.lit 2)) (listTy (c "Pair")) "an array of structs" ++
-  (at_ (.named "Hold" [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
-  (at_ (.named "Some1" [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
+  (at_ (.named "Hold" [] [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
+  (at_ (.named "Some1" [] [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
 
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
