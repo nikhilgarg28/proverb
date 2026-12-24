@@ -9,7 +9,7 @@
 
 use foundation::logical::{List, Nat, Snap, append, get, len, set};
 use foundation::mem::{layout_align, layout_size};
-use std::alloc::{Allocator, Global};
+use std::alloc::{Allocator, Global, Issuer};
 use std::perm::{Abort, Heap};
 
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
@@ -91,6 +91,22 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         )
         gives(@(Vec::elems(snap!(v)) === List::Nil));
 
+    // The vector without its allocator's type, and back. `id` is another
+    // name for the allocator.
+    pub fn into_parts(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(
+            @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
+            @(Parts::is_from(snap!(p), id)),
+        );
+
+    pub fn from_parts(
+        p: Parts<T>,
+        id: Issuer,
+        kept: @(Parts::is_from(snap!(p), id)),
+        named: @(A::id() === id),
+    ) -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === Parts::elems(snap!(p))));
+
     // Ends an empty vector and gives its block back. `drop` will do this
     // after dropping the elements, once it may take `needs`.
     pub fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil));
@@ -114,4 +130,24 @@ impl<T: ?Discard> Vec<T, Global> {
 impl<T, A: ?Discard + Allocator> Vec<T, A> {
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
+}
+
+// A vector whose type does not say which allocator its block is from. A
+// proof does (`is_from`), and only as a `Vec` over that allocator can it grow
+// or give the block back.
+#[derive(!Discard)]
+pub struct Parts<T: ?Discard> {
+    ..,
+}
+
+impl<T: ?Discard> Parts<T> {
+    // The elements, in order.
+    pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
+
+    // The block, if it has one, is from the allocator `id`.
+    pub logic fn is_from(p: Snap<Self>, id: Issuer) -> Prop;
+
+    // No elements and no block, for the allocator `id`.
+    pub fn new(id: Issuer) -> (p: Self)
+        gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)));
 }

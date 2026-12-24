@@ -54,6 +54,11 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
+    assert_source_returns_42(include_str!("source-runs/arena-pages.prvb"));
+}
+
+#[test]
 fn an_arena_on_a_static_page_grows_into_the_heap_and_gives_the_page_back() {
     assert_source_returns_42(include_str!("source-runs/arena-on-static.prvb"));
 }
@@ -205,16 +210,12 @@ fn a_constant_is_rewritten_beside_a_result_whose_type_names_it() {
 #[test]
 fn a_block_goes_back_to_the_arena_that_lent_it() {
     let text = r#"
-use foundation::logical::Nat;
-use foundation::mem::{Loc, is_pow2, pow2_is_pow2};
+use foundation::mem::{is_pow2, pow2_is_pow2};
 use std::alloc::Allocator;
 use std::arena::{Arena, ArenaKey};
 use std::perm::Heap;
 
-fn lend_and_return<k: ArenaKey, j: ArenaKey, page: Loc, room: Nat>(
-    one: &mut Arena<k, page, room>,
-    two: &mut Arena<j, page, room>,
-)
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
     needs(&Heap)
 {
     let power: @(is_pow2(4)) = pow2_is_pow2(2);
