@@ -2,7 +2,8 @@
 //! with them. Their identities do not. Reuse across revisions also requires
 //! validating the definition, target, specialization and other inputs.
 use super::{
-    Checked13, Cx, Instance, InstanceKey, Policy, Specialization, Table, body, c, link, unsupported,
+    Checked13, Cx, Instance, InstanceKey, Key, Policy, Specialization, Table, body, c, link,
+    unsupported,
 };
 use crate::{Function, Program, Result};
 use std::collections::HashSet;
@@ -64,11 +65,7 @@ impl Instance {
         {
             return None;
         }
-        Some(Self {
-            name: name.into(),
-            types: vec![],
-            key: InstanceKey::root(name),
-        })
+        Some(Self::new(name, vec![], InstanceKey::root(name)))
     }
 }
 
@@ -183,8 +180,8 @@ impl<'p> Erasure<'p> {
 impl<'e, 'p> Request<'e, 'p> {
     /// Canonical, structured runtime identity, independent of the order
     /// in which this instance was discovered and the spelling of IR types.
-    pub fn identity(&self) -> &InstanceKey {
-        &self.instance.key
+    pub fn identity(&self) -> Key {
+        self.instance.key
     }
     /// Link this instance at slot zero with just its transitive imports.
     /// This is a projection of a checked revision, not the batch erasure
@@ -312,7 +309,7 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
             DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
             DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
             DataRef::Members(bound, t) => {
-                let table = Table::Members(bound.clone());
+                let table = Table::Members(bound.clone().into());
                 super::data::table(cx, &table, t, cx.rty(t)?)?
             }
         };
@@ -356,7 +353,7 @@ mod tests {
             let mut bound = c::Bound::new("Trait");
             bound.indices.push(c::terms::mk::nat(&mut st, value));
             assert_eq!(c::print::bound(&st, &bound), "Trait");
-            DataKey::members(&st, RuntimeType::Bool, &bound).unwrap()
+            DataKey::members(&st, RuntimeType::bool(), &bound).unwrap()
         };
         assert_eq!(key(false, 9261), key(true, 9261));
         assert_ne!(key(false, 9261), key(false, 9262));

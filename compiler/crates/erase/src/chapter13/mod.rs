@@ -39,12 +39,13 @@ mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
-pub use ty::RTy as RuntimeType;
+pub use ty::{RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::intern::FxMap;
+use proverb_core::intern::{FxMap, Interned, Interner, Name};
+use std::sync::Arc;
 
 use crate::{Error, ErrorKind, Program, Result};
 
@@ -254,10 +255,7 @@ impl<'p> Cx<'p> {
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
-        ty::RTy::Size {
-            bits: self.target.pointer_width.bits(),
-            signed: false,
-        }
+        ty::RTy::size(self.target.pointer_width.bits(), false)
     }
 
     /// The `usize` constant `n` (a `u32` one on a 32-bit target, as every
@@ -291,13 +289,9 @@ impl<'p> Cx<'p> {
         };
         for decl in &p.statics {
             let storage = match &decl.init {
-                c::Const::Str { value } => ty::RTy::Array(
-                    Box::new(ty::RTy::Int {
-                        bits: 8,
-                        signed: false,
-                    }),
-                    value.len() as u64,
-                ),
+                c::Const::Str { value } => {
+                    ty::RTy::array(ty::RTy::int(8, false), value.len() as u64)
+                }
                 _ => cx.rty(&decl.ty)?,
             };
             if storage.is_runtime() {
@@ -460,16 +454,24 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
 /// A runtime function at closed type arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Instance {
-    pub(crate) name: String,
-    pub(crate) types: Vec<c::Ty>,
-    pub(crate) key: InstanceKey,
+    pub(crate) name: Name,
+    pub(crate) types: Arc<[c::Ty]>,
+    pub(crate) key: Key,
 }
 
 impl Instance {
+    fn new(name: &str, types: Vec<c::Ty>, key: impl Into<Key>) -> Self {
+        Self {
+            name: name.into(),
+            types: types.into(),
+            key: key.into(),
+        }
+    }
+
     /// The names of the declarations that it is an instance at, or of.
     fn names(&self, each: mentions::Visit<'_>) {
         self.types.iter().for_each(|t| ty::names(t, each));
-        match &self.key {
+        match &*self.key {
             InstanceKey::Thunk { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
             | InstanceKey::SharedNamedGlue(name) => each(name),
@@ -487,32 +489,42 @@ impl Instance {
 /// store IDs and the position of a method in its table. An adapter and
 /// a specialized definition implement the same externally callable symbol.
 /// Artifact validity also depends on policy, layout and the checked inputs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum InstanceKey {
     Function {
-        name: String,
+        name: Name,
         arguments: Vec<RuntimeType>,
     },
-    Shared(String),
+    Shared(Name),
     /// A closed receiver and the exact type arguments used in dispatch.
     /// The bound's logical indices do not select a runtime implementation.
     Thunk {
-        r#trait: String,
-        member: String,
-        receiver: Box<RuntimeType>,
+        r#trait: Name,
+        member: Name,
+        receiver: RuntimeType,
         arguments: Vec<u8>,
     },
     /// The entry of a member that nothing in the program calls through a
     /// table. One per member stands in every table of the trait.
     Uncalled {
-        r#trait: String,
-        member: String,
+        r#trait: Name,
+        member: Name,
     },
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(String),
+    SharedNamedGlue(Name),
     SharedTupleGlue(usize),
+}
+
+/// The one copy of a key, by which instances are compared.
+pub type Key = Interned<InstanceKey>;
+
+impl From<InstanceKey> for Key {
+    fn from(key: InstanceKey) -> Self {
+        static KEYS: Interner<InstanceKey> = Interner::new();
+        KEYS.intern(key)
+    }
 }
 
 impl InstanceKey {
@@ -564,7 +576,7 @@ impl InstanceKey {
 /// arguments (`core.check.trait`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Table {
-    Members(c::Bound),
+    Members(Arc<c::Bound>),
     Record,
 }
 

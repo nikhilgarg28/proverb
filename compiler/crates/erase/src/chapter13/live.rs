@@ -3,12 +3,12 @@
 use super::limits::limits;
 use super::mentions::Mentions;
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Policy,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Policy,
     body::{Data, LocalSlots, Lowered},
     c, link, rejected,
 };
 use crate::{Program, Result};
-use proverb_core::intern::{FxMap, FxSet};
+use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::{BTreeMap, HashSet};
@@ -41,7 +41,7 @@ pub struct LibraryInstances {
 struct Published {
     structs: Vec<c::StructDecl>,
     enums: Vec<c::EnumDecl>,
-    entries: FxMap<InstanceKey, Arc<Unlinked>>,
+    entries: FxMap<Key, Arc<Unlinked>>,
     closed: bool,
 }
 
@@ -57,7 +57,7 @@ impl Published {
     // A closed library needs no client to lower any of its concrete
     // roots. Check the complete import graph in the filtered publication,
     // including exact logical inputs. Decline witness recipes for now.
-    fn covers(base: &c::Program, entries: &FxMap<InstanceKey, Arc<Unlinked>>) -> bool {
+    fn covers(base: &c::Program, entries: &FxMap<Key, Arc<Unlinked>>) -> bool {
         let mut pending: Vec<_> = base
             .fns
             .iter()
@@ -100,7 +100,7 @@ impl Extension<'_> {
                     .all(|(_, ts)| ts.iter().all(store_independent))
         })
     }
-    fn publish(&self, entries: impl FnOnce() -> FxMap<InstanceKey, Arc<Unlinked>>) {
+    fn publish(&self, entries: impl FnOnce() -> FxMap<Key, Arc<Unlinked>>) {
         self.cache.instances.get_or_init(|| {
             let entries = entries();
             Published {
@@ -200,7 +200,7 @@ impl LibraryInstances {
                 super::body::Data::Table(_) => true,
             })
             && matches!(
-                input.key,
+                *input.key,
                 InstanceKey::Function { .. } | InstanceKey::Shared(_)
             )
             && input.types.iter().all(store_independent)
@@ -259,7 +259,7 @@ impl LibraryInstances {
             },
             |_, source| match source {
                 Source::Candidate(entry) => {
-                    pending.insert(entry.input.key.clone(), entry);
+                    pending.insert(entry.input.key, entry);
                 }
                 Source::Hit(_) => hits += 1,
                 Source::Local(_) => {}
@@ -381,7 +381,7 @@ struct Snapshot {
     // Same order as ir.functions, with none in a vacant slot. One source
     // body can own multiple specializations and a shared body.
     slots: Vec<Option<Entry>>,
-    by_name: FxMap<String, Vec<usize>>,
+    by_name: FxMap<Name, Vec<usize>>,
     readers: Readers,
     /// The slots of the functions made for a type or a trait.
     mentions: Mentions<usize>,
@@ -428,7 +428,7 @@ impl Snapshot {
             .iter()
             .chain(constraints)
             .chain(declared)
-            .filter_map(|name| self.by_name.get(name))
+            .filter_map(|name| self.by_name.get(&Name::new(name)))
             .flatten()
             .copied()
             .chain(self.readers.of_changed(signatures))
@@ -531,13 +531,13 @@ impl Snapshot {
                     slots: l,
                     reads,
                 } = body;
-                let imports = linker.discover(&l, None, pending)?;
-                let function = linker.relocate(slot, function, &l, None, &imports)?;
+                let imports = linker.discover(&l, pending)?;
+                let function = linker.relocate(slot, function, &l, &imports)?;
                 let entry = Entry::new(input, reads, &l);
                 lowered += 1;
                 let new = affected.binary_search(&slot).is_err();
                 if new {
-                    let slots = by_name.entry(entry.input.name.clone()).or_default();
+                    let slots = by_name.entry(entry.input.name).or_default();
                     slots.push(slot);
                     mentions.add(&slot, |each| entry.input.names(each));
                 }
@@ -637,14 +637,14 @@ impl Snapshot {
         gone: impl Fn(&InstanceKey) -> bool,
         removed: &mut Vec<usize>,
     ) {
-        let Some(all) = self.by_name.get_mut(name) else {
+        let Some(all) = self.by_name.get_mut(&Name::new(name)) else {
             return;
         };
         all.retain(|&i| {
             // A table's entries can have the name of a function too.
             let entry = self.slots[i].as_ref().expect("a function");
             let key = &entry.input.key;
-            let own = matches!(key, InstanceKey::Function { .. } | InstanceKey::Shared(_));
+            let own = matches!(**key, InstanceKey::Function { .. } | InstanceKey::Shared(_));
             if !own || !gone(key) {
                 return true;
             }
@@ -816,7 +816,7 @@ impl<C> LiveSession<C> {
     /// The position in `ir` of the function of this name, if it is the
     /// program that this session linked last.
     pub fn position(&self, ir: &Program, name: &str) -> Option<usize> {
-        let slots = self.link.last.as_ref()?.by_name.get(name)?;
+        let slots = self.link.last.as_ref()?.by_name.get(&Name::new(name))?;
         let named = |i: &usize| ir.functions.get(*i).is_some_and(|f| f.name == name);
         slots.iter().copied().find(named)
     }
@@ -1063,7 +1063,7 @@ impl<'p> PendingRevision<'_, 'p> {
         drop(last);
         let mut published = FxMap::default();
         let mut slots = vec![];
-        let mut by_name = FxMap::<String, Vec<usize>>::default();
+        let mut by_name = FxMap::<Name, Vec<usize>>::default();
         let mut readers = Readers::default();
         let mut mentions = Mentions::default();
         let mut retained_instances = 0;
@@ -1108,12 +1108,12 @@ impl<'p> PendingRevision<'_, 'p> {
                         let body = &old.body;
                         let entry = Entry::new(old.input.clone(), body.reads.clone(), &body.slots);
                         if !hit {
-                            published.insert(old.input.key.clone(), old);
+                            published.insert(old.input.key, old);
                         }
                         entry
                     }
                 };
-                let name = entry.input.name.clone();
+                let name = entry.input.name;
                 by_name.entry(name).or_default().push(slot);
                 readers.add(slot, &entry);
                 mentions.add(&slot, |each| entry.input.names(each));

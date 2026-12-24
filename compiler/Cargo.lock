@@ -1212,6 +1212,7 @@ name = "proverb-core"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "hashbrown 0.16.1",
  "num-bigint",
  "num-traits",
  "postcard",

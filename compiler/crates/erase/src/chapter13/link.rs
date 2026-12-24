@@ -5,18 +5,17 @@
 
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxMap, FxSet, hash_of};
+use proverb_core::intern::{FxMap, FxSet, Name, hash_of};
 use proverb_work::Pending;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data;
 use super::mentions::Mentions;
-use super::ty::RTy;
+use super::ty::{RTy, RTyKind};
 use super::{
-    Compile, Cx, Entries, Instance, InstanceKey, Policy, Table, runtime_members, trait_decl,
+    Compile, Cx, Entries, Instance, InstanceKey, Key, Policy, Table, runtime_members, trait_decl,
     unsupported,
 };
 use crate::Result;
@@ -28,10 +27,10 @@ pub(super) fn shard(inst: &Instance) -> u8 {
 
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
-        && matches!(inst.key, InstanceKey::Function { .. })
+        && matches!(*inst.key, InstanceKey::Function { .. })
         && policy.specialization.compile(cx, &inst.name) == Compile::Shared;
     let mut item = lower(cx, inst, shared).map_err(|mut e| {
-        e.function = Some(inst.name.clone());
+        e.function = Some(inst.name.to_string());
         e
     })?;
     if item
@@ -46,7 +45,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
     slots.receivers = (slots.tables.iter())
         .map(|(_, t)| cx.rty(t))
         .collect::<Result<_>>()?;
-    if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
+    if !matches!(&*inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
     }
     Ok(item)
@@ -101,7 +100,7 @@ pub(super) struct Index {
     types: FxMap<RTy, TypeId>,
     typed: Mentions<RTy>,
     nodes: FxMap<Type, TypeId>,
-    functions: FxMap<InstanceKey, usize>,
+    functions: FxMap<Key, usize>,
     /// The function slots given out so far, vacant ones included.
     slots: usize,
     vacant: Vec<usize>,
@@ -116,12 +115,12 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub fn function(&self, key: &InstanceKey) -> Option<usize> {
+    pub fn function(&self, key: &Key) -> Option<usize> {
         self.functions.get(key).copied()
     }
 
     fn set(&mut self, t: &RTy, id: TypeId) {
-        self.types.insert(t.clone(), id);
+        self.types.insert(*t, id);
         self.typed.add(t, |each| t.names(each));
     }
 
@@ -140,10 +139,10 @@ impl Index {
 
     /// Forget a function that nothing refers to any more. Its slot stays
     /// empty until [`Index::reuse`] hands it on.
-    pub fn remove(&mut self, key: &InstanceKey) {
+    pub fn remove(&mut self, key: &Key) {
         self.functions.remove(key);
-        if let InstanceKey::Uncalled { r#trait, member } = key
-            && let Some(family) = self.families.get_mut(r#trait)
+        if let InstanceKey::Uncalled { r#trait, member } = &**key
+            && let Some(family) = self.families.get_mut(&**r#trait)
             && let Some(at) = family.members.iter().position(|name| name == member)
         {
             family.uncalled[at] = None;
@@ -218,7 +217,7 @@ impl Index {
     }
 
     /// The slot of the function `key`, and whether it is a new one.
-    fn slot(&mut self, key: &InstanceKey) -> (usize, bool) {
+    fn slot(&mut self, key: &Key) -> (usize, bool) {
         if let Some(slot) = self.function(key) {
             return (slot, false);
         }
@@ -226,7 +225,7 @@ impl Index {
             self.slots += 1;
             self.slots - 1
         });
-        self.functions.insert(key.clone(), slot);
+        self.functions.insert(*key, slot);
         (slot, true)
     }
 }
@@ -242,7 +241,7 @@ pub(super) struct Forgotten {
 /// once some reachable body calls that member through a table, in whichever
 /// order the two are met.
 struct Family {
-    members: Vec<String>,
+    members: Vec<Name>,
     called: Vec<bool>,
     /// The function that stands for each member that is not called, once a
     /// table has it.
@@ -255,7 +254,7 @@ impl Family {
     fn new(cx: &Cx<'_>, name: &str, entries: Entries) -> Result<Self> {
         let members: Vec<_> = runtime_members(cx, name)?
             .into_iter()
-            .map(|(member, _)| member.clone())
+            .map(|(member, _)| member.as_str().into())
             .collect();
         Ok(Self {
             called: vec![entries == Entries::All; members.len()],
@@ -275,12 +274,12 @@ struct Drawing {
 impl Drawing {
     fn new(cx: &Cx<'_>, table: &Table, t: &Ty, rt: &RTy) -> Result<Self> {
         let key = match table {
-            Table::Record => super::DataKey::Record(rt.clone()),
-            Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+            Table::Record => super::DataKey::Record(*rt),
+            Table::Members(b) => super::DataKey::members(cx.st, *rt, b)?,
         };
         Ok(Self {
             symbol: key.symbol(),
-            recipe: data::table(cx, table, t, rt.clone())?,
+            recipe: data::table(cx, table, t, *rt)?,
         })
     }
 }
@@ -301,10 +300,7 @@ impl Drawings {
             let mut value = slot.lock().unwrap();
             {
                 let mut made = self.0.lock().unwrap();
-                if !made.contains_key(rt) {
-                    made.insert(rt.clone(), vec![]);
-                }
-                let made = made.get_mut(rt).expect("a receiver");
+                let made = made.entry(*rt).or_default();
                 if made.iter().any(|(other, _)| other == table) {
                     continue;
                 }
@@ -321,80 +317,6 @@ impl Drawings {
             slot.clone()
         };
         slot.lock().unwrap().take()
-    }
-}
-
-/// Equal values get the same number, on whichever threads they are met. The
-/// numbers are dense, but which value has which depends on the threads.
-struct Numbers<T> {
-    shards: [Mutex<FxMap<T, u32>>; 16],
-    next: AtomicU32,
-}
-
-impl<T> Default for Numbers<T> {
-    fn default() -> Self {
-        Self {
-            shards: Default::default(),
-            next: AtomicU32::new(0),
-        }
-    }
-}
-
-impl<T: Clone + Eq + std::hash::Hash> Numbers<T> {
-    fn of(&self, value: &T) -> u32 {
-        let shard = (hash_of(value) >> 60) as usize;
-        let mut shard = self.shards[shard].lock().unwrap();
-        if let Some(&number) = shard.get(value) {
-            return number;
-        }
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        shard.insert(value.clone(), number);
-        number
-    }
-}
-
-/// What the workers of one pass share. The collector is a single thread, so
-/// they do all that does not depend on the order of the bodies: they make
-/// the tables, and compare types and functions with those of other bodies.
-#[derive(Default)]
-struct Shared {
-    drawings: Drawings,
-    types: Numbers<RTy>,
-    functions: Numbers<InstanceKey>,
-}
-
-/// The numbers of what one body refers to, in the order of its own tables.
-pub(super) struct Numbered {
-    types: Vec<u32>,
-    callees: Vec<u32>,
-}
-
-impl Shared {
-    fn prepare(&self, cx: &Cx<'_>, l: &LocalSlots) -> Numbered {
-        self.drawings.make(cx, l);
-        let types = l.types.iter().map(|t| self.types.of(t));
-        let callees = l.callees.iter().map(|f| self.functions.of(&f.key));
-        Numbered {
-            types: types.collect(),
-            callees: callees.collect(),
-        }
-    }
-}
-
-/// What the collector found for each number so far.
-struct Found<T>(Vec<Option<T>>);
-
-impl<T: Copy> Found<T> {
-    fn get(&self, number: u32) -> Option<T> {
-        self.0.get(number as usize).copied().flatten()
-    }
-
-    fn set(&mut self, number: u32, value: T) {
-        let at = number as usize;
-        if self.0.len() <= at {
-            self.0.resize(at + 1, None);
-        }
-        self.0[at] = Some(value);
     }
 }
 
@@ -415,10 +337,10 @@ pub(super) fn link_with<M: Send>(
         target: Some(cx.target),
         ..Program::default()
     });
-    let shared = Shared::default();
+    let drawings = Drawings::default();
     let alone = proverb_work::workers(plan.schedule.threads) == 1;
     let mut linker = Linker::new(cx, entries, &mut index, &mut program);
-    linker.drawings = Some(&shared.drawings);
+    linker.drawings = Some(&drawings);
     linker.scalars();
     let mut jobs = vec![];
     if let Roots::Selected(selected) = roots {
@@ -453,18 +375,19 @@ pub(super) fn link_with<M: Send>(
         jobs.into_iter(),
         |(_, inst)| shard(inst),
         |(_, inst)| inst.key.scheduling_key(plan),
-        |(_, inst)| Some(replay(inst)?.map(|(function, metadata)| (function, metadata, None))),
+        |(_, inst)| replay(inst),
         |(_, inst)| {
             let (function, metadata) = produce(inst)?;
-            let numbered = (!alone).then(|| shared.prepare(cx, slots_of(&metadata)));
-            Ok((function, metadata, numbered))
+            if !alone {
+                drawings.make(cx, slots_of(&metadata));
+            }
+            Ok((function, metadata))
         },
         |slot, result, pending| {
-            let (function, metadata, numbered) = result?;
-            let numbered = numbered.as_ref();
-            let imports = linker.discover(slots_of(&metadata), numbered, pending)?;
+            let (function, metadata) = result?;
+            let imports = linker.discover(slots_of(&metadata), pending)?;
             if link_error.is_none() {
-                match linker.relocate(slot, function, slots_of(&metadata), numbered, &imports) {
+                match linker.relocate(slot, function, slots_of(&metadata), &imports) {
                     Ok(f) => {
                         retain(slot, metadata);
                         linker.image().functions.push(f);
@@ -506,8 +429,6 @@ pub(super) struct Linker<'a, 'p> {
     index: &'a mut Index,
     program: &'a mut Arc<Program>,
     drawings: Option<&'a Drawings>,
-    numbered_types: Found<Option<TypeId>>,
-    numbered_functions: Found<usize>,
     /// The types of data get their numbers after those of every function.
     data: Vec<(usize, Data)>,
     /// The data of the program as it was that got another value.
@@ -529,8 +450,6 @@ impl<'a, 'p> Linker<'a, 'p> {
             index,
             program,
             drawings: None,
-            numbered_types: Found(vec![]),
-            numbered_functions: Found(vec![]),
             data: vec![],
             changed: Default::default(),
             statics,
@@ -595,24 +514,8 @@ impl<'a, 'p> Linker<'a, 'p> {
     }
 
     /// Ask for what a body refers to.
-    pub fn discover(
-        &mut self,
-        l: &LocalSlots,
-        numbered: Option<&Numbered>,
-        pending: &mut Pending<Job>,
-    ) -> Result<Imports> {
-        let callees = match numbered {
-            None => l.callees.iter().map(|i| self.import(i, pending)).collect(),
-            Some(numbered) => (l.callees.iter().zip(&numbered.callees))
-                .map(|(callee, &number)| {
-                    self.numbered_functions.get(number).unwrap_or_else(|| {
-                        let slot = self.import(callee, pending);
-                        self.numbered_functions.set(number, slot);
-                        slot
-                    })
-                })
-                .collect(),
-        };
+    pub fn discover(&mut self, l: &LocalSlots, pending: &mut Pending<Job>) -> Result<Imports> {
+        let callees = l.callees.iter().map(|i| self.import(i, pending)).collect();
         for (name, member) in &l.members {
             let family = self.family(name)?;
             if std::mem::replace(&mut family.called[*member], true) {
@@ -672,15 +575,10 @@ impl<'a, 'p> Linker<'a, 'p> {
             let family = self.family(members.family())?;
             family.tables.push((slot, members));
         }
-        let (tabled, row) = (&mut self.index.tabled, (rt.clone(), slot));
-        tabled.add(&row, |each| table.names(rt, each));
-        let row = (table.clone(), slot);
-        match self.index.tables.get_mut(rt) {
-            Some(tables) => tables.push(row),
-            None => {
-                self.index.tables.insert(rt.clone(), vec![row]);
-            }
-        }
+        let tabled = &mut self.index.tabled;
+        tabled.add(&(*rt, slot), |each| table.names(rt, each));
+        let tables = self.index.tables.entry(*rt).or_default();
+        tables.push((table.clone(), slot));
         Ok(slot)
     }
 
@@ -734,7 +632,6 @@ impl<'a, 'p> Linker<'a, 'p> {
         slot: usize,
         mut f: Function,
         l: &LocalSlots,
-        numbered: Option<&Numbered>,
         imports: &Imports,
     ) -> Result<Function> {
         if let Some(symbol) = l.generated_symbol
@@ -750,19 +647,8 @@ impl<'a, 'p> Linker<'a, 'p> {
                 super::body::Data::Table(k) => imports.tables[*k],
             })
             .collect();
-        let types = match numbered {
-            None => l.types.iter().map(|t| self.id(t)).collect(),
-            Some(numbered) => (l.types.iter().zip(&numbered.types))
-                .map(|(t, &number)| {
-                    if let Some(id) = self.numbered_types.get(number) {
-                        return Ok(id);
-                    }
-                    let id = self.id(t)?;
-                    self.numbered_types.set(number, id);
-                    Ok(id)
-                })
-                .collect::<Result<Vec<_>>>(),
-        }?;
+        let types = l.types.iter().map(|t| self.id(t));
+        let types = types.collect::<Result<Vec<_>>>()?;
         let globals = &self.program.types;
         let ty = |id: TypeId| -> Result<TypeId> {
             types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
@@ -833,46 +719,51 @@ impl<'a, 'p> Linker<'a, 'p> {
 /// A core type for a runtime type: what is needed to lay it out.
 fn to_ty(t: &RTy) -> Ty {
     let all = |ts: &[RTy]| ts.iter().map(to_ty).collect();
-    match t {
-        RTy::Int { bits, signed } => Ty::Int {
+    match &**t {
+        RTyKind::Int { bits, signed } => Ty::Int {
             width: *bits,
             signed: *signed,
             size: false,
         },
-        RTy::Size { bits, signed } => Ty::Int {
+        RTyKind::Size { bits, signed } => Ty::Int {
             width: *bits,
             signed: *signed,
             size: true,
         },
-        RTy::Bool => Ty::Bool,
-        RTy::Char => Ty::Char,
-        RTy::Float(w) => Ty::Float { width: *w },
-        RTy::Ptr(t) => Ty::Ptr {
+        RTyKind::Bool => Ty::Bool,
+        RTyKind::Char => Ty::Char,
+        RTyKind::Float(w) => Ty::Float { width: *w },
+        RTyKind::Ptr(t) => Ty::Ptr {
             target: Box::new(to_ty(t)),
         },
-        RTy::Array(t, n) => Ty::Array {
+        RTyKind::Array(t, n) => Ty::Array {
             elem: Box::new(to_ty(t)),
             len: c::Len::Lit { n: *n },
         },
-        RTy::Slice(t) => Ty::Slice {
+        RTyKind::Slice(t) => Ty::Slice {
             elem: Box::new(to_ty(t)),
         },
-        RTy::Str => Ty::Str,
-        RTy::Tuple(ts) => Ty::tuple(all(ts)),
-        RTy::Package(payload, groups) => Ty::Any {
+        RTyKind::Str => Ty::Str,
+        RTyKind::Tuple(ts) => Ty::tuple(all(ts)),
+        RTyKind::Package(payload, groups) => Ty::Any {
             binders: groups
                 .iter()
-                .map(|group| (group.iter().map(|i| (i.clone(), vec![])).collect(), false))
+                .map(|group| {
+                    (
+                        group.iter().map(|i| (i.to_string(), vec![])).collect(),
+                        false,
+                    )
+                })
                 .collect(),
             logicals: vec![],
             body: Box::new(to_ty(payload)),
         },
-        RTy::Named { name, args } => Ty::Named {
-            name: name.clone(),
+        RTyKind::Named { name, args } => Ty::Named {
+            name: name.to_string(),
             args: all(args),
             indices: vec![],
         },
-        RTy::FnPtr(ps, r) => Ty::FnPtr {
+        RTyKind::FnPtr(ps, r) => Ty::FnPtr {
             modes: ps
                 .iter()
                 .map(|p| match p.0 {
@@ -884,11 +775,11 @@ fn to_ty(t: &RTy) -> Ty {
             params: ps.iter().map(|p| to_ty(&p.1)).collect(),
             ret: Box::new(to_ty(r)),
         },
-        RTy::Never => Ty::Never,
-        RTy::Erased => Ty::Logical {
+        RTyKind::Never => Ty::Never,
+        RTyKind::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
-        RTy::Table(_) | RTy::Record(_) => {
+        RTyKind::Table(_) | RTyKind::Record(_) => {
             unreachable!("a member table or a record is no type argument")
         }
     }
@@ -948,10 +839,11 @@ impl Linker<'_, '_> {
                     "an exported layout without an extern struct declaration",
                 ));
             }
-            let id = self.runtime(&RTy::Named {
-                name: name.clone(),
+            let ty = RTyKind::Named {
+                name: name.as_str().into(),
                 args: vec![],
-            })?;
+            };
+            let id = self.runtime(&ty.into())?;
             let Type::Struct(s) = self.program.types[id.0] else {
                 return Err(unsupported("an extern layout without a runtime struct"));
             };
@@ -1003,50 +895,47 @@ impl Linker<'_, '_> {
         if let Some(id) = self.index.types.get(t) {
             return Ok(Some(*id));
         }
-        let node = match t {
-            RTy::Erased => return Ok(None),
-            RTy::Size { bits, signed } => {
-                return self.id(&RTy::Int {
-                    bits: *bits,
-                    signed: *signed,
-                });
+        let node = match &**t {
+            RTyKind::Erased => return Ok(None),
+            RTyKind::Size { bits, signed } => {
+                return self.id(&RTy::int(*bits, *signed));
             }
-            RTy::Int {
+            RTyKind::Int {
                 bits: 32,
                 signed: false,
             } => Type::U32,
-            RTy::Int { bits, signed } => Type::Integer {
+            RTyKind::Int { bits, signed } => Type::Integer {
                 bits: *bits,
                 signed: *signed,
             },
-            RTy::Bool => Type::Bool,
-            RTy::Char => Type::Char,
-            RTy::Float(w) => Type::Float(*w),
-            RTy::Never => Type::Unit,
-            RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
-            RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
-            RTy::Array(e, n) => Type::Array(self.runtime(e)?, *n),
-            RTy::Slice(e) => Type::Slice(self.runtime(e)?),
-            RTy::Str => Type::Slice(self.node(Type::Integer {
+            RTyKind::Bool => Type::Bool,
+            RTyKind::Char => Type::Char,
+            RTyKind::Float(w) => Type::Float(*w),
+            RTyKind::Never => Type::Unit,
+            RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
+            RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
+            RTyKind::Slice(e) => Type::Slice(self.runtime(e)?),
+            RTyKind::Str => Type::Slice(self.node(Type::Integer {
                 bits: 8,
                 signed: false,
             })),
-            RTy::FnPtr(ps, r) => {
+            RTyKind::FnPtr(ps, r) => {
                 let mut params = vec![];
                 for (m, p) in ps {
-                    match (m, p) {
-                        (Mode::Value, p) => {
+                    match (m, &**p) {
+                        (Mode::Value, _) => {
                             if let Some(id) = self.id(p)? {
                                 params.push((Mode::Value, id));
                             }
                         }
-                        (m, RTy::Tuple(es)) => {
+                        (m, RTyKind::Tuple(es)) => {
                             // Match Fx::param for indirect calls too. A unit
                             // inside a tuple is itself a component.
                             let mut pending: Vec<_> = es.iter().rev().collect();
                             while let Some(e) = pending.pop() {
                                 if *m == Mode::Shared
-                                    && let RTy::Tuple(children) = e
+                                    && let RTyKind::Tuple(children) = &**e
                                     && !children.is_empty()
                                 {
                                     pending.extend(children.iter().rev());
@@ -1057,7 +946,7 @@ impl Linker<'_, '_> {
                                 }
                             }
                         }
-                        (m, p) => {
+                        (m, _) => {
                             if let Some(id) = self.id(p)? {
                                 params.push((*m, id));
                             }
@@ -1070,20 +959,16 @@ impl Linker<'_, '_> {
                 };
                 Type::FnPtr(params, ret)
             }
-            RTy::Tuple(ts) => return self.aggregate(t, ts),
-            RTy::Package(payload, groups) => {
-                let mut parts = vec![payload.as_ref().clone()];
+            RTyKind::Tuple(ts) => return self.aggregate(t, ts),
+            RTyKind::Package(payload, groups) => {
+                let mut parts = vec![*payload];
                 for group in groups {
                     parts.push(super::body::byte_ptr());
-                    parts.extend(
-                        group
-                            .iter()
-                            .map(|i| RTy::Ptr(Box::new(RTy::Table(i.clone())))),
-                    );
+                    parts.extend(group.iter().map(|i| RTy::ptr(RTy::table(i))));
                 }
                 return self.aggregate(t, &parts);
             }
-            RTy::Record(n) => {
+            RTyKind::Record(n) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
                 self.image().structs.push(Struct {
@@ -1096,12 +981,9 @@ impl Linker<'_, '_> {
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
-                let drop = self.runtime(&RTy::FnPtr(
-                    vec![
-                        (crate::Mode::Value, bp.clone()),
-                        (crate::Mode::Value, bp.clone()),
-                    ],
-                    Box::new(RTy::unit()),
+                let drop = self.runtime(&RTy::fn_ptr(
+                    vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
+                    RTy::unit(),
                 ))?;
                 let mut fields = vec![
                     Field {
@@ -1120,13 +1002,13 @@ impl Linker<'_, '_> {
                 if *n > 0 {
                     fields.push(Field {
                         name: "args".into(),
-                        ty: self.runtime(&RTy::Array(Box::new(bp), *n as u64))?,
+                        ty: self.runtime(&RTy::array(bp, *n as u64))?,
                     });
                 }
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
-            RTy::Table(r#trait) => {
+            RTyKind::Table(r#trait) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
                 self.image().structs.push(Struct {
@@ -1147,9 +1029,9 @@ impl Linker<'_, '_> {
                 }
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
-                let drop = self.runtime(&RTy::FnPtr(
-                    vec![(crate::Mode::Value, bp.clone()), (crate::Mode::Value, bp)],
-                    Box::new(RTy::unit()),
+                let drop = self.runtime(&RTy::fn_ptr(
+                    vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
+                    RTy::unit(),
                 ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
                     for (w, ty) in [("size", word), ("align", word), ("drop", drop)] {
@@ -1162,7 +1044,7 @@ impl Linker<'_, '_> {
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
-            RTy::Named { name, .. } => {
+            RTyKind::Named { name, .. } => {
                 let ty = to_ty(t);
                 if let Some(decl) = declared(&self.cx.p.structs, name) {
                     let s = self.program.structs.len();

@@ -77,7 +77,7 @@ impl Fx<'_, '_> {
             return Ok(None);
         }
         let rt = self.rty(t)?;
-        let RTy::Package(payload, groups) = &rt else {
+        let RTyKind::Package(payload, groups) = &*rt else {
             return Err(unsupported("a trait value"));
         };
         // a Phantom payload has no field (`erase.phantom`): the package
@@ -100,7 +100,7 @@ impl Fx<'_, '_> {
                 self.static_record(&u)
             });
             for family in group {
-                fields.push(self.table_of(&c::Bound::new(family), &u)?);
+                fields.push(self.table_of(&c::Bound::new(&**family), &u)?);
             }
         }
         Ok(Some(Value::Struct(self.type_id(rt).0, fields)))
@@ -110,7 +110,7 @@ impl Fx<'_, '_> {
         let PlaceL::Whole(path, t @ Ty::Any { .. }) = self.place(p)? else {
             return Err(unsupported("a trait value"));
         };
-        let RTy::Package(payload, _) = self.rty(&t)? else {
+        let RTyKind::Package(payload, _) = *self.rty(&t)? else {
             return Err(unsupported("a trait value"));
         };
         let Ty::Any { binders, .. } = t else {
@@ -131,8 +131,8 @@ impl Fx<'_, '_> {
             let record = load(self, byte_ptr());
             let mut tables = Vec::with_capacity(group.len());
             for family in group {
-                let id = load(self, RTy::Ptr(Box::new(RTy::Table(family.clone()))));
-                tables.push((family, id));
+                let id = load(self, RTy::ptr(RTy::table(&family)));
+                tables.push((family.to_string(), id));
             }
             self.opened.push(Opened {
                 name: name.clone(),
@@ -188,10 +188,7 @@ struct Layout {
 }
 
 pub(crate) fn byte_ptr() -> RTy {
-    RTy::Ptr(Box::new(RTy::Int {
-        bits: 8,
-        signed: false,
-    }))
+    RTy::ptr(RTy::int(8, false))
 }
 
 /// Whether a type mentions a type parameter.
@@ -220,7 +217,7 @@ pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
     }
     for p in &sig.type_params {
         for b in bound_tables(cx, p) {
-            ps.push((Mode::Value, RTy::Ptr(Box::new(RTy::Table(b)))));
+            ps.push((Mode::Value, RTy::ptr(RTy::table(&b))));
         }
     }
     for (_, (mode, t)) in &sig.params {
@@ -246,7 +243,7 @@ pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
     } else {
         cx.rty(ty)?
     };
-    Ok(RTy::FnPtr(ps, Box::new(ret)))
+    Ok(RTy::fn_ptr(ps, ret))
 }
 
 /// The run-time result of a shared body that yields places declared
@@ -262,12 +259,12 @@ pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Resul
         }
         let rt = cx.rty(t)?;
         if rt.is_runtime() {
-            ptrs.push(RTy::Ptr(Box::new(rt)));
+            ptrs.push(RTy::ptr(rt));
         }
     }
     Ok(match ptrs.len() {
         1 => ptrs.pop().unwrap(),
-        _ => RTy::Tuple(ptrs),
+        _ => RTy::tuple(ptrs),
     })
 }
 
@@ -338,7 +335,7 @@ impl Fx<'_, '_> {
 
     fn max(&mut self, a: Operand, b: Operand) -> Operand {
         let t = self.temp(self.cx.usize_rty());
-        let less = self.temp(RTy::Bool);
+        let less = self.temp(RTy::bool());
         self.entry(Stmt::Assign(
             Place::local(less),
             Value::Prim(Op::Lt, Overflow::Checked, a.clone(), b.clone()),
@@ -489,7 +486,7 @@ impl Fx<'_, '_> {
                 let end = self.add(start.clone(), union_size.clone());
                 let filled = self.align_up(end, align.clone());
                 // With no payload bytes the enum is its tag.
-                let empty = self.temp(RTy::Bool);
+                let empty = self.temp(RTy::bool());
                 self.entry(Stmt::Assign(
                     Place::local(empty),
                     Value::Prim(
@@ -548,7 +545,7 @@ impl Fx<'_, '_> {
 
     /// A pointer `at` bytes past the address in local `l`, of type `*rt`.
     fn offset(&mut self, l: LocalId, at: Operand, rt: RTy) -> LocalId {
-        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        let tmp = self.temp(RTy::ptr(rt));
         self.emit(Stmt::Assign(
             Place::local(tmp),
             Value::Offset(Operand::Read(Place::local(l)), at),
@@ -602,14 +599,7 @@ impl Fx<'_, '_> {
     /// The place of type `t` at `at` bytes past the address in `l`.
     pub(super) fn dyn_part(&mut self, l: LocalId, at: Operand, t: Ty) -> Result<PlaceL> {
         if self.is_dyn(&t) {
-            let p = self.offset(
-                l,
-                at,
-                RTy::Int {
-                    bits: 8,
-                    signed: false,
-                },
-            );
+            let p = self.offset(l, at, RTy::int(8, false));
             Ok(PlaceL::Dyn(p, t))
         } else {
             let rt = self.rty(&t)?;
@@ -756,14 +746,7 @@ impl Fx<'_, '_> {
     fn write_part(&mut self, l: LocalId, at: Operand, t: &Ty, o: &c::Operand) -> Result<()> {
         if self.is_dyn(t) {
             let src = self.dyn_source(o)?;
-            let dst = self.offset(
-                l,
-                at,
-                RTy::Int {
-                    bits: 8,
-                    signed: false,
-                },
-            );
+            let dst = self.offset(l, at, RTy::int(8, false));
             let (size, _) = self.witness(t)?;
             self.emit(Stmt::CopyBytes(
                 Operand::Read(Place::local(dst)),
@@ -818,14 +801,7 @@ impl Fx<'_, '_> {
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
                 // a union stores no tag (`types.union`)
                 if !self.is_union(t) {
-                    let tag = self.offset(
-                        l,
-                        self.cx.usize_const(0),
-                        RTy::Int {
-                            bits: 32,
-                            signed: false,
-                        },
-                    );
+                    let tag = self.offset(l, self.cx.usize_const(0), RTy::int(32, false));
                     self.emit(Stmt::Assign(
                         Place::local(tag).deref(),
                         Value::Use(Operand::U32(vi as u32)),
@@ -937,7 +913,7 @@ impl Fx<'_, '_> {
                 let v = self
                     .operand(o)?
                     .ok_or_else(|| unsupported("a value of a generic type with no content"))?;
-                let tmp = self.temp(rt.clone());
+                let tmp = self.temp(rt);
                 self.emit(Stmt::Assign(Place::local(tmp), Value::Use(v)));
                 Place::local(tmp)
             }
@@ -998,7 +974,7 @@ impl Fx<'_, '_> {
         }
         // A concrete result written through its address.
         let rt = self.rty(ty)?;
-        let r = self.temp(rt.clone());
+        let r = self.temp(rt);
         let ptr = self.address_of(Place::local(r), rt);
         let a = self.byte_address(ptr);
         args.push(Arg::Value(a));
@@ -1287,7 +1263,7 @@ impl Fx<'_, '_> {
             i += 1;
             if !mentions_param(d) {
                 let rt = self.rty(t)?;
-                let l = self.temp(RTy::Ptr(Box::new(rt)));
+                let l = self.temp(RTy::ptr(rt));
                 self.emit(Stmt::Assign(
                     Place::local(l),
                     Value::Use(Operand::Read(field)),
@@ -1324,17 +1300,7 @@ impl Fx<'_, '_> {
 
     /// The shared body of a generic function, as a callee.
     fn shared_callee(&mut self, g: &str) -> usize {
-        let key = InstanceKey::Shared(g.to_string());
-        if let Some(id) = self.callee_ids.get(&key) {
-            return *id;
-        }
-        self.callees.push(Instance {
-            name: g.to_string(),
-            types: vec![],
-            key: key.clone(),
-        });
-        self.callee_ids.insert(key, self.callees.len() - 1);
-        self.callees.len() - 1
+        self.callee_id(g, vec![], InstanceKey::Shared(g.into()))
     }
 
     /// `return o` in a shared body: a dynamic result is copied out; the
@@ -1359,7 +1325,7 @@ impl Fx<'_, '_> {
             None => match self.operand(o)? {
                 // Kept in a temporary: the slots it may read are freed below.
                 Some(v) if self.sh().result.is_runtime() => {
-                    let rt = self.sh().result.clone();
+                    let rt = self.sh().result;
                     let tmp = self.temp(rt);
                     self.emit(Stmt::Assign(Place::local(tmp), Value::Use(v)));
                     Operand::Read(Place::local(tmp))
@@ -1422,11 +1388,8 @@ impl Fx<'_, '_> {
     /// The tag of the dynamic enum whose address is in `l`, read into a
     /// temporary.
     fn dyn_tag(&mut self, l: LocalId) -> LocalId {
-        let u32t = RTy::Int {
-            bits: 32,
-            signed: false,
-        };
-        let tag_ptr = self.offset(l, self.cx.usize_const(0), u32t.clone());
+        let u32t = RTy::int(32, false);
+        let tag_ptr = self.offset(l, self.cx.usize_const(0), u32t);
         let tag = self.temp(u32t);
         self.emit(Stmt::Assign(
             Place::local(tag),
@@ -1470,7 +1433,7 @@ impl Fx<'_, '_> {
             .pop()
             .ok_or_else(|| unsupported("a case with no arms"))?;
         for (vi, arm) in lowered.into_iter().rev() {
-            let is = self.temp(RTy::Bool);
+            let is = self.temp(RTy::bool());
             let test = self.emit(Stmt::Assign(
                 Place::local(is),
                 Value::Prim(
@@ -1510,7 +1473,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         for b in bound_refs(fx.cx, p) {
             let l = fx.new_local(
                 &format!("{}.{}", p.name, b.r#trait),
-                RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone()))),
+                RTy::ptr(RTy::table(&b.r#trait)),
             );
             params.push(Param {
                 local: l,
@@ -1563,7 +1526,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
-        result: result.clone(),
+        result,
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
     for p in &sig.type_params {
@@ -1573,7 +1536,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.names.insert(x, Bind::Dyn(l, t));
     }
     let result_id = fx.type_id(result);
-    let body = match cx.body(inst.name.as_str()) {
+    let body = match cx.body(&inst.name) {
         Some(b) => fx.block(&b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
@@ -1594,8 +1557,8 @@ impl Fx<'_, '_> {
     /// The address of the member table of the bound `b`, its arguments
     /// concrete, at concrete type `t`.
     fn table_address(&mut self, b: &c::Bound, t: &Ty) -> Operand {
-        let rt = RTy::Table(b.r#trait.clone());
-        let (s, _) = self.static_table(Table::Members(b.clone()), t, rt);
+        let rt = RTy::table(&b.r#trait);
+        let (s, _) = self.static_table(Table::Members(b.clone().into()), t, rt);
         s
     }
 
@@ -1609,7 +1572,7 @@ impl Fx<'_, '_> {
                 self.tables.len() - 1
             }
         };
-        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        let tmp = self.temp(RTy::ptr(rt));
         let table = self.data_place(super::Data::Table(k));
         let s = self.emit(Stmt::Assign(Place::local(tmp), Value::Address(table)));
         (Operand::Read(Place::local(tmp)), s)
@@ -1617,32 +1580,22 @@ impl Fx<'_, '_> {
 
     /// The record of the concrete type `t` (a static), as a byte pointer.
     fn static_record(&mut self, t: &Ty) -> Operand {
-        let (a, _) = self.static_table(Table::Record, t, RTy::Record(0));
+        let (a, _) = self.static_table(Table::Record, t, RTy::record(0));
         self.byte_cast(a)
     }
 
     /// The drop entry of every record of a type with no cleanup.
     pub(super) fn record_drop_none(&mut self) -> usize {
-        let key = InstanceKey::RecordDrop(None);
-        if let Some(id) = self.callee_ids.get(&key) {
-            return *id;
-        }
-        self.callees.push(Instance {
-            name: RECORD_DROP_NONE.to_string(),
-            types: vec![],
-            key: key.clone(),
-        });
-        self.callee_ids.insert(key, self.callees.len() - 1);
-        self.callees.len() - 1
+        self.callee_id(RECORD_DROP_NONE, vec![], InstanceKey::RecordDrop(None))
     }
 
     /// `v`, a pointer to a `pointee`, as a byte pointer in a temporary set
     /// on entry.
     fn entry_byte_cast(&mut self, v: Value, pointee: RTy) -> Operand {
-        let p = self.temp(RTy::Ptr(Box::new(pointee)));
+        let p = self.temp(RTy::ptr(pointee));
         self.entry(Stmt::Assign(Place::local(p), v));
         let bp = byte_ptr();
-        let bid = self.type_id(bp.clone());
+        let bid = self.type_id(bp);
         let b = self.temp(bp);
         self.entry(Stmt::Assign(
             Place::local(b),
@@ -1680,7 +1633,7 @@ impl Fx<'_, '_> {
                 }
             };
             let table = self.data_place(super::Data::Table(k));
-            self.entry_byte_cast(Value::Address(table), RTy::Record(0))
+            self.entry_byte_cast(Value::Address(table), RTy::record(0))
         } else {
             let (size, align) = self.witness(t)?;
             let args: Vec<Ty> = match t {
@@ -1707,7 +1660,7 @@ impl Fx<'_, '_> {
             }
             let drop = self.record_drop_dyn(t)?;
             let n = recs.len();
-            let rec = self.temp(RTy::Record(n));
+            let rec = self.temp(RTy::record(n));
             let at = |i| Place::local(rec).field(i);
             self.entry(Stmt::Assign(at(0), Value::Use(size)));
             self.entry(Stmt::Assign(at(1), Value::Use(align)));
@@ -1715,7 +1668,7 @@ impl Fx<'_, '_> {
             if n > 0 {
                 self.entry(Stmt::Assign(at(3), Value::Array(recs)));
             }
-            self.entry_byte_cast(Value::Address(Place::local(rec)), RTy::Record(n))
+            self.entry_byte_cast(Value::Address(Place::local(rec)), RTy::record(n))
         };
         self.sh().built.push((t.clone(), o.clone()));
         Ok(o)
@@ -1744,16 +1697,7 @@ impl Fx<'_, '_> {
             }
             Ty::Named { .. } | Ty::Tuple { .. } => {
                 let (name, open, key) = open_ctor(self.cx, t)?;
-                if let Some(id) = self.callee_ids.get(&key) {
-                    return Ok(Operand::Function(*id));
-                }
-                self.callees.push(Instance {
-                    name,
-                    types: vec![open],
-                    key: key.clone(),
-                });
-                self.callee_ids.insert(key, self.callees.len() - 1);
-                Ok(Operand::Function(self.callees.len() - 1))
+                Ok(Operand::Function(self.callee_id(&name, vec![open], key)))
             }
             _ => Err(unsupported("the drop of a value of this generic type")),
         }
@@ -1762,7 +1706,7 @@ impl Fx<'_, '_> {
     /// The member table of `trait` at `u`, as a byte pointer made on
     /// entry: a type parameter's from its bound; a concrete type's static.
     fn entry_table(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
-        let pointee = RTy::Table(b.r#trait.clone());
+        let pointee = RTy::table(&b.r#trait);
         let v = match u {
             Ty::Param { name } => {
                 let l = self
@@ -1771,7 +1715,7 @@ impl Fx<'_, '_> {
                 Value::Use(Operand::Read(Place::local(l)))
             }
             _ if !self.is_dyn(u) && !b.args.iter().any(|a| self.is_dyn(a)) => {
-                let key = Table::Members(b.clone());
+                let key = Table::Members(b.clone().into());
                 let k = match self.tables.iter().position(|(r, w)| *r == key && w == u) {
                     Some(k) => k,
                     None => {
@@ -1801,8 +1745,8 @@ impl Fx<'_, '_> {
     /// The size and alignment of type parameter `p`, loaded on entry from
     /// its record, the byte pointer in `r`.
     fn load_witness(&mut self, p: &str, r: LocalId) {
-        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
-        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        let rp = self.temp(RTy::ptr(RTy::record(0)));
+        let pid = self.type_id(RTy::ptr(RTy::record(0)));
         self.entry(Stmt::Assign(
             Place::local(rp),
             Value::PointerCast(Operand::Read(Place::local(r)), pid),
@@ -1816,8 +1760,8 @@ impl Fx<'_, '_> {
     /// (`core.ctx.drop`): a call of the drop entry of `t`'s record.
     fn drop_dyn(&mut self, l: LocalId, t: &Ty) -> Result<Value> {
         let r = self.record(t)?;
-        let rp = self.temp(RTy::Ptr(Box::new(RTy::Record(0))));
-        let pid = self.type_id(RTy::Ptr(Box::new(RTy::Record(0))));
+        let rp = self.temp(RTy::ptr(RTy::record(0)));
+        let pid = self.type_id(RTy::ptr(RTy::record(0)));
         self.emit(Stmt::Assign(
             Place::local(rp),
             Value::PointerCast(r.clone(), pid),
@@ -1912,18 +1856,8 @@ impl Fx<'_, '_> {
             Ty::Named { .. } => {
                 let variants = self.cx.enum_variants(t)?;
                 let start = self.stmts.len();
-                let tag_ptr = self.offset(
-                    x,
-                    self.cx.usize_const(0),
-                    RTy::Int {
-                        bits: 32,
-                        signed: false,
-                    },
-                );
-                let tag = self.temp(RTy::Int {
-                    bits: 32,
-                    signed: false,
-                });
+                let tag_ptr = self.offset(x, self.cx.usize_const(0), RTy::int(32, false));
+                let tag = self.temp(RTy::int(32, false));
                 self.emit(Stmt::Assign(
                     Place::local(tag),
                     Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
@@ -1941,7 +1875,7 @@ impl Fx<'_, '_> {
                     None => self.emit(Stmt::Block(vec![])),
                 };
                 for (vi, arm) in arms.into_iter().rev() {
-                    let is = self.temp(RTy::Bool);
+                    let is = self.temp(RTy::bool());
                     let test = self.emit(Stmt::Assign(
                         Place::local(is),
                         Value::Prim(
@@ -1964,7 +1898,7 @@ impl Fx<'_, '_> {
     /// A pointer as a byte pointer.
     fn byte_cast(&mut self, o: Operand) -> Operand {
         let bp = byte_ptr();
-        let bid = self.type_id(bp.clone());
+        let bid = self.type_id(bp);
         let tmp = self.temp(bp);
         self.emit(Stmt::Assign(Place::local(tmp), Value::PointerCast(o, bid)));
         Operand::Read(Place::local(tmp))
@@ -1973,11 +1907,8 @@ impl Fx<'_, '_> {
     /// A valid byte pointer for a value of a logical type, which has no
     /// bytes: the address of a byte of the frame.
     fn no_bytes(&mut self) -> Operand {
-        let u8t = RTy::Int {
-            bits: 8,
-            signed: false,
-        };
-        let b = self.temp(u8t.clone());
+        let u8t = RTy::int(8, false);
+        let b = self.temp(u8t);
         let ptr = self.address_of(Place::local(b), u8t);
         self.byte_address(ptr)
     }
@@ -1985,7 +1916,7 @@ impl Fx<'_, '_> {
     /// The address of a concrete place as a byte pointer.
     pub(super) fn byte_address(&mut self, p: Place) -> Operand {
         let bp = byte_ptr();
-        let bid = self.type_id(bp.clone());
+        let bid = self.type_id(bp);
         let tmp = self.temp(bp);
         self.emit(Stmt::Assign(
             Place::local(tmp),
@@ -1996,8 +1927,8 @@ impl Fx<'_, '_> {
 
     /// A pointer of type `*rt` made from the byte pointer in `l`.
     pub(super) fn typed_pointer(&mut self, l: LocalId, rt: RTy) -> LocalId {
-        let pt = RTy::Ptr(Box::new(rt));
-        let pid = self.type_id(pt.clone());
+        let pt = RTy::ptr(rt);
+        let pid = self.type_id(pt);
         let tmp = self.temp(pt);
         self.emit(Stmt::Assign(
             Place::local(tmp),
@@ -2008,7 +1939,7 @@ impl Fx<'_, '_> {
 
     /// `&p` for a concrete local place, as a typed pointer.
     fn address_of(&mut self, p: Place, rt: RTy) -> Place {
-        let tmp = self.temp(RTy::Ptr(Box::new(rt)));
+        let tmp = self.temp(RTy::ptr(rt));
         self.emit(Stmt::Assign(Place::local(tmp), Value::Address(p)));
         Place::local(tmp)
     }
@@ -2030,11 +1961,11 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     // lent tuples passed whole: each copied into a tuple of its own and,
     // where lent `&mut`, copied back after the call
     let mut put_back = vec![];
-    for t in &inst.types {
+    for t in &*inst.types {
         let r = fx.static_record(t);
         args.push(Arg::Value(r));
     }
-    for (p, t) in sig.type_params.iter().zip(&inst.types) {
+    for (p, t) in sig.type_params.iter().zip(&*inst.types) {
         for b in &bound_refs(cx, p) {
             let a = fx.table_address(&bound_at(cx, b, &s), t);
             args.push(Arg::Value(a));
@@ -2064,11 +1995,11 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             Some(Bind::Split(parts, _)) => {
                 let parts = parts.clone();
                 let rt = fx.rty(ct)?;
-                let RTy::Tuple(rts) = &rt else {
+                let RTyKind::Tuple(rts) = &*rt else {
                     return Err(unsupported("a lent tuple of a generic type, shared"));
                 };
                 let rts = rts.clone();
-                let whole = fx.temp(rt.clone());
+                let whole = fx.temp(rt);
                 let mut copied = vec![];
                 for (i, part) in parts.iter().enumerate() {
                     let Some(part) = part else { continue };
@@ -2108,8 +2039,8 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             match ptrs.as_slice() {
                 [one] => Operand::Read(Place::local(*one)),
                 _ => {
-                    let sid = fx.type_id(result_rt.clone()).0;
-                    let tmp = fx.temp(result_rt.clone());
+                    let sid = fx.type_id(result_rt).0;
+                    let tmp = fx.temp(result_rt);
                     let ops = ptrs
                         .iter()
                         .map(|p| Operand::Read(Place::local(*p)))
@@ -2129,15 +2060,15 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
                 Operand::Unit
             } else if mentions_param(ret) {
-                let r = fx.temp(result_rt.clone());
-                let ptr = fx.address_of(Place::local(r), result_rt.clone());
+                let r = fx.temp(result_rt);
+                let ptr = fx.address_of(Place::local(r), result_rt);
                 let a = fx.byte_address(ptr);
                 args.push(Arg::Value(a));
                 let unit = fx.temp(RTy::unit());
                 fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
                 Operand::Read(Place::local(r))
             } else {
-                let r = fx.temp(result_rt.clone());
+                let r = fx.temp(result_rt);
                 fx.emit(Stmt::Assign(Place::local(r), Value::Call(callee, args)));
                 Operand::Read(Place::local(r))
             }
@@ -2180,14 +2111,14 @@ impl Fx<'_, '_> {
 
 /// An entry of a member table that no program point can call.
 fn aborting_entry(cx: &Cx<'_>, name: String, sig: &c::FnSig) -> Result<Lowered> {
-    let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
+    let RTyKind::FnPtr(inputs, output) = &*thunk_abi(cx, sig)? else {
         unreachable!()
     };
     let mut fx = Fx::new(cx, vec![]);
     let params = inputs
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(i, (mode, ty))| Param {
+        .map(|(i, &(mode, ty))| Param {
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
             limits: None,
@@ -2206,7 +2137,7 @@ pub(crate) fn lower_uncalled(
     member: &str,
 ) -> Result<Lowered> {
     let sig = member_sig(cx, r#trait, member)?;
-    aborting_entry(cx, inst.name.clone(), &sig.1)
+    aborting_entry(cx, inst.name.to_string(), &sig.1)
 }
 
 fn member_sig<'p>(cx: &Cx<'p>, r#trait: &str, member: &str) -> Result<&'p (String, c::FnSig)> {
@@ -2249,7 +2180,7 @@ pub(crate) fn lower_thunk(
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: inst.types.clone(),
+            args: inst.types.to_vec(),
             m: m.clone(),
             indices: vec![],
         },
@@ -2284,13 +2215,13 @@ pub(crate) fn lower_thunk(
             CMode::Shr => Arg::Shared(p),
             CMode::Mut => Arg::Mutable(p),
         };
-        let p = Place::local(fx.typed_pointer(l, rt.clone())).deref();
-        match (mode, &rt) {
+        let p = Place::local(fx.typed_pointer(l, rt)).deref();
+        match (mode, &*rt) {
             (CMode::Shr, _) if matches!(ct,Ty::Tuple{elems,..} if !elems.is_empty()) => {
                 fx.shared_places(PlaceL::Whole(p, ct.clone()), &mut args)?
             }
             // a lent tuple is lent one component at a time (`Fx::param`)
-            (CMode::Shr | CMode::Mut, RTy::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
+            (CMode::Shr | CMode::Mut, RTyKind::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
                 for (i, r) in rts.iter().enumerate() {
                     if r.is_runtime() {
                         args.push(lend(p.clone().then(Proj::Field(runtime_position(rts, i)))));
@@ -2326,7 +2257,7 @@ pub(crate) fn lower_thunk(
         fx.emit(Stmt::Return(Operand::Unit));
         RTy::unit()
     } else {
-        let r = fx.temp(ret_rt.clone());
+        let r = fx.temp(ret_rt);
         fx.emit(Stmt::Assign(Place::local(r), value));
         fx.emit(Stmt::Return(Operand::Read(Place::local(r))));
         ret_rt
@@ -2376,7 +2307,7 @@ fn lower_generic_thunk(
     let target = c::Target {
         callee: Callee::Member {
             r#trait: r#trait.to_string(),
-            args: inst.types.clone(),
+            args: inst.types.to_vec(),
             m: m.to_string(),
             indices: vec![],
         },
@@ -2409,7 +2340,7 @@ fn lower_generic_thunk(
         for b in bound_refs(cx, p) {
             let l = fx.new_local(
                 &format!("{}.{}", p.name, b.r#trait),
-                RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone()))),
+                RTy::ptr(RTy::table(&b.r#trait)),
             );
             params.push(Param {
                 local: l,
@@ -2480,7 +2411,7 @@ fn lower_generic_thunk(
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
-        result: result.clone(),
+        result,
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
     for p in &sig.type_params {
@@ -2526,7 +2457,7 @@ fn lower_generic_thunk(
             let v = fx
                 .call_shared(&call, &args, None)?
                 .ok_or_else(|| unsupported("a call of a function that is not generic"))?;
-            let r = fx.temp(result.clone());
+            let r = fx.temp(result);
             fx.emit(Stmt::Assign(Place::local(r), v));
             Some(r)
         }
@@ -2553,12 +2484,12 @@ fn ret_closed(sig: &c::FnSig) -> &Ty {
 
 /// The type of a record's drop entry: `fn(record: *u8, value: *u8)`.
 fn record_drop_abi() -> RTy {
-    RTy::FnPtr(
+    RTy::fn_ptr(
         vec![
             (crate::Mode::Value, byte_ptr()),
             (crate::Mode::Value, byte_ptr()),
         ],
-        Box::new(RTy::unit()),
+        RTy::unit(),
     )
 }
 
@@ -2597,7 +2528,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
             Ok((
                 format!("{}<{name}>", super::super::SHARED_GLUE),
                 open,
-                InstanceKey::SharedNamedGlue(name.clone()),
+                InstanceKey::SharedNamedGlue(name.as_str().into()),
             ))
         }
         Ty::Tuple { elems, .. } => {
@@ -2624,7 +2555,7 @@ fn open_ctor(cx: &Cx<'_>, t: &Ty) -> Result<(String, Ty, InstanceKey)> {
 /// (issues/witness-table-dictionaries.md, R1). Its type parameters' records
 /// are the record's arguments.
 pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let [t] = inst.types.as_slice() else {
+    let [t] = &*inst.types else {
         return Err(unsupported("shared glue of other than one type"));
     };
     let names: Vec<String> = match t {
@@ -2668,8 +2599,8 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         .flat_map(|p| bound_refs(cx, p).into_iter().map(|b| (p.name.clone(), b)))
         .collect();
     let total = n + bounds.len();
-    let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(total))));
-    let pid = fx.type_id(RTy::Ptr(Box::new(RTy::Record(total))));
+    let rp = fx.temp(RTy::ptr(RTy::record(total)));
+    let pid = fx.type_id(RTy::ptr(RTy::record(total)));
     fx.entry(Stmt::Assign(
         Place::local(rp),
         Value::PointerCast(Operand::Read(Place::local(record)), pid),
@@ -2690,8 +2621,8 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     }
     // The member tables of the declared bounds, after the records.
     for (j, (p, b)) in bounds.iter().enumerate() {
-        let tp = RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone())));
-        let tid = fx.type_id(tp.clone());
+        let tp = RTy::ptr(RTy::table(&b.r#trait));
+        let tid = fx.type_id(tp);
         let l = fx.new_local(&format!("{p}.{}", b.r#trait), tp);
         let at = fx.entry_read(
             Place::local(rp)
@@ -2715,7 +2646,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     let body = fx.emit(Stmt::Block(all));
     let result = fx.type_id(RTy::unit());
     Ok(fx.finish(
-        inst.name.clone(),
+        inst.name.to_string(),
         crate::Linkage::Internal,
         params,
         result,

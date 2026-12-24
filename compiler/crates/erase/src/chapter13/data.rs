@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
+use proverb_core::intern::Name;
 
 pub(super) struct Recipe {
     pub item: Static,
@@ -21,10 +22,10 @@ pub(super) struct Recipe {
 /// The functions of one member table. Its first words are the trait's
 /// runtime members, in order.
 pub(super) struct Members {
-    family: String,
+    family: Name,
     label: String,
     types: Vec<Ty>,
-    receiver: Box<RTy>,
+    receiver: RTy,
     arguments: Vec<u8>,
 }
 
@@ -35,28 +36,24 @@ impl Members {
     }
 
     pub fn entry(&self, member: &str) -> Instance {
-        Instance {
-            name: format!("{}.{member}", self.label),
-            types: self.types.clone(),
-            key: InstanceKey::Thunk {
-                r#trait: self.family.clone(),
-                member: member.into(),
-                receiver: self.receiver.clone(),
-                arguments: self.arguments.clone(),
-            },
-        }
+        let key = InstanceKey::Thunk {
+            r#trait: self.family,
+            member: member.into(),
+            receiver: self.receiver,
+            arguments: self.arguments.clone(),
+        };
+        let name = format!("{}.{member}", self.label);
+        Instance::new(&name, self.types.clone(), key)
     }
 
     /// What stands for a member that nothing calls through a table.
     pub fn uncalled(&self, member: &str) -> Instance {
-        Instance {
-            name: format!("{}.{member}<uncalled>", self.family),
-            types: vec![],
-            key: InstanceKey::Uncalled {
-                r#trait: self.family.clone(),
-                member: member.into(),
-            },
-        }
+        let key = InstanceKey::Uncalled {
+            r#trait: self.family,
+            member: member.into(),
+        };
+        let name = format!("{}.{member}<uncalled>", self.family);
+        Instance::new(&name, vec![], key)
     }
 }
 
@@ -113,7 +110,7 @@ impl Recipe {
 }
 
 pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
-    let mut out = Recipe::new(s.decl.name.clone(), s.storage.clone());
+    let mut out = Recipe::new(s.decl.name.clone(), s.storage);
     out.item.init = match &s.decl.init {
         c::Const::Str { value } => value
             .bytes()
@@ -130,25 +127,22 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
 
 pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recipe> {
     let Table::Members(bound) = table else {
-        let mut out = Recipe::new(format!("record for {rt}"), RTy::Record(0));
+        let mut out = Recipe::new(format!("record for {rt}"), RTy::record(0));
         out.record(cx, t, rt);
         return Ok(out);
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);
-    let mut out = Recipe::new(
-        format!("{label} table for {rt}"),
-        RTy::Table(family.clone()),
-    );
+    let mut out = Recipe::new(format!("{label} table for {rt}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
     if entries > 0 {
         let members = Members {
-            family: family.clone(),
+            family: family.as_str().into(),
             label,
             types: std::iter::once(t.clone())
                 .chain(bound.args.iter().cloned())
                 .collect(),
-            receiver: Box::new(rt),
+            receiver: rt,
             // A type argument may select a different implementation even
             // when it has no runtime value. Do not require its layout here.
             arguments: method_arguments(cx.st, &bound.args)?,
@@ -168,17 +162,10 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
     if rt.is_runtime() && !cx.classes().plain(t) {
-        Instance {
-            name: RECORD_DROP.to_string(),
-            types: vec![t.clone()],
-            key: InstanceKey::RecordDrop(Some(rt.clone())),
-        }
+        let key = InstanceKey::RecordDrop(Some(*rt));
+        Instance::new(RECORD_DROP, vec![t.clone()], key)
     } else {
-        Instance {
-            name: RECORD_DROP_NONE.to_string(),
-            types: vec![],
-            key: InstanceKey::RecordDrop(None),
-        }
+        Instance::new(RECORD_DROP_NONE, vec![], InstanceKey::RecordDrop(None))
     }
 }
 

@@ -129,11 +129,11 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         // skip them entirely when the fixture has no concrete caller.
         let instance = Instance {
             name: function.into(),
-            types: vec![c::Ty::Bool],
-            key: InstanceKey::Function {
+            types: [c::Ty::Bool].into(),
+            key: Key::from(InstanceKey::Function {
                 name: function.into(),
-                arguments: vec![ty::RTy::Bool],
-            },
+                arguments: vec![ty::RTy::bool()],
+            }),
         };
         for path in all {
             let mut broken = program.clone();
@@ -172,7 +172,7 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     .unwrap();
     assert!(plan.root("get_or").is_none());
     let main = plan.root("main").unwrap().lower().unwrap();
-    let callee = main.callees().find(|r| matches!(r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
+    let callee = main.callees().find(|r| matches!(&*r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
     let single = callee.lower().unwrap();
     let projected = callee.collect(3).unwrap();
     assert_eq!(projected, callee.collect(1).unwrap());
@@ -227,8 +227,9 @@ fn data_imports_can_be_requested_before_linking() {
                 DataRef::Members(_, _) => {
                     identities.insert(data.identity().unwrap());
                     for import in &imports {
-                        if let key @ InstanceKey::Thunk { .. } = import.identity() {
-                            thunks.insert(key.clone());
+                        let key = import.identity();
+                        if let InstanceKey::Thunk { .. } = *key {
+                            thunks.insert(key);
                         }
                     }
                     witnesses.insert(item.name.clone());
@@ -499,12 +500,14 @@ fn a_shared_function_drops_its_call_of_an_erased_function() {
         let main = plan.root("main").unwrap().lower().unwrap();
         let keep = main
             .callees()
-            .find(|r| matches!(r.identity(), InstanceKey::Function { name, .. } if name == "keep"))
+            .find(
+                |r| matches!(&*r.identity(), InstanceKey::Function { name, .. } if name == "keep"),
+            )
             .unwrap_or_else(|| panic!("{spec:?}: main calls keep"));
         let body = keep.lower().unwrap();
         assert!(
             !body.callees().any(
-                |r| matches!(r.identity(), InstanceKey::Function { name, .. } if name == "ghost")
+                |r| matches!(&*r.identity(), InstanceKey::Function { name, .. } if name == "ghost")
             ),
             "{spec:?}: keep still calls ghost"
         );
