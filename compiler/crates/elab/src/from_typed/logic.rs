@@ -2422,7 +2422,8 @@ impl Types<'_> {
                     )
                 };
                 // its type: the interface's at the arguments, the members
-                // before it projected from the same witness
+                // it names projected from the same witness
+                let written = &iface.members[at].1;
                 let mut inst: Vec<(String, c::TmTree)> = iface
                     .params
                     .iter()
@@ -2430,9 +2431,12 @@ impl Types<'_> {
                     .zip(args.iter().cloned())
                     .collect();
                 for (j, (n, _)) in iface.members[..at].iter().enumerate() {
-                    inst.push((field_var(n), field(j)));
+                    let x = field_var(n);
+                    if written.any_var(&|y| y == x) {
+                        inst.push((x, field(j)));
+                    }
                 }
-                let ty = super::holes::subst_under(&iface.members[at].1, &inst);
+                let ty = super::holes::subst_under(written, &inst);
                 Ok((field(at), Some(ty)))
             }
             _ => unsupported(node, "a logical member met by a built-in implementation"),
@@ -3194,11 +3198,7 @@ struct PartialWitness<'t, 'a> {
 }
 
 impl PartialWitness<'_, '_> {
-    fn specialize<'b>(
-        &mut self,
-        path: &str,
-        args: impl Iterator<Item = &'b c::TmTree>,
-    ) -> R<c::TmTree> {
+    fn specialize(&mut self, path: &str, args: &[&c::TmTree]) -> R<c::TmTree> {
         use c::TmTree as T;
         let Some(def) = self.tys.definition(path) else {
             return unsupported(self.node, "a helper whose proof is not available");
@@ -3212,15 +3212,10 @@ impl PartialWitness<'_, '_> {
         {
             return unsupported(self.node, "a helper requiring the complete trait witness");
         }
-        let mut ty = def.ty.clone();
-        let mut value = (*def.value).clone();
-        for arg in args {
-            let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
-                return unsupported(self.node, "a helper with an incomplete generic application");
-            };
-            ty = super::holes::instantiate(&cod, arg);
-            value = super::holes::instantiate(&body, arg);
-        }
+        let Some((mut ty, mut value)) = super::holes::instantiate_prefix(&def.ty, &def.value, args)
+        else {
+            return unsupported(self.node, "a helper with an incomplete generic application");
+        };
         self.active.push(path.to_owned());
         self.abstract_fields(&mut ty)?;
         self.abstract_fields(&mut value)?;
@@ -3276,7 +3271,7 @@ impl PartialWitness<'_, '_> {
             && matches!(&**a, T::Var {x} if *x == self.dict)
             && let Some((path, [], args)) = super::trees::spine(term)
         {
-            *term = self.specialize(path, args.into_iter())?;
+            *term = self.specialize(path, &args)?;
             return Ok(());
         }
         match term {
@@ -5373,7 +5368,7 @@ impl Types<'_> {
             found.push((x, v));
         }
         let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
-        let result = ty.filter(|_| open).map(&at);
+        let result = ty.filter(|_| open).map(at);
         Ok((lowered.into_iter().map(at).collect(), result))
     }
 
@@ -5532,7 +5527,8 @@ impl Types<'_> {
             fields,
             active: vec![],
         };
-        witness.specialize(path, generic.iter()).map(Some)
+        let generic: Vec<_> = generic.iter().collect();
+        witness.specialize(path, &generic).map(Some)
     }
 
     fn logical_constant(&self, path: &str) -> c::TmTree {

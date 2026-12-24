@@ -1,7 +1,8 @@
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
 fn learn<T: Copy>(x: T) -> T gives(@(same<ModelOf<T>>(x, x))) {
-    rewrite same<ModelOf<T>>(x, x) => x === x by prove!(same<ModelOf<T>>(x, x) === unfold!(same<ModelOf<T>>(x, x)));
+    let known: @(same<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn carry<T: Copy>(x: T, flag: bool) -> (r: T)

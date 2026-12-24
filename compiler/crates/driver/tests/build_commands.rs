@@ -2845,10 +2845,11 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
         w.write(
             "src/laws.prvb",
             format!(
-                "logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
+                "use std::proof::Goal;\n\
+                 logic fn same(n: Nat) -> Nat {{ {definition} }}\n\
                  logic fn law(n: Nat) -> @(same(n) === n) {{ prove!(same(n) === unfold!(same(n))) }}\n\
                  fn proven(n: u32) -> (r: u32) gives(@(r === same(n))) {{\n\
-                     rewrite same(n) => (n) by prove!(same(n) === unfold!(same(n))); n\n\
+                     let known: @(same(n) === n) = prove!(_) by |g: Goal| g.open(names!(same)).check(); n\n\
                  }}"
             ),
         );
@@ -5786,18 +5787,20 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
     for bad in [
         // Even a handwritten copy of the derived definition is opaque.
         "use std::logical::{ModelOf, PartialEquiv};
+         use std::proof::Goal;
          #[derive(Model, PartialEq)] struct Pair { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<Pair> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x && a.y == b.y }
-             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); let e1 = <Nat as PartialEquiv>::symm(a.y, b.y, _); _ }
-             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); let e1 = <Nat as PartialEquiv>::trans(a.y, b.y, c.y, _, _); _ }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)) }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)) }
          }",
         "use std::logical::{ModelOf, PartialEquiv};
+         use std::proof::Goal;
          #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<R> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x }
-             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); _ }
-             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); _ }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)) }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)) }
          }",
         "logic fn equiv(a: Nat, b: Nat) -> Prop { a === a && b === b }
          fn bad() { prove!(equiv(1,2)); }",
@@ -9152,7 +9155,36 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 /// The examples of proof strategies (RFC 0101), each checked the same way.
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 69);
+    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 66);
+}
+
+/// The laws that a derive writes prove themselves on types of each shape,
+/// and with a field whose relation is weaker, the error is at the derive.
+#[test]
+fn derived_laws_are_proved_for_each_shape() {
+    let source = include_str!("../../elab/tests/derived-relations.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"shapes\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let weaker = source.replace(
+        "#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]\nstruct Pair",
+        "#[derive(Logical, Copy, PartialEquiv, Equiv)]\nstruct Pair",
+    );
+    assert_ne!(weaker, source);
+    w.write("src/lib.prvb", weaker);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    for part in [
+        "`Pair` does not implement `ExactEquiv`",
+        "this is in the `ExactEquiv` implementation derived for `Mixed`",
+    ] {
+        assert!(errors.contains(part), "{part}: {errors}");
+    }
 }
 
 /// Strategies over the members of traits and of types. With one arm of
