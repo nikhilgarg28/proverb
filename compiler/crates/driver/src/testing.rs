@@ -1497,9 +1497,7 @@ fn run_target(
         Runner::Aot(_) => !flags.nocapture,
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
-            image
-                .finish(&flags.resources, timings)
-                .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
+            image.finish(&flags.resources, timings);
             false // isolated diagnostics arrive with the outcome
         }
     };

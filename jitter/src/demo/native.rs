@@ -14,13 +14,16 @@ impl Codegen for Native {
     fn identity(&self) -> &str {
         static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         ID.get_or_init(|| {
-            let source = blake3::Hash::from_bytes(hash(&[include_bytes!("native.rs")]));
+            let source = blake3::Hash::from_bytes(hash(&[
+                include_bytes!("native.rs"),
+                include_bytes!("../demo.rs"),
+            ]));
             format!("demo-native/{source}")
         })
     }
 
-    fn emit(&self, f: &Function, ir: &[u8]) -> Result<Vec<u8>> {
-        let ops: Vec<Op> = serde_json::from_slice(ir)?;
+    fn emit(&self, f: &Function) -> Result<Vec<u8>> {
+        let ops = super::parse(f)?;
         // push rbp; mov rax, rdi
         let mut code = vec![0x55, 0x48, 0x89, 0xf8];
         // where the distance to which function goes, and how it is used

@@ -2,7 +2,7 @@
 //! daemon, on-disk cache or separately installed worker is required.
 use anyhow::Result;
 use jitter::{
-    Config, Service, demo,
+    Client, demo,
     isolate::{Limits, Pool, worker_main},
     store::Memory,
 };
@@ -18,23 +18,13 @@ fn main() -> Result<()> {
 }
 
 async fn host() -> Result<()> {
+    let client = Client::new(Arc::new(Memory::default()), Arc::new(demo::Native))?;
+    let pool = Pool::new(client, "/proc/self/exe", 2)?;
     let program = demo::program(demo::EXAMPLE)?;
-    let service = Service::start(
-        Config::default(),
-        Arc::new(Memory::default()),
-        Arc::new(demo::compiler()),
-        Arc::new(demo::Native),
-    )?;
-    let result = async {
-        let pool = Pool::new(service.client(), "/proc/self/exe", 2)?;
-        let image = pool.prepare(program, &[], Limits::default()).await?;
-        for input in [20, 0] {
-            let run = image.run("main", input).await?;
-            println!("main({input}) = {}", run.value);
-        }
-        Ok(())
+    let image = pool.prepare(program, &[], Limits::default()).await?;
+    for input in [20, 0] {
+        let run = image.run("main", input).await?;
+        println!("main({input}) = {}", run.value);
     }
-    .await;
-    service.shutdown().await?;
-    result
+    Ok(())
 }

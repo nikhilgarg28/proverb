@@ -1,5 +1,4 @@
 //! Opt-in timings. Each request has its own clock, including coalesced waiters.
-use crate::Priority;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
@@ -13,39 +12,20 @@ pub enum Origin {
     Lazy,
     /// A body linked for an image before any run starts.
     Prelink,
-    /// An explicit object request without linking.
-    Demand,
-    Prefetch,
-}
-impl From<Priority> for Origin {
-    fn from(priority: Priority) -> Self {
-        match priority {
-            Priority::Demand => Self::Demand,
-            Priority::Prefetch => Self::Prefetch,
-        }
-    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    Native,
-    Erased,
-    Compiler,
+    Stored,
+    Emitted,
+    /// Another request made it, which this one waited for.
     Joined,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Stages {
-    /// Time from request until the shard takes the message.
-    pub queue_ns: u64,
-    pub native_lookup_ns: u64,
-    pub ir_lookup_ns: u64,
-    pub compiler_ns: u64,
-    pub codegen_queue_ns: u64,
+    pub lookup_ns: u64,
     pub codegen_ns: u64,
-    pub cache_write_ns: u64,
-    /// Only populated for a follower awaiting an existing job.
-    pub shared_wait_ns: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,7 +33,7 @@ pub struct Timing {
     pub function: String,
     pub origin: Origin,
     pub source: Option<Source>,
-    /// Time to successful object delivery, including queueing and handoff.
+    /// From the request until the object was there.
     pub object_ns: Option<u64>,
     /// From receipt of an object until every run can call the body.
     pub link_ns: Option<u64>,
@@ -109,32 +89,18 @@ impl Probe {
     fn update(&self, f: impl FnOnce(&mut Timing)) {
         f(&mut self.row.lock().unwrap_or_else(|e| e.into_inner()));
     }
-    pub(crate) fn dequeue(&self) {
-        let elapsed = ns(self.start.elapsed());
-        self.update(|row| row.stages.queue_ns = elapsed);
-    }
     pub(crate) fn source(&self, value: Source) {
         self.update(|r| r.source = Some(value));
     }
     pub(crate) fn object(&self) {
         let elapsed = ns(self.start.elapsed());
-        self.update(|row| {
-            row.object_ns = Some(elapsed);
-            if row.source == Some(Source::Joined) && row.stages.shared_wait_ns == 0 {
-                row.stages.shared_wait_ns = elapsed.saturating_sub(row.stages.queue_ns);
-            }
-        });
+        self.update(|row| row.object_ns = Some(elapsed));
     }
     pub(crate) fn finish(&self, error: Option<String>) {
         let elapsed = ns(self.start.elapsed());
         let mut row = self.row.lock().unwrap_or_else(|e| e.into_inner()).clone();
         row.total_ns = elapsed;
-        if matches!(row.origin, Origin::Lazy | Origin::Prelink) {
-            row.link_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
-        }
-        if row.source == Some(Source::Joined) && row.object_ns.is_none() {
-            row.stages.shared_wait_ns = elapsed.saturating_sub(row.stages.queue_ns);
-        }
+        row.link_ns = row.object_ns.map(|n| elapsed.saturating_sub(n));
         row.error = error;
         self.log
             .0

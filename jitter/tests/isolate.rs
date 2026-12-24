@@ -2,8 +2,8 @@
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use jitter::{
-    Bytes, Compiler, Config, Function, Initializer, Origin, Priority, Program, Revision, Service,
-    Snapshot, Source, Timings, Zeroed, demo,
+    Client, Function, Initializer, Origin, Program, Revision, Snapshot, Source, Timings, Zeroed,
+    demo,
     isolate::{ImageFactory, Limits, Pool, TestAbort, TestTimeout},
     store::Memory,
 };
@@ -24,37 +24,22 @@ fn count(counter: &AtomicU64) -> u64 {
     counter.load(Relaxed)
 }
 
-fn service() -> Result<Service> {
-    Service::start(
-        Config::default(),
-        Arc::new(Memory::default()),
-        Arc::new(demo::compiler()),
-        Arc::new(demo::Native),
-    )
+fn client() -> Result<Client> {
+    Client::new(Arc::new(Memory::default()), Arc::new(demo::Native))
 }
 
 /// Functions written in C, for what the demo language cannot say. The
 /// source of each is what defines `jitter_body_NAME`.
 struct C;
 
-#[async_trait]
-impl Compiler for C {
-    fn identity(&self) -> &str {
-        "c-source"
-    }
-    async fn compile(&self, function: Function, _: Priority) -> Result<Bytes> {
-        Ok(function.source().into())
-    }
-}
-
 impl jitter::Codegen for C {
     fn identity(&self) -> &str {
         "cc"
     }
-    fn emit(&self, _: &Function, source: &[u8]) -> Result<Vec<u8>> {
+    fn emit(&self, function: &Function) -> Result<Vec<u8>> {
         let dir = tempfile::tempdir()?;
         let (source_path, object) = (dir.path().join("f.c"), dir.path().join("f.o"));
-        std::fs::write(&source_path, source)?;
+        std::fs::write(&source_path, function.source())?;
         let status = Command::new("cc")
             .args(["-c", "-O1", "-fPIC", "-fno-stack-protector", "-o"])
             .args([&object, &source_path])
@@ -64,9 +49,8 @@ impl jitter::Codegen for C {
     }
 }
 
-fn c_service() -> Result<Service> {
-    let store = Arc::new(Memory::default());
-    Service::start(Config::default(), store, Arc::new(C), Arc::new(C))
+fn c_client() -> Result<Client> {
+    Client::new(Arc::new(Memory::default()), Arc::new(C))
 }
 
 /// C functions with the storage that they use.
@@ -107,9 +91,9 @@ impl Revision for Fixture {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn runs_share_linked_bodies_and_link_only_what_is_called() -> Result<()> {
-    let s = service()?;
+    let client = client()?;
     let log = Timings::default();
-    let pool = Pool::new(s.client().with_timings(log.clone()), WORKER, 4)?;
+    let pool = Pool::new(client.with_timings(log.clone()), WORKER, 4)?;
     let image = (pool.prepare(demo::program(demo::EXAMPLE)?, &[], Limits::default())).await?;
     let mut runs = tokio::task::JoinSet::new();
     for n in 1..=300 {
@@ -121,7 +105,7 @@ async fn runs_share_linked_bodies_and_link_only_what_is_called() -> Result<()> {
         assert_eq!(run?.value, 2 * n + 2);
     }
     assert_eq!(count(&image.links.linked), 4);
-    assert_eq!(count(&s.client().stats().emits), 4);
+    assert_eq!(count(&client.stats().emitted), 4);
     let first = image.run("main", 0).await?;
     assert_eq!(
         (first.value, &first.materialized[..]),
@@ -137,13 +121,13 @@ async fn runs_share_linked_bodies_and_link_only_what_is_called() -> Result<()> {
         let linked = row.object_ns.map(|ns| ns + row.link_ns.unwrap());
         assert!(linked.is_none_or(|ns| ns == row.total_ns));
     }
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn roots_are_linked_before_any_run() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client().with_timings(Timings::default()), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.with_timings(Timings::default()), WORKER, 2)?;
     let roots = ["main", "work", "inc", "twice"].map(String::from);
     let program = demo::program(demo::EXAMPLE)?;
     let image = pool.prepare(program, &roots, Limits::default()).await?;
@@ -152,13 +136,13 @@ async fn roots_are_linked_before_any_run() -> Result<()> {
     let run = image.run("main", 20).await?;
     assert_eq!(run.value, 42);
     assert!(run.materialized.is_empty() && run.timings.is_empty());
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn recursion_needs_no_order() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     let program = demo::program(
         "main = ifzero done step\nstep = add 18446744073709551615 | call main\ndone = add 42",
     )?;
@@ -166,13 +150,13 @@ async fn recursion_needs_no_order() -> Result<()> {
     let run = image.run("main", 100).await?;
     assert_eq!(run.value, 42);
     assert_eq!(run.materialized, ["main", "step", "done"]);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn a_failure_ends_only_the_run_that_meets_it() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let p = demo::program(
         "main = call bad | call after\nbad = junk\nafter = add 1\nmissing = call absent",
     )?;
@@ -187,13 +171,13 @@ async fn a_failure_ends_only_the_run_that_meets_it() -> Result<()> {
     let e = image.run("missing", 1).await.unwrap_err();
     assert!(e.to_string().contains("absent"), "{e:#}");
     assert_eq!(image.run("after", 8).await?.value, 9);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn a_name_that_does_not_exist_is_an_error_where_it_is_not_called() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let factory = ImageFactory::default();
     // Both programs have the same `main`, as far as its inputs say.
     let program = |other: bool| {
@@ -216,21 +200,20 @@ async fn a_name_that_does_not_exist_is_an_error_where_it_is_not_called() -> Resu
     let e = bad.run("main", 5).await.unwrap_err();
     assert!(e.to_string().contains("jitter_call_other"), "{e:#}");
     assert_eq!(good.run("main", 5).await?.value, 6);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn images_of_one_factory_share_bodies_but_not_versions() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let factory = ImageFactory::default();
-    assert!(!factory.is_warm());
     let limits = Limits::default();
     let first = demo::program("main = call middle\nmiddle = call leaf\nleaf = add 1")?;
     let edited = demo::program("main = call middle\nmiddle = call leaf\nleaf = add 2")?;
 
     let (old, worker) = factory.prepare(&pool, first.clone(), &[], &limits).await?;
-    assert!(!worker.reused && worker.start.is_some() && factory.is_warm());
+    assert!(!worker.reused && worker.start.is_some());
     assert_eq!(old.run("main", 10).await?.value, 11);
     let (new, worker) = factory.prepare(&pool, edited, &[], &limits).await?;
     assert!(worker.reused && worker.start.is_none());
@@ -251,24 +234,25 @@ async fn images_of_one_factory_share_bodies_but_not_versions() -> Result<()> {
         (count(&again.links.linked), count(&again.links.taken_over)),
         (0, 3)
     );
-    assert_eq!(count(&s.client().stats().emits), 4);
-    s.shutdown().await
+    assert_eq!(count(&client.stats().emitted), 4);
+    Ok(())
 }
 
 #[tokio::test]
-async fn warmed_functions_are_not_compiled_again() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client().with_timings(Timings::default()), WORKER, 2)?;
+async fn a_later_compiler_takes_the_objects_of_an_earlier_one() -> Result<()> {
+    let store = Arc::new(Memory::default());
     let program = demo::program("main = call leaf\nleaf = add 2")?;
-    assert_eq!(s.client().warm([program.get("leaf")?]).await?, 1);
-    let image = pool
-        .prepare(program, &["main".into()], Limits::default())
-        .await?;
-    let run = image.run("main", 10).await?;
-    assert_eq!(run.value, 12);
-    assert_eq!(run.timings[0].source, Some(Source::Native));
-    assert_eq!(count(&s.client().stats().emits), 2);
-    s.shutdown().await
+    for source in [Source::Emitted, Source::Stored] {
+        let client = Client::new(store.clone(), Arc::new(demo::Native))?;
+        let pool = Pool::new(client.with_timings(Timings::default()), WORKER, 2)?;
+        let image = (pool.prepare(program.clone(), &[], Limits::default())).await?;
+        let run = image.run("main", 10).await?;
+        assert_eq!(run.value, 12);
+        assert_eq!(run.timings.len(), 2);
+        assert!((run.timings.iter()).all(|row| row.source == Some(source)));
+        client.saved().await;
+    }
+    Ok(())
 }
 
 /// How many processes a worker has forked that still run.
@@ -296,8 +280,8 @@ async fn wait_children(parent: u32, n: usize) -> Result<()> {
 
 #[tokio::test]
 async fn state_is_private_and_every_end_of_a_run_frees_its_place() -> Result<()> {
-    let s = c_service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = c_client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     let program = || -> Result<_> {
         let mut fixture = Fixture::new(&[(
             "main",
@@ -346,13 +330,13 @@ async fn state_is_private_and_every_end_of_a_run_frees_its_place() -> Result<()>
     wait_children(image.pid(), 0).await?;
     assert_eq!(image.run("main", 23).await?.value, 24);
     assert_eq!(next.run("main", 23).await?.value, 24);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
-    let s = c_service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = c_client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     let parameters = "long a, long b, long c, long d, long e, long f, double p, double q, \
          double r, double s, double t, double u, double v, double w, long g, double x";
     let program = Fixture::new(&[
@@ -381,13 +365,13 @@ async fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
     let image = pool.prepare(program, &[], Limits::default()).await?;
     let run = image.run("main", 1).await?;
     assert_eq!((run.value, run.materialized.len()), (1, 2));
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn runtime_functions_are_there_without_being_declared() -> Result<()> {
-    let s = c_service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = c_client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     let program = Fixture::new(&[(
         "main",
         "typedef unsigned __int128 u128; typedef __int128 i128;
@@ -407,13 +391,13 @@ async fn runtime_functions_are_there_without_being_declared() -> Result<()> {
     )])?;
     let image = pool.prepare(program, &[], Limits::default()).await?;
     assert_eq!(image.run("main", 4000).await?.value, 42);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn tables_are_placed_once_and_hold_functions_that_are_not_linked_yet() -> Result<()> {
-    let s = c_service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = c_client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     let factory = ImageFactory::default();
     let loads = Arc::new(AtomicUsize::new(0));
     let program = |number: u8| -> Result<_> {
@@ -471,13 +455,13 @@ async fn tables_are_placed_once_and_hold_functions_that_are_not_linked_yet() -> 
         (1, 1)
     );
     assert_eq!(image.run("main", 1).await?.value, 212);
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn code_has_no_state_of_its_own() -> Result<()> {
-    let s = c_service()?;
-    let pool = Pool::new(s.client(), WORKER, 1)?;
+    let client = c_client()?;
+    let pool = Pool::new(client.clone(), WORKER, 1)?;
     for (source, expected) in [
         (
             "static unsigned long n; unsigned long jitter_body_main(unsigned long x) { return n += x; }",
@@ -506,13 +490,13 @@ async fn code_has_no_state_of_its_own() -> Result<()> {
         let e = format!("{:#}", image.run("main", 1).await.unwrap_err());
         assert!(e.contains(expected), "{source}: {e}");
     }
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn an_early_worker_serves_only_the_settings_it_was_started_with() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let limits = Limits::default();
     for (memory_bytes, expected) in [
         (limits.memory_bytes, true),
@@ -525,20 +509,19 @@ async fn an_early_worker_serves_only_the_settings_it_was_started_with() -> Resul
         };
         assert!(factory.prestart(WORKER, &early)?);
         assert!(!factory.prestart(WORKER, &early)?);
-        assert!(!factory.is_warm());
         let program = demo::program("main = add 1")?;
         let (image, worker) = factory.prepare(&pool, program, &[], &limits).await?;
         assert!(!worker.reused);
         assert_eq!(worker.prestarted, expected);
         assert_eq!(image.run("main", 7).await?.value, 8);
     }
-    s.shutdown().await
+    Ok(())
 }
 
 #[tokio::test]
 async fn a_worker_that_died_is_replaced() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let factory = ImageFactory::default();
     let program = demo::program("main = add 1")?;
     let limits = Limits::default();
@@ -562,7 +545,7 @@ async fn a_worker_that_died_is_replaced() -> Result<()> {
     assert_eq!(image.run("main", 1).await?.value, 2);
     drop((image, factory));
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
-    s.shutdown().await
+    Ok(())
 }
 
 struct BadResolver;
@@ -579,8 +562,8 @@ impl Revision for BadResolver {
 
 #[tokio::test]
 async fn a_program_that_answers_wrongly_or_never_is_contained() -> Result<()> {
-    let s = service()?;
-    let pool = Pool::new(s.client(), WORKER, 2)?;
+    let client = client()?;
+    let pool = Pool::new(client.clone(), WORKER, 2)?;
     let snapshot = Snapshot::from(BadResolver);
     assert!(snapshot.get("bad name").await.is_err());
     let bad = pool.prepare(snapshot, &[], Limits::default()).await?;
@@ -589,6 +572,6 @@ async fn a_program_that_answers_wrongly_or_never_is_contained() -> Result<()> {
     let short = Duration::from_millis(15);
     let e = bad.run_with_timeout("stuck", 1, short).await.unwrap_err();
     assert!(e.is::<TestTimeout>(), "{e:#}");
-    assert_eq!(count(&s.client().stats().emits), 0);
-    s.shutdown().await
+    assert_eq!(count(&client.stats().emitted), 0);
+    Ok(())
 }

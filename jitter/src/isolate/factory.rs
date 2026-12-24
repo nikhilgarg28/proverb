@@ -169,12 +169,6 @@ impl ImageFactory {
         Ok(true)
     }
 
-    /// Whether an image ran on its worker, so that the next one finds
-    /// bodies there.
-    pub fn is_warm(&self) -> bool {
-        (self.slot.try_lock()).is_ok_and(|slot| matches!(*slot, Slot::Ready(_)))
-    }
-
     async fn acquire(&self, pool: &Pool, limits: &Limits) -> Result<(Arc<Worker>, WorkerUse)> {
         let waited = Instant::now();
         let mut slot = self.slot.lock().await;

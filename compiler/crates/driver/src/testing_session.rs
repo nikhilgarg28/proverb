@@ -595,9 +595,7 @@ fn publish(
     // the publisher tries to patch that allocation in place.
     #[cfg(feature = "jitter")]
     if previous.is_some() {
-        resources
-            .retire()
-            .map_err(|e| backend_error(format!("retiring Jitter image: {e:#}")))?;
+        resources.retire();
     }
     let publication = VerifiedProgram::publish_revision(
         revision,

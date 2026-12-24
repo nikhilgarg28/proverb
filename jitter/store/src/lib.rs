@@ -33,11 +33,14 @@ use std::{
 #[async_trait]
 pub trait Store: Send + Sync + 'static {
     async fn get(&self, key: Key) -> Result<Option<Bytes>>;
-    /// Optional best-effort reads of independent immutable objects in key order.
-    async fn preload(&self, _keys: &[Key], _max_bytes: usize) -> Result<Vec<Option<Bytes>>> {
-        Ok(Vec::new())
-    }
     async fn put(&self, key: Key, data: Bytes) -> Result<()>;
+    /// Independent records. A failure can leave some of them written.
+    async fn put_many(&self, records: Vec<(Key, Bytes)>) -> Result<()> {
+        for (key, data) in records {
+            self.put(key, data).await?;
+        }
+        Ok(())
+    }
 }
 #[derive(Default)]
 struct Entries {
@@ -188,39 +191,5 @@ impl Store for Cached {
     async fn put(&self, key: Key, data: Bytes) -> Result<()> {
         self.backing.put(key, data.clone()).await?;
         self.hot.put(key, data).await
-    }
-}
-
-/// Immutable erased IR shared by eager builds, prewarming and Jitter.
-/// A change to the wire schema belongs in `compiler`. A change only to
-/// the native backend leaves this slot intact. No execution engine or
-/// LLVM installation is needed to populate a slot from an eager build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct IrSlot(Key);
-
-impl IrSlot {
-    pub fn new(compiler: &str, name: &str, input: &[u8], environment: &Key) -> Self {
-        Self::from_digest(compiler, name, blake3::hash(input).as_bytes(), environment)
-    }
-
-    /// As `new`, given BLAKE3 of the input bytes.
-    pub fn from_digest(compiler: &str, name: &str, input_digest: &Key, environment: &Key) -> Self {
-        Self(hash(&[
-            b"jitter/ir/v1",
-            compiler.as_bytes(),
-            name.as_bytes(),
-            input_digest,
-            environment,
-        ]))
-    }
-
-    pub fn key(self) -> Key {
-        self.0
-    }
-
-    /// Call only after the compiler produced the complete record for
-    /// these inputs. The format is private to the embedding compiler.
-    pub async fn publish(self, store: &dyn Store, bytes: Bytes) -> Result<()> {
-        store.put(self.0, bytes).await
     }
 }

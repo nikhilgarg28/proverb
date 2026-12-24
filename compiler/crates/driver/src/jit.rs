@@ -4,7 +4,7 @@
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
 use jitter::{
-    Bytes, Function, Priority, Service,
+    Client, Function,
     isolate::{Image, Limits, Pool},
 };
 use jitter_store::{Memory, Store};
@@ -13,10 +13,7 @@ use proverb_codegen::{Prepared, UnitCatalog, UnitRequest, VerifiedProgram};
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
     time::Duration,
 };
 use tokio::runtime::Runtime;
@@ -37,8 +34,6 @@ struct Compiler {
     data: BTreeMap<String, jitter::Initializer>,
     reused_data: usize,
     backend: native::UnitBackend,
-    packed: AtomicU64,
-    decoded: AtomicU64,
 }
 
 impl Compiler {
@@ -106,39 +101,16 @@ impl jitter::Revision for View {
     }
 }
 
-#[async_trait::async_trait]
-impl jitter::Compiler for Compiler {
-    fn identity(&self) -> &str {
-        "proverb/packed-unit/v3"
-    }
-    async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
-        let item = self.item(f.name()).context("unknown unit")?;
-        let plan = item
-            .request
-            .plan()
-            .context("qualified unit failed localization")?;
-        ensure!(plan.fingerprint() == f.source(), "wrong compiler revision");
-        let bytes = plan.pack().map_err(anyhow::Error::msg)?;
-        self.packed.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        Ok(bytes.into())
-    }
-}
-
 impl jitter::Codegen for Compiler {
     fn identity(&self) -> &str {
         self.backend.identity()
     }
-    fn emit(&self, f: &Function, bytes: &[u8]) -> Result<Vec<u8>> {
+    fn emit(&self, f: &Function) -> Result<Vec<u8>> {
         let item = self.item(f.name()).context("unknown unit")?;
-        let unit = item
-            .request
-            .unpack(bytes)
-            .map_err(anyhow::Error::msg)
-            .context(jitter::InvalidIr)?;
-        self.decoded
-            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        self.backend
-            .emit_unit(&unit, item.report)
+        let plan = item.request.plan();
+        let plan = plan.context("qualified unit failed localization")?;
+        ensure!(plan.fingerprint() == f.source(), "wrong compiler revision");
+        (self.backend.emit_unit(&plan.unit(), item.report))
             .map(|output| output.object)
             .map_err(anyhow::Error::msg)
     }
@@ -165,15 +137,14 @@ pub struct Resources {
 
 impl Drop for Resources {
     fn drop(&mut self) {
-        if let Err(e) = self.retire() {
-            eprintln!("warning: closing Jitter image: {e:#}");
-        }
+        self.retire();
     }
 }
 impl Resources {
-    pub(super) fn retire(&self) -> Result<()> {
-        let idle = self.idle.lock().expect("idle runner").take();
-        idle.map_or(Ok(()), |runner| runner.close())
+    pub(super) fn retire(&self) {
+        if let Some(runner) = self.idle.lock().expect("idle runner").take() {
+            runner.close();
+        }
     }
 
     fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
@@ -207,7 +178,7 @@ pub struct Runner {
     factory_hit: Option<bool>,
     entries: BTreeMap<String, String>,
     image: Arc<Image>,
-    service: Service,
+    client: Client,
     compiler: Arc<Compiler>,
     runtime: Arc<Runtime>,
 }
@@ -245,7 +216,7 @@ impl Runner {
                 timings.mark("jitter-image-reuse");
                 return Ok(Some(*runner));
             }
-            runner.close()?;
+            runner.close();
         }
         let mut data = BTreeMap::new();
         let mut previous = std::mem::take(&mut *resources.recipes.lock().expect("data recipes"));
@@ -315,8 +286,6 @@ impl Runner {
             data,
             reused_data,
             storage,
-            packed: AtomicU64::default(),
-            decoded: AtomicU64::default(),
             backend: native::UnitBackend::new(options).map_err(anyhow::Error::msg)?,
             environment: crate::cache::compiler().context("reading compiler identity")?,
         });
@@ -324,36 +293,17 @@ impl Runner {
         timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
         let trace = trace_objects().then(jitter::Timings::default);
-        let (service, image, factory_hit) = runtime.block_on(async {
-            let cores = std::thread::available_parallelism().map_or(1, usize::from);
-            let config = jitter::Config {
-                shards: cores,
-                codegen_jobs: cores,
-                ..Default::default()
+        let (client, image, factory_hit) = runtime.block_on(async {
+            let client = Client::new(store, compiler.clone())?;
+            let traced = match &trace {
+                Some(log) => client.with_timings(log.clone()),
+                None => client.clone(),
             };
-            let mut service =
-                Service::start_on_host(config, store, compiler.clone(), compiler.clone())?;
-            // A worker that ran an image before has what the next one needs.
-            let fresh = (resources.factory.as_ref()).is_none_or(|factory| !factory.is_warm());
-            if fresh && crate::kv::database().and_then(|db| db.gravel()).is_some() {
-                let mut anchor = blake3::Hasher::new();
-                anchor.update(&compiler.environment);
-                // Fixed-width symbol digests of selected test bridges only.
-                for name in entries.values() {
-                    anchor.update(name.as_bytes());
-                }
-                service.preload(anchor.finalize().into());
-            }
-            let mut client = service.client();
-            if let Some(log) = &trace {
-                client = client.with_timings(log.clone());
-            }
-            let pool = Pool::new(client, "/proc/self/exe", jobs)?;
+            let pool = Pool::new(traced, "/proc/self/exe", jobs)?;
             let limits = Limits {
                 test: timeout,
                 ..Default::default()
             };
-            timings.mark("jitter-service");
             let prepared =
                 match &resources.factory {
                     Some(factory) => factory.prepare(&pool, program, &[], &limits).await.map(
@@ -371,13 +321,7 @@ impl Runner {
                         .await
                         .map(|image| (image, None)),
                 };
-            match prepared {
-                Ok((image, hit)) => Ok((service, image, hit)),
-                Err(error) => {
-                    service.shutdown().await?;
-                    Err(error)
-                }
-            }
+            prepared.map(|(image, hit)| (client, image, hit))
         })?;
         timings.mark("jitter-image");
         *resources.recipes.lock().expect("data recipes") = recipes;
@@ -386,7 +330,7 @@ impl Runner {
             reused: false,
             factory_hit,
             runtime,
-            service,
+            client,
             compiler,
             image,
             entries,
@@ -404,21 +348,16 @@ impl Runner {
         })
     }
 
-    fn close(self) -> Result<()> {
-        drop(self.image);
-        self.runtime.block_on(self.service.shutdown())
+    fn close(self) {
+        self.runtime.block_on(self.client.saved());
     }
 
-    pub fn finish(mut self, resources: &Resources, timings: &mut Timings) -> Result<()> {
+    pub fn finish(self, resources: &Resources, timings: &mut Timings) {
         if let Some(log) = &self.trace {
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-materializations", "ms":0.0, "events":log.take()
             }));
         }
-        if !self.reused {
-            self.runtime.block_on(self.service.finish_preload());
-        }
-        let client = self.service.client();
         let links = &self.image.links;
         timings.reuse(
             "jitter-link",
@@ -433,19 +372,10 @@ impl Runner {
         if let Some(hit) = self.factory_hit {
             timings.reuse("jitter-factory", usize::from(hit), usize::from(!hit));
         }
-        let stats = client.stats();
+        let stats = self.client.stats();
         let count =
             |counter: &std::sync::atomic::AtomicU64| counter.swap(0, Ordering::Relaxed) as usize;
-        timings.reuse(
-            "jitter-object",
-            count(&stats.native_hits),
-            count(&stats.emits),
-        );
-        timings.stages.push(serde_json::json!({
-            "stage":"jitter-preload","ms":0.0,"requested":count(&stats.preload_reads),
-            "hits":count(&stats.preload_hits),
-        }));
-        timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
+        timings.reuse("jitter-object", count(&stats.stored), count(&stats.emitted));
         let (qualified, fresh) = self.compiler.catalog.qualification_counts();
         let (qualified, fresh) = if self.reused {
             (qualified + fresh, 0)
@@ -490,16 +420,16 @@ impl Runner {
             }
         }
         timings.stages.push(serde_json::json!({
-                "stage":"jitter-unit","ms":0.0,"eligible":qualified + fresh,
-                "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
-                "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
-                "resolved":demanded,"digest_only":digest_only,"packed_bytes":count(&self.compiler.packed),
-                "decoded_bytes":count(&self.compiler.decoded)
-            }));
+            "stage":"jitter-unit","ms":0.0,"eligible":qualified + fresh,
+            "tables_selected":self.compiler.data.len()-plain, "tables_ready":tables_ready,
+            "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
+            "resolved":demanded,"digest_only":digest_only
+        }));
         if resources.factory.is_some() && self.image.is_live() {
+            self.client.save();
             *resources.idle.lock().expect("idle runner") = Some(Box::new(self));
-            return Ok(());
+        } else {
+            self.close();
         }
-        self.close()
     }
 }

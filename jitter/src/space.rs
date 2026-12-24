@@ -12,7 +12,7 @@
 //! Code calls a function through its gate, so a body stands while the ones
 //! that it calls change, and the next image can use it as it is.
 use crate::link::{Import, Object, RUNTIME};
-use crate::{Function, Key, valid_name};
+use crate::{Key, valid_name};
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fs::{MemfdFlags, ftruncate, memfd_create},
@@ -178,13 +178,13 @@ pub(crate) struct Addresses {
 }
 
 /// A linked body. It can serve any image in which its function has the same
-/// input and its data is at the same addresses.
+/// object and its data is at the same addresses.
 pub(crate) struct Body {
     pub address: u64,
     /// The functions that it calls or takes the address of.
     pub calls: Box<[u32]>,
     pub data: Box<[(Box<str>, u64)]>,
-    identity: [Key; 3],
+    key: Key,
 }
 
 struct Table {
@@ -211,10 +211,6 @@ pub(crate) struct Space {
     used: AtomicU64,
     state: Mutex<State>,
     addresses: OnceLock<Addresses>,
-}
-
-fn identity(build: &Key, f: &Function) -> [Key; 3] {
-    [*build, f.source_digest, f.environment]
 }
 
 impl Space {
@@ -306,20 +302,18 @@ impl Space {
         Ok(address)
     }
 
-    /// The body linked for the function with these inputs, if its data is
-    /// still where it says.
+    /// The body linked from the object with this key, if its data is where it
+    /// says.
     pub fn find(
         &self,
-        build: &Key,
-        f: &Function,
         number: u32,
+        key: Key,
         mut data: impl FnMut(&str) -> Option<u64>,
     ) -> Option<Arc<Body>> {
-        let identity = identity(build, f);
         let bodies: Vec<_> = {
             let state = self.state();
             let all = state.bodies.get(&number)?;
-            let same = all.iter().filter(|body| body.identity == identity);
+            let same = all.iter().filter(|body| body.key == key);
             same.cloned().collect()
         };
         let mut stands = |(name, address): &(Box<str>, u64)| data(name) == Some(*address);
@@ -330,12 +324,14 @@ impl Space {
     /// of what it reads. Returns whether nothing else did so meanwhile.
     pub fn link(
         &self,
-        build: &Key,
-        f: &Function,
         number: u32,
+        key: Key,
         object: &Object<'_>,
         data: impl Fn(&str) -> Result<u64>,
     ) -> Result<(Arc<Body>, bool)> {
+        if let Some(body) = self.find(number, key, |name| data(name).ok()) {
+            return Ok((body, false));
+        }
         let mut calls = vec![];
         let mut reads = vec![];
         let mut addresses = Vec::with_capacity(object.imports.len());
@@ -360,11 +356,11 @@ impl Space {
             address: start + object.body,
             calls: calls.into(),
             data: reads.into(),
-            identity: identity(build, f),
+            key,
         });
         let mut state = self.state();
         let bodies = state.bodies.entry(number).or_default();
-        let same = |b: &&Arc<Body>| b.identity == body.identity && b.data == body.data;
+        let same = |b: &&Arc<Body>| b.key == body.key && b.data == body.data;
         if let Some(first) = bodies.iter().find(same) {
             return Ok((first.clone(), false));
         }

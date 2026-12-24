@@ -10,9 +10,9 @@ use factory::Worker;
 pub use factory::{ImageFactory, WorkerUse};
 mod wire;
 mod worker;
-use crate::link::{Import, Object};
+use crate::link::Object;
 use crate::space::{Body, Slots};
-use crate::{Client, Function, Origin, Priority, Snapshot, Timing, Timings};
+use crate::{Client, Function, Origin, Snapshot, Timing, Timings};
 use anyhow::{Context, Result, ensure};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
@@ -265,20 +265,19 @@ impl Image {
         f: &Function,
         trace: &crate::timing::Trace,
     ) -> Result<(Arc<Body>, bool)> {
-        let (space, build) = (&self.worker.space, &self.pool.client.build);
-        if let Some(body) = space.find(build, f, number, |name| self.address(name).ok()) {
+        let (space, client) = (&self.worker.space, &self.pool.client);
+        let key = client.key(f);
+        if let Some(body) = space.find(number, key, |name| self.address(name).ok()) {
             let first = self.publish(number, &body).await?;
             (self.links.taken_over).fetch_add(first.into(), Ordering::Relaxed);
             return Ok((body, first));
         }
-        let bytes = (self.pool.client)
-            .fetch(f.clone(), Priority::Demand, trace.clone())
-            .await?;
+        let made = client.object(f, key, trace).await?;
         if let Some(probe) = trace {
             probe.object();
         }
-        let object = Object::parse(&bytes, &f.body())?;
-        let (body, new) = space.link(build, f, number, &object, |name| self.address(name))?;
+        let object = Object::parse(&made.bytes, &f.body())?;
+        let (body, new) = space.link(number, key, &object, |name| self.address(name))?;
         let first = self.publish(number, &body).await?;
         (self.links.linked).fetch_add(new.into(), Ordering::Relaxed);
         Ok((body, first))
@@ -307,7 +306,7 @@ impl Image {
     /// those that they call, so that a run need not ask for each.
     async fn take_over(&self, functions: &[u32]) -> Result<()> {
         const MOST: usize = 256;
-        let (space, build) = (&self.worker.space, &self.pool.client.build);
+        let (space, client) = (&self.worker.space, &self.pool.client);
         let mut open = functions.to_vec();
         let mut count = 0;
         while let Some(number) = open.pop()
@@ -320,7 +319,7 @@ impl Image {
             let Some(f) = self.program.retained(&name) else {
                 continue;
             };
-            if let Some(body) = space.find(build, &f, number, |name| self.address(name).ok()) {
+            if let Some(body) = space.find(number, client.key(&f), |name| self.address(name).ok()) {
                 let first = self.publish(number, &body).await?;
                 (self.links.taken_over).fetch_add(first.into(), Ordering::Relaxed);
                 open.extend(&body.calls);

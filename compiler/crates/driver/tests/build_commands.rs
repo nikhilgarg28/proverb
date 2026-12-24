@@ -6079,7 +6079,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let warm = run();
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
-    assert_reuse(&warm, "jitter-ir", 0, 0);
     assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
     let resolved = text(&warm);
     let fields: Vec<_> = resolved
@@ -6142,7 +6141,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
         if increment == expected {
             report(&result, 37);
             assert_reuse(&result, "jitter-object", compiled, 0);
-            assert_reuse(&result, "jitter-ir", 0, 0);
         } else {
             assert!(
                 !result.status.success() && text(&result).contains("P0312"),
@@ -6157,7 +6155,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let restored = run();
     report(&restored, 37);
     assert_reuse(&restored, "jitter-object", compiled, 0);
-    assert_reuse(&restored, "jitter-ir", 0, 0);
 }
 
 #[cfg(feature = "jitter")]
@@ -6655,7 +6652,6 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
             let (hits, compiled) = reuse_counts(&warm, "jitter-object");
             assert!(hits > 0);
             assert_eq!(compiled, 0);
-            assert_reuse(&warm, "jitter-ir", 0, 0);
         }
         assert_eq!(reports, run(&[]).1);
     }
@@ -6760,7 +6756,7 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
 
 #[cfg(feature = "jitter")]
 #[test]
-fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
+fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
@@ -6774,19 +6770,12 @@ fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
         assert!(out.status.success(), "{}", text(&out));
         out
     };
-    let cold = run("dev");
-    let (_, compiled) = reuse_counts(&cold, "jitter-ir");
+    let (_, compiled) = reuse_counts(&run("dev"), "jitter-object");
     assert!(compiled > 0);
-    let switch = run("release");
-    let (hits, packed) = reuse_counts(&switch, "jitter-ir");
-    assert!(hits > 0, "{}", text(&switch));
-    assert_eq!(packed, 0);
-    assert_reuse(&switch, "jitter-object", 0, hits);
-    assert!(text(&switch).contains(", 0 bytes packed, "));
-    assert!(!text(&switch).contains(" 0 bytes decoded"));
-    let warm = run("release");
-    assert_reuse(&warm, "jitter-object", hits, 0);
-    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
+    assert_reuse(&run("release"), "jitter-object", 0, compiled);
+    for profile in ["dev", "release"] {
+        assert_reuse(&run(profile), "jitter-object", compiled, 0);
+    }
 }
 
 #[test]
@@ -9279,7 +9268,7 @@ fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
         .iter()
         .find(|s| s["stage"] == "jitter-worker")
         .unwrap();
-    assert!(worker["orc_ns"].is_u64() && worker["acquire_ns"].is_u64());
+    assert!(worker["start_ns"].is_u64() && worker["acquire_ns"].is_u64());
     let trace = stages
         .iter()
         .find(|s| s["stage"] == "jitter-materializations")
@@ -9293,7 +9282,7 @@ fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
     assert!(!loads.is_empty());
     for load in loads {
         assert_eq!(
-            load["object_ns"].as_u64().unwrap() + load["orc_ns"].as_u64().unwrap(),
+            load["object_ns"].as_u64().unwrap() + load["link_ns"].as_u64().unwrap(),
             load["total_ns"].as_u64().unwrap()
         );
     }
@@ -9651,7 +9640,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             let native = counts("jitter-object");
             let image_hit = matches!(i, 1 | 4);
             assert_eq!(
-                counts("jitter-template"),
+                counts("jitter-runner"),
                 [(u64::from(image_hit), u64::from(!image_hit))],
                 "revision {i}"
             );
@@ -9683,16 +9672,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 1 | 4 => assert_eq!(
                     plans,
                     [(0, 0)],
-                    "retained template must avoid unit resolution"
+                    "a retained image must avoid unit resolution"
                 ),
                 7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
-                2 => assert_eq!(plans, [(objects - 1, 1)], "{i}"),
-                5 => {
-                    // Only the entry and changed leaf are resolved. The
-                    // return to the earlier leaf reuses its native object.
-                    assert_eq!(counts("jitter-base"), [(objects - 1, 0)]);
-                    assert_eq!(plans, [(1, 1)]);
-                }
+                // Only the entry and the changed leaf are resolved. The other
+                // functions stand where the image before had them.
+                2 | 5 => assert_eq!(plans, [(1, 1)], "{i}"),
                 // The new report also reaches the success path for the
                 // first time. Both its new plans require native objects.
                 6 => {
@@ -9710,10 +9695,19 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 1 | 4 => assert_eq!(
                     native,
                     [(0, 0)],
-                    "retained template must avoid object reads"
+                    "a retained image must avoid object reads"
                 ),
-                5 => assert_eq!(native, [(1, 0)]),
-                2 => assert_eq!(native, [(objects - 1, 1)]),
+                2 => assert_eq!(native, [(0, 1)]),
+                // The return to an earlier leaf needs no object at all.
+                5 => assert_eq!(native, [(0, 0)]),
+                _ => {}
+            }
+            let links = counts("jitter-link");
+            match i {
+                0 => assert_eq!(links, [(0, objects)]),
+                1 | 4 => assert_eq!(links, [(0, 0)]),
+                2 => assert_eq!(links, [(objects - 1, 1)]),
+                5 => assert_eq!(links, [(objects, 0)]),
                 _ => {}
             }
         }
@@ -9801,7 +9795,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if jitter {
             let recipes = counts(stages, "jitter-data");
             let changed = u64::from(i == 2);
-            assert_eq!(counts(stages, "jitter-template"), [(1 - changed, changed)]);
+            assert_eq!(counts(stages, "jitter-runner"), [(1 - changed, changed)]);
             assert_eq!(recipes.len(), 1);
             let (hits, checked) = recipes[0];
             if i == 2 {

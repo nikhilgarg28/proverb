@@ -961,6 +961,13 @@ impl UnitPlan {
         Ok(bytes)
     }
 
+    /// The instance in arenas of its own, as the native backend needs it.
+    pub fn unit(&self) -> Unit {
+        let mut program = self.recipe.header.clone();
+        program.functions[0].statements = self.statements().map(Cow::into_owned).collect();
+        Unit(program)
+    }
+
     /// The native backend needs owned arenas. Decode just the requested
     /// instance and bind every field to the qualified revision before use.
     pub fn unpack(&self, bytes: &[u8]) -> Result<Unit, String> {

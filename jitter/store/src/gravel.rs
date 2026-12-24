@@ -267,14 +267,6 @@ impl Gravel {
     /// Submit one request per owner. A bad envelope invalidates only its
     /// row. A failed transport leaves the caller free to retry point reads.
     pub async fn read_many(&self, keys: &[Key]) -> Result<Vec<Option<Vec<u8>>>> {
-        self.batch(keys, usize::MAX).await
-    }
-
-    async fn batch<T: for<'a> From<&'a [u8]>>(
-        &self,
-        keys: &[Key],
-        max_bytes: usize,
-    ) -> Result<Vec<Option<T>>> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -297,18 +289,14 @@ impl Gravel {
             Ok(keys
                 .iter()
                 .zip(records)
-                .map(|(k, r)| {
-                    match self.decode(k, &r?, |bytes| {
-                        (bytes.len() <= max_bytes).then(|| T::from(bytes))
-                    }) {
-                        Ok(data) => {
-                            self.hits.fetch_add(1, Relaxed);
-                            data
-                        }
-                        Err(_) => {
-                            self.errors.fetch_add(1, Relaxed);
-                            None
-                        }
+                .map(|(k, r)| match self.decode(k, &r?, |bytes| bytes.to_vec()) {
+                    Ok(data) => {
+                        self.hits.fetch_add(1, Relaxed);
+                        Some(data)
+                    }
+                    Err(_) => {
+                        self.errors.fetch_add(1, Relaxed);
+                        None
                     }
                 })
                 .collect())
@@ -374,14 +362,14 @@ impl Gravel {
 }
 #[async_trait]
 impl Store for Gravel {
-    async fn preload(&self, keys: &[Key], max_bytes: usize) -> Result<Vec<Option<Bytes>>> {
-        self.batch(keys, max_bytes).await
-    }
     async fn get(&self, key: Key) -> Result<Option<Bytes>> {
         self.read(key).await
     }
     async fn put(&self, key: Key, data: Bytes) -> Result<()> {
         self.publish(vec![(key, data)]).await
+    }
+    async fn put_many(&self, records: Vec<(Key, Bytes)>) -> Result<()> {
+        self.publish(records).await
     }
 }
 
@@ -541,20 +529,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preload_keeps_positions_and_filters_oversize_objects() -> Result<()> {
+    async fn batches_keep_the_positions_of_their_keys() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let cache = Gravel::open_compact(dir.path(), 2).await?;
-        let small = Bytes::from(&b"abc"[..]);
+        let (a, b) = (b"abc".to_vec(), b"abcd".to_vec());
         cache
-            .publish(vec![
-                ([1; 32], small.clone()),
-                ([2; 32], Bytes::from(&b"abcd"[..])),
-            ])
+            .publish(vec![([1; 32], a[..].into()), ([2; 32], b[..].into())])
             .await?;
-        let rows = cache
-            .preload(&[[2; 32], [1; 32], [3; 32], [1; 32]], 3)
-            .await?;
-        assert_eq!(rows, vec![None, Some(small.clone()), None, Some(small)]);
+        let keys = [[2; 32], [1; 32], [3; 32], [1; 32]];
+        let rows = cache.read_many(&keys).await?;
+        assert_eq!(rows, [Some(b), Some(a.clone()), None, Some(a)]);
         assert_eq!(cache.take_stats().read_batches, 1);
         cache.shutdown().await
     }
