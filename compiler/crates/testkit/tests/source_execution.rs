@@ -473,6 +473,19 @@ fn linear_solves_the_equations_of_many_steps() {
     assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
 }
 
+/// A loop unrolled by hand names every step, and each is one more unknown for
+/// `linear`, up to its limit of 64.
+#[test]
+fn linear_follows_sixty_named_steps() {
+    let steps: String = (0..60)
+        .map(|k| format!("let i{} = i{k} + 1; ", k + 1))
+        .collect();
+    assert_source_returns_42(&format!(
+        "fn walk(i0: u32, n: u32) -> (r: u32) needs(@(i0 + 60 < n)) gives(@(r < n)) {{ {steps} i60 }}
+         fn main() -> u32 {{ walk(2, 100).wrapping_sub(20) }}"
+    ));
+}
+
 /// A definition adds only what it says: the bound is exact, and a variable
 /// says nothing of the value that another one with its name had.
 #[test]
