@@ -2,15 +2,19 @@
 //~ spec: logic.decide.computes
 //~ rfc: 0113
 
+use std::proof::Goal;
+
 #[decidable(is_low_ok)]
 logic fn low(n: Nat) -> Prop { n < 3 }
 
 logic fn is_low(n: Nat) -> bool { decide!(n <= 2) }
 
 logic fn is_low_ok(n: Nat) -> @(is_low(n) === true <==> low(n)) {
-    rewrite is_low(n) => unfold!(is_low(n));
-    rewrite low(n) => unfold!(low(n));
-    if classical!(n < 3) { _ } else { _ }
+    if classical!(n < 3) {
+        prove!(_) by |g: Goal| g.open(names!(is_low, low)).check()
+    } else {
+        prove!(_) by |g: Goal| g.open(names!(is_low, low)).check()
+    }
 }
 
 fn main() {}

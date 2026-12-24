@@ -1,6 +1,7 @@
 //~ question: Is an implementation written by hand closed to evaluation, like any logic fn?
 //~ spec: logic.decide.known
 //~ rfc: 0113
+use std::proof::Goal;
 use std::logical::DecidableEq;
 
 #[derive(Logical, Copy)]
@@ -14,10 +15,15 @@ impl DecidableEq for Color {
         }
     }
     logic fn decides(a: Color, b: Color) -> @(Color::same(a, b) === true <==> a === b) {
-        rewrite Color::same(a, b) => unfold!(Color::same(a, b));
         match a {
-            Color::Red => match b { Color::Red => _, Color::Green => _ },
-            Color::Green => match b { Color::Red => _, Color::Green => _ },
+            Color::Red => match b {
+                Color::Red => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+                Color::Green => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+            },
+            Color::Green => match b {
+                Color::Red => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+                Color::Green => prove!(_) by |g: Goal| g.open(names!(Color::same)).check(),
+            },
         }
     }
 }

@@ -1845,8 +1845,10 @@ fn data_equations(st: &mut Store, b: &Branch) -> Vec<Equation> {
             continue;
         }
         let is_var = |t| matches!(st.tm_view(t), View::Var { .. });
+        // the model of a run-time value, as `x` in `x === E::None`
+        let is_model = |t| matches!(st.tm_view(t), View::Model { .. });
         let known_as = |t| {
-            (is_var(t) || is_value(st, t) || is_field(st, t) || is_call(st, t))
+            (is_var(t) || is_model(t) || is_value(st, t) || is_field(st, t) || is_call(st, t))
                 && !is_literal(st, t, ty)
         };
         let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known_as(y) && !known_as(x);
@@ -1979,7 +1981,8 @@ fn stays(st: &Store, t: Tm, ty: Tm) -> bool {
     named && !is_literal(st, t, ty)
 }
 
-/// Whether `t` reads a field, `s.f`: `S.rec(motive, |.., f, ..| f, s)`.
+/// Whether `t` reads a field, `s.f`: `S.rec(params.., motive, |.., f, ..| f, s)`.
+/// A `match` on an enum has another arm where this has the motive.
 fn is_field(st: &Store, t: Tm) -> bool {
     let of = app(st, t).and_then(|(f, _)| app(st, f));
     let Some((f, mut arm)) = of else {
@@ -1990,9 +1993,17 @@ fn is_field(st: &Store, t: Tm) -> bool {
         arm = body;
         fields += 1;
     }
+    let Some((f, motive)) = app(st, f) else {
+        return false;
+    };
+    let View::Lam { domain, .. } = st.tm_view(motive) else {
+        return false;
+    };
+    let ty = head_const(st, f).and_then(|name| name.strip_suffix(".rec"));
     matches!(st.tm_view(arm), View::Bound { i } if i < fields)
-        && app(st, f).is_some()
-        && head_const(st, f).is_some_and(|name| name.ends_with(".rec"))
+        && ty.is_some()
+        && ty == head_const(st, domain)
+        && arguments(st, f).len() == arguments(st, domain).len()
 }
 
 /// Whether `x` stands in `t` outside the arguments of another call.
