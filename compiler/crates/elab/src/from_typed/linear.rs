@@ -1326,12 +1326,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// What a defined variable's number, `PSigma.fst x` with `x := v`, or a
-    /// field of its model, `rec .. x`, is by the definition (`core.ctx`):
+    /// What a defined variable `x := v`, the number `PSigma.fst x` or a field
+    /// of its model, `rec .. x`, is by the definition (`core.ctx`): `v`, or
     /// the number or the field of `v`, as the kernel reduces it (`Eq.refl`)
     /// and written as the facts write it ([`Self::normal`]). A range's end
     /// is a field of the range a loop starts from.
     fn definition(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+        if let Some(value) = self.defined(st, t) {
+            return Some(self.normal(st, value));
+        }
         let (head, args) = spine(st, t)?;
         let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
         if !number && !field {
@@ -1354,6 +1357,9 @@ impl<'a, 'k> Scope<'a, 'k> {
             let refl = refl_nat(st, a);
             eq_facts(st, a, value, refl, taken);
         };
+        if let Some(value) = self.definition(st, a) {
+            same(st, value, taken);
+        }
         let Some((head, args)) = spine(st, a) else {
             return;
         };
@@ -1371,9 +1377,6 @@ impl<'a, 'k> Scope<'a, 'k> {
             {
                 same(st, x, taken);
             }
-        }
-        if let Some(value) = self.definition(st, a) {
-            same(st, value, taken);
         }
         sequence_length_facts(st, a, taken);
         if to_nat

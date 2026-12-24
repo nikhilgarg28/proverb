@@ -3620,9 +3620,37 @@ impl<'a> Emit<'a> {
 
     // ---- expressions -------------------------------------------------
 
+    /// The term `n` stands for where a number of the logic is expected: a
+    /// run-time value is read as its model, and a `Nat` where an `Int` is
+    /// due is that `Int` (`types.logical.model.structural`).
+    fn logic_number(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let e = self.term(n)?;
+        if self.body.to_int.binary_search(&n.index()).is_err() {
+            return Ok(e);
+        }
+        Ok(t::Expr {
+            node: e.node,
+            ty: self.intern(t::Ty::IntLogic),
+            role: t::Role::Term,
+            kind: t::ExprKind::ToInt(Box::new(e)),
+        })
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // parentheses change nothing of what stands in them
+        if n.kind() == K::ParenExpr
+            && let Some(inner) = n.children().find(|c| !c.is_token())
+        {
+            return self.value(inner);
+        }
+        if [&self.body.models, &self.body.to_int]
+            .iter()
+            .any(|read| read.binary_search(&n.index()).is_ok())
+        {
+            return self.logic_number(n);
+        }
         // The accessor result already carries the borrow mode. Export
         // the yielded place, as for an accessor without an explicit &.
         if n.kind() == K::RefExpr
@@ -6464,7 +6492,7 @@ impl<'a> Emit<'a> {
                 self.logical_parameter(sig, p.mode, p.ty)
             };
             if logical {
-                callee.logical.push(self.term(a)?);
+                callee.logical.push(self.logic_number(a)?);
             } else {
                 args.push(self.argument(a, m)?);
             }

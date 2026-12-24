@@ -1,0 +1,40 @@
+//~ exit 42
+// Where run-time code takes a `Nat` or an `Int`, what is written there is
+// logic: a run-time value is its model, and the arithmetic is that of the
+// numbers of the logic, which no width bounds.
+struct Counted {
+    value: u64,
+    size: Nat,
+    offset: Int,
+}
+
+fn at_most(n: Nat, limit: u32) -> (r: u32) needs(@(n <= limit)) gives(@(r === limit)) {
+    limit
+}
+
+fn signed(i: Int, r: u32) -> (s: u32) needs(@(i === r)) gives(@(s === r)) { r }
+
+fn bounds(x: Nat, c: u64, d: u64) needs(@(d <= c)) {
+    let same: Nat = c;
+    prove!(same === c);
+    let carried: Nat = x + (c * 18446744073709551616);
+    prove!(carried >= x);
+    let between: Nat = c - d;
+    prove!(between + d === c);
+    let whole: Int = (c);
+    prove!(whole === c);
+    let natural: Int = x;
+    prove!(natural >= 0);
+    let sum: Int = c + d;
+    prove!(sum >= c);
+}
+
+fn main() -> u32 {
+    let c: u32 = 20;
+    bounds(c, 7, 3);
+    let counted = Counted { value: 22, size: c + c, offset: c };
+    prove!(counted.size === 40 && counted.offset === 20);
+    let both: (u32, Nat) = (22, c + 1);
+    prove!(both.1 === 21);
+    at_most(c, 20) + signed(c, c) + 2
+}

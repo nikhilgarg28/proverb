@@ -3446,6 +3446,7 @@ impl Types<'_> {
                 self.model(e, s)
             }
             K::Model(inner) => self.model(inner, s),
+            K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
             K::Decide(p) => self.decide_written(p, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
