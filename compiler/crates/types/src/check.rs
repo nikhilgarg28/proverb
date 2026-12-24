@@ -4168,7 +4168,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 callee.trait_owner.is_some_and(|owner| owner != b.interface)
                     && matches!(sigs.interner.global_kind(b.receiver), Kind::Param(0))
             };
-            match crate::queries::call_requirements(
+            let requirements = crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
@@ -4176,7 +4176,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 callee,
                 arguments,
                 &required,
-            ) {
+            );
+            match requirements {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
@@ -4195,6 +4196,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         retain_implementations(&mut implementations, selected);
                         *call_impls.last_mut().unwrap() = found;
                     }
+                }
+                // a bound on one of this function's type parameters that
+                // its own bounds do not give, and that no implementation
+                // with a parameter head could give, is not met, whatever
+                // the solver could represent of the other implementations
+                Err(_) if let Some(k) = self.unmet_at_parameter(&required) => {
+                    self.missing_requirement(
+                        span,
+                        callee,
+                        arguments,
+                        &required,
+                        crate::queries::RequirementFailure::Bound(k),
+                    );
                 }
                 // what the solver cannot represent may still be met
                 // directly: by the caller's own requirements, or by the
@@ -4708,6 +4722,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Some(i), None) => Some(i),
             _ => None,
         }
+    }
+
+    /// The first requirement on a type parameter of this function that
+    /// is not among what its bounds give, where no implementation of the
+    /// trait has a bare type parameter as its receiver: only those could
+    /// apply to a parameter, which is no other type here.
+    fn unmet_at_parameter(&mut self, required: &[TraitApplication]) -> Option<usize> {
+        let assumed = self.assumed_requirements();
+        let sigs = self.cx.sigs;
+        required.iter().position(|goal| {
+            let goal = TraitApplication {
+                interface: goal.interface,
+                receiver: self.final_type(goal.receiver),
+                arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
+            };
+            matches!(self.tys.kind(goal.receiver), Kind::Param(_))
+                && !assumed.contains(&goal)
+                && !sigs
+                    .impls_of_trait
+                    .get(&goal.interface)
+                    .into_iter()
+                    .flatten()
+                    .any(|&i| {
+                        sigs.impls.get(i.0 as usize).is_some_and(|imp| {
+                            imp.application()
+                                .is_none_or(|h| matches!(self.tys.kind(h.receiver), Kind::Param(_)))
+                        })
+                    })
+        })
     }
 
     /// The requirements the caller assumes: its bounds, and what each
