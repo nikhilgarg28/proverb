@@ -116,7 +116,7 @@
     "assoc_indices::Assurance",
     "assoc_indices::Proved",
     "std::perm::Fungible",
-    "std::perm::impl#09897fefe4a7494a100e8b603617101e760673bb2b51c2841dc16058e73c3493"
+    "std::perm::impl#0d256b3d377fa178d76a6a7313d3d354f4164bd8e62ed628e21446026f89bf60"
   ],
   "file": 27,
   "module": "assoc_indices",
