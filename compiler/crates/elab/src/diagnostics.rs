@@ -252,6 +252,17 @@ const GUARANTEE_HELP: &str =
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
+        // Elements are not given values one at a time (`values.element.move`).
+        Some(Cause::UnavailableCopy) if e.rule == Rule::CheckElement => Failure::new(
+            303,
+            "this array is used before it is assigned on every path",
+            "Give the whole array a value first, such as `[0; 4]`. Its elements cannot be assigned one by one before that.",
+        ),
+        Some(Cause::UnavailableMove) if e.rule == Rule::CheckElement => Failure::new(
+            310,
+            "this array has no value on some path that reaches this use",
+            "It was moved, or was never assigned. Give the whole array a value before using an element of it.",
+        ),
         Some(Cause::UnavailableCopy) => Failure::new(
             303,
             "this value is read before it is assigned on every path",
