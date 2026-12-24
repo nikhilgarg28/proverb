@@ -1,6 +1,7 @@
 //! One layer of visibility for signature openings (logic.unfold.privacy).
 //! An opening can precede the definition it opens. Workers record only
 //! the edges we need, without keeping the expression types alive.
+use crate::items::FnSig;
 use crate::{FileTypes, FnId, Sigs, codes, ty::FastMap};
 use proverb_resolve::{ItemId, Resolved};
 use proverb_syntax::Diagnostic;
@@ -27,76 +28,122 @@ impl Use {
     }
 }
 
-#[derive(Default)]
+/// What each function has to do with the rule. A session keeps this from one
+/// revision to the next.
+#[derive(Clone, Default)]
 pub(crate) struct Index {
-    openings: Vec<(FnId, u32, FnId)>,
-    definitions: FastMap<FnId, Vec<Use>>,
+    uses: FastMap<FnId, Vec<Use>>,
+    /// The functions whose signatures open each definition.
+    openers: FastMap<FnId, Vec<FnId>>,
+}
+
+fn opened(uses: &[Use]) -> impl Iterator<Item = (u32, FnId)> {
+    uses.iter().filter_map(|u| match *u {
+        Use::Opening(node, target) => Some((node, target)),
+        _ => None,
+    })
 }
 
 impl Index {
-    pub fn record(&mut self, id: FnId, mut uses: Vec<Use>) {
-        uses.retain(|u| {
-            if let Use::Opening(n, target) = *u {
-                self.openings.push((id, n, target));
-                false
-            } else {
-                true
-            }
-        });
-        if !uses.is_empty() {
-            self.definitions.insert(id, uses);
+    pub fn is(&self, id: FnId, uses: &[Use]) -> bool {
+        self.uses.get(&id).map_or(&[][..], |known| known) == uses
+    }
+
+    /// Put these in place of what was known of a function.
+    pub fn record(&mut self, id: FnId, uses: Vec<Use>) {
+        for (_, target) in opened(&uses) {
+            self.openers.entry(target).or_default().push(id);
+        }
+        let old = if uses.is_empty() {
+            self.uses.remove(&id)
+        } else {
+            self.uses.insert(id, uses)
+        };
+        for (_, target) in opened(&old.unwrap_or_default()) {
+            let openers = self.openers.get_mut(&target).expect("one that is opened");
+            let i = openers.iter().position(|opener| *opener == id);
+            openers.swap_remove(i.expect("one of its openers"));
         }
     }
 
-    pub fn check(self, resolved: &Resolved, sigs: &Sigs, files: &mut [FileTypes]) {
-        let world = &resolved.world;
-        for (caller, node, target) in self.openings {
-            let Some(uses) = self.definitions.get(&target) else {
-                continue;
-            };
+    /// Report each signature that breaks the rule.
+    pub fn check(&self, resolved: &Resolved, sigs: &Sigs, files: &mut [FileTypes]) {
+        for (&caller, uses) in &self.uses {
             let signature = &sigs.fns[caller.0 as usize];
-            // A public trait's implementation on a private type can be
-            // named only where the type itself can be named.
-            let receiver = signature.owner.and_then(|owner| {
-                let imp = &sigs.impls[owner.0 as usize];
-                match sigs.interner.global_kind(imp.self_ty) {
-                    crate::Kind::Adt(id, _) => Some(world.item(id)),
-                    _ => None,
-                }
-            });
-            for u in uses {
-                let (kind, name, vis, file) = match *u {
-                    Use::Field(id, i) => {
-                        let adt = &sigs.adts[&id];
-                        let field = &adt.fields[i];
-                        ("field", &field.name, field.vis, adt.file)
-                    }
-                    Use::Helper(id) => {
-                        let helper = &sigs.fns[id.0 as usize];
-                        ("helper", &helper.name, helper.vis, helper.visibility_file)
-                    }
-                    Use::Opening(..) => unreachable!(),
-                };
-                let covers = |scope, declared| {
-                    world.visibility_scope_covers(vis, world.file(file).module, scope, declared)
-                };
-                if covers(signature.vis, signature.visibility_file)
-                    || receiver.is_some_and(|item| covers(item.vis, item.file))
-                {
-                    continue;
-                }
-                let span = world.file(signature.file).parsed.tree.node(node).span();
+            let name = &signature.name;
+            let tree = &resolved.world.file(signature.file).parsed.tree;
+            let reports = opened(uses).filter_map(|(node, target)| {
+                let (kind, private) = self.exposed(resolved, sigs, caller, target)?;
                 let opened = &sigs.fns[target.0 as usize].name;
                 let message = format!(
-                    "opening `{opened}` in this signature exposes the private {kind} `{name}`"
+                    "opening `{opened}` in this signature exposes the private {kind} `{private}`"
                 );
-                let label = format!("some callers of `{}` cannot name `{name}`", signature.name);
-                let diagnostic = Diagnostic::new(codes::UNFOLD_ACCESS, message, span, label).help(
+                let label = format!("some callers of `{name}` cannot name `{private}`");
+                let span = tree.node(node).span();
+                let diagnostic = Diagnostic::new(codes::UNFOLD_ACCESS, message, span, label);
+                Some(diagnostic.help(
                     "state the fact using visible names and open the definition inside the proof",
-                );
-                files[signature.file.0 as usize].diags.push(diagnostic);
-                break;
-            }
+                ))
+            });
+            files[signature.file.0 as usize].diags.extend(reports);
         }
+    }
+
+    /// Whether the rule holds wherever one of these functions has a part,
+    /// if it held before they changed.
+    pub fn allows(&self, resolved: &Resolved, sigs: &Sigs, changed: &[FnId]) -> bool {
+        let allowed = |caller: FnId, target| self.exposed(resolved, sigs, caller, target).is_none();
+        changed.iter().all(|&id| {
+            let uses = self.uses.get(&id).map_or(&[][..], |uses| uses);
+            let openers = self.openers.get(&id).map_or(&[][..], |openers| openers);
+            opened(uses).all(|(_, target)| allowed(id, target))
+                && openers.iter().all(|&opener| allowed(opener, id))
+        })
+    }
+
+    /// The part of a definition that its opening in the signature of
+    /// `caller` shows, and that some callers of that cannot name.
+    fn exposed<'s>(
+        &self,
+        resolved: &Resolved,
+        sigs: &'s Sigs,
+        caller: FnId,
+        definition: FnId,
+    ) -> Option<(&'static str, &'s str)> {
+        let world = &resolved.world;
+        let uses = self.uses.get(&definition)?;
+        let signature = &sigs.fns[caller.0 as usize];
+        // A public trait's implementation on a private type can be named
+        // only where the type itself can be named.
+        let receiver = implementor(sigs, signature).map(|id| world.item(id));
+        uses.iter().find_map(|u| {
+            let (kind, name, vis, file) = match *u {
+                Use::Field(id, i) => {
+                    let adt = &sigs.adts[&id];
+                    let field = &adt.fields[i];
+                    ("field", &field.name, field.vis, adt.file)
+                }
+                Use::Helper(id) => {
+                    let helper = &sigs.fns[id.0 as usize];
+                    ("helper", &helper.name, helper.vis, helper.visibility_file)
+                }
+                Use::Opening(..) => return None,
+            };
+            let covers = |scope, declared| {
+                world.visibility_scope_covers(vis, world.file(file).module, scope, declared)
+            };
+            let named = covers(signature.vis, signature.visibility_file)
+                || receiver.is_some_and(|item| covers(item.vis, item.file));
+            (!named).then_some((kind, &**name))
+        })
+    }
+}
+
+/// The type whose implementation holds a function.
+pub(crate) fn implementor(sigs: &Sigs, signature: &FnSig) -> Option<ItemId> {
+    let implementation = &sigs.impls[signature.owner?.0 as usize];
+    match sigs.interner.global_kind(implementation.self_ty) {
+        crate::Kind::Adt(id, _) => Some(id),
+        _ => None,
     }
 }

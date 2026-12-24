@@ -8,6 +8,7 @@
 //! differently. What it does not follow, such as a foreign declaration, is
 //! left to a whole check, which collects every declaration again.
 
+use crate::exposure::Use;
 use crate::identity::{Identities, Identity};
 use crate::keys::Key;
 use crate::record::Dep;
@@ -240,6 +241,9 @@ impl ResidentBodies {
             if kind == Kind::UseItem {
                 imports.push(at.0);
             }
+            if edit.changed.contains(&at) && node(root).kind() != kind {
+                return None;
+            }
             if at == root && edit.removed.contains(&at) {
                 let item = revisions.identities.item_at(at.0, at.1);
                 gone.push(Declared::new(root, kind, item));
@@ -388,14 +392,17 @@ impl ResidentBodies {
             }
             self.entries[i] = None;
             base.remove(at, index, &identities)?;
+            base.expose(id, &[]);
             unchecked
                 .gone
                 .push((at, std::mem::take(&mut base.calls[i])));
             unchecked.gone_keys.push(*filed.get(&at)?);
         }
+        let mut left = FastSet::default();
         for d in changes.gone.iter().filter(|d| d.kind != Kind::FnItem) {
             let at = (d.file, d.node);
-            if base.positions.contains_key(&at) {
+            if let Some(&job) = base.positions.get(&at) {
+                left.insert(base.jobs[job]);
                 base.remove(at, index, &identities)?;
                 unchecked.gone_keys.push(*filed.get(&at)?);
             }
@@ -456,7 +463,7 @@ impl ResidentBodies {
         let known: FastSet<Job> = unchecked.written.iter().copied().collect();
         let lives = |reader: &Reader| match reader.job {
             Job::Function(i) => sigs.fns.lives(i),
-            Job::Header(_) | Job::Associated(..) | Job::Struct(_) => true,
+            Job::Header(_) | Job::Associated(..) | Job::Struct(_) => !left.contains(&reader.job),
         };
         let readers = readers.into_iter();
         unchecked.readers = readers
@@ -502,6 +509,13 @@ impl Declared {
 }
 
 impl Snapshot {
+    /// Keep what a function has to do with the rule on openings.
+    pub fn expose(&mut self, id: FnId, uses: &[Use]) {
+        if !self.exposures.is(id, uses) {
+            Arc::make_mut(&mut self.exposures).record(id, uses.to_vec());
+        }
+    }
+
     /// Take away the export of a declaration that is gone. The last one has
     /// its place then.
     fn remove(

@@ -7,7 +7,7 @@
 //! says (`mod.declaration.complete`).
 
 use crate::codes;
-use crate::exposure::Use;
+use crate::exposure::{Use, implementor};
 use crate::queries::ScopeEntry;
 
 mod by;
@@ -4198,6 +4198,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 && i < self.signature_unfolds
             {
                 self.exposure.push(Use::Opening(node, target));
+                // Its visibility decides who can name what this shows.
+                if let Some(receiver) = implementor(self.cx.sigs, self.sig) {
+                    self.cx.reader.item(receiver);
+                }
             }
         }
         // Operator applications were checked above, using the component

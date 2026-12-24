@@ -1306,9 +1306,6 @@ fn run(
         let source = resolved.body_revision()?;
         let current = current.as_ref()?;
         let (old, base) = (prior?, parent?);
-        // An opening in a signature shows what a definition uses, and any
-        // of the two can be another now.
-        let hidden = |export: &replay::Export| export.exposure.is_empty();
         let edits: Vec<usize> = match unchecked {
             None => {
                 let edits = source.changes_since(&base.source)?;
@@ -1355,6 +1352,7 @@ fn run(
         let mut functions = 0;
         let mut warnings = Vec::new();
         let mut calls = Vec::new();
+        let mut exposed = Vec::new();
         let mut changes = Vec::new();
         for (&index, found) in edits.iter().zip(found) {
             let mut found = found?;
@@ -1390,10 +1388,11 @@ fn run(
             let bytes = |export: &Arc<replay::Export>| export.entry.wire.bytes.len();
             memo.bytes -= prior.map_or(0, bytes);
             calls.push((at, i));
+            exposed.push((FnId(i as u32), std::mem::take(&mut found.result.exposure)));
             let Some((export, _)) = found.output else {
                 // It has no body, so that what follows reads its header.
                 let bodyless = unchecked.is_some() && found.status.is_none();
-                if !bodyless || !prior.is_none_or(|p| hidden(p)) {
+                if !bodyless {
                     return None;
                 }
                 replace(at, &tree, found.signature, None);
@@ -1408,16 +1407,6 @@ fn run(
                 continue;
             };
             let (key, outcome) = found.status?;
-            let same = match (unchecked, prior) {
-                (None, None) => return None,
-                (None, Some(prior)) => {
-                    prior.same_interface(&found.result) && prior.exposure == export.exposure
-                }
-                (_, prior) => prior.is_none_or(|p| hidden(p)) && hidden(&export),
-            };
-            if !same {
-                return None;
-            }
             next.calls[i] = found.result.callees;
             let bodies = current.bodies(&export.entry.keys)?;
             if !bodies.is_empty() {
@@ -1442,6 +1431,14 @@ fn run(
             next.revisions[i] = Some(key);
             next.incremental.body_keys[i] = found.used;
             next.incremental.contents[i] = found.text;
+        }
+        for (id, uses) in &exposed {
+            next.expose(*id, uses);
+        }
+        let changed: Vec<_> = exposed.iter().map(|(id, _)| *id).collect();
+        // A whole check reports what breaks the rule.
+        if !next.exposures.allows(resolved, &sigs, &changed) {
+            return None;
         }
         next.source = source.clone();
         let gone = unchecked.iter().flat_map(|u| u.gone_keys.iter().copied());
@@ -1860,6 +1857,7 @@ fn run(
                 reads: job_reads.into(),
                 read: Arc::new(read),
                 reports,
+                exposures: Arc::new(exposures),
                 trees: trees.clone(),
                 calls: calls.clone(),
                 revisions: checked.revisions.clone(),

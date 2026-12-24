@@ -220,13 +220,10 @@ impl Export {
     }
 
     pub fn agrees(&self, fresh: &FnResult) -> bool {
-        self.same_interface(fresh)
+        self.locals == fresh.locals
+            && self.exposure == fresh.exposure
             && self.diags == fresh.diags
             && same_calls(&self.callees, &fresh.callees)
-    }
-
-    pub fn same_interface(&self, fresh: &FnResult) -> bool {
-        self.locals == fresh.locals && self.exposure == fresh.exposure
     }
 }
 

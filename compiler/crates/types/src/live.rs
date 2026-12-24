@@ -3,7 +3,8 @@
 use crate::keys::Key;
 use crate::ty::FastMap;
 use crate::{
-    ExportRevision, FileTypes, FnId, Incremental, Job, items::Sigs, replay, typed_out::SharedExport,
+    ExportRevision, FileTypes, FnId, Incremental, Job, exposure, items::Sigs, replay,
+    typed_out::SharedExport,
 };
 use proverb_layered::Pages;
 use proverb_resolve::{BodyRevision, Def, Displacement, FileId, ItemId, ModuleId, Resolved};
@@ -30,6 +31,7 @@ pub(crate) struct Snapshot {
     /// The functions whose bodies another job read.
     pub read: Arc<FastSet<(FileId, u32)>>,
     pub reports: Reports,
+    pub exposures: Arc<exposure::Index>,
     pub trees: Pages<SharedExport>,
     pub calls: Pages<Vec<(u32, FnId)>>,
     pub revisions: Pages<Option<replay::Revision>>,
