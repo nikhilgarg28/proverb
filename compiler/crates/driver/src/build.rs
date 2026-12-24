@@ -7,6 +7,7 @@ use crate::{
     toolchain::Toolchain,
 };
 use proverb_core::chapter13 as core13;
+use proverb_core::chapter13::lookup::declared;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
@@ -810,17 +811,14 @@ pub(crate) fn cranelift_objects(
 ) -> Result<Vec<PathBuf>> {
     use crate::cache::{NativeStencils, encode};
     let program = prepared.program();
-    let by_name: BTreeMap<_, _> = loaded
-        .declarations
-        .locations
-        .iter()
-        .map(|location| (location.name.as_str(), location.file))
-        .collect();
     let mut groups = BTreeMap::<usize, BTreeSet<usize>>::new();
     const GENERATED: usize = usize::MAX - 1;
     for (id, f) in program.functions.iter().enumerate() {
         if prepared.emits(id) {
-            let module = by_name.get(f.name.as_str()).copied().unwrap_or(GENERATED);
+            // Reuse objects by the same files that diagnostics show.
+            // Generated functions without origins stay together.
+            let origin = declared(&loaded.origins, &f.name);
+            let module = origin.map_or(GENERATED, |origin| origin.file as usize);
             groups.entry(module).or_default().insert(id);
         }
     }

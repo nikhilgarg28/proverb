@@ -15,7 +15,7 @@ fn key(parts: impl Hash) -> u64 {
 }
 
 /// The key of a row that is found by this name.
-pub(crate) fn name_key(name: &str) -> u64 {
+pub fn name_key(name: &str) -> u64 {
     key(name)
 }
 

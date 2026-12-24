@@ -11,6 +11,8 @@ pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
 use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks};
 pub(crate) use per_file::PerFile;
+use proverb_core::chapter13::lookup::declared;
+use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
@@ -105,20 +107,9 @@ impl SourceFile {
         self.parsed.tree.node(node).span()
     }
 }
-pub struct Location {
-    pub name: String,
-    pub file: usize,
-    identifier: u32,
-}
-/// All fields depend on declaration names, syntax nodes and the
-/// generated adapter mapping. Statement origins and warnings stay local
-/// to the current revision.
-#[derive(Default)]
-pub struct DeclarationIndex {
-    pub locations: Vec<Location>,
-    pub scheduling:
-        std::sync::OnceLock<proverb_core::intern::FxMap<String, proverb_types::identity::Identity>>,
-}
+/// Where the statements of each function come from.
+type Origins = proverb_core::layered::LayeredVec<FnOrigins>;
+
 pub struct Chapter13 {
     pub target: proverb_target::Target,
     /// The program's private layer over the sealed library.
@@ -144,7 +135,7 @@ pub struct Chapter13Source {
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
-    pub origins: proverb_core::layered::LayeredVec<proverb_elab::from_typed::FnOrigins>,
+    pub origins: Origins,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
     /// The root package's own `main`, which `main` above calls when the
@@ -161,7 +152,8 @@ pub struct Metadata {
     pub restored_declarations: Option<usize>,
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
-    pub declarations: std::sync::Arc<DeclarationIndex>,
+    /// Those of the program's functions.
+    pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
@@ -233,8 +225,7 @@ impl Metadata {
         failure: Failure,
         json: bool,
     ) -> Failure {
-        let Some(f) = function.and_then(|name| source.origins.iter().find(|o| o.name == name))
-        else {
+        let Some(f) = function.and_then(|name| declared(&source.origins, name)) else {
             return failure;
         };
         let file = &self.files[f.file as usize];
@@ -888,10 +879,6 @@ pub struct FrontendSession {
     reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
     foreign: PerFile<bool>,
-    declarations: Option<(
-        proverb_types::ExportVersion,
-        std::sync::Arc<DeclarationIndex>,
-    )>,
     expansion: ExpansionSession,
     resolution: proverb_resolve::ResolutionSession,
     growth: Option<proverb_core::generics::chapter13::GrowthSession>,
@@ -982,7 +969,7 @@ pub fn load_in(
                 restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
-                declarations: Default::default(),
+                origins: Default::default(),
                 tests: Default::default(),
                 inputs: vec![path.clone()],
                 cache: None,
@@ -1458,7 +1445,7 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay, growth_session, location_cache) = match session {
+    let (terms, mut replay, growth_session) = match session {
         Some((_, s)) => (
             &mut s.terms,
             Some(&mut s.elaboration),
@@ -1467,9 +1454,8 @@ pub fn load_in(
                     .as_ref()
                     .map_or_else(Default::default, |l| l.growth_session())
             })),
-            Some(&mut s.declarations),
         ),
-        None => (&mut fresh, None, None, None),
+        None => (&mut fresh, None, None),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -1487,11 +1473,6 @@ pub fn load_in(
         }
     }
     let report_positions = replay.as_ref().map(|_| checked.sigs.fns.position_work());
-    let version = checked.export_version();
-    let previous = location_cache
-        .as_deref()
-        .and_then(Option::as_ref)
-        .filter(|(parent, _)| checked.follows(parent));
     // When `main` or a test takes roots, the host calls an entry that has
     // `start` grant them (RFC 0080 D7).
     let mut invalid_entry = None;
@@ -1567,26 +1548,25 @@ pub fn load_in(
             Ok(())
         })?;
     }
-    let (program, origins) =
-        elaborated.map_err(|stop| {
-            match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
-                Ok((file, d)) => {
-                    report(&resolved.world.files, [(file as usize, &d)], options.json);
-                    Failure::reported()
-                }
-                Err(failure) => failure.into(),
+    let (program, mut origins) = elaborated.map_err(|stop| {
+        match proverb_elab::diagnostics::elaboration(&stop, &resolved) {
+            Ok((file, d)) => {
+                report(&resolved.world.files, [(file as usize, &d)], options.json);
+                Failure::reported()
             }
-        })?;
+            Err(failure) => failure.into(),
+        }
+    })?;
     if let Some(failure) = invalid_entry {
         return Err(failure);
     }
+    origins.share_clients();
     let granted = main.clone();
     let main = main.map(|main| {
         let entry = proverb_elab::entry::HOST_ENTRY;
         let replaced = program.fns.names().any(|name| name == entry);
         if replaced { entry.to_owned() } else { main }
     });
-    let sparse = replay.as_ref().is_some_and(|cache| cache.sparse());
     if let (Some(cache), Some(_)) = (replay, &library) {
         let (hits, misses) = cache.counts();
         timings.reuse("elaborated-decl", hits, misses);
@@ -1633,33 +1613,6 @@ pub fn load_in(
     // Separate the runner namespace even if both pipelines read identical source.
     let frontend_key =
         frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v2", &key));
-    // Use the same source partition for native object reuse as for
-    // diagnostics. Generated functions without origins stay together.
-    // A node-preserving edit of this exact parent keeps
-    // declaration names, file numbers and identifier nodes unchanged.
-    let declarations = if let Some((_, locations)) = previous.filter(|_| sparse) {
-        locations.clone()
-    } else {
-        std::sync::Arc::new(DeclarationIndex {
-            scheduling: Default::default(),
-            locations: origins
-                .iter()
-                .filter_map(|origin| {
-                    let file = origin.file as usize;
-                    let declaration = origin.decl.0;
-                    let decl = resolved.world.files[file].parsed.tree.node(declaration);
-                    Some(Location {
-                        name: origin.name.clone(),
-                        file,
-                        identifier: decl.child(proverb_syntax::Kind::Ident)?.index(),
-                    })
-                })
-                .collect(),
-        })
-    };
-    if let Some(slot) = location_cache {
-        *slot = Some((version, declarations.clone()));
-    }
     if let Some((translated, bulk)) = report_positions {
         let (regions, packed) = resolved
             .world
@@ -1686,7 +1639,7 @@ pub fn load_in(
                 foreign,
                 requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),
-                origins,
+                origins: origins.clone(),
                 main,
                 granted,
             },
@@ -1695,7 +1648,7 @@ pub fn load_in(
             restored_declarations,
             pending_std,
             files: source_files(resolved),
-            declarations,
+            origins,
             tests,
             inputs,
             cache,
@@ -1785,30 +1738,23 @@ impl Metadata {
         if failure.reported {
             return;
         }
-        let location = self
-            .declarations
-            .locations
-            .iter()
-            .find(|l| failure.message.contains(&format!("{}:", l.name)))
-            .or_else(|| {
-                (failure.code == 902)
-                    .then(|| {
-                        self.declarations
-                            .locations
-                            .iter()
-                            .find(|l| l.name == "main")
-                    })
-                    .flatten()
-            });
-        if let Some(l) = location {
+        let named = |o: &&FnOrigins| failure.message.contains(&format!("{}:", o.name));
+        let named = self.origins.iter().filter(named);
+        let main = declared(&self.origins, "main").filter(|_| failure.code == 902);
+        let location = named.chain(main).find_map(|origin| {
+            let file = origin.file as usize;
+            let decl = self.files[file].parsed.tree.node(origin.decl.0);
+            Some((file, decl.child(proverb_syntax::Kind::Ident)?.span()))
+        });
+        if let Some((file, span)) = location {
             let d = Diagnostic::new(
                 Code(failure.code),
                 &failure.message,
-                self.files[l.file].span_of(l.identifier),
+                span,
                 "in this declaration",
             )
             .help(&failure.help);
-            report(&self.files, [(l.file, &d)], options.json);
+            report(&self.files, [(file, &d)], options.json);
         } else {
             render_failure(failure, options);
         }

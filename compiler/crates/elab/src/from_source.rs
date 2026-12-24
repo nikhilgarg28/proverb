@@ -1631,8 +1631,7 @@ impl Test for S {
         )
         .unwrap();
         let method = origins.iter().find(|o| o.contract.is_some()).unwrap();
-        let keys: proverb_core::intern::FxMap<_, _> =
-            origins.iter().flat_map(|o| o.scheduling_keys()).collect();
+        let origins = proverb_core::layered::LayeredVec::from(origins.clone());
         let requests = Requests::default();
         let _ticket = requests.request(method.identity.unwrap(), Priority::Blocking);
         let plan = c::check::BodySchedule {
@@ -1640,7 +1639,7 @@ impl Test for S {
                 threads: 1,
                 requests: Some(&requests),
             },
-            identity: &|name| keys.get(name).copied(),
+            identity: &|name| FnOrigins::scheduled(&origins, name),
         };
         let mut control = p.clone();
         c::check::check_and_fill(&mut st, &mut control, &FactSearch, None, 1).unwrap();

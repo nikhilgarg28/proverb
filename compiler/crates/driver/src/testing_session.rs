@@ -4,14 +4,14 @@ use super::{Bridges, HarnessOptions, Options, TestList, Timings, backend_error, 
 use crate::pipeline::{self, Chapter13, Metadata, Result};
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
-use proverb_elab::from_typed::ProofSearch;
+use proverb_elab::from_typed::{FnOrigins, ProofSearch};
 use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u64>) -> ExitCode {
     let session_ns = crate::timings::monotonic_ns();
@@ -350,30 +350,11 @@ impl Target<'_> {
             threads,
             requests: source.requests.as_ref(),
         };
-        // Host entry synthesis may rename origins after loading. That
-        // operation detaches the shared suffix and requires a local index.
-        let local = OnceLock::new();
-        let identities = if source.origins.shared_clients() {
-            &loaded.declarations.scheduling
-        } else {
-            &local
-        };
-        let ready = identities.get().is_some();
         let plan = proverb_core::chapter13::check::BodySchedule {
             schedule,
             identity: &|name| {
                 schedule.requests?;
-                identities
-                    .get_or_init(|| {
-                        source
-                            .origins
-                            .iter()
-                            .flat_map(|o| o.scheduling_keys())
-                            .map(|(name, key)| (name.to_owned(), key))
-                            .collect()
-                    })
-                    .get(name)
-                    .copied()
+                FnOrigins::scheduled(&source.origins, name)
             },
         };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
@@ -453,7 +434,6 @@ impl Target<'_> {
             let jobs = requests.dispatched();
             timings.stages.push(serde_json::json!({
                 "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
-                "identity_index_built": !ready && identities.get().is_some(), "identity_index_retained":ready
             }));
         }
         if let Some(expected) = &reference {

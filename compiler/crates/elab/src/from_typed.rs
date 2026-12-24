@@ -20,7 +20,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
+use proverb_core::chapter13::lookup::{Named, name_key};
+use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::CheckedLogicEnv;
 use std::fmt;
 use std::mem;
@@ -2819,15 +2820,31 @@ impl ProofSite {
     }
 }
 
+impl Keyed for FnOrigins {
+    fn key(&self) -> u64 {
+        name_key(&self.name)
+    }
+    fn other_keys(&self) -> impl Iterator<Item = u64> {
+        self.contract.iter().map(|c| name_key(&c.name))
+    }
+}
+impl Named for FnOrigins {
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 impl FnOrigins {
-    /// A pull on a method also requests its generated contract adapter.
-    /// The two bodies share scheduling priority, never artifact identity.
-    pub fn scheduling_keys(
-        &self,
-    ) -> impl Iterator<Item = (&str, proverb_types::identity::Identity)> {
-        std::iter::once(self.name.as_str())
-            .chain(self.contract.iter().map(|c| c.name.as_str()))
-            .filter_map(|name| Some((name, self.identity?)))
+    /// The declaration that a function of the program is scheduled as. A pull
+    /// on a method also requests its generated contract adapter. The two
+    /// bodies share scheduling priority, never artifact identity.
+    pub fn scheduled(
+        rows: &LayeredVec<Self>,
+        name: &str,
+    ) -> Option<proverb_types::identity::Identity> {
+        let adapts = |o: &Self| o.contract.as_ref().is_some_and(|c| c.name == name);
+        let mut rows = rows.with_key(name_key(name));
+        rows.find(|o| o.name == name || adapts(o))?.identity
     }
 
     /// Where the statements of a run-time function's result come from.
