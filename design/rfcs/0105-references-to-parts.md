@@ -1,6 +1,6 @@
 # RFC 0105: References to parts
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/shared-ref-projection-api.md
 - **Supersedes:** none
 
@@ -16,6 +16,7 @@ as the whole is.
 The owner decided this design on 2026-12-23, with two limits
 ([decision](../decisions/three-trusted-projections.md)): the exception is
 for these three functions and no others, and a shared part may be a static.
+The owner accepted this text on 2026-12-24.
 
 ## Motivation
 
@@ -144,8 +145,6 @@ step that is trusted here.
 
 ## Unresolved questions
 
-- The rules are marked proposed until the owner accepts them. The owner asked
-  for the implementation along with the text, so a build pull request exists.
 - A `Split` for a struct with no type parameters is refused today as not yet
   supported (P0300). It is a gap in the elaborator and not in the rule
   ([issue](../../issues/shared-ref-projection-api.md)).
