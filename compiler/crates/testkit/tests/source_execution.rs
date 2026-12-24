@@ -332,6 +332,11 @@ fn generic_while_conditions_execute_in_both_profiles() {
 }
 
 #[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
+}
+
+#[test]
 fn erased_member_calls_select_the_override_or_default() {
     let laws = include_str!("../../elab/tests/charter-laws.prvb");
     let member = include_str!("../../elab/tests/deed-charter-member.prvb");
