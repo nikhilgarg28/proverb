@@ -2657,7 +2657,7 @@ fn elaborate_with_reads(
                     deciders.push(proverb_core::proof_kernel::Definition {
                         name,
                         r#type: lower(&ty)?,
-                        value: lower(&value)?.into(),
+                        value: lower(&value)?,
                         opaque_body: false,
                     });
                 }
@@ -2716,7 +2716,7 @@ fn elaborate_with_reads(
                 let witness = proverb_core::proof_kernel::Definition {
                     name: format!("{name}.witness"),
                     r#type: lower(&ty)?,
-                    value: lower(&value)?.into(),
+                    value: lower(&value)?,
                     opaque_body: false,
                 };
                 return Ok(Elaborated::Definitions(vec![witness], vec![]));
