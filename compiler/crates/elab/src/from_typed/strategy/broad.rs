@@ -1168,7 +1168,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// each used from left to right. None if they change nothing, or go on
     /// too long to end.
     fn rewritten(&mut self, b: &Branch, goal: Tm, depth: u32) -> Option<Option<Tm>> {
-        let equations = data_equations(self.st(), b);
+        let equations = data_equations(self.logic(), b);
         let mut at = goal;
         let mut steps = vec![];
         let logic = &mut self.host.logic;
@@ -1567,7 +1567,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             }
             any |= self.open_facts(b);
             any |= self.apply(b);
-            let equations = data_equations(self.st(), b);
+            let equations = data_equations(self.logic(), b);
             if !equations.is_empty() {
                 any |= self.rewrites(b, goal, &equations);
                 any |= self.matches_read(b, &equations);
@@ -1837,25 +1837,27 @@ impl Variable {
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
 /// or enum literal. A call that opens to a `match` on a value not known yet
 /// stays as it is, and only the first of `x === y` and `y === x` counts.
-fn data_equations(st: &mut Store, b: &Branch) -> Vec<Equation> {
+fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
     for f in &b.facts {
-        let Some([ty, x, y]) = data_equation(st, f.says) else {
+        let Some([ty, x, y]) = data_equation(logic.st, f.says) else {
             continue;
         };
+        // the model of a run-time value, as `x` in `x === E::None`
+        let models = [x, y].map(|t| logic.is_model(&b.l, t));
+        let st = &mut *logic.st;
         if is_const(st, ty, "Bool") {
             continue;
         }
         let is_var = |t| matches!(st.tm_view(t), View::Var { .. });
-        // the model of a run-time value, as `x` in `x === E::None`
-        let is_model = |t| matches!(st.tm_view(t), View::Model { .. });
-        let known_as = |t| {
-            (is_var(t) || is_model(t) || is_value(st, t) || is_field(st, t) || is_call(st, t))
+        let known_as = |t, is_model| {
+            (is_var(t) || is_model || is_value(st, t) || is_field(st, t) || is_call(st, t))
                 && !is_literal(st, t, ty)
         };
-        let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known_as(y) && !known_as(x);
+        let known = [known_as(x, models[0]), known_as(y, models[1])];
+        let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known[1] && !known[0];
         let (left, right) = if turned { (y, x) } else { (x, y) };
-        if known_as(left)
+        if known[turned as usize]
             && !occurs(st, left, right)
             && !waits(st, right)
             && !out.iter().any(|e| e.left == right && e.right == left)
