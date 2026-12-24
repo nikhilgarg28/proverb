@@ -2,6 +2,7 @@
 
 use std::ops::{abort, Branch, Try};
 use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -75,6 +76,74 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
             },
         }
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => {
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<T> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                },
+                Err(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Err(y) => {
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<E> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                },
+            },
+        }
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        match a {
+            Ok(x) => match b {
+                Ok(y) => match c {
+                    Ok(z) => {
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                    },
+                    Err(_) => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                },
+                Err(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+            },
+            Err(x) => match b {
+                Ok(_) => {
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                },
+                Err(y) => match c {
+                    Ok(_) => {
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    },
+                    Err(z) => {
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<E> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+                    },
+                },
+            },
+        }
+    }
 }
 
 impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
@@ -92,7 +161,20 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {}
+impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
+    logic fn refl(a: Self) -> @(a == a) {
+        match a {
+            Ok(x) => {
+                let r = <ModelOf<T> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            }
+            Err(x) => {
+                let r = <ModelOf<E> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            },
+        }
+    }
+}
 
 impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
 

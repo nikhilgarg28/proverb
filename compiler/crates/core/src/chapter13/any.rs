@@ -165,10 +165,12 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -184,11 +186,13 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -230,29 +234,39 @@ impl Ty {
     /// logical variable `a` occurs in a term or logical type in it
     /// (`core.any.witness`, `core.any.exit`).
     pub fn mentions(&self, st: &Store, a: &str) -> bool {
-        let is = |x: &str| x == a;
-        let all = |ts: &[Ty]| ts.iter().any(|t| t.mentions(st, a));
+        self.any_name(st, &|x| x == a)
+    }
+
+    /// The type has an associated type in it, at any depth.
+    pub fn names_assoc(&self) -> bool {
+        super::founded::names_assoc(self)
+    }
+
+    /// Some type parameter of the type, or variable of a term or logical
+    /// type in it, satisfies `p`.
+    pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        let all = |ts: &[Ty]| ts.iter().any(|t| t.any_name(st, p));
         match self {
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                t.mentions(st, a)
+                t.any_name(st, p)
             }
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
-                all(args) || indices.iter().any(|t| t.any_var(st, &is))
+                all(args) || indices.iter().any(|t| t.any_var(st, p))
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-                all(params) || ret.mentions(st, a)
+                all(params) || ret.any_name(st, p)
             }
-            Ty::Param { name } => name == a,
-            Ty::Logical { ty } => ty.any_var(st, &is),
+            Ty::Param { name } => p(name),
+            Ty::Logical { ty } => ty.any_var(st, p),
             Ty::Any {
                 binders,
                 logicals,
                 body,
             } => {
                 binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
-                    || logicals.iter().any(|l| l.any_var(st, &is))
-                    || body.mentions(st, a)
+                    || logicals.iter().any(|l| l.any_var(st, p))
+                    || body.any_name(st, p)
             }
             _ => false,
         }
@@ -382,12 +396,14 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{name}<{}>", list(args, holes)?)),
         Ty::Assoc {
             r#trait,
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
         Ty::FnPtr { modes, params, ret } => {
             let ps = params
@@ -496,7 +512,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
     Definition {
         name: any_const(skeleton),
         r#type,
-        value,
+        value: value.into(),
         opaque_body: true,
     }
 }

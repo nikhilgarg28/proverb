@@ -5,6 +5,8 @@
 // `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
+use std::proof::Goal;
+
 #[attr(Lang { item: "model" })]
 pub trait Model {
     type M;
@@ -17,11 +19,23 @@ pub trait Model {
 #[attr(Lang { item: "logic.partial_equiv" })]
 pub trait PartialEquiv: Logical {
     logic fn equiv(a: Self, b: Self) -> Prop;
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
 }
 
 impl PartialEquiv for Nat {
     logic fn equiv(a: Nat, b: Nat) -> Prop {
         a === b
+    }
+
+    logic fn symm(a: Nat, b: Nat, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: Nat, b: Nat, c: Nat, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
     }
 }
 
@@ -29,23 +43,85 @@ impl PartialEquiv for Int {
     logic fn equiv(a: Int, b: Int) -> Prop {
         a === b
     }
+
+    logic fn symm(a: Int, b: Int, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: Int, b: Int, c: Int, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
 }
 
 impl PartialEquiv for bool {
     logic fn equiv(a: bool, b: bool) -> Prop {
         a === b
     }
+
+    logic fn symm(a: bool, b: bool, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
+
+    logic fn trans(a: bool, b: bool, c: bool, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+    }
 }
 
-// Reflexivity adds the direction from sameness to equivalence.
+// Reflexivity adds the direction from sameness to equivalence
+// (`gen.std.logical.refl`).
 #[attr(Lang { item: "logic.equiv" })]
-pub trait Equiv: PartialEquiv {}
+pub trait Equiv: PartialEquiv {
+    logic fn refl(a: Self) -> @(a == a);
+}
 
-impl Equiv for Nat {}
+impl Equiv for Nat {
+    logic fn refl(a: Nat) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for Int {}
+impl Equiv for Int {
+    logic fn refl(a: Int) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for bool {}
+impl Equiv for bool {
+    logic fn refl(a: bool) -> @(a == a) {
+        _
+    }
+}
+
+// A type whose `==` is its sameness: equivalent values are the same value
+// (`gen.std.exact-equiv`).
+#[attr(Lang { item: "logic.exact_equiv" })]
+pub trait ExactEquiv: Equiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
+}
+
+impl ExactEquiv for Nat {
+    logic fn exact(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for Int {
+    logic fn exact(a: Int, b: Int, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for bool {
+    logic fn exact(a: bool, b: bool, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+// `a == b` read as `a === b` at an exact type, to replace `a` by `b`
+// (`gen.std.exact-equiv.helper`).
+pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
+    T::exact(a, b, h)
+}
 
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
@@ -91,8 +167,7 @@ logic fn times_adds(x: Nat, y: Nat, m: Nat) -> @((x + y) * m === x * m + y * m) 
 logic fn times_adds_none(x: Nat, y: Nat, m: Nat, none: @(m === 0)) -> @(
     (x + y) * m === x * m + y * m
 ) {
-    rewrite m => 0 by none;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn times_adds_more(
@@ -103,11 +178,10 @@ logic fn times_adds_more(
     next: @(m === n + 1),
     before: @((x + y) * n === x * n + y * n),
 ) -> @((x + y) * m === x * m + y * m) {
-    rewrite m => n + 1 by next;
     let sum: @((x + y) * (n + 1) === (x + y) * n + (x + y)) = _;
     let left: @(x * (n + 1) === x * n + x) = _;
     let right: @(y * (n + 1) === y * n + y) = _;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // `p * m + m <= q * m` for `p < q`.
@@ -118,11 +192,10 @@ logic fn times_apart(p: Nat, q: Nat, m: Nat, less: @(p < q)) -> @(p * m + m <= q
 logic fn times_apart_by(p: Nat, q: Nat, d: Nat, m: Nat, by_d: @(q === p + (1 + d))) -> @(
     p * m + m <= q * m
 ) {
-    rewrite q => p + (1 + d) by by_d;
     let all = times_adds(p, 1 + d, m);
     let rest = times_adds(1, d, m);
     let one: @(1 * m === m) = _;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // `a % m` is `r` where `a` is a multiple of `m` plus an `r` below `m`.
@@ -588,13 +661,149 @@ logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
     }
 }
 
+// `list_equiv` is symmetric, by induction on the lists
+logic fn list_symm<T: PartialEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(
+    list_equiv(b, a)
+) {
+    match a {
+        List::Nil => match b {
+            List::Nil => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+            List::Cons(_, _) => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+            List::Cons(y, ys) => {
+                let f: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                    by |g: Goal| g.learn(names!(list_equiv)).check();
+                let e: @(y == x) = T::symm(x, y, _);
+                let r: @(list_equiv(ys, xs)) = list_symm(xs, ys, _);
+                prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
+            },
+        },
+    }
+}
+
+// `list_equiv` is transitive, by induction on the lists
+logic fn list_trans<T: PartialEquiv>(
+    a: List<T>,
+    b: List<T>,
+    c: List<T>,
+    h1: @(list_equiv(a, b)),
+    h2: @(list_equiv(b, c)),
+) -> @(list_equiv(a, c)) {
+    match a {
+        List::Nil => match b {
+            List::Nil => match c {
+                List::Nil => {
+                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
+                },
+                List::Cons(_, _) => {
+                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
+                },
+            },
+            List::Cons(_, _) => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+            List::Cons(y, ys) => match c {
+                List::Nil => {
+                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
+                },
+                List::Cons(z, zs) => {
+                    let f1: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                        by |g: Goal| g.learn(names!(list_equiv)).check();
+                    let f2: @(y == z && list_equiv(ys, zs)) = prove!(_)
+                        by |g: Goal| g.learn(names!(list_equiv)).check();
+                    let e: @(x == z) = T::trans(x, y, z, _, _);
+                    let r: @(list_equiv(xs, zs)) = list_trans(xs, ys, zs, _, _);
+                    prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
+                },
+            },
+        },
+    }
+}
+
 impl<T: PartialEquiv> PartialEquiv for List<T> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         list_equiv(a, b)
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let l1: @(list_equiv(a, b)) = prove!(_)
+            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+        let l = list_symm(a, b, l1);
+        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let l1: @(list_equiv(a, b)) = prove!(_)
+            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+        let l2: @(list_equiv(b, c)) = prove!(_)
+            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+        let l = list_trans(a, b, c, l1, l2);
+        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+    }
 }
 
-impl<T: Equiv> Equiv for List<T> {}
+impl<T: Equiv> Equiv for List<T> {
+    logic fn refl(a: Self) -> @(a == a) {
+        list_refl(a)
+    }
+}
+
+logic fn list_refl<T: Equiv>(a: List<T>) -> @(list_equiv(a, a)) {
+    match a {
+        List::Nil => {
+            prove!(_) by |g: Goal| g.search(names!(list_equiv))
+        }
+        List::Cons(x, xs) => {
+            let e = T::refl(x);
+            let r = list_refl(xs);
+            prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
+        },
+    }
+}
+
+impl<T: ExactEquiv> ExactEquiv for List<T> {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        list_exact(a, b, h)
+    }
+}
+
+logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(a === b) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(_, _) => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                prove!(_) by |g: Goal| g.search(names!(list_equiv))
+            }
+            List::Cons(y, ys) => {
+                let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                    by |g: Goal| g.learn(names!(list_equiv)).check();
+                let hx = prove!(x == y);
+                let hr = prove!(list_equiv(xs, ys));
+                let e = T::exact(x, y, hx);
+                let r = list_exact(xs, ys, hr);
+                _
+            },
+        },
+    }
+}
 
 // the number of elements
 #[attr(Lang { item: "list.len" })]
@@ -627,25 +836,21 @@ pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(@(i < len(l))
 }
 
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
-// bodies: each rewrites along its equation and leaves the rest to search.
+// bodies: each replaces along its equation and leaves the rest to `check`.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
-    rewrite x => y by e;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) {
-    rewrite x => y by e;
-    f
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
     f(x) === f(y)
 ) {
-    rewrite x => y by e;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
-    rewrite x => y by e;
-    _
+    prove!(_) by |g: Goal| g.search(names!())
 }

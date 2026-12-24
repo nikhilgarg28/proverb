@@ -34,7 +34,7 @@ pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
 /// Lean model and the corpus, and the form [`terms::intern`] reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
     Var {
@@ -143,7 +143,7 @@ pub enum TmTree {
 }
 
 /// The snapshot type of a runtime type (`Kernel.Shape`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
@@ -239,10 +239,14 @@ pub enum Ty {
         #[serde(default, skip_serializing_if = "terms::omit_empty")]
         proofs: Vec<usize>,
     },
+    /// A struct, enum or union at type arguments and indices, with the
+    /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     FnPtr {
         modes: Vec<Mode>,
@@ -253,11 +257,16 @@ pub enum Ty {
         params: Vec<Ty>,
         ret: Box<Ty>,
     },
+    /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
+    /// evidence for the trait, `<X as I>::N[e]`, by which it normalizes
+    /// (`core.ty.assoc`, `core.check.evidence`).
     Assoc {
         r#trait: String,
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     Never,
     Param {
@@ -285,6 +294,33 @@ pub enum Ty {
 /// A type binder of a trait value type: its bounds and whether it is
 /// `?Discard`.
 pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
+/// no part in type equality: evidence is canonical, so equal types carry
+/// equal evidence, and two types that differ only in it are one type.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Evidence(pub Vec<Ev>);
+
+impl Evidence {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether no evidence may be left out when written: only in the tree
+    /// form, as [`terms::omit_empty`]; the stored form writes every field.
+    pub fn omit(&self) -> bool {
+        terms::omit_empty(&self.0)
+    }
+}
+
+impl PartialEq for Evidence {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Evidence {}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this
@@ -416,6 +452,10 @@ pub enum Operand {
         g: String,
         types: Vec<Ty>,
         indices: Vec<Tm>,
+        /// The evidence for each bound of `g`'s type parameters at `types`
+        /// (`core.check.evidence`).
+        #[serde(default)]
+        evidence: Vec<Ev>,
     },
 }
 
@@ -495,6 +535,30 @@ pub enum Callee {
     },
 }
 
+/// Evidence that a requirement `X: I<B..; t..>` holds
+/// (`core.check.evidence`, `Syntax.Ev`): an implementation by name, at its
+/// type parameters' types and its logical indices, with the evidence of its
+/// requirements (each bound of each of its type parameters, in declaration
+/// order); or a bound in scope, the `k`-th of those its receiver has (a
+/// type parameter, or an associated type of one), followed along `via`,
+/// each step the position of a supertrait in the trait's list. Elaboration
+/// writes it; Core checks it and selects nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ev {
+    Impl {
+        name: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+        reqs: Vec<Ev>,
+    },
+    Bound {
+        recv: Ty,
+        k: usize,
+        via: Vec<usize>,
+    },
+}
+
 /// `f ::= g<T..; t..> | I::m<T..; t..>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -502,6 +566,31 @@ pub struct Target {
     pub callee: Callee,
     pub types: Vec<Ty>,
     pub indices: Vec<Tm>,
+    /// The evidence for each bound of the callee's type parameters at
+    /// `types`, in declaration order, after, for a trait member, the
+    /// receiver's `Self: I` and what the member's default asks beyond it
+    /// (`core.check.call`, `core.check.evidence`).
+    #[serde(default)]
+    pub evidence: Vec<Ev>,
+}
+
+impl Target {
+    /// The evidence for the bounds of the callee's own type parameters,
+    /// `type_params`. A trait member call's evidence starts with that for
+    /// the enclosing parameters (`Context.Target.ownEvidence`).
+    pub fn own_evidence(&self, type_params: &[TyParam]) -> &[Ev] {
+        match self.callee {
+            Callee::Member { .. } => member_evidence(&self.evidence, type_params),
+            Callee::Fn { .. } => &self.evidence,
+        }
+    }
+}
+
+/// The last pieces of a member call's evidence: those for the bounds of the
+/// member's own type parameters (`Kernel.TraitDecl.ownEv`).
+pub fn member_evidence<'e>(evs: &'e [Ev], type_params: &[TyParam]) -> &'e [Ev] {
+    let own: usize = type_params.iter().map(|q| q.bounds.len()).sum();
+    &evs[evs.len().saturating_sub(own)..]
 }
 
 /// `r` of `core.syntax.statements`.
@@ -574,12 +663,16 @@ pub enum RVal {
         ty: Ty,
         proofs: Vec<Tm>,
     },
-    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
-    /// with the witnesses given (`core.any.construct`).
+    /// `Any<..>[C..; t..; e..](o)`, a trait value built from the payload
+    /// `o` with the witnesses given and the evidence that each type witness
+    /// meets each bound of its binder, binder by binder
+    /// (`core.any.construct`, `core.check.evidence`).
     AnyMk {
         ty: Ty,
         witnesses: Vec<Ty>,
         logical: Vec<Tm>,
+        #[serde(default)]
+        evidence: Vec<Ev>,
         o: Operand,
     },
 }
@@ -808,16 +901,13 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) pin q gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`; the place `q` of the result
-    /// stays held by `&` until the exit call moves it
-    /// (`core.check.enter.pinned`).
+    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
+    /// `Scope::enter` call for the hold `x`.
     Enter {
         v: String,
         f: Target,
         x: String,
         key: String,
-        pin: Place,
         facts: Vec<String>,
         rest: Box<Stmt>,
     },
@@ -1378,6 +1468,12 @@ pub struct TraitDecl {
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
     pub supers: Vec<Bound>,
+    /// The supertraits whose dictionaries its interface takes after its
+    /// associated types, over `Self` and the trait's parameters, each after
+    /// the supertraits it lists itself: a logical member's type may name a
+    /// supertrait's members through them (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub super_dicts: Vec<Bound>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
@@ -1394,6 +1490,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Its name, by which evidence names it (`core.check.evidence`):
+    /// unique in the program.
+    #[serde(default)]
+    pub name: String,
     /// `impl<a..>`: the parameters its receiver and arguments are written
     /// in. Each occurs in the receiver or an argument, and each of its
     /// functions takes them first, by these names (`core.syntax.decls`).
@@ -1424,6 +1524,25 @@ pub struct Impl {
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
+    /// The evidence that its receiver meets each supertrait of its trait,
+    /// in the trait's order, at its head and under its own parameters and
+    /// bounds (`core.check.evidence`).
+    #[serde(default)]
+    pub supers: Vec<Ev>,
+    /// For each associated type it gives, the evidence that its definition
+    /// meets each bound the trait declares on it, in the trait's order
+    /// (`core.check.evidence`).
+    #[serde(default)]
+    pub assoc_evidence: Vec<(String, Vec<Ev>)>,
+    /// For each member it gives its own function in place of a default that
+    /// asks more of an associated type: for each hidden type parameter of
+    /// the member, fixed to a projection whose receiver does not meet its
+    /// trait by this implementation or by a bound of the member, the
+    /// evidence by which the receiver does. The function's signature is
+    /// compared at the types these give. One left out leaves its projection
+    /// as written (`core.check.evidence`).
+    #[serde(default)]
+    pub member_evidence: Vec<(String, Vec<(String, Ev)>)>,
 }
 
 /// The kernel's prelude as the Lean model exports it
@@ -1582,7 +1701,7 @@ impl Program {
         logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }
@@ -1869,6 +1988,7 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+mod names;
 pub mod print;
 pub mod terms;
 pub mod tree;

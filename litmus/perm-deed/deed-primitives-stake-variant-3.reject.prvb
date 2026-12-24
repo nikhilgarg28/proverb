@@ -2,6 +2,7 @@
 //~ spec: perm.rules, perm.deed
 //~ rfc: 0080
 
+use std::proof::Goal;
 use std::perm::{Asset, Charter, Share as Permission};
 
 #[attr(Erase)] fn observe<R: ?Discard + Charter>(
@@ -34,8 +35,10 @@ use std::perm::{Asset, Charter, Share as Permission};
     let left_valid = Permission::validate(&left);
     observe<R>(at, a, &left, left_valid);
     let (s, st, joined) = Permission::join(left, left); //~ error[P0310]: this value is no longer available on every path
-    rewrite s => R::join(a, b) by st;
-    observe<R>(at, s, &joined, pair_valid);
+    let joined_valid: @(R::valid(s)) = prove!(_) by |g: Goal| g.substitute().check();
+    observe<R>(at, s, &joined, joined_valid);
+    let frame: @(forall |f: R| R::valid(R::join(s, f)) ==> R::valid(R::join(c, f)))
+        = prove!(_) by |g: Goal| g.substitute().check();
     let revised = Permission::update(joined, c, frame);
     let proof = Permission::validate(&revised);
     (revised, proof)

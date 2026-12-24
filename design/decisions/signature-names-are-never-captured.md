@@ -6,4 +6,4 @@
 - **Source:** thread "Build using blocks and Lend end to end", on Nikhil's deferral of 2026-12-23 02:22Z. An independent review found an implementation accepted at the wrong index because its own index had the name of the member's parameter. The options were: rename the captured binders when a signature is instantiated (chosen); bound variables without names in signatures, a larger change to Core's syntax; rejecting equal names in the source, which would make a library's private names part of its interface.
 - **Serves:** soundness of generic code; a trait's binder names stay private to it
 - **Recorded in:** RFC 0077
-- **Audit:** the Lean kernel cases `signatureNameCases`; the same capture through struct field names is open
+- **Audit:** the Lean kernel cases `signatureNameCases`; for struct field names see [field-names-are-never-captured](field-names-are-never-captured.md)

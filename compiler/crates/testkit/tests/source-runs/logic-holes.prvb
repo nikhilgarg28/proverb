@@ -11,5 +11,10 @@ logic fn either(n: Nat) -> Prop { n < 1 || pred(n) == n }
 logic fn small(n: Nat) -> Nat needs(@(n === 3 || n === 4)) { n }
 logic fn three(n: Nat) -> Nat needs(h: @(n === 3)) { small(n) }
 logic fn four(n: Nat) -> Nat needs(h: @(n === 4)) { small(n) }
+// The negation of a proposition that names no variable, also where opening a
+// definition gives it.
+logic fn not(p: Prop) -> Prop { !p }
+logic fn opened() -> @(not(false)) { prove!(unfold!(not(false))) }
+logic fn no_side() -> @(!(false || 1 > 2)) { _ }
 
 fn main() -> u32 { 42 }

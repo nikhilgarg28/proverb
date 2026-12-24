@@ -1,0 +1,48 @@
+// A type never leads back to itself at ever larger types (`gen.recursion`):
+// it would need a layout for each of them.
+use std::mem::Ptr;
+
+struct Direct<T> { value: T, next: Option<Ptr<Direct<(T, T)>>> }
+
+enum Listed<T> { End, More(T, Ptr<[Listed<Option<T>>; 2]>) }
+
+struct Called<T> { value: T, call: fn(&Called<Ptr<T>>) -> bool }
+
+// through each other, and only the first parameter grows
+struct Left<A, B> { a: A, b: B, right: Ptr<Right<B, A>> }
+struct Right<C, D> { left: Ptr<Left<D, Option<C>>> }
+
+// as an argument of another type
+struct Holder<T> { at: Ptr<T> }
+struct Held<T> { value: T, holder: Holder<Held<Holder<T>>> }
+
+trait Shape { type Out: Shape; }
+struct Wrap<T> { value: T }
+
+// through what an implementation defines
+struct Defined<T: Shape> { value: Ptr<T::Out> }
+impl<T: Shape> Shape for Wrap<T> { type Out = Defined<Wrap<Wrap<T>>>; }
+impl<T: Shape> Shape for Defined<T> { type Out = u8; }
+impl Shape for u8 { type Out = u8; }
+
+// and through what a trait gives by default
+trait Paired { type Pair = Doubled<(Self, Self)>; }
+struct Doubled<T: Paired> { value: Ptr<T::Pair> }
+impl<A: Paired, B: Paired> Paired for (A, B) {}
+
+// what an implementation defines may be larger
+struct Projected<T: Shape> { value: T, next: Ptr<Projected<T::Out>> }
+
+// These end: the arguments do not grow around the cycle.
+struct Tree<T> { value: T, left: Option<Ptr<Tree<T>>>, right: Option<Ptr<Tree<T>>> }
+struct Swapped<A, B> { a: A, b: B, next: Option<Ptr<Swapped<B, A>>> }
+struct Fixed<T> { value: T, next: Option<Ptr<Fixed<Option<u8>>>> }
+struct Unwrapped<T> { value: T, next: Option<Ptr<Inner<(T, T)>>> }
+struct Inner<T> { value: T, next: Option<Ptr<Inner<T>>> }
+
+// An associated type leads back only to smaller types.
+trait Source { type Item; }
+struct Buffered<S: Source> { source: S, next: Option<S::Item>, more: Ptr<Buffered<S>> }
+impl<S: Source> Source for Buffered<S> { type Item = Option<S::Item>; }
+
+fn main() -> u32 { 0 }

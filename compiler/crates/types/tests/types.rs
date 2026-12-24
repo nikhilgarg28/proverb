@@ -1922,6 +1922,68 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
     }
 }
 
+/// A stored body is read back at another place in its file after an edit
+/// above it. Each type in it that names a syntax node, as the argument of
+/// a written index does, has to name the same node there: its trees are
+/// those that a check from nothing gives.
+#[test]
+fn a_stored_body_follows_an_edit_above_it() {
+    let (std, types) = prefix();
+    let mut cases = vec![(
+        "indices".to_string(),
+        "use std::lifetime::Scope;
+            struct Of<n: Nat> { x: u32, is: @(x === n) }
+            struct Pair { n: Nat, x: Of<{n}> }
+            fn make<n: Nat>(x: u32, is: @(x === n)) -> Of<n> { Of { x, is } }
+            fn same<n: Nat>(a: &Of<n>, b: &Of<n>) {}
+            fn an_argument(x: u32, small: @(x < 10)) -> u32 {
+                let y = x + 1;
+                let made = make<{x + 1}>(y, _);
+                made.x
+            }
+            fn a_local(x: u32) -> u32 {
+                let n: Nat = x;
+                let made = make<{n}>(x, _);
+                made.x
+            }
+            fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
+            fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
+            .to_string(),
+    )];
+    for path in sorted(&here().join("tests/typed")) {
+        if path.extension().is_some_and(|e| e == "prvb") {
+            cases.push((
+                path.display().to_string(),
+                fs::read_to_string(&path).unwrap(),
+            ));
+        }
+    }
+    let program = |text: &str| {
+        let sources = PackageSource::from_example(text);
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        resolved
+    };
+    let check = |resolved: &proverb_resolve::Resolved, cache: &Memory| {
+        let host = proverb_target::Target::host();
+        let (checked, reuse) =
+            proverb_types::check_with_cache(resolved, 1, host, cache, false, Some(types));
+        assert_eq!(checked.errors(), 0, "{}", checked.render(resolved));
+        (checked, reuse.bodies.reused)
+    };
+    for (name, text) in cases {
+        let cache = Memory::default();
+        check(&program(&text), &cache);
+        let moved = program(&format!("fn added_above() {{}}\n{text}"));
+        let (stored, reused) = check(&moved, &cache);
+        assert!(reused > 0, "{name}");
+        let (fresh, _) = check(&moved, &Memory::default());
+        let trees = |checked| proverb_types::typed_out::emit_all(&moved, checked);
+        assert!(trees(&stored) == trees(&fresh), "{name}");
+    }
+}
+
 #[test]
 fn forwarding_a_dictionary_preserves_receiver_and_class_requirements() {
     let source = "
