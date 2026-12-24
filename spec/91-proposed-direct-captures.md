@@ -78,8 +78,8 @@ Keep RFC 0024's generated signature trait for an immediate callback.
 Declare `Shared: ?Discard` and `Excl: ?Discard`. Pass the logical
 environment as an explicit erased logical argument and the proof of
 `holds` as a proof requirement. Preserve explicit arguments and their
-modes. Borrow permissions from existing places. Never move a pinned token
-into temporary storage. A stored callable borrows its ambient shared
+modes. Borrow permissions from existing places. Never move a scope's
+permission into temporary storage. A stored callable borrows its ambient shared
 requirements at each invocation through the expected trait's associated
 `Needs`, where available. A missing requirement is an error. No mutable
 ambient requirement is inferred for a stored callable by this proposal.
