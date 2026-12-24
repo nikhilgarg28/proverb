@@ -1230,6 +1230,9 @@ struct Random {
     value: bool,
     /// Whether it gives a proof, which the search finds.
     proves: bool,
+    /// Whether it binds a name that the checker keeps for itself, in the
+    /// body if it calls a function, else in the signature.
+    reserved: bool,
 }
 
 impl Random {
@@ -1243,6 +1246,10 @@ impl Random {
         };
         sig["ret"] = json!({"owned":{"ty":ty}});
         sig["erased"] = json!(self.erased);
+        let local = if self.reserved { "field r" } else { "r" };
+        if self.reserved && self.calls.is_none() {
+            sig["result"] = json!("final r");
+        }
         let mut gives = json!([]);
         if self.proves {
             sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
@@ -1251,11 +1258,11 @@ impl Random {
         let name = |i: usize| format!("f{i}");
         let ret = |o: Value| json!({"ret":{"o":o, "gives":gives}});
         let body = match self.calls {
-            Some(g) => json!({"var":{"x":"r", "ty":ty, "rest":{"assign":{
-                "p":{"loc":{"x":"r"}},
+            Some(g) => json!({"var":{"x":local, "ty":ty, "rest":{"assign":{
+                "p":{"loc":{"x":local}},
                 "r":{"call":{"apart":[], "args":[], "binds":[], "largs":[],
                     "f":{"callee":{"fn":{"g":name(g)}}, "indices":[], "types":[]}}},
-                "rest":ret(json!({"copy":{"p":{"loc":{"x":"r"}}}}))}}}}),
+                "rest":ret(json!({"copy":{"p":{"loc":{"x":local}}}}))}}}}),
             None if self.flag => ret(json!({"const":{"c":{"bool":{"value":self.value}}}})),
             None => ret(json!({"const":{"c":"unit"}})),
         };
@@ -1284,6 +1291,7 @@ fn functions_come_go_and_change_beside_kept_results() {
             calls: None,
             value: true,
             proves: true,
+            reserved: false,
         };
         let mut given = first.program(&mut st).after(c::prelude());
         given.fns.share_clients();
@@ -1297,7 +1305,7 @@ fn functions_come_go_and_change_beside_kept_results() {
             for _ in 0..1 + random(3) {
                 let i = random(table.len() + 1);
                 let pick = table.get(random(table.len() + 1)).map(|f| f.name);
-                let edit = random(8);
+                let edit = random(9);
                 if edit == 0 && i < table.len() {
                     table.swap_remove(i);
                     given.fns.swap_remove(fns + i);
@@ -1320,6 +1328,7 @@ fn functions_come_go_and_change_beside_kept_results() {
                     3 => f.proves = !f.proves,
                     4 => f.calls = pick,
                     5 => f.calls = None,
+                    8 => f.reserved = true,
                     _ => f.value = !f.value,
                 }
                 let one = f.program(&mut st);
@@ -1336,6 +1345,8 @@ fn functions_come_go_and_change_beside_kept_results() {
             let whole = c::check::check_and_fill(&mut st, &mut fresh, &Intro, Some(&library), 1);
             let threads = 1 + random(2);
             let result = live.check_and_fill(&mut st, &mut filled, threads);
+            let named = table.iter().any(|f| f.reserved);
+            assert!(!named || whole.is_err());
             assert_eq!(result.map(drop), whole);
             assert_eq!(filled, fresh);
             if whole.is_ok() {

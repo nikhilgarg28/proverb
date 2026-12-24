@@ -358,6 +358,22 @@ impl<'p> Functions<'p> {
             .iter()
             .map(|(n, (s, b))| (n.as_str(), s, b.as_ref()))
     }
+    /// Every signature but those of the ordinary functions before `from`.
+    pub(super) fn signatures(
+        &self,
+        from: usize,
+    ) -> impl Iterator<Item = (&'p str, &'p FnSig)> + '_ {
+        let ordinary = self.p.fns.iter().skip(from).map(|(n, s)| (n.as_str(), s));
+        ordinary.chain(self.erased().map(|(n, s, _)| (n, s)))
+    }
+    /// The bodies that are to be checked, by their function's name.
+    pub(super) fn named_bodies<'a>(
+        &'a self,
+        base: Option<&'a Program>,
+    ) -> impl Iterator<Item = (&'p str, &'p Stmt)> + 'a {
+        let jobs = self.jobs(base).filter(|b| !b.checked);
+        jobs.map(|b| (b.name, b.body))
+    }
     fn ordinary_bodies(&self, checked: usize) -> impl Iterator<Item = Function<'p>> + '_ {
         // Non-erased library bodies have no cycle checks or client jobs.
         self.directory
