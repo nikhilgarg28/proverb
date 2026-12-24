@@ -8,7 +8,7 @@ use foundation::mem::layout_align;
 use foundation::option::Option;
 use foundation::typed::{Loc, Mem, block_aligned, fits, fits_of, multiple};
 
-logic fn placed<T: Logical + Copy>(m: Mem, a: Loc, b: Block,
+logic fn placed<T: Copy>(m: Mem, a: Loc, b: Block,
     at: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), live: @(b.live === true),
     start: @(a.addr().off <= b.size),
     offset: @(multiple(a.addr().off, layout_align<T>())), base: @(block_aligned(b.align, layout_align<T>())))

@@ -5,7 +5,7 @@
 use foundation::marker::Copy;
 use foundation::typed::{Loc, Mem, fits, store, store_of, stored};
 
-logic fn over_anything<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, room: @(fits<T>(m, a)))
+logic fn over_anything<T: Copy>(m: Mem, a: Loc, v: Snap<T>, cp: bool, room: @(fits<T>(m, a)))
     -> @(store(m, a, v, cp, stored(m, a, v, cp)))
 {
     store_of(m, a, v, cp, room, _) //~ error[P0312]: no fact in scope proves
