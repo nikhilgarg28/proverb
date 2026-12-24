@@ -67,12 +67,11 @@ machine/nested-grant-halves.accept.prvb P0100
 machine/struct-roundtrip.accept.prvb P0100
 mem-cell/nested-ownership.accept.prvb P0100
 mod-prelude/prelude-names-need-no-import.accept.prvb P0300
-name-binding/generic-unique.accept.prvb P0300
 name-binding/signature-public-predicate.accept.prvb P0312
 ops-float/float-bits-round-trip.accept.prvb P0100
 ops-for/for-consume.accept.prvb P0203
 ops-for/for-lend.accept.prvb P0203
-ops-for/for-range-fact.accept.prvb P0300
+ops-for/for-range-fact.accept.prvb P0312
 ops-int/left-shift-overflow.accept.prvb P0312
 ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312

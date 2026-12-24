@@ -1,3 +1,4 @@
+//~ exit 42
 // Structs, enums and implementations over a number (`const N: usize`):
 // each value has its own type, and one body serves them all.
 

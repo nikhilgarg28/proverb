@@ -7408,10 +7408,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       | none => (a.fields.find? (·.name == name)).map (·.ty)
     -- `#[repr(align(n))]`: a power of two of at most 2^28, on a struct with
     -- a field with bytes and without C's layout (`layout.repr.align`),
-    -- written where its classes are (`mod.spec.fields`)
+    -- written where its classes are (`mod.spec.fields`). A spec that leaves
+    -- fields out is read with the struct that has them.
     let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     let g := w.files[si]!.src
-    if let some n := g.declaredAlign decl then
+    let leftOut := (f.child a.node "FieldList").any (f.has · "Elided")
+    if let some n := if leftOut then none else g.declaredAlign decl then
       let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }
       let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||
         hasClass w a.file a.node "Logical" || hasClass w a.file a.node "Phantom" ||
