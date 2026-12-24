@@ -491,6 +491,17 @@ structure FnSig (Tm LT : Type) where
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x
 
+/-- What the type of a struct's field calls an earlier field `f`, or a
+component of a tuple an earlier one, outside the struct
+(`core.syntax.decls`): no program binds a name spelled so
+(`core.syntax.functions`), and an argument put in for a parameter of the
+struct is never taken for a field. -/
+def fieldName (f : String) : String := "field " ++ f
+
+/-- A name kept for what `finalName` and `fieldName` name. -/
+def reservedName (x : String) : Bool :=
+  x.startsWith (finalName "") || x.startsWith (fieldName "")
+
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one
 call form, `core.check.call`). -/
