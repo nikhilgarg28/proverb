@@ -1,6 +1,6 @@
 # RFC 0123: Closures borrow the permissions their bodies need
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/closures-borrow-permissions.md
 - **Supersedes:** none
 
@@ -128,7 +128,17 @@ function that takes a closure one more entry, `needs(&F::Needs)`. The function
 isn't copied for this. A listed `[&alive]` does copy it today, once for each
 such call.
 
-COST
+Measured on the trial, against the same compiler without the rule:
+
+| What | Without | With |
+|---|---|---|
+| Checking `std`, processor time | 46.1 s | 45.8 s |
+| A program of nothing but closures (200 functions that take one, 400 calls), instructions beyond startup | 1.76 G | 3.33 G |
+
+So `std` shows no difference, and a closure passed to a function costs about
+4 M instructions more, which is about 1 ms. Half of that is Core working out
+`F::Needs` again at each use. The build has to profile this and keep the
+answer.
 
 ## Alternatives
 

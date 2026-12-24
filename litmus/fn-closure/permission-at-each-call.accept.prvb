@@ -6,13 +6,13 @@ use std::perm::Abort;
 
 fn exclusive() needs(&mut Abort) {}
 
-fn twice(limit: u32) -> bool needs(&mut Abort) {
-    let small = [limit] |x: u32| { assert!(x < limit); true };
+fn twice(n: u32) -> bool needs(&mut Abort) {
+    let small = |x: u32| { assert!(x < 4); true };
     let a = small(1);
     exclusive();
-    let b = small(2);
+    let b = small(n);
     a && b
 }
 
-//~ run: twice(5) => true
-//~ run: twice(2) => abort
+//~ run: twice(2) => true
+//~ run: twice(9) => abort
