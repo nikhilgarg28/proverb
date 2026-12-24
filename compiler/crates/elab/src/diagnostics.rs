@@ -206,7 +206,7 @@ pub fn rejection<'a>(
         return Ok((
             f.file,
             match goals.as_slice() {
-                [goal] => source_error(&error, *goal, text),
+                [goal] => source_error(&error, *goal, tree, text),
                 _ => failure.at(tree.node(node.0), text),
             },
         ));
