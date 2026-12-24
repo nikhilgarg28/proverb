@@ -1,6 +1,9 @@
 //! The launch boundary for an already checked and erased test target.
 //! Only isolated units with no external effects qualify. Fallbacks precede
 //! execution, and no test is retried after a guest failure.
+mod program;
+pub use program::Program;
+
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
 use jitter::{
@@ -31,7 +34,7 @@ struct Compiler {
     resolved: Mutex<Vec<Arc<Item>>>,
     environment: jitter::Key,
     storage: Vec<jitter::Zeroed>,
-    data: BTreeMap<String, jitter::Initializer>,
+    data: BTreeMap<String, Arc<jitter::Initializer>>,
     reused_data: usize,
     backend: native::UnitBackend,
 }
@@ -60,7 +63,7 @@ impl jitter::Revision for View {
         &self.0.storage
     }
 
-    fn initialized(&self) -> &BTreeMap<String, jitter::Initializer> {
+    fn initialized(&self) -> &BTreeMap<String, Arc<jitter::Initializer>> {
         &self.0.data
     }
 
@@ -124,23 +127,18 @@ struct DataRecipe {
 /// request that needs no other.
 pub struct Resources {
     idle: Mutex<Option<Box<Runner>>>,
+    last: Mutex<Option<program::Last>>,
     pub(super) factory: ImageFactory,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
+    /// Whether functions come from the database too, and go there.
+    saved: bool,
     runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
 }
 
 impl Default for Resources {
     fn default() -> Self {
-        // What a test can map beyond what the compiler starts with.
-        const MEMORY: u64 = 1 << 30;
-        Self {
-            idle: Mutex::default(),
-            factory: ImageFactory::new("/proc/self/exe", MEMORY),
-            memory: Arc::default(),
-            recipes: Mutex::default(),
-            runtime: OnceLock::new(),
-        }
+        Self::new(true)
     }
 }
 
@@ -150,14 +148,34 @@ impl Drop for Resources {
     }
 }
 impl Resources {
+    /// Without `saved`, for a command that goes on from no earlier one.
+    pub(super) fn new(saved: bool) -> Self {
+        // What a test can map beyond what the compiler starts with.
+        const MEMORY: u64 = 1 << 30;
+        Self {
+            idle: Mutex::default(),
+            last: Mutex::default(),
+            factory: ImageFactory::new("/proc/self/exe", MEMORY),
+            memory: Arc::default(),
+            recipes: Mutex::default(),
+            saved,
+            runtime: OnceLock::new(),
+        }
+    }
+
     pub(super) fn retire(&self) {
         if let Some(runner) = self.idle.lock().expect("idle runner").take() {
             runner.close();
         }
+        if let Some(last) = self.last.lock().expect("last program").take() {
+            last.close();
+        }
     }
 
     fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
-        if let Some(db) = crate::kv::database() {
+        if self.saved
+            && let Some(db) = crate::kv::database()
+        {
             return Ok((db.runtime.clone(), db.store()));
         }
         let runtime = self
@@ -179,6 +197,17 @@ impl Resources {
 /// or linked.
 pub(super) fn trace_objects() -> bool {
     std::env::var_os("PROVERB_JITTER_TIMINGS").is_some()
+}
+
+/// Where the slots of a unit's locals go.
+fn slot_storage() -> Vec<jitter::Zeroed> {
+    let storage = native::SLOT_STORAGE.into_iter();
+    let zeroed = storage.map(|(name, bytes, align)| jitter::Zeroed {
+        name: name.into(),
+        bytes: bytes as usize,
+        align: align as usize,
+    });
+    zeroed.collect()
 }
 
 pub struct Runner {
@@ -260,20 +289,15 @@ impl Runner {
             });
             init.functions = recipe.functions.clone();
             recipes.insert(name.clone(), recipe);
-            data.insert(name, init).is_none().then_some(())
+            data.insert(name, Arc::new(init)).is_none().then_some(())
         }) else {
             return Ok(None);
         };
-        let mut storage = Vec::new();
-        if catalog.uses_slot_stack() {
-            storage.extend(
-                native::SLOT_STORAGE.map(|(name, bytes, align)| jitter::Zeroed {
-                    name: name.into(),
-                    bytes: bytes as usize,
-                    align: align as usize,
-                }),
-            );
-        }
+        let storage = if catalog.uses_slot_stack() {
+            slot_storage()
+        } else {
+            vec![]
+        };
         for (linkage, name) in catalog.externals() {
             match linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {

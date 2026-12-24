@@ -242,7 +242,7 @@ From `compiler/`, build the CLI and give the resulting binary to the matrix.
 Adjust the binary path if `CARGO_TARGET_DIR` is set.
 
 ```sh
-cargo build --release -p proverb-driver --features jitter
+cargo build --release -p proverb-driver
 cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
 cargo xtask package-matrix target/release/proverb fn-entry/main-
 cargo xtask package-matrix target/release/proverb --script > /tmp/sources.jsonl

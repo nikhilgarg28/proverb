@@ -114,7 +114,7 @@ pub(crate) fn key(context: &Key, stage: &str, archive: &Key, slot: &Key, revisio
 }
 
 impl Database {
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     pub fn store(&self) -> Arc<dyn jitter_store::Store> {
         match &self.backend {
             Backend::Gravel(s) => s.clone(),

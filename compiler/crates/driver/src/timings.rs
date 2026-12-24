@@ -1,3 +1,4 @@
+use crate::build_options::Mode;
 use serde_json::{Value, json};
 use std::time::Instant;
 
@@ -93,7 +94,7 @@ impl Timings {
         artifact: Option<&std::path::Path>,
     ) -> Value {
         json!({"schema":1, "success":success, "command":format!("{:?}",options.mode).to_lowercase(),
-            "backend":options.backend.name(),"profile":options.profile(),"emit":(options.mode != crate::build_options::Mode::Check).then(||options.emit.name()),"threads":options.threads,
+            "backend":options.backend.name(),"profile":options.profile(),"emit":matches!(options.mode, Mode::Build | Mode::Run).then(||options.emit.name()),"threads":options.threads,
             "host":format!("{}-{}",std::env::consts::ARCH,std::env::consts::OS), "compiler":env!("CARGO_PKG_VERSION"),
             "artifact":artifact.map(|p|p.display().to_string()),"total_ms":self.started.elapsed().as_secs_f64()*1000.0,
             "stages":self.stages})

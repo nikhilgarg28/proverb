@@ -1000,7 +1000,7 @@ Run from the repository root on Linux x86-64. The Rust integration tests also bu
 by the Python checks.
 
 ```sh
-(cd compiler && cargo test --release --locked -p proverb-driver --features jitter --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
+(cd compiler && cargo test --release --locked -p proverb-driver --test build_commands -- chapter13_live_ chapter13_kv_ chapter13_jitter_ warm_source_ --test-threads=2)
 python3 perf/incremental.py compiler/target/release/proverb
 ```
 
@@ -1139,7 +1139,7 @@ profiles keep their existing symbols. To keep symbols for a release investigatio
 from `compiler/`, run
 
 ```sh
-cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver --features jitter
+cargo --config 'profile.release.package.proverb-driver.strip="none"' build --release --locked -p proverb-driver
 ```
 
 That produces a different cache identity. Use separate populated caches
@@ -1151,7 +1151,7 @@ the compiler itself. It does not change code generation for Proverb programs.
 To compare with rustc's usual non-incremental release setting, run
 
 ```sh
-cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver --features jitter
+cargo --config 'profile.release.package.proverb-driver.codegen-units=16' build --release --locked -p proverb-driver
 ```
 
 On Linux a prepared session hashes the running executable on the same

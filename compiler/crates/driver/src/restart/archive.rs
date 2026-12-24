@@ -1,6 +1,5 @@
 //! Only the small page directory is mutable. A reader pins one generation
 //! by its directory digest. A replaced, partial or damaged page is a miss.
-#[cfg(any(feature = "kv", test))]
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -9,10 +8,7 @@ use std::sync::OnceLock;
 const FANOUT: usize = 128;
 const PAGE: usize = 8 * 1024;
 type Digest = [u8; 32];
-#[cfg(feature = "kv")]
 type Page = jitter_store::GravelView;
-#[cfg(not(feature = "kv"))]
-type Page = std::sync::Arc<[u8]>;
 type Fetch = dyn Fn(Digest) -> Option<Page> + Send + Sync;
 pub(crate) struct Archive {
     pub len: usize,
@@ -72,7 +68,6 @@ impl Entry {
     }
 }
 
-#[cfg(any(feature = "kv", test))]
 pub(crate) fn pack(
     key: Digest,
     data: &[u8],
@@ -105,7 +100,6 @@ pub(crate) fn pack(
 }
 
 impl Archive {
-    #[cfg(any(feature = "kv", test))]
     pub fn open(
         key: Digest,
         head: &[u8],

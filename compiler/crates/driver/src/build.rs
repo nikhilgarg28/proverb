@@ -386,6 +386,14 @@ fn checked_main(
     })
 }
 
+/// What a build ends with.
+enum Artifact {
+    File(PathBuf),
+    /// The program that `run` is to run.
+    #[cfg(jit)]
+    Memory(crate::jit::Program),
+}
+
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// a backend.
 fn build(
@@ -395,7 +403,7 @@ fn build(
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
     mut live: Option<&mut Target>,
-) -> Result<Option<PathBuf>> {
+) -> Result<Option<Artifact>> {
     use proverb_erase::chapter13::{Checked13, Erasure};
     let adjusted;
     let options = if options.target != input.target {
@@ -452,18 +460,25 @@ fn build(
     let source = &input.source;
     let entry = main.as_ref().map(|main| {
         let name = source.main.as_deref().expect("checked");
-        let at = live.and_then(|target| target.position(verified.interface().program(), name));
+        let program = verified.interface().program();
+        let at = (live.as_deref()).and_then(|target| target.position(program, name));
         main.of(&verified, at).map_err(backend_error)
     });
-    let artifact = emit(
-        &verified,
-        entry.transpose()?,
-        loaded,
-        options,
-        timings,
-        toolchain,
-        &source.imports,
-    )?;
+    let entry = entry.transpose()?;
+    #[cfg(jit)]
+    let program = match entry {
+        Some(entry) if options.jit => link_in_memory(&verified, entry, options, timings, live)?,
+        _ => None,
+    };
+    #[cfg(not(jit))]
+    let program = None;
+    let artifact = match program {
+        Some(program) => Some(program),
+        None => {
+            let (target, imports) = (toolchain, &source.imports);
+            emit(&verified, entry, loaded, options, timings, target, imports)?.map(Artifact::File)
+        }
+    };
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
         // The filled program and its store are the pair used by Checked13.
@@ -476,6 +491,31 @@ fn build(
         })?;
     }
     Ok(artifact)
+}
+
+/// `None` where a program needs more than that offers.
+#[cfg(jit)]
+fn link_in_memory(
+    verified: &proverb_codegen::VerifiedProgram,
+    entry: proverb_codegen::Entry<'_>,
+    options: &Options,
+    timings: &mut Timings,
+    live: Option<&mut Target>,
+) -> Result<Option<Artifact>> {
+    use crate::jit::Resources;
+    let native = proverb_backend_cranelift::NativeOptions {
+        optimize: options.release,
+        retain_ir: false,
+    };
+    let kept = live.map(|target| target.jitter.clone());
+    let resources = kept.unwrap_or_else(|| Resources::new(false).into());
+    let threads = proverb_work::workers(options.threads);
+    let started = std::time::Instant::now();
+    let program = resources.link(verified, entry.function(), &native, threads, timings);
+    timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
+    program
+        .map(|program| program.map(Artifact::Memory))
+        .map_err(|e| backend_error(format!("linking the program in memory: {e:#}")))
 }
 
 /// Report the full checked environment, including library declarations.
@@ -1081,7 +1121,7 @@ fn compile(options: &Options, mut live: Option<&mut Session>) -> Result<Outcome>
         let timings = std::mem::replace(&mut timings, Timings::new());
         let status = execute(config, timings, Some(package), live.as_deref_mut())
             .map_err(|failure| failure.rendered(config))?;
-        if status != Outcome::from(ExitCode::SUCCESS) {
+        if !matches!(status, Outcome::Exit(ExitCode::SUCCESS)) {
             return Ok(status);
         }
     }
@@ -1150,7 +1190,10 @@ fn execute(
         .inspect_err(|failure| loaded.metadata.render(failure, options)),
         Err(failure) => Err(failure.rendered(options)),
     };
-    let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
+    let artifact = match &result {
+        Ok(Some(Artifact::File(path))) => Some(&**path),
+        _ => None,
+    };
     let report = timings.report(options, result.is_ok(), artifact);
     if options.timings {
         Timings::print(&report);
@@ -1173,13 +1216,20 @@ fn execute(
         );
         return Ok(ExitCode::SUCCESS.into());
     }
-    let artifact = artifact.unwrap();
-    eprintln!(
-        "Built {} ({} / {})",
-        artifact.display(),
-        options.backend.name(),
-        options.profile()
-    );
+    let (backend, profile) = (options.backend.name(), options.profile());
+    let artifact = match artifact.expect("every other command builds something") {
+        Artifact::File(path) => path,
+        #[cfg(jit)]
+        Artifact::Memory(program) => {
+            let source = options.manifest.as_ref().unwrap_or(&options.paths[0]);
+            eprintln!(
+                "Built {} in memory ({backend} / {profile})",
+                source.display()
+            );
+            return Ok(Outcome::Enter(program));
+        }
+    };
+    eprintln!("Built {} ({backend} / {profile})", artifact.display());
     if mode != Mode::Run {
         return Ok(ExitCode::SUCCESS.into());
     }

@@ -77,8 +77,7 @@ def launch(stack, compiler, root, jobs, jitter, env, verify):
     args = [compiler, "test", "--session", "--timings", "-j", str(jobs)]
     if verify:
         args.append("--verify-incremental")
-    if jitter:
-        args.append("--jitter")
+    args.append("--jit" if jitter else "--aot")
     process = stack.enter_context(subprocess.Popen(
         args + ["report"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=log, text=True, env=env,

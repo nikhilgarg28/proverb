@@ -8,9 +8,8 @@ mod dependency_trust;
 mod exit;
 mod feature_report;
 mod fmt;
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 mod jit;
-#[cfg(feature = "kv")]
 mod kv;
 mod manifest;
 mod package_graph;
@@ -75,7 +74,7 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 fn main() -> std::process::ExitCode {
     let started_ns = timings::monotonic_ns();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     if args == ["--image-worker"] {
         // SAFETY: Jitter execs this private entry with its control socket
         // on stdin, before any runtime, database or compiler threads exist.
@@ -90,7 +89,6 @@ fn main() -> std::process::ExitCode {
         .finish();
     }
     let outcome = run(args, started_ns);
-    #[cfg(feature = "kv")]
     kv::shutdown();
     outcome.finish()
 }

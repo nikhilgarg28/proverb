@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
 use tokio::{runtime::Handle, task::JoinHandle};
@@ -34,8 +34,9 @@ struct Engine {
     store: Arc<dyn Store>,
     /// Tells objects of this code generator from others, in every key.
     build: Key,
-    /// Whether the store has any object of this build.
-    seeded: OnceLock<bool>,
+    /// Whether the store has any object of this build, once it was asked.
+    seeded: AtomicBool,
+    asked: OnceLock<()>,
     jobs: Mutex<HashMap<Key, Arc<OnceLock<Answer>>>>,
     writes: Mutex<Writes>,
     /// Runs the store.
@@ -94,7 +95,8 @@ impl Client {
                 codegen,
                 store,
                 build,
-                seeded: OnceLock::new(),
+                seeded: AtomicBool::new(false),
+                asked: OnceLock::new(),
                 jobs: Mutex::default(),
                 writes: Mutex::default(),
                 host,
@@ -157,6 +159,7 @@ impl Client {
         let tasks = std::mem::take(&mut lock(&self.engine.writes).tasks);
         for task in tasks {
             let _ = self.engine.host.block_on(task);
+            self.engine.seeded.store(true, Relaxed);
         }
     }
 }
@@ -186,8 +189,11 @@ impl Engine {
     fn stored(&self, f: &Function, key: Key, trace: &Trace) -> Option<Bytes> {
         let _lookup = Stage::start(trace, |s| &mut s.lookup_ns);
         // The first build of all is not to ask for each function in vain.
-        let seeded = || self.read(self.build).is_some();
-        if !*self.seeded.get_or_init(seeded) {
+        self.asked.get_or_init(|| {
+            let any = self.read(self.build).is_some();
+            self.seeded.fetch_or(any, Relaxed);
+        });
+        if !self.seeded.load(Relaxed) {
             return None;
         }
         let bytes = self.read(key)?;
@@ -228,11 +234,7 @@ mod tests {
     use super::*;
     use crate::{Origin, demo, store::Memory};
     use async_trait::async_trait;
-    use std::{
-        sync::atomic::{AtomicBool, AtomicUsize},
-        thread,
-        time::Duration,
-    };
+    use std::{sync::atomic::AtomicUsize, thread, time::Duration};
     use tokio::runtime::Runtime;
 
     fn function(source: &str) -> Function {
@@ -369,6 +371,12 @@ mod tests {
         // Only the first one asked whether there is anything.
         assert_eq!(store.reads.load(Relaxed), 1);
         assert_eq!(store.batches.load(Relaxed), 2);
+        // Now it knows that there is something.
+        object(&first, &function("add 7"))?;
+        assert_eq!(
+            (first.stats().stored.load(Relaxed), emitted(&first)),
+            (1, 300)
+        );
 
         let next = client("a")?;
         let f = function("add 7");

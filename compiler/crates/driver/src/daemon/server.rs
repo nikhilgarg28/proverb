@@ -178,6 +178,12 @@ impl Daemon {
 
     fn run(&self, queue: &Receiver<Job>) -> io::Result<()> {
         let session = Session::forever();
+        let end = self.work_off(queue, session);
+        session.save();
+        end
+    }
+
+    fn work_off(&self, queue: &Receiver<Job>, session: &mut Session) -> io::Result<()> {
         // The command that started it is on its way.
         let mut patience = self.idle.max(Duration::from_secs(10));
         while let Ok(job) = queue.recv_timeout(patience) {

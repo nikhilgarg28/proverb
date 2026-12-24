@@ -22,11 +22,14 @@ impl From<ExitCode> for u8 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Outcome {
     Exit(ExitCode),
     /// Go on as this program, with the terminal of the command.
     Run(PathBuf),
+    /// The same for a program that is only in memory.
+    #[cfg(jit)]
+    Enter(crate::jit::Program),
 }
 
 impl From<ExitCode> for Outcome {
@@ -40,6 +43,14 @@ impl Outcome {
         let program = match self {
             Self::Exit(code) => return process::ExitCode::from(code.0),
             Self::Run(program) => program,
+            #[cfg(jit)]
+            Self::Enter(program) => {
+                let e = program.enter();
+                eprintln!(
+                    "error[P0903]: cannot run a program in memory: {e:#}\nhelp: Run it with `--aot`."
+                );
+                return process::ExitCode::FAILURE;
+            }
         };
         let mut command = process::Command::new(&program);
         #[cfg(unix)]

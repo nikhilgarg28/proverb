@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use jitter::{
     Client, Function, Initializer, Origin, Program, Revision, Snapshot, Source, Timings, Zeroed,
     demo,
-    isolate::{ImageFactory, TestAbort, TestTimeout},
+    isolate::{Changes, ImageFactory, Linked, TestAbort, TestTimeout, Whole},
     store::Memory,
 };
 use std::{
@@ -70,7 +70,7 @@ fn c_client() -> Result<Client> {
 struct Fixture {
     functions: Program,
     zeroed: Vec<Zeroed>,
-    initialized: BTreeMap<String, Initializer>,
+    initialized: BTreeMap<String, Arc<Initializer>>,
 }
 
 impl Fixture {
@@ -96,7 +96,7 @@ impl Revision for Fixture {
     fn zeroed(&self) -> &[Zeroed] {
         &self.zeroed
     }
-    fn initialized(&self) -> &BTreeMap<String, Initializer> {
+    fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
         &self.initialized
     }
 }
@@ -426,13 +426,13 @@ fn tables_are_placed_once_and_hold_functions_that_are_not_linked_yet() -> Result
         ])?;
         let functions = vec![(0, "one".into()), (8, "two".into())];
         let table = Initializer::new(8, vec![0; 16], functions);
-        fixture.initialized.insert("table".into(), table);
+        fixture.initialized.insert("table".into(), table.into());
         let loads = loads.clone();
         let far = Initializer::deferred(6, 8192, move || {
             loads.fetch_add(1, Relaxed);
             Ok(vec![0, 0, 0, 0, 0, number])
         });
-        fixture.initialized.insert("far".into(), far);
+        fixture.initialized.insert("far".into(), far.into());
         Ok(fixture)
     };
     let (image, _) = factory.prepare(&client, program(10)?, &[])?;
@@ -448,12 +448,13 @@ fn tables_are_placed_once_and_hold_functions_that_are_not_linked_yet() -> Result
     let (same, _) = factory.prepare(&client, program(10)?, &[])?;
     assert_eq!(same.run("main", 1, BUDGET)?.value, 212);
     assert_eq!(count(&same.links.linked), 0);
-    // the body that reads the table has its address in it
+    // The body that reads the table has its address in it. The functions of
+    // the table are what they were.
     let (other, _) = factory.prepare(&client, program(20)?, &[])?;
     assert_eq!(other.run("main", 1, BUDGET)?.value, 222);
     assert_eq!(
         (count(&other.links.linked), count(&other.links.taken_over)),
-        (1, 1)
+        (1, 2)
     );
     assert_eq!(image.run("main", 1, BUDGET)?.value, 212);
     Ok(())
@@ -579,5 +580,154 @@ fn a_program_that_answers_wrongly_or_late_is_contained() -> Result<()> {
     assert!(e.is::<TestTimeout>(), "{e:#}");
     // but what it waited for is there for the next
     assert_eq!(bad.run("slow", 1, short)?.value, 10);
+    Ok(())
+}
+
+extern "C" fn end_with(code: u64) -> ! {
+    // SAFETY: Ends this process at once.
+    unsafe { libc::_exit(code as i32) }
+}
+
+/// Enter a program in a process of its own, and return its exit code.
+fn exit_code(whole: &Whole, n: u64) -> i32 {
+    // SAFETY: The new process only maps memory and calls into it.
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        // SAFETY: A test maps nothing at these addresses, and the function
+        // has this type.
+        let result = unsafe { whole.enter(end_with) }.map(
+            |main| unsafe { std::mem::transmute::<*const (), extern "C" fn(u64) -> u64>(main) }(n),
+        );
+        end_with(result.unwrap_or(255));
+    }
+    let mut status = 0;
+    // SAFETY: Waits for the process started above.
+    assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+    assert!(libc::WIFEXITED(status), "{status:x}");
+    libc::WEXITSTATUS(status)
+}
+
+const WHOLE_MAIN: &str = "typedef unsigned long u;
+    void *memset(void *, int, u);
+    extern u (*jitter_data_table[2])(u);
+    extern char jitter_data_state[64];
+    void jitter_abort(u) __attribute__((noreturn));
+    u jitter_call_main(u);
+    u jitter_body_main(u n) {
+        if (n > 40) jitter_abort(n);
+        if (n > 0) return jitter_call_main(n - 1);
+        volatile u size = 64;
+        memset(jitter_data_state, 1, size);
+        return jitter_data_table[jitter_data_state[63]](30);
+    }";
+
+/// A program whose `main` calls the second function of a table.
+fn whole_program(second: &str, others: &[(&str, &str)]) -> Result<Fixture> {
+    let first = "unsigned long jitter_body_first(unsigned long n) { return 0; }";
+    let mut functions = vec![("main", WHOLE_MAIN), ("first", first)];
+    functions.extend(others);
+    let mut fixture = Fixture::new(&functions)?;
+    fixture.zeroed.push(Zeroed {
+        name: "state".into(),
+        bytes: 64,
+        align: 16,
+    });
+    let functions = vec![(0, "first".into()), (8, second.into())];
+    let table = Initializer::new(8, vec![0; 16], functions);
+    fixture.initialized.insert("table".into(), table.into());
+    Ok(fixture)
+}
+
+fn adds(name: &str, more: u32) -> String {
+    format!("unsigned long jitter_body_{name}(unsigned long n) {{ return n + {more}; }}")
+}
+
+const CALLS_LAST: &str = "unsigned long jitter_call_last(unsigned long);
+    unsigned long jitter_body_second(unsigned long n) { return jitter_call_last(n) + 1; }";
+
+#[test]
+fn a_whole_program_runs_without_its_compiler() -> Result<()> {
+    let factory = factory();
+    let client = c_client()?;
+    let mut linked = vec![];
+    for (more, threads) in [(1, 4), (2, 1)] {
+        let last = adds("last", more);
+        let others = [("second", CALLS_LAST), ("last", &last), ("unused", "no C")];
+        let program = whole_program("second", &others)?;
+        let program = Linked::new(&factory, &client, program, "main", threads)?;
+        linked.push((more, program.whole()?));
+        client.saved();
+    }
+    assert!(Linked::new(&factory, &client, whole_program("missing", &[])?, "main", 2).is_err());
+    // All but `last` are the bodies of the first program.
+    assert_eq!(count(&client.stats().emitted), 5);
+    drop((factory, client));
+    for (more, whole) in &linked {
+        for (n, expected) in [(0, 31 + more), (3, 31 + more), (41, 41)] {
+            assert_eq!(exit_code(whole, n), expected as i32);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_whole_program_goes_on_with_what_changed() -> Result<()> {
+    let factory = factory();
+    let client = c_client()?;
+    let changes = |functions: &[&str], data: &[&str]| {
+        let all = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        Changes {
+            functions: all(functions),
+            data: all(data),
+        }
+    };
+    let [one, two, five] = [1, 2, 5].map(|more| adds("last", more));
+    let first = [("second", CALLS_LAST), ("last", &one)];
+    let program = whole_program("second", &first)?;
+    let mut linked = Linked::new(&factory, &client, program, "main", 1)?;
+    let before = linked.whole()?;
+    let work = |linked: &Linked| {
+        let links = &linked.links;
+        let work = (count(&links.linked), count(&links.taken_over));
+        links.linked.store(0, Relaxed);
+        links.taken_over.store(0, Relaxed);
+        work
+    };
+    assert_eq!(work(&linked), (4, 0));
+
+    // a body, and one that nothing calls
+    let next = [("second", CALLS_LAST), ("last", &two), ("unused", "no C")];
+    let program = whole_program("second", &next)?;
+    linked.update(&client, program, &changes(&["last", "unused"], &[]), 1)?;
+    assert_eq!(work(&linked), (1, 0));
+    assert_eq!(exit_code(&linked.whole()?, 0), 33);
+
+    // the table has another function, and two are gone
+    let next = [("third", adds("third", 9)), ("last", five)];
+    let next = next.each_ref().map(|(name, source)| (*name, &source[..]));
+    let program = || whole_program("third", &next);
+    let gone = changes(&["second", "last"], &["table"]);
+    linked.update(&client, program()?, &gone, 4)?;
+    // `main` has the address of the table in it
+    assert_eq!(work(&linked), (3, 0));
+    assert_eq!(exit_code(&linked.whole()?, 0), 39);
+
+    // back to the first program, which is still there
+    let program = whole_program("second", &first)?;
+    let back = changes(&["second", "last", "third"], &["table"]);
+    linked.update(&client, program, &back, 1)?;
+    assert_eq!(work(&linked), (0, 3));
+    assert_eq!(exit_code(&linked.whole()?, 0), 32);
+
+    // a function that is out of reach can fail an update, but not a new start
+    let broken = [("second", "no C"), ("third", &adds("third", 9)[..])];
+    let program = || whole_program("third", &broken);
+    let changed = changes(&["second", "last"], &["table"]);
+    assert!(linked.update(&client, program()?, &changed, 1).is_err());
+    let linked = Linked::new(&factory, &client, program()?, "main", 1)?;
+    assert!(linked.lasts(&factory));
+    assert_eq!(work(&linked), (0, 3));
+    assert_eq!(exit_code(&linked.whole()?, 0), 39);
+    assert_eq!(exit_code(&before, 0), 32);
     Ok(())
 }

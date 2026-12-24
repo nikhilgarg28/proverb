@@ -9,8 +9,8 @@ use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use unit::{
-    ImageData, ImageDataKey, ImageDefinition, Unit, UnitCatalog, UnitPlan, UnitRequest,
-    image_symbol,
+    ImageData, ImageDataKey, ImageDefinition, Layouts, Unit, UnitCatalog, UnitPlan, UnitRequest,
+    image_symbol, unit_symbol,
 };
 pub use verify::verify;
 
@@ -374,6 +374,10 @@ impl VerifiedProgram {
             };
             (i, name.as_str())
         })
+    }
+
+    pub fn program(&self) -> &Arc<Program> {
+        &self.program
     }
 
     pub fn interface(&self) -> Interface<'_> {

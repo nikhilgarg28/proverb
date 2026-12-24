@@ -1,5 +1,9 @@
 //! What a command and the daemon say to each other over a Unix socket.
 use crate::exit::{ExitCode, Outcome};
+#[cfg(jit)]
+use crate::jit::Program;
+#[cfg(jit)]
+use jitter::isolate::Whole;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -10,7 +14,7 @@ use std::{
     io::{self, IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::MetadataExt,
@@ -108,50 +112,63 @@ impl Request {
     /// The first bytes carry the standard streams of the command.
     pub fn send(&self, mut to: &UnixStream, streams: &[BorrowedFd; 3]) -> io::Result<()> {
         let bytes = self.encode();
-        let size = (bytes.len() as u64).to_le_bytes();
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        control.push(SendAncillaryMessage::ScmRights(streams));
-        let sent = rustix::io::retry_on_intr(|| {
-            sendmsg(to, &[IoSlice::new(&size)], &mut control, SendFlags::empty())
-        })?;
-        to.write_all(&size[sent..])?;
+        send_with(to, &(bytes.len() as u64).to_le_bytes(), streams)?;
         to.write_all(&bytes)
     }
 
     pub fn receive(mut from: &UnixStream) -> io::Result<(Self, [OwnedFd; 3])> {
         let mut size = [0; 8];
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(3))];
-        let mut control = RecvAncillaryBuffer::new(&mut space);
-        #[cfg(target_os = "linux")]
-        let flags = RecvFlags::CMSG_CLOEXEC;
-        #[cfg(not(target_os = "linux"))]
-        let flags = RecvFlags::empty();
-        let got = rustix::io::retry_on_intr(|| {
-            recvmsg(from, &mut [IoSliceMut::new(&mut size)], &mut control, flags)
-        })?;
-        let mut streams = vec![];
-        for message in control.drain() {
-            if let RecvAncillaryMessage::ScmRights(more) = message {
-                streams.extend(more);
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        for stream in &streams {
-            rustix::io::fcntl_setfd(stream, rustix::io::FdFlags::CLOEXEC)?;
-        }
-        from.read_exact(&mut size[got.bytes..])?;
+        let streams = receive_with(from, &mut size)?;
         let size = usize::try_from(u64::from_le_bytes(size)).ok();
         let size = size.filter(|n| *n <= LONGEST).ok_or_else(invalid)?;
         let mut bytes = vec![0; size];
         from.read_exact(&mut bytes)?;
-        let request = Self::decode(&bytes).ok_or_else(invalid)?;
-        Ok((request, streams.try_into().map_err(|_| invalid())?))
+        Ok((Self::decode(&bytes).ok_or_else(invalid)?, streams))
     }
 }
 
+const MOST: usize = 3;
+
+/// Send bytes of which the first carry these descriptors, at most [`MOST`].
+fn send_with(mut to: &UnixStream, bytes: &[u8], fds: &[BorrowedFd]) -> io::Result<()> {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    control.push(SendAncillaryMessage::ScmRights(fds));
+    let sent = rustix::io::retry_on_intr(|| {
+        sendmsg(to, &[IoSlice::new(bytes)], &mut control, SendFlags::empty())
+    })?;
+    to.write_all(&bytes[sent..])
+}
+
+fn receive_with<const N: usize>(
+    mut from: &UnixStream,
+    bytes: &mut [u8],
+) -> io::Result<[OwnedFd; N]> {
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST))];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    #[cfg(target_os = "linux")]
+    let flags = RecvFlags::CMSG_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let flags = RecvFlags::empty();
+    let got = rustix::io::retry_on_intr(|| {
+        recvmsg(from, &mut [IoSliceMut::new(bytes)], &mut control, flags)
+    })?;
+    let mut fds = vec![];
+    for message in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(more) = message {
+            fds.extend(more);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    for fd in &fds {
+        rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)?;
+    }
+    from.read_exact(&mut bytes[got.bytes..])?;
+    fds.try_into().map_err(|_| invalid())
+}
+
 /// What the daemon answers, in order: that it has begun, then how it ended.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(super) enum Reply {
     /// Another compiler, or other settings. This daemon makes room.
     Replaced,
@@ -168,6 +185,13 @@ impl Reply {
             // To the end of the stream.
             Self::Ended(Outcome::Run(program)) => {
                 to.write_all(&[b"P", program.as_os_str().as_bytes()].concat())
+            }
+            #[cfg(jit)]
+            Self::Ended(Outcome::Enter(Program { whole, returns })) => {
+                to.write_all(b"M")?;
+                let mut bytes = [u8::from(*returns); 9];
+                bytes[1..].copy_from_slice(&whole.entry.to_le_bytes());
+                send_with(to, &bytes, &[whole.text.as_fd(), whole.slots.as_fd()])
             }
         }
     }
@@ -190,6 +214,17 @@ impl Reply {
                 from.read_to_end(&mut path)?;
                 Some(Self::Ended(Outcome::Run(OsString::from_vec(path).into())))
             }
+            #[cfg(jit)]
+            Some(b'M') => {
+                let mut bytes = [0; 9];
+                let [text, slots] = receive_with(from, &mut bytes)?;
+                let [returns, entry @ ..] = bytes;
+                let entry = u64::from_le_bytes(entry);
+                Some(Self::Ended(Outcome::Enter(Program {
+                    whole: Whole { text, slots, entry },
+                    returns: returns != 0,
+                })))
+            }
             Some(_) => return Err(invalid()),
         })
     }
@@ -204,7 +239,7 @@ pub(super) fn gone(e: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::AsFd;
+    use std::fs::File;
 
     #[test]
     fn a_request_arrives_with_its_streams() {
@@ -218,7 +253,7 @@ mod tests {
             environment: [("EMPTY".into(), "".into()), ("ODD".into(), odd.clone())].into(),
         };
         let (mut out, theirs) = io::pipe().unwrap();
-        let null = std::fs::File::open("/dev/null").unwrap();
+        let null = File::open("/dev/null").unwrap();
         let streams = [null.as_fd(), theirs.as_fd(), null.as_fd()];
         request().send(&command, &streams).unwrap();
         drop(theirs);
@@ -226,7 +261,7 @@ mod tests {
         assert_eq!(got.encode(), request().encode());
         assert_eq!(got.environment, request().environment);
         let [_, theirs, _] = streams;
-        std::fs::File::from(theirs).write_all(b"hello").unwrap();
+        File::from(theirs).write_all(b"hello").unwrap();
         let mut text = String::new();
         out.read_to_string(&mut text).unwrap();
         assert_eq!(text, "hello");
@@ -235,18 +270,45 @@ mod tests {
     #[test]
     fn replies_arrive_in_order_and_an_end_is_seen() {
         let (command, daemon) = UnixStream::pair().unwrap();
-        let run = Reply::Ended(Outcome::Run("/a b".into()));
+        let received = || Reply::receive(&command).unwrap().map(|r| format!("{r:?}"));
         for sent in [
             Reply::Begun,
             Reply::Ended(ExitCode::from(101).into()),
             Reply::Replaced,
         ] {
             sent.send(&daemon).unwrap();
-            assert_eq!(Reply::receive(&command).unwrap(), Some(sent));
+            assert_eq!(received(), Some(format!("{sent:?}")));
         }
+        let run = Reply::Ended(Outcome::Run("/a b".into()));
         run.send(&daemon).unwrap();
         drop(daemon);
-        assert_eq!(Reply::receive(&command).unwrap(), Some(run));
-        assert_eq!(Reply::receive(&command).unwrap(), None);
+        assert_eq!(received(), Some(format!("{run:?}")));
+        assert_eq!(received(), None);
+    }
+
+    #[cfg(jit)]
+    #[test]
+    fn a_program_in_memory_arrives_with_its_descriptors() {
+        let (command, daemon) = UnixStream::pair().unwrap();
+        let entry = u64::MAX - 7;
+        for returns in [true, false] {
+            let (mut text, theirs) = io::pipe().unwrap();
+            let (text_fd, slots) = (theirs.into(), File::open("/dev/null").unwrap().into());
+            let whole = Whole {
+                text: text_fd,
+                slots,
+                entry,
+            };
+            let program = Program { whole, returns };
+            Reply::Ended(Outcome::Enter(program)).send(&daemon).unwrap();
+            let got = Reply::receive(&command).unwrap();
+            let Some(Reply::Ended(Outcome::Enter(got))) = got else {
+                panic!("{got:?}")
+            };
+            assert_eq!((got.whole.entry, got.returns), (entry, returns));
+            File::from(got.whole.text).write_all(b"x").unwrap();
+            let mut byte = [0];
+            text.read_exact(&mut byte).unwrap();
+        }
     }
 }

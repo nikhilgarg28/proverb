@@ -179,13 +179,13 @@ fn a_command_has_its_own_environment_streams_and_exit_code() {
 
 /// What a command started for those after it does not hold its streams, so
 /// that whoever reads them to their end does not wait for the daemon.
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn a_command_ends_its_streams_and_leaves_its_test_worker() {
     let w = Workspace::new("#[test] fn passes() {}");
     let test = || {
         let start = Instant::now();
-        success(&w.run(&["test", "--jitter"]));
+        success(&w.run(&["test", "--jit"]));
         assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
         let id = w.daemon().unwrap().as_raw_pid();
         fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap()
@@ -354,6 +354,77 @@ fn a_command_goes_on_from_what_the_others_did() {
     let (out, again) = work(&w, &["check"], STAGES);
     success(&out);
     nothing(&again);
+}
+
+/// A run after an edit links what changed again, and what an earlier program
+/// had is still there.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn a_program_in_memory_goes_on_from_the_last_one() {
+    const FIRST: [&str; 5] = ["2u32", "30u32", "5u32", "7u32", "(x: u32)"];
+    let program = |[step, more, aside, tag, one]: [&str; 5]| {
+        format!(
+            "trait Tag {{ fn tag(self) -> u32; }}\n\
+             impl Tag for usize {{ fn tag(self) -> u32 {{ 10u32 }} }}\n\
+             impl Tag for u64 {{ fn tag(self) -> u32 {{ {tag} }} }}\n\
+             fn via<T: Tag>(x: T) -> u32 {{ x.tag() }}\n\
+             fn aside() -> u32 {{ {aside} }}\n\
+             fn one{one} -> u32 {{ 1u32 }}\n\
+             static STEP: u32 = {step};\n\
+             fn more() -> u32 {{ {more} }}\n\
+             fn main() -> u32 {{\n\
+                 let tags = via(0usize).wrapping_add(via(0u64));\n\
+                 let step = &STEP;\n\
+                 step.wrapping_add(more()).wrapping_add(tags)\n\
+             }}\n"
+        )
+    };
+    let w = Workspace::new(&program(FIRST));
+    // the code it ends with, the bodies that it had, and those it linked
+    let run = |edited: [&str; 5], code: i32, expected: Option<[u64; 2]>| {
+        w.0.write("src/main.prvb", program(edited));
+        let (out, work) = work(&w, &["run"], &["jitter-link"]);
+        assert!(said(&out).contains(" in memory "), "{}", said(&out));
+        assert_eq!(out.status.code(), Some(code), "{}", said(&out));
+        assert!(
+            expected.is_none_or(|expected| work == [expected]),
+            "{edited:?} {work:?}"
+        );
+        work[0]
+    };
+    let [step, _, aside, tag, one] = FIRST;
+    let [_, all] = run(FIRST, 49, None);
+    run(FIRST, 49, Some([0, 0]));
+    run([step, "31u32", aside, tag, one], 50, Some([0, 1]));
+    run([step, "31u32", "6u32", tag, one], 50, Some([0, 0]));
+    // `main` has the address of the data in it
+    run(["3u32", "31u32", "6u32", tag, one], 51, Some([0, 1]));
+    run(["3u32", "31u32", "6u32", "8u32", one], 52, Some([0, 1]));
+    // two edits, and a command between them that links nothing
+    w.0.write(
+        "src/main.prvb",
+        program([step, "31u32", aside, "8u32", one]),
+    );
+    success(&w.run(&["check"]));
+    run([step, "one(4u32)", aside, "8u32", one], 21, Some([1, 2]));
+    // another signature, for its caller too
+    run([step, "one()", aside, "8u32", "()"], 21, Some([0, 2]));
+    let broken = [step, "nothing()", aside, "8u32", "()"];
+    w.0.write("src/main.prvb", program(broken));
+    assert_eq!(w.run(&["run"]).status.code(), Some(1));
+    // Units have no floating-point numbers, but executables do.
+    let float = "{ let f: fn(f32) -> f32 = same; aside() }";
+    let same = "()  -> u32 { 1u32 }\nfn same(x: f32) -> f32 { x }\nfn last()";
+    for aside in ["5u32", "6u32"] {
+        w.0.write("src/main.prvb", program([step, float, aside, tag, same]));
+        let out = w.run(&["run"]);
+        assert!(!said(&out).contains(" in memory "), "{}", said(&out));
+        assert_eq!(
+            out.status.code(),
+            Some(if aside == "5u32" { 24 } else { 25 })
+        );
+    }
+    run(FIRST, 49, Some([all, 0]));
 }
 
 #[test]

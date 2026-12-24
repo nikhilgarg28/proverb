@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Debug, PartialEq)]
 pub struct Unit(Program);
 
-fn symbol(p: &Program, id: usize) -> String {
+/// What a function is called wherever its unit is.
+pub fn unit_symbol(p: &Program, id: usize) -> String {
     blake3::Hash::from(p.function_symbol(id))
         .to_hex()
         .to_string()
@@ -34,7 +35,7 @@ impl Unit {
     /// Local definition first, then imports in first-use order.
     pub fn symbols(&self) -> Vec<String> {
         (0..self.0.functions.len())
-            .map(|id| symbol(&self.0, id))
+            .map(|id| unit_symbol(&self.0, id))
             .collect()
     }
 
@@ -163,7 +164,7 @@ impl Plans {
                 });
             }
             reused = false;
-            UnitPlan::localize(request)
+            UnitPlan::localize(&request.source, request.root, request.qualification)
         });
         Resolution { slot, reused }
     }
@@ -228,7 +229,24 @@ enum ImageWord {
     Literal(Operand),
 }
 
+/// Layouts that some units of a program needed, for the next ones.
+#[derive(Default)]
+pub struct Layouts(native_layout::SelectedLayouts);
+
 impl ImageData {
+    /// Initialized data that units can read, if it needs nothing but units.
+    pub fn of(verified: &VerifiedProgram, id: usize) -> Option<Self> {
+        let p = &verified.program;
+        let mut layouts = native_layout::SelectedLayouts::new();
+        eligible_data(id, p, &mut layouts)?;
+        let entries = vec![];
+        Some(Self {
+            source: p.clone(),
+            id,
+            data: Arc::new(DataPlan { layouts, entries }),
+        })
+    }
+
     /// Qualification established layouts for both the item and its operands.
     pub fn definition(&self) -> ImageDefinition {
         let layout = |ty| self.layout(ty).expect("qualified initializer layout");
@@ -285,16 +303,7 @@ fn selected_data(
     // only through an address or shared argument. Prepared follows
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
-        let data = &p.statics[id];
-        eligible_type(data.ty, p, &mut layouts)?;
-        for word in &data.init {
-            match word {
-                Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, &mut layouts)?,
-                Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
-                o if literal(o) => {}
-                _ => return None,
-            }
-        }
+        eligible_data(id, p, &mut layouts)?;
     }
     Some(layouts)
 }
@@ -344,12 +353,7 @@ fn qualify(
         None => {
             // Qualify outside the table lock. All referenced functions
             // still have to be selected and all data checked above.
-            let source = &p.functions[root];
-            source.body?;
-            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
-                eligible_type(ty, p, layouts)?;
-            }
-            let q = eligible_body(root, p, layouts)?;
+            let q = eligible_function(root, p, layouts)?;
             table.lock().expect("qualifications").insert(root, q);
             q
         }
@@ -446,7 +450,11 @@ impl UnitCatalog {
                 if !p.functions[root].linkage.is_internal() {
                     symbols.external.push(root);
                 }
-                if symbols.functions.insert(symbol(p, root), root).is_some() {
+                if symbols
+                    .functions
+                    .insert(unit_symbol(p, root), root)
+                    .is_some()
+                {
                     return None;
                 }
             }
@@ -481,7 +489,7 @@ impl UnitCatalog {
             .symbols
             .external
             .iter()
-            .map(move |&i| (&p.functions[i].linkage, symbol(p, i)))
+            .map(move |&i| (&p.functions[i].linkage, unit_symbol(p, i)))
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -612,7 +620,7 @@ impl UnitRequest {
     }
 
     pub fn symbol(&self) -> String {
-        symbol(&self.source, self.root)
+        unit_symbol(&self.source, self.root)
     }
 
     pub fn is_materialized(&self) -> bool {
@@ -682,6 +690,37 @@ fn eligible_type(
         _ => return None,
     }
     native_layout::layout_for(t, p, layouts).ok()
+}
+
+fn eligible_function(
+    root: usize,
+    p: &Program,
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<Qualification> {
+    let source = &p.functions[root];
+    source.body?;
+    for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
+        eligible_type(ty, p, layouts)?;
+    }
+    eligible_body(root, p, layouts)
+}
+
+fn eligible_data(
+    id: usize,
+    p: &Program,
+    layouts: &mut native_layout::SelectedLayouts,
+) -> Option<()> {
+    let data = &p.statics[id];
+    eligible_type(data.ty, p, layouts)?;
+    for word in &data.init {
+        match word {
+            Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
+            Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+            o if literal(o) => {}
+            _ => return None,
+        }
+    }
+    Some(())
 }
 
 fn eligible_body(
@@ -811,10 +850,23 @@ fn implicit(o: &Operand) -> Option<Implicit> {
 }
 
 impl UnitPlan {
-    fn localize(request: &UnitRequest) -> Option<Self> {
-        let root = request.root;
-        let p = &*request.source;
-        let source = request.function();
+    /// The unit of one function, if units like it need nothing but each other.
+    /// Unlike a [`UnitRequest`] this looks at no other function, and nothing
+    /// keeps it for the next program.
+    pub fn of(verified: &VerifiedProgram, function: usize, layouts: &mut Layouts) -> Option<Self> {
+        let p = &verified.program;
+        p.functions[function].linkage.is_internal().then_some(())?;
+        let qualification = eligible_function(function, p, &mut layouts.0)?;
+        Self::localize(p, function, qualification)
+    }
+
+    /// The functions and the data of the program that it refers to.
+    pub fn references(&self, visit: impl FnMut(super::Reference)) {
+        super::references(&self.source.functions[self.root], visit);
+    }
+
+    fn localize(p: &Arc<Program>, root: usize, qualification: Qualification) -> Option<Self> {
+        let source = &p.functions[root];
         let mut f = Function {
             name: source.name.clone(),
             linkage: source.linkage.clone(),
@@ -836,7 +888,7 @@ impl UnitPlan {
             statics: HashMap::new(),
         };
         cx.relocate_symbol(root, 0);
-        if request.qualification.has_implicit_types {
+        if qualification.has_implicit_types {
             // Preserve first occurrence order before signature relocation.
             let mut types = Vec::new();
             for stmt in &source.statements {
@@ -892,7 +944,7 @@ impl UnitPlan {
         }
         cx.output.functions.insert(0, f);
         Some(Self {
-            source: request.source.clone(),
+            source: p.clone(),
             root,
             recipe: Arc::new(Recipe {
                 header: cx.output,
@@ -1974,7 +2026,7 @@ mod tests {
             &[Type::FnPtr(vec![], TypeId(2)), int]
         );
         assert_eq!(verified.plans.current.lock().unwrap().len(), 1);
-        let leaf = catalog.request(&symbol(&caller.source, 0)).unwrap();
+        let leaf = catalog.request(&unit_symbol(&caller.source, 0)).unwrap();
         assert!(!leaf.qualification.has_implicit_types);
         assert!(!leaf.is_materialized());
     }

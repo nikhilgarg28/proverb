@@ -112,9 +112,15 @@ pub trait Revision: Send + Sync + 'static {
 
     /// Keys share the same namespace as zeroed storage. Readers must
     /// include the layout in their ABI inputs.
-    fn initialized(&self) -> &BTreeMap<String, Initializer> {
-        static EMPTY: BTreeMap<String, Initializer> = BTreeMap::new();
+    fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
+        static EMPTY: BTreeMap<String, Arc<Initializer>> = BTreeMap::new();
         &EMPTY
+    }
+
+    /// One of these. Override it where not all of them are known before
+    /// something reads them.
+    fn initializer(&self, name: &str) -> Result<Option<Arc<Initializer>>> {
+        Ok(self.initialized().get(name).cloned())
     }
 
     /// Whether it has a function of this name. Override it where that takes
@@ -151,8 +157,16 @@ impl Snapshot {
         self.0.zeroed()
     }
 
-    pub(crate) fn initialized(&self) -> &BTreeMap<String, Initializer> {
+    pub(crate) fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
         self.0.initialized()
+    }
+
+    pub(crate) fn initializer(&self, name: &str) -> Result<Option<Arc<Initializer>>> {
+        self.0.initializer(name)
+    }
+
+    pub(crate) fn declares(&self, name: &str) -> Result<bool> {
+        self.0.declares(name)
     }
 
     pub fn get(&self, name: &str) -> Result<Function> {
@@ -202,7 +216,7 @@ impl Snapshot {
     }
 
     pub(crate) fn check_function(&self, name: &str) -> Result<()> {
-        ensure!(self.0.declares(name)?, "missing import jitter_call_{name}");
+        ensure!(self.declares(name)?, "missing import jitter_call_{name}");
         Ok(())
     }
 }
@@ -211,10 +225,10 @@ impl Snapshot {
 mod tests {
     use super::*;
 
-    struct Tables(BTreeMap<String, Initializer>);
+    struct Tables(BTreeMap<String, Arc<Initializer>>);
 
     impl Revision for Tables {
-        fn initialized(&self) -> &BTreeMap<String, Initializer> {
+        fn initialized(&self) -> &BTreeMap<String, Arc<Initializer>> {
             &self.0
         }
         fn resolve(&self, _: &str) -> Result<Option<Function>> {
@@ -234,7 +248,7 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(vec![1, 2, 3])
         });
-        let snapshot = Snapshot::from(Tables(BTreeMap::from([("plain".into(), init)])));
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([("plain".into(), init.into())])));
         snapshot.check_storage().unwrap();
         assert!(!snapshot.initialized()["plain"].is_materialized());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -260,7 +274,7 @@ mod tests {
             ("large", 1, 1usize << (usize::BITS - 1)),
         ] {
             let init = Initializer::deferred(size, align, || panic!("unused data was loaded"));
-            let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init)])));
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([(name.into(), init.into())])));
             assert!(snapshot.check_storage().is_err(), "{name}");
         }
     }
@@ -270,7 +284,7 @@ mod tests {
         for offsets in [vec![17], vec![8, 12], vec![8, 0], vec![u32::MAX]] {
             let mut init = Initializer::deferred(24, 8, || panic!("unused table loaded"));
             init.functions = offsets.into_iter().map(|at| (at, "first".into())).collect();
-            let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+            let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init.into())])));
             let error = snapshot.check_storage().unwrap_err();
             assert!(error.to_string().contains("invalid image relocation"));
         }
@@ -287,7 +301,7 @@ mod tests {
                 (16, "first".into()),
             ],
         );
-        let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init)])));
+        let snapshot = Snapshot::from(Tables(BTreeMap::from([("table".into(), init.into())])));
         let error = snapshot.check_storage().unwrap_err();
         assert!(error.to_string().contains("jitter_call_missing"));
     }

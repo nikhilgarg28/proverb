@@ -72,15 +72,14 @@ pub(super) fn serve(
                 return ExitCode::FAILURE;
             }
         }
-        #[cfg(feature = "jitter")]
-        if i == 0 && flags.jitter {
+        #[cfg(jit)]
+        if i == 0 && options.jit {
             // Only the blank process may start before acceptance. Failure
             // to speculate leaves the normal launch path available.
             timings.measure("jitter-prestart", || {
                 let _ = live.jitter.factory.prestart();
             });
         }
-        #[cfg(feature = "kv")]
         // An explicit base snapshot usually needs most of the shards.
         // Keep ordinary filesystem discovery and live edits lazy.
         let recovery = if i == 0 && live.modules.pinned() {
@@ -90,7 +89,6 @@ pub(super) fn serve(
         };
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(live));
-        #[cfg(feature = "kv")]
         if let Some(finish) = recovery {
             timings.measure("cache-join", finish);
         }
@@ -149,10 +147,7 @@ pub(super) fn serve(
             event["snapshot"] = snapshot.into();
         }
         if options.timings {
-            #[cfg(feature = "kv")]
-            {
-                event["cache"] = crate::kv::stats();
-            }
+            event["cache"] = crate::kv::stats();
             event["stages"] = std::mem::take(&mut timings.stages).into();
             timings.mark("summary");
             event["wall_ns"] = serde_json::json!(timings.wall);

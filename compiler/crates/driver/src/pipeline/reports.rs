@@ -24,14 +24,18 @@ impl Diagnostics {
     }
 }
 
-pub(crate) fn emit(json: bool, message: String) {
+/// Print a message and end its line, in one write.
+pub(crate) fn emit(json: bool, mut message: String) {
     PENDING.with_borrow_mut(|pending| {
         if let Some(lines) = pending {
             lines.0.push((json, message));
-        } else if json {
-            println!("{message}");
+            return;
+        }
+        message.push('\n');
+        if json {
+            print!("{message}");
         } else {
-            eprintln!("{message}");
+            eprint!("{message}");
         }
     });
 }
@@ -76,6 +80,7 @@ impl Reports {
         let mut old = std::mem::take(&mut self.0);
         let diagnostics: Vec<_> = diagnostics.into_iter().collect();
         let mut warnings = 0;
+        let mut messages = String::new();
         for diagnostics in diagnostics.chunk_by(|a, b| a.0 == b.0) {
             let at = diagnostics[0].0;
             let file: &File = files[at].borrow();
@@ -90,8 +95,14 @@ impl Reports {
             let kept = old.remove(&at).filter(same);
             let report = kept.unwrap_or_else(|| Report::new(file, of().collect(), &names, json));
             warnings += report.warnings;
-            emit(json, report.message.clone());
+            if !messages.is_empty() {
+                messages.push('\n');
+            }
+            messages += &report.message;
             self.0.insert(at, report);
+        }
+        if !messages.is_empty() {
+            emit(json, messages);
         }
         warnings
     }

@@ -1011,7 +1011,7 @@ pub fn load_in(
         let graph = package.graph.reachable(package.root);
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
-        if options.standard.is_none() {
+        if options.standard.is_none() && options.cache {
             cache = timings.measure("cache-context", || {
                 crate::cache::TargetCache::new(
                     package.resolution,
@@ -1394,7 +1394,7 @@ pub fn load_in(
     } else {
         Default::default()
     };
-    let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
+    let executable = !options.only_checks();
     let pending_std = if !executable {
         PendingStd::None
     } else if session.is_some() {
@@ -1717,9 +1717,7 @@ fn refuse_incomplete(
     options: &Options,
     mut report: impl FnMut(usize, &Diagnostic),
 ) -> Result<()> {
-    if incomplete.is_empty()
-        || options.mode == crate::build_options::Mode::Check && !options.test_build
-    {
+    if incomplete.is_empty() || options.only_checks() {
         return Ok(());
     }
     for (file, d) in incomplete {

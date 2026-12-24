@@ -33,10 +33,8 @@ pub struct TargetCache {
     pub(crate) component_builder: Option<crate::restart::Plan>,
     pub(crate) pending_components: Option<(Digest, Digest, Vec<u8>)>,
     prior: Option<proverb_types::replay::ResidentBodies>,
-    #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
     item_context: Digest,
-    #[cfg(feature = "kv")]
     configuration_context: Digest,
     directory: PathBuf,
     /// What every build with this compiler and target shares: the stages
@@ -48,9 +46,8 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
-pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
-    #[cfg(feature = "kv")]
-    if let Some(cache) = _cache
+pub(crate) fn proof_search(cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
+    if let Some(cache) = cache
         && let Some(db) = cache.db
     {
         return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
@@ -143,23 +140,15 @@ pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
 
 impl TargetCache {
     pub(crate) fn component_key(&self, options: &Options, consumer: &str) -> Option<Digest> {
-        #[cfg(feature = "kv")]
-        {
-            self.db?.gravel()?;
-            let mut hash = blake3::Hasher::new();
-            hash.update(b"checked-components-v10");
-            hash.update(&self.configuration_context);
-            encode(
-                &mut hash,
-                &(consumer, options.release, options.backend.name()),
-            );
-            Some(*hash.finalize().as_bytes())
-        }
-        #[cfg(not(feature = "kv"))]
-        {
-            let _ = (options, consumer);
-            None
-        }
+        self.db?.gravel()?;
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"checked-components-v10");
+        hash.update(&self.configuration_context);
+        encode(
+            &mut hash,
+            &(consumer, options.release, options.backend.name()),
+        );
+        Some(*hash.finalize().as_bytes())
     }
 
     pub(crate) fn components(
@@ -168,28 +157,19 @@ impl TargetCache {
         expected: Option<&str>,
         sibling: Option<&std::sync::Arc<crate::restart::archive::Archive>>,
     ) -> Option<std::sync::Arc<crate::restart::archive::Archive>> {
-        #[cfg(feature = "kv")]
-        {
-            let db = self.db?;
-            crate::restart::archive::Archive::open(
-                key,
-                &db.read_pinned(key)?,
-                expected,
-                sibling,
-                move |id| db.read_pinned(id),
-            )
-        }
-        #[cfg(not(feature = "kv"))]
-        {
-            let _ = (key, expected, sibling);
-            None
-        }
+        let db = self.db?;
+        crate::restart::archive::Archive::open(
+            key,
+            &db.read_pinned(key)?,
+            expected,
+            sibling,
+            move |id| db.read_pinned(id),
+        )
     }
 
-    pub(crate) fn publish_components(&self, _closed_library: bool) -> Option<String> {
-        #[cfg(feature = "kv")]
+    pub(crate) fn publish_components(&self, closed_library: bool) -> Option<String> {
         if let (Some((key, id, payload)), Some(db)) = (&self.pending_components, self.db) {
-            let puts = crate::restart::archive::pack(*key, payload, *id, _closed_library)
+            let puts = crate::restart::archive::pack(*key, payload, *id, closed_library)
                 .into_iter()
                 .map(|(id, bytes)| (id, bytes.into()))
                 .collect();
@@ -302,10 +282,8 @@ impl TargetCache {
             pending_components: None,
             project_library: false,
             component_builder: None,
-            #[cfg(feature = "kv")]
             db: crate::kv::database(),
             item_context: items,
-            #[cfg(feature = "kv")]
             configuration_context: context,
             directory: at(context),
             items: at(items),
@@ -358,7 +336,6 @@ impl TargetCache {
             groups.clear();
             return;
         }
-        #[cfg(feature = "kv")]
         if let Some(db) = self.db {
             let work = std::mem::take(&mut *groups);
             drop(groups);
@@ -688,7 +665,6 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
     }
 }
 
-#[cfg(feature = "kv")]
 impl proverb_types::replay::BodyReader for TargetCache {
     fn read_bodies(&self, rows: &[(Identity, Identity, Digest)]) -> Option<Vec<Option<Vec<u8>>>> {
         let db = self.db?;
@@ -716,7 +692,6 @@ impl proverb_types::replay::BodyReader for TargetCache {
 }
 
 impl proverb_types::replay::SourceCache for TargetCache {
-    #[cfg(feature = "kv")]
     fn body_reader(&self) -> Option<&dyn proverb_types::replay::BodyReader> {
         self.db?.gravel()?;
         Some(self)
@@ -733,7 +708,6 @@ impl proverb_types::replay::SourceCache for TargetCache {
         slot: Identity,
         revision: Digest,
     ) -> Option<Vec<u8>> {
-        #[cfg(feature = "kv")]
         if let Some(db) = self.db {
             if let Some(bytes) = self
                 .source

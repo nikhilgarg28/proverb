@@ -1,9 +1,15 @@
-//! Collects the pages of `diagnostics/` so that `proverb explain` can print them.
+//! Collects the pages of `diagnostics/` so that `proverb explain` can print them,
+//! and says where Jitter runs.
 
 use std::fmt::Write;
 use std::path::PathBuf;
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(jit)");
+    let target = |fact: &str| std::env::var(format!("CARGO_CFG_TARGET_{fact}")).unwrap();
+    if target("OS") == "linux" && target("ARCH") == "x86_64" {
+        println!("cargo::rustc-cfg=jit");
+    }
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../diagnostics");
     println!("cargo::rerun-if-changed={}", dir.display());

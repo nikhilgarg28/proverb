@@ -487,8 +487,6 @@ pub(crate) struct Selection {
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
     session: bool,
-    #[cfg(feature = "jitter")]
-    jitter: bool,
     selection: Selection,
     list: bool,
     no_run: bool,
@@ -631,6 +629,10 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --json                        emit compiler diagnostics and test events as JSON
   --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
+  --cache | --no-cache          go on from earlier commands, or do everything again
+                                (default: --cache, and --no-cache with --release)
+  --jit | --aot                 compile the tests into memory, or write an executable
+                                (default: --jit on Linux x86-64, and --aot with --release)
 \
   --no-run | --no-fail-fast
 \
@@ -669,12 +671,11 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            #[cfg(feature = "jitter")]
-            "--jitter" => {
-                flags.jitter = true;
-                build.extend(["--backend".into(), "cranelift".into()]);
-            }
             "--verify-incremental"
+            | "--cache"
+            | "--no-cache"
+            | "--jit"
+            | "--aot"
             | "--json"
             | "--lib"
             | "--no-default-features"
@@ -742,7 +743,14 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
-    let mut options = Options::parse(Mode::Check, &build)?;
+    if flags.session {
+        // Any other word on the cache comes later, and is wrong here.
+        build.insert(0, "--cache".into());
+    }
+    let mut options = Options::parse(Mode::Test, &build)?;
+    if flags.session && !options.cache {
+        return Err("--session goes on from its earlier requests; leave out --no-cache".into());
+    }
     if flags.session || options.json {
         flags.json = true;
         options.json = true;
@@ -787,10 +795,6 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
 pub fn command(args: &[String], main_ns: Option<u64>, session: &mut Session) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
-        #[cfg(feature = "jitter")]
-        println!(
-            "  --jitter                      use Chapter 13 and lazy Cranelift for supported tests"
-        );
         return ExitCode::SUCCESS;
     }
     let (options, flags) = match arguments(args) {
@@ -1112,10 +1116,10 @@ fn run_loaded(
         }
     }
     let mut results = true;
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     let (jitter, keep) = match live {
         Some(session) => (session.jitter.clone(), true),
-        None => Default::default(),
+        None => (Arc::new(crate::jit::Resources::new(false)), false),
     };
     for (target, checked) in pending.iter().zip(&programs) {
         let (loaded, config) = (&target.loaded.metadata, &target.options);
@@ -1170,7 +1174,7 @@ fn run_loaded(
             (&tests, ignored),
             flags,
             timings,
-            #[cfg(feature = "jitter")]
+            #[cfg(jit)]
             (&jitter, keep),
         )?;
         if !results && !flags.no_fail_fast {
@@ -1445,7 +1449,7 @@ fn run_target(
     (tests, ignored): (&[usize], usize),
     flags: &HarnessOptions,
     timings: &mut Timings,
-    #[cfg(feature = "jitter")] (jitter, keep): (&crate::jit::Resources, bool),
+    #[cfg(jit)] (jitter, keep): (&crate::jit::Resources, bool),
 ) -> Result<bool> {
     let (loaded, options) = (&target.loaded.metadata, &target.options);
     let directory = &*target.directory;
@@ -1469,8 +1473,8 @@ fn run_target(
         options,
         &scratch,
         timings,
-        #[cfg(feature = "jitter")]
-        (flags.jitter && !flags.no_run).then_some(jitter),
+        #[cfg(jit)]
+        (options.jit && !flags.no_run).then_some(jitter),
     )?;
     if flags.no_run {
         if flags.json {
@@ -1489,7 +1493,7 @@ fn run_target(
         .jobs
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     let test_names = &loaded.tests;
     let next = AtomicUsize::new(0);
     timings.mark("runner-ready");
@@ -1508,7 +1512,7 @@ fn run_target(
                         let id = tests[i];
                         let start = Instant::now();
                         let outcome = match &runner {
-                            #[cfg(feature = "jitter")]
+                            #[cfg(jit)]
                             Runner::Jitter(image) => {
                                 let result = match image.run(&test_names[id].bridge, timeout) {
                                     Ok(code) => Ok(code.map(TestFailure::Code)),
@@ -1562,7 +1566,7 @@ fn run_target(
     );
     let captured = match runner {
         Runner::Aot(_) => !flags.nocapture,
-        #[cfg(feature = "jitter")]
+        #[cfg(jit)]
         Runner::Jitter(image) => {
             image.finish(keep.then_some(jitter), timings);
             false // isolated diagnostics arrive with the outcome
@@ -1586,7 +1590,7 @@ fn run_target(
         }
         let captures = if !captured && !flags.nocapture {
             match &outcome {
-                #[cfg(feature = "jitter")]
+                #[cfg(jit)]
                 Ok(Some(TestFailure::Abort(_, message))) => Some((
                     Capture::default(),
                     Capture {
@@ -1647,7 +1651,7 @@ fn run_target(
 
 enum Runner {
     Aot((PathBuf, Vec<usize>)),
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     Jitter(crate::jit::Runner),
 }
 
@@ -1658,7 +1662,7 @@ fn build(
     options: &Options,
     scratch: &Scratch,
     timings: &mut Timings,
-    #[cfg(feature = "jitter")] jitter: Option<&crate::jit::Resources>,
+    #[cfg(jit)] jitter: Option<&crate::jit::Resources>,
 ) -> Result<Runner> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
     let native = proverb_backend_cranelift::NativeOptions {
@@ -1678,15 +1682,14 @@ fn build(
         }
         Some(*hash.finalize().as_bytes())
     });
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     let jitter = jitter.filter(|_| options.backend == Backend::Cranelift);
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     let use_jitter = jitter.is_some();
-    #[cfg(not(feature = "jitter"))]
+    #[cfg(not(jit))]
     let use_jitter = false;
-    // A previously linked suite normally wins. In differential mode it
-    // would silently turn a Jitter comparison into two AOT executions.
-    if !(use_jitter && options.verify_incremental)
+    // What an earlier command linked is not what `--jit` asks for.
+    if !use_jitter
         && let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)?
     {
         timings.mark("aot-reuse");
@@ -1708,7 +1711,7 @@ fn build(
     timings.mark("runtime-closure");
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     if let Some(resources) = jitter {
         let wanted: std::collections::BTreeSet<_> = tests
             .iter()
@@ -1822,13 +1825,13 @@ int main(int argc, char **argv) {
 
 #[derive(Debug)]
 enum TestFailure {
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     Abort(jitter::isolate::TestAbort, &'static str),
     Code(u32),
     Process(String),
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Option<TestFailure>> {
     let message = proverb_backend_cranelift::abort_message(abort.0)
         .ok_or_else(|| backend_error(format!("unknown Jitter abort message {}", abort.0)))?;
@@ -1841,7 +1844,7 @@ fn guest_abort(abort: jitter::isolate::TestAbort, nocapture: bool) -> Result<Opt
 impl TestFailure {
     fn message(&self) -> String {
         match self {
-            #[cfg(feature = "jitter")]
+            #[cfg(jit)]
             Self::Abort(reason, _) => reason.to_string(),
             Self::Code(code) => format!("error code {code}"),
             Self::Process(reason) => reason.clone(),

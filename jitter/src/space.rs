@@ -16,10 +16,12 @@ use crate::{Key, valid_name};
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fs::{MemfdFlags, ftruncate, memfd_create},
-    mm::{MapFlags, ProtFlags, mmap, mmap_anonymous, munmap},
+    mm::{MapFlags, MprotectFlags, ProtFlags, mmap, mmap_anonymous, mprotect, munmap},
 };
 use std::{
     collections::HashMap,
+    fs::File,
+    io::Write,
     os::fd::{AsFd, OwnedFd},
     ptr::{NonNull, null_mut},
     sync::{
@@ -43,7 +45,11 @@ const ZEROED: u64 = TEXT + TEXT_SIZE;
 const ZEROED_SIZE: u64 = 1 << 29;
 
 const RUNTIME_GATES: u64 = FUNCTIONS * GATE;
-const FIRST_BODY: u64 = RUNTIME_GATES + RUNTIME.len() as u64 * GATE;
+/// The runtime gates have this much to themselves, so that a process can
+/// have its own.
+const PAGE: u64 = 4096;
+const FIRST_BODY: u64 = RUNTIME_GATES + PAGE;
+const _: () = assert!(RUNTIME.len() as u64 * GATE <= PAGE && RUNTIME_GATES.is_multiple_of(PAGE));
 /// Bodies of earlier revisions stay. A space filled this far is not used
 /// for another image.
 const WORN: u64 = TEXT_SIZE / 4 * 3;
@@ -126,6 +132,14 @@ impl Drop for Shared {
     }
 }
 
+/// A copy of the slots of all functions by their numbers, for [`map_slots`].
+/// It stays as it is, and its other slots lead nowhere.
+pub(crate) fn write_slots(slots: &[[u8; 8]]) -> Result<OwnedFd> {
+    let mut file = File::from(memfd_create("jitter-slots", MemfdFlags::CLOEXEC)?);
+    file.write_all(slots.as_flattened())?;
+    Ok(file.into())
+}
+
 /// Where the functions of one image are.
 pub(crate) struct Slots(Shared);
 
@@ -177,11 +191,20 @@ pub(crate) struct Addresses {
     pub runtime: [u64; RUNTIME.len()],
 }
 
+/// Storage in its place.
+#[derive(Clone)]
+pub(crate) struct Placed {
+    pub address: u64,
+    /// The functions that it has the gates of.
+    pub functions: Arc<[u32]>,
+}
+
 /// A linked body. It can serve any image in which its function has the same
 /// object and its data is at the same addresses.
 pub(crate) struct Body {
     pub address: u64,
-    /// The functions that it calls or takes the address of.
+    /// The functions that it calls or takes the address of, also from a table
+    /// that it reads.
     pub calls: Box<[u32]>,
     pub data: Box<[(Box<str>, u64)]>,
     key: Key,
@@ -190,8 +213,9 @@ pub(crate) struct Body {
 struct Table {
     hash: Key,
     align: usize,
-    functions: Box<[(u32, u32)]>,
-    address: u64,
+    /// Where in it each of its functions is.
+    offsets: Box<[u32]>,
+    placed: Placed,
 }
 
 #[derive(Default)]
@@ -229,11 +253,9 @@ impl Space {
 
     /// The worker that maps this space has started.
     pub fn started(&self, addresses: Addresses) -> Result<()> {
-        for (i, &address) in addresses.runtime.iter().enumerate() {
-            let at = RUNTIME_GATES + i as u64 * GATE;
-            // SAFETY: Reserved for this, and no body is linked before.
-            unsafe { self.text.write(at, &runtime_code(address)) };
-        }
+        let gates = addresses.runtime.map(runtime_code);
+        // SAFETY: Reserved for this, and no body is linked before.
+        unsafe { self.text.write(RUNTIME_GATES, gates.as_flattened()) };
         ensure!(
             self.addresses.set(addresses).is_ok(),
             "a worker started twice"
@@ -308,7 +330,7 @@ impl Space {
         &self,
         number: u32,
         key: Key,
-        mut data: impl FnMut(&str) -> Option<u64>,
+        mut data: impl FnMut(&str) -> Option<Placed>,
     ) -> Option<Arc<Body>> {
         let bodies: Vec<_> = {
             let state = self.state();
@@ -316,18 +338,19 @@ impl Space {
             let same = all.iter().filter(|body| body.key == key);
             same.cloned().collect()
         };
-        let mut stands = |(name, address): &(Box<str>, u64)| data(name) == Some(*address);
+        let mut stands =
+            |(name, address): &(Box<str>, u64)| data(name).is_some_and(|d| d.address == *address);
         (bodies.into_iter().rev()).find(|body| body.data.iter().all(&mut stands))
     }
 
-    /// Link the object compiled for a function. `data` gives the addresses
-    /// of what it reads. Returns whether nothing else did so meanwhile.
+    /// Link the object compiled for a function. `data` says where what it
+    /// reads is. Returns whether nothing else did so meanwhile.
     pub fn link(
         &self,
         number: u32,
         key: Key,
         object: &Object<'_>,
-        data: impl Fn(&str) -> Result<u64>,
+        data: impl Fn(&str) -> Result<Placed>,
     ) -> Result<(Arc<Body>, bool)> {
         if let Some(body) = self.find(number, key, |name| data(name).ok()) {
             return Ok((body, false));
@@ -343,9 +366,10 @@ impl Space {
                     gate(callee)
                 }
                 Import::Data(name) => {
-                    let address = data(name)?;
-                    reads.push((name.into(), address));
-                    address
+                    let placed = data(name)?;
+                    calls.extend_from_slice(&placed.functions);
+                    reads.push((name.into(), placed.address));
+                    placed.address
                 }
                 Import::Runtime(i) => TEXT + RUNTIME_GATES + i as u64 * GATE,
             });
@@ -376,20 +400,25 @@ impl Space {
         align: usize,
         bytes: &[u8],
         functions: &[(u32, String)],
-    ) -> Result<u64> {
+    ) -> Result<Placed> {
         let hash: Key = blake3::hash(bytes).into();
+        let offsets: Box<[_]> = functions.iter().map(|(at, _)| *at).collect();
         let mut state = self.state();
         let functions = (functions.iter())
-            .map(|(at, name)| Ok((*at, self.number_in(&mut state, name)?)))
-            .collect::<Result<Box<[_]>>>()?;
+            .map(|(_, name)| self.number_in(&mut state, name))
+            .collect::<Result<Arc<[_]>>>()?;
         let tables = state.tables.entry(name.into()).or_default();
-        let same = |t: &&Table| t.hash == hash && t.align == align && t.functions == functions;
+        let same = |t: &&Table| {
+            (t.hash, t.align) == (hash, align)
+                && t.offsets == offsets
+                && t.placed.functions == functions
+        };
         if let Some(table) = tables.iter().find(same) {
-            return Ok(table.address);
+            return Ok(table.placed.clone());
         }
         let address = self.place(bytes.len() as u64, align as u64, |_| {
             let mut bytes = bytes.to_vec();
-            for &(at, function) in &functions {
+            for (&at, &function) in offsets.iter().zip(&*functions) {
                 let field = bytes
                     .get_mut(at as usize..)
                     .and_then(|b| b.first_chunk_mut());
@@ -397,13 +426,14 @@ impl Space {
             }
             Ok(bytes)
         })?;
+        let placed = Placed { address, functions };
         tables.push(Table {
             hash,
             align,
-            functions,
-            address,
+            offsets,
+            placed: placed.clone(),
         });
-        Ok(address)
+        Ok(placed)
     }
 
     /// Storage that is zero when a run starts, at the same address in every
@@ -451,6 +481,27 @@ pub(crate) unsafe fn map_space(text: impl AsFd) -> Result<()> {
         let at = ZEROED as *mut _;
         let got = mmap_anonymous(at, ZEROED_SIZE as usize, access, flags)?;
         ensure!(got == at, "the address of image storage is taken");
+    }
+    Ok(())
+}
+
+/// Put gates to this process's own runtime where the space has those of its
+/// worker.
+///
+/// # Safety
+/// The space is mapped, and none of its code has run yet.
+pub(crate) unsafe fn map_runtime(runtime: [u64; RUNTIME.len()]) -> Result<()> {
+    let gates = runtime.map(runtime_code);
+    let gates = gates.as_flattened();
+    let at = (TEXT + RUNTIME_GATES) as *mut u8;
+    // SAFETY: The page holds only the gates, and nothing uses them yet.
+    unsafe {
+        let access = ProtFlags::READ | ProtFlags::WRITE;
+        let flags = MapFlags::PRIVATE | MapFlags::FIXED;
+        mmap_anonymous(at.cast(), PAGE as usize, access, flags)?;
+        at.copy_from_nonoverlapping(gates.as_ptr(), gates.len());
+        let run = MprotectFlags::READ | MprotectFlags::EXEC;
+        mprotect(at.cast(), PAGE as usize, run)?;
     }
     Ok(())
 }

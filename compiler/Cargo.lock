@@ -1240,6 +1240,7 @@ dependencies = [
  "glob",
  "jitter",
  "jitter-store",
+ "libc",
  "mimalloc",
  "proverb-backend-c",
  "proverb-backend-cranelift",

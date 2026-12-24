@@ -3,7 +3,7 @@
 //! test starts from the same state.
 use super::wire::{Event, Socket};
 use crate::link::RUNTIME;
-use crate::space::{Addresses, map_slots, map_space};
+use crate::space::{map_slots, map_space};
 use anyhow::{Context, Result, ensure};
 use rustix::process::{self, Resource, Rlimit, Signal};
 use std::{
@@ -21,9 +21,11 @@ unsafe extern "C" {
     fn __modti3(a: i128, b: i128) -> i128;
 }
 
-fn addresses() -> Addresses {
-    let runtime = RUNTIME.map(|name| match name {
-        "jitter_abort" => abort_guest as *const () as u64,
+/// Where the runtime of compiled code is in this process, with this way to
+/// end it.
+pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
+    RUNTIME.map(|name| match name {
+        "jitter_abort" => abort as *const () as u64,
         "memcpy" => libc::memcpy as *const () as u64,
         "memmove" => libc::memmove as *const () as u64,
         "memset" => libc::memset as *const () as u64,
@@ -32,11 +34,7 @@ fn addresses() -> Addresses {
         "__umodti3" => __umodti3 as *const () as u64,
         "__modti3" => __modti3 as *const () as u64,
         _ => unreachable!("{name} has no address"),
-    });
-    Addresses {
-        missing: missing as *const () as u64,
-        runtime,
-    }
+    })
 }
 
 thread_local! {
@@ -194,8 +192,8 @@ pub unsafe fn worker_main() -> Result<()> {
         std::fs::read_dir("/proc/self/task")?.count() == 1,
         "a worker has one thread"
     );
-    let Addresses { missing, runtime } = addresses();
-    host.send(&[&[missing][..], &runtime].concat(), &[])?;
+    let missing = missing as *const () as u64;
+    host.send(&[&[missing][..], &runtime(abort_guest)].concat(), &[])?;
     // This process can outlive what the stream belongs to.
     rustix::stdio::dup2_stderr(&null)?;
 

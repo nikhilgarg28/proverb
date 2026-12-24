@@ -901,7 +901,14 @@ fn configurations_share_the_items_they_select_alike() {
         )
     };
     let reuse = |profile: &str| {
-        let out = w.run(&["check", "--profile", profile, "--timings-json", "time.json"]);
+        let out = w.run(&[
+            "check",
+            "--cache",
+            "--profile",
+            profile,
+            "--timings-json",
+            "time.json",
+        ]);
         let t: Value = serde_json::from_slice(&fs::read(w.0.join("time.json")).unwrap()).unwrap();
         let stage = |name: &str| {
             t["stages"]
@@ -2987,37 +2994,37 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
         "src/support.prvb",
         "fn size(s: &str) -> usize { s.len() } pub fn value() -> usize { size(\"1234567\") }",
     );
-    let first = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let first = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(first.stdout, b"test a ... ok\n");
     let (_, focused_compiled) = reuse_counts(&first, "native-functions");
-    let warm = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let warm = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(warm.stdout, b"test a ... ok\n");
     assert_reuse(&warm, "test-executable", 1, 0);
     w.write("src/lib.prvb", source(22));
-    let unchanged = success(w.run(&["test", "--timings", "a", "--", "--exact"]));
+    let unchanged = success(w.run(&["test", "--aot", "--timings", "a", "--", "--exact"]));
     assert_eq!(unchanged.stdout, first.stdout);
     assert_eq!(reuse_counts(&unchanged, "native-object").1, 0);
     assert_reuse(&unchanged, "test-link", 1, 0);
-    let second = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let second = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!second.status.success());
     assert_eq!(second.stdout, b"test b ... FAILED (error code 22)\n");
     assert_reuse(&second, "test-launcher", 1, 0);
     assert_reuse(&second, "test-link", 0, 1);
-    let suite = w.run(&["test", "--timings"]);
+    let suite = w.run(&["test", "--aot", "--timings"]);
     assert!(!suite.status.success());
     assert_eq!(
         suite.stdout,
         b"test a ... ok\ntest b ... FAILED (error code 22)\n"
     );
     fs::remove_dir_all(w.0.join("target/proverb-cache")).unwrap();
-    let cold_suite = w.run(&["test", "--timings"]);
+    let cold_suite = w.run(&["test", "--aot", "--timings"]);
     assert_eq!(cold_suite.stdout, suite.stdout);
     assert!(
         reuse_counts(&cold_suite, "native-functions").1 > focused_compiled,
         "{}",
         text(&cold_suite)
     );
-    let from_suite = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let from_suite = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!from_suite.status.success());
     assert_eq!(from_suite.stdout, second.stdout);
     assert_reuse(&from_suite, "test-executable", 1, 0);
@@ -3027,7 +3034,7 @@ fn focused_tests_reuse_the_launcher_and_can_run_from_a_cached_suite() {
         text(&from_suite)
     );
     w.write("src/lib.prvb", source(23));
-    let edited = w.run(&["test", "--timings", "b", "--", "--exact"]);
+    let edited = w.run(&["test", "--aot", "--timings", "b", "--", "--exact"]);
     assert!(!edited.status.success());
     assert_eq!(edited.stdout, b"test b ... FAILED (error code 23)\n");
     assert_reuse(&edited, "test-link", 0, 1);
@@ -3120,7 +3127,15 @@ chmod +x "$2"
     let cc = w.0.join("fake-cc");
     fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).unwrap();
     let output = w
-        .command(&["test", "--", "--test-threads", "2", "--timeout", "2s"])
+        .command(&[
+            "test",
+            "--aot",
+            "--",
+            "--test-threads",
+            "2",
+            "--timeout",
+            "2s",
+        ])
         .env("CC", &cc)
         .output()
         .unwrap();
@@ -3140,7 +3155,7 @@ chmod +x "$2"
 
     for flag in ["--show-output", "--nocapture"] {
         let visible = success(
-            w.command(&["test", "passes", "--", flag])
+            w.command(&["test", "--aot", "passes", "--", flag])
                 .env("CC", &cc)
                 .env("PROVERB_TEST_PASS_ONLY", "1")
                 .output()
@@ -3150,7 +3165,7 @@ chmod +x "$2"
     }
 
     let output = w
-        .command(&["test", "passes"])
+        .command(&["test", "--aot", "passes"])
         .env("CC", &cc)
         .env("NO_TEST_EXECUTABLE", "1")
         .output()
@@ -5435,7 +5450,6 @@ fn chapter13_named_alternatives_pass_the_arm_proof_to_the_shared_body() {
     );
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
     let w = Workspace::new();
@@ -6088,7 +6102,6 @@ fn chapter13_test_bridges_are_checked_before_selection() {
     assert!(bad.stdout.is_empty());
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
     let w = Workspace::new();
@@ -6120,7 +6133,6 @@ fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
     assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
     for verify in [false, true] {
@@ -6168,7 +6180,6 @@ fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_replays_typed_bodies_across_processes() {
     let w = Workspace::new();
@@ -6215,7 +6226,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     );
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let w = Workspace::new();
@@ -6224,8 +6235,9 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let run = || {
         w.command(&[
             "test",
-            "--jitter",
+            "--jit",
             "--release",
+            "--cache",
             "--timings",
             "probe",
             "--",
@@ -6345,7 +6357,64 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     assert_reuse(&restored, "jitter-object", compiled, 0);
 }
 
-#[cfg(feature = "jitter")]
+/// A program in memory ends as its executable does, and has the streams and
+/// the process of its command.
+#[cfg(jit)]
+#[test]
+fn chapter13_jitter_runs_programs_like_their_executables() {
+    use std::os::unix::process::ExitStatusExt;
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    let table = r#"
+        struct Two<T> { a: T, b: T }
+        fn pair<T>(a: T, b: T) -> Two<T> { Two { a, b } }
+        fn last<T: Copy>(a: T, b: T) -> T { let both = pair(a, b); let r = &both; r.b }
+        trait Step { fn step(self, x: u32) -> u32; }
+        impl Step for usize { fn step(self, x: u32) -> u32 { x.wrapping_add(1u32) } }
+        impl Step for u64 { fn step(self, x: u32) -> u32 { x.wrapping_add(2u32) } }
+        fn via<T: Step>(by: T, x: u32) -> u32 { by.step(x) }
+        static LAST: u32 = 30u32;
+        fn wide(x: u128) -> u128 { x / 3u128 }
+        fn again(stop: bool) -> u32 { if stop { 0u32 } else { main() } }
+        fn main() -> u32 {
+            let x = via(0usize, via(0u64, last(1u32, LAST)));
+            x.wrapping_add(again(wide(9u128) == 3u128)).wrapping_add(256u32)
+        }"#;
+    for (source, code, signal) in [
+        (table, Some(33), None),
+        ("fn main() {}", Some(0), None),
+        (
+            "use std::perm::Abort; fn main() needs(Abort) { abort!(); }",
+            None,
+            Some(6),
+        ),
+        (
+            "fn deep(n: u32) -> u32 { deep(n.wrapping_add(1u32)).wrapping_add(n) }
+             fn main() -> u32 { deep(0u32) }",
+            None,
+            Some(11),
+        ),
+    ] {
+        w.write("src/main.prvb", source);
+        let _ = fs::remove_dir_all(w.0.join("target/dev"));
+        let mut said = vec![];
+        for flags in [&["--jit"][..], &["--jit", "--no-cache"], &[], &["--aot"]] {
+            let out = w.run(&[&["run"][..], flags].concat());
+            let log = text(&out);
+            assert_eq!(out.status.code(), code, "{flags:?} {log}");
+            assert_eq!(out.status.signal(), signal, "{flags:?} {log}");
+            let aot = flags == ["--aot"];
+            assert_eq!(log.contains(" in memory "), !aot, "{log}");
+            assert_eq!(w.0.join("target/dev").exists(), aot);
+            let (_, rest) = log.split_once("Built ").unwrap();
+            said.push(rest.split_once('\n').unwrap().1.to_owned());
+        }
+        assert!(said.iter().all(|s| *s == said[3]), "{said:?}");
+    }
+}
+
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     let w = Workspace::new();
@@ -6381,7 +6450,14 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     );
     let run = |flags: &[&str]| {
         let out = w
-            .command(&[&["test"][..], flags, &["--release", "--timings", "--json"]].concat())
+            .command(
+                &[
+                    &["test"][..],
+                    flags,
+                    &["--release", "--cache", "--timings", "--json"],
+                ]
+                .concat(),
+            )
             .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
@@ -6394,15 +6470,15 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
         assert!(!text(&out).contains("jitter-fallback"), "{}", text(&out));
         out
     };
-    let cold = run(&["--jitter"]);
+    let cold = run(&["--jit"]);
     let (hits, total) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(total >= 4);
-    assert_reuse(&run(&["--jitter"]), "jitter-object", total, 0);
+    assert_reuse(&run(&["--jit"]), "jitter-object", total, 0);
     run(&[]);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
     check_jitter_leaf_edit(1, |value| {
@@ -6415,7 +6491,7 @@ fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
     check_jitter_leaf_edit(1, |value| {
@@ -6432,7 +6508,7 @@ fn chapter13_jitter_preserves_slice_bounds_and_reuses_the_reader() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_demands_only_the_linked_readers_data() {
     let w = Workspace::new();
@@ -6448,14 +6524,14 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
          #[test] fn probe() -> Result<(),u32> { Err(read(true)) }",
     );
     for _ in 0..2 {
-        let (out, rows) = failing_reports(&w, &["--jitter"]);
+        let (out, rows) = failing_reports(&w, &["--jit"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
         assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
     check_jitter_leaf_edit(0, |value| {
@@ -6469,7 +6545,7 @@ fn chapter13_jitter_reuses_the_reader_of_changed_immutable_data() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_borrower_of_changed_immutable_data() {
     check_jitter_leaf_edit(0, |value| {
@@ -6482,7 +6558,7 @@ fn chapter13_jitter_reuses_the_borrower_of_changed_immutable_data() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
     check_jitter_leaf_edit(1, |value| {
@@ -6494,7 +6570,7 @@ fn chapter13_jitter_reuses_the_caller_and_dispatcher_of_an_edited_callback() {
     });
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6508,7 +6584,14 @@ fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
                 &[
                     &["test"][..],
                     flags,
-                    &["--release", "--timings", "--", "--format", "json"],
+                    &[
+                        "--release",
+                        "--cache",
+                        "--timings",
+                        "--",
+                        "--format",
+                        "json",
+                    ],
                 ]
                 .concat(),
             )
@@ -6525,31 +6608,31 @@ fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
         out
     };
     edit(37, "");
-    let cold = run(&["--jitter"], 37);
+    let cold = run(&["--jit"], 37);
     let (hits, count) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(count >= 3);
     let extra = "static UNRELATED: u32 = 9u32;";
     edit(37, extra);
-    assert_reuse(&run(&["--jitter"], 37), "jitter-object", count, 0);
+    assert_reuse(&run(&["--jit"], 37), "jitter-object", count, 0);
     edit(42, extra);
     assert_reuse(
-        &run(&["--jitter"], 42),
+        &run(&["--jit"], 42),
         "jitter-object",
         count - rebuilt,
         rebuilt,
     );
     run(&[], 42);
     edit(37, "");
-    assert_reuse(&run(&["--jitter"], 37), "jitter-object", count, 0);
+    assert_reuse(&run(&["--jit"], 37), "jitter-object", count, 0);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn failing_reports(w: &Workspace, opts: &[&str]) -> (Output, Vec<Value>) {
     failing_reports_with(w, opts, &["--test-threads", "2"])
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Output, Vec<Value>) {
     let mut args = vec!["test", "--timings"];
     args.extend_from_slice(opts);
@@ -6573,7 +6656,7 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
     (out, rows)
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
     let w = Workspace::new();
@@ -6585,19 +6668,19 @@ fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
         "src/lib.prvb",
         format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
     );
-    let (cold, lazy) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (cold, lazy) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
-    let (warm, cached) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (warm, cached) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert_reuse(&warm, "jitter-object", emitted, 0);
     assert_eq!(cached, lazy);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     assert_eq!(eager, lazy);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     let w = Workspace::new();
@@ -6616,7 +6699,7 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
         }
     "#;
     w.write("src/lib.prvb", src);
-    let (cold, lazy) = failing_reports(&w, &["--jitter"]);
+    let (cold, lazy) = failing_reports(&w, &["--jit"]);
     assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
     let log = text(&cold);
     let relocations = log
@@ -6641,14 +6724,14 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     };
     let (ready, selected) = tables(&log);
     assert!(ready >= 2 && ready <= selected, "{log}");
-    let (warm, cached) = failing_reports(&w, &["--jitter"]);
+    let (warm, cached) = failing_reports(&w, &["--jit"]);
     assert_eq!(tables(&text(&warm)), (ready, selected));
     assert_eq!(cached, lazy);
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
     assert_reuse(&warm, "jitter-object", emitted, 0);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     assert_eq!(lazy, eager);
 
     // The unentered reader remains eligible. Its private tables must not
@@ -6657,15 +6740,15 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
         "src/lib.prvb",
         src.replace("second() == 10u32", "second() == 11u32"),
     );
-    let (out, skipped) = failing_reports(&w, &["--jitter"]);
+    let (out, skipped) = failing_reports(&w, &["--jit"]);
     let (loaded, eligible) = tables(&text(&out));
     assert_eq!(eligible, selected, "{}", text(&out));
     assert!(loaded > 0 && loaded < ready, "{}", text(&out));
     assert!(skipped.iter().any(|row| row["code"] == 1), "{skipped:?}");
-    assert_eq!(skipped, failing_reports(&w, &[]).1);
+    assert_eq!(skipped, failing_reports(&w, &["--aot"]).1);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     let w = Workspace::new();
@@ -6685,7 +6768,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     let run = |flags: &[&str], jobs: &str| {
         let (out, mut rows) = failing_reports_with(
             &w,
-            &[flags, &["--release", "-j", jobs]].concat(),
+            &[flags, &["--release", "--cache", "-j", jobs]].concat(),
             &["--test-threads", jobs],
         );
         // The host may collect a core for either child, even under
@@ -6716,7 +6799,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     );
     assert!(eager.iter().any(|r| r["code"] == 37));
     for jobs in ["1", "2"] {
-        let (out, lazy) = run(&["--jitter"], jobs);
+        let (out, lazy) = run(&["--jit"], jobs);
         let log = text(&out);
         assert!(
             log.contains("jitter-object") && !log.contains("jitter-fallback"),
@@ -6726,7 +6809,7 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     let w = Workspace::new();
@@ -6739,11 +6822,11 @@ fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     let run = |flags: &[&str]| {
         failing_reports_with(
             &w,
-            &[flags, &["--release", "-j", "2"]].concat(),
+            &[flags, &["--release", "--cache", "-j", "2"]].concat(),
             &["--timeout", "1s", "--test-threads", "1"],
         )
     };
-    let (out, lazy) = run(&["--jitter"]);
+    let (out, lazy) = run(&["--jit"]);
     assert!(text(&out).contains("jitter-object"), "{}", text(&out));
     assert_eq!(lazy[0]["name"], "hangs");
     assert_eq!(lazy[0]["status"], "failed");
@@ -6753,7 +6836,7 @@ fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
     assert_eq!(lazy, run(&[]).1);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
     let w = Workspace::new();
@@ -6821,9 +6904,12 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         ("oversize", &[44][..]),
     ] {
         let run = |flags: &[&str]| {
-            failing_reports(&w, &[flags, &["--release", "-j", "2", filter]].concat())
+            failing_reports(
+                &w,
+                &[flags, &["--release", "--cache", "-j", "2", filter]].concat(),
+            )
         };
-        let (cold, reports) = run(&["--jitter"]);
+        let (cold, reports) = run(&["--jit"]);
         let log = text(&cold);
         let codes: Vec<_> = reports
             .iter()
@@ -6833,7 +6919,7 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         assert!(log.contains("jitter-object"), "{log}");
         assert!(!log.contains("jitter-fallback"), "{log}");
         if filter == "oversize" {
-            let (warm, cached) = run(&["--jitter"]);
+            let (warm, cached) = run(&["--jit"]);
             assert_eq!(cached, reports);
             // Earlier filters can already have populated common helpers.
             assert!(reuse_counts(&cold, "jitter-object").1 > 0);
@@ -6845,7 +6931,7 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     let w = Workspace::new();
@@ -6868,14 +6954,14 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
-    let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
+    let (log, lazy) = run(&["--jit", "--release", "--cache", "-j", "2"]);
     assert!(log.contains("jitter-object"), "{log}");
-    let (shared_log, shared) = run(&["--jitter", "-j", "1"]);
+    let (shared_log, shared) = run(&["--jit", "-j", "1"]);
     assert!(
         shared_log.contains("jitter-object") && !shared_log.contains("jitter-fallback"),
         "{shared_log}"
     );
-    let (verified, eager) = run(&["-j", "1", "--verify-incremental"]);
+    let (verified, eager) = run(&["--aot", "-j", "1", "--verify-incremental"]);
     assert!(verified.contains("verify-erasure"), "{verified}");
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
@@ -6890,7 +6976,7 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         #[test] fn reports() -> Result<(),u32> { Err(37u32) }
     "#,
     );
-    let (fallback, rows) = run(&["--jitter", "--release", "-j", "1"]);
+    let (fallback, rows) = run(&["--jit", "--release", "--cache", "-j", "1"]);
     assert!(
         fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
         "{fallback}"
@@ -6898,7 +6984,7 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     assert_eq!(rows, eager);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     let w = Workspace::new();
@@ -6920,9 +7006,9 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     "#,
     );
     // Run the lazy path before allowing eager executable reuse.
-    let (cold, a) = failing_reports(&w, &["--jitter"]);
-    let (warm, b) = failing_reports(&w, &["--jitter"]);
-    let (_, eager) = failing_reports(&w, &[]);
+    let (cold, a) = failing_reports(&w, &["--jit"]);
+    let (warm, b) = failing_reports(&w, &["--jit"]);
+    let (_, eager) = failing_reports(&w, &["--aot"]);
     for out in [&cold, &warm] {
         let log = text(out);
         assert!(
@@ -6942,7 +7028,7 @@ fn chapter13_nested_shared_calls_use_one_slot_stack_per_test() {
     }
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     let w = Workspace::new();
@@ -6951,7 +7037,14 @@ fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
     w.write("src/lib.prvb", "fn leaf() {} #[test] fn probe() {leaf()}");
     let run = |profile: &str| {
         let out = w
-            .command(&["test", "--jitter", "--timings", "--profile", profile])
+            .command(&[
+                "test",
+                "--jit",
+                "--cache",
+                "--timings",
+                "--profile",
+                profile,
+            ])
             .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
@@ -7012,13 +7105,13 @@ fn chapter13_live_eager_requests_check_edits_and_recover() {
     exercise_live_requests(false, false);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_jitter_requests_check_edits_and_recover() {
     exercise_live_requests(true, true);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
@@ -7168,7 +7261,7 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_second_generic_caller_relocates_only_itself() {
     for jitter in [false, true] {
@@ -7176,9 +7269,7 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"edges\"\n");
         let mut args = vec!["test", "--session", "--timings", "--verify-incremental"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
         for code in 10..14 {
@@ -7224,7 +7315,6 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
@@ -7345,7 +7435,6 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     run("run", None);
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
     let w = Workspace::new();
@@ -7406,7 +7495,6 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
     let w = Workspace::new();
@@ -7441,7 +7529,6 @@ fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
     assert!(!check("b()", &[], true));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
     for verify in [false, true] {
@@ -7503,7 +7590,6 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
     for verify in [false, true] {
@@ -7547,7 +7633,6 @@ fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_logical_exports_still_require_current_proofs() {
     for verify in [false, true] {
@@ -7596,7 +7681,6 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
     let w = Workspace::new();
@@ -7638,7 +7722,6 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     for verify in [false, true] {
@@ -7742,7 +7825,6 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     let w = Workspace::new();
@@ -7772,7 +7854,6 @@ fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     assert!(child.wait().unwrap().success());
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_exports_require_current_positions_and_headers() {
     for verify in [false, true] {
@@ -7843,7 +7924,6 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
     }
 }
 
-#[cfg(feature = "kv")]
 fn assert_single_body_per_target(stages: &[Value]) {
     for (name, count) in [
         ("resident-bodies", "visited"),
@@ -7862,7 +7942,6 @@ fn assert_single_body_per_target(stages: &[Value]) {
 /// A program whose functions lean on more than each other's signatures: a
 /// trait's contract that an implementation restates, lemmas, a text and a
 /// static.
-#[cfg(feature = "kv")]
 const PROVED_PROGRAM: &str = r#"
 use std::iter::Iterator;
 use std::logical::ModelOf;
@@ -7902,7 +7981,6 @@ fn total() -> usize {
 
 /// An edit inside a function redoes that function alone, whatever kinds of
 /// declaration its program has.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
     for verify in [false, true] {
@@ -7952,7 +8030,6 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
 /// A body that names a static is not elaborated again when the static's
 /// value is another one, but a proof in it that rests on the value is
 /// checked against it.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     let w = Workspace::new();
@@ -7997,7 +8074,6 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
     let w = Workspace::new();
@@ -8071,7 +8147,6 @@ fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
 }
 
 /// Declarations of each kind that lean on each other's headers.
-#[cfg(feature = "kv")]
 const DECLARED_PROGRAM: &str = r#"
 use std::logical::ModelOf;
 struct Point { x: u32 }
@@ -8100,7 +8175,6 @@ fn alone(n: u32) -> u32 { n }
 "#;
 
 /// An edit of any declaration redoes what it reaches, and nothing else.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_edits_of_any_declaration_stay_sparse() {
     let w = Workspace::new();
@@ -8250,7 +8324,6 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
 
 /// A session can start from a program with errors. What it finds of the rest
 /// is kept until the program is right, whatever is edited before that.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     let w = Workspace::new();
@@ -8293,7 +8366,6 @@ fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     let w = Workspace::new();
@@ -8343,7 +8415,6 @@ fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_generic_method_reenters_its_impl_scope() {
     let w = Workspace::new();
@@ -8389,7 +8460,6 @@ fn chapter13_live_generic_method_reenters_its_impl_scope() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     let w = Workspace::new();
@@ -8497,7 +8567,6 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindings() {
     let w = Workspace::new();
@@ -8546,7 +8615,6 @@ fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindin
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_body_splices_survive_module_discovery() {
     let w = Workspace::new();
@@ -8589,7 +8657,6 @@ fn chapter13_live_body_splices_survive_module_discovery() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
     for verify in [false, true] {
@@ -8659,7 +8726,6 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
 }
 
 #[test]
-#[cfg(feature = "kv")]
 fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -8793,17 +8859,12 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
 
 #[test]
 fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"callbacks\"\n");
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
@@ -8852,7 +8913,6 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
 /// Expansion writes new trees for a package with callback literals. Only a
 /// target whose own files changed may expand again: the others keep their
 /// trees, so resolution recognizes them.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_expand_only_in_edited_targets() {
     let w = Workspace::new();
@@ -8917,7 +8977,6 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
 /// that could change one expands again. A debug build repeats each expansion
 /// that was kept and compares it; `--verify-incremental` would keep none here,
 /// since it reads every file afresh.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     let w = Workspace::new();
@@ -9000,7 +9059,6 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
 /// Declarations come, go and move around functions with callbacks. Only a
 /// function that changed is expanded again, and only if it has a callback.
 /// A debug build repeats each expansion that was kept and compares it.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_of_declarations() {
     let w = Workspace::new();
@@ -9340,7 +9398,7 @@ fn chapter13_live_function_lists_keep_other_results() {
                 // unless they have to look at everything for a comparison
                 // or after an error. A function that moved is another tree,
                 // and the bound of `pair` is a name of the edited file.
-                if cfg!(feature = "kv") && !verify && !failed {
+                if !verify && !failed {
                     for stage in ["typed-export", "elaborated-decl"] {
                         let mut fresh = fresh(stage).into_iter().zip(expected);
                         let few = fresh.all(|(n, e)| (e..=e + 2).contains(&n));
@@ -9361,7 +9419,6 @@ fn chapter13_live_function_lists_keep_other_results() {
 /// takes and gives, the places that it lends and the texts that it holds.
 /// Debug builds compare each of these programs with one elaborated as a
 /// whole. A revision that elaboration refuses leaves the last one in place.
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_headers_reach_their_callers_alone() {
     #[derive(Clone)]
@@ -9653,10 +9710,7 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
 /// method never change. Only the available implementations do.
 #[test]
 fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
@@ -9673,9 +9727,7 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
         "#,
         );
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let mut command = w.command(&args);
         command.env("PROVERB_KV_DIR", w.0.join("db"));
@@ -9715,17 +9767,12 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
 
 #[test]
 fn chapter13_live_bridge_slots_follow_relocated_tests() {
-    for jitter in [false, true]
-        .into_iter()
-        .filter(|j| !j || cfg!(feature = "jitter"))
-    {
+    for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"bridges\"\n");
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
-        if jitter {
-            args.push("--jitter");
-        }
+        args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
         let mut command = w.command(&args);
         command.env("PROVERB_KV_DIR", w.0.join("db"));
@@ -9747,7 +9794,6 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     let w = Workspace::new();
@@ -9786,14 +9832,13 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
-#[cfg(feature = "kv")]
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_blank_worker_waits_for_acceptance_and_survives_rejection() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"blank\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "--jitter", "report"]);
+    let mut command = w.command(&["test", "--session", "--timings", "--jit", "report"]);
     command.env("PROVERB_JITTER_TIMINGS", "1");
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     w.write(
@@ -9940,7 +9985,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
     let mut args = vec!["test", "--session", "--release", "--timings", "-j", "2"];
     if jitter {
-        args.push("--jitter");
+        args.push("--jit");
     }
     if persistent {
         args.push("report");
@@ -11585,7 +11630,7 @@ fn try_block_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("try-blocks", &pending), 55);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
     let w = Workspace::new();
@@ -11595,17 +11640,15 @@ fn chapter13_jitter_verification_exercises_demand_with_a_cached_aot_suite() {
         "src/lib.prvb",
         "#[test] fn report() -> Result<(), u32> { Err(42u32) }",
     );
-    let (_, expected) = failing_reports(&w, &[]);
-    let (warm, _) = failing_reports(&w, &["--jitter"]);
-    assert_reuse(&warm, "test-executable", 1, 0);
-    let (lazy, actual) = failing_reports(&w, &["--jitter", "--verify-incremental"]);
+    let (_, expected) = failing_reports(&w, &["--aot"]);
+    let (lazy, actual) = failing_reports(&w, &["--jit", "--verify-incremental"]);
     assert_eq!(actual, expected);
     assert!(text(&lazy).contains("jitter-object"), "{}", text(&lazy));
-    let (again, _) = failing_reports(&w, &[]);
+    let (again, _) = failing_reports(&w, &["--aot"]);
     assert_reuse(&again, "test-executable", 1, 0);
 }
 
-#[cfg(feature = "jitter")]
+#[cfg(jit)]
 #[test]
 fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unselected_code() {
     let w = Workspace::new();
@@ -11627,7 +11670,7 @@ fn chapter13_live_projection_checks_shared_selected_roots_and_rejects_bad_unsele
         w.command(&[
             "test",
             "--session",
-            "--jitter",
+            "--jit",
             "--verify-incremental",
             "--timings",
             "pick",

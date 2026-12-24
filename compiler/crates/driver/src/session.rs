@@ -24,7 +24,7 @@ pub(crate) struct Session {
     /// The one that was used last comes last.
     targets: Vec<(Key, Target)>,
     standards: Vec<Standard>,
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     pub(crate) jitter: Arc<crate::jit::Resources>,
 }
 
@@ -72,6 +72,12 @@ impl Session {
         Box::leak(Box::default())
     }
 
+    /// Wait until what is meant for the next process is on its way to disk.
+    pub(crate) fn save(&self) {
+        #[cfg(jit)]
+        self.jitter.retire();
+    }
+
     /// Do a command, with what is kept of its targets if its options allow
     /// that. A release build starts afresh, so that the same source always
     /// gives the same program.
@@ -80,7 +86,7 @@ impl Session {
         options: &Options,
         work: impl FnOnce(Option<&mut Self>) -> Result<T>,
     ) -> Result<T> {
-        let afresh = options.release
+        let afresh = !options.cache
             || options.core
             || options.types
             || options.standard.is_some()
@@ -203,7 +209,7 @@ impl Session {
             live: None,
             bridges: None,
             published: Published::default(),
-            #[cfg(feature = "jitter")]
+            #[cfg(jit)]
             jitter: self.jitter.clone(),
         }
     }
@@ -224,8 +230,8 @@ pub(crate) struct Target {
     live: Option<Admission>,
     bridges: Option<Bridges>,
     published: Published,
-    #[cfg(feature = "jitter")]
-    jitter: Arc<crate::jit::Resources>,
+    #[cfg(jit)]
+    pub(crate) jitter: Arc<crate::jit::Resources>,
 }
 
 /// What a caller has to say to a checked program before it is erased. It can
@@ -407,7 +413,7 @@ impl Target {
         let (publication, hit) = timings.measure("verify-interface", || {
             publish(
                 &mut self.published,
-                #[cfg(feature = "jitter")]
+                #[cfg(jit)]
                 &self.jitter,
                 &revision,
                 |name| live.session.position(revision.ir(), name),
@@ -470,7 +476,7 @@ impl Target {
 
 fn publish(
     published: &mut Published,
-    #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
+    #[cfg(jit)] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
     at: impl Fn(&str) -> Option<usize>,
     tests: &Arc<TestList>,
@@ -478,6 +484,8 @@ fn publish(
 ) -> Result<(Publication, bool)> {
     if tests.is_empty() {
         published.reports = None;
+        #[cfg(jit)]
+        resources.follow(revision);
         return published
             .direct
             .publish(revision, threads)
@@ -518,7 +526,7 @@ fn publish(
     };
     // A retained runner pins its published program. Release it before
     // the publisher tries to patch that allocation in place.
-    #[cfg(feature = "jitter")]
+    #[cfg(jit)]
     if previous.is_some() {
         resources.retire();
     }

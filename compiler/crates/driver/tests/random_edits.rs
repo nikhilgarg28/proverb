@@ -19,7 +19,6 @@ use std::{
     process::{Command, Output},
 };
 
-#[cfg(feature = "kv")]
 use serde_json::Value;
 
 /// A small deterministic generator (xorshift64*), so a failing seed and
@@ -684,7 +683,6 @@ fn random_edits_check_the_same_as_a_cold_check() {
 /// Drop the byte offsets of a diagnostic, and keep its lines and columns.
 /// The offsets count the text that closures were lowered into. A package
 /// whose first revision has an error stops before that.
-#[cfg(feature = "kv")]
 fn without_offsets(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -698,7 +696,6 @@ fn without_offsets(value: &mut Value) {
 }
 
 /// A `proverb test --session` process over one package.
-#[cfg(feature = "kv")]
 struct Live {
     child: std::process::Child,
     input: Option<std::process::ChildStdin>,
@@ -708,7 +705,6 @@ struct Live {
     read: usize,
 }
 
-#[cfg(feature = "kv")]
 impl Live {
     fn start(root: &Path) -> Self {
         use std::{io::BufRead, process::Stdio};
@@ -717,7 +713,7 @@ impl Live {
             .env("PROVERB_CACHE_DIR", root.join("cache"))
             .env("PROVERB_KV_DIR", root.join("db"))
             .args(["test", "--session", "--lib"])
-            .args(cfg!(feature = "jitter").then_some("--jitter"))
+            .args(cfg!(jit).then_some("--jit"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(root.join("log")).unwrap())
@@ -768,7 +764,6 @@ impl Live {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn random_edits_run_the_same_in_a_live_session() {
     let first = setting("PROVERB_EDIT_FIRST", 1);
@@ -865,10 +860,10 @@ fn random_edits_give_the_same_through_one_daemon() {
         &["build", "--lib"],
         &["test"],
         &["test", "--lib", "report1"],
-        #[cfg(feature = "jitter")]
-        &["test", "--jitter"],
-        #[cfg(feature = "jitter")]
-        &["test", "--jitter", "--skip", "report0"],
+        #[cfg(jit)]
+        &["test", "--jit"],
+        #[cfg(jit)]
+        &["test", "--jit", "--skip", "report0"],
     ];
     let first = setting("PROVERB_EDIT_FIRST", 1);
     let seeds = setting("PROVERB_EDIT_SEEDS", 2);
