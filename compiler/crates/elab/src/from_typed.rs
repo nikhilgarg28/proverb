@@ -430,9 +430,11 @@ impl Env {
         self.pow_fn.as_deref().map(pow2_lemma)
     }
 
-    /// The view of a library whose bodies are elaborated, for the builds that
-    /// extend it. It keeps nothing that only elaborating those bodies needs,
-    /// like the stored library, and is shared by its clones ([`Env::share`]).
+    /// The same view, all of it shared by its clones: a build extends a
+    /// clone of the library's view with its own declarations, copying
+    /// none of the library's ([`proverb_core::layered`]). It keeps nothing
+    /// that only elaborating the library's own bodies needs, like the
+    /// stored library.
     pub fn freeze(&mut self) {
         // a library read back holds none of these, and to change an entry
         // copies the whole map
@@ -453,9 +455,8 @@ impl Env {
         self.share();
     }
 
-    /// The same view, all of it shared by its clones: a build extends a
-    /// clone of the library's view with its own declarations, copying
-    /// none of the library's ([`proverb_core::layered`]).
+    /// Makes what this view holds so far shared by its clones, and keeps
+    /// all of it: the library's own bodies are still to be elaborated.
     fn share(&mut self) {
         self.adts.0.freeze();
         self.adts.1.freeze();
