@@ -14115,7 +14115,7 @@ impl<'a> Body<'a> {
     /// ([`lifted`]).
     fn read_term(&mut self, e: &t::Expr) -> R<Read> {
         let mut read = self.read(|tys, s| tys.term(e, s))?;
-        if matches!(self.tys.d.ty(e.ty), t::Ty::Prop) && decision::has_hole(&read.term) {
+        if matches!(self.tys.d.ty(e.ty), t::Ty::Prop) && trees::has_hole(&read.term) {
             let name = |id: u32, others: usize| format!("{}.{others}", logic::need(id));
             let lift = lifted::Lift::new(&name, &c::tree::var);
             let Some((term, proofs)) = lift.run(&read.term) else {

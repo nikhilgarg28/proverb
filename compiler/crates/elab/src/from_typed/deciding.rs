@@ -10,15 +10,21 @@
 //! ([`at`], [`decided_by`], [`named`]), which [`plain`] takes out again. Only
 //! the positions that a decider reads have marks: the operands of a
 //! connective, the arms of a `match`, the body of a `forall`.
+//!
+//! Lowering writes a proposition as a tree, and the marks with it. The reader
+//! works on the store's terms, and gives its answer as trees again.
 
+use super::deciders::{self, Decider};
 use super::decision::{
-    After, Constructors, Decision, Into, Open, Recursor, close, has_hole, names, not,
+    After, Constructors, Decision, Into, Open, Recursor, close, close_all, has_hole, names, not,
 };
-use super::holes::{instantiate, unshift};
-use super::opening::same_site;
-use super::trees::{Decider, beta_head, konst, spine};
-use proverb_core::chapter13::TmTree as Tm;
-use proverb_core::chapter13::tree::{app, apps, c, lam, nat, var};
+use super::search::same_site;
+use super::term::{Tm, any, app, beta_head, head, is_const, konst, pi, replace, spine, tm};
+use super::trees;
+use proverb_core::chapter13::TmTree;
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
+use proverb_core::chapter13::tree::{self, apps, nat};
+use proverb_store::terms::Store;
 use proverb_typed as t;
 
 /// The marks. No program and no prelude has a constant of these names.
@@ -26,80 +32,99 @@ const AT: &str = "$at";
 const BY: &str = "$decided by";
 const NAMED: &str = "$named";
 
-fn mark(kind: &str, what: Tm, p: Tm) -> Tm {
-    apps(konst(kind), [what, p])
+fn mark(kind: &str, what: TmTree, p: TmTree) -> TmTree {
+    apps(trees::konst(kind), [what, p])
 }
 
 /// `p`, written at `node`.
-pub(super) fn at(node: t::NodeId, p: Tm) -> Tm {
+pub(super) fn at(node: t::NodeId, p: TmTree) -> TmTree {
     mark(AT, nat(u128::from(node.0)), p)
 }
 
 /// `p`, which the call `d` of a decider decides.
-pub(super) fn decided_by(d: Tm, p: Tm) -> Tm {
+pub(super) fn decided_by(d: TmTree, p: TmTree) -> TmTree {
     mark(BY, d, p)
 }
 
 /// The body `p` of a `forall` whose variable the program calls `x`.
-pub(super) fn named(x: &str, p: Tm) -> Tm {
-    mark(NAMED, konst(x), p)
+pub(super) fn named(x: &str, p: TmTree) -> TmTree {
+    mark(NAMED, trees::konst(x), p)
 }
 
-/// The mark at the head of `t`: its kind, what it says, and the term in it.
-fn marked(t: &Tm) -> Option<(&str, &Tm, &Tm)> {
-    let Tm::App { f, a: p } = t else { return None };
-    let Tm::App { f, a: what } = &**f else {
+/// The mark at the head of the tree `t`: its kind, and the term in it.
+fn marked_tree(t: &TmTree) -> Option<(&str, &TmTree)> {
+    let TmTree::App { f, a: p } = t else {
+        return None;
+    };
+    let TmTree::App { f, .. } = &**f else {
         return None;
     };
     match &**f {
-        Tm::Const { name, .. } if [AT, BY, NAMED].contains(&name.as_str()) => Some((name, what, p)),
+        TmTree::Const { name, .. } if [AT, BY, NAMED].contains(&name.as_str()) => Some((name, p)),
         _ => None,
     }
 }
 
+/// The mark at the head of `t`: its kind, what it says, and the term in it.
+fn marked(st: &Store, t: Tm) -> Option<(&'static str, Tm, Tm)> {
+    let (f, p) = app(st, t)?;
+    let (kind, what) = app(st, f)?;
+    let name = mk::as_const(st, kind)?;
+    let kind = [AT, BY, NAMED].into_iter().find(|kind| *kind == name)?;
+    Some((kind, what, p))
+}
+
 /// `t` without the marks at its head.
-fn bare(mut t: &Tm) -> &Tm {
-    while let Some((_, _, p)) = marked(t) {
+fn bare(st: &Store, mut t: Tm) -> Tm {
+    while let Some((_, _, p)) = marked(st, t) {
         t = p;
     }
     t
 }
 
 /// `t` without its marks.
-pub(super) fn plain(t: &Tm) -> Tm {
+pub(super) fn unmarked(st: &mut Store, t: Tm) -> Tm {
+    replace(st, t, &|_, _| false, &mut |st, u, _| {
+        let (_, _, p) = marked(st, u)?;
+        Some(unmarked(st, p))
+    })
+}
+
+/// `t` without its marks.
+pub(super) fn plain(t: &TmTree) -> TmTree {
     without(t, &|_| true)
 }
 
 /// `t` as another declaration reads it: without the places that its parts
 /// were written at.
-pub(super) fn elsewhere(t: &Tm) -> Tm {
+pub(super) fn elsewhere(t: &TmTree) -> TmTree {
     without(t, &|kind| kind == AT)
 }
 
 /// Whether an equation in `t` is decided by an implementation, or a call by
 /// the decider that its fn's proof states: what only a mark tells.
-pub(super) fn has_evidence(t: &Tm) -> bool {
+pub(super) fn has_evidence(t: &TmTree) -> bool {
     super::holes::constants(t).contains(BY)
 }
 
-fn without(t: &Tm, drop: &dyn Fn(&str) -> bool) -> Tm {
-    if let Some((kind, _, p)) = marked(t)
+fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
+    if let Some((kind, p)) = marked_tree(t)
         && drop(kind)
     {
         return without(p, drop);
     }
-    let go = |t: &Tm| Box::new(without(t, drop));
+    let go = |t: &TmTree| Box::new(without(t, drop));
     match t {
-        Tm::App { f, a } => Tm::App { f: go(f), a: go(a) },
-        Tm::Lam { domain, body } => Tm::Lam {
+        TmTree::App { f, a } => TmTree::App { f: go(f), a: go(a) },
+        TmTree::Lam { domain, body } => TmTree::Lam {
             domain: go(domain),
             body: go(body),
         },
-        Tm::Pi { domain, body } => Tm::Pi {
+        TmTree::Pi { domain, body } => TmTree::Pi {
             domain: go(domain),
             body: go(body),
         },
-        Tm::LetE { ty, value, body } => Tm::LetE {
+        TmTree::LetE { ty, value, body } => TmTree::LetE {
             ty: go(ty),
             value: go(value),
             body: go(body),
@@ -210,40 +235,58 @@ pub(super) fn shown(path: &str) -> String {
 }
 
 /// The decision of the proposition `p`, which may have marks.
-pub(super) fn decide(env: &dyn Declarations, p: &Tm) -> R {
-    let (p, outside) = Open::outside(p);
-    let d = Reader(env).decide(&p, &mut Open::default())?;
-    let bind = |t: Tm| match outside.as_slice() {
-        [] => t,
-        outside => t.bind_names(outside, 0),
-    };
-    Ok(Decision {
-        prop: bind(d.prop),
-        bool: bind(d.bool),
-        proof: bind(d.proof),
-    })
+pub(super) fn decide(env: &dyn Declarations, p: &TmTree) -> Result<Decision<TmTree>, Undecided> {
+    let st = &mut proverb_core::chapter13::new_store();
+    let p = tree::id(st, p);
+    let (p, outside) = Open::outside(st, p);
+    let d = Reader { env, st }.decide(p, &mut Open::default())?;
+    Ok(written(st, d, &outside))
 }
 
 /// The decision of the proposition `p`, in which the variable `h` stands for
 /// the calls of the fn that states `p` in its own body. The decision names the
 /// versions of `h` ([`super::decision::version`]).
-pub(super) fn decide_with(env: &dyn Declarations, p: &Tm, h: &str) -> R {
-    let d = Reader(env).decide(p, &mut Open::with(h))?;
+pub(super) fn decide_with(
+    env: &dyn Declarations,
+    p: &TmTree,
+    h: &str,
+) -> Result<Decision<TmTree>, Undecided> {
+    let st = &mut proverb_core::chapter13::new_store();
+    let p = tree::id(st, p);
+    let mut open = Open::with(st, h);
+    let d = Reader { env, st }.decide(p, &mut open)?;
     // a use of `h` that is no decision
-    if [&d.prop, &d.bool, &d.proof].iter().any(|t| names(t, h)) {
+    let h = mk::var(st, h);
+    if [d.prop, d.bool, d.proof].iter().any(|t| names(st, *t, h)) {
         return Err(Why::Form.into());
     }
-    Ok(d)
+    Ok(written(st, d, &[]))
 }
 
-struct Reader<'e>(&'e dyn Declarations);
+/// The decision `d` as trees, under the binders of `outside`.
+fn written(st: &mut Store, d: Decision, outside: &[Tm]) -> Decision<TmTree> {
+    let mut write = |t: Tm| {
+        let t = close_all(st, outside, t);
+        tree::tree(st, t)
+    };
+    Decision {
+        prop: write(d.prop),
+        bool: write(d.bool),
+        proof: write(d.proof),
+    }
+}
 
-impl Reader<'_> {
-    fn decide(&self, p: &Tm, open: &mut Open) -> R {
-        match marked(p) {
+struct Reader<'e, 's> {
+    env: &'e dyn Declarations,
+    st: &'s mut Store,
+}
+
+impl Reader<'_, '_> {
+    fn decide(&mut self, p: Tm, open: &mut Open) -> R {
+        match marked(self.st, p) {
             Some((AT, node, p)) => {
-                let node = match node {
-                    Tm::Nat { n } => n.parse().ok().map(t::NodeId),
+                let node = match self.st.tm_view(node) {
+                    View::Nat { n } => self.st.name(n).parse().ok().map(t::NodeId),
                     _ => None,
                 };
                 return self.decide(p, open).map_err(|e| Undecided {
@@ -252,109 +295,121 @@ impl Reader<'_> {
                 });
             }
             Some((BY, d, p)) => {
-                let by = Decider::call(d).ok_or(Why::Form)?;
-                return Ok(leaf(by, plain(p)));
+                let by = Decider::call(self.st, d).ok_or(Why::Form)?;
+                let p = unmarked(self.st, p);
+                return Ok(self.leaf(by, p));
             }
             Some((_, _, p)) => return self.decide(p, open),
             None => {}
         }
-        match p {
-            Tm::Pi { domain, body } => self.pi(domain, body, open),
-            Tm::LetE { ty, value, body } => {
-                let x = open.name();
-                let decided = self.decide(&instantiate(body, &var(&x)), open)?;
-                Ok(Decision::after_let(&x, ty, value, decided))
+        match self.st.tm_view(p) {
+            View::Pi { domain, body } => self.pi(domain, body, open),
+            View::LetE { ty, value, body } => {
+                let x = open.var(self.st);
+                let body = instantiate(self.st, body, x);
+                let decided = self.decide(body, open)?;
+                Ok(Decision::after_let(self.st, x, ty, value, decided))
             }
-            Tm::App { .. } if matches!(head(p), Tm::Lam { .. }) => {
-                self.decide(&beta_head(p.clone()), open)
+            View::App { .. } => {
+                let f = head(self.st, p);
+                if matches!(self.st.tm_view(f), View::Lam { .. }) {
+                    let p = beta_head(self.st, p);
+                    return self.decide(p, open);
+                }
+                self.applied(p, open)
             }
-            Tm::App { .. } | Tm::Const { .. } | Tm::Var { .. } => self.applied(p, open),
+            View::Const { .. } | View::Var { .. } => self.applied(p, open),
             _ => Err(Why::Form.into()),
         }
     }
 
     /// `Π _: domain. body`: `!p`, `p ==> q`, or `forall |i: Nat| q`.
-    fn pi(&self, domain: &Tm, body: &Tm, open: &mut Open) -> R {
-        if let Some((NAMED, x, body)) = marked(body) {
-            let x = match x {
-                Tm::Const { name, .. } => Some(name.clone()),
-                _ => None,
-            };
+    fn pi(&mut self, domain: Tm, body: Tm, open: &mut Open) -> R {
+        if let Some((NAMED, x, body)) = marked(self.st, body) {
+            let x = mk::as_const(self.st, x).map(str::to_owned);
             return self.forall(domain, x, body, open);
         }
-        if *domain == konst("Nat") {
+        if is_const(self.st, domain, "Nat") {
             return self.forall(domain, None, body, open);
         }
         let p = self.decide(domain, open)?;
-        if *bare(body) == konst("False") {
-            return Ok(Decision::not(p));
+        let q = bare(self.st, body);
+        if is_const(self.st, q, "False") {
+            return Ok(Decision::not(self.st, p));
         }
-        if !has_hole(body)
-            && let Some(q) = unshift(body, 1)
+        if !has_hole(self.st, body)
+            && let Some(q) = unshift(self.st, body, 1)
         {
-            return Ok(Decision::implies(p, self.decide(&q, open)?));
+            let q = self.decide(q, open)?;
+            return Ok(Decision::implies(self.st, p, q));
         }
         self.after(After::Implies, p, body, open)
     }
 
     /// The connective `form` of `left` and `body`, the right side under a
     /// proof of what the left leaves it to know.
-    fn after(&self, form: After, left: Decision, body: &Tm, open: &mut Open) -> R {
-        let x = open.name();
-        let right = self.decide(&instantiate(body, &var(&x)), open)?;
-        Ok(Decision::after(form, left, &x, right))
+    fn after(&mut self, form: After, left: Decision, body: Tm, open: &mut Open) -> R {
+        let x = open.var(self.st);
+        let right = instantiate(self.st, body, x);
+        let right = self.decide(right, open)?;
+        Ok(Decision::after(self.st, form, left, x, right))
     }
 
-    fn forall(&self, domain: &Tm, name: Option<String>, body: &Tm, open: &mut Open) -> R {
-        if *domain != konst("Nat") {
+    fn forall(&mut self, domain: Tm, name: Option<String>, body: Tm, open: &mut Open) -> R {
+        if !is_const(self.st, domain, "Nat") {
             return Err(Why::Form.into());
         }
-        let x = open.name();
-        let body = instantiate(body, &var(&x));
-        let bound = Bound::of(&x, &body, open).ok_or(Why::Unbounded(name))?;
-        let p = self.decide(&body, open)?;
-        Ok(Decision::below(&bound.end, &x, p, &bound.out))
+        let x = open.var(self.st);
+        let body = instantiate(self.st, body, x);
+        let bound = Bound::of(self.st, x, body, open).ok_or(Why::Unbounded(name))?;
+        let p = self.decide(body, open)?;
+        Ok(Decision::below(self.st, bound.end, x, p, bound.out))
     }
 
     /// A constant or a variable at its arguments.
-    fn applied(&self, p: &Tm, open: &mut Open) -> R {
-        if let Some(d) = open.hypothesis(p) {
+    fn applied(&mut self, p: Tm, open: &mut Open) -> R {
+        if let Some(d) = open.hypothesis(self.st, p) {
             return Ok(d);
         }
-        let (name, levels, args) = spine(p).ok_or(Why::Form)?;
-        match (name, args.as_slice()) {
-            ("True", []) => return Ok(Decision::known(true)),
-            ("False", []) => return Ok(Decision::known(false)),
+        let (name, levels, args) = spine(self.st, p).ok_or(Why::Form)?;
+        match (name, &args[..]) {
+            ("True", []) => return Ok(Decision::known(self.st, true)),
+            ("False", []) => return Ok(Decision::known(self.st, false)),
             ("And", &[p, q]) => {
-                return match both_ways(p, q) {
+                return match both_ways(self.st, p, q) {
                     Some((p, q)) => {
-                        Ok(Decision::iff(self.decide(p, open)?, self.decide(&q, open)?))
+                        let (p, q) = (self.decide(p, open)?, self.decide(q, open)?);
+                        Ok(Decision::iff(self.st, p, q))
                     }
                     None => self.two(After::And, p, q, open),
                 };
             }
             ("Or", &[p, q]) => return self.two(After::Or, p, q, open),
-            ("Eq", &[ty, a, b]) if levels == [1] && *ty == konst("Bool") => {
-                return Ok(Decision::same(a, b));
+            ("Eq", &[ty, a, b]) if levels == [1] && is_const(self.st, ty, "Bool") => {
+                return Ok(Decision::same(self.st, a, b));
             }
             _ => {}
         }
-        if let Some(by) = Decider::of(p) {
-            return Ok(leaf(by, p.clone()));
+        let name = name.to_owned();
+        if let Some(by) = deciders::of(self.st, p) {
+            return Ok(self.leaf(by, p));
         }
-        if self.0.decidable(name) {
-            let args = args.iter().map(|a| (*a).clone());
-            let d = apps(konst(&decider_name(name)), args);
-            let by = Decider::call(&d).ok_or(Why::Form)?;
-            return Ok(leaf(by, p.clone()));
+        if self.env.decidable(&name) {
+            let d = konst(self.st, &decider_name(&name));
+            let d = mk::apps(self.st, d, args);
+            let by = Decider::call(self.st, d).ok_or(Why::Form)?;
+            return Ok(self.leaf(by, p));
         }
-        if let Some(rec) = Recursor::read(p, Into::Prop, |name| self.0.constructors(name)) {
-            let decided = rec.decision(open, |open, body| self.decide(body, open))?;
+        let env = self.env;
+        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name| env.constructors(name)) {
+            let decided = rec.decision(self.st, open, |st, open, body| {
+                Reader { env, st }.decide(body, open)
+            })?;
             return decided.ok_or(Why::Form.into());
         }
-        let why = match self.0.decided_by(name) {
-            Some(proof) => Why::Bounds(name.to_string(), proof.to_string()),
-            None if self.0.logic_fn(name) => Why::Fn(name.to_string()),
+        let why = match env.decided_by(&name) {
+            Some(proof) => Why::Bounds(name, proof.to_string()),
+            None if env.logic_fn(&name) => Why::Fn(name),
             None => Why::Form,
         };
         Err(why.into())
@@ -362,42 +417,40 @@ impl Reader<'_> {
 
     /// `And p q` or `Or p q`. A right side that may use what `p` leaves it to
     /// know is one under a proof of that.
-    fn two(&self, form: After, p: &Tm, q: &Tm, open: &mut Open) -> R {
+    fn two(&mut self, form: After, p: Tm, q: Tm, open: &mut Open) -> R {
         let left = self.decide(p, open)?;
-        if let Tm::Pi { domain, body } = bare(q)
-            && plain(domain) == left.said(form.at())
+        let known = left.said(self.st, form.at());
+        if let Some((domain, body)) = pi(self.st, bare(self.st, q))
+            && unmarked(self.st, domain) == known
         {
             return self.after(form, left, body, open);
         }
         let right = self.decide(q, open)?;
         Ok(match form {
-            After::Or => Decision::or(left, right),
-            _ => Decision::and(left, right),
+            After::Or => Decision::or(self.st, left, right),
+            _ => Decision::and(self.st, left, right),
         })
+    }
+
+    /// The decision by a decider that has lemmas.
+    fn leaf(&mut self, by: Decider, prop: Tm) -> Decision {
+        let sound = |st: &mut Store, h| by.sound(st, h);
+        let refute = |st: &mut Store, h| by.refute(st, h);
+        Decision::of(self.st, by.term(), prop, sound, refute)
     }
 }
 
 /// `p` and `q` of `p <==> q`, which is `(p ==> q) && (q ==> p)`.
-fn both_ways<'t>(to: &'t Tm, back: &Tm) -> Option<(&'t Tm, Tm)> {
-    let (Tm::Pi { domain: p, body: q }, Tm::Pi { domain, body }) = (bare(to), bare(back)) else {
-        return None;
+fn both_ways(st: &mut Store, to: Tm, back: Tm) -> Option<(Tm, Tm)> {
+    let (p, q) = pi(st, bare(st, to))?;
+    let (domain, body) = pi(st, bare(st, back))?;
+    let q = unshift(st, q, 1)?;
+    let body = unshift(st, body, 1)?;
+    let mut same = |a: Tm, b: Tm| {
+        let (a, b) = (unmarked(st, a), unmarked(st, b));
+        same_site(st, a, b)
     };
-    let q = unshift(q, 1)?;
-    let same = |a: &Tm, b: &Tm| same_site(&plain(a), &plain(b));
-    (same(&q, domain) && same(p, &unshift(body, 1)?)).then_some((p, q))
-}
-
-/// The head of an application.
-fn head(mut t: &Tm) -> &Tm {
-    while let Tm::App { f, .. } = t {
-        t = f;
-    }
-    t
-}
-
-/// The decision by a decider that has lemmas.
-fn leaf(by: Decider<'_>, prop: Tm) -> Decision {
-    Decision::of(by.term(), prop, |h| by.sound(h), |h| by.refute(h))
+    (same(q, domain) && same(p, body)).then_some((p, q))
 }
 
 /// The bound of a `forall |x: Nat| p` (`logic.decide.range`).
@@ -412,104 +465,102 @@ impl Bound {
     /// The bound of `x`, a named variable, in the body `p` of its `forall`:
     /// the first `&&` part of the premise that is `x < e` or `x <= e` for an
     /// `e` that names neither `x` nor what is bound after it.
-    pub fn of(x: &str, p: &Tm, open: &mut Open) -> Option<Bound> {
-        let mut binders: Vec<(String, Tm)> = vec![];
-        let mut p = bare(p).clone();
+    pub fn of(st: &mut Store, x: Tm, p: Tm, open: &mut Open) -> Option<Bound> {
+        // each with its type
+        let mut binders: Vec<(Tm, Tm)> = vec![];
+        let mut p = bare(st, p);
         loop {
-            let Tm::Pi { domain, body } = &p else {
-                return None;
-            };
-            let y = open.name();
-            let (premise, rest) = ((**domain).clone(), instantiate(body, &var(&y)));
-            let ty = plain(&premise);
-            binders.push((y.clone(), ty.clone()));
-            p = bare(&rest).clone();
-            if ty == konst("Nat") {
+            let (premise, body) = pi(st, p)?;
+            let y = open.var(st);
+            let rest = instantiate(st, body, y);
+            let ty = unmarked(st, premise);
+            binders.push((y, ty));
+            p = bare(st, rest);
+            if is_const(st, ty, "Nat") {
                 continue;
             }
             let within = Part {
                 x,
-                later: binders.iter().map(|(y, _)| y.clone()).collect(),
+                later: binders.iter().map(|(y, _)| *y).collect(),
             };
-            let (end, below) = within.of(&premise, var(&y), open)?;
+            let (end, below) = within.of(st, premise, y, open)?;
             // `x < end` is false, so the premise is
-            let no = open.name();
-            let out = apps(c("False.elim", &[0]), [plain(&p), app(var(&no), below)]);
-            let out = binders
-                .iter()
-                .rev()
-                .fold(out, |t, (y, ty)| lam(ty.clone(), close(y, &t)));
-            let outside = not(&less(x, &end));
+            let no = open.var(st);
+            let p = unmarked(st, p);
+            let falsity = mk::app(st, no, below);
+            let mut out = tm!(st, ["False.elim" @[0] p falsity]);
+            for &(y, ty) in binders.iter().rev() {
+                let body = close(st, y, out);
+                out = mk::lam(st, ty, body);
+            }
+            let less = tm!(st, ["Nat.le" ["Nat.succ" x] end]);
+            let outside = not(st, less);
+            let out = close(st, no, out);
             return Some(Bound {
-                out: lam(outside, close(&no, &out)),
+                out: mk::lam(st, outside, out),
                 end,
             });
         }
     }
 }
 
-/// `x < end`.
-fn less(x: &str, end: &Tm) -> Tm {
-    apps(
-        konst("Nat.le"),
-        [app(konst("Nat.succ"), var(x)), end.clone()],
-    )
-}
-
 /// Where a premise is searched for the bound of `x`.
-struct Part<'x> {
-    x: &'x str,
+struct Part {
+    x: Tm,
     /// The variables bound after it, which the bound does not name.
-    later: Vec<String>,
+    later: Vec<Tm>,
 }
 
-impl Part<'_> {
+impl Part {
     /// The bound that `p` gives, and the proof of `x < end` from `proof`, one
     /// of `p`.
-    fn of(&self, p: &Tm, proof: Tm, open: &mut Open) -> Option<(Tm, Tm)> {
-        match spine(bare(p))? {
+    fn of(&self, st: &mut Store, p: Tm, proof: Tm, open: &mut Open) -> Option<(Tm, Tm)> {
+        let p = bare(st, p);
+        let x = self.x;
+        match spine(st, p)? {
             ("Nat.le", _, args) => {
-                let &[a, e] = args.as_slice() else {
+                let &[a, e] = &args[..] else {
                     return None;
                 };
-                if e.any_var(&|y| y == self.x || self.later.iter().any(|z| y == z)) {
+                if any(st, e, &mut |y| y == x || self.later.contains(&y)) {
                     return None;
                 }
-                let x = var(self.x);
-                if *a == app(konst("Nat.succ"), x.clone()) {
-                    return Some((e.clone(), proof));
+                if a == tm!(st, ["Nat.succ" x]) {
+                    return Some((e, proof));
                 }
-                (*a == x).then(|| {
-                    let below = apps(konst("Nat.succ_le_succ"), [x, e.clone(), proof]);
-                    (app(konst("Nat.succ"), e.clone()), below)
+                (a == x).then(|| {
+                    let below = tm!(st, ["Nat.succ_le_succ" x e proof]);
+                    (tm!(st, ["Nat.succ" e]), below)
                 })
             }
             ("And", _, args) => {
-                let &[p, q] = args.as_slice() else {
+                let &[p, q] = &args[..] else {
                     return None;
                 };
-                let props = [plain(p), plain(q)];
-                let side = |side: &str| app(apps(konst(side), props.clone()), proof.clone());
-                if let Some(found) = self.of(p, side("And.left"), open) {
+                let (left, right) = (unmarked(st, p), unmarked(st, q));
+                let first = tm!(st, ["And.left" left right proof]);
+                let second = tm!(st, ["And.right" left right proof]);
+                if let Some(found) = self.of(st, p, first, open) {
                     return Some(found);
                 }
-                match bare(q) {
-                    // a right side that may use the left one
-                    Tm::Pi { domain, body } if plain(domain) == props[0] => {
-                        let y = open.name();
-                        let inner = Part {
-                            x: self.x,
-                            later: self.later.iter().cloned().chain([y.clone()]).collect(),
-                        };
-                        let proof = app(side("And.right"), side("And.left"));
-                        // a proof that the bound still needs may use the left
-                        // side
-                        inner
-                            .of(&instantiate(body, &var(&y)), proof, open)
-                            .filter(|(end, _)| !has_hole(end))
-                    }
-                    q => self.of(q, side("And.right"), open),
+                // a right side that may use the left one
+                if let Some((domain, body)) = pi(st, bare(st, q))
+                    && unmarked(st, domain) == left
+                {
+                    let y = open.var(st);
+                    let inner = Part {
+                        x,
+                        later: self.later.iter().copied().chain([y]).collect(),
+                    };
+                    let body = instantiate(st, body, y);
+                    let proof = mk::app(st, second, first);
+                    // a proof that the bound still needs may use the left
+                    // side
+                    return inner
+                        .of(st, body, proof, open)
+                        .filter(|(end, _)| !has_hole(st, *end));
                 }
+                self.of(st, q, second, open)
             }
             _ => None,
         }
@@ -519,11 +570,15 @@ impl Part<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::decisions;
+    use super::super::holes::unshift;
     use super::super::search::{self, has_type};
-    use super::super::trees::prop;
-    use super::*;
+    use super::super::trees::{bool_const, konst, prop};
+    use super::{Constructors, Declarations, at, decide, named, t};
     use proverb_core::chapter13 as c;
-    use proverb_core::chapter13::tree::{bool_ty, bound, eq, nat_le, nat_lt, not_prop, pi};
+    use proverb_core::chapter13::TmTree as Tm;
+    use proverb_core::chapter13::tree::{
+        app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
+    };
 
     /// `test::Tree`, a leaf or a node of two trees and a number.
     struct Program;
@@ -573,6 +628,11 @@ mod tests {
 
     fn and(p: Tm, q: Tm) -> Tm {
         apps(konst("And"), [p, q])
+    }
+
+    /// `d === value`.
+    fn is(d: &Tm, value: bool) -> Tm {
+        eq(bool_ty(), d.clone(), bool_const(value))
     }
 
     fn or(p: Tm, q: Tm) -> Tm {
@@ -644,18 +704,18 @@ mod tests {
             },
             // `if b { n < m } else { false }`, each branch under its fact
             apps(
-                c("Bool.rec", &[1]),
+                c::tree::c("Bool.rec", &[1]),
                 [
                     into_prop(bool_ty(), Some(eq(bool_ty(), b(), bound(0)))),
-                    lam(super::super::decision::is(&b(), false), konst("False")),
-                    lam(super::super::decision::is(&b(), true), within()),
+                    lam(is(&b(), false), konst("False")),
+                    lam(is(&b(), true), within()),
                     b(),
-                    apps(c("Eq.refl", &[1]), [bool_ty(), b()]),
+                    apps(c::tree::c("Eq.refl", &[1]), [bool_ty(), b()]),
                 ],
             ),
             // `all(t)`: `match t { Leaf => true, Node(l, x, r) => all(l) && x <= 3 && all(r) }`
             apps(
-                c("test::Tree.rec", &[1]),
+                c::tree::c("test::Tree.rec", &[1]),
                 [
                     into_prop(konst("test::Tree"), None),
                     konst("True"),
@@ -750,7 +810,7 @@ mod tests {
             }
             let h = c::tree::id(st, &var("h"));
             for value in [true, false] {
-                let given = prop(st, &super::super::decision::is(&d.bool, value));
+                let given = prop(st, &is(&d.bool, value));
                 let mut l = context.clone();
                 l.push(("h".to_string(), given.clone()));
                 let facts = decisions::facts(&k, st, bool, value, h);
@@ -771,7 +831,7 @@ mod tests {
                 }
                 let goal = decisions::to_prove(&k, st, bool, value).expect("a decider");
                 l.last_mut().expect("the fact").1 = search::prop(goal.said(st, value));
-                let proof = goal.goal(st, value, h).expect("a proof");
+                let proof = goal.goal(st, value, h);
                 assert!(has_type(&k, st, &l, proof, &given), "{p:?} from {value}");
             }
         }

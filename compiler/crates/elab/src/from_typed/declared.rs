@@ -17,7 +17,7 @@ use super::logic::project_interface;
 use super::trees::{bool_const, konst};
 use super::{Interface, binding, holes};
 use proverb_core::chapter13::TmTree as Tm;
-use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, var};
+use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, lam, var};
 use proverb_core::proof_kernel::Definition as KernelDefinition;
 use proverb_core::proof_kernel::unfold::equation_name;
 
@@ -368,7 +368,7 @@ fn measured(
     d: String,
     xs: &Parameters,
     shape: &Fuel,
-    p: super::decision::Decision,
+    p: super::decision::Decision<Tm>,
 ) -> Option<Decides> {
     let n = shape.domains.len() as u32;
     let at = |name: &str| apps(konst(name), (0..n).rev().map(|i| Tm::Bound { i }));
@@ -473,35 +473,32 @@ pub(super) fn stated(
     }
     calls(bool)?;
     let half = |side: &str, h: Tm| app(apps(konst(side), [to.clone(), back.clone(), xs.at(p)]), h);
-    let decision = super::decision::Decision::of(
-        bool.clone(),
-        prop.clone(),
-        |h| half("And.left", h),
-        // `!P` from `d(xs) === false`: a proof of `P` makes it `true` too
-        |h| {
-            let is_true = half("And.right", Tm::Bound { i: 0 });
-            Tm::Lam {
-                domain: Box::new(prop.clone()),
-                body: Box::new(apps(
-                    konst("Bool.eq_true.ne"),
-                    [bool.clone(), is_true, holes::shift(&h, 1)],
-                )),
-            }
-        },
+    // `P` from `d(xs) === true`, and `!P` from `d(xs) === false`: a proof of
+    // `P` makes it `true` too
+    let given = Tm::Bound { i: 0 };
+    let sound = half("And.left", given.clone());
+    let refute = {
+        let is_true = half("And.right", given);
+        let falsity = apps(
+            konst("Bool.eq_true.ne"),
+            [bool.clone(), is_true, Tm::Bound { i: 1 }],
+        );
+        lam(prop.clone(), falsity)
+    };
+    let is_false = eq(bool_ty(), bool.clone(), bool_const(false));
+    let decision = apps(
+        konst("Bool.decides"),
+        [
+            bool.clone(),
+            prop.clone(),
+            lam(is_true.clone(), sound),
+            lam(is_false, refute),
+        ],
     );
     let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0 }, prop.clone()]);
     let d = deciding::decider_name(f);
     let call = prop.clone();
-    plain(
-        call,
-        d,
-        closed,
-        &xs,
-        bool.clone(),
-        prop,
-        equation,
-        decision.proof,
-    )
+    plain(call, d, closed, &xs, bool.clone(), prop, equation, decision)
 }
 
 /// The decider of `a === b` that the trait `path` declares, from its
