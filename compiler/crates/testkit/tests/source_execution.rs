@@ -273,6 +273,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
     }
 }
 
+/// A logic fn with a measure opens at a value read from a run-time place,
+/// also one that a loop has written.
+#[test]
+fn a_measured_logic_fn_opens_at_run_time_values() {
+    assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
 #[test]
 fn select_the_first_matching_borrowed_payload() {
     for text in [
