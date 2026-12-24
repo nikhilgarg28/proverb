@@ -266,11 +266,11 @@ pub(super) fn recursive_equation(
     let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
-        def.ty.clone(),
+        (*def.ty).clone(),
         lam(
             apps(
                 c("Eq", &[def.level]),
-                [def.ty.clone(), f.clone(), Bound { i: 0 }],
+                [(*def.ty).clone(), f.clone(), Bound { i: 0 }],
             ),
             pi(at_g, shift(&goal, 3)),
         ),
@@ -278,7 +278,7 @@ pub(super) fn recursive_equation(
     let back = apps(
         c("Eq.rec", &[0, def.level]),
         [
-            def.ty.clone(),
+            (*def.ty).clone(),
             f.clone(),
             motive,
             identity,

@@ -67,18 +67,17 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `st`, its
-    /// logical declarations admitted in a layer over `st`.
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over it.
     fn new(
         target: Target,
-        st: Store,
+        terms: Arc<Store>,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
     ) -> Library {
         // shared by each build's view, not copied into it
         env.freeze();
         program.freeze();
-        let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
         let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
             .ok()
@@ -244,7 +243,7 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Ok(Library::kept(target, &st, program, env))
+    Library::kept(target, &st, program, env)
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -302,12 +301,19 @@ impl Library {
         st: &Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    ) -> Result<Library, String> {
         let mut kept = c::new_store();
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env)
+        for d in program.definitions.iter() {
+            d.r#type.intern(&mut kept)?;
+            d.value.intern(&mut kept)?;
+        }
+        for t in env.shared() {
+            t.intern(&mut kept)?;
+        }
+        Ok(Library::new(target, Arc::new(kept), program, env))
     }
 }
 
@@ -341,9 +347,11 @@ fn load(path: &Path, target: Target) -> Option<Library> {
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
-/// compiler or target or damaged. The term store is checked whole and must
-/// hold the prelude's terms at their ids; each term of the program and of
-/// the view is a checked id in it. Core bodies nest deeply: the decoding
+/// compiler or target or damaged. The term store is checked whole, and each
+/// term of the program and of the view is a checked id in it. It holds the
+/// prelude's terms at their ids, since [`Library::kept`] made it over the
+/// prelude's store and the stamp covers the prelude: a load need not read
+/// the prelude. Core bodies nest deeply: the decoding
 /// thread gets the stack that nesting needs.
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
     let file = container::open(&bytes)?;
@@ -363,15 +371,12 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::ELAB_ENV)?,
     );
     let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let mut st = Store::over(Arc::new(frozen));
-    if !st.extends(c::prelude_store()) {
-        return None;
-    }
+    let st = Arc::new(Store::over(Arc::new(frozen)));
     let (program, env) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
+                c::terms::with_stored(&st, || {
                     Some((
                         postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
                         postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
@@ -412,6 +417,8 @@ mod tests {
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert_eq!(back.program, library.program);
         assert_eq!(back.env, library.env);
+        // what a load relies on without checking it
+        assert!(back.terms.extends(c::prelude_store()));
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);
         for other in TARGETS {
@@ -447,7 +454,10 @@ mod tests {
         let bytes = |threads| {
             let target = Target::LITTLE_64;
             let (st, program, env) = made(target, threads).expect("the standard library is made");
-            Library::kept(target, &st, program, env).write().unwrap()
+            Library::kept(target, &st, program, env)
+                .unwrap()
+                .write()
+                .unwrap()
         };
         let (one, many) = std::thread::scope(|s| {
             let one = s.spawn(|| bytes(1));
@@ -470,7 +480,8 @@ mod tests {
                 .any(|s| s.name == "std::range::Range"),
             "the library is not named by its own module tree"
         );
-        let library = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let kept = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let library = kept.unwrap();
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {
