@@ -64,6 +64,9 @@ machine/heap-claim-exchanged.accept.prvb P0103
 machine/heap-cycle.accept.prvb P0103
 machine/nested-grant-halves.accept.prvb P0103
 machine/offset-in-run.accept.prvb P0103
+machine/size-computed.accept.prvb P0103
+machine/size-pointer-or-nothing.accept.prvb P0103
+machine/size-rounded.accept.prvb P0103
 machine/struct-roundtrip.accept.prvb P0103
 mem-cell/nested-ownership.accept.prvb P0100
 mod-prelude/prelude-names-need-no-import.accept.prvb P0300
@@ -175,7 +178,6 @@ type-numeric/rotation-max-count.accept.prvb P0312
 type-numeric/target-proof.accept.prvb P0300
 type-numeric/target-type-identity.accept.prvb P0300
 type-numeric/unreached-unordered.accept.prvb P0300
-type-numeric/unsigned-negation.accept.prvb P0312
 type-numeric/variant-order.accept.prvb P0312
 types-class/literal-generic.accept.prvb P0100
 types-class/literal-struct.accept.prvb P0100

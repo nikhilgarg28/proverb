@@ -356,6 +356,14 @@ pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     )
 }
 
+/// The proof an array's snapshot `x` holds: its list has `n` elements.
+pub fn array_length(e: Tm, n: Tm, x: Tm) -> Tm {
+    apps(
+        c("PSigma.snd", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), x],
+    )
+}
+
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// ([`super::kernel::slice_range`]).
 pub fn slice_range(width: u32, e: Tm) -> Tm {

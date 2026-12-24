@@ -3674,12 +3674,12 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         if let Some(imp) = sigs.impls.get_mut(k as usize)
             && imp.file.0 >= done
         {
-            explicit_supers(&sigs.interner, &sigs.traits, model, &mut imp.bounds);
+            explicit_supers(&mut sigs.interner, &sigs.traits, model, &mut imp.bounds);
         }
     }
     for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
         if f.logic && f.trait_owner.is_none() {
-            explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
+            explicit_supers(&mut sigs.interner, &sigs.traits, model, &mut f.bounds);
         }
     }
     sigs.model_trait = resolved.world.lang_item("model");
@@ -3690,15 +3690,11 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs
 }
 
-/// A logical signature names a run-time type parameter only through its
-/// model (`types.logical.model`): a by-value parameter or result whose
-/// type is the parameter itself, or a logical type built from it, needs
-/// the parameter to be `Logical`. A borrowed parameter is a place, read
-/// through its model or snapshot where it is used (`logic.capture`).
-/// `bounds` with, after each bound on a type parameter, the simple
-/// supertraits of its trait at that parameter, transitively, each once.
+/// `bounds` with, after each bound on a type parameter, the supertraits of
+/// its trait at that parameter and the bound's arguments, transitively,
+/// each once.
 fn explicit_supers(
-    interner: &crate::ty::Interner,
+    interner: &mut crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
     bounds: &mut Vec<TraitApplication>,
@@ -3714,17 +3710,17 @@ fn explicit_supers(
         let Some(tr) = traits.get(&b.interface) else {
             continue;
         };
+        // the trait's own parameters: `Self`, then its arguments
+        let args: Vec<Ty> = std::iter::once(receiver)
+            .chain(b.arguments.iter().copied())
+            .collect();
         for parent in &tr.bounds {
-            if !parent.arguments.is_empty()
-                || !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+            if !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
                 || Some(parent.interface) == model
             {
                 continue;
             }
-            let bound = TraitApplication {
-                receiver,
-                ..parent.clone()
-            };
+            let bound = parent.instantiate(interner, &args);
             if !bounds.contains(&bound) {
                 bounds.insert(i, bound);
             }
@@ -3732,6 +3728,11 @@ fn explicit_supers(
     }
 }
 
+/// A logical signature names a run-time type parameter only through its
+/// model (`types.logical.model`): a by-value parameter or result whose
+/// type is the parameter itself, or a logical type built from it, needs
+/// the parameter to be `Logical`. A borrowed parameter is a place, read
+/// through its model or snapshot where it is used (`logic.capture`).
 fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
     let mut found = Vec::new();
     for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
