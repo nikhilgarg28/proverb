@@ -1,0 +1,76 @@
+// `linear` reads a fact about a variable from what the variable was
+// defined as, so a check of `q` also tells what it says of `v`.
+//~ exit 42
+
+// The fact names the sum, and the goal only one of its operands.
+fn sum(v: u32, w: u32) -> u32 needs(@(v < 100), @(w < 100)) {
+    let q = v + w;
+    if q >= 7 { 0 } else { prove!(v < 7); prove!(v + w < 7); 1 }
+}
+
+fn unnamed(v: u32) -> u32 needs(@(v < 100)) {
+    if v + 1 < 7 { 1 } else { prove!(v >= 6); 0 }
+}
+
+// Through two definitions.
+fn twice(v: u32) -> u32 needs(@(v < 100)) {
+    let p = v + 1;
+    let q = p + p;
+    if q >= 14 { 0 } else { prove!(v < 6); 1 }
+}
+
+fn difference(v: u32, w: u32) -> u32 needs(@(w <= v)) {
+    let q = v - w;
+    if q >= 7 { prove!(v >= 7); 1 } else { 0 }
+}
+
+fn scaled(v: u32) -> u32 needs(@(v < 100)) {
+    let q = v * 4;
+    if q >= 28 { 0 } else { prove!(v < 7); 1 }
+}
+
+fn half(v: u32) -> u32 {
+    let h = v / 2;
+    if h >= 7 { prove!(v >= 14); 1 } else { prove!(v / 2 < 7); 0 }
+}
+
+fn shifted(v: u32) -> u32 {
+    let h = v >> 1;
+    if h >= 7 { prove!(v >= 14); 1 } else { 0 }
+}
+
+// A contract's quotient is no definition, and says as much.
+fn stated(v: u32) needs(@(v / 2 >= 7)) { prove!(v >= 14); }
+
+// A signed definition is read in both directions.
+fn signed(v: i32, w: i32) -> i32
+    needs(@(-100 < v), @(v < 100), @(0 <= w), @(w < 100))
+{
+    let q = v + w;
+    prove!(q < 199);
+    if q >= 7 { 0 } else { prove!(v < 7); 1 }
+}
+
+// The limit of 32 facts is for the facts in scope. The bound that every
+// length brings by itself isn't one of them.
+fn before(a: &[u32], b: &[u32], c: &[u32], d: &[u32], e: &[u32], f: &[u32], n: usize) -> u32
+    needs(@(n <= a.len()), @(n <= b.len()), @(n <= c.len()),
+          @(n <= d.len()), @(n <= e.len()), @(n <= f.len()))
+{
+    let mut s: u32 = 0;
+    for i in 0..n {
+        if i > 0 { s = s.wrapping_add(a[i - 1]).wrapping_add(f[i - 1]); }
+    }
+    s
+}
+
+fn main() -> u32 {
+    let xs = [1u32, 2, 3, 4];
+    let s = &xs[..];
+    stated(15);
+    if sum(3, 3) == 1 && sum(3, 4) == 0 && unnamed(5) == 1 && unnamed(6) == 0
+        && twice(5) == 1 && twice(6) == 0 && difference(9, 2) == 1 && scaled(6) == 1
+        && half(14) == 1 && half(13) == 0 && shifted(14) == 1
+        && signed(-4, 10) == 1 && signed(-3, 10) == 0
+        && before(&s, &s, &s, &s, &s, &s, 4) == 12 { 42 } else { 0 }
+}
