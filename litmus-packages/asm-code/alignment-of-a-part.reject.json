@@ -1,0 +1,20 @@
+{
+  "question": "Is the part of a buffer from its first `f32` on aligned as the buffer is?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(xs: &[f32])\n    needs(@aligned!(xs, 32))\n{}\nfn f(xs: &[f32])\n    needs(@aligned!(xs, 32), @(1 <= xs.len()))\n{\n    low(&xs[1..]);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves `aligned!(xs, 32)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

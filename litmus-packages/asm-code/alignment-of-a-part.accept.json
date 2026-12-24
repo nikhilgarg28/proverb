@@ -1,0 +1,17 @@
+{
+  "question": "Is a buffer that is aligned to 64 aligned to 32, and so its part from the 8th `f32` on?",
+  "spec": [
+    "asm.mem.address",
+    "logic.hole.linear.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(xs: &[f32])\n    needs(@aligned!(xs, 32))\n{}\nfn f(xs: &[f32])\n    needs(@aligned!(xs, 64), @(8 <= xs.len()))\n{\n    low(&xs);\n    low(&xs[8..]);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

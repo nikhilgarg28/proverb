@@ -12,6 +12,7 @@ when it is out of date.
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
+| [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [In asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
 | [Assembly code calls only `asm fn`s, never ordinary functions; logical code is allowed in it](asm-code-calls-only-asm-fns.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
@@ -44,6 +45,7 @@ when it is out of date.
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
+| [A contract asks for an aligned buffer with a form of its own, without the address as a number](contracts-ask-for-alignment-without-addresses.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [PROVISIONAL (agent): new Core form `bind x := p` (core.check.bind) names a place's logical value as a defined variable, so a pattern can bind a proof field of an opened struct](core-bind-names-place-value.md) | 2026-12-17 23:59Z | Core `core.check.bind`; RFC 0080 slice 5 | D129 |
 | [PROVISIONAL (agent): Core functions with bodies may give logical results (core.check.logical-results no longer limited to bodiless fns), for RFC 0081 result tuples in std and user fns; RFC 0081 is a draft (PR #259)](core-bodies-may-give-logical-results.md) | 2026-12-18 00:09Z | Core `core.check.logical-results`; RFC 0081 | D130 |
 | [Core's chapter says that a value whose type implements `Drop` does not end opened, and that a `return` accepts what `end` accepts](core-chapter-says-an-opened-drop-type-does-not-end.md) | 2026-12-23 11:19Z | `core.check.end`, `core.check.return`, `core.check.drop-def` | — |

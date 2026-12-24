@@ -29,6 +29,11 @@ How does a program say exactly which instructions run, and still prove what it d
 - where an instruction uses only a part of a number, the code says so, unless a proof shows that
   nothing is lost (choice A1);
 - a pointer in a register gives no right to memory;
+- a memory address is written with methods, `rdi.index(rcx, 8).at(16).mem(&xs[i])` (choice A11).
+  With operators, `mem(rdi + rcx * 8 + 16, &xs[i])`, `+` would have a second meaning, since the
+  CPU's sum wraps round;
+- a contract of any function may ask for an aligned buffer, `aligned!(xs, 32)` (choice A7). The
+  address as a number, `addr!`, is for asm code and the signatures of `asm fn`s;
 - in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
@@ -36,46 +41,8 @@ How does a program say exactly which instructions run, and still prove what it d
   arguments (choice A9). A guaranteed tail call is for a later RFC, with
   [call-qualifiers](call-qualifiers.md).
 
-Two choices are open. They are in order of how hard they are to change later. Six more follow from
-what the owner has said, or are easy to change later, and hold unless the owner objects.
-
-## To decide
-
-A register is one of the CPU's few named slots, such as `rdi`. It holds 64 bits.
-
-### A7. May proofs and contracts speak of a buffer's address?
-
-Some fast instructions crash unless the address is a multiple of 16, 32 or 64. The caller has to
-know.
-
-- **(a) Yes, as a number that only proofs see.** `fn fold(xs: &[u8]) needs(@(addr!(xs) % 32 === 0))`
-- (b) No. Such a function tests the address at run time, or a type with a fixed alignment is the
-  only way to pass such a buffer.
-
-Recommended: (a). 30% of the scanned x86-64 functions need an aligned buffer and never test for it.
-Asm code needs `addr!` in any case, to say which place an address in a register belongs to.
-
-It narrows the decision "no pointer-integer casts". Asm code can read a pointer's address as a
-number, `p.addr()`. A number becomes a pointer again only by `rax.ptr(snap!(p))`, which names a
-pointer that the program already has in its proofs and asks for a proof that the number is its
-address. So no new pointer ever comes from a number, and an address still gives no right to memory.
-
-It costs two things. The compiler has to pass a pointer wherever a signature speaks of an address,
-also where a copy would be faster. And the proofs then rely on what every backend does with places:
-aligned, never at address 0 (today an empty slice is), and not within 4096 bytes of either end of
-memory, so that a loop may step past the end of a buffer. A form for alignment alone was looked at,
-and needs the same rules.
-
-### A11. How is a memory address written?
-
-- **(a) With methods.** `rdi.index(rcx, 8).at(16).mem(&xs[i])`
-- (b) With operators. `mem(rdi + rcx * 8 + 16, &xs[i])`
-
-In both, `&xs[i]` is the right to that element, and the proof is that the address is its address.
-
-Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. (b) is shorter and
-looks more like assembly. Every load and store has this form, so a later change would touch all asm
-code.
+No choice is open. Six defaults follow from what the owner has said, or are easy to change later,
+and hold unless the owner objects.
 
 ## Defaults
 
@@ -182,3 +149,16 @@ the place of `ret` had no consistent reading, and that the frame of a called fun
 over the end of the stack unnoticed. Both are fixed, with a trap of LLVM for the build, two examples
 that lacked an import, and texts that still said that no call exists. These repairs were checked by
 their author only.
+
+The owner decided A11 as (a), and A7 as yes with a better form: "maybe a helper like aligned or
+something of that sort, which does not require people to do modular, arithmetic, etc. Maybe we can
+hide ADDR behind that as well somehow." That is `aligned!(xs, 32)`, with `xs.is_aligned(32)` as the
+test at run time, and `addr!` is gone from ordinary code. Contracts there cannot say how far two
+buffers are apart, which can be added.
+
+What A7 costs has not changed. The compiler passes a pointer for a parameter with `aligned!`, also
+where a copy would be faster. And proofs rely on what every backend does with places: aligned, never
+at address 0 (today an empty slice is), and not within 4096 bytes of either end of memory, so that a
+loop may step past the end of a buffer. It narrows the decision "no pointer-integer casts": asm code
+can read a pointer's address as a number, and a number becomes a pointer again only by
+`rax.ptr(snap!(p))`, which names a pointer that the program already has in its proofs.

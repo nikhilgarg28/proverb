@@ -1,5 +1,5 @@
 {
-  "question": "May a logic fn ask for the address of its parameter?",
+  "question": "May a logic fn ask whether its parameter is aligned?",
   "spec": [
     "asm.mem.address"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "logic fn at(x: &u64) -> Nat { addr!(x) }\n"
+    "app/src/lib.prvb": "logic fn low(x: &u64) -> Prop { aligned!(x, 16) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

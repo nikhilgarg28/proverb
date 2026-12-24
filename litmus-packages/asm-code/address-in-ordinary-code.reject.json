@@ -1,0 +1,19 @@
+{
+  "question": "May an ordinary function's contract use `addr!`?",
+  "spec": [
+    "asm.mem.address",
+    "builtin.syntax",
+    "syntax.expr.builtin"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u8])\n    needs(@(addr!(xs) % 32 === 0))\n{}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`addr!` stands only in asm code and in the signature of an `asm fn`: `aligned!(xs, 32)` asks for an aligned buffer"
+  }
+}

@@ -10,6 +10,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct Pair { tag: u8, word: u64 }\nfn f(p: &Pair) {\n    prove!(addr!(p.word) % 8 === 0);\n}\n"
+    "app/src/lib.prvb": "struct Pair { tag: u8, word: u64 }\nfn f(p: &Pair) {\n    prove!(aligned!(p.word, 8));\n}\n"
   }
 }

@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f<const N: usize>(xs: &[u64; N]) {\n    prove!(addr!(xs) % 8 === 0);\n}\n"
+    "app/src/lib.prvb": "fn f<const N: usize>(xs: &[u64; N]) {\n    prove!(aligned!(xs, 8));\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

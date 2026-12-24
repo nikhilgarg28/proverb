@@ -538,15 +538,14 @@ Where an instruction cannot encode every operand that its types allow, or faults
 - `no_constant(operand!(s))` and `no_memory(operand!(s))`;
 - `low16(operand!(d))`: a register `d` is one of the first 16, as the older vector encodings need;
 - `consecutive(operand!(a), operand!(b))`: `b` is the register after `a`;
-- `aligned(operand!(s), 16)`: in memory, the address of `s` is a multiple of 16;
 - `adjacent(operand!(a), operand!(b), 4)`: both are in memory, and `b` is 4 bytes after `a`. An
   instruction that loads or stores two neighbours, such as `ldp`, takes them as two operands, and
   its text has the address of the first.
 
-They are proved as any proposition, mostly by evaluating them.
-`operand!(s)` goes with the name `s`, as an address does (`asm.mem.address`), and is no function of
-the value: two operands with one value have forms of their own. For a parameter that is a `Mem` it
-is `Memory(a)` for some `a`.
+That an operand in memory has to be aligned is `aligned!(s, 16)` (`asm.mem.address`). They are
+proved as any proposition, mostly by evaluating them. `operand!(s)` goes with the name `s`, as an
+address does (`asm.mem.address`), and is no function of the value: two operands with one value have
+forms of their own. For a parameter that is a `Mem` it is `Memory(a)` for some `a`.
 
 ```
 add(&mut rax, 0x1_0000_0000);       // reject: `imm32` is false
@@ -570,9 +569,15 @@ different (`values.exclusive`).
 
 r[asm.mem.address]
 A place in memory has an address, which is fixed for as long as the variable or the loan lasts.
-`addr!(p)`, in logical code, is this address, a `Nat`. It is a number that goes with a name and is
-no function of the value there, so `a === b` says nothing about `addr!(a)` and `addr!(b)`. It does
-not use `p`, which may be lent, moved out, or without a value.
+`addr!(p)`, in the logical code of asm code and in the signature of an `asm fn`, is this address, a
+`Nat`. It is a number that goes with a name and is no function of the value there, so `a === b` says
+nothing about `addr!(a)` and `addr!(b)`. It does not use `p`, which may be lent, moved out, or
+without a value.
+
+`aligned!(p, n)`, in all logical code, is the proposition `addr!(p) % n === 0` for a `Nat` `n`, and
+every proof step reads it as that. In other logical code `addr!` is an error that names `aligned!`.
+For an operand `s` of an instruction, `aligned!(s, n)` says it of an operand in memory, and is true
+of a register and of a constant.
 
 `p` is one of these names, if it exists at run time, or a part of one:
 
@@ -583,15 +588,15 @@ not use `p`, which may be lent, moved out, or without a value.
 
 A part is reached by fields, and by elements and ranges of arrays and slices. An index or a range
 owes its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so `addr!`
-of it is an error: a result, a logical variable, a parameter of a logic fn, a register.
+or `aligned!` of it is an error: a result, a logical variable, a parameter of a logic fn, a register.
 
 An alias of such a name or a part of one has the address of that place. So does a parameter that
-such a place is lent for, if the signature speaks of its address or a part's: the call then passes a
-pointer to the place, never a copy. To alias or to lend a tuple is to do so with each component. Any
-other alias or parameter has an address of its own, a new number for each binding and each call, and
-may be a copy (`values.modes.meaning`). So it is for what an accessor lends, a constant, a
-temporary, a tuple of places lent for a type parameter, what a pattern finds in an enum, and what a
-closure captures.
+such a place is lent for, if the signature has `addr!` or `aligned!` of the parameter or of a part:
+the call then passes a pointer to the place, never a copy. To alias or to lend a tuple is to do so
+with each component. Any other alias or parameter has an address of its own, a new number for each
+binding and each call, and may be a copy (`values.modes.meaning`). So it is for what an accessor
+lends, a constant, a temporary, a tuple of places lent for a type parameter, what a pattern finds in
+an enum, and what a closure captures.
 
 In the signature of a function or of a closure type, results and proof parameters included, `p` is a
 parameter taken by `&` or `&mut`, a static, or a part of one.
@@ -614,16 +619,23 @@ the goal or a reached fact:
 In these facts a slice or an array of `T` has its length times `size_of<T>()` bytes and, where
 `linear` proves that number above 0, the alignment of `T`. A `str` has its length in bytes. A
 `Mem<T>` has the bytes of a `T` and no alignment: a function that needs one asks for
-`aligned(operand!(m), a)`.
+`aligned!(m, a)`.
 
 The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
+At run time a method of slices in `std` tests whether one is aligned, on every target:
+
+```
+fn is_aligned(&self, n: usize) -> (r: bool)
+    needs(@(0 < n))
+    gives(@(r ==> aligned!(self, n)), @(aligned!(self, n) ==> r))
+```
+
 ```
 fn fold(xs: &[u8]) -> u64
-    needs(@(addr!(xs) % 32 === 0), @(xs.len() === 32));     // the caller has an aligned buffer
+    needs(@aligned!(xs, 32), @(xs.len() === 32));               // the caller has an aligned buffer
 
-let at = asm x86_64 { rax.set(xs.ptr().addr()); rax.get() };
-if at % 32 == 0 && xs.len() == 32 { return fold(&xs); }     // one way; `align` on a type is another
+if xs.len() == 32 && xs.is_aligned(32) { return fold(&xs); }    // or by `align` on a type
 ```
 
 An *address* is written as
@@ -976,17 +988,17 @@ Accepting the RFC changes these rules in their own chapters:
   labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
   table.
-- `builtin.syntax` and `syntax.expr.builtin`: `addr!`, of one place, and `operand!`,
-  of one register or operand, join the forms. `operand!` stands only in asm code and in the
-  signature of an `asm fn`.
+- `builtin.syntax` and `syntax.expr.builtin`: `aligned!`, of a place and a number, `addr!`, of one
+  place, and `operand!`, of one register or operand, join the forms. `addr!` and `operand!` stand
+  only in asm code and in the signature of an `asm fn`.
 - `mod.names.lookup`: in asm code the names of the registers, and there and in the signature of an
   `asm fn` `Set` and `Unset`, mean what `asm.reg` says.
 - `values.modes.call-site`: a memory operand takes no mark (`asm.mem.right`).
 - `values.modes.meaning`: "Whether a pointer or a copy is passed is not observable, except where the
-  signature speaks of the parameter's address: a place with a name is then passed by a pointer
-  (`asm.mem.address`)."
-- `values.alias.exclusive`, `values.local` and `logic.capture`: `addr!(p)` and `p.ptr()` do not use
-  `p`, which may be lent, moved out or without a value.
+  signature has `aligned!` of the parameter or of a part of it: a place with a name is then passed by
+  a pointer (`asm.mem.address`)."
+- `values.alias.exclusive`, `values.local` and `logic.capture`: `aligned!(p, n)`, `addr!(p)` and
+  `p.ptr()` do not use `p`, which may be lent, moved out or without a value.
 - `values.local`, `values.open.borrowed` and `core.check.element`: a frame place without a value may
   be lent to a `&mut Mem<T>` (`asm.operand.memory`). `heap.grant`: so may the cell of an `Uninit`
   slot, which is then `Init`.
@@ -1018,7 +1030,8 @@ Accepting the RFC changes these rules in their own chapters:
   type and lies within the value (`asm.mem.address`)".
 - `mem.no-local-ptr`: "`p.ptr()` is a pointer without a permission (`asm.mem.address`)."
 - `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
-  and the facts that `asm.mem.address` states about every address join what is trusted.
+  `is_aligned` on a target without asm code, and the facts that `asm.mem.address` states about every
+  address join what is trusted.
 - `ops.reachable`: a `jump` joins the statements that cannot finish.
 - `fn.erase`: the body of an erased function has no `asm` block, and an `asm fn` is never erased.
 - the optimization hints RFC: no hint stands in asm code or before an `asm fn`.

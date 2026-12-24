@@ -9,11 +9,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn at(x: &u64) -> (r: usize)\n    gives(@(r === addr!(x)))\n{\n    asm x86_64 {\n        rax.set(x.ptr().addr());\n        rax.usize()\n    }\n}\nfn pick(p: &(u64, u64), c: bool) -> &u64 {\n    if c { p.0 } else { p.1 }\n}\nfn f(p: &(u64, u64), c: bool) {\n    let a = at(&pick(&p, c));\n    let b = at(&pick(&p, c));\n    prove!(a === b);\n}\n"
+    "app/src/lib.prvb": "fn low(x: &u64)\n    needs(@aligned!(x, 64))\n{}\nfn is_low(x: &u64) -> (r: bool)\n    gives(@(r ==> aligned!(x, 64)))\n{\n    let at = asm x86_64 { rax.set(x.ptr().addr()); rax.get() };\n    at % 64 == 0\n}\nfn pick(p: &(u64, u64), c: bool) -> &u64 {\n    if c { p.0 } else { p.1 }\n}\nfn f(p: &(u64, u64), c: bool) {\n    if is_low(&pick(&p, c)) { low(&pick(&p, c)); }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no fact in scope proves"
+    "contains": "nothing here proves `aligned!(x, 64)`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
