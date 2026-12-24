@@ -5,6 +5,7 @@
 use foundation::logical::{List, Snap};
 use foundation::mem::{array_part, bytes_len, layout_size, part, IntoBytes, TryFromBytes};
 use std::logical::len;
+use std::proof::Goal;
 
 #[repr(C)]
 #[derive(TryFromBytes)]
@@ -16,11 +17,8 @@ struct Two {
 logic fn two(b: List<Snap<u8>>, x: Snap<u8>, y: Snap<u8>, n: @(len(b) === 2),
              p: @(part(b, 0, 1) === u8::bytes(x)), q: @(part(b, 1, 1) === u8::bytes(y)),
              v: @(bool::valid(u8::bytes(x))), w: @(bool::valid(u8::bytes(y)))) -> @(Two::valid(b)) {
-    rewrite layout_size<bool>() => 1;
-    rewrite Two::valid(b) => unfold!(Two::valid(b));
-    rewrite part(b, 0, 1) => u8::bytes(x);
-    rewrite part(b, 1, 1) => u8::bytes(y);
-    _
+    let one: @(layout_size<bool>() === 1) = _;
+    prove!(_) by |g: Goal| g.open(names!(Two::valid)).substitute().check()
 }
 
 fn both(p: [u8; 2]) -> Two
