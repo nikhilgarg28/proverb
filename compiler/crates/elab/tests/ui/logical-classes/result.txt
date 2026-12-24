@@ -1,9 +1,0 @@
-error[P0225]: `S` does not satisfy `Discard` required by `check`
- --> app/main.prvb:5:43
-  |
-4 | logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::law(n) }
-  |                - `T` requires `Discard`
-5 | logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }
-  |                                           ^^^^^^^^^^^ `S` is not known to satisfy `Discard`
-help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
-

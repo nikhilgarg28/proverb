@@ -1,0 +1,6 @@
+//~ question: Is a late, unused proof still checked?
+//~ spec: logic.hole, core.sound.statement
+
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = x; let h: @(0 === 1) = _; let known: @(same(x,y)) = prove!(_) by |g: Goal| g.search(names!(same)); y } //~ error[P0312]: no fact in scope proves what this needs

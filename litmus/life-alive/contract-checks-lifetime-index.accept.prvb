@@ -1,0 +1,22 @@
+//~ question: Does a runtime contract check a proof for its lifetime index?
+//~ spec: life.types, fn.contract
+
+
+        use std::lifetime::{Lifetime, Dead};
+
+        #[derive(!Discard)]
+        struct Backing<key: Lifetime, B: ?Discard> { stored: B }
+
+        fn reclaim<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> (out: B)
+            needs(death: @Dead(key))
+            gives(@(model!(out) === model!(loan).stored))
+        { let Backing { stored } = loan; stored }
+
+        fn forward<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> B
+            needs(dead: @Dead(key))
+        { reclaim<key, B>(loan) # {death: dead} }
+
+        fn main() -> u32 { 42 }
+    
+
+//~ run: main() => 42

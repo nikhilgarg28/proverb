@@ -1,0 +1,7 @@
+//~ question: Does an explicit opening prove only the selected application (a program with `identity`, `law`)?
+//~ spec: logic.unfold.application, logic.unfold.open
+
+use std::proof::Goal;
+
+logic fn identity(n: Nat) -> Nat { n }
+logic fn law(n: Nat) -> @(identity(n) === n) { let known: @(identity(0) === 0) = prove!(_) by |g: Goal| g.open(names!(identity)).check(); _ } //~ error[P0312]: no fact in scope proves what this needs

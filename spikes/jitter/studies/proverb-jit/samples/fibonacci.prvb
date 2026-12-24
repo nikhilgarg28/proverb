@@ -1,0 +1,8 @@
+fn fib(n: u32) -> u32 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+fn bench(n: u32) -> u32 {
+    assert(n <= 46);
+    fib(n)
+}
+fn main() -> u32 { bench(12) }

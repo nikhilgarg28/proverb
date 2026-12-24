@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, PermRecord, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
@@ -59,6 +59,9 @@ impl Map for Every<'_> {
     fn ty(&mut self, t: &mut Ty) {
         t.ids(self.0)
     }
+    fn ev(&mut self, e: &mut Ev) {
+        e.ids(self.0)
+    }
 }
 
 fn terms(ts: &mut [Tm], m: &mut dyn Ids) {
@@ -82,9 +85,7 @@ impl LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => *r#type = m.tm(*r#type),
             LogicalTy::Snap { s } => *s = m.shape(*s),
-            LogicalTy::Perm { indices, .. } => terms(indices, m),
-            LogicalTy::Root { .. } | LogicalTy::None => {}
-            LogicalTy::Held { model } => *model = m.tm(*model),
+            LogicalTy::None => {}
             LogicalTy::Defined { r#type, value } => {
                 let mut a = (**r#type).clone();
                 a.ids(m);
@@ -106,10 +107,23 @@ impl Ty {
             | Ty::Never
             | Ty::Param { .. } => {}
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
-            Ty::Tuple { elems } => types(elems, m),
-            Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+            Ty::Tuple { elems, .. } => types(elems, m),
+            Ty::Named {
+                name: _,
+                args,
+                indices,
+                evidence: es,
+            }
+            | Ty::Assoc {
+                r#trait: _,
+                name: _,
+                args,
+                indices,
+                evidence: es,
+            } => {
                 types(args, m);
                 terms(indices, m);
+                evidence(&mut es.0, m);
             }
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
                 types(params, m);
@@ -131,10 +145,33 @@ impl Ty {
     }
 }
 
+impl Ev {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            Ev::Impl {
+                name: _,
+                types: ts,
+                indices,
+                reqs,
+            } => {
+                types(ts, m);
+                terms(indices, m);
+                evidence(reqs, m);
+            }
+            Ev::Bound { recv, k: _, via: _ } => recv.ids(m),
+        }
+    }
+}
+
+fn evidence(es: &mut [Ev], m: &mut dyn Ids) {
+    es.iter_mut().for_each(|e| e.ids(m));
+}
+
 impl Bound {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         types(&mut self.args, m);
         terms(&mut self.indices, m);
+        named(&mut self.bindings, m, Ty::ids);
     }
 }
 
@@ -155,9 +192,6 @@ fn logical(xs: &mut [(String, LogicalTy)], m: &mut dyn Ids) {
 impl NeedsParam {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         self.ty.ids(m);
-        if let Some(a) = &mut self.after {
-            a.ids(m);
-        }
     }
 }
 
@@ -199,32 +233,62 @@ impl EnumDecl {
     }
 }
 
+// Both name every field, so that a new one that holds an id is not left out.
 impl TraitDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        self.interface = m.tm(self.interface);
-        logical(&mut self.indices, m);
-        self.supers.iter_mut().for_each(|b| b.ids(m));
-        named(&mut self.members, m, FnSig::ids);
+        let TraitDecl {
+            name: _,
+            interface,
+            params: _,
+            indices,
+            assocs: _,
+            maybe_linear_assocs: _,
+            copy_assocs: _,
+            assoc_bounds,
+            supers,
+            super_dicts,
+            members,
+            defaults: _,
+            assoc_params,
+        } = self;
+        *interface = m.tm(*interface);
+        logical(indices, m);
+        named(assoc_bounds, m, Bound::ids);
+        supers.iter_mut().for_each(|b| b.ids(m));
+        super_dicts.iter_mut().for_each(|b| b.ids(m));
+        named(members, m, FnSig::ids);
+        named(assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }
 
 impl Impl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
-        ty_params(&mut self.type_params, m);
-        logical(&mut self.indices, m);
-        self.ty.ids(m);
-        self.witness = m.tm(self.witness);
-        types(&mut self.args, m);
-        terms(&mut self.trait_indices, m);
-        named(&mut self.assoc_tys, m, Ty::ids);
-    }
-}
-
-impl PermRecord {
-    pub fn ids(&mut self, m: &mut dyn Ids) {
-        named(&mut self.indices, m, |t, m| *t = m.tm(*t));
-        named(&mut self.values, m, |t, m| *t = m.tm(*t));
-        logical(&mut self.fields, m);
+        let Impl {
+            name: _,
+            type_params,
+            indices,
+            ty,
+            r#trait: _,
+            witness,
+            args,
+            trait_indices,
+            assoc_tys,
+            assoc_binders: _,
+            members: _,
+            supers,
+            assoc_evidence,
+            member_evidence,
+        } = self;
+        ty_params(type_params, m);
+        logical(indices, m);
+        ty.ids(m);
+        *witness = m.tm(*witness);
+        types(args, m);
+        terms(trait_indices, m);
+        named(assoc_tys, m, Ty::ids);
+        evidence(supers, m);
+        named(assoc_evidence, m, |es, m| evidence(es, m));
+        named(member_evidence, m, |es, m| named(es, m, Ev::ids));
     }
 }
 
@@ -242,9 +306,7 @@ impl Program {
         self.enums.iter_mut().for_each(|d| d.ids(m));
         self.traits.iter_mut().for_each(|d| d.ids(m));
         self.impls.iter_mut().for_each(|d| d.ids(m));
-        self.records.iter_mut().for_each(|d| d.ids(m));
         named(&mut self.fns, m, FnSig::ids);
-        named(&mut self.trusted, m, FnSig::ids);
         named(&mut self.erased_fns, m, |(sig, body), m| {
             sig.ids(m);
             if let Some(b) = body {
@@ -262,7 +324,6 @@ impl BoundDecl {
     /// inductive's is trees.
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
-            BoundDecl::Trusted { sig } => sig.ids(m),
             BoundDecl::Trait { d } => d.ids(m),
             BoundDecl::Inductive { .. } => {}
         }

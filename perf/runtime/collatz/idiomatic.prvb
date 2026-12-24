@@ -1,14 +1,36 @@
 pub extern fn bench(n: u32) -> u32 {
-    assert(n <= 100000);
+    if n > 100000 {
+        return 4294967295;
+    }
     let mut total = 0u32;
     let mut start = 1u32;
     while start <= n {
         let mut x = start;
         while x > 1 {
-            if x % 2 == 0 { x >>= 1; } else { x = 3 * x + 1; }
-            total += 1;
+            if x % 2 == 0 {
+                x >>= 1;
+            } else {
+                let (triple, over) = x.overflowing_mul(3);
+                if over {
+                    return 4294967295;
+                }
+                let (odd, carry) = triple.overflowing_add(1);
+                if carry {
+                    return 4294967295;
+                }
+                x = odd;
+            }
+            let (next_total, over_total) = total.overflowing_add(1);
+            if over_total {
+                return 4294967295;
+            }
+            total = next_total;
         }
-        start += 1;
+        let (next_start, over_start) = start.overflowing_add(1);
+        if over_start {
+            return 4294967295;
+        }
+        start = next_start;
     }
     total
 }

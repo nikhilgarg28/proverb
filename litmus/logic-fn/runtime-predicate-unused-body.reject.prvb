@@ -1,0 +1,11 @@
+//~ question: Is a runtime predicate's unused body still not certified for free?
+//~ spec: logic.fn, core.sound.statement
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    if again { recurse<T>(false,x,y) } else { y } //~ error[P0312]: no fact in scope proves what this needs
+}
+fn main() -> u32 { 42 }

@@ -1,0 +1,8 @@
+//~ question: Do consecutive typed calls keep each result's own capture, and is it rejected when `first` is written as `n`?
+//~ spec: logic.capture, fn.contract.return
+
+use std::proof::Goal;
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n }
+fn twice(mut n: u32) -> (r: u32) gives(@(r === model(n))) { let first = keep(n); n = keep(7); n } //~ error[P0312]: no fact in scope proves what this needs

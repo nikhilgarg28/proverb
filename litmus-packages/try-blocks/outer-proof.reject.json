@@ -1,0 +1,17 @@
+{
+  "question": "Can one binder list collect both the operand proof and the continuing proof?",
+  "spec": [
+    "fn.contract.explicit",
+    "ops.try.fact"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Try;\nfn wrap(n: u32) -> (r: Option<u32>) gives(@(r === Some(n))) { Some(n) }\nfn read(n: u32) -> Option<u32> {\n    let x # (from_f, known) = wrap(n)?;\n    let checked = known;\n    Some(x)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`?` gives 1 entry, and this `let` names 2"
+  }
+}

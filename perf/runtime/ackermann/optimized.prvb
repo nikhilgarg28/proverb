@@ -1,5 +1,15 @@
 // A(3,n) = 2^(n+3) - 3 for this benchmark's inputs.
 pub extern fn bench(n: u32) -> u32 {
-    assert(n < 13);
-    (8u32 << n) - 3
+    if n > 12 {
+        return 4294967295;
+    }
+    let (power, over) = 8u32.overflowing_shl(n);
+    if over {
+        return 4294967295;
+    }
+    if power < 3 {
+        4294967295
+    } else {
+        power - 3
+    }
 }

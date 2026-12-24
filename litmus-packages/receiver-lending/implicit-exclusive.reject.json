@@ -1,0 +1,16 @@
+{
+  "question": "Does a missing method open an exclusive loan?",
+  "spec": [
+    "ops.receiver.lend"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn write() { let mut x = 0u32; x.deref_mut() = 4u32; }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "deref_mut"
+  }
+}

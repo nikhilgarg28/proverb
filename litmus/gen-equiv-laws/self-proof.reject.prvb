@@ -1,0 +1,15 @@
+//~ question: Can a law's hole be closed by the law itself, through the impl's own evidence?
+//~ spec: gen.std.logical.laws, logic.hole.laws
+//~ rfc: 0084
+
+use std::proof::Goal;
+use std::logical::PartialEquiv;
+#[derive(Logical, Copy)]
+pub struct Lt { n: Nat }
+impl PartialEquiv for Lt {
+    logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n }
+    logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) { _ } //~ error[P0312]: no fact in scope proves
+    logic fn trans(a: Lt, b: Lt, c: Lt, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
+    }
+}

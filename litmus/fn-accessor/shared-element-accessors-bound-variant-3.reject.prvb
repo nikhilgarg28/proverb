@@ -1,0 +1,12 @@
+//~ question: Do shared element accessors need a bound in the body and at the call (a program with `at`)?
+//~ spec: fn.accessor, ops.split
+
+fn at(values: &[u32], index: usize) -> &u32
+    needs(@(index < values.len()))
+{ values[index] }
+
+fn main() -> u32 {
+    let values = [99u32, 7u32, 42u32];
+    let element = &at(&values[1usize..2usize], 1usize); //~ error[P0312]: no fact in scope proves what this needs
+    element
+}

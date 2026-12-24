@@ -1,0 +1,6 @@
+//~ question: Is logical equivalence built in only for its scalar carriers (a program with `same`, `distinct`) (variant 10)?
+//~ spec: logic.eq.equiv, logic.eq
+
+use std::logical::False;
+            logic fn same(a:bool,b:bool,h:@(a == b))->@(a === b) { h }
+            logic fn distinct(a:bool,b:bool,h:@(a == b))->@((a === b) ==> False) { h } //~ error[P0312]: this proof could not be checked against the declared result

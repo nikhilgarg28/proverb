@@ -1,0 +1,7 @@
+//~ question: Do mixed proof blocks export only their checked value (a program with `model`, `keep`, `learn`) (variant 20)?
+//~ spec: logic.facts.flow, ops.statement.result
+
+use std::proof::Goal;
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n } fn learn(n:u32)->u32 gives(@(model(n) === n)) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n } fn f(n:u32,b:bool)->u32 { let mut old = n; let h = { let y = learn(old); prove(model(old) === old) }; old = 9; prove(model(n) === n) by h; n }

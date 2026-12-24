@@ -3,7 +3,8 @@
   "paths": [
     "proofs::small"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "proofs",
   "node": 1,
   "tys": [
     {
@@ -453,7 +454,8 @@
   "paths": [
     "proofs::flag"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "proofs",
   "node": 83,
   "tys": [
     "bool",

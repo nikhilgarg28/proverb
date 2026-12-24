@@ -1,0 +1,6 @@
+//~ question: Do repeated joins keep private guarantees hidden and proofs on target (a program with `known`, `learn`, `f`)?
+//~ spec: elab.join, logic.facts.flow
+
+use std::proof::Goal;
+
+logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {let known2: @(known(n)) = prove!(_) by |g: Goal| g.search(names!(known));} fn f(n:u32,a:bool,b:bool)->u32{ let proof_mode: @(a===a) = _; let mut x = if a { 7u32 } else { 9u32 }; let old = x; let h: @(old === x) = _; if b { x = 13; } else { x = 17; } prove(old === x) by h; x } //~ error[P0200]: the term does not have the expected logical type

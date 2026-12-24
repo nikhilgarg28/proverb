@@ -1,3 +1,10 @@
+error[P0225]: `T` is a run-time type parameter in a logical signature
+  --> app/main.prvb:20:22
+   |
+20 | logic fn param<T>(x: T) -> ModelOf<T> { x }
+   |                      ^ logic sees `T` only through its model
+help: write `ModelOf<T>`, or require `T: Logical` if it is a logical type
+
 error[P0200]: expected `(Nat, Nat)`, found `(Nat, Int)`
   --> app/main.prvb:23:59
    |

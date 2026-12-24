@@ -1,0 +1,7 @@
+//~ question: Is a guard that changes what its match tests rejected (a program with `failed`)?
+//~ spec: ops.match.order, values.match.place
+
+
+        fn failed(n: &mut u32) -> u32 {
+            match &mut n { slot if { slot = 42u32; false } => 0u32, current => current } //~ error[P0243]: a guard cannot change `slot`
+        }

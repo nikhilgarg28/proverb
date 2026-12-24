@@ -1,6 +1,6 @@
 fn size(s: &str) -> (n: usize) gives(@(n === s.len())) { s.len() }
 fn nonempty(s: &str) -> usize needs(@(s.len() > 0)) { size(&s) }
-fn main() -> u32 {
+fn main() -> u32 needs(Abort) {
     let s = &"é🙂";
     assert(size(&s) == 6);
     assert(nonempty("\u{1f642}\0") == 5);

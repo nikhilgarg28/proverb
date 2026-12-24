@@ -3,12 +3,14 @@
   "paths": [
     "contract_perms::Asserted"
   ],
-  "file": 33,
-  "node": 20,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 33,
   "tys": [],
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [],
@@ -24,10 +26,12 @@
 {
   "path": 0,
   "paths": [
-    "contract_perms::Assurance"
+    "contract_perms::Assurance",
+    "std::perm::Fungible"
   ],
-  "file": 33,
-  "node": 1,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 9,
   "tys": [],
   "terms": [],
   "kind": {
@@ -44,7 +48,12 @@
           "indices": [],
           "copy": false,
           "maybe_linear": true,
-          "bounds": []
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ]
         }
       ]
     }
@@ -53,13 +62,16 @@
 {
   "path": 0,
   "paths": [
-    "contract_perms::impl#3a386812",
+    "contract_perms::impl#172a317f0e2dc9f333a2763a315dbf2737a1364a40543879717fc1dce24fad4f",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
-    "std::perm::Abort"
+    "std::perm::Abort",
+    "std::perm::Fungible",
+    "std::perm::impl#a7218084f72c6371326826ffa2c3a8acc0cfc9d0e8232c53bc6f906a6a0e93bd"
   ],
-  "file": 33,
-  "node": 28,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 41,
   "tys": [
     {
       "adt": {
@@ -80,6 +92,23 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "assoc_impls": [
+        [
+          "Token",
+          [
+            [
+              4,
+              {
+                "impl": {
+                  "path": 5,
+                  "args": [],
+                  "impls": []
+                }
+              }
+            ]
+          ]
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
@@ -101,8 +130,9 @@
     "contract_perms::guarded",
     "contract_perms::Assurance"
   ],
-  "file": 33,
-  "node": 48,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 61,
   "tys": [
     {
       "int": "u32"
@@ -167,28 +197,28 @@
           "name": "x",
           "ty": 0,
           "mutable": false,
-          "node": 65
+          "node": 78
         },
         {
           "name": "_",
           "ty": 2,
           "mutable": false,
-          "node": 79
+          "node": 92
         }
       ],
       "body": {
-        "node": 89,
+        "node": 102,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 92,
+          "node": 105,
           "ty": 0,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "copy",
               "place": {
-                "node": 92,
+                "node": 105,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
@@ -209,10 +239,11 @@
     "std::perm::Abort",
     "contract_perms::guarded",
     "contract_perms::Asserted",
-    "contract_perms::impl#3a386812"
+    "contract_perms::impl#172a317f0e2dc9f333a2763a315dbf2737a1364a40543879717fc1dce24fad4f"
   ],
-  "file": 33,
-  "node": 96,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 109,
   "tys": [
     {
       "int": "u32"
@@ -266,21 +297,21 @@
           "name": "x",
           "ty": 0,
           "mutable": false,
-          "node": 102
+          "node": 115
         },
         {
           "name": "_",
           "ty": 1,
           "mutable": false,
-          "node": 116
+          "node": 129
         }
       ],
       "body": {
-        "node": 123,
+        "node": 136,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 126,
+          "node": 139,
           "ty": 0,
           "role": "runtime",
           "kind": {
@@ -303,14 +334,14 @@
               },
               "args": [
                 {
-                  "node": 138,
+                  "node": 151,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
                     "use": {
                       "mode": "copy",
                       "place": {
-                        "node": 138,
+                        "node": 151,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
@@ -341,8 +372,9 @@
   "paths": [
     "contract_perms::halve"
   ],
-  "file": 33,
-  "node": 143,
+  "file": 27,
+  "module": "contract_perms",
+  "node": 156,
   "tys": [
     {
       "int": "u32"
@@ -364,7 +396,7 @@
   ],
   "terms": [
     {
-      "node": 181,
+      "node": 194,
       "ty": 3,
       "role": "prop",
       "kind": {
@@ -372,12 +404,12 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 182,
+              "node": 195,
               "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
-                  "node": 182,
+                  "node": 195,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
@@ -387,7 +419,7 @@
               }
             },
             {
-              "node": 186,
+              "node": 199,
               "ty": 2,
               "role": "term",
               "kind": {
@@ -395,7 +427,7 @@
                   "op": "add",
                   "args": [
                     {
-                      "node": 187,
+                      "node": 200,
                       "ty": 2,
                       "role": "term",
                       "kind": {
@@ -403,7 +435,7 @@
                           "op": "mul",
                           "args": [
                             {
-                              "node": 188,
+                              "node": 201,
                               "ty": 2,
                               "role": "term",
                               "kind": {
@@ -413,12 +445,12 @@
                               }
                             },
                             {
-                              "node": 191,
+                              "node": 204,
                               "ty": 2,
                               "role": "term",
                               "kind": {
                                 "model": {
-                                  "node": 191,
+                                  "node": 204,
                                   "ty": 0,
                                   "role": "runtime",
                                   "kind": {
@@ -432,12 +464,12 @@
                       }
                     },
                     {
-                      "node": 195,
+                      "node": 208,
                       "ty": 2,
                       "role": "term",
                       "kind": {
                         "model": {
-                          "node": 195,
+                          "node": 208,
                           "ty": 0,
                           "role": "runtime",
                           "kind": {
@@ -455,7 +487,7 @@
       }
     },
     {
-      "node": 205,
+      "node": 218,
       "ty": 3,
       "role": "prop",
       "kind": {
@@ -463,12 +495,12 @@
           "op": "lt",
           "args": [
             {
-              "node": 206,
+              "node": 219,
               "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
-                  "node": 206,
+                  "node": 219,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
@@ -478,7 +510,7 @@
               }
             },
             {
-              "node": 210,
+              "node": 223,
               "ty": 2,
               "role": "term",
               "kind": {
@@ -531,45 +563,45 @@
           "name": "n",
           "ty": 0,
           "mutable": false,
-          "node": 149
+          "node": 162
         },
         {
           "name": "q",
           "ty": 0,
           "mutable": false,
-          "node": 160
+          "node": 173
         },
         {
           "name": "rem",
           "ty": 0,
           "mutable": false,
-          "node": 167
+          "node": 180
         },
         {
           "name": "_",
           "ty": 4,
           "mutable": false,
-          "node": 176
+          "node": 189
         },
         {
           "name": "_",
           "ty": 5,
           "mutable": false,
-          "node": 200
+          "node": 213
         }
       ],
       "body": {
-        "node": 214,
+        "node": 227,
         "ty": 1,
         "stmts": [],
         "tail": {
-          "node": 217,
+          "node": 230,
           "ty": 1,
           "role": "runtime",
           "kind": {
             "tuple": [
               {
-                "node": 219,
+                "node": 232,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
@@ -577,14 +609,14 @@
                     "op": "div",
                     "args": [
                       {
-                        "node": 220,
+                        "node": 233,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "use": {
                             "mode": "copy",
                             "place": {
-                              "node": 220,
+                              "node": 233,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
@@ -595,7 +627,7 @@
                         }
                       },
                       {
-                        "node": 224,
+                        "node": 237,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
@@ -609,7 +641,7 @@
                 }
               },
               {
-                "node": 227,
+                "node": 240,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
@@ -617,14 +649,14 @@
                     "op": "rem",
                     "args": [
                       {
-                        "node": 228,
+                        "node": 241,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "use": {
                             "mode": "copy",
                             "place": {
-                              "node": 228,
+                              "node": 241,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
@@ -635,7 +667,7 @@
                         }
                       },
                       {
-                        "node": 232,
+                        "node": 245,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {

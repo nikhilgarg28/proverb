@@ -1,0 +1,15 @@
+//~ question: May a runtime type whose value is fixed by its logical arguments be `Fungible` and a `needs` entry?
+//~ spec: fn.contract.entries
+//~ rfc: 0080
+
+#[derive(Fungible)]
+struct Handle<a: Nat> { p: u32, ok: @(p == a) }
+
+fn read<a: Nat>() -> u32 needs(&Handle<a>) { 9 }
+
+fn main() -> u32 {
+    let h: Handle<9> = Handle { p: 9, ok: _ };
+    read<9>()
+}
+
+//~ run: main() => 9

@@ -1,0 +1,17 @@
+//~ question: Is a relation that is not symmetric rejected at its symm member?
+//~ spec: gen.std.logical.laws
+//~ rfc: 0084
+
+use std::proof::Goal;
+use std::logical::PartialEquiv;
+#[derive(Logical, Copy)]
+pub struct Lt { n: Nat }
+impl PartialEquiv for Lt {
+    logic fn equiv(a: Lt, b: Lt) -> Prop { a.n < b.n }
+    logic fn symm(a: Lt, b: Lt, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv)) //~ error[P0312]: the strategy found no proof
+    }
+    logic fn trans(a: Lt, b: Lt, c: Lt, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
+    }
+}

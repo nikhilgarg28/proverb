@@ -46,18 +46,18 @@ and are never names:
 ```
 as break const continue else enum exists extern false fn for forall if
 impl in let logic loop match move mut prop prove pub return rewrite self
-Self static struct trait true trusted type union unfold use using where
-while
+Self static struct trait true trusted try type union unfold use using
+where while
 ```
 
-`try` becomes a keyword if RFC 0002 is accepted. `export`, `import` and
+`export`, `import` and
 `interface` are reserved: they are not names, and a
 program that writes one is told the word Proverb uses instead.
 
 r[syntax.lex.contextual]
 `needs`, `gives`, `by`, `take`, `derive`, `perm`, `mod`, `crate` and
 `super` are names except in the one position where each has a meaning:
-`needs` and `gives` before `(` after a signature, `by` after `prove`,
+`needs` and `gives` before `(` after a signature, `by` after `prove` and after a rewrite's right side,
 `take` at the start of an operand, `derive` before `impl`, `perm` and
 `mod` where a declaration starts, and `crate` and `super` at the start of
 a path or in a visibility. Elsewhere each is an ordinary name.
@@ -287,7 +287,7 @@ r[syntax.pattern]
 The patterns of chapter 3 and chapter 5 are:
 
 ```
-pattern     = pattern1 (`@` (name | `_`))?             -- logic.prop.match
+pattern     = pattern1 (`@` (name | `_` | `(` list(name | `_`) `)`))?   -- logic.prop.match
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? pattern
             | `(` list(attr* pattern) `)`
@@ -297,7 +297,9 @@ pattern1    = `_` | literal | `-` number | `mut`? name
 
 `@` after a pattern names the proof of a proposition's arm
 (`logic.prop.match`); the pattern before it is a constructor of a
-proposition, which name resolution checks. An expression that is not a
+proposition, which name resolution checks. `@ (..)` with two or more names
+names the proof of each part of the arm (`logic.prop.match.parts`), and
+`@ (h)` is the one name `h`. An expression that is not a
 literal is not a pattern. Chapter 31 adds or-patterns, ranges, slices,
 constant patterns and Rust's value binding `name @ pattern`, told from a
 proof's name by what stands before the `@`.
@@ -311,21 +313,21 @@ A block and its statements are:
 block       = `{` statement* expr? `}`
 statement   = `;` | local-item
             | attr* `let` pattern receive? (`:` type)? (`=` expr)? `;`
-            | `using` pattern `=` expr `;`               -- ops.using
-            | `rewrite` expr `=>` expr (`using` expr)? `;`
+            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | attr* expr `;`
             | attr* block-like
-block-like  = if | match | while | loop | for | using | block
+block-like  = if | match | while | loop | for | using | try | block
 receive     = `#` ( name | `_` | `(` list(name | `_`) `)`
                   | `{` list(name `:` (name | `_`)) `}` )   -- fn.contract.explicit.named
 local-item  = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | const | static )
 ```
 
-Both `using` forms are today's `ops.using`. RFC 0030 proposes to replace
-them with one block form, `using (`<` K `>`)? head (`as` pattern)? block`,
-and to make `using x = e;` an error; if it is accepted, its grammar
-replaces these two productions.
+`proof` is what `ops.by` allows after `by`: a postfix expression, `_`,
+`compute` or `linear` (RFC 0086).
+
+A `using` has a body (`ops.using`, RFC 0030); `using x = e;` and a
+`using` without a body are errors.
 
 A block declares functions, structs, enumerations, unions, traits, implementations, imports,
 constants and statics, but not `extern` functions; `mod`, `type`, `prop`
@@ -368,8 +370,9 @@ match       = `match` head `{` ( attr* (name `:`)? pattern (`if` expr)? `=>` exp
                                              -- `name :` names the arm's proof, ops.match.named
 while       = `while` head block
 loop        = `loop` block
+try         = `try` block                      -- ops.try.block
 for         = `for` pattern `in` head block
-using       = `using` pattern `=` head block
+using       = `using` (`<` pattern `>`)? head (`as` pattern)? block   -- ops.using, ops.using.as, ops.using.key
 path        = `::`? (name | `self` | `Self` | `crate` | `super`) generic-args?
               (`::` (name | `Self`) generic-args?)*
 ```

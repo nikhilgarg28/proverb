@@ -1,0 +1,7 @@
+//~ question: Does opening a proposition use checked equality transport?
+//~ spec: logic.unfold.open, logic.eq.replace
+
+use std::proof::Goal;
+
+logic fn le(a: Nat, b: Nat) -> Prop { a <= b }
+logic fn reflexive(n: Nat) -> @(le(n,n)) { prove!(_) by |g: Goal| g.open(names!(le)).check() }

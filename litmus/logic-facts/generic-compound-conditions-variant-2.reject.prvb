@@ -1,0 +1,4 @@
+//~ question: Do generic compound conditions keep earlier named values and check `||` proofs (a program with `no`)?
+//~ spec: logic.facts.flow.named, logic.prop.forms
+
+logic fn no(p:Prop,q:Prop)->@(p || q) { _ } //~ error[P0312]: no fact in scope proves what this needs

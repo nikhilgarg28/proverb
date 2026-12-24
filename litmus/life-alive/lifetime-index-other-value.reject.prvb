@@ -1,0 +1,12 @@
+//~ question: Is a logic fn's lifetime index, written as a parameter, kept apart from its other arguments?
+//~ spec: life.types, types.logical.opaque
+
+use std::proof::Goal;
+use std::lifetime::Lifetime as Key;
+
+logic fn keep<k: Key>(other: Key) -> Key { k }
+
+logic fn law(k: Key, other: Key) -> @(keep<k>(other) === other) {
+    let known: @(keep<k>(other) === k) = prove!(_) by |g: Goal| g.search(names!(keep));
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}

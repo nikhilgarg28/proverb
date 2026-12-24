@@ -3,7 +3,8 @@
   "paths": [
     "logic_functions::S"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_functions",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -34,7 +35,8 @@
     "logic_functions::cases",
     "logic_functions::S"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_functions",
   "node": 23,
   "tys": [
     {
@@ -68,12 +70,6 @@
     },
     {
       "proof": 5
-    },
-    {
-      "proof": 6
-    },
-    {
-      "proof": 7
     }
   ],
   "terms": [
@@ -177,14 +173,7 @@
               "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 114,
-                  "ty": 0,
-                  "role": "term",
-                  "kind": {
-                    "local": 0
-                  }
-                }
+                "local": 0
               }
             },
             {
@@ -203,12 +192,6 @@
       }
     },
     {
-      "node": 126,
-      "ty": 1,
-      "role": "prop",
-      "kind": "hole"
-    },
-    {
       "node": 151,
       "ty": 1,
       "role": "prop",
@@ -221,14 +204,7 @@
               "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 114,
-                  "ty": 0,
-                  "role": "term",
-                  "kind": {
-                    "local": 0
-                  }
-                }
+                "local": 0
               }
             },
             {
@@ -245,12 +221,6 @@
           ]
         }
       }
-    },
-    {
-      "node": 159,
-      "ty": 1,
-      "role": "prop",
-      "kind": "hole"
     },
     {
       "node": 112,
@@ -328,18 +298,18 @@
         },
         {
           "name": "h",
-          "ty": 8,
+          "ty": 7,
           "mutable": false,
           "node": 152
         }
       ],
       "body": {
         "node": 109,
-        "ty": 10,
+        "ty": 8,
         "stmts": [],
         "tail": {
           "node": 112,
-          "ty": 10,
+          "ty": 8,
           "role": "runtime",
           "kind": {
             "match": {
@@ -366,7 +336,7 @@
                   "guard": null,
                   "body": {
                     "node": 126,
-                    "ty": 7,
+                    "ty": 3,
                     "role": "runtime",
                     "kind": {
                       "block": {
@@ -432,7 +402,7 @@
                   "guard": null,
                   "body": {
                     "node": 159,
-                    "ty": 9,
+                    "ty": 4,
                     "role": "runtime",
                     "kind": {
                       "block": {
@@ -462,7 +432,7 @@
                               },
                               "proof": {
                                 "node": 174,
-                                "ty": 8,
+                                "ty": 7,
                                 "role": "proof",
                                 "kind": {
                                   "local": 5
@@ -499,7 +469,8 @@
     "logic_functions::S",
     "logic_functions::cases"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_functions",
   "node": 186,
   "tys": [
     {
@@ -842,7 +813,8 @@
     "logic_functions::through",
     "logic_functions::S"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_functions",
   "node": 290,
   "tys": [
     {

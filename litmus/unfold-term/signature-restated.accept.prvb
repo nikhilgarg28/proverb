@@ -11,14 +11,16 @@ impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
-        if b.n === 0 { item === None && a === b }
+        if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
     }
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }
     logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
-        -> @(unfold!(Self::within(o, a))) { _ }
+        -> @(unfold!(Self::within(o, a))) {
+        if decide!(b.n === 0) { _ } else { _ }
+    }
     fn next(&mut self) -> (item: Option<usize>)
         needs(&())
         gives(@(unfold!(Self::step(self, item, final!(self)))))

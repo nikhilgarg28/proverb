@@ -1,0 +1,15 @@
+fibonacci cranelift dev b190cb7a4b2b 144
+fibonacci llvm dev 784c89f3eb93 144
+fibonacci llvm release e1a4416a5f21 144
+collatz cranelift dev 7f70108652e5 3142
+collatz llvm dev 7202ab23412d 3142
+collatz llvm release 225a0139c72f 3142
+ackermann cranelift dev 6192072bcfcd 125
+ackermann llvm dev fb3efb65fdfc 125
+ackermann llvm release 377d38ac8f65 125
+generic cranelift dev b5ab0e7c072b 42
+generic llvm dev 138f91f055a8 42
+generic llvm release dce43403430c 42
+overflow cranelift dev ccffb0d859ce SIGABRT
+overflow llvm dev d6b0ab991df0 SIGABRT
+overflow llvm release ae3774aa6726 SIGABRT

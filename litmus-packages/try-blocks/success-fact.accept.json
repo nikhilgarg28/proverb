@@ -1,5 +1,5 @@
 {
-  "question": "Does the standard mapping lemma expose the success payload fact after question mark?",
+  "question": "After ?, is it known that the operand was the success value and not the failure?",
   "spec": [
     "ops.try.fact",
     "ops.try.standard"
@@ -7,6 +7,7 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::{Try, TryView};\nfn f(input: Option<u32>) -> Option<u32> {\n    let before = snap(input);\n    let mapping = Option<u32>::try_view(before);\n    let x = input?;\n    let known: @(match before { Some(v) => v === snap(x), None => false }) = _;\n    Some(x)\n}\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(input: Option<u32>) -> Option<u32> {\n    let before = model!(input);\n    let x = input?;\n    let _known: @(before === Some(x)) = _;\n    let _not_none: @(!(before === None)) = _;\n    Some(x)\n}\n"
   }
 }

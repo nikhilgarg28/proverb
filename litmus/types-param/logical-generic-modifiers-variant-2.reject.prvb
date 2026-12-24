@@ -1,0 +1,4 @@
+//~ question: Are logical generic modifiers and defaults kept, and is it rejected when `= Nat` is written as `+ !Discard`?
+//~ spec: types.param.logical, gen.trait.default
+
+logic fn identity<A: Logical + Copy + !Discard>(value: A) -> A { value } //~ error[P0010]: a bound cannot require the absence of a trait

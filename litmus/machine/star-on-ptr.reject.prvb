@@ -1,0 +1,17 @@
+//~ question: Is `*` on a `Ptr` rejected, even with its Grant in scope?
+//~ spec: ptr.borrow
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant, New, Heap};
+use std::perm::Abort;
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<u32>();
+    let g = init(p, g, 7);
+    let n = *p; //~ error[P0225]: `Deref`
+    let (_v, g) = take(p, g);
+    free(p, g, b);
+    n
+}
+
+//~ if-run: reads memory through a bare address, with no permission saying whose it is

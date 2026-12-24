@@ -1,0 +1,59 @@
+error[P0255]: this statement is never reached
+ --> example/main.prvb:3:48
+  |
+3 | pub fn after_return(x: u32) -> u32 { return x; x }
+  |                                      --------- this never finishes
+  |                                                ^ control never gets here
+help: remove the statements after it
+
+error[P0255]: this statement is never reached
+ --> example/main.prvb:6:5
+  |
+5 |     if x > 1 { return 1; } else { return 2; }
+  |     ----------------------------------------- this never finishes
+6 |     let y = 3u32;
+  |     ^^^^^^^^^^^^^ control never gets here
+help: remove the statements after it
+
+error[P0255]: this statement is never reached
+  --> example/main.prvb:10:19
+   |
+10 |     loop { break; let z = 1u32; }
+   |            ------ this never finishes
+   |                   ^^^^^^^^^^^^^ control never gets here
+help: remove the statements after it
+
+warning[W0003]: `z` is never used
+  --> example/main.prvb:10:23
+   |
+10 |     loop { break; let z = 1u32; }
+   |                       ^ unused name
+help: begin the name with `_`, or remove it
+   |
+10 |     loop { break; let _z = 1u32; }
+
+error[P0255]: this statement is never reached
+  --> example/main.prvb:13:38
+   |
+13 | pub fn after_loop() -> u32 { loop {} 5 }
+   |                              ------- this never finishes
+   |                                      ^ control never gets here
+help: remove the statements after it
+
+error[P0255]: this statement is never reached
+  --> example/main.prvb:16:5
+   |
+15 |     match b { true => return 1, false => return 2 }
+   |     ----------------------------------------------- this never finishes
+16 |     6
+   |     ^ control never gets here
+help: remove the statements after it
+
+error[P0255]: this statement is never reached
+  --> example/main.prvb:18:46
+   |
+18 | logic fn in_logic(n: Nat) -> Nat { return n; n }
+   |                                    --------- this never finishes
+   |                                              ^ control never gets here
+help: remove the statements after it
+

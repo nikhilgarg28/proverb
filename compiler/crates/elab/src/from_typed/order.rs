@@ -1,0 +1,292 @@
+//! Stable admission order for named declarations. Only names produced in
+//! this batch block a declaration. The kernel still checks every result.
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+struct Name {
+    remaining: usize,
+    users: Vec<usize>,
+}
+
+/// Items are indexed in priority order. A name becomes available when
+/// its producers have been submitted (sorting) or when admission reports
+/// it as defined or failed (proof search).
+pub(super) struct AdmissionOrder {
+    names: BTreeMap<String, Name>,
+    ready: BTreeSet<usize>,
+    blocked: Vec<Option<usize>>,
+    fallback: usize,
+    left: usize,
+}
+
+impl AdmissionOrder {
+    pub(super) fn new<'a>(names: impl Iterator<Item = &'a str>, fallback: usize) -> Self {
+        let mut producers = BTreeMap::<String, Name>::new();
+        for name in names {
+            producers.entry(name.to_owned()).or_default().remaining += 1;
+        }
+        Self {
+            names: producers,
+            ready: BTreeSet::new(),
+            blocked: Vec::new(),
+            fallback,
+            left: 0,
+        }
+    }
+
+    pub(super) fn push(&mut self, uses: BTreeSet<&str>) {
+        let index = self.blocked.len();
+        let mut count = 0;
+        for used in uses {
+            if let Some(entry) = self.names.get_mut(used) {
+                entry.users.push(index);
+                count += 1;
+            }
+        }
+        self.left += 1;
+        self.blocked.push(Some(count));
+        if count == 0 {
+            self.ready.insert(index);
+        }
+    }
+
+    /// Keep the old cycle tie break for invalid inputs. Proof search
+    /// starts with the first pending proof, then wraps if only already
+    /// elaborated definitions remain. Admission diagnoses the cycle.
+    pub(super) fn next(&mut self) -> Option<usize> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let index = self.ready.pop_first().unwrap_or_else(|| {
+            loop {
+                if self.fallback == self.blocked.len() {
+                    self.fallback = 0;
+                }
+                if self.blocked[self.fallback].is_some() {
+                    break self.fallback;
+                }
+                self.fallback += 1;
+            }
+        });
+        self.blocked[index] = None;
+        Some(index)
+    }
+
+    pub(super) fn resolve(&mut self, name: &str) {
+        // Generated equations need not be in this batch. An admission
+        // failure can also be reported for a definition we already saw.
+        let Some(entry) = self.names.remove(name) else {
+            return;
+        };
+        for user in entry.users {
+            // An item used to break a cycle is already out.
+            if let Some(count) = &mut self.blocked[user] {
+                *count -= 1;
+                if *count == 0 {
+                    self.ready.insert(user);
+                }
+            }
+        }
+    }
+}
+
+/// Trait interfaces observe complete rounds in source order. If a cycle
+/// stalls the pass, try all remaining declarations once in source order.
+/// As in the source scan, a ready declaration retires its entire name.
+pub(super) fn rounds<T: Copy>(
+    items: &[T],
+    name: impl Fn(&T) -> &str,
+    uses: impl Fn(&T) -> BTreeSet<&str>,
+) -> Vec<T> {
+    let mut order = AdmissionOrder::new(items.iter().map(&name), 0);
+    for item in items {
+        order.push(uses(item));
+    }
+    let mut sorted = Vec::with_capacity(items.len());
+    while !order.ready.is_empty() {
+        let start = sorted.len();
+        for i in std::mem::take(&mut order.ready) {
+            let item = items[i];
+            if order.names.contains_key(name(&item)) {
+                sorted.push(item);
+            }
+        }
+        for item in &sorted[start..] {
+            order.resolve(name(item));
+        }
+    }
+    if !order.names.is_empty() {
+        sorted.extend(
+            items
+                .iter()
+                .filter(|item| order.names.contains_key(name(item)))
+                .copied(),
+        );
+    }
+    sorted
+}
+
+/// Take the first unblocked item in source order. Duplicate producers
+/// block a name until the last one is submitted.
+pub(super) fn ordered<T>(
+    items: Vec<T>,
+    name: impl Fn(&T) -> &str,
+    uses: impl Fn(&T) -> BTreeSet<&str>,
+) -> Vec<T> {
+    let mut order = AdmissionOrder::new(items.iter().map(&name), 0);
+    for item in &items {
+        order.push(uses(item));
+    }
+    let mut sorted = Vec::with_capacity(items.len());
+    let mut items: Vec<_> = items.into_iter().map(Some).collect();
+    while let Some(index) = order.next() {
+        let item = items[index].take().unwrap();
+        let entry = order.names.get_mut(name(&item)).unwrap();
+        entry.remaining -= 1;
+        if entry.remaining == 0 {
+            order.resolve(name(&item));
+        }
+        sorted.push(item);
+    }
+    sorted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn interface_rounds_match_source_scan_on_every_four_node_graph() {
+        let names = ["a", "b", "c", "d"];
+        for edges in 0..=u16::MAX {
+            let mut pending = vec![0usize, 1, 2, 3];
+            let uses = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let actual = rounds(
+                &pending,
+                |&i| names[i],
+                |&i| (0..4).filter(|&j| uses(i, j)).map(|j| names[j]).collect(),
+            );
+            let mut expected = Vec::new();
+            while !pending.is_empty() {
+                let start = expected.len();
+                expected.extend(
+                    pending
+                        .iter()
+                        .copied()
+                        .filter(|&i| pending.iter().all(|&j| !uses(i, j))),
+                );
+                if expected.len() == start {
+                    expected.extend(pending);
+                    break;
+                }
+                pending.retain(|i| !expected[start..].contains(i));
+            }
+            assert_eq!(actual, expected, "graph {edges:016b}");
+        }
+        let items = [("a", "b"), ("a", "base"), ("b", "a"), ("a", "external")];
+        assert_eq!(
+            rounds(&items, |i| i.0, |i| BTreeSet::from([i.1])),
+            [items[1], items[3], items[2]]
+        );
+    }
+
+    #[test]
+    fn every_four_node_graph_matches_first_ready_including_cycles() {
+        let names = ["a", "b", "c", "d"];
+        for edges in 0..=u16::MAX {
+            let mut pending = vec![0usize, 1, 2, 3];
+            let actual = ordered(
+                pending.clone(),
+                |&i| names[i],
+                |&i| {
+                    (0..4)
+                        .filter(|j| edges & (1 << (4 * i + j)) != 0)
+                        .map(|j| names[j])
+                        .collect()
+                },
+            );
+            let mut expected = Vec::new();
+            while !pending.is_empty() {
+                let next = pending
+                    .iter()
+                    .position(|&i| pending.iter().all(|&j| edges & (1 << (4 * i + j)) == 0))
+                    .unwrap_or(0);
+                expected.push(pending.remove(next));
+            }
+            assert_eq!(actual, expected, "graph {edges:016b}");
+        }
+    }
+
+    #[test]
+    fn duplicate_names_and_external_uses() {
+        let a = ("a", "b");
+        let b = ("b", "external");
+        let c = ("c", "b");
+        let d = ("b", "e");
+        let e = ("e", "external");
+        assert_eq!(
+            ordered(vec![a, b, c, d, e], |i| i.0, |i| BTreeSet::from([i.1])),
+            [b, e, d, a, c]
+        );
+    }
+
+    #[test]
+    fn long_reverse_chain_visits_each_term_once() {
+        let nodes: Vec<_> = (0..10_000)
+            .map(|i| (i.to_string(), (i + 1).to_string()))
+            .collect();
+        let visited = Cell::new(0);
+        let result = ordered(
+            nodes,
+            |i| &i.0,
+            |i| {
+                visited.set(visited.get() + 1);
+                BTreeSet::from([i.1.as_str()])
+            },
+        );
+        assert_eq!(visited.get(), result.len());
+        for (i, node) in result.iter().rev().enumerate() {
+            assert_eq!(node.0, i.to_string());
+        }
+    }
+
+    #[test]
+    fn proof_search_publishes_generated_and_failed_names_once() {
+        // ordinary a, b, c followed by pending p, q
+        let mut order = AdmissionOrder::new(["a", "b", "c", "p", "q"].into_iter(), 3);
+        order.push(BTreeSet::from(["b", "p"]));
+        order.push(BTreeSet::from(["q"]));
+        order.push(BTreeSet::from(["a"]));
+        order.push(BTreeSet::new());
+        order.push(BTreeSet::new());
+        assert_eq!(order.next(), Some(3));
+        order.resolve("p");
+        order.resolve("p");
+        order.resolve("unrelated");
+        order.resolve("b");
+        assert_eq!(order.next(), Some(0));
+        order.resolve("a");
+        assert_eq!(order.next(), Some(2));
+        order.resolve("c");
+        assert_eq!(order.next(), Some(4));
+        order.resolve("q");
+        assert_eq!(order.next(), Some(1));
+        order.resolve("b");
+        assert_eq!(order.next(), None);
+    }
+
+    #[test]
+    fn cycle_tries_pending_proof_first_then_wraps_without_panicking() {
+        let mut order = AdmissionOrder::new(["a", "b", "pending"].into_iter(), 2);
+        order.push(BTreeSet::from(["b"]));
+        order.push(BTreeSet::from(["a"]));
+        order.push(BTreeSet::from(["a"]));
+        for (index, name) in [(2, "pending"), (0, "a"), (1, "b")] {
+            assert_eq!(order.next(), Some(index));
+            order.resolve(name);
+        }
+        assert_eq!(order.next(), None);
+    }
+}

@@ -1,0 +1,4 @@
+//~ question: Do recursive propositions check positive layers without assuming inhabitants (another program)?
+//~ spec: logic.prop.decl, logic.prop.build
+
+prop Bad(p: Prop) { Step => { Bad(Bad(p)) } } //~ error[P0239]: `Bad` cannot appear in its own arguments in the condition of `Bad::Step`

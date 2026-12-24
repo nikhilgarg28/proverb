@@ -63,7 +63,10 @@ independently of shared numeric representation: `int(w, sign, size)` marks
 whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
 distinct types (each may have its own implementation of a trait) with one
 layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
-value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
+value whose snapshot is that value, a `Nat`, with the proof that it is at
+most `0x10FFFF` and either at most `0xD7FF` or at least `0xE000`.
+A character constant carries a decided proof of both conditions. Its model is the value,
+the snapshot's first part. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -74,20 +77,23 @@ permission type and never mentions a permission variable, except to read
 its snapshot.
 
 Two terms are the core's own, because they read the snapshot encoding.
-`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
-type `R`: each arm `ai`, in variant order, is a function of the variant's
-payload components to `R`. `model t : R` is the structural model
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into
+`R`, a function of the enum's snapshots to types: each arm `ai`, in
+variant order, is a function of the variant's payload components to `R`
+at the snapshot made of them, and the case analysis is of type `R t`. A
+result of one type for every value is `fun _ => A`; a proof by cases on a
+run-time value is one where `R` is a proposition about it. `model t : R` is the structural model
 ([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
 struct or enum, as a value of `R`, an inductive type whose constructors
 are the variants in order (one for a struct), each taking the models of
-the variant's fields: an integer's value, any other scalar itself, a
+the variant's fields: an integer's or character's value, any other scalar itself, a
 nested struct or enum's model at the constructor's field type. Elaboration
 declares that inductive type for each struct and enum whose model it
 represents. The shape of `t` is read from `L`, or for a variable the term
 binds, from the binder's snapshot type.
 
 r[core.syntax.steps]
-A permission step `g` is one of: the deed rules; the construction or
+A permission step `g` is one of: the share rules; the construction or
 taking apart of a logical struct or enum that contains a permission; the
 construction of a logical trait value (core.any.construct); `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
@@ -151,7 +157,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
                                               hold the place an accessor call yields; y.. are its facts on entry
     | release x -> (z..); s                   end the hold x; z.. are the `final` facts of a `&mut` accessor
-    | enter v := f(&x) -> (y..); s            enter the scope of the held place x (core.check.enter)
+    | enter v := f(M x) -> (y..); s           enter the scope of the held place x; M is & or &mut (core.check.enter)
 
 r ::= o                                       a moved or copied value, or a constant
     | op(o..; t..)                            a primitive operation; t.. are its proof arguments
@@ -194,6 +200,9 @@ and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
+signature binds each name once: its type and logical parameters, its
+parameters, its `needs`, its result and its `gives` have names apart, and so
+do a trait's parameters and those of its members. A
 function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
@@ -222,9 +231,17 @@ So a trait member's `&Self::N` entry is compared with an implementation's
 own entry after `Self` and `N` are replaced: with `N = Abort` it is the
 permission `Abort`, and with `N = ()` the unit value.
 
+A `gives` entry may be declared over a runtime type in the same way, and
+settles the same way once the type parameters are replaced: `Scope::enter`
+gives `Self::Held<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
+what the components hold for a tuple of scopes
+([perm.tuple](08-permissions.md)). An opaque `gives` entry is a new
+`held T` in `L`, consumed as an opaque `needs` entry is.
+
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
-functions and trusted declarations; logic functions and logical types;
+functions and trusted declarations; logic functions, logical types and
+declared propositions;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
 and statics. The kernel admits the logical types and definitions in
@@ -247,14 +264,18 @@ r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
 bound to the prelude's by language item: the logical types `List`
 (language item `list`, the twin of array and slice contents) and `Asset`
-(`asset`), the trait `Charter` (`charter`) with its interface, and the
-trusted deed rules (`deed.create` and the others). `D` records each such
+(`asset`), the proposition `Or` (`or`, the twin of the prelude's
+disjunction), the trait `Charter` (`charter`) with its interface, and the
+trusted share rules (`share.create` and the others). `D` records each such
 declaration, as written, with the name of the prelude declaration it is
 bound to. Each must be the prelude's declaration of that name, or the
 program is rejected at it. "Be" means the same terms, compared as written:
 binders are by position, so the names of bound variables do not matter,
-and universe levels, constructor names and their order must match. A
-logical type has the same parameters, type and constructors; a trusted
+and universe levels, constructor names and their order must match, except
+that a proposition's arms are the prelude's constructors by position. A
+logical type has the same parameters, type and constructors; a proposition
+has the same parameters and, arm by arm, the same witnesses and condition;
+a trusted
 rule has the same signature, its logical arguments, `needs` and `gives`
 renamed in order; a trait has the same interface, parameters, indices,
 associated types, supertraits and members. Every use names the prelude's
@@ -263,7 +284,7 @@ Only `std` declares language items (RFC 0018), so only `std` is bound.
 
 r[core.check.reserved]
 Some prelude inductive types are reserved to the prelude: `Asset`, which
-only the deed rules supply. A program may name such a type, but no term or
+only the share rules supply. A program may name such a type, but no term or
 definition of the program names its constructors or its recursor; the
 kernel admits them for the prelude and refuses them in a program. So no
 term outside the prelude builds a value of the type or takes one apart.
@@ -316,6 +337,9 @@ c ::= t                 whole: t is a term of type Snap T describing the value
 
 `G` also records each hold in force: its name, the place or the accessor
 arguments it holds, and the mode ([core.check.hold](#checking-statements)).
+For a hold a scope was entered through it records the `exit` function and
+its key, and whether that function has been called
+([core.check.enter.pinned](#checking-statements)).
 
 A place is *whole* when its content is a term.
 
@@ -347,7 +371,7 @@ the loss of a place that `end` or `move` accounts for.
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
 things in different homes. `PointsTo<T>(a, f)` is the right to reach the
-cell at `a`; it is in `L` or in a place like any deed. What the stored
+cell at `a`; it is in `L` or in a place like any share. What the stored
 value holds is in the cell. `init` moves it there from the value passed in;
 `take` moves it out with the value returned; `abandon` moves it into the
 `Held` returned. Splitting and joining fractions of `PointsTo` move
@@ -435,8 +459,8 @@ D; J; G1[p -> t]; L1 |- s : R
 D; J; G; L |- p := r; s : R
 ```
 
-Assignment never drops. Elaboration writes the drop of an old value before
-it.
+Assignment never drops. Elaboration takes the old value out of `p` before
+the write and drops it after ([mach.assign](82-proposed-machine-model.md)).
 
 r[core.check.unpack]
 
@@ -513,7 +537,7 @@ pack p using (t..)   leaves  G[p -> S { fi = ti }]
 ```
 
 `pack` gathers the fields' holdings back into the place. It is the inverse
-of `unpack`, so opening a struct, taking a deed out, putting it back and
+of `unpack`, so opening a struct, taking a share out, putting it back and
 packing leaves exactly the permissions there were at the start.
 
 `pack` is the only place where the index equalities of
@@ -546,15 +570,22 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   parameters replaced by argument terms, each `final x` replaced by the
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
-- A function that implements `Scope::enter` or `Scope::exit` is not called
+- A function that implements `enter` or `exit` of `Scope` or `ScopeMut` is not called
   this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
 A function's first `gives` entries may be its *logical results*: logical
 values it gives ahead of its result, as `begin_shared` gives the fresh
 `key` of the reference it returns. A call binds them first, and the result's
-type and the later entries may name them. Only a trusted function, which
-has no body, has logical results.
+type and the later entries may name them. Any function may have them,
+trusted or with a body ([fn.result.logical](04-functions.md)). They come
+before every other `gives` entry, none is a permission, and an accessor
+has none.
+
+Elaboration makes the first parts of a result list the logical results: the
+longest run of parts whose type is logical and is neither a permission nor
+a proof, the last part always excepted. An implementation's method has as many as its trait's
+declaration, whatever types it chooses.
 
 r[core.check.call.part]
 A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
@@ -620,10 +651,13 @@ place `p` may meet are forgotten ([core.check.case](13-core.md)). It never
 drops: the old value, with everything `Held<T>` lists of it, is the result,
 owned by the target of the `:=` ([core.ctx.own](13-core.md)).
 
-Elaboration writes a place this way, and only this way, when the place is
-not a local or a field path of one: an element, a place under an element,
-and a payload. A local or a field path of one is moved out and assigned as
-before ([core.check.assign](13-core.md)).
+Elaboration writes a place that holds a value this way, and drops the old
+value it yields afterwards ([mach.assign](82-proposed-machine-model.md)).
+An element, a place under an element and a payload are written in no other
+way. A local or a field path of one is assigned with `:=`
+([core.check.assign](13-core.md)) when it is moved-out, when its old value
+is plain and so has no drop, or when some of its fields are moved out: the
+fields still in it are then moved to temporaries first.
 
 ```
 o has type T' and value t under G, L, leaving G1, L1     T' converts to T
@@ -675,14 +709,14 @@ retained remainder and establishes the parents' types and invariants as
 its yielded content; each mutable result supplies its final content.
 Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
-component cannot release the parent or establish its final facts. No
-permission pinned to `x` remains in `L`
+component cannot release the parent or establish its final facts. A hold
+that was entered has been exited
 ([core.check.enter.pinned](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
-[core.check.accessor.pass](#checking-statements) allows. The holds in force
-are part of the state that must agree across the jumps to one join point
+[core.check.accessor.pass](#checking-statements) allows. The holds in force,
+with everything `G` records of each, are part of the state that must agree across the jumps to one join point
 and the `continue`s of one loop ([core.check.join](#checking-statements)):
 a hold may span a merge or an iteration, and is released on every path.
 
@@ -700,27 +734,63 @@ by [core.check.release](#checking-statements).
 r[core.check.enter]
 `enter v := f(&x) -> (ys)` calls `f`, which must be the function an
 implementation of the trait `Scope` ([ops.using](06-operations.md))
-names for `enter`, for the type of `x`. `x` must be a name bound by a hold
-of mode `&`, and the hold must not have been entered before. `v` is bound to
-the runtime result, and `ys` to the key and the deed, as for a call. A
-function that implements `Scope::enter` is called only by `enter`. That the
+names for `enter`, for the type of `x`; for the trait `ScopeMut` it is
+written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)).
+`x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`,
+and the hold must not have been entered before. `x` is used as an argument
+of that mode is: no hold in force may conflict with it
+([core.check.hold](#checking-statements)), so a hold of `x`, or of a place
+that overlaps it, taken before the entry must have been released. `v` is bound to
+the runtime result, and `ys` to the key and the share, as for a call. A
+function that implements `enter` of either trait is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
-([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
+([life.rules](10-lifetimes.md) for lending), not of the names `ys`. The
+built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is
+checked by `core.check.enter.tuple`.
+
+r[core.check.enter.exclusive]
+`enter v := f(&mut x) -> (ys)`, with `f` an implementation's
+`ScopeMut::enter`, passes `x` by `&mut`: its content becomes a fresh
+variable, which is the `final` value the entry's `gives` may mention
+([core.check.call](#checking-statements)). From the entry to the exit, `x`
+is itself held by `&mut`, so no statement reads, writes, holds or enters
+it or a place that overlaps it. The exit is called with `&mut x`, which
+gives `x` another fresh content: the scope may have written the place at
+any time before. `release x` then gives the held place that content, as
+for any hold of mode `&mut`.
+
+r[core.check.enter.tuple]
+The implementation of [gen.scope.tuple](07-generics.md) is built in: its
+`enter` and `exit` have no core body. `enter v := f(&x) -> (ys)` with `f`
+its `enter` is checked as the `enter` of each component of `x`, in order,
+on the component places of the hold `x`; `v` is the tuple of their results
+and `ys` the tuple of their keys, the tuple of what they hold, and the
+facts each component's `enter` gives, in order, which together are the
+tuple's `entered` ([gen.scope.tuple](07-generics.md)). Its `exit`
+is checked as each component's `exit`, in reverse order, each with the
+component of the permission it is passed. When types are known, elaboration may emit
+the components' enters and exits directly, which this rule makes
+equivalent. A `using` head that mixes `Scope` and `ScopeMut` is no tuple
+scope, and is always emitted that way: one hold for each component, then
+one entry through each hold.
 
 r[core.check.enter.pinned]
-The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
-by `&` or `&mut`. It is passed by value only to the function the same
-implementation names for `exit`, called with `&x`, and that is the only way
-a function implementing `Scope::exit` is called. It is never an argument of
-a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
-place. `release x` requires that it has been passed to `exit`.
+An entry records in the hold `x` the function the same implementation names
+for `exit`, at the key that `enter` returned. A function implementing
+`exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or
+`exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was
+entered and has not been exited, and only when it is the function that `x`
+recorded, at the same key. `o` is passed by value, moved or, where its type
+is `Copy`, copied, so its type is the permission `Held` at that key
+([core.check.call](#checking-statements)). The call marks `x` as exited, and
+`release x` requires that.
 
-The rule is stricter than "the permission is back before the scope ends".
-A helper that takes it by value and gives it back is rejected; a helper
-that borrows it is accepted. That is deliberate: the checker never follows
-the permission through calls, fields or other values, and `exit` is the
-only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is a deed
+The permission that `enter` gives is otherwise an ordinary value: it may be
+moved, stored, joined and passed to calls. The core does not require that
+`exit` is passed the very permission that `enter` gave. `Held` is
+`Fungible` for every scope ([ops.using](06-operations.md)), so no contract
+can tell two permissions of its type apart. The core does not know what the
+permission is; for a lending scope it is `Alive(k)`
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -824,9 +894,16 @@ obligation at each caller, justifies that restoration.
 r[core.check.return]
 `return (o; t..)` checks the owned result against its declared type and
 requires every `&mut` parameter place to be whole, every local, including
-each parameter taken by value, to be moved-out or plain, every linear
-variable in `L` to be used, and no hold to be in force. Its `t..` check
-against `gives` with each `final x` replaced by the current content of `x`.
+each parameter taken by value, to be in a state that `end` accepts
+([core.check.end](#checking-statements)), every linear variable in `L` to
+be used, and no hold to be in force. The `self` of a `drop` is not such a
+local; [core.check.drop-def](#checking-statements) says what a return needs
+of it. The `t..` check against `gives` with each `final x` replaced by the
+current content of `x`.
+When the function has logical results, the first of `t..` are terms for
+them, in order, which elaboration writes: each is checked at its type with
+the earlier ones in place, and the result's type and the later entries are
+checked with all of them in place.
 `return places (p..; t..)` is only for an accessor. It checks the declared
 component modes, origins and complete restoration by
 [core.check.accessor-def](#checking-statements) and
@@ -847,7 +924,9 @@ already be moved-out. The return rule for `&mut` parameters does not apply
 to `self` here. An open place whose every field is moved-out is
 moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
-without runtime cleanup; nonplain fields retain their obligations.
+without runtime cleanup; nonplain fields retain their obligations. Neither
+holds for an open place other than `self` whose type implements `Drop`:
+that one does not end ([core.check.end](#checking-statements)).
 
 r[core.check.abort]
 `abort &k` requires a permission `k` in `L` of the root type `Abort`
@@ -866,6 +945,9 @@ r[core.check.end]
 force on `x` or a part of it. It also accepts an open place whose enclosing
 obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
+So does an open place, `x` or one inside it, whose type implements `Drop`:
+its `drop` takes the whole value (`values.open.owned`), so the place must
+be made whole and then dropped or moved out.
 
 r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. No
@@ -878,7 +960,7 @@ mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
 exact. A comparison's result's value is its decider applied to the
-operands' models, a `Bool` that is `true` exactly when the comparison
+operands' models (a `char`'s scalar value), a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
@@ -907,7 +989,10 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter. Any other wrapping
+too, its fit following from its proof parameter. The separate `char_code` primitive takes a `char` and returns a
+`u32` with the same scalar value. Its fit follows from the upper bound in
+the snapshot. The inverse `char_from` takes a `u32` and a proof of both
+scalar conditions and returns the character with that value. Any other wrapping
 conversion keeps the low `W` bits of the source's two's complement, read
 in the target's signedness: to an unsigned type, the source's bits at the
 wider of the two widths (the prelude's `Int.toBits` for a signed source)
@@ -1005,7 +1090,13 @@ taking the type it matches and each of their bounds holding there; every
 `a` occurs in the head. Two implementations of one trait whose heads unify,
 with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
-then the member's own parameters. A trait may take logical indices
+then the member's own parameters. The names of its parameters, logical ones
+included, and of its results are its own: its signature is compared with the
+member's with the member's names replaced by them, all at once, in types, `needs`
+and `gives` alike. It has as many logical results as the member. What is put
+in for `Self`, a parameter or an associated type belongs to the place that
+gives it: a name in it is never taken for one that the member's signature
+binds, though they be spelled the same. A trait may take logical indices
 (`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
 names the trait's indices with the trait (`I<T, U..; t..>::m`). An
 implementation is selected by types alone: its head's indices take no part
@@ -1019,7 +1110,9 @@ bound it has. Each function an implementation names takes `i..` first among
 its logical parameters. A trait's supertraits are implemented for every type
 that implements it: an implementation of `I` for `T` is accepted only where
 each supertrait of `I` holds for `T` under the implementation's own
-parameters and bounds, and no trait is its own supertrait. A member with a
+parameters and bounds, and no trait is its own supertrait. A trait
+lists which of its associated types are Copy: a projection of one is
+Copy, and an implementation's type for it must be Copy (gen.assoc.copy). A member with a
 default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; `Self` there may be
 linear, since any type may implement the trait, so the body never drops a
@@ -1029,13 +1122,18 @@ A trait's logical members are its interface, a family of types over the
 receiver's model type, the model types of the trait's arguments and of its
 associated types, in that order: in logic a run-time value is its model
 ([types.logical.model.structural](02-types.md)), so an integer is seen as
-`Nat` or `Int`, any other scalar and a logical type as themselves, and a
+`Nat` or `Int`, a character to its scalar value in `Nat`, any other scalar and a logical type as themselves, and a
 struct or enum as the inductive type its declaration names as its model
 (the one `model t : R` reads into, at its type arguments' models). A type
 parameter `a`, and an associated type of one, brings three logical
 variables: its snapshot type `a`, its model type `a::model`, and the model
 function `a::model_of : a -> a::model`; logic reads a value of `a` as
-`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`a::model_of` of its snapshot. An associated type with logical parameters
+of its own (`type Inside<k: Self::Key>`) is a family over them: each of its
+three variables is a function of its indices, and an index is a logical
+value, of its type's model type, as the interface takes it and as a
+logical result of that type is bound; an implementation's type for it is
+checked as the same family. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
 `Nat`. A logical field of a struct may have the model type `a::model` of
@@ -1136,7 +1234,7 @@ The remaining forms step as follows.
 | A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
 | `hold x = M p` | Bind `x` to the address of `p` |
 | `hold x = f(..)` | Call the accessor; bind `x` to the address it returns |
-| `enter v := f(&x)` | A call |
+| `enter v := f(&x)`, `enter v := f(&mut x)` | A call |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
@@ -1167,7 +1265,7 @@ ledger is valid and agrees with the heap, and the permission of each
 
 r[core.ghost]
 To state soundness the semantics is extended with a ledger that maps each
-asset to the join of all deed values that exist for it. The deed rules
+asset to the join of all share values that exist for it. The share rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
@@ -1181,12 +1279,12 @@ ownership. This accounting belongs to checking and the soundness model
 and introduces no runtime ownership flags.
 
 r[core.ghost.homes]
-The deeds that exist are exactly those in the homes of
+The shares that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
 preserves this: `unpack`, `pack`, `take`, `put` and `replace` (proposed,
-RFC 0067) move deeds between homes without creating or losing any.
+RFC 0067) move shares between homes without creating or losing any.
 
 r[core.ghost.heap]
 One asset holds the heap charter. Its ledger value determines, for each
@@ -1219,14 +1317,14 @@ the heap:
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
-of the deed rules preserves validity; each memory primitive of
+of the share rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
 contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the deed a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.pinned](#checking-statements)). Among
+`release` and that a scope's `exit` is passed a permission of the type its
+`enter` gave before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 
@@ -1234,5 +1332,5 @@ r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
 trusted. Permission steps are checked by `core.check.step`, and the only
-steps whose effect is assumed are the deed rules and the trusted
+steps whose effect is assumed are the share rules and the trusted
 declarations.

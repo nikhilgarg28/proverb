@@ -1,0 +1,153 @@
+//! The source solver sees type heads, their fields and trait obligations.
+//! Index equality is structural. Only binders and lexical scope keys enter
+//! the solver, never terms that require evaluating a proof or a body.
+use proverb_resolve::ItemId;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Term {
+    Var(String),
+    Scope(u32, ItemId),
+    /// Part `j` of a tuple key, as the compiler's tuple scope reads its
+    /// components' keys (`gen.scope.tuple`).
+    Part(usize, Box<Term>),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Val,
+    Shr,
+    Mut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ty {
+    Param(String),
+    Apply(String, Vec<Ty>, Vec<Term>),
+    Assoc(String, Box<Ty>, Vec<Ty>, Vec<Term>, String, Vec<Term>),
+    Bool,
+    Unit,
+    Named(String),
+    Ptr(Box<Ty>),
+    Array(Box<Ty>, u64),
+    Slice(Box<Ty>),
+    FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
+    ExternFn(Vec<Ty>, Box<Ty>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeParameter {
+    pub name: String,
+    pub copy: bool,
+    pub discard: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitApplication {
+    pub name: String,
+    pub receiver: Ty,
+    pub types: Vec<Ty>,
+    pub indices: Vec<Term>,
+}
+
+pub struct AssociatedDecl {
+    pub name: String,
+    pub indices: Vec<String>,
+    pub copy: bool,
+    pub discard: bool,
+    pub bounds: Vec<TraitApplication>,
+}
+pub struct AssociatedDefinition {
+    pub name: String,
+    pub indices: Vec<String>,
+    pub value: Ty,
+}
+pub struct TraitDecl {
+    pub fungible: bool,
+    pub name: String,
+    pub parameters: Vec<TypeParameter>,
+    pub indices: Vec<String>,
+    pub bounds: Vec<TraitApplication>,
+    pub associated: Vec<AssociatedDecl>,
+}
+pub struct ImplDecl {
+    /// The source implementation it encodes; none for one the compiler
+    /// provides (`gen.scope.tuple`, `perm.fungible.builtin`).
+    pub source: Option<crate::ImplId>,
+    pub name: String,
+    pub parameters: Vec<TypeParameter>,
+    pub indices: Vec<String>,
+    pub bounds: Vec<TraitApplication>,
+    pub application: TraitApplication,
+    pub associated: Vec<AssociatedDefinition>,
+}
+pub struct StructDecl {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+    pub copy: bool,
+    pub linear: bool,
+    /// Implements `Drop`: `Discard` whatever its fields are
+    /// (`values.drop.discharges`).
+    pub drops: bool,
+}
+pub struct GenericStructDecl {
+    pub parameters: Vec<TypeParameter>,
+    pub indices: Vec<String>,
+    pub bounds: Vec<TraitApplication>,
+    pub definition: StructDecl,
+}
+pub struct GenericPermissionDecl {
+    pub name: String,
+    pub parameters: Vec<TypeParameter>,
+    pub indices: Vec<String>,
+    pub bounds: Vec<TraitApplication>,
+    pub discard: bool,
+}
+#[derive(Default)]
+pub struct Declarations {
+    pub(super) base: Option<std::sync::Arc<super::Shared>>,
+    pub atoms: Vec<StructDecl>,
+    pub structs: Vec<GenericStructDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
+    pub permissions: Vec<GenericPermissionDecl>,
+}
+impl Declarations {
+    pub fn atom(&self, name: &str) -> Option<&StructDecl> {
+        self.atoms
+            .iter()
+            .find(|a| a.name == name)
+            .or_else(|| self.base.as_ref()?.program.atom(name))
+    }
+    pub fn structure(&self, name: &str) -> Option<&GenericStructDecl> {
+        self.structs
+            .iter()
+            .find(|d| d.definition.name == name)
+            .or_else(|| {
+                let b = self.base.as_ref()?;
+                Some(&b.program.structs[*b.structs.get(name)?])
+            })
+    }
+    pub fn interfaces(&self) -> impl Iterator<Item = &TraitDecl> {
+        self.traits
+            .iter()
+            .chain(self.base.iter().flat_map(|b| &b.program.traits))
+    }
+    pub fn candidates<'a>(&'a self, a: &TraitApplication) -> impl Iterator<Item = &'a ImplDecl> {
+        let mut indexed = None;
+        let mut other = &[][..];
+        if let Some(b) = &self.base {
+            if !b.by_receiver.is_empty()
+                && let Ty::Apply(name, ..) = &a.receiver
+            {
+                indexed = b
+                    .by_receiver
+                    .get(name)
+                    .map(|ids| ids.iter().map(|i| &b.program.impls[*i]));
+            } else {
+                other = &b.program.impls;
+            }
+        }
+        self.impls
+            .iter()
+            .chain(other)
+            .chain(indexed.into_iter().flatten())
+    }
+}

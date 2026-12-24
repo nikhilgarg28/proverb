@@ -65,6 +65,11 @@ original core and adds a public host `main`; the Proverb definition remains
 local. Library emission never selects an entry from an erased signature.
 The CLI supplies this adapter for `build --emit exe` and `run`.
 
+Inline stack probes are on, for AOT objects and Jitter units alike. A frame of
+4 KiB or more touches each of its pages in order on entry, so that a stack
+overflow always faults on the guard page and never writes to the memory beyond
+it. A smaller frame has no extra code.
+
 Integer arithmetic uses signed/unsigned overflow instructions at the operand
 width, including 64-bit multiplication. Signed division guards MIN / -1
 before issuing the native instruction. Division/remainder truncate toward
@@ -73,6 +78,14 @@ nonzero divisors, bounded u32 shift counts and the signed remainder exclusion.
 
 The backend represents 128-bit scalars in Cranelift's I128 type. Checked
 multiplication accounts for both 64-bit limbs and cross-product carries.
-Wide division and remainder call the compiler runtime routines supplied
-by the system C linker driver. Wide values do not extend defined extern
+Wide division and remainder call the same four compiler runtime routines
+in both modes. The system C linker driver supplies them for AOT. Jitter
+binds them in each image. Wide values do not extend defined extern
 signature eligibility.
+
+Through 16 bytes, copies and zeroing
+use exact-width unaligned accesses. Every load precedes the first store
+so that a copy works for overlapping places. This also covers odd sizes
+for which Cranelift's bulk helpers can emit a call to libc. Larger copies
+may use libc. AOT uses the system linker and Jitter resolves the same
+three memory functions in each image.

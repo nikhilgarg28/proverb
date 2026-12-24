@@ -1,0 +1,998 @@
+//! Exercise the serialized boundary, including states no source program
+//! should produce. Keep these independent of the model's generated verdicts.
+use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
+use serde_json::{Value, json};
+
+fn cycle() -> Value {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/erased-calls-cycle.reject.json"
+    ))
+    .unwrap();
+    fixture["program"].take()
+}
+
+fn read(st: &mut Store, value: Value) -> c::Program {
+    c::terms::with_store(st, || serde_json::from_value(value).unwrap())
+}
+
+fn rejected(value: Value, reason: &str) {
+    let mut st = c::new_store();
+    let p = read(&mut st, value).after(c::prelude());
+    let error = c::check::check_program(&mut st, &p)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(reason), "{error}");
+}
+
+#[test]
+fn declaration_order_cannot_choose_the_signature_or_body() {
+    let mut p = cycle();
+    let mut other = p["fns"][0].clone();
+    other[1]["ret"] = json!({"owned":{"ty":"bool"}});
+    p["fns"].as_array_mut().unwrap().push(other);
+    rejected(p.clone(), "duplicate function signature");
+    p["fns"].as_array_mut().unwrap().reverse();
+    rejected(p, "duplicate function signature");
+
+    let mut p = cycle();
+    let body = p["bodies"][0].clone();
+    p["bodies"].as_array_mut().unwrap().push(body);
+    rejected(p, "duplicate function body");
+
+    let mut p = cycle();
+    p["erasedFns"][0][0] = p["fns"][0][0].clone();
+    rejected(p, "duplicate function signature");
+}
+
+#[test]
+fn inline_and_ordinary_functions_share_lookup_but_not_body_slots() {
+    let mut p = cycle();
+    let mut st = c::new_store();
+    let program = read(&mut st, p.clone()).after(c::prelude());
+    let kernel = c::kernel::Kernel::new(&mut st, &program);
+    for (name, erased) in [("worker", true), ("main", false)] {
+        let sig = kernel
+            .sig(&mut st, &c::Callee::Fn { g: name.into() }, &[])
+            .unwrap();
+        assert_eq!(sig.erased, erased, "{name}");
+    }
+    p["bodies"][0][0] = p["erasedFns"][0][0].clone();
+    rejected(p, "a body with no signature");
+}
+
+#[test]
+fn erased_cycles_do_not_depend_on_body_storage() {
+    let mut p = cycle();
+    rejected(p.clone(), "fn.erase.body");
+    let entry = p["erasedFns"].as_array_mut().unwrap().pop().unwrap();
+    p["fns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([entry[0], entry[1][0]]));
+    p["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([entry[0], entry[1][1]]));
+    rejected(p, "fn.erase.body");
+}
+
+struct Intro;
+impl c::check::Search for Intro {
+    fn solve(
+        &self,
+        _: c::check::SearchContext<'_, '_>,
+        st: &mut Store,
+        _: &[(String, c::LogicalTy)],
+        _: &c::LogicalTy,
+    ) -> Option<c::Tm> {
+        Some(c::terms::mk::c(st, "True.intro", &[]))
+    }
+}
+
+#[test]
+fn filled_erased_step_replays_in_a_new_store_without_search() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["erased"] = json!(true);
+    sig["needs"] = json!([]);
+    sig["params"] = json!([]);
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    // Use the same hole id in all three locations. Each body must
+    // receive its own fills, including the erased ordinary declaration.
+    let mut runtime = sig.clone();
+    runtime["erased"] = json!(false);
+    p["fns"] = json!([["run", runtime], ["proof", sig]]);
+    p["bodies"] = json!([["proof", body], ["run", body]]);
+    p["erasedFns"] = json!([["step", [sig, body]]]);
+    let p = read(&mut st, p);
+    let full = p.clone().after(c::prelude());
+    assert!(c::check::check_program(&mut st, &full).is_err());
+    let fills = c::check::check_program_with(&mut st, &full, Some(&Intro)).unwrap();
+    assert_eq!(fills.len(), 3);
+    let sealed = p.filled(&mut st, &fills);
+    let mut in_place = full.clone();
+    c::check::check_and_fill(&mut st, &mut in_place, &Intro, None, 2).unwrap();
+    assert_eq!(in_place, sealed.clone().after(c::prelude()));
+    let value = c::terms::with_store(&mut st, || serde_json::to_value(&sealed).unwrap());
+    let mut fresh = c::new_store();
+    let replay = read(&mut fresh, value).after(c::prelude());
+    c::check::check_program(&mut fresh, &replay).unwrap();
+    let mut live = c::check::Session::default();
+    let filled = sealed.after(c::prelude());
+    assert_eq!(live.check(&mut st, &filled, 2).unwrap(), 0);
+    assert_eq!(
+        live.check(&mut st, &filled, 1).unwrap(),
+        filled.bodies.len() + filled.erased_fns.len()
+    );
+    // Reintroducing the hole in the erased row invalidates the environment
+    // even when every ordinary body matches the last successful revision.
+    let mut damaged = filled;
+    damaged.erased_fns = full.erased_fns;
+    assert!(live.check(&mut st, &damaged, 2).is_err());
+}
+
+#[test]
+fn slice_length_and_its_proof_use_the_checked_target() {
+    let program = include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    );
+    for target in [32, 64] {
+        for width in [32, 64] {
+            // Instantiate the reference theorem at the chosen width too:
+            // changing just the local storage type would miss a stale proof.
+            let mut fixture: Value =
+                serde_json::from_str(&program.replace("u64.fits", &format!("u{width}.fits")))
+                    .unwrap();
+            let mut p = fixture["program"].take();
+            p["pointerWidth"] = json!(target);
+            let sig = p["fns"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(sig[0], "main");
+            sig[1]["ret"]["owned"]["ty"]["int"]["width"] = json!(width);
+            let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(body[0], "main");
+            body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            if target == width {
+                let mut st = c::new_store();
+                let p = read(&mut st, p).after(c::prelude());
+                c::check::check_program(&mut st, &p).unwrap();
+            } else {
+                rejected(p, "core.check.assign");
+            }
+        }
+    }
+    let mut p = cycle();
+    p["pointerWidth"] = json!(17);
+    rejected(p, "unsupported pointer width");
+}
+
+#[test]
+fn cached_library_requires_its_declarations_and_store() {
+    let mut st = c::new_store();
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    )).unwrap();
+    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let mut st = Store::over_sealed(std::sync::Arc::new(st));
+    let p = c::Program::default().after(&base);
+    c::check::check_program_over(&mut st, &p, None, &library).unwrap();
+    let mismatch = |st: &mut Store, p: &c::Program| {
+        let err = c::check::check_program_over(st, p, None, &library).unwrap_err();
+        assert!(err.to_string().contains("does not extend"), "{err}");
+    };
+    mismatch(&mut c::new_store(), &p);
+    let mut altered = p.clone();
+    altered.bodies.make_mut()[0].1 = p.bodies.iter().last().unwrap().1.clone();
+    mismatch(&mut st, &altered);
+    let mut altered = p.clone();
+    altered.definitions.make_mut()[0].opaque_body ^= true;
+    mismatch(&mut st, &altered);
+
+    // A client implementation is new even if all its methods refer to
+    // library functions. It still has to name an actual trait.
+    let mut client = p;
+    client.impls.push(c::Impl {
+        name: "client_impl".into(),
+        r#trait: "UnknownTrait".into(),
+        ty: c::Ty::Bool,
+        members: vec![("run".into(), "main".into())],
+        witness: c::terms::mk::c(&mut st, "True", &[]),
+        type_params: vec![],
+        indices: vec![],
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys: vec![],
+        supers: vec![],
+        assoc_evidence: vec![],
+        member_evidence: vec![],
+        assoc_binders: vec![],
+    });
+    let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
+    assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
+}
+
+fn two_bool_functions() -> Value {
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":"bool"}});
+    sig["needs"] = json!([]);
+    sig["params"] = json!([]);
+    sig["gives"] = json!([]);
+    sig["erased"] = json!(false);
+    let body = json!({"ret":{"o":{"const":{"c":{"bool":{"value":true}}}},"gives":[]}});
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([["a", sig], ["b", sig]]);
+    p["bodies"] = json!([["a", body], ["b", body]]);
+    p
+}
+
+#[test]
+fn opaque_values_must_pass_admission_before_reusing_their_clients() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let mut local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    local.definitions.push(Definition {
+        name: "hidden".into(),
+        r#type: term("Bool"),
+        value: term("Bool.true").into(),
+        opaque_body: true,
+    });
+    let mut session = c::check::Session::default();
+    for (opaque, value, reuse) in [
+        (true, "Bool.true", false),
+        (true, "Bool.false", true),
+        (true, "True.intro", false),
+        (true, "Bool.true", true),
+        (false, "Bool.true", false),
+        (false, "Bool.false", false),
+        (true, "Bool.false", false),
+    ] {
+        local.definitions[0].opaque_body = opaque;
+        local.definitions[0].value = term(value).into();
+        let p = local.clone().after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if value == "True.intro" {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+            // A failed candidate never replaces the successful admission.
+            local.definitions[0].value = term("Bool.false").into();
+            let repaired = local.clone().after(c::prelude());
+            session.check(&mut st, &repaired, 1).unwrap();
+            assert!(session.admission_reused());
+            continue;
+        }
+        fresh.unwrap();
+        assert!(!session.admission_reused());
+        let total = p.bodies.len() + p.erased_fns.len();
+        assert_eq!(live.unwrap(), if reuse { total } else { 0 });
+        assert_eq!(
+            session
+                .changes()
+                .is_some_and(|delta| delta.declarations_reused),
+            reuse
+        );
+    }
+}
+
+#[test]
+fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    let first = p.definitions.len();
+    for name in ["hidden", "tail"] {
+        p.definitions.push(Definition {
+            name: name.into(),
+            r#type: term("Bool"),
+            value: term("Bool.true").into(),
+            opaque_body: true,
+        });
+    }
+    let mut run = |p: &c::Program, exact, visible| {
+        c::check::check_program(&mut st, p).unwrap();
+        let reused = session.check(&mut st, p, 1).unwrap();
+        assert_eq!(session.admission_reused(), exact);
+        assert_eq!(reused > 0, visible);
+    };
+    run(&p, false, false);
+    p.definitions.freeze();
+    run(&p, true, true);
+    let original = p.clone();
+    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    run(&p, false, true);
+    p.definitions.make_mut().pop();
+    run(&p, false, false);
+    run(&original, false, false);
+    p.definitions.make_mut()[first].value = term("Bool.false").into();
+    run(&p, false, false);
+    run(&p, true, true);
+}
+
+#[test]
+fn runtime_interfaces_and_reserved_logic_names_have_different_dependencies() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    p.fns.push((
+        "another".into(),
+        p.fns.iter().find(|(n, _)| n == "a").unwrap().1.clone(),
+    ));
+    c::check::check_program(&mut st, &p).unwrap();
+    assert_eq!(session.check(&mut st, &p, 2).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(session.admission_reused());
+    p.reserved.push("ExtraReservedName".into());
+    c::check::check_program(&mut st, &p).unwrap();
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    session.check(&mut st, &p, 2).unwrap();
+    assert!(session.admission_reused());
+}
+
+#[test]
+fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let mut session = c::check::Session::default();
+    let check = |st: &mut Store, cache: &mut c::check::Session, p: Value, jobs| {
+        let p = read(st, p).after(c::prelude());
+        cache.check(st, &p, jobs)
+    };
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), 0);
+    let total = check(&mut st, &mut session, p.clone(), 1).unwrap();
+    assert!(total >= 2);
+    p["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    assert!(session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
+    let mut removed = p.clone();
+    removed["bodies"].as_array_mut().unwrap().pop();
+    assert_eq!(check(&mut st, &mut session, removed, 1).unwrap(), total - 1);
+    assert!(!session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    assert!(!session.changes().unwrap().declarations_reused);
+    let mut invalid = p.clone();
+    invalid["bodies"][0][1]["ret"]["o"]["const"]["c"] = json!("unit");
+    let err = check(&mut st, &mut session, invalid.clone(), 2).unwrap_err();
+    let eager = read(&mut st, invalid).after(c::prelude());
+    assert_eq!(err, c::check::check_program(&mut st, &eager).unwrap_err());
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), total);
+    let mut changed = p.clone();
+    changed["fns"][0][1]["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    assert!(check(&mut st, &mut session, changed, 2).is_err());
+    // Reordering bodies preserves identity. A successful edit under a
+    // sealed extension must pin the new layer, even for a one-body delta.
+    p["bodies"].as_array_mut().unwrap().reverse();
+    assert_eq!(check(&mut st, &mut session, p.clone(), 1).unwrap(), total);
+    let base = std::sync::Arc::new(st);
+    let mut left = Store::over_sealed(base.clone());
+    let mut right = Store::over_sealed(base);
+    p["bodies"][0][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(true);
+    assert_eq!(
+        check(&mut left, &mut session, p.clone(), 1).unwrap(),
+        total - 1
+    );
+    assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
+    assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(!session.admission_reused());
+    assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
+}
+
+#[test]
+fn replay_still_checks_cycles_introduced_by_an_ordinary_body() {
+    // Keep the worker's signature fixed. In the ordinary body table
+    // changing its contents alone must not invalidate the environment.
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/erased-calls-forward.accept.json"
+    ))
+    .unwrap();
+    let mut good = fixture["program"].take();
+    let worker = good["erasedFns"].as_array_mut().unwrap().pop().unwrap();
+    good["fns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][0]]));
+    good["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([worker[0], worker[1][1]]));
+    let mut bad = good.clone();
+    let cyclic = cycle();
+    assert_eq!(cyclic["erasedFns"][0][1][0], worker[1][0]);
+    bad["bodies"].as_array_mut().unwrap().last_mut().unwrap()[1] =
+        cyclic["erasedFns"][0][1][1].clone();
+    let mut st = c::new_store();
+    let good = read(&mut st, good).after(c::prelude());
+    let bad = read(&mut st, bad).after(c::prelude());
+    let eager = c::check::check_program(&mut st, &bad).unwrap_err();
+    assert!(eager.to_string().contains("fn.erase.body"));
+    for jobs in [1, 4] {
+        let mut session = c::check::Session::default();
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), 0);
+        let reused = session.check(&mut st, &good, jobs).unwrap();
+        assert!(session.changes().unwrap().declarations_reused);
+        assert!(session.changes().unwrap().erased_graph_reused);
+        assert_eq!(session.check(&mut st, &bad, jobs).unwrap_err(), eager);
+        assert_eq!(session.check(&mut st, &good, jobs).unwrap(), reused);
+    }
+}
+
+#[test]
+fn a_changed_initializer_requires_declaration_validation_before_publication() {
+    let mut st = c::new_store();
+    let mut live = c::check::Session::default();
+    let mut p = cycle();
+    p["bodies"] = json!([]);
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([]);
+    for init in [
+        json!({"bool":{"value":true}}),
+        json!("unit"),
+        json!({"bool":{"value":false}}),
+    ] {
+        p["statics"] = json!([
+            {"name":"unchanged", "ty":"bool", "init":{"bool":{"value":true}}},
+            {"name":"flag", "ty":"bool", "init":init}
+        ]);
+        let current = read(&mut st, p.clone()).after(c::prelude());
+        let cold = c::check::check_program(&mut st, &current);
+        assert_eq!(cold.is_err(), init == "unit");
+        let result = live.check(&mut st, &current, 2);
+        assert_eq!(result.map(|_| ()), cold);
+        if init == "unit" {
+            continue;
+        }
+        if let Some(delta) = live.changes() {
+            assert_eq!(delta.initializers, [current.statics.len() - 1]);
+            assert!(!delta.declarations_reused);
+            assert!(delta.erased_graph_reused);
+        }
+        live.check(&mut st, &current, 1).unwrap();
+        assert!(live.changes().unwrap().declarations_reused);
+        assert!(live.changes().unwrap().initializers.is_empty());
+    }
+}
+
+#[test]
+fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
+    use proverb_work::{Priority, Requests, Schedule};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Observe(Mutex<Vec<bool>>);
+    impl c::check::Search for Observe {
+        fn solve(
+            &self,
+            _: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            _: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let truth = c::LogicalTy::Ty {
+                r#type: c::terms::mk::c(st, "True", &[]),
+            };
+            self.0.lock().unwrap().push(*goal == truth);
+            None
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let signature = |goal: &str| {
+        let mut sig = p["fns"][0][1].clone();
+        sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+        sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":goal,"levels":[]}}}}]]);
+        sig
+    };
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", signature("True")], ["second", signature("False")]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let p = read(&mut st, p).after(c::prelude());
+    let serial =
+        c::check::check_parallel(&mut st, &p, Some(&Observe::default()), None, 1).unwrap_err();
+    assert_eq!(serial.decl, "first");
+    let requests = Requests::default();
+    let _ticket = requests.request([7; 32], Priority::Blocking);
+    for threads in [1, 4] {
+        let search = Observe::default();
+        let looked_up = std::cell::RefCell::new(Vec::new());
+        let plan = c::check::BodySchedule {
+            schedule: Schedule {
+                threads,
+                requests: Some(&requests),
+            },
+            identity: &|name| {
+                looked_up.borrow_mut().push(name.to_owned());
+                (name == "second").then_some([7; 32])
+            },
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&search), None, plan).unwrap_err();
+        assert_eq!(error, serial);
+        assert_eq!(looked_up.borrow().as_slice(), ["first", "second"]);
+        let mut visits = search.0.into_inner().unwrap();
+        if threads > 1 {
+            visits.sort();
+        }
+        assert_eq!(visits, [false, true]);
+
+        // A single source identity can route multiple Core jobs. The
+        // one-to-one shortcut must not drop the second priority hint.
+        let before = requests.dispatched();
+        let shared = c::check::BodySchedule {
+            schedule: plan.schedule,
+            identity: &|_| Some([7; 32]),
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&Intro), None, shared).unwrap_err();
+        assert_eq!(error.decl, "second");
+        assert_eq!(requests.dispatched() - before, 2);
+    }
+}
+
+#[test]
+fn live_search_can_read_a_static_that_the_body_does_not_name() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            mut context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let d = context.static_decl("enabled")?;
+            if matches!(d.init, c::Const::Bool { value: true }) {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", sig], ["second", sig]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    // Only a change to the observed initializer can change this search.
+    // A rejected revision must preserve the last successful snapshot.
+    for (enabled, unrelated, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, false, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        p["statics"] = json!([
+            {"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}},
+            {"name":"other","ty":"bool","init":{"bool":{"value":unrelated}}}
+        ]);
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled);
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn signature_reads_through_scoped_search_invalidate_unchanged_bodies() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let sig = scoped.sig(st, &c::Callee::Fn { g: "switch".into() }, &[])?;
+            if sig.gives.is_empty() {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let sig = p["fns"][0][1].clone();
+    let gives = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["fns"][0][1]["gives"] = gives.clone();
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    p["fns"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!(["switch", sig]), json!(["other", sig])]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    for (enabled, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, true, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        p["fns"][2][1]["gives"] = if enabled { json!([]) } else { gives.clone() };
+        p["fns"][3][1]["gives"] = if other { gives.clone() } else { json!([]) };
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if enabled {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+/// `logic.strategy.crate`: a declaration that runs a strategy is checked
+/// again when a body that the run read changes, and only then.
+#[test]
+fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    struct Runs;
+    impl c::check::Search for Runs {
+        fn solve(
+            &self,
+            context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let scoped = context.kernel.scoped(vec![]);
+            let body = scoped.body_of(st, "strategy")?;
+            if body == lower_closed(&constant("Bool.true", &[])).unwrap() {
+                Intro.solve(context, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["gives"] =
+        json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let truth = |b: bool| term(if b { "Bool.true" } else { "Bool.false" });
+    let mut live = c::check::FillingSession::new(Runs, None);
+    for (finds, other, threads, reuse) in [
+        (true, false, 2, 0),
+        (true, true, 1, 2),
+        (true, true, 1, 2),
+        (false, true, 1, 0),
+        (true, false, 2, 2),
+        (false, false, 2, 0),
+    ] {
+        let mut current = read(&mut st, p.clone());
+        for (name, value) in [("strategy", finds), ("other", other)] {
+            current.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: truth(value).into(),
+                opaque_body: true,
+            });
+        }
+        let mut current = current.after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Runs, None, 1);
+        assert_eq!(fresh.is_ok(), finds, "{fresh:?}");
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        if finds {
+            assert_eq!(actual.as_ref().copied(), Ok(reuse));
+        }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn replay_observes_the_abi_of_a_function_used_only_by_address() {
+    let mut p = two_bool_functions();
+    p["fns"][0][1]["ret"]["owned"]["ty"] = json!({"fnPtr":{"modes":[],"params":[],"ret":"bool"}});
+    p["bodies"][0][1]["ret"]["o"] = json!({"fnAddr":{"g":"b","indices":[],"types":[]}});
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    for (external, workers) in [(false, 2), (true, 1), (false, 1), (true, 2)] {
+        p["fns"][1][1]["cAbi"] = json!(external);
+        let program = read(&mut st, p.clone()).after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &program);
+        assert_eq!(fresh.is_ok(), !external, "{fresh:?}");
+        if let Err(err) = &fresh {
+            assert_eq!(err.decl, "a");
+        }
+        let live = session.check(&mut st, &program, workers);
+        assert_eq!(live.map(|_| ()), fresh);
+    }
+}
+
+#[test]
+fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut session = c::check::FillingSession::new(Intro, Some(&library));
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut run = |first, third, middle, misses: Option<usize>| {
+        let mut p = local.clone();
+        for (name, value, opaque_body) in [
+            ("first", first, true),
+            ("middle", middle, false),
+            ("third", third, true),
+            ("last", "third", false),
+        ] {
+            p.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: term(value).into(),
+                opaque_body,
+            });
+        }
+        let mut p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check_and_fill(&mut st, &mut p, 2);
+        match misses {
+            None => assert_eq!(live.unwrap_err(), fresh.unwrap_err()),
+            Some(n) => {
+                fresh.unwrap();
+                live.unwrap();
+                assert_eq!(session.definition_reuse(), (4 - n, n));
+            }
+        }
+    };
+    run("Bool.true", "middle", "first", Some(4));
+    run("Bool.false", "middle", "first", Some(1));
+    // No forward reference to an unchanged row, even with the same type.
+    run("last", "middle", "first", None);
+    // A bad second edit cannot publish a partial replacement.
+    run("Bool.true", "True.intro", "first", None);
+    run("Bool.false", "middle", "first", Some(0));
+    run("Bool.true", "Bool.false", "first", Some(2));
+    // A transparent change ends reuse even after a valid opaque edit.
+    run("Bool.false", "Bool.false", "Bool.true", Some(4));
+}
+
+#[test]
+fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let def = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value).into(),
+        opaque_body: false,
+    };
+    let first = def("first", "Bool", "Bool.true");
+    let next = def("next", "Bool", "first");
+    let last = def("last", "Bool", "next");
+    let changed = def("next", "True", "True.intro");
+    let mut run = |defs: &[&Definition], misses: Option<usize>| {
+        let mut p = local.clone();
+        for d in defs {
+            p.definitions.push((*d).clone());
+        }
+        let p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if let Some(n) = misses {
+            fresh.unwrap();
+            live.unwrap();
+            assert_eq!(session.definition_reuse(), (p.definitions.len() - n, n));
+        } else {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+        }
+    };
+    run(
+        &[&first, &next, &last],
+        Some(local.clone().after(c::prelude()).definitions.len() + 3),
+    );
+    // An old inference for the very same constant cannot prove last.
+    run(&[&first, &changed, &last], None);
+    run(&[&first, &last, &next], None);
+    run(&[&first, &last], None);
+    run(&[&first, &next, &last], Some(0));
+    run(&[&first, &changed], Some(1));
+    run(&[&first, &changed, &last], None);
+    run(&[&first], Some(0));
+    run(&[&first, &next, &last], Some(2));
+    run(&[&first, &next, &def("last", "Bool", "first")], Some(1));
+}
+
+#[test]
+fn parallel_body_checks_keep_the_live_store_depth_on_success_and_failure() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let depth = st.lineage().len();
+    for i in 0..10 {
+        let mut source = two_bool_functions();
+        let invalid = i % 3 == 1;
+        for body in source["bodies"].as_array_mut().unwrap() {
+            body[1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(i % 2 == 0);
+        }
+        if invalid {
+            source["bodies"][1][1]["ret"]["o"] = json!({"const":{"c":{"char":{"scalar":65}}}});
+        }
+        let p = read(&mut st, source).after(c::prelude());
+        let live = session.check(&mut st, &p, 2);
+        assert_eq!(live.is_err(), invalid);
+        assert_eq!(st.lineage().len(), depth);
+    }
+}
+
+#[test]
+fn foreign_completeness_checks_the_full_layout() {
+    let mut st = c::new_store();
+    let mut p = two_bool_functions();
+    let named = |name: &str| json!({"named":{"name":name,"args":[],"indices":[]}});
+    let record = |name: &str, field: Value| {
+        json!({
+            "name":name, "cAbi":true, "copy":true, "plain":true, "typeParams":[],
+            "indices":[], "fields":[["value",field]]
+        })
+    };
+    for (field, allowed) in [
+        (json!("bool"), true),
+        (json!({"tuple":{"elems":[]}}), false),
+        (named("Outer"), false),
+        (named("Missing"), false),
+    ] {
+        p["structs"] = json!([record("Outer", named("Inner")), record("Inner", field)]);
+        let program = read(&mut st, p.clone()).after(c::prelude());
+        let kernel = c::kernel::Kernel::new(&mut st, &program);
+        let ty = serde_json::from_value(named("Outer")).unwrap();
+        assert_eq!(kernel.complete(&ty), allowed);
+    }
+}
+
+#[test]
+fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/permission-structs-a-sealed-struct-destructured-in-its-own-module.accept.json"
+    )).unwrap();
+    let mut p = fixture["program"].take();
+    let main = p["fns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|f| f[0] == "main")
+        .unwrap();
+    let tok = p["structs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|s| s["name"] == "Tok")
+        .unwrap();
+    let mut st = c::new_store();
+    let mut live = c::check::Session::default();
+    for (caller, accepted) in [
+        (json!("perm"), true),
+        (json!("perm2"), false),
+        (json!("perm::child"), true),
+        (Value::Null, false),
+        (json!("client"), false),
+    ] {
+        p["fns"][main][1]["module"] = caller;
+        let full = read(&mut st, p.clone()).after(c::prelude());
+        let result = live.check(&mut st, &full, 2);
+        if accepted {
+            result.unwrap();
+        } else {
+            let err = result.unwrap_err().to_string();
+            assert!(err.contains("perm.struct"), "{err}");
+        }
+    }
+    p["structs"][tok]["sealed"] = Value::Null;
+    let full = read(&mut st, p).after(c::prelude());
+    live.check(&mut st, &full, 1).unwrap();
+    let kernel = c::kernel::Kernel::new(&mut st, &full);
+    assert!(!kernel.destructible(&c::Ty::Bool, None));
+}
+
+/// The checker takes the logic elaboration leaves, and elaboration is not
+/// trusted. Whatever it hands over, the verdict and the logic coming out
+/// are those of a check that starts from nothing.
+#[test]
+fn logic_left_by_elaboration_never_changes_the_verdict() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value).into(),
+        opaque_body: false,
+    };
+    let good = define("extra", "Bool", "Bool.true");
+    let forged = define("extra", "False", "True.intro");
+    let program = |d: Option<&Definition>| {
+        let mut p = local.clone();
+        p.definitions.extend(d.cloned());
+        p.after(c::prelude())
+    };
+    // `base` is what the elaborator claims was checked before.
+    let left = |st: &mut Store, p: &c::Program, base: &c::Program| {
+        c::kernel::Admission::new_after(st, p, base).logic()
+    };
+    let check = |st: &mut Store, p: &c::Program, logic| {
+        let mut p = p.clone();
+        c::check::check_and_fill_library(st, &mut p, &Intro, 1, logic)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+
+    let p = program(Some(&good));
+    check(&mut st, &p, None).unwrap();
+    for base in [&c::Program::default(), c::prelude(), &p] {
+        let logic = left(&mut st, &p, base);
+        check(&mut st, &p, Some(logic)).unwrap();
+    }
+
+    // Claimed as checked, by calling the whole program its own base.
+    let p = program(Some(&forged));
+    let expected = check(&mut st, &p, None).unwrap_err();
+    assert!(expected.contains("`extra` is not admitted"), "{expected}");
+    let logic = left(&mut st, &p, &p);
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+
+    // Left by another program: one without the definition, one with an
+    // honest definition of the same name, one that reserves more names,
+    // and one in another store.
+    for other in [program(None), program(Some(&good))] {
+        let logic = left(&mut st, &other, c::prelude());
+        assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    }
+    let mut other = program(None);
+    other.reserved.push("Bool".into());
+    let logic = left(&mut st, &other, c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    let logic = left(&mut c::new_store(), &program(None), c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
+}

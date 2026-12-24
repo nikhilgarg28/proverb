@@ -1,0 +1,24 @@
+//~ question: Is an implementation contract matched without unfolding or computing?
+//~ spec: gen.trait.contract.restate
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+trait Identity { logic fn same_eq(a: ModelOf<Self>,b: ModelOf<Self>) -> @(Self::same(a,b) === (a === b));
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r)));
+}
+impl Identity for u32 { logic fn same_eq(a: Nat,b: Nat) -> @(Self::same(a,b) === (a === b)) { prove!(Self::same(a,b) === unfold!(Self::same(a,b))) }
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u32) -> (r: u32) gives(@(u64::same(x,r))) { //~ error[P0200]: the guarantee does not match the trait declaration
+        let known = u64::same_eq(x,x);
+        x
+    }
+}
+
+impl Identity for u64 { logic fn same_eq(a: Nat,b: Nat) -> @(Self::same(a,b) === (a === b)) { prove!(Self::same(a,b) === unfold!(Self::same(a,b))) }
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u64) -> (r: u64) gives(@(Self::same(x,r))) {
+        let known: @(Self::same(x,x)) = prove!(_) by |g: Goal| g.open(names!(Self::same)).check();
+        x
+    }
+}

@@ -1,0 +1,4 @@
+//~ question: Is a hole that would have to invent a logical value or proposition rejected (`n: Nat` written as `p: Prop` and `Nat` written as `Prop`)?
+//~ spec: logic.hole, logic.hole.narrow
+
+logic fn guess(p: Prop) -> Prop { _ } //~ error[P0200]: a hole can only stand for a proof

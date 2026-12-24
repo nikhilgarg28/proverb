@@ -1,0 +1,4 @@
+//~ question: Do logical enum matches reject missing, wrong or leaked evidence?
+//~ spec: logic.match.refine, logic.prop.match
+
+use std::logical::ModelOf; #[derive(Copy)] enum E { None, Some(u32), Other(u32) } #[derive(Copy)] enum F { None } logic fn f(x:ModelOf<E>)->@(x === E::None) { match x { E::None=>_, E::Some(n)=>_, E::Other(n)=>_ } } //~ error[P0312]: no fact in scope proves what this needs

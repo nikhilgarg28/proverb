@@ -1,0 +1,4 @@
+//~ question: Are higher-order helper calls not taken for cycles?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { { let f=T::law; f(n) } } //~ error[P0300]: the compiler cannot yet check termination through these function values

@@ -1,0 +1,21 @@
+//~ question: Do runtime proof statements follow their local and call contexts?
+//~ spec: logic.prove, logic.facts.flow
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    x
+}
+fn forward<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let first = identity<T>(x);
+    let known: @(same<ModelOf<T>>(first,first)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    prove(same<ModelOf<T>>(first,first));
+    let second = identity<T>(first);
+    prove(same<ModelOf<T>>(first,first));
+    first
+}
+fn main() -> u32 { forward<u32>(42) }
+
+//~ run: main() => 42

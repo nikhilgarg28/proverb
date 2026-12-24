@@ -1,0 +1,17 @@
+{
+  "question": "Does a contract on a float catch the NaN case a body forgot?",
+  "spec": [
+    "types.float.model",
+    "logic.eq.equiv"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn clamp01(x: f32) -> (r: f32)\n    gives(@(0.0 <= r && r <= 1.0))\n{\n    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "0.0 <= r"
+  }
+}

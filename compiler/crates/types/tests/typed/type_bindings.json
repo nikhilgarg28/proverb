@@ -3,12 +3,14 @@
   "paths": [
     "type_bindings::Words"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 47,
   "tys": [],
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [],
@@ -17,7 +19,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "type_bindings"
     }
   }
 }
@@ -26,7 +29,8 @@
   "paths": [
     "type_bindings::Wrap"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 222,
   "tys": [
     {
@@ -36,6 +40,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "I",
@@ -58,7 +63,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "type_bindings"
     }
   }
 }
@@ -68,7 +74,8 @@
     "type_bindings::Source",
     "type_bindings::Source::get"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -94,7 +101,8 @@
     "type_bindings::Wide",
     "type_bindings::Source"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 26,
   "tys": [
     {
@@ -127,7 +135,8 @@
   "paths": [
     "type_bindings::Pack"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 239,
   "tys": [],
   "terms": [],
@@ -143,12 +152,13 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#1a34c385",
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c",
     "type_bindings::Source",
     "type_bindings::Words",
-    "type_bindings::impl#1a34c385::get"
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c::get"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 53,
   "tys": [
     {
@@ -189,11 +199,14 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#dc01bfd0",
+    "type_bindings::impl#94647ec44b25d0eee6b5cd80ecc75f0c5386b02121d12fd3ffecb7d83b3c9daa",
     "type_bindings::Wide",
-    "type_bindings::Words"
+    "type_bindings::Words",
+    "type_bindings::Source",
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 93,
   "tys": [
     {
@@ -208,6 +221,18 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "super_impls": [
+        [
+          3,
+          {
+            "impl": {
+              "path": 4,
+              "args": [],
+              "impls": []
+            }
+          }
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
@@ -221,12 +246,13 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#0bd8804d",
+    "type_bindings::impl#e7965ed28a0e5868b1747b160fdbd5ad237e4b25faf86d57174a92bb95316072",
     "type_bindings::Source",
     "type_bindings::Pack",
     "type_bindings::Wrap"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 245,
   "tys": [
     {
@@ -284,7 +310,8 @@
     "type_bindings::Source::get",
     "type_bindings::Source"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 10,
   "tys": [
     {
@@ -350,10 +377,11 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#1a34c385::get",
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c::get",
     "type_bindings::Words"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 72,
   "tys": [
     {
@@ -422,7 +450,8 @@
     "type_bindings::Source",
     "type_bindings::Source::get"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 105,
   "tys": [
     {
@@ -622,9 +651,10 @@
     "type_bindings::ok",
     "type_bindings::Words",
     "type_bindings::duplicate",
-    "type_bindings::impl#1a34c385"
+    "type_bindings::impl#192174cd88aa14d4ec4b19e91f7fc82dd8f3d3882427099ce4d124af895e233c"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 180,
   "tys": [
     {
@@ -732,7 +762,8 @@
   "paths": [
     "type_bindings::main"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "type_bindings",
   "node": 283,
   "tys": [
     {

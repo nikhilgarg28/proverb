@@ -1,0 +1,24 @@
+//~ exit 42
+// A logic fn's match on a parameter of a type that is not recursive
+// unfolds to the match as written, and an empty match on an empty
+// enum's model is what is due (M1-614).
+use std::proof::Goal;
+use std::logical::ModelOf;
+
+#[derive(Copy)] enum Maybe<T: Copy> { Nothing, Value(T) }
+enum Void {}
+
+logic fn fallback<T: Copy>(x: ModelOf<Maybe<T>>, otherwise: ModelOf<T>) -> ModelOf<T> {
+    match x { Maybe::Nothing => otherwise, Maybe::Value(n) => n }
+}
+logic fn absurd(x: ModelOf<Void>) -> @(0 === 1) { match x {} }
+
+fn choose<T: Copy>(x: Maybe<T>, otherwise: T) -> (r: T) gives(@(fallback<T>(x, otherwise) === r)) {
+    let known: @(fallback<T>(x, otherwise) === match x { Maybe::Nothing => otherwise, Maybe::Value(n) => n }) = prove!(_) by |g: Goal| g.open(names!(fallback)).check();
+    match x {
+        Maybe::Nothing => otherwise,
+        Maybe::Value(n) => n
+    }
+}
+
+fn main() -> u32 { choose<u32>(Maybe::Value(42u32), 7u32) }

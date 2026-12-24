@@ -19,12 +19,26 @@ error[P0200]: expected `Nat`, found `Snap<u8>`
    |                                          --- the function returns `Nat`
    |                                                ^ this is `Snap<u8>`
 
+error[P0225]: `T` is a run-time type parameter in a logical signature
+  --> app/main.prvb:24:41
+   |
+24 | logic fn opaque<T: Copy>(x: Snap<T>) -> T { x }
+   |                                         ^ logic sees `T` only through its model
+help: write `ModelOf<T>`, or require `T: Logical` if it is a logical type
+
 error[P0200]: expected `T`, found `Snap<T>`
   --> app/main.prvb:24:45
    |
 24 | logic fn opaque<T: Copy>(x: Snap<T>) -> T { x }
    |                                         - the function returns `T`
    |                                             ^ this is `Snap<T>`
+
+error[P0225]: `Self` is a run-time type parameter in a logical signature
+  --> app/main.prvb:44:35
+   |
+44 |     logic fn not_own(a: &Self) -> Self { snap!(a) }
+   |                                   ^^^^ logic sees `Self` only through its model
+help: write `ModelOf<Self>`, or require `Self: Logical` if it is a logical type
 
 error[P0200]: expected `Self`, found `Snap<Self>`
   --> app/main.prvb:44:42

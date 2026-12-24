@@ -1,0 +1,66 @@
+//~ question: Are aggregate model certificates with changed fields or stale values rejected?
+//~ spec: types.logical.model, logic.version
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+#[derive(Copy)] struct Pair { n:u32, b:bool }
+#[derive(Copy)] struct Wrap<T:Copy> { value:T }
+logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
+fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    x
+}
+fn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {
+    let y=keep<Wrap<T>>(x);
+    prove(same<ModelOf<Wrap<T>>>(x,y));
+    y
+}
+fn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
+    let y=keep<T>(x);
+    let h=prove(same<ModelOf<T>>(x,y));
+    let mut again=again;
+    while again { again=false; }
+    prove(same<ModelOf<T>>(x,y)) by h;
+    y
+}
+fn choose(x:Pair,y:Pair,b:bool)->Pair {
+    let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };
+    let known: @(same<ModelOf<Pair>>(r,r)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    prove(same<ModelOf<Pair>>(r,r));
+    r
+}
+trait ModelIdentity {
+    logic fn identity(value:ModelOf<Self>)->ModelOf<Self>;
+    logic fn forward(value:ModelOf<Self>)->ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for Pair { logic fn identity(value:ModelOf<Pair>)->ModelOf<Pair> { value } }
+logic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(value) }
+logic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }
+fn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {
+    let n=p.n;
+    let known: @(same<Nat>(p.n,n)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    n
+}
+fn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {
+    let value=p.value;
+    let known: @(same<ModelOf<T>>(p.value,value)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    value
+}
+fn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {
+    let mut current=keep<Pair>(p);
+    let mut h: @(same<ModelOf<Pair>>(p,current)) = _;
+    let mut again=again;
+    while again {
+        current=keep<Pair>(Pair { n:7, b:false });
+        h=_; //~ error[P0312]: no fact in scope proves what this needs
+        again=false;
+    }
+    prove(same<ModelOf<Pair>>(p,current)) by h;
+    current
+}
+fn main()->u32 {
+    let p=through<Pair>(choose(Pair { n:42, b:true }, Pair { n:7, b:false }, true),true);
+    let w=pass<u32>(Wrap { value:field(carried_pair(p,true)) });
+    let nested=pass<Wrap<u32>>(Wrap { value:w });
+    generic_field<u32>(generic_field<Wrap<u32>>(nested))
+}

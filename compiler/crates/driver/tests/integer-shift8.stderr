@@ -1,0 +1,6 @@
+error[P0312]: cannot prove `-pow2(8 - 1) <= a * pow2(b) && a * pow2(b) < pow2(8 - 1)`
+ --> main.prvb:1:33
+  |
+1 | fn shift(x: i8, n: u32) -> i8 { x << n }
+  |                                 ^^^^^^ here
+help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.

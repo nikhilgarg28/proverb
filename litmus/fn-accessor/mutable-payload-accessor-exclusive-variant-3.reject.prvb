@@ -1,0 +1,30 @@
+//~ question: Does a mutable payload accessor keep the owner exclusive until it is restored (`old` written as `next` and `view = next;` removed)?
+//~ spec: fn.accessor.restore, values.exclusive
+
+enum Slot<T: ?Discard> { Full(T), Empty }
+fn payload<T: ?Discard>(p: &mut Slot<T>) -> (out: &mut T)
+    needs(@(match p { Slot::Full(_) => true, Slot::Empty => false }))
+    gives(@(p === Slot<T>::Full(out)),
+          @(final!(p) === Slot<T>::Full(final!(out)))) {
+    match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
+}
+fn replace<T: ?Discard>(p: &mut Slot<T>, next: T) -> (old: T)
+    needs(@(match p { Slot::Full(_) => true, Slot::Empty => false }))
+    gives(@(p === Slot<T>::Full(old)), @(final!(p) === Slot<T>::Full(next))) {
+    let view = &mut payload(&mut p);
+    let saved = view;
+    
+    saved //~ error[P0309]: the borrowed place is missing a value when the alias ends
+}
+#[derive(!Discard)] struct Ticket { code: u32 }
+fn main() -> u32 {
+    let mut p = Slot::Full(Ticket { code: 7u32 });
+    let Ticket { code: old } = replace(&mut p, Ticket { code: 42u32 });
+    match { p } {
+        Slot::Full(t) => {
+            let Ticket { code } = t;
+            if old == 7u32 { code } else { 0 }
+        },
+        Slot::Empty => 0,
+    }
+}

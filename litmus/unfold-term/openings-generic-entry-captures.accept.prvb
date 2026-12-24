@@ -1,0 +1,5 @@
+//~ question: Do explicit openings apply to generic runtime entry captures?
+//~ spec: logic.unfold.generic, logic.capture
+
+use std::proof::Goal;
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r,x))) { let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); x }

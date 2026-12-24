@@ -1,7 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See [the comparison after
-integer operations](INTEGER-OPERATIONS.md) for the current sources and
+integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 [the original comparison](REPORT.md) for the compiler at PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
@@ -53,13 +53,24 @@ while ordinary C unsigned arithmetic and Rust release arithmetic wrap.
 All chosen inputs are overflow-free. Compiler versions and exact commands
 are recorded. All targets use baseline x86-64; no LTO, PGO or parallelism.
 
+The exported Proverb kernels cannot request the root permission to abort.
+They reserve `4294967295` for out-of-domain inputs and arithmetic failure.
+No valid result collides with it. The largest results are Fibonacci(46)
+= 1,836,311,903, Ackermann(3, 12) = 32,765 and the total stopping time
+through 100,000 = 10,753,840. The suite oracle checks the recorded
+results independently. The runner tests
+each Proverb export at its first invalid input and at the maximum u32
+value outside the timed loop. C and Rust retain their abort behavior.
+The historical timings predate the explicit overflow checks in these
+Proverb sources. Rebenchmark before drawing conclusions about their cost.
+
 Measurements pin child processes to one allowed CPU, warm each configuration,
 calibrate to at least 150 ms, then execute nine shuffled rounds. Raw samples,
 checksums, build logs, source hashes, host data and compilation commands are
 retained. Results report median time per kernel call and interquartile range.
 Very small optimized kernels can be dominated by call/harness overhead.
 
-Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
+Run from the repository root (requires Python 3, cc, rustc and LLVM 23 or 19):
 
 ```sh
 source /workspace/proverb-env.sh  # only in the managed development workspace
@@ -128,7 +139,10 @@ Each record contains:
   stage timings (including erasure and code generation). Each kernel is built
   once into a fresh object. OS caches are not flushed; these are neither a cold
   cache measurement nor an incremental-build benchmark. Compilation timing does
-  not include building the compiler itself.
+  not include building the compiler itself. The harness checks a small
+  standalone program first so a missing host standard library is built
+  outside the first kernel's time limit. The command log records this
+  separately as `prepare-std`.
 - Optional separate process profiles, including unavailable status/reasons.
 
 The ratio labels distinguish a shared algorithm with differing overflow policies
@@ -207,7 +221,7 @@ The default hosted runner provides exploratory data, not a performance gate.
 To use a dedicated machine, set repository variables `RUNTIME_BENCH_RUNNER` to
 a JSON runner label/list, for example `["self-hosted","linux","x64","proverb-bench"]`,
 and `RUNTIME_BENCH_RUNNER_ID` to its stable name. Provision Python 3.10+, a C
-compiler, Rust, LLVM 19 and optional perf/Valgrind there. PR code always runs
+compiler, Rust and optional perf/Valgrind there. PR code always runs
 on a hosted runner; only trusted main-branch measurements use that setting.
 No dedicated runner or repository settings are provisioned by this PR.
 

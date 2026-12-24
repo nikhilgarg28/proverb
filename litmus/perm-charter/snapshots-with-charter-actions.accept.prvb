@@ -1,0 +1,34 @@
+//~ question: Do runtime snapshots coexist with checked charter actions?
+//~ spec: perm.charter, types.logical.snapshot
+//~ rfc: 0080
+
+use std::perm::Charter;
+use std::perm::{Asset, Share as Permission};
+
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
+    -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
+    (at, share)
+}
+
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
+) {}
+
+fn invoke<R: ?Discard + Charter>(value: u32) -> u32 {
+    let (place, original) = Permission::create(R::empty(), R::valid_empty());
+    let mut saved = value;
+    let frozen = snap!(saved);
+    let valid = Permission::validate(&original);
+    let (carried_at, carried) = relay<R>(place, R::empty(), original);
+    observe<R>(carried_at, R::empty(), &carried, valid);
+    let inspected = Permission::validate(&carried);
+    let (fresh_at, fresh) = Permission::create(R::empty(), inspected);
+    observe<R>(fresh_at, R::empty(), &fresh, inspected);
+    saved = 42;
+    prove(frozen === snap!(value));
+    saved
+}
+
+fn main() -> u32 { 42 }
+
+//~ run: main() => 42

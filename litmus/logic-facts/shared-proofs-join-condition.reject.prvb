@@ -1,0 +1,4 @@
+//~ question: Can shared proofs eliminate the checked join condition?
+//~ spec: elab.join.value, logic.facts.flow
+
+fn maximum(a:u32,b:u32)->u32 { let result = if a < b { a } else { b }; let left: @(a <= result) = _; let right: @(b <= result) = _; prove(a <= result) by left; prove(b <= result) by right; result } //~ error[P0312]: no fact in scope proves what this needs

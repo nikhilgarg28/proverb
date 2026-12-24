@@ -1,0 +1,4 @@
+//~ question: Is reusing a certificate for another input in a generic contract rejected?
+//~ spec: fn.contract.discharge, logic.prop
+
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn wrong<T>(a: T, b: T) -> (r: T) gives(@(same<ModelOf<T>>(r, a))) { b } //~ error[P0312]: no fact in scope proves what this needs

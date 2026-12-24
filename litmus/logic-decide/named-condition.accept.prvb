@@ -1,0 +1,10 @@
+//~ question: Does `if h: decide!(P)` name a proof of `P` and then of `!P`?
+//~ spec: logic.decide.facts
+//~ rfc: 0113
+
+logic fn pred(n: Nat, h: @(n > 0)) -> Nat { n - 1 }
+logic fn zero(n: Nat, h: @(!(n > 0))) -> Nat { n }
+
+logic fn down(n: Nat) -> Nat { if h: decide!(n > 0) { pred(n, h) } else { zero(n, h) } }
+
+fn main() {}

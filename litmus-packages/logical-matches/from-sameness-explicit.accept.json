@@ -1,5 +1,5 @@
 {
-  "question": "Does an explicit `rewrite` by a sameness prove a `matches!`?",
+  "question": "Does a strategy that replaces along a sameness prove a `matches!`?",
   "spec": [
     "logic.matches.use"
   ],
@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m === Some(x))) {\n    rewrite m => Some(x) using h;\n    get(m)\n}\n"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nfn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m === Some(x))) {\n    let ok: @(matches!(m, Some(_))) = prove!(_) by |g: Goal| g.substitute().check();\n    get(m)\n}\n"
   }
 }

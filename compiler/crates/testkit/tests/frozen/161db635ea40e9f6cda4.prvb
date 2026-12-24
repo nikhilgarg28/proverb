@@ -1,0 +1,5 @@
+
+struct Bag {}
+struct Handle {}
+impl Bag { fn identity(self: Handle) -> Handle { self } }
+fn main() -> u32 { let b = Bag::identity(Handle {}); 42 }

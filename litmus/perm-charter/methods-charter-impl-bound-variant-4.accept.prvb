@@ -1,0 +1,38 @@
+//~ question: Can runtime methods use a charter from their impl's bound (`impl` written as `trait Run { fn invoke(&self) -> u32; } impl` and `Run for` added)?
+//~ spec: perm.charter, gen.impl
+//~ rfc: 0080
+
+use std::perm::Charter;
+use std::perm::{Asset, Share as Permission};
+
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
+    -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
+    (at, share)
+}
+
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
+) {}
+
+
+struct Worker<R: ?Discard> { value: u32 }
+trait Run { fn invoke(&self) -> u32; }
+impl<R: ?Discard + Charter> Run for Worker<R> {
+fn invoke(&self) -> u32 {
+let value = self.value;
+
+    let (place, original) = Permission::create(R::empty(), R::valid_empty());
+    let saved = value;
+    let valid = Permission::validate(&original);
+    let (carried_at, carried) = relay<R>(place, R::empty(), original);
+    observe<R>(carried_at, R::empty(), &carried, valid);
+    let inspected = Permission::validate(&carried);
+    let (fresh_at, fresh) = Permission::create(R::empty(), inspected);
+    observe<R>(fresh_at, R::empty(), &fresh, inspected);
+    saved
+}
+
+}
+fn main() -> u32 { 42 }
+
+//~ run: main() => 42

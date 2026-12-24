@@ -119,9 +119,6 @@ pub fn target_root(manifest: &Path) -> Result<PathBuf> {
 /// Follow the exact explicit manifest or the first ancestor candidate.
 /// Errors reading the nearer manifest cannot select an outer package.
 fn discover(options: &Options) -> Result<Option<PathBuf>> {
-    if options.loose {
-        return Ok(None);
-    }
     if let Some(path) = &options.manifest {
         if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") && !is_script(path) {
             return Err(bad(
@@ -146,7 +143,10 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
         return Ok(Some(script.clone()));
     }
     if options.paths.len() != 1 || !options.paths[0].is_dir() {
-        return Ok(None);
+        return Err(bad(
+            Path::new("Proverb.toml"),
+            "expected one package directory or a single .prvb file",
+        ));
     }
     let directory = options.paths[0]
         .canonicalize()
@@ -159,12 +159,12 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
             Err(e) => return Err(Failure::io(&path, e)),
         }
     }
-    if options.standard.is_some() {
+    if options.default_source_path && options.standard.is_some() {
         return Ok(None);
     }
     Err(bad(
         &directory,
-        "no Proverb.toml found; use --loose for a source directory",
+        "no Proverb.toml found. Pass a single .prvb file or create a package",
     ))
 }
 
@@ -178,7 +178,7 @@ fn named(name: &str, path: &Path) -> Result<String> {
         || lexed.toks[0].end as usize != normalized.len()
         || matches!(
             normalized.as_str(),
-            "std" | "crate" | "self" | "super" | "mod"
+            "std" | "foundation" | "crate" | "self" | "super" | "mod"
         )
     {
         return Err(bad(
@@ -236,21 +236,12 @@ fn build_cfg(
     for flag in reserved_flags {
         configuration.declared.insert(Atom::Flag(flag.into()));
     }
+    let families: Vec<&str> = options.platform.values("target_family").collect();
     for (flag, active) in [
         ("debug_assertions", !options.release),
         ("test", options.test_build),
-        (
-            "unix",
-            env!("PROVERB_CFG_TARGET_FAMILY")
-                .split(',')
-                .any(|f| f == "unix"),
-        ),
-        (
-            "windows",
-            env!("PROVERB_CFG_TARGET_FAMILY")
-                .split(',')
-                .any(|f| f == "windows"),
-        ),
+        ("unix", families.contains(&"unix")),
+        ("windows", families.contains(&"windows")),
     ] {
         if active {
             configuration.enabled.insert(Atom::Flag(flag.into()));
@@ -261,78 +252,55 @@ fn build_cfg(
         proverb_target::Endian::Little => "little",
         proverb_target::Endian::Big => "big",
     };
-    for (key, value, allowed) in [
-        ("panic", "abort", &["abort", "unwind"][..]),
-        ("target_endian", endian, &["little", "big"][..]),
-        ("target_pointer_width", pointer.as_str(), &["32", "64"][..]),
-        (
-            "target_arch",
-            env!("PROVERB_CFG_TARGET_ARCH"),
-            &["x86", "x86_64", "arm", "aarch64", "riscv64", "wasm32"][..],
-        ),
-        (
-            "target_os",
-            env!("PROVERB_CFG_TARGET_OS"),
-            &[
-                "linux", "macos", "windows", "freebsd", "android", "ios", "none",
-            ][..],
-        ),
-        (
-            "target_family",
-            env!("PROVERB_CFG_TARGET_FAMILY"),
-            &["unix", "windows", "wasm"][..],
-        ),
-        (
-            "target_env",
-            env!("PROVERB_CFG_TARGET_ENV"),
-            &["", "gnu", "musl", "msvc", "sgx", "uclibc", "newlib", "ohos"][..],
-        ),
-        (
-            "target_abi",
-            env!("PROVERB_CFG_TARGET_ABI"),
-            &[
-                "", "eabi", "eabihf", "ilp32", "abi64", "macabi", "sim", "llvm",
-            ][..],
-        ),
-        (
-            "target_vendor",
-            env!("PROVERB_CFG_TARGET_VENDOR"),
-            &["unknown", "pc", "apple", "uwp", "fortanix", "nvidia", "sun"][..],
-        ),
-        (
-            "target_feature",
-            env!("PROVERB_CFG_TARGET_FEATURE"),
-            &[
-                "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2",
-                "avx512f", "neon", "fp16", "aes", "crc", "simd128",
-            ][..],
-        ),
-        (
-            "target_has_atomic",
-            env!("PROVERB_CFG_TARGET_HAS_ATOMIC"),
-            &["8", "16", "32", "64", "128", "ptr"][..],
-        ),
+    let value = |key: &str, value: &str| Atom::Value(key.into(), value.into());
+    // `--pointer-width` and `--endian` may say otherwise than the platform.
+    for (key, active, allowed) in [
+        ("panic", "abort", ["abort", "unwind"]),
+        ("target_endian", endian, ["little", "big"]),
+        ("target_pointer_width", pointer.as_str(), ["32", "64"]),
     ] {
-        for value in value
-            .split(',')
-            .filter(|v| !v.is_empty() || matches!(key, "target_env" | "target_abi"))
-        {
-            // Pointer-model overrides select their own atomic width.
-            let active = Atom::Value(key.into(), value.into());
-            configuration.declared.insert(active.clone());
-            if !(key == "target_has_atomic" && value == "ptr") {
-                configuration.enabled.insert(active);
-            }
-        }
-        if key == "target_has_atomic" && value.split(',').any(|width| width == pointer) {
-            configuration
-                .enabled
-                .insert(Atom::Value(key.into(), "ptr".into()));
-        }
+        configuration.enabled.insert(value(key, active));
         configuration
             .declared
-            .extend(allowed.iter().map(|v| Atom::Value(key.into(), (*v).into())));
+            .extend(allowed.map(|v| value(key, v)));
     }
+    for key in [
+        "target_arch",
+        "target_os",
+        "target_family",
+        "target_env",
+        "target_abi",
+        "target_vendor",
+        "target_feature",
+        "target_has_atomic",
+    ] {
+        let active: Vec<Atom> = options
+            .platform
+            .values(key)
+            .map(|v| value(key, v))
+            .collect();
+        configuration.enabled.extend(active.iter().cloned());
+        configuration.declared.extend(active);
+        let known = proverb_target::Platform::known(key);
+        configuration.declared.extend(known.map(|v| value(key, v)));
+    }
+    // Features a processor may have, whether or not some target promises them.
+    configuration.declared.extend(
+        [
+            "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "avx2", "avx512f",
+            "neon", "fp16", "aes", "crc", "simd128",
+        ]
+        .map(|feature| value("target_feature", feature)),
+    );
+    // An atomic of the pointers' own width follows the pointer width.
+    let pointer_atomic = value("target_has_atomic", "ptr");
+    if configuration
+        .enabled
+        .contains(&value("target_has_atomic", &pointer))
+    {
+        configuration.enabled.insert(pointer_atomic.clone());
+    }
+    configuration.declared.insert(pointer_atomic);
 
     let mut user = BTreeSet::new();
     if let Some(cfg) = table(manifest, "cfg", path)? {
@@ -1108,4 +1076,24 @@ fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
         return Err(bad(path, format!("unsupported target field `{key}`")));
     }
     Ok(())
+}
+
+/// Select source roots for formatting without resolving or fetching dependencies.
+pub fn format_roots(path: &Path, all: bool) -> Result<Vec<PathBuf>> {
+    let (path, parsed) = read(path)?;
+    let package = table(&parsed, "package", &path)?;
+    if all || package.is_none() {
+        let workspace = match package {
+            Some(pkg) => Workspace::load(&path, &parsed, pkg, None)?,
+            None => Some(Workspace::read_workspace(&path)?.0),
+        };
+        if let Some(ws) = workspace {
+            let members = ws.listed_members(read(&ws.manifest)?.1.contains_key("package"))?;
+            return Ok(members
+                .into_iter()
+                .map(|p| p.parent().unwrap().to_owned())
+                .collect());
+        }
+    }
+    Ok(vec![path.parent().unwrap().to_owned()])
 }

@@ -1,0 +1,4 @@
+//~ question: Do recursive propositions check positive layers without assuming inhabitants (another program) (variant 5)?
+//~ spec: logic.prop.decl, logic.prop.build
+
+prop A(n:Nat) { Step => { B(n) } } prop B(n:Nat) { Step => { A(n) } } //~ error[P0239]: `A` and `B` are declared in terms of each other

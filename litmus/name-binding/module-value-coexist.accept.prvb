@@ -5,5 +5,5 @@
 pub(pkg) fn flush() -> u32 { 0 }
 // file: app/main.prvb
 use app::io;
-fn f() -> u32 { let io = 7u32; io::flush() + io }
+fn f() -> bool { let io = 7u32; io::flush() == io }
 

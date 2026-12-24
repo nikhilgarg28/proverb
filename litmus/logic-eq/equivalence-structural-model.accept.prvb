@@ -1,0 +1,37 @@
+//~ question: Does logical equivalence work on a structural model?
+//~ spec: logic.eq.equiv, types.logical.model.structural
+
+use std::proof::Goal;
+
+
+        use std::logical::{PartialEquiv, ModelOf};
+        struct Record { key: u32, ignored: u32 }
+        impl PartialEquiv for ModelOf<Record> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+                prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+            }
+            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+                prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+            }
+        }
+        logic fn compare(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
+        struct Pair<T> { key: T, ignored: u32 }
+        impl<T: PartialEq> PartialEquiv for ModelOf<Pair<T>> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key == b.key }
+            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+                let known: @((a == b) <==> unfold!(<Self as PartialEquiv>::equiv(a, b))) = prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check();
+                let known2: @((b == a) <==> unfold!(<Self as PartialEquiv>::equiv(b, a))) = prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check();
+                let e = <ModelOf<T> as PartialEquiv>::symm(a.key, b.key, _);
+                _
+            }
+            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+                let known: @((a == b) <==> unfold!(<Self as PartialEquiv>::equiv(a, b))) = prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check();
+                let known2: @((b == c) <==> unfold!(<Self as PartialEquiv>::equiv(b, c))) = prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check();
+                let known3: @((a == c) <==> unfold!(<Self as PartialEquiv>::equiv(a, c))) = prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check();
+                let e = <ModelOf<T> as PartialEquiv>::trans(a.key, b.key, c.key, _, _);
+                _
+            }
+        }
+        logic fn pairs(a: ModelOf<Pair<u32>>, b: ModelOf<Pair<u32>>) -> Prop { a == b }
+    

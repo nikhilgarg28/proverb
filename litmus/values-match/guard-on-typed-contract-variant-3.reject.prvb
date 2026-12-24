@@ -1,0 +1,7 @@
+//~ question: Is a guard on a match inside a typed contract kept (`true` written as `42`)?
+//~ spec: ops.match.facts, fn.contract
+
+use std::proof::Goal;
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n } //~ error[P0300]: the compiler cannot translate a conditional typed contract yet

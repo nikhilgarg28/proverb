@@ -123,4 +123,32 @@ theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n
 it uses. -/
 def definitions : List ProofKernel.Definition := Exported.parse exported
 
+/- The model of a sequence applies the element model pointwise. These
+checks mirror Kernel.listMap. They do not add constants to the prelude. -/
+section
+variable {E M : Type}
+
+noncomputable def modelList (f : E → M) (xs : PList E) : PList M :=
+  PList.rec (motive := fun _ => PList M) PList.Nil (fun x _ ys => PList.Cons (f x) ys) xs
+
+theorem model_length (f : E → M) (xs : PList E) :
+    length (modelList f xs) = length xs := by
+  induction xs with
+  | Nil => rfl
+  | Cons _ _ ih => exact congrArg Nat.succ ih
+
+/-- A bound on the original sequence suffices to read its model. The
+result agrees with modeling the runtime read, even for a noninjective
+element model. This is a property of Core's get, independent of std. -/
+theorem model_get (f : E → M) (xs : PList E) (i : Nat) (h : i < length xs) :
+    get (modelList f xs) i (by rw [model_length]; exact h) = f (get xs i h) := by
+  induction xs generalizing i with
+  | Nil => exact False.elim (not_succ_le_zero' i h)
+  | Cons x rest ih =>
+    cases i with
+    | zero => rfl
+    | succ j => exact ih j (le_of_succ_le_succ' (Nat.succ j) (length rest) h)
+
+end
+
 end Proverb.CoreSpec.ListLemmas

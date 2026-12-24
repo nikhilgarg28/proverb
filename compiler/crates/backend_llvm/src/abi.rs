@@ -27,7 +27,7 @@ pub(crate) struct Abi {
     pub foreign: bool,
     pub size: u32,
     pub align: u32,
-    arg_ext: Vec<&'static str>,
+    arg_ext: Vec<String>,
     ret_ext: &'static str,
 }
 impl Abi {
@@ -57,16 +57,6 @@ impl Abi {
             }
         };
         let ret_ext = extension(result);
-        let arg_ext = params
-            .iter()
-            .map(|&(mode, t)| {
-                if mode == Mode::Value {
-                    extension(t)
-                } else {
-                    ""
-                }
-            })
-            .collect();
         let size = layouts[result.0].size;
         let alignment = layouts[result.0].align;
         let result = if size == 0 {
@@ -79,7 +69,7 @@ impl Abi {
             Pass::Pointer
         };
         let mut gprs = usize::from(matches!(result, Pass::Pointer));
-        let args = params
+        let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
                 if p.zero_sized(t) {
@@ -106,6 +96,31 @@ impl Abi {
                 }
             })
             .collect();
+        // Core keeps a borrowed place exclusive for the whole call: nothing
+        // else reaches it while `&mut` holds it, and nothing writes to it
+        // while `&` does (`values.exclusive`, `core.check.call`). A value comes
+        // back to a `&mut` place whether or not the body writes one
+        // (`values.modes.meaning`), so LLVM may write there where the body
+        // doesn't. A slice's size isn't known here, and its parameter points
+        // to its address and length, which nobody writes.
+        let arg_ext = params
+            .iter()
+            .map(|&(mode, t)| match mode {
+                Mode::Value => extension(t).to_string(),
+                _ if foreign => String::new(),
+                Mode::Shared => {
+                    let size = layouts[t.0].size;
+                    format!("noalias readonly dereferenceable({size})")
+                }
+                Mode::Mutable => {
+                    let writable = match p.types[t.0] {
+                        Type::Slice(_) => "",
+                        _ => "writable ",
+                    };
+                    format!("noalias {writable}dereferenceable({})", layouts[t.0].size)
+                }
+            })
+            .collect();
         Self {
             args,
             result,
@@ -118,7 +133,7 @@ impl Abi {
     }
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
         let f = &p.functions[id];
-        Self::new(
+        let mut abi = Self::new(
             p,
             layouts,
             &f.params
@@ -127,7 +142,17 @@ impl Abi {
                 .collect::<Vec<_>>(),
             f.result,
             foreign,
-        )
+        );
+        if !foreign {
+            for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
+                if let Some(limits) = a.limits
+                    && let Some(bits) = p.types[f.locals[a.local.0].ty.0].unsigned_bits()
+                {
+                    *ext = range(bits, limits);
+                }
+            }
+        }
+        abi
     }
     pub fn ret(&self) -> String {
         match &self.result {
@@ -158,4 +183,13 @@ impl Abi {
         }
         ps
     }
+}
+/// LLVM's `range` ends just after `most`, and after the largest value at 0.
+fn range(bits: u32, Limits { least, most }: Limits) -> String {
+    let end = if most == IntegerValue::unsigned_max(bits) {
+        0
+    } else {
+        most + 1
+    };
+    format!("range(i{bits} {least}, {end})")
 }

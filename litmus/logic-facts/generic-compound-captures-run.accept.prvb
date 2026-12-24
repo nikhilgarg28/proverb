@@ -1,0 +1,37 @@
+//~ question: Do compound captures in generic code run with dictionary and specialized calls?
+//~ spec: logic.capture, elab.dictionary
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b }
+logic fn next(n: Nat) -> Nat { n + 1 }
+logic fn learned(n: Nat, version: Nat) -> @(next(n) === n + 1 && same<Nat>(version, version)) {
+    prove(next(n) === n + 1) by prove!(next(n) === unfold!(next(n)));
+    prove!(_) by |g: Goal| g.open(names!(same)).check()
+}
+fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x, r))) {
+    let known: @(same<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    x
+}
+fn carry<T: ?Discard>(value: T, n: u32, branch: bool) -> (r: T)
+    gives(@(same<ModelOf<T>>(value, r))) {
+    let mut old = n;
+    let mut version = 0u32;
+    let mut evidence: @(next(old) === old + 1 && same<Nat>(version, version)) = learned(old, version);
+    if branch {
+        old = 7;
+        version = 1;
+        evidence = learned(old, version);
+        old = 0;
+    } else {
+        old = n;
+        version = 1;
+        evidence = learned(old, version);
+        old = 0;
+    }
+    prove(same<Nat>(version, version));
+    identity<T>(value)
+}
+fn main() -> u32 { carry<u32>(carry<u32>(42, 9, true), 11, false) }
+
+//~ run: main() => 42

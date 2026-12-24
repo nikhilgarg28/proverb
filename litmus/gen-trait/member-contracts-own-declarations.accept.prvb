@@ -1,0 +1,16 @@
+//~ question: Do runtime member contracts keep their own logical declarations?
+//~ spec: gen.trait.contract, gen.trait.logical
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+trait Identity { logic fn keep(a: ModelOf<Self>, h: @(Self::same(a,a))) -> @(Self::same(a,a)); logic fn refl(a: ModelOf<Self>) -> @(Self::same(a,a));
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r) && (Self::keep(x,Self::refl(x)) === Self::refl(x))));
+}
+impl Identity for u32 { logic fn refl(a: ModelOf<Self>) -> @(Self::same(a,a)) { prove!(_) by |g: Goal| g.open(names!(Self::same)).check() } logic fn keep(a: ModelOf<Self>, h: @(Self::same(a,a))) -> @(Self::same(a,a)) { h }
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u32) -> (r: u32) gives(@(Self::same(x,r) && (Self::keep(x,Self::refl(x)) === Self::refl(x)))) {
+        let known: @(Self::same(x,x)) = prove!(_) by |g: Goal| g.open(names!(Self::same)).check();
+        x
+    }
+}

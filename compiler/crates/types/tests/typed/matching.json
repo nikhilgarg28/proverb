@@ -3,7 +3,8 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 1,
   "tys": [
     {
@@ -59,7 +60,8 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 32,
   "tys": [
     {
@@ -76,6 +78,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -95,7 +98,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "matching"
     }
   }
 }
@@ -105,7 +109,8 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 52,
   "tys": [
     {
@@ -503,7 +508,8 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 162,
   "tys": [
     {
@@ -724,7 +730,8 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 238,
   "tys": [
     {
@@ -1088,7 +1095,8 @@
   "paths": [
     "matching::first"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "matching",
   "node": 345,
   "tys": [
     {

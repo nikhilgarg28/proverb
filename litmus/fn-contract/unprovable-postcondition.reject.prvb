@@ -1,0 +1,7 @@
+//~ question: Is an unprovable runtime postcondition rejected?
+//~ spec: fn.contract.return, logic.hole
+
+use std::proof::Goal;
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); 7 } //~ error[P0312]: no fact in scope proves what this needs

@@ -1,0 +1,6 @@
+//~ question: Do repeated joins keep private guarantees hidden and proofs on target?
+//~ spec: elab.join, logic.facts.flow
+
+use std::proof::Goal;
+
+logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {let known2: @(known(n)) = prove!(_) by |g: Goal| g.search(names!(known));} fn f(n:u32,a:bool,b:bool)->u32{ let proof_mode: @(a===a) = _; let x = if a { 7u32 } else { 9u32 }; if b { return x; } prove(b === true); x } //~ error[P0312]: cannot prove `(b === true)`

@@ -39,8 +39,7 @@ logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Se
 ```
 
 None has a default. `it₁` is the iterator a loop steps, before its first
-call of `next`: in `ops.for.iter` the value of the hidden `it` (after
-`ops.for.consume` or `ops.for.lend` where they apply), in
+call of `next`: in `ops.for.iter` the value of the hidden `it` initialized from the written expression, in
 `ops.for.place` the place `it` at the loop's entry. With `it₀` the
 iterator at a step's call of `next` and `it` after it, the body knows
 `I::within(it₁, it₀)`, `I::step(it₀, Some(x), it)` and
@@ -78,7 +77,7 @@ impl Iterator for Range<u32> {
     ..
     fn next(&mut self) -> (item: Option<u32>)
         needs(&())
-        gives(@(if self.start < self.end {
+        gives(@(if decide!(self.start < self.end) {
             item === Some(self.start) && final!(self).start === self.start + 1
                 && final!(self).end === self.end
         } else {

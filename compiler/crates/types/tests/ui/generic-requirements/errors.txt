@@ -85,15 +85,11 @@ error[P0225]: `T` does not satisfy `Discard` required by `requires_discard`
    |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^ `T` is not known to satisfy `Discard`
 help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
 
-error[P0225]: `NeedsMarker<u32>` is not a valid type argument for `accepts_linear`
-  --> app/main.prvb:31:54
+error[P0225]: `u32` does not satisfy `Marker` required by `NeedsMarker`
+  --> app/main.prvb:31:33
    |
-13 | fn accepts_linear<T: ?Discard>(value: &T) {}
-   |                   - supplied for `T`
-...
 31 | fn invalid_type_argument(value: &NeedsMarker<u32>) { accepts_linear(&value); }
-   |                                                      ^^^^^^^^^^^^^^^^^^^^^^ this type's own requirements are not satisfied
-help: satisfy the bounds of the type and its associated projections
+   |                                 ^^^^^^^^^^^^^^^^^ `NeedsMarker<u32>` requires `u32: Marker`
 
 error[P0225]: `u32` does not satisfy `Marker` required by `choose`
   --> app/main.prvb:33:58

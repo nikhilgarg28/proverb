@@ -1,0 +1,5 @@
+//~ question: Is a runtime type passed for a logical type parameter rejected?
+//~ spec: types.param.logical, types.class.logical
+
+logic fn identity<A: Logical + Copy>(value: A) -> A { value }
+logic fn bad(value: bool) -> bool { identity<bool>(value) } //~ error[P0225]: `A` requires a logical type

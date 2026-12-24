@@ -32,7 +32,7 @@ objects are not sanitizer-instrumented. The C path stays sanitized independently
 The native tests cover aggregate register/stack boundaries, large memory results,
 trusted C aggregate returns, shared-library visibility and deterministic output.
 
-LLVM tests require the LLVM 19 shared library (see the backend README).
+LLVM tests require the shared library of LLVM 23 or 19 (see the backend README).
 Generic execution tests compare LLVM at O0 and O3 for both dictionary and
 specialized inputs, alongside C and Cranelift. Native ABI and visibility tests
 use separate C translation units with each native backend.
@@ -60,3 +60,29 @@ Package fixture tooling exposes the syntax observations used by the repository
 checker and can materialize an already described virtual tree in a fresh scratch
 directory for compiler tests. The integration test exercises the existing source
 resolver with an accepted source and a deliberate unresolved name.
+
+## M1 source parity
+
+Run `cargo test --release -p proverb-testkit --test source_parity` from
+`compiler/`. The frozen input rows in `tests/parity/inputs.jsonl` contain the
+first 20 hex digits of SHA-256 of the exact UTF-8 source, the legacy outcome
+(`ok` or first failing stage), originating tests and source text. At
+8e4faff245899abbce03b2d9c947da96e91b0ac2 the 1,459 distinct inputs comprised
+616 legacy successes and 843 rejections. Legacy checking included source
+fact scopes. The initial checked-Core replay differed on 269 successes and
+35 rejections. Each difference is identified separately in `differences.txt`.
+Remove a row only after checking why its outcome changed.
+
+Use `-- --nocapture` for the summary by original test. Each distinct
+positive source belongs to the first recorded origin in its row. All
+positive variants assigned to that origin must check unchanged for the
+test to count. This gives 426 primary origins. Counting every alias
+would give 483. The report measures acceptance only. Runtime suites
+check execution separately.
+
+Sources were captured at the example loader and generics helper in the
+logical, generics and generic_execution integrations, supplemented with 13
+charter inputs and 80 recorded litmus positives from 81091682. The capture
+includes inputs reached before the shared-reference model test failed.
+Hand-built Core is outside this sample. Agreement on rejection does not
+establish a matching cause. Keep diagnostic and execution tests separately.

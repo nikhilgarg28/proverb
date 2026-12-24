@@ -106,14 +106,14 @@ impl IntTy {
 
     pub fn min(self, target: proverb_target::Target) -> i128 {
         if self.signed() {
-            proverb_core::IntegerValue::signed_min(self.bits(target))
+            i128::MIN >> (128 - self.bits(target))
         } else {
             0
         }
     }
 
     pub fn max(self, target: proverb_target::Target) -> u128 {
-        proverb_core::IntegerValue::unsigned_max(self.bits(target) - u32::from(self.signed()))
+        u128::MAX >> (128 - self.bits(target) + u32::from(self.signed()))
     }
 
     pub fn fits_literal(
@@ -137,16 +137,6 @@ pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
-    /// The canonical standard lifetime capability, with one logical key.
-    Alive,
-    /// The primitive deed's carrier. Its value indices are checked by the
-    /// typed charter checker in elaboration.
-    Deed,
-    /// The root permissions (`perm.root`), declared by rule in `std::perm`
-    /// (`mod.std.builtin`).
-    Abort,
-    Heap,
-    Globals,
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
     /// distinct from its model `ModelOf<T>`.
     Snap,
@@ -156,19 +146,13 @@ impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
-            Std::Alive => "Alive",
-            Std::Deed => "Deed",
-            Std::Abort => "Abort",
-            Std::Heap => "Heap",
-            Std::Globals => "Globals",
             Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
-            Std::Abort | Std::Heap | Std::Globals => 0,
+            Std::Ptr | Std::Snap => 1,
         }
     }
 }
@@ -191,14 +175,23 @@ pub enum Kind {
     /// a struct, enum or union of the program, with its arguments
     Adt(ItemId, List),
     Std(Std, List),
-    /// An abstract associated type: trait declaration, member token and
-    /// [receiver, ordinary trait arguments]. Logical indices stay separate.
-    Associated(ItemId, u32, List),
+    /// An abstract associated type: trait declaration, member token,
+    /// [receiver, ordinary trait arguments], and the arguments of the
+    /// member's own logical parameters (`Inside<k>`), which are part of
+    /// its identity (`gen.assoc`).
+    Associated(ItemId, u32, List, List),
     /// the generic parameter with this position among the parameters in
     /// scope (an `impl`'s, then its function's)
     Param(u32),
     /// An opaque key introduced by a checked using binding in this body.
     ScopedIndex(u32, ItemId),
+    /// The key of the `using` block at this node, of a logical type that
+    /// is not opaque (a parameter's `<S as Scope>::Key`), as an index
+    /// argument (`ops.using.key`, `gen.assoc`).
+    ScopeKey(u32),
+    /// Component `i` of the key of a tuple of scopes, itself a
+    /// [`Kind::ScopeKey`] or such a component (`gen.scope.tuple`).
+    KeyPart(Ty, u32),
     /// `!`
     Never,
     /// an inference variable of the body being checked
@@ -212,6 +205,43 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
+    /// A numeral given as a logical type argument (`types.param.index`):
+    /// `Right<7>`. Two are the same argument when they are the same
+    /// number.
+    Numeral(u64),
+    /// In a function's signature, its `i`th parameter written as a
+    /// logical type argument (`types.param.index`): `share: &Share<C, at,
+    /// value>` after `at: Asset<C>, value: C`. A call replaces it by its
+    /// argument, a body by the parameter's local.
+    ValueParam(u32),
+    /// In a body, a logical local written as a logical type argument, by
+    /// its declaration (`types.param.index`).
+    LocalTerm(u32),
+    /// In a struct's field type, its `i`th field written as a logical
+    /// type argument (`t: Token<k>`, `types.param.index`). A use of the
+    /// field replaces it by what that field is there.
+    FieldParam(u32),
+    /// A tuple type's `i`th component written as a logical type argument
+    /// of a later component (`(at: Asset<C>, share: Share<C, at, s>)`,
+    /// a function's named results included; `types.tuple.dependent`).
+    /// `depth` counts the tuple types between the mention and the tuple
+    /// it names: 0 for the tuple whose component holds it. Every tuple
+    /// type binds its components, so names are not part of a type and two
+    /// tuple types that differ only in names are the same. A value of the
+    /// tuple replaces each by what that component is there.
+    Component(u32, u32),
+    /// In a body, the logical argument written at this syntax node of a
+    /// call, where the callee's signature writes that parameter as a
+    /// logical type argument and the argument is no name
+    /// (`Share::create(R::empty(), ..)` gives a `Share<R, at, R::empty()>`).
+    /// Two are the same argument when they are the same node.
+    ArgTerm(u32),
+    /// In a body, field `field` of the value written at the syntax node
+    /// `base`, where another field's type writes it as a logical type
+    /// argument (`types.param.index`): `&record.owned` is a `&Share<R,
+    /// record.asset, record.stake>`. `ty` is that field's type there. Core
+    /// compares it with the other argument, as an `ArgTerm`.
+    FieldOf(u32, u32, Ty),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -276,6 +306,16 @@ impl Kind {
     }
 }
 
+/// Which named values a substitution of logical type arguments replaces
+/// (`types.param.index`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Value,
+    Field,
+    /// the components of the tuple type being opened, `Component(0, i)`
+    Component,
+}
+
 pub use proverb_syntax::hash::{FastHasher, FastMap};
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -297,6 +337,16 @@ pub struct Interner {
 }
 
 impl Interner {
+    /// Read-only inputs to signature merging, as after portable decoding.
+    pub(crate) fn for_replay(&self) -> Self {
+        Self {
+            kinds: self.kinds.clone(),
+            lists: self.lists.clone(),
+            written: self.written.clone(),
+            ..Self::default()
+        }
+    }
+
     fn get(&self, kind: &Kind) -> Option<Ty> {
         self.map.get(kind).map(|&i| Ty(i))
     }
@@ -385,11 +435,13 @@ impl Interner {
                 Kind::Tuple(l)
                 | Kind::Adt(_, l)
                 | Kind::Std(_, l)
-                | Kind::Associated(_, _, l)
                 | Kind::Hidden(l, _)
                 | Kind::Trait(_, l) => list(l),
+                Kind::Associated(_, _, l, own) => list(l) && list(own),
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
-                Kind::Array(ty, _)
+                Kind::FieldOf(_, _, ty)
+                | Kind::KeyPart(ty, _)
+                | Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
                 | Kind::Lent(ty, _) => in_scope(ty, i),
@@ -404,22 +456,63 @@ impl Interner {
     /// Stored results name declarations by identity (RFC 0056), so the
     /// arena is rewritten on the way out and on the way in. The arena's
     /// lookup tables are dropped: it is only read after this.
+    ///
+    /// Some types of a body name a syntax node of its function: a scope's
+    /// key, a local, an argument. `node` moves them with the body, which is
+    /// the same after an edit above it, but not in the same place. Every
+    /// kind is listed, so that a new one has to say whether it does.
     pub(crate) fn map_items(
         &mut self,
+        node: impl Fn(u32) -> Option<u32>,
         f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
     ) -> Option<()> {
         self.map.clear();
         self.list_map.clear();
         for kind in &mut self.kinds {
             match kind {
-                Kind::Adt(id, _)
-                | Kind::ScopedIndex(_, id)
-                | Kind::LocalIndex(_, id)
-                | Kind::Trait(id, _) => {
+                Kind::ScopedIndex(at, id) | Kind::LocalIndex(at, id) => {
+                    *at = node(*at)?;
                     *id = f(*id, None)?;
                 }
-                Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
-                _ => {}
+                Kind::ScopeKey(at)
+                | Kind::LocalTerm(at)
+                | Kind::ArgTerm(at)
+                | Kind::FieldOf(at, ..) => *at = node(*at)?,
+                Kind::Adt(id, _) | Kind::Trait(id, _) => {
+                    *id = f(*id, None)?;
+                }
+                Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
+                Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Std(..)
+                | Kind::Param(_)
+                | Kind::Never
+                | Kind::Var(_)
+                | Kind::Unknown
+                | Kind::Error
+                | Kind::Numeral(_)
+                | Kind::ValueParam(_)
+                | Kind::FieldParam(_)
+                | Kind::Component(..)
+                | Kind::KeyPart(..)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Any(..)
+                | Kind::Hidden(..)
+                | Kind::HiddenValue(_)
+                | Kind::Equal(..)
+                | Kind::BoundVar(..)
+                | Kind::FnPtr(..)
+                | Kind::Lent(..) => {}
             }
         }
         Some(())
@@ -444,6 +537,12 @@ impl<'g> Types<'g> {
             global,
             local: Interner::default(),
         }
+    }
+
+    /// The declarations' types with a body's own on top, to make more of
+    /// the body's own.
+    pub fn resume(global: &'g Interner, local: Interner) -> Types<'g> {
+        Types { global, local }
     }
 
     /// The body's own types, to be read later with `View`.
@@ -541,7 +640,12 @@ pub(crate) fn import_type(
         ),
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(into, from, l, memo),
+            list(into, from, own, memo),
+        ),
         Kind::Any(l, body) => Kind::Any(
             list(into, from, l, memo),
             import_type(into, from, body, memo),
@@ -553,6 +657,10 @@ pub(crate) fn import_type(
             import_type(into, from, r, memo),
             ext,
         ),
+        Kind::FieldOf(base, field, t) => {
+            Kind::FieldOf(base, field, import_type(into, from, t, memo))
+        }
+        Kind::KeyPart(t, i) => Kind::KeyPart(import_type(into, from, t, memo), i),
         Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
         Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
         Kind::Equal(a, b) => Kind::Equal(
@@ -584,6 +692,168 @@ pub trait Store {
     fn unit(&mut self) -> Ty {
         let l = self.mk_list(&[]);
         self.mk(Kind::Tuple(l))
+    }
+
+    /// Replace each `ValueParam(i)` by `values[i]` (`types.param.index`).
+    fn subst_values(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        self.subst_indices(ty, values, Named::Value)
+    }
+
+    /// Replace each `FieldParam(i)` by `values[i]` (`types.param.index`).
+    fn subst_fields(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        self.subst_indices(ty, values, Named::Field)
+    }
+
+    /// The parts of the tuple type whose parts are `parts`, with each
+    /// `Component(0, i)` replaced by `values[i]` (`types.tuple.dependent`):
+    /// what each part's type is in a value whose components are
+    /// `values`. A mention of a tuple further out moves one tuple in.
+    fn open_tuple(&mut self, parts: &[Ty], values: &[Ty]) -> Vec<Ty> {
+        parts
+            .iter()
+            .map(|&t| self.subst_at(t, values, Named::Component, 0))
+            .collect()
+    }
+
+    /// A tuple type with each `Component(0, i)` of its parts replaced by
+    /// `values[i]`; any other type unchanged.
+    fn subst_components(&mut self, ty: Ty, values: &[Ty]) -> Ty {
+        match self.kind(ty) {
+            Kind::Tuple(l) if !values.is_empty() => {
+                let parts: Vec<Ty> = (0..self.len(l)).map(|i| self.at(l, i)).collect();
+                let parts = self.open_tuple(&parts, values);
+                let l = self.mk_list(&parts);
+                self.mk(Kind::Tuple(l))
+            }
+            _ => ty,
+        }
+    }
+
+    fn subst_indices(&mut self, ty: Ty, values: &[Ty], named: Named) -> Ty {
+        self.subst_at(ty, values, named, 0)
+    }
+
+    /// `depth`: the tuple types entered since the start, for `Component`.
+    fn subst_at(&mut self, ty: Ty, values: &[Ty], named: Named, depth: u32) -> Ty {
+        if values.is_empty() {
+            return ty;
+        }
+        let each = |s: &mut Self, l: List, depth: u32| {
+            let parts: Vec<Ty> = (0..s.len(l))
+                .map(|i| {
+                    let t = s.at(l, i);
+                    s.subst_at(t, values, named, depth)
+                })
+                .collect();
+            s.mk_list(&parts)
+        };
+        match self.kind(ty) {
+            Kind::ValueParam(i) if named == Named::Value => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
+            Kind::FieldParam(i) if named == Named::Field => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
+            Kind::Component(d, i) if named == Named::Component && d == depth => {
+                values.get(i as usize).copied().unwrap_or(ty)
+            }
+            // a tuple further out: the opened one no longer stands between
+            Kind::Component(d, i) if named == Named::Component && d > depth => {
+                self.mk(Kind::Component(d - 1, i))
+            }
+            Kind::Tuple(l) => {
+                let inner = if named == Named::Component {
+                    depth + 1
+                } else {
+                    depth
+                };
+                let l = each(self, l, inner);
+                self.mk(Kind::Tuple(l))
+            }
+            Kind::Array(e, n) => {
+                let e = self.subst_at(e, values, named, depth);
+                self.mk(Kind::Array(e, n))
+            }
+            Kind::Slice(e) => {
+                let e = self.subst_at(e, values, named, depth);
+                self.mk(Kind::Slice(e))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst_at(t, values, named, depth);
+                self.mk(Kind::Lent(t, m))
+            }
+            Kind::Adt(id, l) => {
+                let l = each(self, l, depth);
+                self.mk(Kind::Adt(id, l))
+            }
+            Kind::Std(st, l) => {
+                let l = each(self, l, depth);
+                self.mk(Kind::Std(st, l))
+            }
+            Kind::Associated(id, m, l, own) => {
+                let l = each(self, l, depth);
+                let own = each(self, own, depth);
+                self.mk(Kind::Associated(id, m, l, own))
+            }
+            _ => ty,
+        }
+    }
+
+    /// Replace each associated type member's own logical parameter,
+    /// `LocalIndex(decls[i], _)` for an opaque key and `LocalTerm(decls[i])`
+    /// for any other, by `values[i]`: an implementation's
+    /// value of the member (`type Inside<k> = Ref<k, T>`) at the index
+    /// arguments of a projection (`gen.assoc`).
+    fn subst_own(&mut self, ty: Ty, decls: &[u32], values: &[Ty]) -> Ty {
+        if decls.is_empty() {
+            return ty;
+        }
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = (0..s.len(l))
+                .map(|i| {
+                    let t = s.at(l, i);
+                    s.subst_own(t, decls, values)
+                })
+                .collect();
+            s.mk_list(&parts)
+        };
+        match self.kind(ty) {
+            Kind::LocalIndex(decl, _) | Kind::LocalTerm(decl) => decls
+                .iter()
+                .position(|&d| d == decl)
+                .and_then(|i| values.get(i).copied())
+                .unwrap_or(ty),
+            Kind::Tuple(l) => {
+                let l = each(self, l);
+                self.mk(Kind::Tuple(l))
+            }
+            Kind::Array(e, n) => {
+                let e = self.subst_own(e, decls, values);
+                self.mk(Kind::Array(e, n))
+            }
+            Kind::Slice(e) => {
+                let e = self.subst_own(e, decls, values);
+                self.mk(Kind::Slice(e))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst_own(t, decls, values);
+                self.mk(Kind::Lent(t, m))
+            }
+            Kind::Adt(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Adt(id, l))
+            }
+            Kind::Std(st, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Std(st, l))
+            }
+            Kind::Associated(id, m, l, own) => {
+                let l = each(self, l);
+                let own = each(self, own);
+                self.mk(Kind::Associated(id, m, l, own))
+            }
+            _ => ty,
+        }
     }
 
     /// Replace `Param(i)` by `args[i]`.
@@ -627,9 +897,10 @@ pub trait Store {
                 let l = each(self, l);
                 self.mk(Kind::Std(s, l))
             }
-            Kind::Associated(id, m, l) => {
+            Kind::Associated(id, m, l, own) => {
                 let l = each(self, l);
-                self.mk(Kind::Associated(id, m, l))
+                let own = each(self, own);
+                self.mk(Kind::Associated(id, m, l, own))
             }
             // a binder is not a parameter: only the parameters around the
             // trait value type are replaced

@@ -1,0 +1,160 @@
+//! Source regression tests use the installed prefix just like the driver.
+use proverb_erase::chapter13::Checked13;
+use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+use proverb_target::Target;
+
+pub fn with_program<R>(
+    source: &str,
+    target: Target,
+    inspect: impl FnOnce(Checked13<'_>, String) -> R,
+) -> Result<R, String> {
+    with_source(source, target, 1, |_, _| (), |p, main, ()| inspect(p, main))
+}
+
+pub fn with_source<I, R>(
+    source: &str,
+    target: Target,
+    workers: usize,
+    interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
+    inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
+) -> Result<R, String> {
+    let prefix = proverb_sysroot::prefix(target);
+    let sources = PackageSource::from_example(source);
+    let parsed = parse_all(&sources, workers);
+    let resolved = resolve_beside(&prefix.resolved, sources, parsed, workers);
+    with_resolved(resolved, target, workers, interface, inspect)
+}
+
+/// Check a current single-file program with its declared module visibility.
+pub fn with_script<I, R>(
+    source: &str,
+    target: Target,
+    workers: usize,
+    interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
+    inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
+) -> Result<R, String> {
+    let script =
+        proverb_resolve::organization::read_embedded_script("example", source, &Default::default())
+            .map_err(|e| e.to_string())?;
+    let resolved = proverb_resolve::resolve_organized_beside(
+        &proverb_sysroot::prefix(target).resolved,
+        vec![script.source],
+        script.parsed,
+        script.modules.into_iter().map(Some).collect(),
+        vec![Default::default()],
+        workers,
+    );
+    with_resolved(resolved, target, workers, interface, inspect)
+}
+
+fn with_resolved<I, R>(
+    resolved: proverb_resolve::Resolved,
+    target: Target,
+    workers: usize,
+    interface: impl FnOnce(&proverb_resolve::Resolved, &proverb_types::Sigs) -> I,
+    inspect: impl FnOnce(Checked13<'_>, String, I) -> R,
+) -> Result<R, String> {
+    let prefix = proverb_sysroot::prefix(target);
+    if resolved.errors() != 0 {
+        return Err(resolved.render());
+    }
+    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, workers, true, target);
+    if typed.errors() != 0 {
+        return Err(typed.render(&resolved));
+    }
+    let info = interface(&resolved, &typed.sigs);
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
+    let main = format!("{}::main", resolved.world.module(root).path.join("::"));
+    verify(&resolved, typed, target, workers, |checked| {
+        inspect(checked, main, info)
+    })
+    .map_err(|e| match e {
+        Rejection::Growth(d) => match *d {
+            Ok((_, d)) => d.message,
+            Err(e) => e.message,
+        },
+        Rejection::Elaboration(stop) => stop.why,
+        Rejection::Core(error, _) => error.to_string(),
+    })
+}
+
+pub(crate) enum Rejection {
+    Growth(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
+    Elaboration(Box<proverb_elab::from_source::Stop>),
+    Core(
+        Box<proverb_core::chapter13::error::CoreError>,
+        Vec<proverb_elab::from_typed::FnOrigins>,
+    ),
+}
+
+pub(crate) fn verify<R>(
+    resolved: &proverb_resolve::Resolved,
+    typed: proverb_types::Checked,
+    target: Target,
+    workers: usize,
+    inspect: impl FnOnce(Checked13<'_>) -> R,
+) -> Result<R, Rejection> {
+    // `main` and std's grant of the roots (`fn.entry.roots`), as the
+    // driver finds them, for the host entry below.
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
+    let main = format!("{}::main", resolved.world.module(root).path.join("::"));
+    let start = resolved
+        .world
+        .lang_item("start")
+        .and_then(|item| typed.sigs.fn_of_item.get(&item))
+        .map(|&id| proverb_types::typed_out::fn_path(resolved, &typed.sigs, id));
+    let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
+    let mut store = lib.new_store();
+    let (mut program, origins) = proverb_elab::from_source::chapter13_program_parallel(
+        &mut store,
+        resolved,
+        typed,
+        &lib.env,
+        &lib.program,
+        workers.into(),
+        None,
+    )
+    .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
+    // When `main` takes roots, the host calls an entry that has `start`
+    // grant them (RFC 0080 D7), as the driver adds it; it is checked with
+    // the rest, and `host_root` names it.
+    if let Some((sig, body)) = start
+        .as_deref()
+        // a root taken otherwise than once by value leaves `main` itself the
+        // entry, which entry validation rejects
+        .and_then(|s| {
+            proverb_elab::entry::host_entry(&program, &main, s)
+                .ok()
+                .flatten()
+        })
+    {
+        let entry = proverb_elab::entry::HOST_ENTRY.to_string();
+        program.fns.push((entry.clone(), sig));
+        program.bodies.push((entry, body));
+    }
+    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
+        return Err(Rejection::Growth(Box::new(
+            proverb_elab::diagnostics::growth(growth, &origins, resolved),
+        )));
+    }
+    let checked = Checked13::filling_parallel(
+        &mut store,
+        &mut program,
+        &proverb_elab::from_typed::FactSearch,
+        lib.kernel.as_deref(),
+        workers,
+    )
+    .map_err(|e| Rejection::Core(Box::new(e), origins))?;
+    Ok(inspect(checked))
+}
+
+/// The function the host calls for `main` (a Core name): the host entry
+/// when the program has one (`main` takes roots), else `main` itself.
+pub fn host_root(program: &proverb_core::chapter13::Program, main: &str) -> String {
+    let entry = proverb_elab::entry::HOST_ENTRY;
+    if program.fns.iter().any(|(n, _)| n == entry) {
+        entry.to_string()
+    } else {
+        main.to_string()
+    }
+}

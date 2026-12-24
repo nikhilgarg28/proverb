@@ -1,0 +1,9 @@
+//~ question: Is the failure unprovable on the path where `?` continues?
+//~ spec: ops.try.fact
+
+fn f(input: Option<u32>) -> Option<u32> {
+    let before = model!(input);
+    let x = input?;
+    prove!(before === None); //~ error[P0312]: the operand was `Some` here
+    Some(x)
+}

@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "no permission of type Abort"
+    "contains": "no local of type `Abort`"
   }
 }

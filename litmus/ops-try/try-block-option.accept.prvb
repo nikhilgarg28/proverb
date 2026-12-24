@@ -1,0 +1,21 @@
+//~ question: Does `?` in a try block go to the block, and its tail get wrapped?
+//~ spec: ops.try.block, ops.try.target, ops.try.standard
+
+fn get(k: u32) -> Option<u32> {
+    if k < 5u32 { Some(k) } else { None }
+}
+
+fn f(a: u32, b: u32) -> u32 {
+    let least: Option<u32> = try {
+        let x = get(a)?;
+        let y = get(b)?;
+        if x < y { x } else { y }
+    };
+    match least {
+        Some(x) => x,
+        None => 9u32,
+    }
+}
+
+//~ run: f(3u32, 2u32) => 2
+//~ run: f(3u32, 6u32) => 9

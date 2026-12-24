@@ -1,0 +1,13 @@
+//~ exit 17
+
+fn main() -> u32 {
+    let mut x = 1u32;
+    {
+        let a = &mut x;
+        {
+            let b = &mut a;
+            b = 17u32;
+        }
+    }
+    x
+}

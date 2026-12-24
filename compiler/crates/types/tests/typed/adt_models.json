@@ -3,7 +3,8 @@
   "paths": [
     "adt_models::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 1,
   "tys": [
     {
@@ -43,7 +44,8 @@
   "paths": [
     "adt_models::P"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 18,
   "tys": [
     {
@@ -54,6 +56,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -73,7 +76,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "adt_models"
     }
   }
 }
@@ -82,9 +86,13 @@
   "paths": [
     "adt_models::some",
     "std::option::Option",
-    "std::logical::Model"
+    "std::logical::PartialEquiv::equiv",
+    "std::logical::Model",
+    "std::option::impl#468447a91cbe37ae65d2c5035eefbe514419cbca7fbabcae323eb95a3b570270",
+    "std::prim::impl#5a05abccdee4599744801cfce3f8bd9d81b7e85dcef075d05d6bd76b2b94fd4a"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 37,
   "tys": [
     {
@@ -101,7 +109,7 @@
     },
     {
       "assoc": {
-        "trait": 2,
+        "trait": 3,
         "name": "M",
         "args": [
           1
@@ -129,8 +137,33 @@
       "ty": 5,
       "role": "prop",
       "kind": {
-        "logicOp": {
-          "op": "eq",
+        "call": {
+          "callee": {
+            "item": 2,
+            "types": [
+              2
+            ],
+            "logical": [],
+            "impls": [
+              {
+                "impl": {
+                  "path": 4,
+                  "args": [
+                    0
+                  ],
+                  "impls": [
+                    {
+                      "impl": {
+                        "path": 5,
+                        "args": [],
+                        "impls": []
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
           "args": [
             {
               "node": 78,
@@ -259,7 +292,23 @@
         }
       }
     }
-  }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "bound": [
+            {
+              "trait": 3,
+              "args": []
+            },
+            1
+          ]
+        }
+      ]
+    ]
+  ]
 }
 {
   "path": 0,
@@ -268,7 +317,8 @@
     "adt_models::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 101,
   "tys": [
     {
@@ -402,7 +452,8 @@
     "adt_models::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 145,
   "tys": [
     {
@@ -572,7 +623,8 @@
     "adt_models::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 204,
   "tys": [
     {
@@ -735,7 +787,8 @@
     "adt_models::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "adt_models",
   "node": 259,
   "tys": [
     {

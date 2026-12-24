@@ -59,7 +59,7 @@ def sourceFile (items : List Tree) : TFile := Id.run do
   let mut declarations : Std.HashMap String String := {}
   let mut bindings : Std.HashMap String Nat := {}
   for n in f.nodes 0 do
-    if f.kind n == "StructItem" || f.kind n == "TraitItem" then
+    if ["StructItem", "TraitItem", "FnItem"].contains (f.kind n) then
       if let some ident := f.child n "Ident" then
         declarations := declarations.insert (f.text ident) s!"app/main.prvb#{n}"
   for n in [:f.elems.size] do
@@ -74,6 +74,13 @@ def sourceFile (items : List Tree) : TFile := Id.run do
     else if name == "Nat" then names := names.insert n (.builtin "logical" name)
     else if let some key := declarations[name]? then names := names.insert n (.item key)
     else if let some binding := bindings[name]? then names := names.insert n (.loc binding "binding")
+  -- The resolver leaves a primitive's associated function for type-directed lookup.
+  for n in [:f.elems.size] do
+    if f.kind n != "PathExpr" then continue
+    let (path, _) := segments f n
+    if path.size == 2 then
+      if let some (.builtin "prim" _) := names[path[0]!]?
+        then names := names.insert path[1]! .member
   return { pkg := "app", path := "main.prvb", standard := false, src := f, names }
 
 def check (label : String) (items : List Tree) (expected : List String)
@@ -101,8 +108,9 @@ def named (f : TFile) (name : String) (d : RDef) : TFile := Id.run do
     if f.src.kind n == "Ident" && f.src.text n == name then names := names.insert n d
   return { f with names }
 
-def comparisonWorld (actual written : String) (standard : Bool := true) : World × String := Id.run do
-  let raw := sourceFile [node "TraitItem" [tok "Trait" "trait", tok "Ident" actual]]
+def comparisonWorld (item actual written : String) (standard : Bool := true) : World × String := Id.run do
+  let marker := node "Attr" [tok "Text" ("#[attr(Lang { item: \"" ++ item ++ "\" })]")]
+  let raw := sourceFile [node "TraitItem" [marker, tok "Trait" "trait", tok "Ident" actual]]
   let iface : TFile := { raw with pkg := if standard then "std" else "counterfeit", path := "cmp/cmp.prvb", standard }
   let ifaceKey := keyOf iface (iface.src.nodes 0)[0]!
   let app := sourceFile [node "StructItem" [tok "Ident" "Sample"],
@@ -159,7 +167,85 @@ def deriveBounds (name : String) : Tree := node "Bounds"
   [tok "Hash" "#", tok "LBracket" "[", tok "Ident" "derive", tok "LParen" "(",
    node "Bound" [ty name], tok "RParen" ")", tok "RBracket" "]"]
 
+/-- An unrelated implementation with a where clause is outside this
+query's encoding. It must not hide a call justified by an exact bound. -/
+def checkDeclaredEvidence : IO Unit := do
+  let file := sourceFile [
+    node "TraitItem" [tok "Trait" "trait", tok "Ident" "Same"],
+    node "ImplItem" [ty "Same", tok "For" "for", ty "Sample",
+      node "WhereClause" [], node "ItemList" []],
+    node "FnItem" [tok "Ident" "useBound"]]
+  let key := keyOf file (file.src.nodes 0)[0]!
+  let w := {build #[named file "Same" (.item key)] with invalidAssociated := some []}
+  let t : Generic := {decl := 0, name := "T", kind := .type}
+  let sc : TyScope := {file := 0, generics := #[t, {t with name := "U"}], selfTy := none}
+  let bound : TraitApplication := {key, receiver := .param 0}
+  let callee := { (default : FnSig) with
+    file := 0, node := (file.src.nodes 0)[2]!, generics := #[t], bounds := #[bound] }
+  let query := fun (sig : FnSig) (arg : Ty) =>
+    Queries.callRequirements w sc #[bound] sig #[arg]
+  assertThat "the declared bound establishes this call" ((query callee (.param 0)).toOption == some none)
+  assertThat "the bound on T cannot establish a call on U" ((query callee (.param 1)).toOption != some none)
+  let copying := {callee with generics := #[{t with copyClass := true}]}
+  assertThat "a trait bound does not waive Copy"
+    ((query copying (.param 0)).toOption == some (some (.copy 0)))
+
+  let w := {w with lang := w.lang.insert "logic.partial_equiv" key}
+  let test := fun (sig : FnSig) (arg : Ty) =>
+    let caller := {callee with traitContext := some bound}
+    evalWorld w (relationEvidence w (Founded.tables w) caller {sig with traitOwner := some key} #[arg])
+  assertThat "an exact relation dictionary suffices" (test callee (.param 0) == some true)
+  assertThat "a relation belongs to its receiver" (test callee (.param 1) == some false)
+  assertThat "a relation does not waive a second bound"
+    (test {callee with bounds := #[bound, bound]} (.param 0) == none)
+  assertThat "a relation does not waive Copy" (test copying (.param 0) == none)
+
+  let runtime := {w with lang := w.lang.insert "cmp.partial_eq" key}
+  let explicit := fun (arg : Ty) => evalWorld runtime
+    (relationEvidence runtime (Founded.tables runtime) callee {callee with traitOwner := some key} #[arg])
+  assertThat "explicit equality on a scalar" (explicit .bool == some true)
+  assertThat "no implicit equality on a function" (explicit (.fnPtr [] .bool false) == some false)
+
+def checkStructuralHeads : IO Unit := do
+  let trait := node "TraitItem" [tok "Ident" "Model",
+    node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
+  let data := node "StructItem" [tok "Ident" "Row"]
+  let replacement := node "ImplItem" [ty "Model", tok "For" "for", ty "Row", node "ItemList" []]
+  for custom in [false, true] do
+    let f := sourceFile ([trait, data] ++ if custom then [replacement] else [])
+    let model := keyOf f (f.src.nodes 0)[0]!
+    let row := Ty.adt (keyOf f (f.src.nodes 0)[1]!) []
+    let w := build #[f]
+    let w := {w with lang := w.lang.insert "model" model}
+    let head := headPattern w (.assoc model "M" [row])
+    assertThat "only a structural projection is rigid" (head.isSome == !custom)
+    assertThat "an unrelated projection stays abstract" (headPattern w (.assoc model "Other" [row])).isNone
+
 def run : IO Unit := do
+  checkDeclaredEvidence
+  checkStructuralHeads
+  for (op, errors) in [("==", ["P0206"]), ("!=", ["P0206"]), ("===", []), ("!==", [])] do
+    let pair := node "TupleExpr" [lit "1u32", lit "2u32"]
+    let cmp := node "BinExpr" [pair, tok "Eq" op, pair]
+    let test := node "FnItem" [tok "Logic" "logic", tok "Ident" "test", node "Params" [],
+      block [stmt cmp true]]
+    check s!"tuple without a relation {op}" [test] errors
+  let supplied := node "GenericArgs" [ty "bool"]
+  for (op, recv, result) in [("len", tok "Str" "\"abc\"", "usize"),
+      ("to_bits", tok "Float" "1.0f32", "u32")] do
+    checkExpr op result (node "MethodCall" [node "Lit" [recv], tok "Ident" op,
+      supplied, node "Args" []]) ["P0201"]
+  for (base, op) in [("char", "from"), ("f32", "from_bits")] do
+    let callee := node "PathExpr" [node "PathSeg" [tok "Ident" base],
+      node "PathSeg" [tok "Ident" op, supplied]]
+    checkExpr op base (node "CallExpr" [callee, node "Args" [lit "42u32"]]) ["P0201"]
+    let onBase := node "PathExpr" [node "PathSeg" [tok "Ident" base, supplied],
+      node "PathSeg" [tok "Ident" op]]
+    checkExpr base base (node "CallExpr" [onBase, node "Args" [lit "42u32"]]) ["P0201"]
+  for (op, kind) in [("<", "Lt"), (">", "Gt")] do
+    for (count, errors) in [("2", []), ("2u8", []), ("2usize", []), ("2u64", []), ("2i32", ["P0200"])] do
+      let shift := node "BinExpr" [lit "1i8", tok kind op, tok kind op, lit count]
+      check s!"shift amount {op}{op} {count}" [fnTree (some (ty "i8")) [stmt shift]] errors
   for marker in ["Copy", "Logical"] do
     let declaration := node "StructItem" [deriveBounds marker, tok "Struct" "struct", tok "Ident" "Sample",
       node "FieldList" [field "value" (ty (if marker == "Logical" then "Nat" else "u32"))]]
@@ -212,7 +298,7 @@ def run : IO Unit := do
   checkExpr "cast-directed wide target literal" "usize" (castTo (lit "4294967296") "usize") [] 64
   assertThat "source identities remain nominal" (!(evalBody (unify (.int "usize") (.int "u64"))))
   for standard in [true, false] do
-    let (w, _) := comparisonWorld "PartialEq" "Same" standard
+    let (w, _) := comparisonWorld "cmp.partial_eq" "Equal" "Same" standard
     let traitFile := w.files[0]!
     let key := keyOf traitFile (traitFile.src.nodes 0)[0]!
     let requirement : TraitApplication := {key, receiver := .param 0}
@@ -237,11 +323,11 @@ def run : IO Unit := do
   let wide := Ty.tuple (List.replicate 13 .bool)
   assertThat "no equality past 12 tuple components" (!(evalBody (hasEq wide)))
   assertThat "no ordering past 12 tuple components" (!(evalBody (hasOrd wide)))
-  for (actual, checkComparison) in [("Eq", hasEq), ("PartialEq", hasEq),
-      ("Ord", hasOrd), ("PartialOrd", hasOrd)] do
-    let (aliased, key) := comparisonWorld actual "Alias"
+  for (item, actual, checkComparison) in [("cmp.eq", "Eq", hasEq), ("cmp.partial_eq", "PartialEq", hasEq),
+      ("cmp.ord", "Ord", hasOrd), ("cmp.partial_ord", "PartialOrd", hasOrd)] do
+    let (aliased, key) := comparisonWorld item actual "Alias"
     assertThat s!"canonical aliased {actual}" (evalWorld aliased (checkComparison (.adt key [])))
-    let (counterfeit, key) := comparisonWorld actual actual false
+    let (counterfeit, key) := comparisonWorld item actual actual false
     assertThat s!"counterfeit {actual}" (!(evalWorld counterfeit (checkComparison (.adt key []))))
   for (name, modulePath, components) in [("Option", "option/option.prvb", [Ty.bool]),
       ("Result", "result/result.prvb", [Ty.bool, .int "i8"])] do
@@ -249,10 +335,8 @@ def run : IO Unit := do
     let sf : TFile := { raw with pkg := "std", path := modulePath, standard := true }
     let key := keyOf sf (sf.src.nodes 0)[0]!
     let w := build #[sf]
-    assertThat s!"standard {name} equality" (evalWorld w (hasEq (.adt key components)))
-    assertThat s!"standard {name} ordering" (evalWorld w (hasOrd (.adt key components)))
-    assertThat s!"standard {name} missing component bound"
-      (!(evalWorld w (hasOrd (.adt key (.adt "NoEq" [] :: components)))))
+    assertThat s!"standard {name} without an equality impl" (!(evalWorld w (hasEq (.adt key components))))
+    assertThat s!"standard {name} without an ordering impl" (!(evalWorld w (hasOrd (.adt key components))))
     let localFile := { sf with standard := false }
     assertThat s!"user {name} receives no privilege"
       (!(evalWorld (build #[localFile]) (hasEq (.adt key components))))
@@ -295,8 +379,41 @@ def run : IO Unit := do
     let (results, _) := checkAll #[input] false
     assertThat "primitive associated byte constructor signature"
       (results.toList.flatMap (fun f => f.errors.toList.map Prod.fst) == errors && results.all (fun f => f.skipped.isEmpty))
+  -- A declaration without a body has no call site at which to recover a
+  -- missed prerequisite. Check the nested application on the return itself.
+  let marker := node "TraitItem" [tok "Ident" "Marker"]
+  let needs := node "StructItem" [tok "Ident" "Needs", node "Generics"
+    [node "GenericParam" [tok "Ident" "T", node "Bounds" [node "Bound" [ty "Marker"]]]]]
+  let missingArgument := node "StructItem" [tok "Ident" "Holder",
+    node "FieldList" [field "value" (ty "Needs")]]
+  check "missing field type argument, diagnosed once" [marker, needs, missingArgument] ["P0201"]
+  let needsBool := node "PathType" [node "PathSeg" [tok "Ident" "Needs", node "GenericArgs" [ty "bool"]]]
+  let header := node "FnItem" [tok "Ident" "test", node "Params" [],
+    node "Ret" [node "TupleType" [needsBool, needsBool]]]
+  check "missing nested nominal bound, diagnosed once" [marker, needs, header] ["P0225"]
+  let witness := node "ImplItem" [ty "Marker", tok "For" "for", ty "bool", node "ItemList" []]
+  check "nested nominal bound with evidence" [marker, needs, witness, header] []
+  let holder := node "StructItem" [tok "Ident" "Holder", node "FieldList"
+    [field "left" needsBool, field "right" needsBool]]
+  check "repeated field bound, diagnosed once" [marker, needs, holder] ["P0225"]
+  check "field bound with evidence" [marker, needs, witness, holder] []
   let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics"
     [node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]]]]
+  -- In an indexed impl a static method may have no dependency on the
+  -- receiver's value index. A mention in the signature must retain it.
+  let sampleImpl := node "ImplItem" [
+    node "Generics" [node "GenericParam" [tok "Ident" "prior", node "Bounds" [node "Bound" [ty "Nat"]]]],
+    node "PathType" [node "PathSeg" [tok "Ident" "Sample"], node "ValueArgs" [path "prior"]],
+    node "ItemList" [
+      node "FnItem" [tok "Ident" "fresh", node "Params" [], node "Ret" [ty "bool"]],
+      node "FnItem" [tok "Ident" "related", node "Params" [], node "Ret" [
+        node "PathType" [node "PathSeg" [tok "Ident" "Sample"], node "ValueArgs" [path "prior"]]]]]]
+  let indexedInput := sourceFile [indexed, sampleImpl]
+  let prior := (List.range indexedInput.src.elems.size).find? fun i =>
+    indexedInput.src.kind i == "Ident" && indexedInput.src.text i == "prior"
+  let indexedWorld := build #[named indexedInput "prior" (.loc prior.get! "generic")]
+  assertThat "retain exactly the referenced receiver index"
+    (indexedWorld.fns.map (fun s => (s.name, s.generics.size, s.unusedIndices)) == #[("fresh", 1, 1), ("related", 1, 0)])
   let indexedTy := node "PathType" [node "PathSeg" [tok "Ident" "Sample", node "GenericArgs" [lit "0"]]]
   let sigOnly := node "FnItem" [tok "Ident" "test", node "Params" [], node "Ret" [indexedTy]]
   let (indexedFiles, _) := checkAll #[sourceFile [indexed, sigOnly]] false
@@ -314,6 +431,75 @@ def run : IO Unit := do
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
   check "a proof expression cannot supply runtime data"
     [fnTree (some (ty "bool")) [stmt (node "ProveExpr" [path "P"])]] ["P0200"]
+  let entry := node "ContractItem" [tok "Ident" "resource", ty "u32"]
+  let consumer := node "FnItem" [tok "Fn" "fn", tok "Ident" "consume", node "Params" [],
+    node "Needs" [entry], block []]
+  let file := sourceFile [consumer]
+  let (files, _) := checkAll #[file] false
+  assertThat "a named contract entry binds its type without a language item"
+    (files[0]!.uses.any fun (_, desc) => desc == "local u32")
+  let world := build #[file]
+  let (world, _) := Founded.prepare world (Founded.tables world)
+  let scope : TyScope := { file := 0, generics := #[], selfTy := none }
+  let index : Generic := { name := "k", decl := 0, kind := .logical }
+  let value : Generic := { name := "T", decl := 1, kind := .type, copyClass := true }
+  let sample := indexedWorld.adts.toList.head!.1
+  let namedIndex := Ty.adt sample [.param 0]
+  assertThat "only a logical binder identifies a local value index"
+    (!unrepresentedIndices indexedWorld #[index] namedIndex &&
+      unrepresentedIndices indexedWorld #[value] namedIndex &&
+      unrepresentedIndices indexedWorld #[index] (.adt sample [.unknown]))
+  -- Even a query on bool must validate every candidate. A second
+  -- implementation with a bound index must keep that index in its head.
+  for useBinder in [true, false] do
+    let candidate := node "ImplItem" [
+      node "Generics" [node "GenericParam" [tok "Ident" "j", node "Bounds" [node "Bound" [ty "Nat"]]]],
+      ty "Marker", tok "For" "for", node "PathType" [node "PathSeg" [tok "Ident" "Sample",
+        node "GenericArgs" [if useBinder then ty "j" else lit "0"]]], node "ItemList" []]
+    let input := sourceFile [marker, witness, indexed, candidate]
+    let binder := (List.range input.src.elems.size).find? fun i =>
+      input.src.kind i == "Ident" && input.src.text i == "j"
+    let input := named input "j" (.loc binder.get! "generic")
+    let w := build #[input]
+    let (w, _) := Founded.prepare w (Founded.tables w)
+    let goal : TraitApplication := {key := keyOf input (input.src.nodes 0)[0]!, receiver := .bool}
+    match Queries.build w [] scope #[] #[goal] with
+    | .error why => if useBinder then throw (IO.userError why)
+    | .ok (p, _, _, _) =>
+      assertThat "a query retains the indexed candidate and rejects an unrepresented head"
+        (useBinder && p.impls.length == 2 && p.impls.any fun d =>
+          match d.application.receiver with
+          | .apply _ [] [.var x] => d.indices == [x]
+          | _ => false)
+  let impl : TraitInstance := {
+    generics := #[index, value]
+    application := { key := "Law", receiver := .adt "Indexed" [.param 0, .param 1] } }
+  let classes := Queries.instanceClasses world scope #[] impl
+  assertThat "a logical index has no type class of its own" (classes #[.unknown, .int "u32"])
+  assertThat "a logical index cannot fill a missing type argument" (!classes #[.int "u32"])
+  assertThat "the class query still checks the argument after the index"
+    (!classes #[.int "u32", .unknown])
+  let mixed := Queries.instanceClasses world {scope with generics := #[index, value]} #[] impl
+  assertThat "a type binder retains its position after a logical binder"
+    (mixed #[.param 0, .param 1])
+  assertThat "a logical binder cannot stand for a type" (!mixed #[.param 0, .param 0])
+  let concrete := sourceFile [node "StructItem" [tok "Ident" "Payload"]]
+  let concreteWorld := build #[concrete]
+  let (concreteWorld, _) := Founded.prepare concreteWorld (Founded.tables concreteWorld)
+  let payload := Ty.adt (keyOf concrete (concrete.src.nodes 0)[0]!) []
+  let plain := { value with copyClass := false }
+  let caller := { scope with generics := #[index] }
+  assertThat "a concrete argument can satisfy Discard in an index-only caller"
+    (Queries.instanceClasses concreteWorld caller #[] {impl with generics := #[index, plain]} #[.param 0, payload])
+  assertThat "that argument still needs evidence for Copy"
+    (!Queries.instanceClasses concreteWorld caller #[] impl #[.param 0, payload])
+  let runtime := fnTree (some (ty "u32")) [stmt (lit "1u32")]
+  let call := node "CallExpr" [path "test", node "Args" []]
+  let caller := fun e => node "FnItem" [tok "Logic" "logic", tok "Fn" "fn", tok "Ident" "caller",
+    node "Params" [], node "Ret" [ty "Nat"], block [stmt e]]
+  check "runtime function called from logic" [runtime, caller call] ["P0230"]
+  check "runtime declaration has no logical body"
+    [runtime, caller (node "UnfoldExpr" [call])] ["P0249"]
   -- `unfold!` is a logical term, never run-time code (RFC 0046)
   check "unfold! in run-time code"
     [fnTree (some (ty "bool")) [stmt (node "UnfoldExpr" [path "P"])]] ["P0213"]
@@ -323,7 +509,9 @@ def run : IO Unit := do
   let branch := node "IfExpr" [node "Lit" [tok "True" "true"], block [stmt (lit "1u32")], block [stmt (lit "2u32")]]
   check "non-tail non-unit block" [fnTree none [stmt branch, letTree "x" (lit "0u32")]] ["P0200"]
   check "explicit discard" [fnTree none [stmt branch true, letTree "x" (lit "0u32")]] []
-  check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] []
+  -- decision 7: a statement after a diverging one is never reached (P0255),
+  -- which is reported instead of a block type error (P0200)
+  check "diverging non-tail block" [fnTree none [stmt (node "LoopExpr" [block []]), letTree "x" (lit "0u32")]] ["P0255"]
   checkFields "all logical fields explicit" completeFields []
   checkFields "missing runtime field" (completeFields.drop 1) ["P0205"]
   checkFields "missing logical witness" [completeFields[0]!, completeFields[2]!] ["P0205"]
@@ -337,24 +525,25 @@ def run : IO Unit := do
   checkPattern "duplicate pattern field" (allFields ++ [fieldPat "value"]) ["P0205"]
   checkPattern "unknown pattern field" (allFields ++ [fieldPat "extra"]) ["P0205"]
   let emptyStd : SPackage := { name := "std", standard := true, files := #[] }
+  let emptyFoundation : SPackage := { name := "foundation", standard := true, files := #[] }
   let base := [("name", Json.str "target"), ("packages", Json.arr #[]), ("names", Json.arr #[])]
   for bits in [Json.num 0, Json.num 16, Json.num 128, Json.str "32", Json.null] do
     assertThat "invalid explicit target was accepted"
-      (!(typesCase #[] #[] emptyStd (Json.mkObj (("pointer_bits", bits) :: base))).isOk)
+      (!(typesCase #[] #[] emptyFoundation emptyStd (Json.mkObj (("pointer_bits", bits) :: base))).isOk)
   for fields in [base, ("pointer_bits", toJson (32 : Nat)) :: base,
       ("pointer_bits", toJson (64 : Nat)) :: base] do
     assertThat "valid or legacy target was rejected"
-      ((typesCase #[] #[] emptyStd (Json.mkObj fields)).isOk)
+      ((typesCase #[] #[] emptyFoundation emptyStd (Json.mkObj fields)).isOk)
   let emptySource := (sourceFile []).src
   let std64 : SPackage := { emptyStd with files := #[{ emptySource with path := "64.prvb" }] }
   let std32 : SPackage := { emptyStd with files := #[{ emptySource with path := "32.prvb" }] }
   for (bits, expected) in [(32, "32.prvb"), (64, "64.prvb")] do
-    let selected := typesCase #[] #[] std64 (Json.mkObj (("pointer_bits", toJson bits) :: base)) (some std32)
+    let selected := typesCase #[] #[] emptyFoundation std64 (Json.mkObj (("pointer_bits", toJson bits) :: base)) (some std32)
     let path := selected >>= fun j => do
       let files ← (← j.getObjVal? "files").getArr?
       files[0]!.getObjValAs? String "path"
     assertThat "shared target-specialized standard library selection" (path.toOption == some expected)
-  let hidden := typesCase #[] #[] std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
+  let hidden := typesCase #[] #[] emptyFoundation std64 (Json.mkObj (("alone", Json.bool false) :: base)) (some std32)
   assertThat "explicit non-standalone case excludes standard output"
     ((hidden >>= fun j => (j.getObjVal? "files" >>= Json.getArr?).map Array.isEmpty).toOption == some true)
   IO.println "RFC 0005 reference regressions passed"

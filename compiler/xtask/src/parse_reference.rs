@@ -601,7 +601,13 @@ impl Gen {
             7 => format!("{}({}, ..)", g.upper(), g.pat()),
             8 => format!("{} {{ {}, .. }}", g.upper(), g.name()),
             9 => format!("{} {{ {}: {} }}", g.upper(), g.name(), g.pat()),
-            10 => format!("{}({}) @ h", g.upper(), g.pat()),
+            10 => format!(
+                "{}({}) @ {}",
+                g.upper(),
+                g.pat(),
+                // RFC 0070: a name for each part's proof
+                g.one(&["h", "_", "(h)", "(h, _)", "(a, b,)", "()", "(h, 1)"])
+            ),
             11 => format!("::{}::{}", g.name(), g.upper()),
             // RFC 0029: alternatives, ranges, slices, bindings
             12 => format!("{} | {}", g.pat(), g.pat()),
@@ -673,7 +679,7 @@ impl Gen {
             ),
             1 => format!("let {} # {{ p: q }} = {};", self.name(), self.expr()),
             2 => format!("using {} as {} {}", self.cond(), self.pat(), self.block()),
-            3 => format!("rewrite {} => {} using h;", self.expr(), self.expr()),
+            3 => format!("rewrite {} => {} by h;", self.expr(), self.expr()),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
             6 => format!(
@@ -804,7 +810,7 @@ impl Gen {
                 });
                 format!("match {} {{ {} }}", g.cond(), arms.join(" "))
             }
-            11 => format!("loop {}", g.block()),
+            11 => format!("{} {}", g.one(&["loop", "try"]), g.block()),
             12 => format!("for {} in {} {}", g.pat(), g.cond(), g.block()),
             13 => format!(
                 "using{} {}{} {}",

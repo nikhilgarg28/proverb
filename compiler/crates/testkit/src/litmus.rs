@@ -1,5 +1,4 @@
-//! The rejected litmus programs, run through the stages as the compiler
-//! runs them, with every diagnostic each stage reports.
+//! Enumerate decided programs and collect the diagnostics for rejections.
 //!
 //! Shared by the test of litmus error marks (`tests/litmus_marks.rs`) and
 //! by `cargo xtask messages`, which reads every rendered diagnostic for
@@ -8,10 +7,27 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proverb_elab::{check_core, elaborate};
-use proverb_resolve::{PackageSource, resolve};
-use proverb_syntax::{Diagnostic, Source, render_text};
-use proverb_types::check_with_locals;
+use crate::checked::{Rejection, verify};
+use proverb_elab::diagnostics;
+use proverb_resolve::organization::standard_configuration;
+use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+use proverb_syntax::configuration::select;
+use proverb_syntax::{Diagnostic, render_text};
+
+/// Each coded mark: its code and the line of the program it is about.
+pub fn marks(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let Some(at) = line.find("//~") else { continue };
+        let rest = &line[at + 3..];
+        let up = rest.chars().take_while(|c| *c == '^').count();
+        let rest = rest[up..].trim_start();
+        if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
+            out.push((code.0.to_string(), i + 1 - up));
+        }
+    }
+    out
+}
 
 /// The `litmus/` directory of the repository.
 pub fn root() -> PathBuf {
@@ -20,6 +36,15 @@ pub fn root() -> PathBuf {
 
 /// Every `*.reject.prvb` program under `litmus/`, in path order.
 pub fn rejected() -> Vec<PathBuf> {
+    programs(".reject.prvb")
+}
+
+/// Every `*.accept.prvb` program under `litmus/`, in path order.
+pub fn accepted() -> Vec<PathBuf> {
+    programs(".accept.prvb")
+}
+
+fn programs(suffix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for topic in fs::read_dir(root()).unwrap() {
         let topic = topic.unwrap().path();
@@ -28,7 +53,7 @@ pub fn rejected() -> Vec<PathBuf> {
         }
         for file in fs::read_dir(&topic).unwrap() {
             let file = file.unwrap().path();
-            if file.to_string_lossy().ends_with(".reject.prvb") {
+            if file.to_string_lossy().ends_with(suffix) {
                 out.push(file);
             }
         }
@@ -110,17 +135,44 @@ impl Report {
     }
 }
 
+/// Stop after name and type checking for frontend-only examples.
+pub fn front_end(text: &str) -> Vec<Error> {
+    collect(text, true, false).front_end
+}
+
 pub fn report(text: &str) -> Report {
+    collect(text, false, false)
+}
+
+/// `report`, and a program the core accepts is also erased as `proverb
+/// check` erases it in a dev build, every shareable generic instance
+/// through its shared body. A construct erasure cannot lower yet is
+/// reported as the driver reports it.
+pub fn erased(text: &str) -> Report {
+    collect(text, false, true)
+}
+
+fn collect(text: &str, front_only: bool, erase: bool) -> Report {
     let starts = file_starts(text);
-    let resolved = resolve(PackageSource::from_example(text));
+    let target = proverb_target::Target::host();
+    let prefix = proverb_sysroot::prefix(target);
+    let sources = PackageSource::from_example(text);
+    // attributes are read before names, as `proverb check` does
+    let configuration = standard_configuration(false);
+    let parsed = parse_all(&sources, 1)
+        .into_iter()
+        .zip(sources.iter().flat_map(|p| &p.files))
+        .map(|(parsed, (_, text))| select(parsed, text, &configuration))
+        .collect();
+    let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
     let error = |file: usize, d: &Diagnostic| {
         let f = &resolved.world.files[file];
-        let source = Source::new(&f.path, &f.text);
+        let source = f.source();
         let line = starts
             .iter()
             .rev()
             .find(|(p, _)| *p == f.path)
-            .map(|(_, start)| start + source.line_col(d.primary.span.start).0);
+            .map(|(_, start)| start + source.line_col(source.shown(d.primary.span).start).0);
         Error {
             code: d.code.to_string(),
             line,
@@ -140,7 +192,7 @@ pub fn report(text: &str) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    let checked = check_with_locals(&resolved, 1);
+    let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
     for (i, types) in checked.files.iter().enumerate() {
         out.front_end.extend(
             types
@@ -150,17 +202,78 @@ pub fn report(text: &str) -> Report {
                 .map(|d| error(i, d)),
         );
     }
-    if resolved.errors() + checked.errors() > 0 {
+    if front_only || resolved.errors() + checked.errors() > 0 {
         return out;
     }
-    let elaborated = elaborate(&resolved, &checked, 1);
-    out.elaboration = elaborated
-        .diags
-        .iter()
-        .map(|(file, d)| error(file.0 as usize, d))
-        .collect();
-    if out.elaboration.is_empty() {
-        out.core = check_core(&resolved, &elaborated).map(|(file, d)| error(file.0 as usize, &d));
+    for (file, d) in proverb_types::typed_out::declaration_errors(&resolved, &checked) {
+        out.elaboration.push(error(file.0 as usize, &d));
+    }
+    if !out.elaboration.is_empty() {
+        return out;
+    }
+    if let Err(problem) =
+        proverb_elab::from_source::foreign_declarations(&resolved, &checked.sigs, |_| {})
+    {
+        let (file, diagnostic) = *problem;
+        out.elaboration.push(error(file.0 as usize, &diagnostic));
+        return out;
+    }
+    // each import block against its header, as `proverb check` does it
+    // (`trust.import.check`); these sources are not on disk, so a quoted
+    // header is found only on the C compiler's include path
+    let (headers, problems) = proverb_c_headers::probes(&resolved, &checked.sigs, target.c);
+    let problems = if problems.is_empty() {
+        proverb_c_headers::check(&headers, |scratch, _| {
+            Ok(proverb_c_headers::host_compiler(scratch, None))
+        })
+        .expect("the C header probe runs")
+    } else {
+        problems
+    };
+    if !problems.is_empty() {
+        out.elaboration
+            .extend(problems.iter().map(|(file, d)| error(*file, d)));
+        return out;
+    }
+    let reported = |result: Result<(u32, Diagnostic), diagnostics::Failure>| match result {
+        Ok((file, d)) => error(file as usize, &d),
+        Err(failure) => Error {
+            code: proverb_syntax::Code(failure.code).to_string(),
+            line: None,
+            prose: format!("{}\n{}", failure.message, failure.help),
+            rendered: format!("{}\nhelp: {}", failure.message, failure.help),
+            message: failure.message,
+        },
+    };
+    let erasure = |checked: proverb_erase::chapter13::Checked13<'_>| {
+        use proverb_erase::chapter13::{Erasure, Specialization};
+        let e = Erasure::new(&checked, target, Specialization::AlwaysShare)
+            .and_then(|e| e.collect(1))
+            .err()?;
+        Some(Error {
+            code: proverb_elab::codes::NOT_YET.to_string(),
+            line: None,
+            prose: format!("{}\n{}", e.message, proverb_elab::codes::NOT_YET_HELP),
+            rendered: format!("{}\nhelp: {}", e.message, proverb_elab::codes::NOT_YET_HELP),
+            message: e.message,
+        })
+    };
+    match verify(&resolved, checked, target, 1, |checked| {
+        erase.then(|| erasure(checked)).flatten()
+    }) {
+        Ok(None) => {}
+        Ok(Some(error)) => out.elaboration.push(error),
+        Err(Rejection::Growth(d)) => out.elaboration.push(reported(*d)),
+        Err(Rejection::Elaboration(stop)) => {
+            out.elaboration
+                .push(reported(diagnostics::elaboration(&stop, &resolved)));
+        }
+        Err(Rejection::Core(e, origins)) => {
+            out.core = Some(reported(diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            })));
+        }
     }
     out
 }
@@ -176,8 +289,8 @@ pub enum Banned {
     /// A dotted rule identifier with this first part, such as `core.`
     /// followed by more parts.
     RulePrefix(String),
-    /// A sigil followed by a digit: a name the compiler invents, such as
-    /// `%3`.
+    /// A sigil followed by a letter, digit or `_`: a name the compiler
+    /// invents, such as `%3` or `$fact5`.
     Fresh(char),
 }
 
@@ -235,7 +348,7 @@ pub fn leaks<'b>(text: &str, banned: &'b [Banned]) -> Vec<&'b Banned> {
             }
             Banned::Fresh(c) => text
                 .match_indices(*c)
-                .any(|(at, m)| text[at + m.len()..].starts_with(|d: char| d.is_ascii_digit())),
+                .any(|(at, m)| text[at + m.len()..].starts_with(word_char)),
             Banned::RulePrefix(p) => text.match_indices(&format!("{p}.")).any(|(at, m)| {
                 let before = text[..at].chars().next_back();
                 let rest = &text[at + m.len()..];
@@ -263,6 +376,7 @@ mod tests {
         assert_eq!(hit("self.fn.call"), 0);
         assert_eq!(hit("cannot prove $1 > 0"), 1);
         assert_eq!(hit("costs $ x"), 0);
+        assert_eq!(hit("cannot prove `$fact5`"), 1);
     }
 
     #[test]

@@ -893,6 +893,9 @@ structure StructDecl where
   plain : Bool := false
   /-- An explicit enclosing !Discard obligation, independent of fields. -/
   linear : Bool := false
+  /-- Implements `Drop`: `Discard` whatever its fields are
+  (`values.drop.discharges`). -/
+  drops : Bool := false
   /-- Erased proof-field propositions, checked when the struct is packed. -/
   invariants : List Term := []
   deriving Repr, Inhabited

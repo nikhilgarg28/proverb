@@ -1,0 +1,16 @@
+//~ question: Do closed and model-dependent evidence keep their binder order?
+//~ spec: gen.trait.logical, types.logical.model
+
+use std::logical::ModelOf;
+trait ModelIdentity {
+    logic fn identity(value: ModelOf<Self>) -> ModelOf<Self>;
+    logic fn forward(value: ModelOf<Self>) -> ModelOf<Self> { Self::identity(value) }
+}
+impl ModelIdentity for u32 { logic fn identity(value: Nat) -> Nat { value } }
+impl ModelIdentity for bool { logic fn identity(value: bool) -> bool { value } }
+logic fn helper<T: ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> { T::forward(value) }
+logic fn natural(value: Nat) -> Nat { helper<u32>(value) }
+logic fn boolean(value: bool) -> bool { helper<bool>(value) }
+trait Truth { logic fn law() -> @(0 === 0); } impl Truth for u32 { logic fn law() -> @(0 === 0) { _ } }
+logic fn mixed<T: Truth + ModelIdentity>(value: ModelOf<T>) -> ModelOf<T> { T::identity(value) }
+logic fn mix(value: Nat) -> Nat { mixed<u32>(value) }

@@ -5,8 +5,10 @@
 //! has a name in logic (`ops.by.operands`, P0324). That `p` proves exactly
 //! the obligation (`ops.by.prop`) is the kernel's to check.
 
+use super::strategy::Evidence;
 use super::{Exp, Fcx, Reason, exprs, first_expr};
 use crate::codes;
+use crate::items::GenericKind;
 use crate::ty::{Kind, Ty};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 
@@ -28,11 +30,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(&e) = parts.first() else {
             return self.error_ty();
         };
-        let was = std::mem::replace(&mut self.by_operands, true);
-        let t = self.check(e, exp);
-        self.by_operands = was;
         let p = parts.get(1).copied();
         let target = Self::through_parens(e);
+        let operation = operation(target);
+        let was = std::mem::replace(&mut self.by_operands, true);
+        // A value that is no operation may be moved to a type with equal
+        // logical arguments (`logic.transport`), so its own type is not
+        // the expected one.
+        let t = self.check(e, if operation { exp } else { None });
+        self.by_operands = was;
+        if !operation {
+            if let Some(moved) = self.transported(t) {
+                if let Some(p) = p {
+                    self.transport_proofs(p);
+                }
+                self.expect(n, moved, exp);
+                return moved;
+            }
+            self.expect(e, t, exp);
+        }
         let owes = self.owes(target);
         match owes {
             Owes::Proof => {}
@@ -49,7 +65,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "`by` after it",
                     )
                     .note("`by` gives the proof of a built-in operation on built-in types")
-                    .help("write the method call and pass the proof with `#`, as `v.index(i) # (h)`"),
+                    .help(match self.member_form(target) {
+                        Some(call) => format!(
+                            "write the member call and pass the proof by name, as `{call} # {{bound: h}}`"
+                        ),
+                        None => "write the method call and pass the proof with `#`, as `v.index(i) # (h)`".to_string(),
+                    }),
                     _ => Diagnostic::new(
                         codes::NO_PROOF_SLOT,
                         format!("`{shown}` needs no proof"),
@@ -66,6 +87,79 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.by_proof(p, target, matches!(owes, Owes::Proof));
         }
         t
+    }
+
+    /// `t` with each logical argument left to infer, when `t` is a struct,
+    /// enum or union applied to logical arguments: the type a transport of
+    /// a value of `t` has here, fixed by where the value goes. That the
+    /// proofs show each changed argument equal is the core's to check;
+    /// this stage does not see their propositions.
+    fn transported(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        let Kind::Adt(id, l) = self.kind(t) else {
+            return None;
+        };
+        let generics = &self.cx.sigs.adts.get(&id)?.generics;
+        let logical: Vec<bool> = generics
+            .iter()
+            .map(|g| g.kind == GenericKind::Logical || g.opaque_index.is_some())
+            .collect();
+        if !logical.contains(&true) {
+            return None;
+        }
+        let args: Vec<Ty> = self.tys.list(l).to_vec();
+        let args: Vec<Ty> = args
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if logical.get(i).copied().unwrap_or(false) {
+                    self.fresh(super::VarKind::Any)
+                } else {
+                    a
+                }
+            })
+            .collect();
+        let l = self.tys.mk_list(&args);
+        Some(self.mk(Kind::Adt(id, l)))
+    }
+
+    /// The proofs of a transport, `h` or `(h, ..)`: each `_` or a proof
+    /// term, checked as logical code.
+    fn transport_proofs(&mut self, p: Node<'r>) {
+        let proofs = if p.kind() == K::TupleExpr {
+            exprs(p)
+        } else {
+            vec![p]
+        };
+        for p in proofs {
+            // `_` too: a proof found later, of the equality where the
+            // core pairs it with the argument that changes
+            let proof = self.mk(Kind::Proof);
+            let exp = Exp {
+                ty: proof,
+                why: self.why(p.span(), Reason::Said("`by` gives a proof of an equality")),
+            };
+            self.logical(|s| {
+                s.check(p, Some(&exp));
+            });
+        }
+    }
+
+    /// An operator on a type that is not built in, written as the call of
+    /// its trait's member (`ops.trait.forms`): `a.add(b)` for `a + b`.
+    fn member_form(&self, target: Node<'r>) -> Option<String> {
+        let prefix = target.kind() == K::PrefixExpr;
+        let op = target
+            .children()
+            .filter(|c| c.is_token() && !matches!(c.kind(), K::LParen | K::RParen))
+            .map(|c| &self.text[c.span().start as usize..c.span().end as usize])
+            .collect::<String>();
+        let (_, name) = super::operator_member(&op, prefix)?;
+        let text = |n: Node<'r>| self.text[n.span().start as usize..n.span().end as usize].trim();
+        let operands = exprs(target);
+        let (receiver, rest) = operands.split_first()?;
+        let args = rest.iter().map(|&a| text(a)).collect::<Vec<_>>().join(", ");
+        Some(format!("{}.{name}({args})", text(*receiver)))
     }
 
     fn through_parens(mut e: Node<'r>) -> Node<'r> {
@@ -192,35 +286,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// `p`: `_`, a procedure, or a proof term (checked as logical code).
+    /// `p`: `_`, a strategy, or a proof term, which is about operands that
+    /// have a name in logic (`ops.by.operands`).
     fn by_proof(&mut self, p: Node<'r>, target: Node<'r>, owed: bool) {
-        match p.kind() {
-            K::Hole | K::ComputeProof => {}
-            _ => {
-                let proof = self.mk(Kind::Proof);
-                let exp = Exp {
-                    ty: proof,
-                    why: self.why(p.span(), Reason::Said("`by` gives a proof")),
-                };
-                self.logical(|s| {
-                    s.check(p, Some(&exp));
-                });
-                if owed && let Some(bad) = self.unnamed_operand(target) {
-                    let shown = self.text[bad.span().start as usize..bad.span().end as usize]
-                        .trim()
-                        .to_string();
-                    self.report(
-                        Diagnostic::new(
-                            codes::UNNAMED_OPERAND,
-                            format!("the proof is about `{shown}`, which has no name in logic"),
-                            bad.span(),
-                            "an operand the proposition cannot name",
-                        )
-                        .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
-                        .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
-                    );
-                }
-            }
+        if self.evidence(p) == Evidence::Strategy || p.kind() == K::Hole {
+            return;
+        }
+        if owed && let Some(bad) = self.unnamed_operand(target) {
+            let shown = self.text[bad.span().start as usize..bad.span().end as usize]
+                .trim()
+                .to_string();
+            self.report(
+                Diagnostic::new(
+                    codes::UNNAMED_OPERAND,
+                    format!("the proof is about `{shown}`, which has no name in logic"),
+                    bad.span(),
+                    "an operand the proposition cannot name",
+                )
+                .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
+                .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
+            );
         }
     }
 
@@ -243,9 +328,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PrefixExpr => exprs(n).iter().all(|e| self.named(*e)),
             K::ByExpr => first_expr(n).is_some_and(|e| self.named(e)),
+            K::MethodCall
+                if matches!(
+                    self.builtins.get(&n.index()),
+                    Some((super::BuiltinOp::Length, _))
+                ) =>
+            {
+                first_expr(n).is_some_and(|recv| self.named(recv))
+            }
             _ => false,
         }
     }
+}
+
+/// Whether `target` is an operation that may owe a proof (`ops.by.ops`),
+/// which `by` then gives; any other value under `by` is transported
+/// (`logic.transport`) or owes nothing.
+pub(crate) fn operation(target: Node<'_>) -> bool {
+    matches!(
+        target.kind(),
+        K::ProveExpr | K::BinExpr | K::AssignExpr | K::PrefixExpr | K::CastExpr | K::IndexExpr
+    )
 }
 
 /// Whether a conversion from `from` to `to` may fail (`ops.as.value`), on

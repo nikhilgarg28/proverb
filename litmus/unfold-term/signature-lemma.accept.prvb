@@ -2,6 +2,7 @@
 //~ spec: logic.unfold.signature
 //~ rfc: 0046
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 
 struct Pair { a: u32, b: u32 }
@@ -13,15 +14,15 @@ impl Pair {
 
 fn gap(p: Pair, h: @(Pair::ordered(p))) -> u32 {
     let e = Pair::ordered_eq(p);         // e: ordered(p) === (p.a <= p.b), as the caller sees it
-    rewrite Pair::ordered(p) => p.a <= p.b using e;
+    let low: @(p.a <= p.b) = prove!(_) by |g: Goal| g.search(names!());
     p.b - p.a
 }
 
 fn main() -> u32 {
     let p = Pair { a: 3, b: 5 };
     let e = Pair::ordered_eq(p);
-    rewrite Pair::ordered(p) => p.a <= p.b using e;
-    gap(p, _)
+    let low: @(Pair::ordered(p)) = prove!(_) by |g: Goal| g.substitute().check();
+    gap(p, low)
 }
 
 //~ run: main() => 2

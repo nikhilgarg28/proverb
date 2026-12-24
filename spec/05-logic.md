@@ -20,6 +20,23 @@ r[logic.fn]
 A `logic fn` is total. It computes only with logical values and calls no
 runtime function. A runtime value enters logical code as its capture.
 
+r[logic.fn.model]
+A runtime type appears in a logical signature as its model. For a type
+parameter `T` of a runtime class, a parameter or result passed by value in a
+logic fn is written `ModelOf<T>`; a bare `T` there is rejected, even with
+`T: Copy`. A parameter whose class is `Logical` (a bound, a supertrait or
+the declaration) may appear directly. A receiver (`self`, `&self`) and a
+parameter passed by `&` read the model of the place they name, so they need
+no class. Observing a runtime value in logic needs no bound, and observing a
+permission grants no authority. A concrete runtime type such as `u32` stands
+for its model as before.
+
+```proverb
+logic fn first<T>(x: ModelOf<T>) -> ModelOf<T> { x }        // accept
+logic fn first<T: Logical + Copy>(x: T) -> T { x }          // accept
+logic fn first<T: Copy>(x: T) -> T { x }                    // reject: logic.fn.model
+```
+
 r[logic.fn.kinds]
 A logic fn is one of two kinds, decided by its signature.
 
@@ -54,7 +71,8 @@ Every recursive call of a logic fn is on a structurally smaller part of a
 parameter, exposed by a `match`, or it decreases a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
-obligations. There is no mutual recursion for now.
+obligations. There is no mutual recursion for now. Recursion on a proof of a
+declared proposition is [logic.fn.total.prop](70-proposed-inductive-propositions.md).
 
 r[logic.fn.opaque]
 A source logic fn is opaque at calls, including in its declaring module.
@@ -89,7 +107,8 @@ other, and they may be duplicated freely.
 r[logic.prop.forms]
 Propositions are built from `===`, `!==`, the comparisons, `&&`, `||`, `!`,
 `==>`, `<==>`, `forall |x: T| P`, `exists |x: T| P`, calls of logic fns
-returning `Prop`, and inductively declared `prop`s.
+returning `Prop`, and inductively declared `prop`s. `||` is the proposition
+`Or` ([logic.prop.or](70-proposed-inductive-propositions.md)).
 
 r[logic.prop.forall]
 A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
@@ -124,7 +143,8 @@ r[logic.prop.build]
 `Name::Arm(witnesses) @ proof` proves `Name(arguments)`: it takes the
 witnesses, and after `@` a proof of the arm's condition for them. The `@`
 part is always written. The parameters are inferred from the proposition
-expected.
+expected. With two or more proofs after `@`, they prove the arm's parts
+([logic.prop.build.parts](70-proposed-inductive-propositions.md)).
 
 ```
 let p: @Among(5, s) = Among::At(0) @ _;
@@ -133,8 +153,9 @@ let r = Reachable::Via(m) @ (step, rest);
 
 r[logic.prop.match]
 A `match` on a proof of a declared proposition covers every arm. Each arm
-binds its witnesses and a proof of its condition. A declaration with one
-arm may be taken apart with `let`.
+binds its witnesses and a proof of its condition or, with a pattern with
+parts, a proof of each part ([logic.prop.match.parts](70-proposed-inductive-propositions.md)).
+A declaration with one arm may be taken apart with `let`.
 
 ```
 logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
@@ -147,8 +168,10 @@ r[logic.prop.match.proof]
 A match on a proof produces a proof. A witness is available inside the
 match and does not leave it as a value: it cannot be the result of a logic
 fn that is not a proof, be bound for use after the match, or appear in a
-type outside it. The one exception is the empty match on a proof of
-`False`, which is `unreachable` ([logic.unreachable](#holes)).
+type outside it. A match on a proof that produces a value, whether or not
+it is a witness, is P0232. The one exception is the empty match on a proof
+of `False`, or of a declared proposition with no arms, which is
+`unreachable` ([logic.unreachable](#holes)).
 
 Any two proofs of one proposition are the same proof, so a proof does not
 record which witness it was built with. `Among::At(0) @ _` and
@@ -166,8 +189,9 @@ fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
 ```
 
 r[logic.prop.exists]
-`exists |x: T| P` is the library proposition `Exists` with one arm,
-`Witness(x: T) => { P }`. It is built and matched like any other.
+`exists |x: T| P` is `Exists<T>(|x: T| P)`, for the library proposition
+`prop Exists<T: Logical>(p: T -> Prop) { Witness(x: T) => { p(x) } }`. It is
+built and matched like any other.
 
 r[logic.choice]
 The logic admits the choice principle. It is exposed as a library function
@@ -206,8 +230,9 @@ logic fn congr<A, B, x: A, y: A>(e: @(x === y), f: A -> B) -> @(f(x) === f(y))
 logic fn subst<A, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y))
 ```
 
-A hole does not rewrite with a known equality, except that `linear` treats
-equal atoms as equal. Rewriting is asked for with `rewrite`
+A hole does not perform general equality rewriting. The exceptions are
+reading a match at a known constructor ([logic.hole.fact](#propositions-and-proofs))
+and treating equal atoms as equal in `linear`. Rewriting is asked for with `rewrite`
 ([logic.rewrite](#propositions-and-proofs)).
 
 r[logic.match.refine]
@@ -216,6 +241,28 @@ checked with the variable replaced by that arm's pattern, both in what is to be 
 in the types of the facts in scope. A scrutinee that is not a variable is
 not replaced anywhere; the arm is given the fact that it equals the
 pattern.
+
+r[logic.if]
+The condition of an `if` in logical code is a `bool`, as in runtime code. A
+proposition is not a condition: `if n === 0 { .. }` is rejected, and the
+fix is to decide it with `decide!` ([logic.decide](#propositions-and-proofs)).
+Choosing on a `bool` and deciding a proposition are separate steps. The
+branch taken knows its condition: the then branch has the fact
+`c === true`, the else branch `c === false`.
+
+r[logic.decide]
+`decide!(P)` is the `bool` that is `true` exactly when `P` holds, for a
+proposition `P` that has a decider: an order or equality comparison of
+numbers (`Nat`, `Int` and the integer models), `===` or `==` of `bool`s, and
+`&&`, `||`, `!`, `==>` and `<==>` of propositions that have deciders. It is
+written only in logical code, and lowers to the prelude's deciders
+(`Nat.ble`, `Nat.beq` and the others), so it adds no trust. A proposition
+with no decider is rejected. A user-defined decider is not provided.
+
+```proverb
+logic fn is_zero(n: Nat) -> bool { if decide!(n === 0) { true } else { false } }   // accept
+logic fn is_zero(n: Nat) -> bool { if n === 0 { true } else { false } }            // reject: logic.if
+```
 
 r[logic.prove]
 `prove!(P)` is an expression whose value is a proof of `P`. Used as a
@@ -240,21 +287,43 @@ r[logic.rewrite]
 `rewrite t => u;` makes the checker compare propositions and types after
 replacing `t` by `u`, from the statement to the end of the enclosing block.
 It needs a proof of `t === u`, or of `t <==> u` when both are propositions.
-The proof follows `using` and is any proof expression; without `using` it
-is a hole.
+The proof follows `by` (`logic.rewrite.by`); without `by` it is a hole.
 
 ```
 self.free.push(idx);
 rewrite model!(self.free) => free0.push(idx);                        // a known fact
-rewrite free0.push(idx).len() => n + 1 using Seq::push_len(free0, idx);
-rewrite vals1.has(i) => vals0.has(i) && i !== idx using Map::remove_has(vals0, idx, i);
+rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+rewrite vals1.has(i) => vals0.has(i) && i !== idx by Map::remove_has(vals0, idx, i);
+```
+
+r[logic.rewrite.by]
+A rewrite's proof follows `by`, after its right side: `rewrite t => u by p;`.
+`p` is a proof of the form `ops.by` allows: a postfix expression whose
+value is a proof, `_`, `compute` or `linear`; `by _` means the same as no
+`by`. `prove!(P)`, `prove(P)` and `unfold!(t)` are postfix proofs, as
+calls are. A `by` after `u`, outside any bracket, is the rewrite's: never
+the proof of `u`'s outermost operation, and never taken by a construct
+that ends `u` with an open expression (a `prove!`'s proof slot, the body
+of a quantifier or a closure, the end of a range). An operation in `t` or
+`u` that takes its own proof is in parentheses with its `by`. After `p` comes `;`. `using` after the right
+side of a rewrite is an error, P0017, whose fix-it writes `by`.
+
+```
+rewrite free0.push(idx).len() => n + 1 by Seq::push_len(free0, idx);
+rewrite c => a + b by h;                    // h proves c === a + b
+rewrite p => forall |i: Nat| q(i) by h;     // h proves p <==> forall ..
+rewrite a + b => b + a by linear;           // one named procedure
+rewrite t => u by (prove!(t === u) by h);   // the inner `by` is prove!'s
+rewrite t => u using h;                     // error P0017: write `by h`
 ```
 
 r[logic.rewrite.compare]
 A rewrite changes no fact. It changes how two propositions, or two types,
 are compared while it is active: each side is evaluated, then every
 occurrence of `t` is replaced by `u` for each active rewrite in the order
-written, then the result is evaluated again. This applies to the types of
+written, then the result is evaluated again. `t` and `u` are evaluated the
+same way first, so `rewrite f(0 + 1) => ..` and a rewrite naming a logical
+`let` match the evaluated sides. This applies to the types of
 facts in scope and of facts that arrive later, to what is to be proved,
 and to the indices of permission types.
 
@@ -275,20 +344,61 @@ lengths ([logic.hole.length](#holes)).
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
 form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
-`==>` fact whose premise is known; and a goal that holds in each case of a
+`==>` fact whose premise is known; the negation of its premise where its
+conclusion is denied; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
 case with the facts it decides (a `bool` equation and a `||` goal included).
+Whether a premise is known, or a conclusion denied, is read by its form:
+
+| Proposition | Is known where | Is denied where |
+|---|---|---|
+| any `p` | `p` is a fact | `!p` is a fact |
+| `p && q` | `p` and `q` are known | `p` or `q` is denied |
+| `p \|\| q` | `p` or `q` is known | `p` and `q` are denied |
+| `p ==> q` | `p` is denied, or `q` is known | `p` is known and `q` is denied |
+| `!p` | `p` is denied | `p` is known |
+| `x === y` | `y === x` is a fact | `y !== x` is a fact |
+| `decide!(p) === true` | `p` is known | `p` is denied |
+| `b === false`, for a `bool` | `b === true` is denied | `b === true` is known |
+| a comparison, as `x < 7` | the negation of its opposite is a fact, as `!(x >= 7)` | its opposite is a fact, as `x >= 7` |
+
+A fact that is a negation gives facts in the same way: `!(p || q)` gives `!p`
+and `!q`; `!(p && q)` gives `!q` where `p` is known, and `!p` where `q` is;
+`!(p ==> q)` gives `p` and `!q`; and `!!p` gives `p`. The last two give `p`
+only where `p` is an equation or a comparison of numbers, or says that a
+`bool` is `true` or `false`. This is repeated with the facts it gives until
+there is nothing new. Nothing else denies a proposition, arithmetic
+included: with `p ==> x < 7` and `x >= 9`, `!p` is a fact only once `x >= 7`
+is stated.
+When a constructor is already known by sameness or by the current arm
+of an explicit match, a fact that matches on that value may be read at
+the determined arm. A single sameness fact relating a returned model
+to the matched model can identify that arm, as for `replace`. Search
+does not enumerate the constructors of an unknown enum or struct value.
+The programmer supplies the match or a
+fact that states the common conclusion.
 An equation between two values of an enum or struct model, after evaluation,
 is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
 field's equation, and the fields' equations prove it. Each case is searched
 like the hole itself. Reading a fact this way never opens a definition.
+An equation `x === y` whose sides have type `Snap<T>` also gives the
+equation of their models, `T`'s model function applied to `x` and to `y`:
+from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
+scope or is read out of one as above. Search does not go the other way: an
+equation of models does not make one of snapshots known, for any `T`.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+
+fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
+
+fn denied(x: u32, y: u32, h: @(y > 3 ==> x < 7)) {
+    if x >= 7 { prove!(y <= 3); }
+}
 ```
 
 r[logic.hole.length]
@@ -342,8 +452,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 32 facts and
-32 atoms are considered; a problem past either limit is not proved.
+computed. At most 64 facts and
+64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact
@@ -432,7 +542,7 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
 {
     match l {
         List::Nil => unreachable(_),    // i < len(Nil), so i < 0
-        List::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+        List::Cons(x, rest) => if decide!(i === 0) { x } else { get(rest, i - 1) },
     }
 }
 ```
@@ -497,11 +607,11 @@ indices that are proved equal ([perm.index-eq](08-permissions.md)).
 
 ```
 let mut cur = head;
-let mut deeds: Chain<T>(cur) = chain;      // the type mentions cur
+let mut shares: Chain<T>(cur) = chain;      // the type mentions cur
 loop {
     ..
     cur = node.next;
-    deeds = rest;                          // checked against Chain<T>(cur) at the new cur
+    shares = rest;                          // checked against Chain<T>(cur) at the new cur
 }
 ```
 

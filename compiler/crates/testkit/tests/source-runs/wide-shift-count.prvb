@@ -1,0 +1,10 @@
+//~ exit 12
+fn shift(x: u32, n: u64) -> u32 { x >> n }
+fn narrow(x: u32, n: u8) -> u32 { x >> n }
+fn main() -> u32 {
+    if shift(42u32, 4294967296u64) == 0u32 {
+        narrow(48u32, 2u8)
+    } else {
+        13u32
+    }
+}

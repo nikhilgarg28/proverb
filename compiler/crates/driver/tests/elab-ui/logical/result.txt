@@ -1,0 +1,18 @@
+exit: 1
+warning[W0002]: the parameter `n` is never used
+ --> app/main.prvb:5:21
+  |
+5 | logic fn value_hole(n: Nat) -> Nat { _ }
+  |                     ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+5 | logic fn value_hole(_n: Nat) -> Nat { _ }
+
+error[P0200]: a hole can only stand for a proof
+ --> app/main.prvb:5:38
+  |
+5 | logic fn value_hole(n: Nat) -> Nat { _ }
+  |                                      ^ a `Nat` is expected here
+help: write the value
+
+1 warning

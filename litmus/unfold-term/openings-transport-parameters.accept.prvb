@@ -1,0 +1,8 @@
+//~ question: Do openings transport proof parameters and call arguments?
+//~ spec: logic.unfold.open, logic.eq.replace
+
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b }
+logic fn take(n: Nat,h: @(same(n,n))) -> @(same(n,n)) { h }
+logic fn law(n: Nat,h: @(n === n)) -> @(same(n,n)) { let known: @(same(n,n)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); take(n,known) }

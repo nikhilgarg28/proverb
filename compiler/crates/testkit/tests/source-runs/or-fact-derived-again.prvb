@@ -1,0 +1,9 @@
+//~ exit 7
+// A disjunction derived forward inside a case of itself is split once
+// (`logic.hole.fact`): the hole reads `h` at `a`, splits `b || c`, and in
+// each case does not split the same disjunction again.
+logic fn again(a: bool, b: bool, c: bool, ha: @(a), h: @(a ==> (b || c))) -> @(c || a) { _ }
+fn seven(a: bool) -> u32 needs(@(a)) { 7 }
+fn main() -> u32 {
+    seven(true)
+}

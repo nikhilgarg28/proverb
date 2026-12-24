@@ -1,0 +1,59 @@
+//~ question: Do mutable primitive requirements respect mutability and reserve explicit places (a program with `from_contract`, `pass_through`) (variant 7)?
+//~ spec: fn.contract.modes, values.modes
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+#[attr(Erase)] fn from_contract<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
+    needs(@(e === R::empty()), share: &mut Share<R, key, e>) {
+    Share::validate(&share)
+}
+#[attr(Erase)] fn pass_through<R: ?Discard + Charter, key: Asset<R>, e: R>() -> @(R::valid(R::empty()))
+    needs(@(e === R::empty()), &mut Share<R, key, e>) {
+    from_contract()
+}
+fn main() -> u32 {
+    let (key, mut share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let validity = pass_through();
+    let afterwards = Share::validate(&share);
+    42
+}
+
+
+//~ run: main() => 42

@@ -8,6 +8,11 @@ use std::fmt::Write;
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
+/// What to compile generated C with, besides the optimization level. The second
+/// flag makes a function with a frame of a page or more touch each page of it
+/// in order, so that a stack overflow always faults on the guard page.
+pub const COMPILER_FLAGS: [&str; 2] = ["-std=c11", "-fstack-clash-protection"];
+
 pub fn c_type(ty: TypeId) -> String {
     format!("pv_t{}", ty.0)
 }
@@ -208,7 +213,16 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         Binding::AllocU32 => out.push_str("  uint32_t *p = malloc(sizeof(uint32_t));\n  if (!p) pv_abort(\"allocation failed\");\n  return p;\n"),
         Binding::InitU32 => writeln!(out, "  *{} = {};\n  return;", arg(0), arg(1)).unwrap(),
         Binding::ReadU32 | Binding::TakeU32 => writeln!(out, "  return *{};", arg(0)).unwrap(),
-        Binding::FreeU32 => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
+        Binding::Free => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
+        // C11 takes only a nonzero multiple of the alignment as the size;
+        // any block of at least the size asked for meets the contract.
+        Binding::AlignedAlloc => writeln!(
+            out,
+            "  size_t n = {1} == 0 ? 1 : {1};\n  if (n > SIZE_MAX - ({0} - 1)) pv_abort(\"allocation failed\");\n  n = (n + {0} - 1) & ~((size_t){0} - 1);\n  void *p = aligned_alloc({0}, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
+            arg(0),
+            arg(1)
+        )
+        .unwrap(),
         Binding::External(symbol) => {
             let args = (0..f.params.len()).filter(|i| !p.zero_sized(f.locals[f.params[*i].local.0].ty)).map(arg).collect::<Vec<_>>().join(", ");
             if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }
@@ -458,6 +472,14 @@ static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t b) {
 static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
     if (pv_shl_o_i128(a, b)) pv_abort("integer shift overflow");
     return pv_shl_w_i128(a, b);
+}
+/* A 128-bit shift count, clamped to 255 like every other count. */
+static inline uint32_t pv_count_u128(pv_u128 b) {
+    return pv_u128_hi(b) != 0 || pv_u128_lo(b) > 255 ? 255 : (uint32_t)pv_u128_lo(b);
+}
+static inline uint32_t pv_count_i128(pv_i128 b) {
+    if (pv_u128_hi(pv_i128_bits(b)) >> 63) pv_abort("negative shift count");
+    return pv_count_u128(pv_i128_bits(b));
 }
 "#;
 
@@ -997,11 +1019,11 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
     let mut named = vec![false; p.types.len()];
     for f in &p.functions {
         for s in &f.statements {
-            for o in s.operands() {
+            s.for_each_operand(|o| {
                 if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
                     named[t.0] = true;
                 }
-            }
+            });
         }
     }
     if !named.contains(&true) {

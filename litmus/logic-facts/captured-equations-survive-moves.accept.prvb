@@ -1,0 +1,5 @@
+//~ question: Do captured equations survive moves while fresh reads do not?
+//~ spec: logic.capture, logic.version
+
+use std::proof::Goal;
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn f<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) { let h = prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); let y = x; let known: @(same<ModelOf<T>>(y,y)) = prove!(_) by |g: Goal| g.substitute().check(); y }

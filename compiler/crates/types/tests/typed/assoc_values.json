@@ -3,12 +3,14 @@
   "paths": [
     "assoc_values::Proved"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "assoc_values",
   "node": 45,
   "tys": [],
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [],
@@ -26,12 +28,14 @@
   "paths": [
     "assoc_values::Tested"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "assoc_values",
   "node": 102,
   "tys": [],
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [],
@@ -49,7 +53,8 @@
   "paths": [
     "assoc_values::Assurance"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "assoc_values",
   "node": 1,
   "tys": [
     "prop"
@@ -99,11 +104,12 @@
 {
   "path": 0,
   "paths": [
-    "assoc_values::impl#40c3a7ce",
+    "assoc_values::impl#156e7dffc664dbe5d4be09d4989996c3feb66efffd2884bf5d946d42dfb2dde6",
     "assoc_values::Assurance",
     "assoc_values::Proved"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "assoc_values",
   "node": 53,
   "tys": [
     {
@@ -176,11 +182,12 @@
 {
   "path": 0,
   "paths": [
-    "assoc_values::impl#c4e54601",
+    "assoc_values::impl#d829e25a6d55dd90158247dccacefc229888a1799d69c9160dbba9a9751eff21",
     "assoc_values::Assurance",
     "assoc_values::Tested"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "assoc_values",
   "node": 110,
   "tys": [
     {

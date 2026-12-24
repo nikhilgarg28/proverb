@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.BoolLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
 
@@ -153,6 +154,36 @@ def tmod : ProofKernel.Definition :=
 def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
+
+/-! ### Layout (RFC 0082 `mach.value`, D167)
+
+A type's layout is opaque to proofs: `Layout.of A` is a definition whose
+body the kernel does not unfold, a pair `(k, m)` of naturals, and
+`Layout.align A` is `2^k` and `Layout.size A` is `m * 2^k`. So the facts a
+proof may use, that the alignment is a power of two and divides the size,
+hold by construction, and nothing else is known. `A` is a snapshot type;
+runtime types with the same snapshot type have the same layout (usize and
+u64 on a 64-bit target), so the query at either is the query at both. The
+body is `(0, 0)`: a definition, not an axiom. -/
+
+def layoutTy : N := ap (.c "PSigma" [1, 1]) [nat, .lam "_" nat nat]
+
+def layoutOf : ProofKernel.Definition :=
+  { name := "Layout.of"
+    type := (N.pi "A" (.sort 1) layoutTy).close []
+    value := (N.lam "A" (.sort 1) (ap (.c "PSigma.mk" [1, 1]) [nat, .lam "_" nat nat, .nat 0, .nat 0])).close []
+    opaqueBody := true }
+
+def layoutPart (part : String) (A : N) : N :=
+  ap (.c part [1, 1]) [nat, .lam "_" nat nat, .app (.c "Layout.of") A]
+
+def layoutAlign : ProofKernel.Definition :=
+  defn "Layout.align" (.pi "A" (.sort 1) nat) <|
+    .lam "A" (.sort 1) (.app (.c "pow2") (layoutPart "PSigma.fst" (.v "A")))
+
+def layoutSize : ProofKernel.Definition :=
+  defn "Layout.size" (.pi "A" (.sort 1) nat) <|
+    .lam "A" (.sort 1) (ap (.c "Nat.mul") [layoutPart "PSigma.snd" (.v "A"), .app (.c "Layout.align") (.v "A")])
 
 /-- An `Int` known not to be negative as a `Nat` (std `to_nat`, language
 item `int.to_nat`): the proof of `0 <= i` is taken, not used, as the
@@ -481,6 +512,24 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
         [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
          ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
 
+/-- What a value of `Prop.classical` says of its proposition, from the two
+halves of its law (`logic.classical`), in the form every decider has:
+`.sound` and `.complete` are the halves, and `.refute` follows. -/
+def classicalLemmas : List ProofKernel.Definition :=
+  let p : N := .v "p"
+  let value := .app (.c "Prop.classical") p
+  let half (side : String) := ap (.c side)
+    [.pi "_" (isTrue value) p, .pi "_" p (isTrue value), .app (.c "Prop.classical.law") p]
+  let lemma (name : String) (premise result : N) (proof : N) :=
+    defn ("Prop.classical." ++ name) (.pi "p" prop (.pi "_" premise result))
+      (.lam "p" prop (.lam "h" premise proof))
+  [lemma "sound" (isTrue value) p (.app (half "And.left") (.v "h")),
+   lemma "complete" p (isTrue value) (.app (half "And.right") (.v "h")),
+   lemma "refute" (eqT bool value no) (notT p) <| .lam "x" p <|
+     falseNeTrue <| ap (.c "Eq.rec" [0, 1])
+       [bool, value, .lam "b" bool (.lam "_" (eqT bool value (.v "b")) (isTrue (.v "b"))),
+        .app (half "And.right") (.v "x"), no, .v "h"]]
+
 /-- `False` from `h : true = false`. -/
 def trueNeFalse (h : N) : N :=
   ap (.c "Eq.rec" [0, 1])
@@ -658,7 +707,7 @@ def fitsAll : List ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, layoutOf, layoutAlign, layoutSize, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
@@ -668,7 +717,8 @@ def definitions : List ProofKernel.Definition :=
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
-   Exported.merge NatLemmas.definitions LinLemmas.definitions
+  classicalLemmas ++
+   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions)
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

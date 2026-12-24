@@ -1,0 +1,240 @@
+//! Specialization is forced by a concrete ABI or a path to one through
+//! dynamic calls. Keep reverse edges for updates in a live session.
+use super::{Cx, Requirement, requirement};
+use proverb_core::intern::FxMap;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Only declaration names identify constraints across revisions. The
+/// indices below are private to this graph and never enter the IR or keys.
+#[derive(Default)]
+pub(crate) struct Constraints {
+    ids: FxMap<Arc<str>, usize>,
+    nodes: Vec<Sharing>,
+}
+
+struct Sharing {
+    name: Arc<str>,
+    concrete: bool,
+    callees: Vec<usize>,
+    callers: FxMap<usize, ()>,
+    forced: bool,
+}
+
+impl Constraints {
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.ids.get(name).is_some_and(|&i| self.nodes[i].forced)
+    }
+
+    pub(crate) fn new(cx: &Cx<'_>) -> Self {
+        let mut graph = Self::default();
+        let mut work = vec![];
+        for (name, _) in &cx.p.fns {
+            if let Some(req) = requirement(cx, name)
+                && let Some(i) = graph.set(name, Some(req))
+                && graph.nodes[i].concrete
+            {
+                work.push(i);
+            }
+        }
+        graph.propagate(work);
+        graph
+    }
+
+    fn id(&mut self, name: &str) -> usize {
+        if let Some(&i) = self.ids.get(name) {
+            return i;
+        }
+        let name = Arc::<str>::from(name);
+        let i = self.nodes.len();
+        self.ids.insert(name.clone(), i);
+        self.nodes.push(Sharing {
+            name,
+            concrete: false,
+            callees: vec![],
+            callers: FxMap::default(),
+            forced: false,
+        });
+        i
+    }
+
+    /// Replace the outgoing edges of one definition. Order and repeated
+    /// calls have no bearing on the choice of ABI.
+    fn set(&mut self, name: &str, next: Option<Requirement>) -> Option<usize> {
+        let i = if next.is_none() {
+            *self.ids.get(name)?
+        } else {
+            self.id(name)
+        };
+        let concrete = matches!(next, Some(Requirement::Concrete));
+        let mut callees = match next {
+            Some(Requirement::Calls(names)) => names.iter().map(|n| self.id(n)).collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        callees.sort_unstable();
+        callees.dedup();
+        if self.nodes[i].concrete == concrete && self.nodes[i].callees == callees {
+            return None;
+        }
+        self.nodes[i].concrete = concrete;
+        for old in std::mem::take(&mut self.nodes[i].callees) {
+            self.nodes[old].callers.remove(&i);
+        }
+        for &callee in &callees {
+            self.nodes[callee].callers.insert(i, ());
+        }
+        self.nodes[i].callees = callees;
+        Some(i)
+    }
+
+    /// A transition affects the instance itself and dynamic callers, but
+    /// closed calls still use the same concrete interface in both profiles.
+    pub(crate) fn update<'a>(
+        &mut self,
+        cx: &Cx<'_>,
+        names: impl Iterator<Item = &'a str>,
+    ) -> HashSet<String> {
+        self.revise(names.map(|name| (name, requirement(cx, name))))
+    }
+
+    fn revise<'a>(
+        &mut self,
+        edits: impl Iterator<Item = (&'a str, Option<Requirement>)>,
+    ) -> HashSet<String> {
+        let mut work: Vec<_> = edits
+            .filter_map(|(name, req)| self.set(name, req))
+            .collect();
+        // Any path whose answer changed reaches a first edited vertex
+        // through unchanged edges. Walk back along just those caller paths.
+        let mut before = FxMap::default();
+        while let Some(i) = work.pop() {
+            if let std::collections::hash_map::Entry::Vacant(e) = before.entry(i) {
+                e.insert(std::mem::take(&mut self.nodes[i].forced));
+                work.extend(self.nodes[i].callers.keys().copied());
+            }
+        }
+        // Clearing the entire affected set first lets a recursive component
+        // lose its last reason to specialize. Only concrete requirements and
+        // forced edges out of the set can seed the new fixed point.
+        for &i in before.keys() {
+            let node = &self.nodes[i];
+            if node.concrete || node.callees.iter().any(|&j| self.nodes[j].forced) {
+                work.push(i);
+            }
+        }
+        self.propagate(work);
+        before
+            .into_iter()
+            .filter_map(|(i, old)| {
+                let node = &self.nodes[i];
+                (old != node.forced).then(|| node.name.to_string())
+            })
+            .collect()
+    }
+
+    fn propagate(&mut self, mut work: Vec<usize>) {
+        while let Some(i) = work.pop() {
+            let node = &mut self.nodes[i];
+            if !node.forced {
+                node.forced = true;
+                work.extend(node.callers.keys().copied());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NAMES: [&str; 3] = ["a", "b", "c"];
+
+    // One bit per callee. The ninth choice requires a concrete ABI.
+    fn decode(row: u8) -> Option<Requirement> {
+        match row {
+            0 => None,
+            8 => Some(Requirement::Concrete),
+            _ => Some(Requirement::Calls(
+                NAMES
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| row & (1 << i) != 0)
+                    .map(|(_, name)| name.to_string())
+                    .collect(),
+            )),
+        }
+    }
+
+    // Independent least fixed point from scratch on the outgoing edges.
+    fn solve(rows: [u8; 3]) -> u8 {
+        let mut forced = 0;
+        loop {
+            let old = forced;
+            for (i, row) in rows.iter().enumerate() {
+                if *row == 8 || row & forced != 0 {
+                    forced |= 1 << i;
+                }
+            }
+            if old == forced {
+                return forced;
+            }
+        }
+    }
+
+    fn replace(graph: &mut Constraints, old: [u8; 3], new: [u8; 3]) {
+        let changed = graph.revise(
+            (0..3)
+                .filter(|&i| old[i] != new[i])
+                .map(|i| (NAMES[i], decode(new[i]))),
+        );
+        let expected = solve(new);
+        let delta = solve(old) ^ expected;
+        for (i, name) in NAMES.iter().enumerate() {
+            assert_eq!(
+                graph.contains(name),
+                expected & (1 << i) != 0,
+                "{old:?} -> {new:?}, {name}"
+            );
+            assert_eq!(
+                changed.contains(*name),
+                delta & (1 << i) != 0,
+                "{old:?} -> {new:?}, {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_three_function_graph_and_single_edit_matches_clean_propagation() {
+        let mut graph = Constraints::default();
+        let mut prior = [0; 3];
+        for code in 0..729 {
+            let rows = [(code % 9) as u8, (code / 9 % 9) as u8, (code / 81) as u8];
+            replace(&mut graph, prior, rows);
+            for i in 0..3 {
+                for value in 0..9 {
+                    let mut edit = rows;
+                    edit[i] = value;
+                    replace(&mut graph, rows, edit);
+                    replace(&mut graph, edit, rows);
+                }
+            }
+            prior = rows;
+        }
+    }
+
+    #[test]
+    fn repeated_dynamic_calls_only_contribute_one_edge() {
+        let mut graph = Constraints::default();
+        replace(&mut graph, [0; 3], [6, 1, 8]);
+        assert!(
+            graph
+                .set(
+                    "a",
+                    Some(Requirement::Calls(vec!["c".into(), "b".into(), "c".into()]))
+                )
+                .is_none()
+        );
+        // Delete the sole path out of the mutually recursive pair.
+        replace(&mut graph, [6, 1, 8], [2, 1, 8]);
+        replace(&mut graph, [2, 1, 8], [6, 1, 8]);
+    }
+}

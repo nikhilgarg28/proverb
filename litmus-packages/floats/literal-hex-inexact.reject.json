@@ -1,0 +1,19 @@
+{
+  "question": "Is a hexadecimal float literal that is not exact an error?",
+  "spec": [
+    "types.float.literal"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn odd() -> f32 { 0x1.000001p0f32 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "hexadecimal float literals await the lexer"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "not exactly representable"
+  }
+}

@@ -3,6 +3,6 @@
 
 // Create is a permission step. It cannot appear inside a proposition, so
 // "two calls give the same asset" cannot even be stated.
-use std::perm::{Charter, Deed};
+use std::perm::{Charter, Share};
 
-logic fn same_asset<R: Charter>(v: R, ok: @(R::valid(v))) -> @(Deed::create(v, ok) === Deed::create(v, ok)) { _ } //~ error[P0230]: Deed::create is a permission step, not a term
+logic fn same_asset<R: Charter>(v: R, ok: @(R::valid(v))) -> @(Share::create(v, ok) === Share::create(v, ok)) { _ } //~ error[P0230]: Share::create is a permission step, not a term

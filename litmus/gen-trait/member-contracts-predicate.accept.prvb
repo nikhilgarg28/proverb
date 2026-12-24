@@ -1,0 +1,18 @@
+//~ question: Do runtime member contracts use the declared predicate?
+//~ spec: gen.trait.contract
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Identity {
+    fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r)));
+}
+impl Identity for u32 {
+    fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { let known: @(same<Nat>(renamed,renamed)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); renamed }
+}
+fn forward<T: Identity>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    <T as Identity>::identity(x)
+}
+fn main() -> u32 { forward<u32>(42) }
+
+//~ run: main() => 42

@@ -24,7 +24,7 @@ fn typed_trees_are_as_recorded() {
     assert!(!cases.is_empty());
     for case in cases {
         // A file is a package of one module, as a script is (RFC 0026).
-        let resolved = resolve(vec![PackageSource::read(&case).unwrap()]);
+        let resolved = resolve(vec![PackageSource::read_file(&case).unwrap()]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         // the library's own trees are `std_coverage_is_as_recorded`'s
         let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
@@ -47,10 +47,13 @@ fn typed_trees_are_as_recorded() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// How much of the accepted litmus corpus has trees: the count of
-/// declarations with one, then each reason a declaration has none with
-/// its count, recorded in `tests/typed/coverage.txt`. It moves as the
-/// emitter grows; record with `BLESS=1`.
+/// What of the accepted litmus corpus has no trees: each reason a
+/// declaration has none, with its count, recorded in
+/// `tests/typed/coverage.txt`. It moves as the emitter grows; record with
+/// `BLESS=1`. The count of trees is left out: every new example changes it,
+/// so any two branches that add one would conflict. A program with an error
+/// before this stage is not counted here; `tests/litmus.txt`, of this crate
+/// or of `proverb-resolve`, records it by name.
 #[test]
 fn litmus_coverage_is_as_recorded() {
     let mut programs = Vec::new();
@@ -69,7 +72,7 @@ fn litmus_coverage_is_as_recorded() {
         }
     }
     walk(&here().join("../../../litmus"), &mut programs);
-    let mut trees = 0usize;
+    assert!(!programs.is_empty());
     let mut reasons = std::collections::BTreeMap::<String, usize>::new();
     for path in programs {
         let text = fs::read_to_string(&path).unwrap();
@@ -81,20 +84,18 @@ fn litmus_coverage_is_as_recorded() {
         if checked.errors() > 0 {
             continue;
         }
-        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
-            match tree {
-                Ok(_) => trees += 1,
-                Err(why) => {
-                    // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
-                    if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
-                        eprintln!("{}: node {}", path.display(), why.node);
-                    }
-                    *reasons.entry(why.what).or_default() += 1
-                }
+        let declarations = typed_out::emit_all(&resolved, &checked);
+        assert!(!declarations.is_empty(), "{}", path.display());
+        for (_, tree) in declarations {
+            let Err(why) = tree else { continue };
+            // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
+            if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                eprintln!("{}: node {}", path.display(), why.node);
             }
+            *reasons.entry(why.what).or_default() += 1;
         }
     }
-    let mut out = format!("trees: {trees}\n");
+    let mut out = String::new();
     let mut by_count: Vec<_> = reasons.into_iter().collect();
     by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     for (what, n) in by_count {
@@ -143,5 +144,134 @@ fn std_coverage_is_as_recorded() {
         fs::write(&recorded, &out).unwrap();
     } else {
         assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
+    }
+}
+
+#[test]
+fn naming_a_function_reads_only_its_declaration() {
+    use proverb_types::{
+        FnId,
+        record::{self, Dep},
+    };
+    let file = here().join("tests/typed/bound_member.prvb");
+    let resolved = resolve(vec![PackageSource::read_file(&file).unwrap()]);
+    let checked = check_beside_checked_std(&resolved, 2, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let sigs = &checked.sigs;
+    let mut seen = false;
+    for (i, f) in sigs.fns.iter().enumerate() {
+        let id = FnId(i as u32);
+        let (path, reads) = record::scoped(|| typed_out::fn_path(&resolved, sigs, id));
+        assert!(!reads.contains(&Dep::Whole), "{path}: {reads:?}");
+        if path == "bound_member::call" {
+            seen = true;
+            let item = sigs.fn_of_item.iter().find(|(_, g)| **g == id).unwrap().0;
+            assert_eq!(reads, [Dep::Fn(id), Dep::Item(*item)]);
+        }
+        if f.owner.is_some() {
+            assert!(
+                !reads.iter().any(|d| matches!(d, Dep::Item(_))),
+                "{path}: {reads:?}"
+            );
+        }
+    }
+    assert!(seen);
+}
+
+#[test]
+fn permission_indices_precede_fields_and_follow_their_use_site() {
+    use proverb_typed::{DeclKind, ExprKind, LocalId, Ty};
+    let source = "use std::perm::{Asset, Charter, Share};
+        #[derive(!Discard)]
+        struct Right<R: ?Discard + Charter, key: Asset<R>, stake: R> {
+            owned: Share<R, key, stake>,
+        }
+        fn pass<R: ?Discard + Charter>(value: R, at: Asset<R>, right: Right<R, at, value>) -> Right<R, at, value> { right }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let mut seen = 0;
+    for (_, tree) in typed_out::emit_all(&resolved, &checked) {
+        let d = tree.unwrap();
+        let check_indices = |ty, expected: [u32; 2]| {
+            let Ty::Adt { indices, args, .. } = d.ty(ty) else {
+                panic!("expected indexed type")
+            };
+            assert_eq!(args.len(), 1);
+            assert_eq!(indices.len(), 2);
+            for (&index, local) in indices.iter().zip(expected) {
+                assert_eq!(d.term(index).kind, ExprKind::Local(LocalId(local)));
+            }
+        };
+        match &d.kind {
+            DeclKind::Struct(s) => {
+                assert_eq!(s.indices.len(), 2);
+                assert_eq!(s.locals.len(), 2);
+                check_indices(s.fields[0].ty, [0, 1]);
+                seen += 1;
+            }
+            DeclKind::Fn(f) => {
+                // `value: R` and `at: Asset<R>` are logical parameters,
+                // listed with the generic ones; the record stays a parameter
+                let generic: Vec<_> = f.generic.iter().map(|(x, _)| *x).collect();
+                assert_eq!(generic, [LocalId(0), LocalId(1)]);
+                assert_eq!(f.params.len(), 1);
+                check_indices(f.params[0].ty, [1, 0]);
+                check_indices(f.ret, [1, 0]);
+                seen += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen, 2);
+    let bad = source.replace("right: Right<R, at, value>", "right: Right<R, value, at>");
+    let resolved = resolve(PackageSource::from_example(&bad));
+    let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+    assert!(
+        checked.render(&resolved).contains("P0200"),
+        "{}",
+        checked.render(&resolved)
+    );
+}
+
+#[test]
+fn a_mixed_return_keeps_each_proof_on_its_own_component() {
+    use proverb_typed::{DeclKind, ExprKind, Ty};
+    // Even when the written results have the same order, the exported
+    // body must describe the evidence supplied, not the evidence required.
+    for (values, order) in [("a, b", [0, 1, 2]), ("b, a", [0, 2, 1])] {
+        let source = format!(
+            "fn pair(x: u32, a: @(x > 0), b: @(x < 42)) ->
+        (y: u32, first: @(x > 0), second: @(x < 42)) {{ (x, {values}) }}"
+        );
+        let r = resolve(PackageSource::from_example(&source));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_beside_checked_std(&r, 1, true, proverb_target::Target::host());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&r));
+        let mut seen = false;
+        for (_, tree) in typed_out::emit_all(&r, &checked) {
+            let d = tree.unwrap();
+            let DeclKind::Fn(f) = &d.kind else { continue };
+            let block = f.body.as_ref().unwrap();
+            let tail = block.tail.as_ref().unwrap();
+            assert_eq!(block.ty, tail.ty);
+            let Ty::Tuple(types) = d.ty(block.ty) else {
+                panic!()
+            };
+            let ExprKind::Tuple(parts) = &tail.kind else {
+                panic!()
+            };
+            assert_eq!(types.len(), 3);
+            for i in 0..3 {
+                assert_eq!(types[i], parts[i].ty);
+                assert_eq!(types[i], f.params[order[i]].ty);
+            }
+            assert!(matches!(d.ty(types[1]), Ty::Proof(_)));
+            assert!(matches!(d.ty(types[2]), Ty::Proof(_)));
+            assert_ne!(types[1], types[2]);
+            seen = true;
+        }
+        assert!(seen);
     }
 }

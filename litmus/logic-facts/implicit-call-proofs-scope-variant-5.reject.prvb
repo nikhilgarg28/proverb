@@ -1,0 +1,13 @@
+//~ question: Do implicit call proofs follow their scope, and is it rejected when `need()` removed and `0 }` is written as `learn(); }; need()`?
+//~ spec: logic.facts.flow, fn.contract.return
+
+use std::proof::Goal;
+
+
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            let known: @(P()) = prove!(_) by |g: Goal| g.open(names!(P)).check();
+            7
+        }
+        fn need()->u32 needs(@(P())) { prove(P()); 7 }
+     fn call(b:bool)->u32 { if b { learn(); } else { learn(); }; need() } //~ error[P0312]: cannot prove the condition required by this call

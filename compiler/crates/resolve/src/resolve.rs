@@ -28,6 +28,9 @@ pub enum LocalKind {
     Held,
     /// a named result, in what the function gives
     Result,
+    /// an earlier component of a tuple type, in the type of a later one
+    /// (`types.tuple.dependent`)
+    Component,
     /// a type or constant of the trait or implementation around
     Associated,
     /// a declaration inside a block
@@ -50,6 +53,7 @@ impl LocalKind {
             LocalKind::Field => "field",
             LocalKind::Held => "permission or proof",
             LocalKind::Result => "result",
+            LocalKind::Component => "tuple component",
             LocalKind::Associated => "associated name",
             LocalKind::Nested => "nested declaration",
             LocalKind::SelfValue => "`self`",
@@ -130,7 +134,7 @@ fn is_name(kind: Kind) -> bool {
 
 fn absolute_path(path: Node<'_>) -> bool {
     path.children()
-        .next()
+        .find(|node| node.kind() != Kind::Const)
         .is_some_and(|node| node.kind() == Kind::ColonColon)
 }
 
@@ -177,24 +181,35 @@ pub(crate) fn type_namespace(world: &World, def: Def) -> bool {
     }
 }
 
-/// How far apart two names are: the number of single-character changes,
-/// if it is at most `limit`.
-fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
-    // the lengths alone bound the distance from below
-    let ascii = a.is_ascii() && b.is_ascii();
-    let (la, lb) = if ascii {
-        (a.len(), b.len())
-    } else {
-        (a.chars().count(), b.chars().count())
-    };
-    if la.abs_diff(lb) > limit {
-        return None;
+/// Compare many suggestions to one spelling. Every ASCII character
+/// absent from the spelling costs at least one insertion or substitution.
+/// Swapping neighbours cannot supply a missing character.
+fn distances_from(a: &str) -> impl Fn(&str, usize) -> Option<usize> + '_ {
+    let mut present = [false; 256];
+    for byte in a.bytes() {
+        present[byte as usize] = true;
     }
-    if ascii {
-        return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+    let len = a.chars().count();
+    move |b, limit| {
+        if a.len() == len && b.is_ascii() {
+            if len.abs_diff(b.len()) > limit {
+                return None;
+            }
+            let mut missing = 0;
+            for byte in b.bytes() {
+                missing += usize::from(!present[byte as usize]);
+                if missing > limit {
+                    return None;
+                }
+            }
+            return levenshtein(a.as_bytes(), b.as_bytes()).filter(|d| *d <= limit);
+        }
+        if len.abs_diff(b.chars().count()) > limit {
+            return None;
+        }
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        levenshtein(&a, &b).filter(|d| *d <= limit)
     }
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    levenshtein(&a, &b).filter(|d| *d <= limit)
 }
 
 /// The edit distance of two sequences, counting a swap of two neighbours
@@ -247,6 +262,9 @@ struct Missing<'w> {
     /// a name of this text that a condition of an enclosing `if` chain
     /// binds for one branch only (`ops.match.if-let`, `ops.match.named`)
     branch: Option<Span>,
+    /// the proof of a later operand of the condition the use is in
+    /// (`logic.facts.flow.named`)
+    later: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -274,6 +292,9 @@ struct R<'w> {
     /// the names the conditions of the enclosing `if` and `while` chains
     /// bind, each for its own branch
     branch_names: Vec<(&'w str, Span)>,
+    /// the names on the operands after the one being resolved, of each
+    /// condition it is in (`logic.facts.flow.named`)
+    later_names: Vec<(&'w str, Span)>,
     /// The names one condition binds so far, `if h:` and `(h: c)` alike,
     /// from where the condition began (`logic.facts.flow.named`)
     condition_names: Vec<(&'w str, Span)>,
@@ -359,7 +380,7 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
                 let d = if a.file == b.file {
                     d.also(a.name_span, first)
                 } else {
-                    d.related(&Source::new(&fa.path, &fa.text), a.name_span, first)
+                    d.related(&fa.source(), a.name_span, first)
                         .note("the files of a module share one set of names")
                 };
                 let _ = fb;
@@ -405,11 +426,17 @@ pub fn to_come(block: Node<'_>) -> bool {
     }
 }
 
-/// `mod.std`: no package but the standard library is named `std`.
+/// `mod.std`: no package but the standard library is named `std`, and
+/// none but the crate below it is named `foundation` (RFC 0082).
 fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for (i, p) in w.packages.iter().enumerate() {
-        if p.name != "std" || w.std == Some(crate::PackageId(i as u32)) {
+        let library = match p.name.as_str() {
+            "std" => "the standard library",
+            "foundation" => "the standard library's foundation crate",
+            _ => continue,
+        };
+        if w.is_library(crate::PackageId(i as u32)) {
             continue;
         }
         // at the first declaration of the package, or the start of its first file
@@ -434,11 +461,11 @@ fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
             file,
             Diagnostic::new(
                 codes::NAMED_STD,
-                "only the standard library is the package `std`",
+                format!("only {library} is the package `{}`", p.name),
                 at,
-                "in a package named `std`",
+                format!("in a package named `{}`", p.name),
             )
-            .note("every package may use the standard library, as `std`; a package of the program with the same name could not be told apart from it")
+            .note(format!("every package may use {library}, as `{}`; a package of the program with the same name could not be told apart from it", p.name))
             .help("give the package another name"),
         ));
     }
@@ -524,6 +551,24 @@ fn find_cycle(
     None
 }
 
+/// What the paths of a file's derive lists name, read through the file's
+/// imports and its module alone: no other declaration of the file is
+/// resolved, so a file whose derives generate nothing costs little.
+pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> Vec<Def> {
+    let root = w.file(id).parsed.tree.root();
+    let mut r = R::new(w, id);
+    for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
+        r.import(import);
+    }
+    paths
+        .iter()
+        .map(|&n| {
+            r.type_namespace = true;
+            r.path_type(n)
+        })
+        .collect()
+}
+
 pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
@@ -573,6 +618,7 @@ impl<'w> R<'w> {
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),
+            later_names: Vec::new(),
             condition_names: Vec::new(),
             condition_start: None,
             uses: Vec::new(),
@@ -646,7 +692,7 @@ impl<'w> R<'w> {
         let Some(bounds) = p.child(Kind::Bounds) else {
             return true;
         };
-        self.bounds_name_type(bound_paths(bounds))
+        !bounds.children().any(Node::is_type_bound) && self.bounds_name_type(bound_paths(bounds))
     }
 
     /// Whether a parameter with bounds whose paths are `paths` is a type:
@@ -670,6 +716,9 @@ impl<'w> R<'w> {
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
+                // `Self::Key` or `T::Key`: an associated type, never a
+                // trait, so a parameter it bounds is a value of it
+                Def::Member => true,
                 Def::Item(id) => {
                     let it = self.w.item(id);
                     if it.kind == ItemKind::Interface {
@@ -951,11 +1000,26 @@ impl<'w> R<'w> {
         self.arguments_in(n, &spaces);
     }
 
+    /// Whether `arg` is one name that is a value and no type: the argument
+    /// of a member only types can find (`guard.exit<k>()`), so whether it
+    /// takes a type or a logical value is not known here
+    /// (`types.param.index`).
+    fn names_only_a_value(&self, arg: Node<'w>) -> bool {
+        let [name] = self.segments(arg)[..] else {
+            return false;
+        };
+        let name = self.text(name);
+        self.existing(name, true).is_none() && self.existing(name, false).is_some()
+    }
+
     fn arguments_in(&mut self, n: Node<'w>, spaces: &[bool]) {
         for (i, arg) in n.children().filter(|n| !n.is_token()).enumerate() {
             if arg.kind() == Kind::PathType {
                 let old = self.type_namespace;
-                self.type_namespace = spaces.get(i).copied().unwrap_or(true);
+                self.type_namespace = match spaces.get(i) {
+                    Some(&space) => space,
+                    None => !self.names_only_a_value(arg),
+                };
                 self.path_type(arg);
                 self.type_namespace = old;
             } else {
@@ -1071,7 +1135,7 @@ impl<'w> R<'w> {
 
     fn source_of(&self, item: &'w Item) -> Source<'w> {
         let f = self.w.file(item.file);
-        Source::new(&f.path, &f.text)
+        f.source()
     }
 
     /// Point at a declaration, which may be in another file.
@@ -1114,7 +1178,7 @@ impl<'w> R<'w> {
                 .enumerate()
                 .map(|(i, p)| {
                     (
-                        self.w.std == Some(crate::PackageId(i as u32)),
+                        self.w.is_library(crate::PackageId(i as u32)),
                         format!("`{}`", p.name),
                     )
                 })
@@ -1413,13 +1477,15 @@ impl<'w> R<'w> {
     /// The names in scope that `name` could be a slip for.
     fn nearest<'a>(&self, name: &str, among: impl Iterator<Item = &'a str>) -> Option<String> {
         // a short name is one change away from too many others
-        if name.chars().count() < 4 {
+        let len = name.chars().count();
+        if len < 4 {
             return None;
         }
-        let limit = name.chars().count() / 3;
+        let limit = len / 3;
+        let distance = distances_from(name);
         among
-            .filter(|c| *c != name && c.len() > 3)
-            .filter_map(|c| distance(name, c, limit).map(|d| (d, c)))
+            .filter(|c| *c != name && c.len() > 3 && (c.is_ascii() || c.chars().count() > 3))
+            .filter_map(|c| distance(c, limit).map(|d| (d, c)))
             .min()
             .map(|(_, c)| c.to_string())
     }
@@ -1596,12 +1662,19 @@ impl<'w> R<'w> {
                         .rev()
                         .find(|(n, _)| *n == text)
                         .map(|(_, s)| *s);
+                    let later = self
+                        .later_names
+                        .iter()
+                        .rev()
+                        .find(|(n, _)| *n == text)
+                        .map(|(_, s)| *s);
                     self.missing.push(Missing {
                         name: text,
                         spans: vec![name.span()],
                         near,
                         gone,
                         branch,
+                        later,
                     });
                 }
             }
@@ -1622,6 +1695,19 @@ impl<'w> R<'w> {
                 })
             {
                 self.glob_names.push((glob, m.name.to_string()));
+                continue;
+            }
+            if let Some(later) = m.later {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNRESOLVED,
+                        format!("`{}` is not known here: it names a later part", m.name),
+                        m.spans[0],
+                        "not known here",
+                    )
+                    .also(later, "named here")
+                    .note("a name on a part of a condition is a proof for the parts after it"),
+                );
                 continue;
             }
             if let Some(bound) = m.branch {
@@ -1930,8 +2016,8 @@ impl<'w> R<'w> {
             def = match def {
                 Def::Item(id) => {
                     let text = self.text(*name);
-                    match self.w.item(id).variants.iter().position(|(v, _)| v == text) {
-                        Some(i) => Def::Variant(id, i as u32),
+                    match self.w.item(id).variant(text, self.f.module) {
+                        Some(i) => Def::Variant(id, i),
                         None => Def::Member,
                     }
                 }
@@ -2489,7 +2575,19 @@ impl<'w> R<'w> {
         };
         let mut named = Vec::new();
         let last = operands.len().saturating_sub(1);
+        // the names of the operands not yet reached, the nearest last
+        let outer = self.later_names.len();
+        let later = operands
+            .iter()
+            .rev()
+            .filter(|o| o.kind() == Kind::NamedCond)
+            .filter_map(|o| o.child(Kind::Ident));
+        let later: Vec<_> = later.map(|h| (self.text(h), h.span())).collect();
+        self.later_names.extend(later);
         for (i, &o) in operands.iter().enumerate() {
+            if o.kind() == Kind::NamedCond && o.child(Kind::Ident).is_some() {
+                self.later_names.pop();
+            }
             if o.kind() != Kind::NamedCond {
                 self.walk(o);
                 continue;
@@ -2504,6 +2602,7 @@ impl<'w> R<'w> {
                 _ => self.misplaced_name(o, i < last),
             }
         }
+        self.later_names.truncate(outer);
         self.end_condition(group);
         // the names end with the chain; a `let` link's names do not
         for h in named {
@@ -2810,7 +2909,7 @@ impl<'w> R<'w> {
             // `name: type` has its name as a token; a bare type does not
             let named = item
                 .children()
-                .next()
+                .find(|c| c.kind() != Kind::Mut)
                 .filter(|c| c.kind() == Kind::Ident)
                 .filter(|_| item.child(Kind::Colon).is_some());
             self.children(item);
@@ -3151,6 +3250,26 @@ impl<'w> R<'w> {
     }
 
     /// A path type, and what its last name refers to.
+    /// `const` on a pointer type is C's `const` on what it points to,
+    /// and is written only in a C import block (`trust.import.types`).
+    fn const_mark(&mut self, mark: Node<'w>, def: Def) {
+        if !self.in_header {
+            self.error(Diagnostic::new(
+                codes::CONST_MARK,
+                "`const` marks a pointer type only in a C import block",
+                mark.span(),
+                "outside a `use \"..\" { .. }` block",
+            ));
+        } else if !matches!(def, Def::Builtin(i) if crate::names::BUILTIN[i as usize].0 == "Ptr") {
+            self.error(Diagnostic::new(
+                codes::CONST_MARK,
+                "`const` marks only a pointer type, `Ptr<T>`",
+                mark.span(),
+                "the type after it is not `Ptr`",
+            ));
+        }
+    }
+
     fn path_type(&mut self, n: Node<'w>) -> Def {
         let mut segments = n
             .children()
@@ -3220,6 +3339,22 @@ impl<'w> R<'w> {
     /// `gen.impl.coherence`, `mod.coherence`: an implementation of an
     /// trait is written in the module of the trait or of the type.
     fn coherence(&mut self, iface: Node<'w>, iface_def: Def, ty: Node<'w>, ty_def: Def) {
+        // A structural model belongs to the module of the modeled type.
+        // The type checker rejects projections with replacement models.
+        let (ty, ty_def) = if matches!(self.canonical(iface_def), Def::Item(id) if self.w.is_model_relation(id))
+            && matches!(self.canonical(ty_def), Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf")
+            && let Some(inner) = ty
+                .children()
+                .filter_map(|s| s.child(Kind::GenericArgs))
+                .last()
+                .and_then(|a| a.child(Kind::PathType))
+            && let Some(token) = self.segments(inner).last()
+            && let Some(usage) = self.uses.iter().rev().find(|u| u.at == token.index())
+        {
+            (inner, usage.def)
+        } else {
+            (ty, ty_def)
+        };
         let (Some(of_iface), Some(of_ty)) = (self.declared_in(iface_def), self.declared_in(ty_def))
         else {
             return;
@@ -3664,12 +3799,7 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error
-            | Kind::Attr
-            | Kind::Vis
-            | Kind::UseItem
-            | Kind::TrustedNote
-            | Kind::ComputeProof => {}
+            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {
@@ -3739,8 +3869,11 @@ impl<'w> R<'w> {
             Kind::PathExpr | Kind::PathType => {
                 let old = self.type_namespace;
                 self.type_namespace = n.kind() != Kind::PathExpr;
-                self.path_type(n);
+                let def = self.path_type(n);
                 self.type_namespace = old;
+                if let Some(mark) = proverb_syntax::const_mark(n) {
+                    self.const_mark(mark, def);
+                }
             }
             Kind::CallExpr => {
                 for c in n.children() {
@@ -3779,6 +3912,13 @@ impl<'w> R<'w> {
                         self.walk(c);
                     }
                 }
+            }
+            Kind::TupleType if n.child(Kind::Param).is_some() => {
+                // a named component is seen by the types after it, and
+                // nowhere else (`types.tuple.dependent`)
+                let scope = self.locals.len();
+                self.params(n, LocalKind::Component);
+                self.leave(scope);
             }
             Kind::ProofType => {
                 for c in n.children() {
@@ -3940,6 +4080,18 @@ impl<'w> R<'w> {
                 let scope = self.locals.len();
                 for c in n.children() {
                     match c.kind() {
+                        Kind::CaptureList => {
+                            // Capture names refer to the environment before parameters bind.
+                            for entry in c.children().filter(|e| e.kind() == Kind::Capture) {
+                                if let Some(name) = entry
+                                    .child(Kind::Ident)
+                                    .or_else(|| entry.child(Kind::SelfLower))
+                                {
+                                    let def = self.lookup(name);
+                                    self.used(name, def);
+                                }
+                            }
+                        }
                         Kind::Params => self.params(c, LocalKind::Param),
                         Kind::Param | Kind::ClosureParam => {
                             if n.kind() == Kind::ClosureType && entry_has_bounds(c) {
@@ -3967,7 +4119,11 @@ impl<'w> R<'w> {
             Kind::FieldExpr | Kind::MethodCall => {
                 // the name after the dot is a member: types decide it
                 for c in n.children() {
-                    self.walk(c);
+                    if c.kind() == Kind::GenericArgs {
+                        self.arguments_in(c, &[]);
+                    } else {
+                        self.walk(c);
+                    }
                 }
             }
             _ => self.children(n),
@@ -4021,7 +4177,9 @@ fn has_let_link(cond: Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::distance;
+    fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+        super::distances_from(a)(b, limit)
+    }
 
     #[test]
     fn distances() {

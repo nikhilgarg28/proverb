@@ -1,0 +1,6 @@
+fn pair(value: u32, p: @(0 === 0)) -> (checked: @(0 === 0), data: u32) { (p, value) }
+fn use_it(value: u32, p: @(0 === 0)) -> u32 { value }
+fn main() -> u32 {
+    let (proof, answer) = pair(42, _);
+    use_it(answer, proof)
+}

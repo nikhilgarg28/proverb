@@ -1,0 +1,8 @@
+exit: 1
+error[P0311]: a linear value would be discarded here
+ --> app/main.prvb:9:9
+  |
+9 |         saved = Envelope { permission: own };
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Move the value into a consuming call or explicitly take it apart before leaving this scope.
+

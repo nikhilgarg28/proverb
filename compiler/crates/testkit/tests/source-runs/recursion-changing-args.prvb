@@ -30,11 +30,17 @@ logic fn past(l: L, i: Nat) -> Nat
 {
     match l {
         L::Nil => i,
-        L::Cons(_, rest) => past(rest, i + 1),
+        L::Cons(x, rest) => {
+            let e = prove!(len(L::Cons(x, rest)) === unfold!(len(L::Cons(x, rest))));
+            past(rest, i + 1)
+        }
     }
 }
 
 logic fn six() -> @(sum(L::Cons(1, L::Cons(2, L::Nil)), 3) === 6) {
+    let a = prove!(sum(L::Nil, 6) === unfold!(sum(L::Nil, 6)));
+    let b = prove!(sum(L::Cons(2, L::Nil), 4) === unfold!(sum(L::Cons(2, L::Nil), 4)));
+    let c = prove!(sum(L::Cons(1, L::Cons(2, L::Nil)), 3) === unfold!(sum(L::Cons(1, L::Cons(2, L::Nil)), 3)));
     prove!(sum(L::Cons(1, L::Cons(2, L::Nil)), 3) === 6)
 }
 

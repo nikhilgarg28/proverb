@@ -1,0 +1,10 @@
+//~ question: Does a single-expression arm keep its anonymous call facts to itself (`n` written as `&mut n`)?
+//~ spec: logic.facts.flow, ops.match.facts
+
+use std::proof::Goal;
+
+
+        logic fn P() -> Prop { 0 === 0 }
+        fn learn() -> () gives(@(P())) { let known: @(P()) = prove!(_) by |g: Goal| g.open(names!(P)).check(); () }
+        fn check(mut n: u32) -> u32 { match &mut n { slot => learn() }; prove(P()); 42 }
+    

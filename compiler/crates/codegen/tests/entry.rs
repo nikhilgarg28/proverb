@@ -1,95 +1,133 @@
-use proverb_codegen::EntrySource;
-use proverb_core::*;
-use proverb_erase::Checked;
+//! `fn.entry.roots`: a chapter 13 executable's `main` takes nothing from
+//! the host. The roots are std's (RFC 0080 D7).
+use proverb_codegen::EntrySource13;
+use proverb_core::chapter13::{self as c, Program};
+use proverb_erase::chapter13::{Checked13, Specialization};
 
-fn program() -> Program {
-    Program {
-        logical_definitions: Vec::new(),
-        generics: Default::default(),
-        target: None,
-        scopes: vec![],
-        statics: vec![],
-        type_exports: vec![],
-        structs: vec![],
-        enums: vec![],
-        perms: vec![("Token".into(), true)],
-        fns: vec![FnDecl {
-            trusted: None,
-            intrinsic: None,
-            permission_step: false,
-            deed_contract: None,
-            lresults: vec![],
-            ret_mode: Mode::Val,
-            typed_postcondition: None,
-            name: "main".into(),
-            linkage: Linkage::Internal,
-            params: vec![],
-            lparams: vec![],
-            needs: vec![],
-            needs_p: vec![],
-            ret: Ty::Unit,
-            gives: vec![],
-            gives_p: vec![],
-            body: Some(Stmt::Abort),
-        }],
-    }
+/// A program whose `main` needs `needs` and returns `0u32`.
+fn program(needs: Vec<c::NeedsParam>) -> Program {
+    let main = c::FnSig {
+        type_params: vec![],
+        generic: vec![],
+        params: vec![],
+        needs,
+        ret: c::FnResult::Owned {
+            ty: c::Ty::Int {
+                width: 32,
+                signed: false,
+                size: false,
+            },
+        },
+        result: "result".into(),
+        gives: vec![],
+        results: 0,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: None,
+        closed: vec![],
+        module: None,
+    };
+    let body = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Int {
+                value: 0i128.into(),
+                width: 32,
+                signed: false,
+                size: false,
+            },
+        },
+        gives: vec![],
+    };
+    let mut p = Program::default();
+    p.fns.push(("main".into(), main));
+    p.bodies.push(("main".into(), body));
+    p
 }
-fn rejects(change: impl FnOnce(&mut FnDecl), message: &str) {
-    let mut p = program();
-    change(&mut p.fns[0]);
-    // The original core must be valid. Entry admission is a separate boundary.
-    let checked = Checked::new(&p).unwrap();
-    assert!(EntrySource::new(&checked).err().unwrap().contains(message));
+
+fn entry(needs: Vec<c::NeedsParam>) -> Result<(), String> {
+    let p = program(needs).after(c::prelude());
+    let mut st = c::new_store();
+    let checked = Checked13::new(&mut st, &p).map_err(|e| format!("checker: {}", e.message))?;
+    let source = EntrySource13::new(&checked, "main")?;
+    source
+        .erase(
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysShare,
+            1,
+        )
+        .map(|_| ())
+        .map_err(|e| e.message)
 }
+
+#[test]
+fn main_needs_nothing() {
+    entry(vec![]).unwrap();
+}
+
 #[test]
 fn obligations_are_checked_before_they_disappear() {
-    rejects(|f| f.needs_p.push(Term::Bool(true)), "logical requirements");
-    rejects(|f| f.lparams.push("n".into()), "arguments");
+    let mut st = c::new_store();
+    let nat = c::terms::mk::c(&mut st, "Nat", &[]);
+    let truth = c::terms::mk::c(&mut st, "True", &[]);
+    let mut rejects = |p: Program, message: &str| {
+        let p = p.after(c::prelude());
+        let checked = Checked13::new(&mut st, &p).unwrap();
+        let reason = EntrySource13::new(&checked, "main")
+            .err()
+            .expect("invalid entry");
+        assert!(reason.contains(message), "{reason}");
+    };
+    let mut p = program(vec![]);
+    p.fns.make_mut()[0]
+        .1
+        .generic
+        .push(("n".into(), c::LogicalTy::Ty { r#type: nat }));
+    rejects(p, "arguments");
     rejects(
-        |f| {
-            f.needs.push(Param {
-                name: "p".into(),
-                mode: Mode::Val,
-                ty: Ty::Perm("Token".into(), Term::Nat(0)),
-            })
-        },
+        program(vec![c::NeedsParam {
+            name: "h".into(),
+            ty: c::LogicalTy::Ty { r#type: truth },
+        }]),
         "logical requirements",
     );
-    rejects(
-        |f| {
-            f.gives
-                .push(("p".into(), Ty::Perm("Token".into(), Term::Nat(0))))
+    let mut p = program(vec![]);
+    p.fns.make_mut()[0]
+        .1
+        .params
+        .push(("x".into(), (c::Mode::Val, c::Ty::Bool)));
+    rejects(p, "arguments");
+    let mut p = program(vec![]);
+    p.fns.make_mut()[0].1.ret = c::FnResult::Owned { ty: c::Ty::Bool };
+    p.bodies.make_mut()[0].1 = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Bool { value: true },
         },
-        "permission results",
-    );
-    rejects(
-        |f| {
-            f.params.push(Param {
-                name: "x".into(),
-                mode: Mode::Val,
-                ty: Ty::Int(32),
-            })
-        },
-        "arguments",
-    );
-    rejects(|f| f.ret = Ty::Bool, "return unit or u32");
-    rejects(|f| f.linkage = Linkage::C, "ordinary function");
-    rejects(
-        |f| {
-            f.body = None;
-            f.trusted = Some("test trusted entry".into());
-        },
-        "checked body",
-    );
-    rejects(|f| f.name = "other".into(), "needs a defined main");
+        gives: vec![],
+    };
+    rejects(p, "return unit or u32");
+    let mut p = program(vec![]);
+    p.fns.make_mut()[0].1.c_abi = true;
+    rejects(p, "ordinary function");
+    let mut p = program(vec![]);
+    p.bodies.make_mut().clear();
+    rejects(p, "checked body");
+    rejects(Program::default(), "needs a defined main");
 }
+
 #[test]
 fn entry_token_is_tied_to_its_immutable_program() {
-    let mut p = program();
-    p.fns[0].body = Some(Stmt::Ret(Operand::Unit, vec![]));
-    p.fns[0].gives_p.push(Term::Bool(true));
-    let checked = Checked::new(&p).unwrap();
-    let executable = EntrySource::new(&checked).unwrap().erase(2).unwrap();
+    let mut st = c::new_store();
+    let p = program(vec![]).after(c::prelude());
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let executable = EntrySource13::new(&checked, "main")
+        .unwrap()
+        .erase(
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysSpecialize,
+            2,
+        )
+        .unwrap();
     executable
         .entry()
         .check_program(executable.program())
@@ -102,4 +140,13 @@ fn entry_token_is_tied_to_its_immutable_program() {
             .unwrap_err()
             .contains("different erased program")
     );
+}
+
+#[test]
+fn an_entry_cannot_transfer_a_logical_result_to_the_host() {
+    let mut p = program(vec![]);
+    let sig = &mut p.fns.make_mut()[0].1;
+    sig.results = 1;
+    let error = proverb_codegen::validate_entry_roots(sig, "an entry").unwrap_err();
+    assert!(error.contains("logical results"), "{error}");
 }

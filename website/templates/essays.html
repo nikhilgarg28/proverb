@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}<main class="lesson"><h1>Essays</h1>
+<div class="directory">{% for d in essays %}<a href="{{root}}{{routes[d.path]}}">{{d.title}} →</a>{% endfor %}</div>
+<h2>Design records</h2>
+<p>Explore the choices behind the language. Each record carries its own decision status.</p>
+<div class="directory">{% for d in studies %}<a href="{{root}}{{routes[d.path]}}">{{d.title}} <small>{{d.status or "Design note"}}</small></a>{% endfor %}</div>
+</main>{% endblock %}

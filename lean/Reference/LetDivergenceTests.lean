@@ -39,9 +39,11 @@ def terminal := branch (returns 1) (returns 2)
     [fnTree (some (ty "u32"))
       [node "LetStmt" [node "IdentPat" [tok "Ident" "x"], ty "bool", tok "Semi" ";"]]]
     ["P0200"]
+  -- decision 7: the statement is reported as never reached (P0255) and
+  -- is still type checked (P0200)
   check "unreachable statements are still checked"
     [fnTree (some (ty "u32"))
-      [letTree "x" terminal, letTree "bad" (lit "0u32") (some (ty "bool"))]] ["P0200"]
+      [letTree "x" terminal, letTree "bad" (lit "0u32") (some (ty "bool"))]] ["P0255", "P0200"]
   let mut initializer := terminal
   for depth in [1:17] do
     initializer := block [letTree s!"level{depth}" initializer (some (ty "bool"))]

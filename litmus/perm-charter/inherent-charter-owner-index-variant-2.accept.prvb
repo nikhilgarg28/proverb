@@ -1,0 +1,69 @@
+//~ question: Does an inherent charter member keep its owner's index (a program with `Piece`, `unique`, `join`)?
+//~ spec: perm.charter, types.param.logical
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(Phantom, !Discard)]
+struct Packet<key: Asset<Piece>, tag: Asset<Piece>> {
+    e: Piece, et: @(e === Piece::empty()), share: Share<Piece, key, e>,
+}
+
+impl<key: Asset<Piece>, tag: Asset<Piece>> Packet<key, tag> {
+    #[attr(Erase)] fn inspect(record: &Packet<key, tag>, other: &Packet<key, tag>) -> @(Piece::valid(Piece::empty())) {
+        Share::validate(&record.share)
+    }
+
+    #[attr(Erase)] fn agree(a: &Packet<key, tag>, b: &Packet<key, tag>) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn main() -> u32 {
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let (tag, tag_deed) = Share::create(Piece::empty(), Piece::valid_empty());
+    let record: Packet<key, tag> = Packet { e: Piece::empty(), et: _, share };
+    let (different, fresh) = Share::create(Piece::empty(), Piece::valid_empty());
+    let peer: Packet<different, tag> = Packet { e: Piece::empty(), et: _, share: fresh };
+    let proof = Packet::inspect(&record, &record);
+    let same = Packet::agree(&record, &record);
+    let (other, checked) = Share::create(Piece::empty(), proof);
+    let Packet { e, et, share } = record;
+    let Packet { e, et, share } = peer;
+    42
+}

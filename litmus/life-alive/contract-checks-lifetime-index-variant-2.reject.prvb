@@ -1,0 +1,20 @@
+//~ question: Does a runtime contract check a proof for its lifetime index, and is it rejected when `Lifetime` is written as `exercise_checked_lifetime, Lifetime` and `42` is written as `exercise_checked_lifetime(42)`?
+//~ spec: life.types, fn.contract
+
+
+        use std::lifetime::{exercise_checked_lifetime, Lifetime, Dead}; //~ error[P0100]: the module `std::lifetime` declares no `exercise_checked_lifetime`
+
+        #[derive(!Discard)]
+        struct Backing<key: Lifetime, B: ?Discard> { stored: B }
+
+        fn reclaim<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> (out: B)
+            needs(death: @Dead(key))
+            gives(@(model!(out) === model!(loan).stored))
+        { let Backing { stored } = loan; stored }
+
+        fn forward<key: Lifetime, B: ?Discard>(loan: Backing<key, B>) -> B
+            needs(dead: @Dead(key))
+        { reclaim<key, B>(loan) # {death: dead} }
+
+        fn main() -> u32 { exercise_checked_lifetime(42) }
+    

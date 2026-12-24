@@ -3,7 +3,318 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-24
+
+### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
+
+- Before, the limit was 32 of each (`logic.hole.linear.facts`). A loop unrolled
+  by hand, or a routine written instruction by instruction, passes it with about
+  15 to 30 steps.
+
+### A denied conclusion denies the premise (RFC 0119, accepted, being built)
+
+- From `p ==> q` and `!q`, a hole knows `!p` (`logic.hole.fact`). It reads the
+  negation of `||`, `&&`, `==>` and a comparison by form as well, so after
+  `if outside(i, lo, hi) { return; }` it knows `i < hi`. Before, each such step had
+  to be stated.
+
+### Core checks implementation evidence instead of searching (RFC 0089, accepted, being built)
+
+- Core used to select a trait implementation itself wherever a trait had to
+  hold. Elaboration now writes the evidence, an implementation or a bound in
+  scope, and Core checks it by substitution and equality
+  (`core.check.evidence`, `elab.evidence`).
+- Bounded types and associated types carry evidence, and an associated type
+  normalizes only by it (`core.check.instance`, `core.ty.assoc`).
+- The size of a logical type in an implementation's head counts every constant
+  in its term (`core.check.impl.founded`).
+
+### A claim to heap memory cannot be let go (RFC 0116, accepted, being built)
+
+- `trait Corp` loses the law `books_drop`, that the books hold with a stake
+  missing (`corp.trait`). With it, a program could exchange the claim to a full
+  heap cell for a claim to nothing, and lose the value in the cell.
+- The Heap's books account for all of its live memory, so no exchange gives up
+  a value stored there.
+- Retiring a block faults unless the records left in it are copyable
+  (`mach.model`), and a declaration that takes a block back has to make sure of
+  that (`env.birth`).
+- A program can still lose a linear value through a Corp it writes itself:
+  [issue](issues/a-corp-can-lose-a-linear-value.md).
+
+### `rewrite` goes (RFC 0120, accepted, being built)
+
+- `rewrite t => u;` is no longer a statement. Equals are replaced where a proof asks for
+  it, by a step of a strategy: `open`, `learn`, `substitute`, `simplify` or `search`
+  (`logic.eq.replace`). A value takes another type by `t by h`.
+- `logic.rewrite`, `logic.rewrite.by`, `logic.rewrite.compare` and
+  `logic.rewrite.limits` are removed, and RFC 0086 is superseded.
+- `rewrite` is a reserved word, and P0017 says what to write (`syntax.lex.rewrite`).
+- `unfold!` stays, usable anywhere.
+
+## 2026-12-23
+
+### `decide!` works as in Lean (RFC 0113, accepted, not built)
+
+- Before, `decide!` took comparisons of numbers and `bool`s and their
+  connectives. It now takes every proposition with a decider: `===` at a type
+  that derives `DecidableEq`, a logic fn marked `#[decidable]`, `match`,
+  `matches!`, `if` and a `forall` over a bounded `Nat` (`logic.decide.forms`).
+- A branch of `if decide!(P)` knows `P` or `!P` for each of them
+  (`logic.decide.facts`).
+- `classical!(P)` splits on a proposition that has no decider. It never
+  computes, and rests on a new assumption, `assumed.classical`.
+
+### Proofs are found by strategies (RFC 0101, accepted, being built)
+
+- A proof strategy is a `logic fn` from `Goal` to `Option<Proof>`, and
+  `prove!(P) by s` runs it (`logic.prove.strategy`). `std::proof` has the steps to
+  compose, `names!(..)` gives them the definitions and lemmas they may use, and the
+  kernel checks the proof that comes back.
+- `compute` and `linear` are strategies and no longer named procedures, so a
+  parameter or fn of that name hides them (`logic.prove.procedure` is removed).
+
+### What `_` does by itself (RFC 0104, accepted, being built)
+
+- `_` means `prove!(_) by check`. It takes only steps that need no input and that
+  prove nothing twice (`logic.hole.principle`).
+- It no longer proves a goal once in each case of a fact `p || q`, or of a fact that
+  is an `if`. It uses such a fact where the other facts rule one side out
+  (`logic.hole.ruled-out`). Otherwise write the two cases.
+- It now proves `f(a) === f(b)` from `a === b`, `a === c` from `a === b` and
+  `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
+  (`logic.hole.goal`, `logic.hole.fact`).
+
+### A `using` block may use up its permission (RFC 0109, accepted, being built)
+
+- The block may pass the permission `enter` gave it by value. It must hold
+  one of the same type at every exit, whichever one it is
+  (`ops.using.deed`, `core.check.enter.pinned`). Before, only `exit` could
+  take it. A helper that takes the permission and gives it back is now
+  accepted.
+
+### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
+
+- A `prop` with arms, recursive ones included, is a declaration of the logic
+  that proofs are built for and matched on (`core.decl.prop`). A lemma may
+  recurse on a smaller proof (`logic.fn.total.prop`).
+- `Arm @ (h1, .., hn)` proves or names each part of an arm's condition
+  (`logic.prop.build.parts`, `logic.prop.match.parts`).
+- `p || q` is the library proposition `Or(p, q)`, split by a match on
+  `Or::Left @ a` and `Or::Right @ b` (`logic.prop.or`). `Or` and `Exists`
+  join the names of `mod.prelude`.
+- A proposition refers to itself only as a whole part of a condition,
+  possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
+
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
+
+### Named results are one dependent tuple (RFC 0077, accepted, being built)
+
+- A function's named results are the parts of one dependent tuple in every
+  function, logical parts included, and its body returns all of them
+  (`fn.result.logical`, `fn.contract.return`). The exception for `std`'s
+  keys is gone, so any type can implement `Scope` or `ScopeMut` with a key
+  of its own.
+- An implementation names its parameters, results and indices as it likes.
+  None is taken for a name of the trait's member (`core.check.trait`), and a
+  Core signature binds each name once (`core.syntax.functions`).
+
+### Equal snapshots give equal models (RFC 0110, accepted, being built)
+
+- From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
+  Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
+
+### Memory is reached through a claim (RFC 0107, accepted, being built)
+
+- Before, a permission lent memory by implementing `Place` or `PlaceMut`
+  (RFC 0082), stated with a join of stakes and a frame that the compiler
+  computed from the type. Now it holds a `Claim`, a Corp's stake paired
+  with a state, and `borrow` and `borrow_mut` lend through it
+  (`corp.claim`, `ptr.borrow`, `ptr.offset`). `place.trait` and `ptr.via`
+  are removed.
+- A heap cell is read with `g.get(p)` and written with `g.get_mut(p)`, in
+  place of `p.via(&g)` and `p.via_mut(&mut g)` (`heap.grant`).
+
+### A field read straight off a value (RFC 0100, accepted, being built)
+
+- `f()?.x` and `f().x` read a field of a value no local holds, as
+  `let t = f()?; t.x` does (`values.place.fresh`). Before, no rule said what
+  they mean and the compiler refused them.
+
+### Chapters 3, 13 and 14 say when an assignment drops (RFC 0082)
+
+- An assignment puts the new value in place and then drops the old one, for
+  a local and a field as for an element. That was decided with RFC 0082
+  (`mach.assign`) and is what the compiler does; `values.open.assign`,
+  `core.check.assign`, `core.check.replace` and the elaboration table still
+  said the old value is dropped first.
+- The table now has the case of a place with a field moved out.
+
+### Each type states what `?` proves of it (RFC 0098, accepted, being built)
+
+- `std::ops::Try` declares `took(s, b)` and `made(b, r)` in place of `view`.
+  `branch` gives `took(self, b)`; `from_output` and `from_residual` give
+  `made` of what they build (`ops.try.trait`, `ops.try.laws`).
+- After `let x = e?;` on an `Option`, `before === Some(x)` is known with no
+  lemma, and `try_view` is not added (`ops.try.fact`, `ops.try.standard`).
+- An error code or a type with two kinds of success can implement `Try`.
+  Code generic over every `Try` type loses the law that wrapping a value and
+  then applying `?` gives it back. A returned failure proves the function's
+  guarantee from what the type states.
+
+## 2026-12-22
+
+### Scopes entered exclusively (RFC 0087, accepted, being built)
+
+- `std::lifetime::ScopeMut` is a second scope trait whose `enter` and
+  `exit` take `&mut self`. `LendingMut` implements it, not `Scope`, so one
+  exclusive loan cannot be entered twice at once (`ops.using.exclusive`,
+  `core.check.enter.exclusive`). A head of several places enters each by
+  its own trait (`ops.using.head`). An entry uses the held place as an
+  argument is used, so an earlier hold of it excludes the entry
+  (`core.check.enter`).
+
+## 2026-12-20
+
+### Explicit lending and iterator loop heads (RFC 0092)
+
+- Write `using` around shared and exclusive loans. The proposed implicit
+  receiver adjustment is withdrawn. Collection loops now require a
+  written iterator or conversion. Existing iterator places can still be
+  stepped in place (`ops.for.consume`, `ops.for.lend`, `ops.for.place`).
+
+## 2026-12-19
+
+### A rewrite takes its proof after `by` (RFC 0086, accepted, being built)
+
+- `rewrite t => u by p;` replaces `rewrite t => u using p;`, so `by`
+  always introduces a proof and `using` always enters a scope
+  (`logic.rewrite`, `logic.rewrite.by`, `syntax.stmt`). The proof has the
+  form of `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
+  `linear`. A `by` after the right side is the rewrite's, even when the
+  right side ends in a `prove!`, a quantifier or a closure.
+- `rewrite .. using p;` is a syntax error, P0017 (a spelling Proverb no longer has), whose fix-it writes `by`.
+  There is no period in which both are accepted.
+
+### Equivalence laws as checked members, and `ExactEquiv` (RFC 0084, accepted, not yet built)
+
+- `PartialEquiv` gains `symm` and `trans`, and `Equiv` gains `refl`: logic
+  members whose bodies the kernel checks, replacing the check of a
+  relation's form and std's exemption from it (`gen.std.logical.laws`,
+  `gen.std.logical.refl`).
+- `std::logical::ExactEquiv: Equiv` states `a == b` gives `a === b`
+  (`gen.std.exact-equiv`), with the helper `exact(h)`; std implements it for
+  every exact std relation, never floats; derives write it
+  (`gen.derive.exact-equiv`).
+- Proof search reads these laws through six one-step rules
+  (`logic.hole.laws`), and a catch-all arm knows the earlier arms missed
+  (`logic.match.rest`).
+
+### A sequential machine model, Corps, and the Heap (RFC 0082, accepted, being built)
+
+- Memory is described by a machine model in a new `foundation` crate: layer 0
+  is raw byte blocks, layer 1 is typed memory with ghost records, proved once
+  in Proverb logic. A Corp owns blocks and proves each access against its own
+  books; std's `Heap` is an ordinary Corp whose cell permission is
+  `Grant<T, a, f>`, used only through `p.via(&g)` and `p.via_mut(&mut g)`.
+- Every assignment installs the new value and then drops the old one
+  (`mach.assign`).
+- The permission struct `Deed` is named `Share`; the rules that name it are
+  reworded, with their meaning unchanged.
+- The range permission for `Vec` (Q4) stays open. Phase 1 builds in the
+  order of the RFC's plan; until each step lands, the current chapters stay
+  in force.
+
+## 2026-12-18
+
+### Binding the success proof of `?` (RFC 0002)
+
+- A let names only the outermost operation's contract results.
+  `let x # known = f()?;` binds the continuing proof from `Try::branch`.
+  Bind `f()` separately to name its results too (`fn.contract.explicit`,
+  `ops.try.fact`).
+
+### Dependent tuples (RFC 0081, accepted, not yet built)
+
+- A tuple type may name its components and let later components mention
+  earlier ones, `(r: u32, @(a <= r))`, anywhere a type is written, under the
+  rules for a struct's dependent fields (`types.tuple.dependent`). Types
+  that differ only in names are the same; proof components leave the model;
+  mentioning a `mut` local or `&mut` parameter is rejected (P0268).
+- Grammar: a tuple type's components may be written `name: type`
+  (`syntax.type.tuple.dependent`).
+
+### Rules for the M1 owner decisions (RFC 0079, accepted)
+
+- A logical `if` takes a `bool`; a proposition is decided with `decide!`
+  (`logic.if`, `logic.decide`).
+- A runtime type parameter appears in a logical signature as `ModelOf<T>`
+  unless it is `Logical` (`logic.fn.model`).
+- A statement control cannot reach is an error (`ops.reachable`).
+- C type names are aliases in `std::ffi`; in an import block, `const` marks
+  a pointer to a const value (`trust.import.types`).
+- A borrowed pattern binding is read with ordinary place syntax.
+- A rewrite's sides are evaluated like the goal before they are compared
+  (`logic.rewrite.compare`).
+
+## 2026-12-16
+
+### Permissions as ordinary structs (RFC 0080, accepted, not yet built)
+
+- Permissions stop being a language category: a permission is a `Phantom`
+  struct with logical generic parameters for identity and logical fields
+  for state, sealed by private fields, linear by `!Discard`. Core loses its
+  permission context, steps, `take`/`put`, held entries, root types and the
+  `abort` operand. The rules change as the build lands; until then the
+  current chapters stay in force.
+- `needs`/`gives` take any `Fungible` type, whose coexisting values are
+  equal, whether or not it erases; entries become ordinary parameters and
+  results and are erased by type.
+
+## 2026-12-14
+
+### Try blocks and a lawful Try trait (RFC 0002)
+
+- `try { body }` is a local destination for `?`: its tail is wrapped with
+  the carrier's `Try::from_output`, an early `?` builds it with
+  `Try::from_residual`, and the carrier type comes from an annotation
+  (`ops.try.block`, `ops.try.target`). Operand and destination must have
+  the same residual type; nothing converts errors (`ops.try.residual`).
+- `std::ops::Try` declares `Output`, `Residual`, a logical `view` from the
+  carrier's model to the model of `Branch<Output, Residual>`, and
+  `branch`/`from_output`/`from_residual`, each checked against `view`
+  (`ops.try.trait`, `ops.try.laws`). Option breaks with `NoneResidual`,
+  Result with `ResultResidual<E>` (`ops.try.standard`).
+- A live linear value no longer forbids `?` outright: an exit must consume
+  or transfer what the scopes it leaves still own (`ops.try.linear`,
+  `ops.try.cleanup`, `ops.try.join`).
+
 ## 2026-12-13
+
+### `using` blocks move into the chapters (RFC 0030)
+
+- The rules of chapter 32 join the chapters: `ops.using.as` and
+  `ops.using.head` chapter 6, `gen.scope.tuple` chapter 7 and
+  `core.check.enter.tuple` chapter 13. `ops.using`, `ops.using.key`,
+  `ops.using.deed`, `ops.using.order`, `perm.tuple`, `ops.for.lend`,
+  `elab.hold` and `elab.table` take the revised text. Before, `using name = e;`
+  lasted to the end of the enclosing block, `using name = e { body }` was a
+  second form (`ops.using.block`), several scopes were a pair pattern
+  (`ops.using.pattern`) and the key was named by that pattern. Chapter 32 is
+  removed.
+- In chapter 13, an associated type of a type parameter with logical
+  parameters of its own (`Scope::Inside<k>`) is a family over its indices,
+  each typed at its type's model, as the trait's interface takes it. Before,
+  the text did not say how such a member is seen in logic.
+- `Scope`'s associated permission type is `Held<k>`, renamed from `Deed<k>`
+  now that RFC 0080's build renamed `Deed` to `Share` (owner, 2026-12-19).
 
 ### Arguments choose among the implementations of one trait (RFC 0073)
 

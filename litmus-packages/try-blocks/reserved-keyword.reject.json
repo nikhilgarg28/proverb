@@ -1,15 +1,18 @@
 {
   "question": "Is try reserved rather than available as an ordinary function name?",
   "spec": [
-    "ops.try.block"
+    "ops.try.block",
+    "syntax.lex.names"
   ],
   "rfc": "0002",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn try() {}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "try is a reserved keyword"
+    "stage": "syntax",
+    "contains": "expected the name of the function, found `try`"
   }
 }

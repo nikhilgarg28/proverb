@@ -1,0 +1,6 @@
+//~ question: Do proofs after calls fail to assume results the callee did not promise?
+//~ spec: logic.hole, fn.contract.return
+
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = arbitrary(x); let known: @(same(x,y)) = prove!(_) by |g: Goal| g.search(names!(same)); y } //~ error[P0312]: the strategy found no proof

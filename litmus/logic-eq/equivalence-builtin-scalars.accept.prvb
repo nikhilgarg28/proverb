@@ -1,0 +1,6 @@
+//~ question: Is logical equivalence built in only for its scalar carriers?
+//~ spec: logic.eq.equiv, logic.eq
+
+use std::logical::False;
+            logic fn same(a:Int,b:Int,h:@(a == b))->@(a === b) { h }
+            logic fn distinct(a:Int,b:Int,h:@(a != b))->@((a === b) ==> False) { h }

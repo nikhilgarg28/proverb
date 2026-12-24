@@ -1,0 +1,12 @@
+{
+  "question": "Can a renamed import of std::marker::Phantom satisfy a bound written with the prelude name?",
+  "spec": [
+    "mod.prelude",
+    "mod.std.builtin"
+  ],
+  "rfc": "0083",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::marker::Phantom as Ghost;\n\nfn by_name<T: Phantom>(x: T) -> T { x }\nfn by_path<T: Ghost>(x: T) -> T { by_name<T>(x) }\nfn main() { by_path<()>(()); }\n"
+  }
+}

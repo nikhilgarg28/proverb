@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "trait P { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (n === n) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
+    "app/main.prvb": "use std::proof::Goal;\ntrait P { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Self::p(n)) { let e = prove!(Self::p(n) === unfold!(Self::p(n))); prove!(_) by |g: Goal| g.substitute().check() } }\n"
   },
   "error": {
     "path": "app/main.prvb",

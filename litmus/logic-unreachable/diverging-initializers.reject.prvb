@@ -1,0 +1,4 @@
+//~ question: Do diverging initializers keep control flow whatever the binding's type?
+//~ spec: logic.unreachable, ops.statement.result
+
+fn f(c:bool)->u32 { let h:@(0 === 0) = if c { return 1; } else { return 2; }; let wrong:bool=0u32; } //~ error[P0255]: this statement is never reached

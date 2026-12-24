@@ -1,0 +1,13 @@
+{
+  "question": "Is `by` at the end of an operation a name, and the `by` after it the proof keyword?",
+  "spec": [
+    "syntax.lex.contextual",
+    "ops.by"
+  ],
+  "rfc": "0086",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, by: u32) -> u32 needs(fits: @(a + by < 4_294_967_296)) {\n    a + by by fits\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}

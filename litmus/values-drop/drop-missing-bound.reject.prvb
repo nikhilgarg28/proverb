@@ -1,0 +1,12 @@
+//~ question: Is a `Drop` implementation rejected when it leaves out a bound the type declares?
+//~ spec: core.check.drop-def
+
+trait Show { fn show(&self) -> u32; }
+
+struct Wrap<T: Show> { x: T }
+
+impl<T> Drop for Wrap<T> { //~ error[P0259]: bounds differ
+    fn drop(&mut self) { }
+}
+
+fn main() { }

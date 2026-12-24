@@ -1,0 +1,4 @@
+//~ question: Are logical generic modifiers and defaults kept, and is it rejected when `Copy` is written as `!Copy` and `Copy = Nat` is written as `Copy`?
+//~ spec: types.param.logical, gen.trait.default
+
+logic fn identity<A: Logical + !Copy>(value: A) -> A { value } //~ error[P0010]: a bound cannot require the absence of a trait

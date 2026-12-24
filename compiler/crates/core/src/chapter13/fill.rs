@@ -6,7 +6,8 @@
 //! and `absurd`; every term of a statement is written here, so a site the
 //! pass resolves later needs no change.
 
-use super::{Arg, Callee, LArg, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
+use super::terms::{Terms, View};
+use super::{Arg, Callee, Ev, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -16,6 +17,23 @@ pub trait Map {
     fn lty(&mut self, a: &LogicalTy) -> LogicalTy;
     /// Each runtime type of a body: left as it is unless a map says.
     fn ty(&mut self, _: &mut Ty) {}
+    /// Each piece of evidence of a body, whose types are left as a body's
+    /// are and whose indices are terms.
+    fn ev(&mut self, e: &mut Ev) {
+        match e {
+            Ev::Impl {
+                types,
+                indices,
+                reqs,
+                ..
+            } => {
+                types.iter_mut().for_each(|t| self.ty(t));
+                indices.iter_mut().for_each(|t| *t = self.tm(*t));
+                reqs.iter_mut().for_each(|e| self.ev(e));
+            }
+            Ev::Bound { recv, .. } => self.ty(recv),
+        }
+    }
 }
 
 /// Writing the fills `fs` in, in a store.
@@ -41,6 +59,10 @@ fn types(ts: &mut [Ty], m: &mut dyn Map) {
     ts.iter_mut().for_each(|t| m.ty(t));
 }
 
+fn evs(es: &mut [Ev], m: &mut dyn Map) {
+    es.iter_mut().for_each(|e| m.ev(e));
+}
+
 impl Target {
     fn map(&mut self, m: &mut dyn Map) {
         if let Callee::Member { args, indices, .. } = &mut self.callee {
@@ -49,6 +71,7 @@ impl Target {
         }
         types(&mut self.types, m);
         terms(&mut self.indices, m);
+        evs(&mut self.evidence, m);
     }
 }
 
@@ -78,10 +101,14 @@ impl Operand {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
             Operand::Const { .. } => {}
             Operand::FnAddr {
-                types: ts, indices, ..
+                g: _,
+                types: ts,
+                indices,
+                evidence,
             } => {
                 types(ts, m);
-                terms(indices, m)
+                terms(indices, m);
+                evs(evidence, m)
             }
         }
     }
@@ -92,7 +119,9 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
         match a {
             Arg::Val { o } => o.map(m),
             Arg::Shr { p } | Arg::Mut { p } => p.map(m),
-            Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter_mut().for_each(|p| p.map(m)),
+            Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
+                ps.iter_mut().for_each(|p| p.map(m))
+            }
         }
     }
 }
@@ -100,6 +129,7 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
 impl RVal {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
+            RVal::Term { value } => *value = m.tm(*value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.map(m),
             RVal::Call {
                 f,
@@ -116,6 +146,11 @@ impl RVal {
             RVal::CallPtr { o, args: a } => {
                 o.map(m);
                 args(a, m);
+            }
+            RVal::Transport { o, ty, proofs } => {
+                o.map(m);
+                m.ty(ty);
+                terms(proofs, m);
             }
             RVal::Struct {
                 ty,
@@ -136,7 +171,13 @@ impl RVal {
                 fields.iter_mut().for_each(|o| o.map(m));
                 terms(logical, m);
             }
-            RVal::Tuple { elems } => elems.iter_mut().for_each(|o| o.map(m)),
+            RVal::Tuple { elems, ty, logical } => {
+                elems.iter_mut().for_each(|o| o.map(m));
+                if let Some(t) = ty {
+                    m.ty(t);
+                }
+                terms(logical, m);
+            }
             RVal::Array { elem, elems } => {
                 m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
@@ -150,11 +191,13 @@ impl RVal {
                 ty,
                 witnesses,
                 logical,
+                evidence,
                 o,
             } => {
                 m.ty(ty);
                 types(witnesses, m);
                 terms(logical, m);
+                evs(evidence, m);
                 o.map(m)
             }
         }
@@ -163,9 +206,8 @@ impl RVal {
 
 fn largs(args: &mut [LArg], m: &mut dyn Map) {
     for a in args {
-        if let LArg::Term { t } = a {
-            *t = m.tm(*t);
-        }
+        let LArg::Term { t } = a;
+        *t = m.tm(*t);
     }
 }
 
@@ -227,28 +269,15 @@ impl Stmt {
                     *proof = m.tm(*proof);
                     rest
                 }
-                Stmt::Take { p, rest, .. }
-                | Stmt::Put { p, rest, .. }
-                | Stmt::Unpack { p, rest }
+                Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
-                | Stmt::Clear { p, rest } => {
+                | Stmt::Clear { p, rest }
+                | Stmt::Bind { p, rest, .. } => {
                     p.map(m);
                     rest
                 }
                 Stmt::Enter { f, rest, .. } => {
                     f.map(m);
-                    rest
-                }
-                Stmt::AnyHold {
-                    ty,
-                    witnesses,
-                    logical,
-                    rest,
-                    ..
-                } => {
-                    m.ty(ty);
-                    types(witnesses, m);
-                    terms(logical, m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {
@@ -257,20 +286,29 @@ impl Stmt {
                     body
                 }
                 Stmt::Join {
-                    params, body, rest, ..
+                    listed,
+                    params,
+                    body,
+                    rest,
+                    ..
                 } => {
+                    listed_map(listed, m);
                     params_map(params, m);
                     body.map(m);
                     rest
                 }
                 Stmt::Loop {
+                    listed,
                     params,
+                    exit_listed,
                     exit_params,
                     inits,
                     body,
                     rest,
                     ..
                 } => {
+                    listed_map(listed, m);
+                    listed_map(exit_listed, m);
                     params_map(params, m);
                     params_map(exit_params, m);
                     largs(inits, m);
@@ -311,7 +349,6 @@ impl Stmt {
                     *t = m.tm(*t);
                     return;
                 }
-                Stmt::Abort { .. } => return,
                 Stmt::Var { ty, rest, .. } => {
                     m.ty(ty);
                     rest
@@ -325,5 +362,150 @@ impl Stmt {
 fn params_map(ps: &mut [(String, LogicalTy)], m: &mut dyn Map) {
     for (_, a) in ps {
         *a = m.lty(a);
+    }
+}
+
+fn listed_map(ls: &mut [Listed], m: &mut dyn Map) {
+    for t in ls.iter_mut().filter_map(|l| l.value.as_mut()) {
+        *t = m.tm(*t);
+    }
+}
+
+/// The name of the `n`th parameter found for the placeholder `x`
+/// (`elab.join.common`).
+pub fn found_name(x: &str, n: usize) -> String {
+    format!("{x}.{n}")
+}
+
+/// Which of the parameters found for the placeholder `x` is named `y`.
+pub fn found_index(x: &str, y: &str) -> Option<usize> {
+    y.strip_prefix(x)?.strip_prefix('.')?.parse().ok()
+}
+
+/// The `n`th parameter found for the placeholder `x`, of type `t`: a value
+/// where `t` is a shape's type, and otherwise a fact.
+pub fn found_param(st: &Store, x: &str, n: usize, t: Tm) -> (String, LogicalTy) {
+    let a = match st.tm_view(t) {
+        View::ShapeTy { s } => LogicalTy::Snap { s },
+        _ => LogicalTy::Ty { r#type: t },
+    };
+    (found_name(x, n), a)
+}
+
+impl Stmt {
+    /// The statements written directly in this one: its continuation, a
+    /// join point's or loop's body, and the arms of a `case`.
+    fn parts_mut(&mut self) -> Vec<&mut Stmt> {
+        match self {
+            Stmt::Var { rest, .. }
+            | Stmt::Assign { rest, .. }
+            | Stmt::LetE { rest, .. }
+            | Stmt::Unpack { rest, .. }
+            | Stmt::Destruct { rest, .. }
+            | Stmt::Pack { rest, .. }
+            | Stmt::Select { rest, .. }
+            | Stmt::SelectVal { rest, .. }
+            | Stmt::EndE { rest, .. }
+            | Stmt::Clear { rest, .. }
+            | Stmt::Bind { rest, .. }
+            | Stmt::Hold { rest, .. }
+            | Stmt::HoldCall { rest, .. }
+            | Stmt::Release { rest, .. }
+            | Stmt::Enter { rest, .. } => vec![&mut **rest],
+            Stmt::OpenAny { body, .. } => vec![&mut **body],
+            Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
+                vec![&mut **body, &mut **rest]
+            }
+            Stmt::Case { arms, .. } => arms.iter_mut().map(|(_, (_, a))| a).collect(),
+            Stmt::CasePlace { arms, .. } => arms.iter_mut().map(|(_, a)| a).collect(),
+            Stmt::Jump { .. }
+            | Stmt::Continue { .. }
+            | Stmt::Break { .. }
+            | Stmt::Ret { .. }
+            | Stmt::RetPlaces { .. }
+            | Stmt::Absurd { .. } => vec![],
+        }
+    }
+
+    /// Each statement of the body, this one first (`f` sees a statement
+    /// before the statements in it).
+    pub fn each_mut(&mut self, f: &mut dyn FnMut(&mut Stmt)) {
+        let mut todo = vec![self];
+        while let Some(s) = todo.pop() {
+            f(s);
+            todo.extend(s.parts_mut());
+        }
+    }
+
+    /// What filling found that arrivals share, written in
+    /// (`elab.join.common`): a join point's or loop exit's parameter whose
+    /// type is a spliced hole becomes one parameter for each fact, `x.n`,
+    /// a jump's argument that is one becomes the proofs, and the join
+    /// point's listed variables are defined as the values found for it,
+    /// by the parameter's hole.
+    pub fn splice(&mut self, st: &Store, sp: &[(u32, Vec<Tm>)], defs: &[(u32, Vec<(String, Tm)>)]) {
+        if sp.is_empty() && defs.is_empty() {
+            return;
+        }
+        let spliced = |t: Tm| match st.tm_view(t) {
+            View::Hole { id } => sp.iter().find(|e| e.0 == id).map(|e| &e.1),
+            _ => None,
+        };
+        let params = |ps: &mut Vec<(String, LogicalTy)>| {
+            *ps = std::mem::take(ps)
+                .into_iter()
+                .flat_map(|(x, a)| match &a {
+                    LogicalTy::Ty { r#type } if let Some(facts) = spliced(*r#type) => facts
+                        .iter()
+                        .enumerate()
+                        .map(|(n, p)| found_param(st, &x, n, *p))
+                        .collect(),
+                    _ => vec![(x, a)],
+                })
+                .collect();
+        };
+        let args = |args: &mut Vec<LArg>| {
+            *args = std::mem::take(args)
+                .into_iter()
+                .flat_map(|a| match &a {
+                    LArg::Term { t } if let Some(proofs) = spliced(*t) => {
+                        proofs.iter().map(|t| LArg::Term { t: *t }).collect()
+                    }
+                    _ => vec![a],
+                })
+                .collect();
+        };
+        let define = |ls: &mut Vec<Listed>, ps: &[(String, LogicalTy)]| {
+            let found = ps.iter().find_map(|(_, a)| match a {
+                LogicalTy::Ty { r#type } => match st.tm_view(*r#type) {
+                    View::Hole { id } => defs.iter().find(|e| e.0 == id),
+                    _ => None,
+                },
+                _ => None,
+            });
+            for (v, t) in found.map(|e| &e.1[..]).unwrap_or(&[]) {
+                if let Some(l) = ls.iter_mut().find(|l| l.var == *v) {
+                    l.value = Some(*t);
+                }
+            }
+        };
+        self.each_mut(&mut |s| match s {
+            Stmt::Join {
+                listed, params: ps, ..
+            } => {
+                define(listed, ps);
+                params(ps)
+            }
+            Stmt::Loop {
+                exit_listed,
+                exit_params,
+                ..
+            } => {
+                define(exit_listed, exit_params);
+                params(exit_params)
+            }
+            Stmt::Jump { args: a, .. } | Stmt::Break { args: a, .. } => args(a),
+            _ => {}
+        });
     }
 }

@@ -1,0 +1,71 @@
+//~ question: Do erased charter steps supply checked proof results (`valid: certified, returned` written as `returned` and `owned, valid: certified` written as `owned`)?
+//~ spec: perm.charter, fn.contract.return
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[attr(Erase)] fn carry<k: Asset<Piece>, e: Piece>()
+    needs(@(e === Piece::empty()), held: Share<Piece, k, e>)
+    gives(valid: @(Piece::valid(Piece::empty())), returned: Share<Piece, k, e>)
+{
+    let checked = Share::validate(&held);
+}
+
+#[attr(Erase)] fn replay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
+    needs(@(e === Piece::empty()), held: &Share<Piece, k, e>, valid: @(Piece::valid(Piece::empty())))
+{
+    valid
+}
+
+#[attr(Erase)] fn relay<k: Asset<Piece>, e: Piece>() -> @(Piece::valid(Piece::empty()))
+    needs(@(e === Piece::empty()), held: Share<Piece, k, e>)
+{
+    let _ # {returned: owned} = carry() # {held: held};
+    replay() # {held: &owned}
+}
+
+fn main() -> u32 {
+    let (key, share) = Share::create(Piece::empty(), Piece::valid_empty());
+    let checked = relay() # {held: share};
+    42
+}
+
+
+//~ run: main() => 42

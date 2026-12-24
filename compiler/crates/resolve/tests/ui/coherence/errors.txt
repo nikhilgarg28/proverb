@@ -31,9 +31,9 @@ error[P0109]: `Drop` is implemented for `Square` in a module that declares neith
    |
 11 | impl Drop for Square { fn drop(&mut self) {} }
    |      ^^^^^^^^^^^^^^^ written here
-  ::: std/marker/drop.prvb:8:11
+  ::: std/marker.prvb:9:11
    |
- 8 | pub trait Drop {
+ 9 | pub trait Drop {
    |           ---- the trait, declared here
   ::: app/shapes/shapes.prvb:1:12
    |

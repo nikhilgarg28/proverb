@@ -1,0 +1,30 @@
+//~ question: Does trait evidence that depends on models erase and run (a program with `Good`, `ok`, `law`)?
+//~ spec: gen.trait.laws, types.logical.model
+
+use std::proof::Goal;
+
+trait Good {
+    logic fn ok(n: Nat) -> Prop;
+    logic fn law(n: Nat) -> @(Self::ok(n));
+    fn identity(x: u32) -> (r: u32) gives(@(r === x && Self::ok(r))) {
+        let proof: @(Self::ok(x)) = Self::law(x);
+        x
+    }
+}
+struct Wrap<T> { value: T }
+impl Good for u32 {
+    logic fn ok(n: Nat) -> Prop { n === n }
+    logic fn law(n: Nat) -> @(Self::ok(n)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
+    }
+}
+impl<T: Good> Good for Wrap<T> {
+    logic fn ok(n: Nat) -> Prop { T::ok(n) }
+    logic fn law(n: Nat) -> @(Self::ok(n)) {
+        let found = T::law(n);
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
+    }
+}
+fn main() -> u32 { <Wrap<u32> as Good>::identity(42) }
+
+//~ run: main() => 42

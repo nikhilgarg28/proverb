@@ -55,55 +55,55 @@ Every implementation of `Charter` proves `valid(empty())`.
 
 Here `empty` is the identity for combining stakes: it
 describes no ownership. It does not describe an object whose storage is
-uninitialized. A stake may be prepared before a deed is created;
-Create requires the validity of the stake the deed receives.
+uninitialized. A stake may be prepared before a share is created;
+Create requires the validity of the stake the share receives.
 
 r[perm.asset]
 `Asset<C>` is an opaque logical type: an asset governed by the charter `C`.
 An asset's charter is fixed.
 
 r[perm.deed]
-`Deed<C>(asset: Asset<C>, stake: C)` is the one primitive permission type.
+`Share<C>(asset: Asset<C>, stake: C)` is the one primitive permission type.
 Holding it means: of `asset`, I hold the stake `stake`. A stake is a value
 of the asset's charter.
 
 r[perm.invariant]
 The system maintains one invariant: for every asset, the join of the
-stakes of all deeds that exist for it is valid. With no deeds the join
+stakes of all shares that exist for it is valid. With no shares the join
 is `empty()`, whose validity is a law of `Charter` (`perm.charter.empty`).
 
-## The deed rules
+## The share rules
 
 r[perm.rules]
 These permission steps, with Validate-two below, ([logic.fn.kinds](05-logic.md)) are the whole
-trusted interface to deeds. Each preserves `perm.invariant`. None is a
+trusted interface to shares. Each preserves `perm.invariant`. None is a
 term: Create in particular yields a different asset every time it is
 called.
 
 | Rule | Takes | Gives | Condition |
 |---|---|---|---|
-| Create | nothing | a fresh `asset` and `Deed<C>(asset, v)` | `valid(v)` |
-| Split | `Deed<C>(asset, join(a, b))` | `Deed<C>(asset, a)` and `Deed<C>(asset, b)` | none |
-| Join | `Deed<C>(asset, a)` and `Deed<C>(asset, b)` | `Deed<C>(asset, join(a, b))` | none |
-| Validate | `&Deed<C>(asset, a)` | `@(valid(a))` | none |
-| Update | `Deed<C>(asset, a)` | `Deed<C>(asset, b)` | `forall \|f: R\| valid(join(a, f)) ==> valid(join(b, f))` |
+| Create | nothing | a fresh `asset` and `Share<C>(asset, v)` | `valid(v)` |
+| Split | `Share<C>(asset, join(a, b))` | `Share<C>(asset, a)` and `Share<C>(asset, b)` | none |
+| Join | `Share<C>(asset, a)` and `Share<C>(asset, b)` | `Share<C>(asset, join(a, b))` | none |
+| Validate | `&Share<C>(asset, a)` | `@(valid(a))` | none |
+| Update | `Share<C>(asset, a)` | `Share<C>(asset, b)` | `forall \|f: R\| valid(join(a, f)) ==> valid(join(b, f))` |
 
 r[perm.rules.validate-two]
-From Join and Validate: holding `Deed<C>(asset, a)` and `Deed<C>(asset, b)`
+From Join and Validate: holding `Share<C>(asset, a)` and `Share<C>(asset, b)`
 by value proves `valid(join(a, b))`. This is how two holders learn that
 their pieces agree, or that a situation is impossible.
 
 r[perm.rules.validate-two.borrowed]
-A sixth trusted step does the same for two borrowed deeds.
+A sixth trusted step does the same for two borrowed shares.
 
 | Rule | Takes | Gives | Condition |
 |---|---|---|---|
-| Validate-two | `&Deed<C>(asset, a)` and `&Deed<C>(asset, b)` | `@(valid(join(a, b)))` | `a !== b` |
+| Validate-two | `&Share<C>(asset, a)` and `&Share<C>(asset, b)` | `@(valid(join(a, b)))` | `a !== b` |
 
-Two `&` arguments may be the same deed, and one deed says nothing about
-its join with itself. A deed has one stake, so `a !== b` shows the two are
-different deeds, and different deeds are parts of the whole that
-`perm.invariant` keeps valid. Two deeds with equal stakes are validated
+Two `&` arguments may be the same share, and one share says nothing about
+its join with itself. A share has one stake, so `a !== b` shows the two are
+different shares, and different shares are parts of the whole that
+`perm.invariant` keeps valid. Two shares with equal stakes are validated
 together by value.
 
 ## Defining permissions
@@ -121,19 +121,19 @@ struct Row { n: Nat }                   // a struct has no index list
 ```
 
 r[perm.define]
-Every other permission is defined from `Deed` in a library: by choosing a
-charter, and usually by wrapping a deed in a permission record.
+Every other permission is defined from `Share` in a library: by choosing a
+charter, and usually by wrapping a share in a permission record.
 
 r[perm.state]
 A permission that describes something changeable keeps the changeable part
 as *state*, not as a type index. It is defined as a permission record with a
-logical field for the state and a deed whose type depends on that field.
+logical field for the state and a share whose type depends on that field.
 The record's type has only the stable indices.
 
 ```
 perm PointsTo<T: ?Discard>(id: CellId, a: Addr, frac: Frac) {
     value: Snap<T>,
-    deed: Deed<Heap>(cell_asset(id), cell(a, frac, value)),
+    share: Share<Heap>(cell_asset(id), cell(a, frac, value)),
 }
 ```
 
@@ -149,7 +149,7 @@ r[perm.state.why]
 An index names what must stay fixed and must survive being moved through
 generic code: an address, a lifetime, an arena. State is what an operation
 may change through a `&mut` borrow of the permission. A write changes
-`final!(deed).value` and leaves the type alone.
+`final!(share).value` and leaves the type alone.
 
 r[perm.state.choose]
 Two permissions of one type may differ in state. A function says which it
@@ -161,7 +161,7 @@ try another candidate if they fail.
 ```
 perm Budget(pool: PoolId) {
     left: Nat,
-    deed: Deed<Credits>(pool.asset, share(left)),
+    share: Share<Credits>(pool.asset, share(left)),
 }
 
 fn spend(pool: &Pool, k: u32)
@@ -176,7 +176,11 @@ r[perm.tuple]
 Permission types form tuples. `&(A, B)` is satisfied by `&A` and `&B`, and
 a borrowed `&(A, B)` may be used as `&A` and as `&B`. `()` is the empty
 tuple and is always satisfied. One shared permission may satisfy several
-positions of a tuple. A tuple of permissions is needed shared only.
+positions of a tuple. A tuple of permissions that a tuple scope's `enter`
+gives is owned: each component is a permission of its own, which the
+component's `exit` consumes ([ops.using.deed](06-operations.md),
+[core.check.enter.tuple](13-core.md)). Any other tuple of permissions is
+needed shared only.
 
 r[perm.lookup.normalize]
 When a call needs a permission whose type is an associated type of a known

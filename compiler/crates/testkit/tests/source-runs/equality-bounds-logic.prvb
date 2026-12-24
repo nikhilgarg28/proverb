@@ -1,10 +1,26 @@
 //~ exit 42
 // A logic fn whose bound fixes an associated type uses the fixed type, through
-// direct implementations and through the bounds of its generic callers.
-trait Widen<B> { type Out; logic fn widen(a: Self, b: B) -> Out; }
-impl Widen<Nat> for Nat { type Out = Nat; logic fn widen(a: Nat, b: Nat) -> Nat { a + b } }
-logic fn wide<A: Widen<B, Out = Nat>, B>(a: A, b: B) -> Nat { A::widen(a, b) + 1 }
-logic fn twice<A: Widen<B, Out = Nat>, B>(a: A, b: B) -> Nat { wide<A, B>(a, b) + A::widen(a, b) }
-logic fn loose<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
+// direct implementations and through the bounds of its generic callers. The
+// trait and its parameter are logical types (owner decision 4).
+trait Widen<B: Logical + Copy>: Logical {
+    type Out;
+    logic fn widen(a: Self, b: B) -> Out;
+    logic fn widen_eq(a: Self, b: B) -> @(Self::widen(a, b) === Self::widen(a, b));
+}
+impl Widen<Nat> for Nat {
+    type Out = Nat;
+    logic fn widen(a: Nat, b: Nat) -> Nat { a + b }
+    logic fn widen_eq(a: Nat, b: Nat) -> @(<Nat as Widen<Nat>>::widen(a, b) === unfold!(<Nat as Widen<Nat>>::widen(a, b))) {
+        prove!(<Nat as Widen<Nat>>::widen(a, b) === unfold!(<Nat as Widen<Nat>>::widen(a, b)))
+    }
+}
+logic fn wide<A: Widen<B, Out = Nat> + Copy, B: Logical + Copy>(a: A, b: B) -> Nat { A::widen(a, b) + 1 }
+logic fn twice<A: Widen<B, Out = Nat> + Copy, B: Logical + Copy>(a: A, b: B) -> Nat { unfold!(wide<A, B>(a, b)) + A::widen(a, b) }
+logic fn loose<A: Widen<B> + Copy, B: Logical + Copy>(a: A, b: B) -> A::Out { A::widen(a, b) }
 fn widened(x: u32) -> u32 needs(@(twice<Nat, Nat>(2, 3) === 11), @(loose<Nat, Nat>(2, 3) === 5)) { x }
-fn main() -> u32 { widened(42u32) }
+fn main() -> u32 {
+    let _widen2 = <Nat as Widen<Nat>>::widen_eq(2, 3);
+    let twice_eq = prove!(twice<Nat, Nat>(2, 3) === unfold!(twice<Nat, Nat>(2, 3)));
+    let loose_eq = prove!(loose<Nat, Nat>(2, 3) === unfold!(loose<Nat, Nat>(2, 3)));
+    widened(42u32)
+}

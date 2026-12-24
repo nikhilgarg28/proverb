@@ -1,0 +1,6 @@
+//~ question: Is List<T> exact when T is, so that a == b on lists gives a === b?
+//~ spec: gen.std.exact-equiv, logic.hole.laws
+//~ rfc: 0084
+
+use std::logical::{ExactEquiv, List};
+logic fn lists<T: Copy + ExactEquiv>(a: List<T>, b: List<T>, h: @(a == b)) -> @(a === b) { _ }

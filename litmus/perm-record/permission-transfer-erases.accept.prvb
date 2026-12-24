@@ -1,0 +1,75 @@
+//~ question: Does a permission transfer written in source survive erasure?
+//~ spec: perm.value, core.ghost
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+fn main() -> u32 { 42 }
+
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Envelope<k: Lifetime> { data: u32, permission: Alive<k> }
+
+        #[attr(Erase)] fn pass<R: ?Discard + Charter, k: Lifetime>(permission: Alive<k>) -> Alive<k> {
+            permission
+        }
+        #[attr(Erase)] fn forward<R: ?Discard + Charter, k: Lifetime>(permission: Alive<k>) -> Alive<k> {
+            pass<R, k>(permission)
+        }
+        fn pack<k: Lifetime>(data: u32, permission: Alive<k>) -> Envelope<k> {
+            Envelope { data, permission }
+        }
+
+        fn relay<k: Lifetime>(data: u32) -> u32 needs(permission: Alive<k>) gives(Alive<k>) {
+            loop {
+                match data {
+                    42 if data == 42u32 => {
+                        let carried = forward<Piece, k>(permission);
+                        let envelope = pack(data, carried);
+                        let Envelope { data: answer, permission: returned } = envelope;
+                        return answer;
+                    }
+                    _ => {}
+                }
+                break;
+            }
+            data
+        }
+    
+
+//~ run: main() => 42

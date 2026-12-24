@@ -1,0 +1,7 @@
+//~ question: Is an index past the length a slice pattern proved rejected?
+//~ spec: ops.pat.slice
+//~ rfc: 0079
+
+fn second(v: &[u32]) -> u32 { match v { [first, ..] => v[1], [] => 0 } } //~ error[P0312]: v[1] may be out of bounds: only v.len() >= 1 is known
+
+fn main() {}

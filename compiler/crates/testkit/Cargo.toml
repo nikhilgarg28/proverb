@@ -10,11 +10,15 @@ proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
+proverb-c-headers = { path = "../c_headers" }
 serde_json = "1"
 proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
 
-[dev-dependencies]
 proverb-target = { path = "../target_config" }
+proverb-sysroot = { path = "../sysroot" }
+
+[dev-dependencies]
+proverb-codegen = { path = "../codegen" }

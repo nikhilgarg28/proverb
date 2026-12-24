@@ -1,0 +1,24 @@
+//~ question: May a logic fn take its receiver as a snapshot, and logical code call it on runtime values?
+//~ spec: logic.fn.signature
+//~ rfc: 0080
+
+#[derive(Copy)]
+struct Flag { on: bool }
+
+impl Flag {
+    logic fn same_as(self: Snap<Flag>, other: Snap<Flag>) -> Prop { self.on == other.on }
+    logic fn same_as_on(self: Snap<Flag>, other: Snap<Flag>) -> @(self.same_as(other) === (self.on == other.on)) {
+        prove!(self.same_as(other) === unfold!(self.same_as(other)))
+    }
+}
+
+fn check(a: Flag, b: Flag) -> bool needs(@(a.same_as(b))) { a.on == b.on }
+
+fn main() -> u32 {
+    let a = Flag { on: true };
+    let b = Flag { on: true };
+    let known = Flag::same_as_on(snap!(a), snap!(b));
+    if check(a, b) { 1 } else { 0 }
+}
+
+//~ run: main() => 1

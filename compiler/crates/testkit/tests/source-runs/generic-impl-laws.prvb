@@ -1,7 +1,10 @@
+//~ exit 42
 // A generic implementation of a trait with logical members
 // (`core.check.trait`): its witness is open over its parameter's bound and
 // is instantiated where the implementation is selected, here at `u32` and
 // at `Wrap<u32>` itself.
+use std::proof::Goal;
+
 trait Good {
     logic fn ok(n: Nat) -> Prop;
     logic fn law(n: Nat) -> @(Self::ok(n));
@@ -11,28 +14,27 @@ struct Wrap<T> { value: T }
 impl Good for u32 {
     logic fn ok(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => (n === n) using prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> u32 { x }
 }
 impl<T: Good> Good for Wrap<T> {
     logic fn ok(n: Nat) -> Prop { T::ok(n) }
     logic fn law(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => T::ok(n) using prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        T::law(n)
+        let found = T::law(n);
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> u32 { T::identity(x) }
 }
 logic fn good<T: Good>(n: Nat) -> Prop { T::ok(n) }
 fn certified(x: u32) -> (r: u32) gives(@(good<Wrap<u32>>(r))) {
-    rewrite good<Wrap<u32>>(x) => <Wrap<u32> as Good>::ok(x) using prove!(good<Wrap<u32>>(x) === unfold!(good<Wrap<u32>>(x)));
+    let known: @(good<Wrap<u32>>(x) <==> <Wrap<u32> as Good>::ok(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     let proof: @(<Wrap<u32> as Good>::ok(x)) = <Wrap<u32> as Good>::law(x);
     x
 }
 
 fn nested(x: u32) -> (r: u32) gives(@(good<Wrap<Wrap<u32>>>(r))) {
-    rewrite good<Wrap<Wrap<u32>>>(x) => <Wrap<Wrap<u32>> as Good>::ok(x) using prove!(good<Wrap<Wrap<u32>>>(x) === unfold!(good<Wrap<Wrap<u32>>>(x)));
+    let known: @(good<Wrap<Wrap<u32>>>(x) <==> <Wrap<Wrap<u32>> as Good>::ok(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     let proof: @(<Wrap<Wrap<u32>> as Good>::ok(x)) = <Wrap<Wrap<u32>> as Good>::law(x);
     x
 }

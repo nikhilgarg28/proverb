@@ -1,0 +1,7 @@
+# Each function maps a u64 to a u64.
+main = ifzero zero work
+zero = add 7
+work = call twice | call inc | call inc
+twice = mul 2
+inc = add 1
+unused = add 999

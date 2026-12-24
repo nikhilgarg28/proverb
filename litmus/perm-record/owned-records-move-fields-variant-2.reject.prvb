@@ -1,0 +1,68 @@
+//~ question: Do owned share records move with their fields, and is it rejected when `Wrapped` is written as `stale = wrapped; let Wrapped`?
+//~ spec: perm.record, perm.fields
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(!Discard)]
+struct Wrapped {
+    asset: Asset<Piece>,
+    e: Piece, et: @(e === Piece::empty()), owned: Share<Piece, asset, e>,
+    number: u32,
+}
+
+logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
+
+fn use_record<e1: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
+              owned: Share<Piece, asset, e1>, number: u32) -> u32 needs(@(e1 === Piece::empty())) {
+    let wrapped = Wrapped { e: Piece::empty(), et: _, asset: requested, owned, number };
+    let forwarded = wrapped;
+    let stale = wrapped;
+    let Wrapped { e, et, asset: saved_asset, owned: saved, number } = forwarded;
+    let restored: Share<Piece, saved_asset, e1> = saved by _;
+    let valid = Share::validate(&restored);
+    number //~ error[P0311]: a linear value would be discarded here
+}
+
+fn main() -> u32 {
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
+    let result = use_record(asset, asset, same_asset(asset), owned, 42);
+    result
+}

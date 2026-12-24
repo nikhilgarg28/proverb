@@ -1,0 +1,15 @@
+//~ question: Do mutually recursive runtime contracts check both bodies across files, and is it rejected when `x,y` is written as `y,x`?
+//~ spec: fn.contract, core.check.generic
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    if again { second<T>(false,x,y) } else { x }
+}
+fn second<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+    if again { recurse<T>(false,y,x) } else { x } //~ error[P0312]: no fact in scope proves what this needs
+}
+fn main() -> u32 { recurse<u32>(true,42,7) }

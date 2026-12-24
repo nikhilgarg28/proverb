@@ -1,0 +1,31 @@
+//~ question: Do loops check mutable finals and count mutable calls as writes (a program with `key`, `write`, `set`) (variant 5)?
+//~ spec: life.final.loops, ops.loop
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn write(n: &mut u32) -> (old: u32)
+    gives(@(key(final!(n)) === key(42)), @(key(old) === key(n))) {
+    let old = n;
+    n = 42;
+    old
+}
+
+fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
+    needs(@(key(n) === key(7)))
+    gives(@(key(final!(n)) === key(42)), @(key(r) === key(n))) {
+    let old = n;
+    loop {
+        if repeat { n = 8; repeat = false; continue; }
+        n = 8;
+        break;
+    }
+    old //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() -> u32 {
+    let mut n: u32 = 7;
+    let old = set(&mut n, true);
+    prove(key(old) === key(7));
+    prove(key(n) === key(42));
+    n
+}

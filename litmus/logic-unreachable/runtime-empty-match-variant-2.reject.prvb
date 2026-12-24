@@ -1,0 +1,9 @@
+//~ question: Does a runtime empty proof match check its actual subject, and is it rejected when `42` is written as `dead(_)`?
+//~ spec: logic.unreachable, ops.match.unreachable
+
+
+        use std::logical::False;
+        fn unreachable(p: @False) -> ! { match p {} }
+        fn dead(p: @False) -> u32 { unreachable(_) }
+        fn main() -> u32 { dead(_) } //~ error[P0312]: cannot prove the condition required by this call
+    

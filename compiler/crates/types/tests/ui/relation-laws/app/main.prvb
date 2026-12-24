@@ -1,0 +1,60 @@
+// One law check for every model relation, derived or written. A derived
+// implementation has no privilege, and an error in it is shown at the
+// derive that asked for it.
+use std::logical::{Equiv, PartialEquiv};
+
+struct Plain { x: u32 }
+
+// `Plain` has no `PartialEq`: the error is at the derive, not in
+// generated text
+#[derive(PartialEq)]
+struct Holder { plain: Plain, y: u32 }
+
+// a written relation of the derived match shape: both laws hold
+#[derive(Logical, Copy)]
+enum Shade { Dark(Nat), Light }
+impl PartialEquiv for Shade {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            Shade::Dark(x) => match b { Shade::Dark(y) => x == y, _ => false },
+            Shade::Light => match b { Shade::Light => true, _ => false },
+        }
+    }
+}
+impl Equiv for Shade {}
+
+// fields compared with their own `==` are reflexive when the fields'
+// relations are equivalences
+#[derive(Logical, Copy)]
+struct Spot { row: Nat, col: Nat }
+impl PartialEquiv for Spot {
+    logic fn equiv(a: Self, b: Self) -> Prop { a.row == b.row && b.col == a.col }
+}
+impl Equiv for Spot {}
+
+// a component whose relation is only partial
+#[derive(Logical, Copy)]
+struct Loose { n: Nat }
+impl PartialEquiv for Loose {
+    logic fn equiv(a: Self, b: Self) -> Prop { false }
+}
+#[derive(Logical, Copy)]
+struct Wrap { inner: Loose }
+impl PartialEquiv for Wrap {
+    logic fn equiv(a: Self, b: Self) -> Prop { a.inner == b.inner }
+}
+impl Equiv for Wrap {}
+
+// a different variant on each side breaks symmetry
+#[derive(Logical, Copy)]
+enum Side { Left(Nat), Right(Nat) }
+impl PartialEquiv for Side {
+    logic fn equiv(a: Self, b: Self) -> Prop {
+        match a {
+            Side::Left(x) => match b { Side::Right(y) => x == y, _ => false },
+            Side::Right(x) => match b { Side::Right(y) => x == y, _ => false },
+        }
+    }
+}
+
+fn main() {}

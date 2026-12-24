@@ -1,0 +1,13 @@
+{
+  "question": "Can two lets name both proofs without proof search?",
+  "spec": [
+    "fn.contract.explicit",
+    "ops.try.fact"
+  ],
+  "rfc": "0002",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn wrap(n: u32) -> (r: Option<u32>) gives(@(r === Some(n))) {\n    Some(n)\n}\nfn read(n: u32) -> Option<u32> {\n    let carrier # from_f = wrap(n);\n    let before = model!(carrier);\n    let _post: @(before === Some(n)) = from_f;\n    let x # (known) = carrier?;\n    let _checked: @(before === Some(x)) = known;\n    Some(x)\n}\n"
+  }
+}

@@ -10,12 +10,16 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-work = { path = "../work" }
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
 proverb-store = { path = "../store" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-syntax = { path = "../syntax" }
+proverb-fmt = { path = "../fmt" }
+similar = "2"
+tempfile = "3"
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-elab = { path = "../elab" }
@@ -24,6 +28,7 @@ proverb-core = { path = "../core" }
 proverb-sysroot = { path = "../sysroot" }
 proverb-erase = { path = "../erase" }
 proverb-backend-c = { path = "../backend_c" }
+proverb-c-headers = { path = "../c_headers" }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 serde = { version = "1", features = ["derive"] }
 blake3 = "1"
@@ -32,6 +37,32 @@ toml_edit = "0.25.21"
 semver = "1"
 glob = "0.3"
 proverb-backend-llvm = { path = "../backend_llvm" }
+mimalloc = { version = "3.7.3", default-features = false }
 
 [dev-dependencies]
 proverb-testkit = { path = "../testkit" }
+
+[features]
+kv = ["dep:jitter-store", "dep:tokio"]
+jitter = ["kv", "dep:jitter", "dep:anyhow", "dep:async-trait"]
+
+[dependencies.jitter-store]
+path = "../../../jitter/store"
+optional = true
+
+[dependencies.jitter]
+path = "../../../jitter"
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt-multi-thread", "time", "net"]
+optional = true
+
+[dependencies.anyhow]
+version = "1"
+optional = true
+
+[dependencies.async-trait]
+version = "0.1"
+optional = true

@@ -2,20 +2,45 @@
 //!
 //! A [`RTy`] is a closed, normalized core type with everything erasure
 //! ignores taken out: logical indices are dropped, an associated type is
-//! replaced by the type its implementation gives, and a logical type is
-//! [`RTy::Erased`]. Two core types with one `RTy` have one runtime
+//! replaced by the type its implementation gives, and a logical type or a
+//! type declared `Phantom` is [`RTy::Erased`]. Two core types with one `RTy` have one runtime
 //! representation, so `RTy` is the key under which types, struct and enum
-//! instances and function instances are interned.
+//! instances and function instances are interned. Distinct keys may share a
+//! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use std::borrow::Cow;
 use std::fmt;
 
 use super::{Cx, unsupported};
 use crate::Result;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum RTy {
+/// Search the runtime type structure without following erased logical
+/// indices or expanding nominal definitions.
+pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
+    let visit = |u: &Ty| any_component(u, test);
+    test(t)
+        || match t {
+            Ty::Ptr { target } => visit(target),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
+            Ty::Tuple { elems, .. } => elems.iter().any(visit),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                params.iter().any(visit) || visit(ret)
+            }
+            _ => false,
+        }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum RTy {
     Int {
+        bits: u32,
+        signed: bool,
+    },
+    /// Kept distinct through dispatch and reconstruction. Only the IR
+    /// interner shares the concrete integer layout.
+    Size {
         bits: u32,
         signed: bool,
     },
@@ -44,6 +69,8 @@ pub(crate) enum RTy {
     /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
     /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
+    /// Concrete payload and the ordered member tables per hidden type.
+    Package(Box<RTy>, Vec<Vec<String>>),
 }
 
 impl RTy {
@@ -69,6 +96,7 @@ impl fmt::Display for RTy {
         };
         match self {
             RTy::Int { bits, signed } => write!(f, "{}{bits}", if *signed { "i" } else { "u" }),
+            RTy::Size { signed, .. } => f.write_str(if *signed { "isize" } else { "usize" }),
             RTy::Bool => f.write_str("bool"),
             RTy::Char => f.write_str("char"),
             RTy::Float(w) => write!(f, "f{w}"),
@@ -112,6 +140,13 @@ impl fmt::Display for RTy {
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
+            RTy::Package(payload, groups) => {
+                let bounds = groups
+                    .iter()
+                    .map(|group| group.join("+"))
+                    .collect::<Vec<_>>();
+                write!(f, "Any<|{}| {payload}>", bounds.join(", "))
+            }
         }
     }
 }
@@ -130,7 +165,11 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
         .collect())
 }
 
-impl Cx<'_> {
+/// The evidence for the bounds of each type parameter of the item being
+/// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
+pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
+
+impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -143,11 +182,212 @@ impl Cx<'_> {
         self.norm(&t.subst_types(s), scope, &[])
     }
 
+    pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
+        c::kernel::Impls {
+            program: self.p,
+            scope: &[],
+        }
+    }
+
+    /// `t` with the type parameters `params` replaced as `s` says, each
+    /// carrying the evidence `evs` gives its bounds, then normalized under
+    /// `scope` (Erase.lean `closeTy`). Only
+    /// types are replaced: erasure makes no term, and indices are erased.
+    pub(crate) fn close_ev(
+        &self,
+        t: &Ty,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+        scope: &[c::TyParam],
+    ) -> Ty {
+        self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+    }
+
+    /// [`Cx::close_ev`] before it normalizes
+    /// (`Kernel.Program.substTyEv`).
+    fn subst_ty_ev(&self, t: &Ty, s: &Subst, evs: &EvSubst, params: &[c::TyParam]) -> Ty {
+        self.impls()
+            .annotate_ev(&mut |u| self.norm(u, params, &[]), params, evs, t)
+            .map_ev(&mut (), &mut |_, e| {
+                self.subst_ev(s, evs, params, e)
+                    .unwrap_or_else(|| e.clone())
+            })
+            .subst_types(s)
+    }
+
+    /// Evidence with the type parameters of `s` replaced, a bound of one
+    /// becoming the evidence `evs` gives it, followed along the bound's
+    /// path (`Kernel.Program.substEv`, types only as in [`Cx::close_ev`]).
+    /// `None` where a replaced parameter has no evidence for the bound.
+    pub(crate) fn subst_ev(
+        &self,
+        s: &Subst,
+        evs: &EvSubst,
+        params: &[c::TyParam],
+        e: &c::Ev,
+    ) -> Option<c::Ev> {
+        match e {
+            c::Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => Some(c::Ev::Impl {
+                name: name.clone(),
+                types: types
+                    .iter()
+                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .collect(),
+                indices: indices.clone(),
+                reqs: reqs
+                    .iter()
+                    .map(|r| self.subst_ev(s, evs, params, r))
+                    .collect::<Option<Vec<_>>>()?,
+            }),
+            c::Ev::Bound {
+                recv: Ty::Param { name: a },
+                k,
+                via,
+            } => {
+                if c::kernel::lookup(s, a.as_str()).is_none() {
+                    return Some(e.clone());
+                }
+                let mut e = c::kernel::lookup(evs, a.as_str())?.get(*k)?.clone();
+                for &j in via {
+                    e = self.follow_ev(&e, j)?;
+                }
+                Some(e)
+            }
+            c::Ev::Bound { recv, k, via } => {
+                let substituted = self.subst_ty_ev(recv, s, evs, params);
+                let kept = c::Ev::Bound {
+                    recv: substituted.clone(),
+                    k: *k,
+                    via: via.clone(),
+                };
+                // a bound on an associated type `<a as J>::N` of a replaced
+                // parameter: what the implementation meeting `J` at `a`'s
+                // type gives for it, followed along the bound's path
+                // (Kernel.lean `Program.substEv`)
+                let (
+                    Ty::Assoc {
+                        r#trait: j,
+                        name: n,
+                        args,
+                        ..
+                    },
+                    Ty::Assoc { args: closed, .. },
+                ) = (recv, &substituted)
+                else {
+                    return Some(kept);
+                };
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    return Some(kept);
+                };
+                let (Some(t), Some(js)) = (c::kernel::lookup(s, a.as_str()), closed.get(1..))
+                else {
+                    return Some(kept);
+                };
+                let impls = self.impls();
+                let by_impl = c::kernel::lookup(evs, a.as_str())
+                    .into_iter()
+                    .flatten()
+                    .find_map(|e| {
+                        let (m, si, _) = self.named_impl(e)?;
+                        let b = c::Bound {
+                            r#trait: m.r#trait.clone(),
+                            args: m.args.iter().map(|u| u.subst_types(&si)).collect(),
+                            indices: vec![],
+                            bindings: vec![],
+                        };
+                        let at = |c: &c::Bound| c.r#trait == *j && c.args[..] == js[..];
+                        let (_, path) = impls.path_to(t, &[b], &mut { at })?;
+                        let mut e = e.clone();
+                        for step in path {
+                            e = self.follow_ev(&e, step)?;
+                        }
+                        Some(e)
+                    });
+                let Some((m, si, ei)) = by_impl.as_ref().and_then(|e| self.named_impl(e)) else {
+                    return Some(kept);
+                };
+                let given = c::kernel::lookup(&m.assoc_evidence, n.as_str())?.get(*k)?;
+                let mut e = self.subst_ev(&si, &ei, &m.type_params, given)?;
+                for &step in via {
+                    e = self.follow_ev(&e, step)?;
+                }
+                Some(e)
+            }
+        }
+    }
+
+    /// The implementation the evidence names, the types its parameters
+    /// take, and the evidence for their bounds.
+    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
+        let c::Ev::Impl {
+            name, types, reqs, ..
+        } = e
+        else {
+            return None;
+        };
+        let m = self.impl_named(name)?;
+        let s = m
+            .type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        let evs = c::kernel::evidence_for(&m.type_params, reqs);
+        Some((m, s, evs))
+    }
+
+    /// Evidence for the supertrait at position `j` of the trait `e` proves
+    /// (`Kernel.Program.followEv`, types only).
+    pub(crate) fn follow_ev(&self, e: &c::Ev, j: usize) -> Option<c::Ev> {
+        if let c::Ev::Bound { recv, k, via } = e {
+            return Some(c::Ev::Bound {
+                recv: recv.clone(),
+                k: *k,
+                via: via.iter().copied().chain([j]).collect(),
+            });
+        }
+        let (m, s, evs) = self.named_impl(e)?;
+        self.subst_ev(&s, &evs, &m.type_params, m.supers.get(j)?)
+    }
+
+    /// The type the implementation evidence `e` names defines its
+    /// associated type `n` as, at the evidence's types
+    /// (`Kernel.Program.evAssoc`; the checker checked the evidence).
+    fn ev_assoc(&self, e: &c::Ev, n: &str) -> Option<Ty> {
+        let (m, s, evs) = self.named_impl(e)?;
+        let d = c::kernel::lookup(&m.assoc_tys, n)?;
+        Some(self.close_ev(d, &s, &evs, &m.type_params, &[]))
+    }
+
+    /// The evidence for the bound `b` that the type parameter `p` brings
+    /// ([`super::bound_refs`], its arguments closed), from `es`, the
+    /// evidence for its declared bounds: along the first path of
+    /// supertraits to it (Erase.lean `broughtEv`).
+    pub(crate) fn brought_ev(&self, p: &c::TyParam, es: &[c::Ev], b: &c::Bound) -> Option<c::Ev> {
+        let me = Ty::Param {
+            name: p.name.clone(),
+        };
+        let at =
+            |c: &c::Bound| c.r#trait == b.r#trait && super::own_bound(self, c, &[]).args == b.args;
+        let (k, via) = self.impls().path_to(&me, &p.bounds, &mut { at })?;
+        let mut e = es.get(k)?.clone();
+        for j in via {
+            e = self.follow_ev(&e, j)?;
+        }
+        Some(e)
+    }
+
     /// The implementation-given type for each associated type of a concrete
     /// receiver, and for one of a type parameter the type a bound in
     /// `scope` fixes, `seen` the projections being replaced now
     /// (`Kernel::norm_ty`, without the logic the kernel carries).
-    fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+    pub(super) fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
         let all = |ts: &[Ty]| {
             ts.iter()
                 .map(|t| self.norm(t, scope, seen))
@@ -164,15 +404,20 @@ impl Cx<'_> {
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(self.norm(elem, scope, seen)),
             },
-            Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(elems),
+                proofs: proofs.clone(),
+            },
             Ty::Named {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(args),
                 indices: indices.clone(),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -188,6 +433,7 @@ impl Cx<'_> {
                 name,
                 args,
                 indices,
+                evidence,
             } => {
                 let ts = all(args);
                 let kept = Ty::Assoc {
@@ -195,6 +441,7 @@ impl Cx<'_> {
                     name: name.clone(),
                     args: ts.clone(),
                     indices: indices.clone(),
+                    evidence: evidence.clone(),
                 };
                 match ts.split_first() {
                     None => kept,
@@ -232,36 +479,20 @@ impl Cx<'_> {
                             None => kept,
                         }
                     }
-                    Some((recv, rest)) => {
-                        let given = self.impl_at(recv, r#trait, rest).and_then(|(i, s)| {
-                            c::kernel::lookup(&i.assoc_tys, name.as_str())
-                                .map(|u| u.subst_types(&s))
-                        });
-                        match given {
+                    // by the implementation its evidence names
+                    Some(_) if matches!(evidence.0.first(), Some(c::Ev::Impl { .. })) => {
+                        match self.ev_assoc(&evidence.0[0], name) {
                             Some(u) => self.norm(&u, scope, seen),
                             None => kept,
                         }
                     }
+                    // a bound's, or one without evidence, stays as it is:
+                    // no implementation is looked for
+                    Some(_) => kept,
                 }
             }
             _ => t.clone(),
         }
-    }
-
-    /// The one implementation of `i` at the concrete receiver and
-    /// arguments, with the types its parameters take there, as the checker
-    /// finds it (`Kernel::impl_at`).
-    pub(crate) fn impl_at(
-        &self,
-        recv: &Ty,
-        i: &str,
-        args: &[Ty],
-    ) -> Option<(&c::Impl, Vec<(String, Ty)>)> {
-        c::kernel::Impls {
-            program: self.p,
-            scope: &[],
-        }
-        .impl_at_types(recv, i, args)
     }
 
     /// Core's classes over the program's declarations, at closed types.
@@ -269,15 +500,48 @@ impl Cx<'_> {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
+            traits: &self.p.traits,
             scope: &[],
             norm: &|t: &Ty| t.clone(),
         }
+    }
+
+    /// In the order of the shared ABI, including supertraits. Table
+    /// names suffice only where the bounds have no type arguments.
+    /// The type parameters a trait value type's binders stand for.
+    pub(super) fn any_params(&self, binders: &[c::AnyBinder]) -> Vec<c::TyParam> {
+        c::any::in_any(&[], binders)
+    }
+
+    pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<String>>> {
+        c::any::in_any(&[], binders)
+            .iter()
+            .map(|p| {
+                super::bound_refs(self, p)
+                    .into_iter()
+                    .map(|bound| {
+                        if !bound.args.is_empty() {
+                            return Err(unsupported("a trait value"));
+                        }
+                        Ok(bound.r#trait)
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The runtime type of a closed, normalized core type.
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
         Ok(match t {
+            Ty::Int {
+                width,
+                signed,
+                size: true,
+            } => RTy::Size {
+                bits: *width,
+                signed: *signed,
+            },
             Ty::Int { width, signed, .. } => RTy::Int {
                 bits: *width,
                 signed: *signed,
@@ -294,12 +558,23 @@ impl Cx<'_> {
             },
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
             Ty::Str => RTy::Str,
-            Ty::Tuple { elems } => RTy::Tuple(all(elems)?),
+            Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
-                if !self.structs.contains_key(name.as_str())
-                    && !self.enums.contains_key(name.as_str())
-                {
-                    return Err(unsupported("a named type that is not a struct or an enum"));
+                let phantom = match (
+                    self.structs.get(name.as_str()),
+                    self.enums.get(name.as_str()),
+                ) {
+                    (Some(d), _) => d.phantom,
+                    (None, Some(d)) => d.phantom,
+                    (None, None) => {
+                        return Err(unsupported("a named type that is not a struct or an enum"));
+                    }
+                };
+                // `erase.phantom`: a type declared Phantom, which the
+                // checker verified holds only Phantom parts, has no
+                // runtime representation
+                if phantom {
+                    return Ok(RTy::Erased);
                 }
                 RTy::Named {
                     name: name.clone(),
@@ -320,16 +595,24 @@ impl Cx<'_> {
             }
             Ty::Never => RTy::Never,
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
-            // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
-            // is a later slice.
-            Ty::Any { .. } => return Err(unsupported("a trait value")),
+            // Logical trait values carry permissions only (core.any.held).
+            Ty::Any { .. } if t.is_logical() => RTy::Erased,
+            Ty::Any { binders, body, .. } => {
+                RTy::Package(Box::new(self.rty(body)?), self.package_groups(binders)?)
+            }
             Ty::Logical { .. } => RTy::Erased,
         })
     }
 
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
-        let Ty::Named { name, args, .. } = t else {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
             return Err(unsupported("a field of a value that is not a struct"));
         };
         let d = self
@@ -337,15 +620,22 @@ impl Cx<'_> {
             .get(name.as_str())
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
         Ok(d.fields
             .iter()
-            .map(|(f, ft)| (f.clone(), self.close(ft, &s)))
+            .map(|(f, ft)| (f.clone(), self.close_ev(ft, &s, &evs, &d.type_params, &[])))
             .collect())
     }
 
     /// The variants of an enum type, each with its payload as closed types.
     pub(crate) fn enum_variants(&self, t: &Ty) -> Result<Vec<(String, Vec<Ty>)>> {
-        let Ty::Named { name, args, .. } = t else {
+        let Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } = t
+        else {
             return Err(unsupported("a variant of a value that is not an enum"));
         };
         let d = self
@@ -353,9 +643,11 @@ impl Cx<'_> {
             .get(name.as_str())
             .ok_or_else(|| unsupported("a variant of a value that is not an enum"))?;
         let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
+        let close = |t: &Ty| self.close_ev(t, &s, &evs, &d.type_params, &[]);
         Ok(d.variants
             .iter()
-            .map(|(v, ts)| (v.clone(), ts.iter().map(|t| self.close(t, &s)).collect()))
+            .map(|(v, ts)| (v.clone(), ts.iter().map(close).collect()))
             .collect())
     }
 }

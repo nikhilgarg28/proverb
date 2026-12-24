@@ -1,0 +1,5 @@
+//~ question: Are logical member type indices checked?
+//~ spec: gen.trait.logical, types.param.logical
+
+trait HasType { logic fn member() -> Prop; }
+logic fn wrong<T: HasType>() -> T::member(7) { _ } //~ error[P0300]: the compiler cannot translate this indexed logical call yet

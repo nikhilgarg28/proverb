@@ -1,15 +1,35 @@
 // Skip runs of even steps via a binary search for the trailing zero count.
-struct Stripped { value: u32, steps: u32 }
+struct Stripped {
+    value: u32,
+    steps: u32,
+}
+
 fn strip(value: u32) -> Stripped {
     let mut x = value;
     let mut steps = 0u32;
-    if (x & 65535) == 0 { x >>= 16; steps += 16; }
-    if (x & 255) == 0 { x >>= 8; steps += 8; }
-    if (x & 15) == 0 { x >>= 4; steps += 4; }
-    if (x & 3) == 0 { x >>= 2; steps += 2; }
-    if (x & 1) == 0 { x >>= 1; steps += 1; }
+    if (x & 65535) == 0 {
+        x >>= 16;
+        steps += 16;
+    }
+    if (x & 255) == 0 {
+        x >>= 8;
+        steps += 8;
+    }
+    if (x & 15) == 0 {
+        x >>= 4;
+        steps += 4;
+    }
+    if (x & 3) == 0 {
+        x >>= 2;
+        steps += 2;
+    }
+    if (x & 1) == 0 {
+        x >>= 1;
+        steps += 1;
+    }
     Stripped { value: x, steps: steps }
 }
+
 pub extern fn bench(n: u32) -> u32 {
     assert(n <= 100000);
     let mut total = 0u32;
@@ -20,7 +40,9 @@ pub extern fn bench(n: u32) -> u32 {
             let stripped = strip(x);
             x = stripped.value;
             total += stripped.steps;
-            if x == 1 { break; }
+            if x == 1 {
+                break;
+            }
             x += (x >> 1) + 1;
             total += 2;
         }

@@ -1,0 +1,89 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# As in ci.yml. On main the newest push waits for the run in progress and
+# replaces any other that waits: only the newest is published.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: website/requirements.txt
+      - run: python -m pip install -r website/requirements.txt
+      - name: Fetch published runtime history
+        if: github.repository == 'nikhilgarg28/proverb'
+        id: history
+        uses: actions/checkout@v7
+        with:
+          ref: runtime-results
+          sparse-checkout: log.jsonl
+          sparse-checkout-cone-mode: false
+          path: .runtime-history
+          persist-credentials: false
+      - name: Generate static site
+        env:
+          HISTORY_REVISION: ${{ steps.history.outputs.commit }}
+        run: |
+          args=()
+          if [[ -n "$HISTORY_REVISION" ]]; then
+            args+=(--runtime .runtime-history/log.jsonl --history-revision "$HISTORY_REVISION")
+          fi
+          python website/build.py "${args[@]}"
+      - run: python -m unittest discover -s website -v
+      - uses: actions/upload-artifact@v7
+        with:
+          name: proverb-website
+          path: website/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_WEBSITE == 'true'
+        with:
+          path: website/dist
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_WEBSITE == 'true'
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check that the build still represents main
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+      - uses: actions/deploy-pages@v5
+        if: steps.latest.outputs.sha == github.sha
+        id: deploy

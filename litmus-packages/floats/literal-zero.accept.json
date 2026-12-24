@@ -1,0 +1,12 @@
+{
+  "question": "Is a zero literal accepted though it is a zero?",
+  "spec": [
+    "types.float.literal"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn z() -> f64 { 0.0e-400f64 }\n"
+  }
+}

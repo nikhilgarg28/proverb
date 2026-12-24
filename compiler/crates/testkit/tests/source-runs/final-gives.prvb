@@ -4,7 +4,7 @@
 pub struct C { n: u32 }
 impl C {
     fn bump(&mut self) -> (r: bool)
-        gives(@(if self.n < 10 {
+        gives(@(if decide!(self.n < 10) {
             r === true && final!(self).n === self.n + 1
         } else {
             r === false && final!(self) === self

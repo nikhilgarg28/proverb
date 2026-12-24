@@ -38,12 +38,25 @@ pub fn equation_name(name: &str) -> String {
     format!("$unfold equation {name}")
 }
 
+fn package_name(name: &str) -> String {
+    format!("$unfold package {name}")
+}
+
+/// The body of the logic fn `name`, from the values of definitions: that
+/// of a sealed one is in its package ([`definition`]).
+pub fn body(name: &str, value: &mut dyn FnMut(&str) -> Option<Term>) -> Option<Term> {
+    match value(&package_name(name)) {
+        Some(Term::LetE { value, .. }) => Some(*value),
+        _ => value(name),
+    }
+}
+
 pub fn result_level(
     env: &mut CheckedLogicEnv,
     d: &Definition,
     arity: usize,
 ) -> Result<u32, String> {
-    let (mut ty, mut value) = (&d.r#type, &d.value);
+    let (mut ty, mut value) = (&d.r#type, &*d.value);
     let mut domains = vec![];
     for _ in 0..arity {
         let (Term::Pi { domain, body }, Term::Lam { body: v, .. }) = (ty, value) else {
@@ -84,7 +97,7 @@ pub fn definition(
     arity: usize,
 ) -> Result<Vec<Definition>, String> {
     let mut domains = vec![];
-    let (mut ty, mut value) = (&d.r#type, &d.value);
+    let (mut ty, mut value) = (&d.r#type, &*d.value);
     for _ in 0..arity {
         let (
             Term::Pi { domain, body },
@@ -124,14 +137,14 @@ pub fn definition(
     // environment ever receives the raw transparent field.
     transparent.opaque_body = false;
     Ok(seal::definitions(
-        format!("$unfold package {}", d.name),
+        package_name(&d.name),
         &[
             (transparent, definition_level),
             (
                 Definition {
                     name: equation_name(&d.name),
                     r#type: equation,
-                    value: proof,
+                    value: proof.into(),
                     opaque_body: true,
                 },
                 0,
@@ -161,7 +174,8 @@ mod tests {
             value: lam(
                 c("Nat", vec![]),
                 apps(c("Nat.add", vec![]), [Term::Bound { index: 0 }, n(1)]),
-            ),
+            )
+            .into(),
             opaque_body: true,
         };
         let definitions = definition(&d, 1, 1, 1).unwrap();

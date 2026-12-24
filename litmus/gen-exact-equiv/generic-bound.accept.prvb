@@ -1,0 +1,7 @@
+//~ question: Does a bound T: ExactEquiv let a hole prove a === b from a == b?
+//~ spec: logic.hole.laws
+//~ rfc: 0084
+
+use std::logical::ExactEquiv;
+logic fn gen<T: Copy + ExactEquiv>(a: T, b: T, h: @(a == b)) -> @(a === b) { _ }
+logic fn neg<T: Copy + ExactEquiv>(a: T, b: T, h: @(!(a === b))) -> @(!(a == b)) { _ }

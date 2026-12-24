@@ -1,7 +1,9 @@
-//! Direct lowering of verified runtime IR to LLVM 19, with checked arithmetic.
+//! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
 mod llvm;
+mod loops;
 mod lower;
+pub use llvm::llvm_major;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
@@ -14,6 +16,42 @@ use std::{
 pub struct NativeOptions {
     pub optimize: bool,
     pub retain_ir: bool,
+    pub cpu: TargetCpu,
+}
+
+/// The processors that the object may run on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TargetCpu {
+    /// Every x86-64 processor.
+    #[default]
+    Baseline,
+    V2,
+    V3,
+    V4,
+    /// This machine, with every feature LLVM finds on it.
+    Native,
+}
+impl TargetCpu {
+    const ALL: [Self; 5] = [Self::Baseline, Self::V2, Self::V3, Self::V4, Self::Native];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Baseline => "x86-64",
+            Self::V2 => "x86-64-v2",
+            Self::V3 => "x86-64-v3",
+            Self::V4 => "x86-64-v4",
+            Self::Native => "native",
+        }
+    }
+}
+impl std::str::FromStr for TargetCpu {
+    type Err = String;
+    fn from_str(name: &str) -> Result<Self> {
+        let cpu = Self::ALL.into_iter().find(|cpu| cpu.name() == name);
+        cpu.ok_or_else(|| {
+            let names = Self::ALL.map(Self::name).join(", ");
+            format!("unknown target CPU {name:?}; use one of {names}")
+        })
+    }
 }
 pub struct Output {
     pub object: Vec<u8>,
@@ -39,6 +77,18 @@ pub fn emit_executable_prepared(
     entry.check_program(prepared.program())?;
     emit_impl(prepared, native, Some(entry.function()))
 }
+/// What the executable's entry and the named exports reach. A release build
+/// lowers nothing else. Development keeps every body, so that all of its LLVM
+/// IR can be inspected. The caller has prepared the whole program, so this
+/// leaves no body or binding unchecked.
+fn reachable<'p>(prepared: &Prepared<'p>, entry: Option<usize>) -> Result<Prepared<'p>> {
+    let functions = prepared.program().functions.iter().enumerate();
+    let exports = functions.filter_map(|(id, f)| {
+        (f.body.is_some() && matches!(f.linkage, Linkage::Export(_))).then_some(id)
+    });
+    let roots = exports.chain(entry).collect::<Vec<_>>();
+    Prepared::for_roots(prepared.interface(), prepared.options(), &roots).map_err(|e| e.to_string())
+}
 fn emit_impl(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
@@ -62,8 +112,10 @@ declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
 declare ptr @malloc(i64)\n\
 declare void @free(ptr)\n\
+declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
+declare void @llvm.assume(i1)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
@@ -89,6 +141,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         ("abort".to_string(), "void ()".to_string()),
         ("malloc".to_string(), "ptr (i64)".to_string()),
         ("free".to_string(), "void (ptr)".to_string()),
+        ("aligned_alloc".to_string(), "ptr (i64, i64)".to_string()),
     ]);
     for (id, f) in p.functions.iter().enumerate() {
         if f.body.is_some()
@@ -126,7 +179,17 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             }
         }
     }
+    let reached;
+    let prepared = if native.optimize {
+        reached = reachable(prepared, entry)?;
+        &reached
+    } else {
+        prepared
+    };
     for (id, s) in p.statics.iter().enumerate() {
+        if !prepared.emits_static(id) {
+            continue;
+        }
         let l = &layouts[s.ty.0];
         let mut bytes = vec![0u8; l.size as usize];
         // Where each operand goes and its type: the elements of an array,
@@ -226,8 +289,15 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .enumerate()
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
-    let results = map_items(p.functions.len(), prepared.options().threads, |id| {
-        lower::function(prepared, &layouts, &type_ids, id)
+    let ids = prepared.emitted_functions().collect::<Vec<_>>();
+    // LLVM 19 cannot be told that a slice of any length is readable.
+    let readable = if llvm_major()? >= 23 {
+        loops::reach_loops(p, &ids)
+    } else {
+        vec![false; p.functions.len()]
+    };
+    let results = map_items(ids.len(), prepared.options().threads, |i| {
+        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
     });
     for result in results {
         ir.push_str(&result?);
@@ -242,8 +312,10 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ));
         }
     }
+    // The values of a loaded `bool`, 0 and 1: a range excludes its end.
+    ir.push_str("!0 = !{i8 0, i8 2}\n");
     let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let out = llvm::compile(&ir, native.optimize, native.retain_ir)?;
+    let out = llvm::compile(&ir, native.optimize, native.retain_ir, native.cpu)?;
     Ok(Output {
         object: out.object,
         ir: out.ir,
@@ -272,3 +344,49 @@ const MESSAGES: &[&str] = &[
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_build_reaches_the_entry_the_exports_and_their_callees() {
+        let function = |name: &str, linkage, value: Value| Function {
+            name: name.into(),
+            linkage,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![Local {
+                name: "x".into(),
+                ty: TypeId(0),
+            }],
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(Place::local(LocalId(0)), value),
+                Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+        };
+        let zero = || Value::Use(Operand::U32(0));
+        let program = Program {
+            types: vec![Type::U32, Type::Bool, Type::Unit],
+            functions: vec![
+                function("unused", Linkage::C, zero()),
+                function("export", Linkage::Export("export".into()), zero()),
+                function("entry", Linkage::Internal, Value::Call(3, vec![])),
+                function("callee", Linkage::Internal, zero()),
+            ],
+            ..Program::default()
+        };
+        let options = Options::default();
+        let prepared = Prepared::new(&program, &options).unwrap();
+        let ids = |entry| {
+            reachable(&prepared, entry)
+                .unwrap()
+                .emitted_functions()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None), [1]);
+        assert_eq!(ids(Some(2)), [1, 2, 3]);
+    }
+}

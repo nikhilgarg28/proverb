@@ -11,10 +11,8 @@ makes the rules concrete enough to run.
 namespace Proverb.CoreSpec.Examples
 open Proverb.CoreSpec
 
-/-- The toy logic's types: a permission type, a proposition, or the type of
-a description. -/
+/-- The toy logic's types: a proposition, or the type of a description. -/
 inductive LTy where
-  | perm (name : String)
   | prop (name : String)
   | snap
   deriving DecidableEq, Repr
@@ -26,20 +24,11 @@ def toy : Logic String LTy where
   var := id
   hasType L t A := L.lookup t = some A ∨ A = .prop "true"
   snap _ := .snap
-  isPerm
-    | .perm _ => true
-    | _ => false
-  isLinear
-    | .perm _ => true
-    | _ => false
-  -- No example aborts.
-  isAbort _ := false
-  permSnap _ := .snap
   subst _ A := A
   substTm _ t := t
   mentionsFinal _ := false
   occurs x
-    | .perm n | .prop n => n == x
+    | .prop n => n == x
     | .snap => false
   occursTm x t := t == x
   typeVarContext _ _ := []
@@ -89,22 +78,21 @@ def toy : Logic String LTy where
 
 abbrev Ty := CTy String LTy
 
-def tok : Ty := .logical (.perm "Tok")
-/-- `struct Cell { v: bool, own: Tok }`: a runtime field and a permission. -/
-def cell : Ty := .named "Cell" [] []
+/-- `struct Tok { .. }`: neither `Copy` nor plain, so it is moved and never
+dropped implicitly, as a `!Discard` permission is (RFC 0080). -/
+def tok : Ty := .named "Tok" [] [] []
+/-- `struct Cell { v: bool, own: Tok }`. -/
+def cell : Ty := .named "Cell" [] [] []
 /-- `struct Pair { a: Cell, c: Cell }`. -/
-def pair : Ty := .named "Pair" [] []
+def pair : Ty := .named "Pair" [] [] []
 def usize : Ty := .int 64 false false
 def flags : Ty := .array .bool (.lit 2)
 
-/-- `consume(; k: Tok) -> bool` takes a permission by value. -/
-def consumeSig : FnSig String LTy :=
-  { params := [], needs := [{ name := "k", ty := .perm "Tok", perm := true }], ret := .owned .bool }
+/-- `consume(k: Tok) -> bool` takes a token by value. -/
+def consumeSig : FnSig String LTy := { params := [("k", .val, tok)], ret := .owned .bool }
 
-/-- `peek(; &k: Tok) -> bool` borrows it. -/
-def peekSig : FnSig String LTy :=
-  { params := [], needs := [{ name := "k", mode := .shr, ty := .perm "Tok", perm := true }],
-    ret := .owned .bool }
+/-- `peek(k: &Tok) -> bool` borrows it. -/
+def peekSig : FnSig String LTy := { params := [("k", .shr, tok)], ret := .owned .bool }
 
 /-- `sink(c: Cell) -> bool` takes a cell by value. -/
 def sinkSig : FnSig String LTy := { params := [("c", .val, cell)], ret := .owned .bool }
@@ -115,14 +103,15 @@ def bothSig : FnSig String LTy :=
 
 def decls : Decls String LTy where
   sig
-    | .fn "consume" => some consumeSig
-    | .fn "peek" => some peekSig
-    | .fn "sink" => some sinkSig
-    | .fn "both" => some bothSig
-    | _ => none
+    | .fn "consume", _ => some consumeSig
+    | .fn "peek", _ => some peekSig
+    | .fn "sink", _ => some sinkSig
+    | .fn "both", _ => some bothSig
+    | _, _ => none
+  memberBounds _ := True
   erasable _ := False
-  root _ := False
   implements _ _ := False
+  proves _ _ _ := False
   copy
     | .bool | .int _ _ _ => True
     | _ => False
@@ -131,52 +120,51 @@ def decls : Decls String LTy where
     | _ => False
   droppable _ := False
   fields
-    | .named "Cell" [] [] => some [("v", .bool), ("own", tok)]
-    | .named "Pair" [] [] => some [("a", cell), ("c", cell)]
+    | .named "Cell" [] [] _ => some [("v", .bool), ("own", tok)]
+    | .named "Pair" [] [] _ => some [("a", cell), ("c", cell)]
     | _ => none
   dependedOn _ _ := False
-  destructible _ := True
+  destructible _ _ := True
   variants
     | .bool => some [("true", []), ("false", [])]
     | _ => none
   union _ := none
   statics _ := none
-  exitOf _ := none
+  exitOf _ _ := none
   usize := 64
   complete _ := True
 
-/-! ## A permission is used once (`core.check.call`, `core.check.return`) -/
+/-! ## A linear value is used once (`core.check.move`, `core.check.return`) -/
 
-/-- `fn main(; k: Tok) -> bool`. -/
-def mainSig : FnSig String LTy :=
-  { params := [], needs := [{ name := "k", ty := .perm "Tok", perm := true }], ret := .owned .bool }
+/-- `fn main(k: Tok) -> bool`. -/
+def mainSig : FnSig String LTy := { params := [("k", .val, tok)], ret := .owned .bool }
 
 def callConsume (binds : List String := []) : RVal String LTy :=
-  .call { callee := .fn "consume" } [] [.perm "k" .val] binds []
+  .call { callee := .fn "consume" } [.val (.move (.loc "k"))] [] binds []
 
-/-- `var x: bool; x := consume(; k); return (copy x)`: the permission is used
+/-- `var x: bool; x := consume(move k); return (copy x)`: the token is used
 once. -/
 def useOnce : Stmt String LTy :=
   .var "x" .bool (.assign (.loc "x") callConsume (.ret (.copy (.loc "x")) []))
 
-/-- Planted mistake: the permission is passed by value twice. -/
+/-- Planted mistake: the token is moved twice. -/
 def useTwice : Stmt String LTy :=
   .var "x" .bool (.assign (.loc "x") callConsume
     (.var "y" .bool (.assign (.loc "y") callConsume (.ret (.copy (.loc "x")) []))))
 
-/-- Planted mistake: the permission is only borrowed, so it is left in `L`
-at the return. -/
+/-- Planted mistake: the token is only borrowed, so it is left whole at the
+return. -/
 def leak : Stmt String LTy :=
   .var "x" .bool (.assign (.loc "x")
-    (.call { callee := .fn "peek" } [] [.perm "k" .shr] [] []) (.ret (.copy (.loc "x")) []))
+    (.call { callee := .fn "peek" } [.shr (.loc "k")] [] [] []) (.ret (.copy (.loc "x")) []))
 
 /-- Closes a side condition of a rule that the toy logic and the example
 declarations decide. -/
 macro "side" : tactic => `(tactic| first
   | rfl
   | (simp [State.fresh, State.names, State.lookup, State.addLocal, State.addLogic, State.held,
-      State.pinned, State.permHeld, State.exclusive, State.canWrite, State.canRead, State.owned,
-      State.removePerm, State.removeLocal, State.setContent, State.forget, PermsApart, NoLinear,
+      State.exclusive, State.canWrite, State.canRead, State.owned,
+      State.removeLocal, State.setContent, State.forget,
       DropSelf, toy, decls, Logic.substTy, Logic.siblings, CTy.subst, CTy.substAll, CTy.unsized,
       CTy.isLogical, RPlace.push, RPlace.prefixOf, Decls.fieldsOf, List.lookup, cell, pair, tok,
       flags, usize, Content.sharedOpenOn, Content.hasAnyOpen]; done)
@@ -193,15 +181,23 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
-      · exact ArgsOk.nil
-      · apply LArgsOk.permVal <;> first | exact LArgsOk.nil | side
-      · exact ApartAll.nil
-      · side
+      · apply ArgsOk.val
+        · apply OperandOk.move
+          · exact PlaceOk.loc rfl
+          · side
+          · rfl
+          · rfl
+          · side
+          · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
+        · exact OperandUses.move (PlaceOk.loc rfl)
+        · rfl
+        · exact ArgsOk.nil
+      · exact LArgsOk.nil
+      · exact ApartAll.cons ApartFrom.nil ApartAll.nil
     · rfl
     · rfl
     · rfl
@@ -214,6 +210,9 @@ example : FnChecks toy decls mainSig useOnce := by
   · exact ⟨"x", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.copy
     · exact PlaceOk.loc rfl
     · trivial
@@ -222,84 +221,98 @@ example : FnChecks toy decls mainSig useOnce := by
   · side
   · exact ListedWhole.nil
   · intro e he
-    simp [State.setContent, State.forget, State.addLocal, State.addLogic, State.removePerm] at he
-    subst he
-    intro _
-    exact Discardable.plain trivial
+    simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
+    rcases he with rfl | rfl <;> intro _
+    · exact Discardable.moved
+    · exact Discardable.plain trivial
   · side
   · side
   · rfl
   · exact JumpArgsOk.nil
   · intro e he; simp at he
-  · side
 
-/-- The second `consume` finds no `k` in `L`: the first took it. -/
+/-- The second `consume` finds `k` moved-out: the first took it. -/
 example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
   unfold FnChecks useTwice mainSig callConsume at h
   replace h := h.2
   cases h with | var _ _ h =>
-  cases h with | assign _ _ _ hr _ hw h =>
+  cases h with | assign hpx _ _ hr _ hw h =>
+  obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
-  simp [decls] at hf; subst hf; subst hs
+  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  simp [decls] at hf; subst hf
+  cases ha with | val ho _ _ ha =>
   cases ha
-  cases hl with | permVal _ _ _ _ _ _ _ hl =>
   cases hl
+  cases ho with | move hp0 _ _ _ _ hw0 =>
+  obtain ⟨rfl, _, hl0⟩ := hp0.loc_inv
+  simp [State.lookup, State.addLocal] at hl0
+  obtain ⟨_, _, _, hr0, hl1, hrep0, rfl⟩ := hw0
+  cases hr0
+  simp [State.lookup, State.addLocal] at hl1; subst hl1
+  cases hrep0
   cases hws
   cases hg0
   cases hg
-  obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
+  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw
+  cases hrx
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
-  simp [decls] at hf; subst hf; subst hs
-  cases ha
-  cases hl with | permVal _ _ hk _ _ _ _ _ =>
-  simp [State.setContent, State.forget, State.addLocal, State.addLogic, State.removePerm] at hk
+  cases hp with | intro hf _ _ _ _ ha _ _ =>
+  simp [decls] at hf; subst hf
+  cases ha with | val ho _ _ _ =>
+  cases ho with | move hp0 _ _ _ _ _ =>
+  obtain ⟨_, _, hl0⟩ := hp0.loc_inv
+  simp [State.lookup, State.setContent, State.forget, State.addLocal, State.addLogic] at hl0
 
-/-- `peek` only borrows `k`, so it is still in `L` at the return. -/
+/-- `peek` only borrows `k`, so it is still whole at the return, and a
+`Tok` is not plain. -/
 example : ¬ FnChecks toy decls mainSig leak := by
   intro h
   unfold FnChecks leak mainSig at h
   replace h := h.2
   cases h with | var _ _ h =>
-  cases h with | assign _ _ _ hr _ hw h =>
+  cases h with | assign hpx _ _ hr _ hw h =>
+  obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf hs _ _ _ _ ha hl _ _ =>
-  simp [decls] at hf; subst hf; subst hs
+  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  simp [decls] at hf; subst hf
+  cases ha with | shr _ _ _ ha =>
   cases ha
-  cases hl with | permShr _ _ _ _ _ _ hl =>
   cases hl
   cases hws
   cases hg0
   cases hg
-  obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
-  cases h with | ret _ ho _ _ _ _ _ _ hj _ hn =>
+  obtain ⟨_, _, _, hrx, _, _, rfl⟩ := hw
+  cases hrx
+  cases h with | ret _ _ _ _ ho _ _ hd _ _ _ _ _ =>
   cases ho with | copy _ _ _ _ =>
-  cases hj
-  have := hn ("k", { ty := .perm "Tok", snap := "k" })
+  have := hd ("k", { ty := tok, content := .whole "k" })
     (by simp [State.setContent, State.forget, State.addLocal, State.addLogic, toy]) rfl
-  simp [toy] at this
+  cases this with
+  | plain hplain => exact hplain
 
-/-! ## Opening and closing a struct (`core.check.unpack`, `core.check.take`,
-`core.check.put`, `core.check.pack`) -/
+/-! ## Opening and closing a struct (`core.check.unpack`, `core.check.move`,
+`core.check.assign`, `core.check.pack`) -/
 
 /-- `fn f(b: Cell) -> Cell`. -/
 def cellSig : FnSig String LTy := { params := [("b", .val, cell)], ret := .owned cell }
 
 def own : Place String LTy := .field (.loc "b") "own"
 
-/-- `unpack b; take k := b.own; put b.own := k; pack b; return (move b)`:
-the permission is back in its field at the `pack`. -/
+/-- `unpack b; var k: Tok; k := move b.own; b.own := move k; pack b;
+return (move b)`: the token is back in its field at the `pack`. -/
 def roundTrip : Stmt String LTy :=
-  .unpack (.loc "b") (.take "k" own (.put own "k" (.pack (.loc "b") [] (.ret (.move (.loc "b")) []))))
+  .unpack (.loc "b") (.var "k" tok (.assign (.loc "k") (.use (.move own))
+    (.assign own (.use (.move (.loc "k"))) (.pack (.loc "b") [] (.ret (.move (.loc "b")) [])))))
 
-/-- Planted mistake: the permission is not put back, so a field is
-moved-out at the `pack`. -/
+/-- Planted mistake: the token is not put back, so a field is moved-out at
+the `pack`. -/
 def packWithoutPut : Stmt String LTy :=
-  .unpack (.loc "b") (.take "k" own (.pack (.loc "b") [] (.ret (.move (.loc "b")) [])))
+  .unpack (.loc "b") (.var "k" tok (.assign (.loc "k") (.use (.move own))
+    (.pack (.loc "b") [] (.ret (.move (.loc "b")) []))))
 
 example : FnChecks toy decls cellSig roundTrip := by
   unfold FnChecks roundTrip cellSig own
@@ -307,24 +320,38 @@ example : FnChecks toy decls cellSig roundTrip := by
   apply Checks.unpack
   · exact PlaceOk.loc rfl
   · rfl
+  · exact fun h => h
   · side
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
-  apply Checks.take
-  · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
-  · rfl
+  apply Checks.var <;> try side
+  apply Checks.assign
+  · exact PlaceOk.loc rfl
   · side
+  · side
+  · apply RValOk.use
+    apply OperandOk.move
+    · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
+    · side
+    · rfl
+    · rfl
+    · side
+    · exact ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+  · side
+  · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
+  apply Checks.assign
+  · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
+  · side
+  · side
+  · apply RValOk.use
+    apply OperandOk.move
+    · exact PlaceOk.loc rfl
+    · side
+    · rfl
+    · rfl
+    · side
+    · exact ⟨"k", _, _, rfl, rfl, Replace.here, rfl⟩
   · side
   · exact ⟨"b", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
-  apply Checks.putField
-  · exact PlaceOk.loc rfl
-  · rfl
-  · rfl
-  · rfl
-  · rfl
-  · side
-  · side
-  · side
-  · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.pack (ts := ["b.v", "b.own"])
   · exact PlaceOk.loc rfl
   · rfl
@@ -337,6 +364,9 @@ example : FnChecks toy decls cellSig roundTrip := by
   · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.move
     · exact PlaceOk.loc rfl
     · side
@@ -347,16 +377,13 @@ example : FnChecks toy decls cellSig roundTrip := by
   · side
   · exact ListedWhole.nil
   · intro e he
-    simp [State.setContent, State.forget, State.removePerm] at he
-    subst he
-    intro _
-    exact Discardable.moved
+    simp [State.setContent, State.forget, State.addLocal, State.addLogic] at he
+    rcases he with rfl | rfl <;> intro _ <;> exact Discardable.moved
   · side
   · side
   · rfl
   · exact JumpArgsOk.nil
   · intro e he; simp at he
-  · side
 
 /-- `pack` finds the field `own` moved-out. -/
 example : ¬ FnChecks toy decls cellSig packWithoutPut := by
@@ -364,10 +391,10 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   unfold FnChecks packWithoutPut cellSig own at h
   replace h := h.2
   cases h with
-  | unpackNew hp _ _ _ _ =>
+  | unpackNew hp _ _ _ _ _ =>
     obtain ⟨_, _, hl⟩ := hp.loc_inv
     simp [State.lookup] at hl
-  | unpack hp hf _ hw h =>
+  | unpack hp hf _ _ hw h =>
   obtain ⟨rfl, _, hl⟩ := hp.loc_inv
   simp [State.lookup] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
@@ -376,27 +403,37 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   cases hr
   simp [State.lookup] at hl; subst hl
   cases hrep
-  cases h with | takeAny _ ha => (simp [toy] at ha) | take hp _ _ _ hw h =>
+  cases h with | var _ _ h =>
+  cases h with | assign hpk _ _ hu _ hw h =>
+  obtain ⟨rfl, _, _⟩ := hpk.loc_inv
+  cases hu with | use ho =>
+  cases ho with | move hp _ _ _ _ hw0 =>
   obtain ⟨_, _, _, hp0, rfl, hcase⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
-  simp [State.lookup, State.setContent, State.forget] at hl
+  simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl
   obtain ⟨rfl, rfl, rfl⟩ := hl
+  obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw0
+  cases hr
+  simp [State.lookup, State.setContent, State.forget, State.addLocal] at hl; subst hl
+  cases hrep with | opened hf hrep =>
+  cases hrep
   obtain ⟨_, _, _, hr, hl, hrep, rfl⟩ := hw
   cases hr
-  simp [State.lookup, State.setContent, State.forget] at hl; subst hl
-  cases hrep with | opened hf hrep =>
+  simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
   cases h with
   | pack hp _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, RPlace.push, RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
+      RPlace.prefixOf] at hl
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
     cases hall with | cons _ hall =>
     cases hall with | cons hown _ =>
     simp at hown
   | packAny hp =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
-    simp [State.lookup, State.setContent, State.forget, RPlace.push, RPlace.prefixOf] at hl
+    simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
+      RPlace.prefixOf] at hl
 
 /-! ## A field of a whole struct is not moved (`core.check.move`,
 `core.check.destruct`, `core.check.end`) -/
@@ -432,8 +469,7 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -450,7 +486,6 @@ example : FnChecks toy decls pairSig takeApart := by
         · exact ArgsOk.nil
       · exact LArgsOk.nil
       · exact ApartAll.cons ApartFrom.nil ApartAll.nil
-      · side
     · rfl
     · rfl
     · rfl
@@ -468,6 +503,9 @@ example : FnChecks toy decls pairSig takeApart := by
   · side
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.move
     · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
     · side
@@ -482,7 +520,7 @@ example : FnChecks toy decls pairSig takeApart := by
       RPlace.push, RPlace.prefixOf] at he
     subst he
     intro _
-    refine Discardable.opened ?_
+    refine Discardable.opened rfl ?_
     intro e he
     simp at he
     rcases he with rfl | rfl <;> exact Discardable.moved
@@ -491,7 +529,6 @@ example : FnChecks toy decls pairSig takeApart := by
   · rfl
   · exact JumpArgsOk.nil
   · intro e he; simp at he
-  · side
 
 /-- Inside a whole value only a whole part is replaced, so `p.a` cannot
 become moved-out. -/
@@ -499,7 +536,7 @@ example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
   unfold FnChecks moveField pairSig at h
   replace h := h.2
-  cases h with | ret _ ho _ _ _ _ _ _ _ _ _ =>
+  cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
   cases ho with | move hp _ _ _ _ hw =>
   obtain ⟨_, _, _, hp0, rfl, _⟩ := hp.field_inv
   obtain ⟨rfl, _, hl⟩ := hp0.loc_inv
@@ -543,8 +580,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · rfl
-      · exact ⟨rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
@@ -570,7 +606,6 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
           (ApartFrom.proved (P := .prop "i != j") (by simp)
             (PlaceSep.paths rfl (PathSep.elems (by decide))) (Or.inl (by decide)) ApartFrom.nil)
           (ApartAll.cons ApartFrom.nil ApartAll.nil)
-      · side
     · rfl
     · rfl
     · rfl
@@ -585,10 +620,13 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · exact ⟨"r", _, _, rfl, rfl, Replace.here, rfl⟩
   apply Checks.ret
   · rfl
+  · exact Nat.zero_le _
+  · exact Nat.zero_le _
+  · exact fun _ ha => by simp at ha
   · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
     side
   · side
-  · exact ListedWhole.cons rfl rfl ListedWhole.nil
+  · exact ListedWhole.cons rfl rfl trivial ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.addLocal, State.addLogic, RPlace.push,
       RPlace.prefixOf] at he
@@ -600,7 +638,6 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · rfl
   · exact JumpArgsOk.nil
   · intro e he; simp at he
-  · side
 
 /-- Without it, the two elements overlap and neither is passed by `&`. -/
 example : ¬ FnChecks toy decls pickSig (callBoth []) := by
@@ -610,8 +647,8 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf hs _ _ _ _ ha hl hap _ =>
-  simp [decls] at hf; subst hf; subst hs
+  cases hp with | intro hf _ _ _ _ ha hl hap =>
+  simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ ha =>
   cases ha

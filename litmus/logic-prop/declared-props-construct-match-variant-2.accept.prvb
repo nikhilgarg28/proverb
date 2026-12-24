@@ -1,0 +1,7 @@
+//~ question: Do declared propositions build and match checked proofs (a program with `build`)?
+//~ spec: logic.prop.build, logic.prop.match
+
+// file: lib/proofs/base.prvb
+pub prop P(n: Nat) { At => { n===0 } }
+// file: lib/client.prvb
+use lib::proofs::P as Alias; logic fn build()->@Alias(0) { Alias::At @ _ }

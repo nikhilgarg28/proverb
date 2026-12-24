@@ -1,0 +1,20 @@
+//~ question: Can permission step calls use a snapshot bound before an assignment, and is it rejected when `frozen` is written as `snap!(current)`?
+//~ spec: perm.deed, types.logical.snapshot
+//~ rfc: 0080
+
+
+        use std::perm::{Asset, Charter, Share};
+        logic fn valid_at<R: ?Discard + Charter>(
+            a: Snap<u32>, b: Snap<u32>, same: @(a === b)
+        ) -> @(R::valid(R::empty())) { R::valid_empty() }
+
+        fn worker<R: ?Discard + Charter>(entry: u32, replacement: u32) -> u32 {
+            let mut current = entry;
+            let frozen = snap!(current);
+            current = replacement;
+            let (at, share) = Share::create(R::empty(), valid_at<R>(frozen, snap!(current), _)); //~ error[P0312]: cannot prove `_`
+            prove(frozen === snap!(entry));
+            current
+        }
+        fn main() -> u32 { 42 }
+    

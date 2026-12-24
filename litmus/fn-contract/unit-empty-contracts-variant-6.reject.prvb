@@ -1,0 +1,6 @@
+//~ question: Do unit and empty contracts check every erased expression (a program with `same`, `arbitrary`, `f`) (variant 6)?
+//~ spec: fn.contract.unit, core.ghost
+
+use std::proof::Goal;
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) { let y = arbitrary(x); let ok = prove!(same(y,y) === unfold!(same(y,y))); let known: @(0 === 1) = _; } //~ error[P0312]: no fact in scope proves what this needs

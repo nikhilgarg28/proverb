@@ -6,7 +6,7 @@
   "rfc": "0036",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn to_signed(x: u32, h: @(x < pow2(31))) -> i32 {\n    x as i32 by h\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/main.prvb": "use std::logical::pow2;\nfn to_signed(x: u32, h: @(x < pow2(31))) -> i32 {\n    x as i32 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   }
 }

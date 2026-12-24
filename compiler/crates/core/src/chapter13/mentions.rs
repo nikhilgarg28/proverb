@@ -4,7 +4,7 @@
 //! every use, written or found. A binder of the same name inside a term
 //! counts as a use: a warning is then left out, never given wrongly.
 
-use super::{Arg, LArg, LogicalTy, Operand, Place, RVal, Stmt, Tm};
+use super::{Arg, LArg, Listed, LogicalTy, Operand, Place, RVal, Stmt, Tm};
 use proverb_store::terms::Store;
 
 /// The test for a variable's name, and the store the body's terms are in.
@@ -62,15 +62,15 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         Arg::Val { o } => o.mentions(p),
         Arg::Shr { p: q } | Arg::Mut { p: q } => q.mentions(p),
-        Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().any(|q| q.mentions(p)),
+        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
+            ps.iter().any(|q| q.mentions(p))
+        }
     })
 }
 
 fn largs(args: &[LArg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         LArg::Term { t } => p.tm(t),
-        LArg::Perm { k, .. } => p.var(k),
-        LArg::Place { p: q, .. } => q.mentions(p),
     })
 }
 
@@ -78,9 +78,14 @@ fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
     ps.iter().any(|(_, a)| p.lt(a))
 }
 
+fn listed(ls: &[Listed], p: Is<'_>) -> bool {
+    ls.iter().filter_map(|l| l.value.as_ref()).any(|t| p.tm(t))
+}
+
 impl RVal {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
+            RVal::Term { value } => p.tm(value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.mentions(p),
             RVal::Call {
                 f,
@@ -90,15 +95,17 @@ impl RVal {
                 ..
             } => terms(&f.indices, p) || args(a, p) || largs(ls, p) || terms(apart, p),
             RVal::CallPtr { o, args: a } => o.mentions(p) || args(a, p),
+            RVal::Transport { o, proofs, .. } => o.mentions(p) || terms(proofs, p),
             RVal::Struct {
                 fields, logical, ..
             } => fields.iter().any(|(_, o)| o.mentions(p)) || logical.iter().any(|(_, t)| p.tm(t)),
             RVal::Variant {
                 fields, logical, ..
             } => fields.iter().any(|o| o.mentions(p)) || terms(logical, p),
-            RVal::Tuple { elems } | RVal::Array { elems, .. } => {
-                elems.iter().any(|o| o.mentions(p))
+            RVal::Tuple { elems, logical, .. } => {
+                elems.iter().any(|o| o.mentions(p)) || terms(logical, p)
             }
+            RVal::Array { elems, .. } => elems.iter().any(|o| o.mentions(p)),
             RVal::Len { p: q } => q.mentions(p),
             RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
@@ -171,8 +178,8 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Take { k, p: q, rest } | Stmt::Put { p: q, k, rest } => {
-                    if p.var(k) || q.mentions(p) {
+                Stmt::Bind { x, p: q, rest } => {
+                    if p.var(x) || q.mentions(p) {
                         return true;
                     }
                     rest
@@ -192,25 +199,30 @@ impl Stmt {
                     rest
                 }
                 Stmt::Join {
+                    listed: ls,
                     params: ps,
                     body,
                     rest,
                     ..
                 } => {
-                    if params(ps, p) || body.mentions_in(p) {
+                    if listed(ls, p) || params(ps, p) || body.mentions_in(p) {
                         return true;
                     }
                     rest
                 }
                 Stmt::Loop {
+                    listed: ls,
                     params: ps,
+                    exit_listed,
                     exit_params,
                     inits,
                     body,
                     rest,
                     ..
                 } => {
-                    if params(ps, p)
+                    if listed(ls, p)
+                        || listed(exit_listed, p)
+                        || params(ps, p)
                         || params(exit_params, p)
                         || largs(inits, p)
                         || body.mentions_in(p)
@@ -233,16 +245,7 @@ impl Stmt {
                     return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
                 }
                 Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions_in(p),
-                Stmt::AnyHold {
-                    logical, k, rest, ..
-                } => {
-                    if terms(logical, p) || p.var(k) {
-                        return true;
-                    }
-                    rest
-                }
                 Stmt::Absurd { t } => return p.tm(t),
-                Stmt::Abort { k } => return p.var(k),
                 Stmt::Var { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
                     rest
                 }

@@ -1,6 +1,6 @@
 # RFC 0002: Try blocks and a lawful Try interface
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/try-blocks.md
 - **Supersedes:** none
 
@@ -12,7 +12,7 @@ exit actually leaves. Standard and user-defined carriers use the same
 nominal `Try` implementation. Success is wrapped automatically; residuals
 are transferred without implicit conversion.
 
-This revises `ops.try`, `ops.try.linear`, `ops.try.fact` and the `?` row of
+This clarifies `fn.contract.explicit` and revises `ops.try`, `ops.try.linear`, `ops.try.fact` and the `?` row of
 `elab.table`. It preserves ordinary ownership, join, scope and trust rules.
 The blanket ban on a live linear value becomes an exit-sensitive check;
 this partially addresses [cleanup on early exit](../../issues/cleanup-on-early-exit.md),
@@ -20,7 +20,9 @@ without introducing `defer`, rollback, exceptions or automatic disposal of
 linear values. That decision remains open.
 
 This is a design PR. No parser, library implementation, compiler stage or
-Lean semantics is implemented here. The virtual package fixtures are paper
+Lean semantics is implemented here. The 2026-12-13 refresh brings the
+syntax up to date (`trait`, `snap!`, `#[derive(!Discard)]`); the build
+follows acceptance, Lean model first. The virtual package fixtures are paper
 examples; source with proposed grammar is explicitly marked `unparsed`.
 Their semantic verdicts and proofs have not run. The small xtask extension
 validates that marker and reports the limitation; it does not parse `try`.
@@ -51,7 +53,8 @@ the function.
 Local exits also make explicit cleanup useful:
 
 ```proverb
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 fn consume(t: Ticket) { let Ticket { id } = t; }
 fn work(t: Ticket, input: Option<u32>) -> Option<u32> {
     let result: Option<u32> = try { input? };
@@ -115,8 +118,10 @@ interoperation. Identically shaped but distinct wrappers never match.
 ### Library protocol and checked laws
 
 The following is the proposed declaration schema, not a new trusted rule
-or an implemented std file. The enum constructors used in pure code on a
-snapshot are its logical tag and payload observations (`types.logical.snapshot`).
+or an implemented std file. As everywhere in logical code, a runtime value
+named in a contract reads as its model (`logic.capture`), and Branch's
+constructors in logic build its structural model
+(`types.logical.model.structural`).
 All three runtime methods are ordinary callable interface methods.
 
 ```proverb
@@ -124,26 +129,19 @@ pub enum Branch<T: ?Discard, R: ?Discard> {
     Continue(T),
     Break(R),
 }
-pub enum TryView<S: Logical, R: Logical>: Logical {
-    Continue(S),
-    Break(R),
-}
 
-pub interface Try {
+pub trait Try {
     type Output: ?Discard;
     type Residual: ?Discard;
 
-    logic fn view(s: Snap<Self>) -> TryView<Snap<Output>, Snap<Residual>>;
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<Output, Residual>>;
 
     fn branch(self) -> (b: Branch<Output, Residual>)
-        gives(@(match snap(b) {
-            Branch::Continue(x) => view(snap(self)) === TryView::Continue(x),
-            Branch::Break(r) => view(snap(self)) === TryView::Break(r),
-        }));
+        gives(@(view(self) === b));
     fn from_output(x: Output) -> (r: Self)
-        gives(@(view(snap(r)) === TryView::Continue(snap(x))));
+        gives(@(view(r) === Branch::Continue(x)));
     fn from_residual(x: Residual) -> (r: Self)
-        gives(@(view(snap(r)) === TryView::Break(snap(x))));
+        gives(@(view(r) === Branch::Break(x)));
 }
 ```
 
@@ -157,13 +155,13 @@ permit it, following the existing conditional-class rule.
 The three postconditions are the protocol's **law obligations**. They are
 proved by checking each method body against its interface contract, under
 `gen.trait.contract`; they are not new axioms. The pure total `view`
-classifies a snapshot into exactly one branch. The disjointness and
-injectivity of TryView's constructors then establish these derived laws:
+classifies a model into exactly one branch. The disjointness and
+injectivity of Branch's constructors on models then establish these derived laws:
 
 1. On returning executions, branching a value built by `from_output(x)`
-   continues with the same snapshot of x.
+   continues with the same model of x.
 2. On returning executions, branching a value built by `from_residual(r)`
-   breaks with the same snapshot of r.
+   breaks with the same model of r.
 3. Reconstructing the branch of a carrier preserves its view. Hidden
    representation fields need not be bit-for-bit identical.
 
@@ -176,11 +174,11 @@ permission outputs on these three methods. Owned permissions may be carried
 inside Self, Output and Residual and move by ordinary rules. Stronger
 preconditions cannot be added by an implementation.
 
-Snapshot equality proves a fact, never ownership. Every runtime method
+Model equality proves a fact, never ownership. Every runtime method
 must separately pass the existing resource checker. A module may explicitly
 consume its own representation under the usual rules; merely implementing
 Try grants no new way to discard a deed, duplicate a linear payload or
-move a pinned scope deed. It is not a general claim that equal snapshots
+move a pinned scope deed. It is not a general claim that equal models
 contain interchangeable resources. The laws promise neither termination,
 no-abort behavior nor absence of side effects beyond ordinary contracts;
 no optimization may erase these calls on the strength of the laws alone.
@@ -200,7 +198,7 @@ an explicit coherent impl for the designated `std::ops::Try` opts in.
 A different interface also named Try does not opt in.
 
 The standard library publishes checked pure mapping lemmas as ordinary
-`Option::try_view(s: Snap<Self>)` and `Result::try_view(s: Snap<Self>)`
+`Option::try_view(s: ModelOf<Self>)` and `Result::try_view(s: ModelOf<Self>)`
 members, outside the Try impl member lists. Each returns a proof equating
 `Self::view(s)` to the case expression in the table. Clients call these
 lemmas to recover concrete Some/Ok facts without unfolding a private view
@@ -215,11 +213,11 @@ pub enum Stop { Cancelled, Failed(u32) }
 impl<T: ?Discard> Try for Attempt<T> {
     type Output = T;
     type Residual = Stop;
-    logic fn view(s: Snap<Self>) -> TryView<Snap<T>, Snap<Stop>> {
+    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<T, Stop>> {
         match s {
-            Attempt::Done(x) => TryView::Continue(x),
-            Attempt::Cancelled => TryView::Break(Stop::Cancelled),
-            Attempt::Failed(e) => TryView::Break(Stop::Failed(e)),
+            Attempt::Done(x) => Branch::Continue(x),
+            Attempt::Cancelled => Branch::Break(Stop::Cancelled),
+            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),
         }
     }
     fn branch(self) -> Branch<T, Stop> {
@@ -246,10 +244,38 @@ not assumptions. The fixture includes this implementation and use sites
 with a changed success type. A mutation that maps Cancelled to Failed(0)
 in branch or reconstruction violates the declared view and must be rejected.
 
-The source above uses constructor notation for the logical snapshot of
+The source above uses constructor notation for the models of Branch and
 Stop inside view, not a runtime call. This is specification-level source;
-the precise snapshot elaboration and these proofs must be tested in the
+the precise model elaboration and these proofs must be tested in the
 implementation work, and unsupported diagnostics are not passing tests.
+
+### Naming the continuing proof
+
+A let binds contract results of the outermost operation only
+(`fn.contract.explicit`). For example, in `let x # known = f()?;` the
+outermost operation is `?`. It exposes one proof (`ops.try.fact`).
+Changing the number of entries in the contract of `f` cannot change
+which proof `known` names. To name both, write:
+
+```proverb
+let carrier # from_f = f();
+let x # known = carrier?;
+```
+
+Here `f` gives one proof about its result. Let `before` denote the model
+of that same carrier at entry to `branch`. Lowering evaluates the operand
+once and binds the result of the call as `let b # h = carrier.branch();`.
+The declared postcondition gives `h: @(view(before) === b)`. In the
+`Continue(x)` case, substitute the constructor for `b` using the case
+equality. Bind the resulting proof of `@(view(before) === Branch::Continue(x))`
+directly to `known`. This uses ordinary case reasoning without a proof
+hole, a second call or an additional law. Omitting `# known` leaves the
+same fact unnamed. The carrier's model suffices even when branching
+consumes a linear value.
+
+The `Break` arm exits before either `x` or `known` is bound. Neither name
+escapes the continuing scope. For a concrete `Some` or `Ok` fact use the
+standard mapping lemma with the view equality.
 
 ### Linear cleanup and joining
 
@@ -317,10 +343,11 @@ change in this PR.
 |---|---|
 | `ops.try` | `litmus-packages/try-blocks/function-propagation.accept.json`, `litmus-packages/try-blocks/plain-operand.reject.json` |
 | `ops.try.linear` | `litmus-packages/try-blocks/continue-skips-cleanup.reject.json`, `litmus-packages/try-blocks/custom-linear-output.accept.json`, `litmus-packages/try-blocks/generic-inner-leak.reject.json`, `litmus-packages/try-blocks/generic-outer-linear.accept.json`, `litmus-packages/try-blocks/inner-linear-leak.reject.json`, `litmus-packages/try-blocks/linear-residual-transfer.accept.json`, `litmus-packages/try-blocks/linear-success-transfer.accept.json`, `litmus-packages/try-blocks/outer-linear.accept.json`, `litmus-packages/try-blocks/return-skips-continuation.reject.json` |
-| `ops.try.fact` | `litmus-packages/try-blocks/false-failure-fact.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
+| `fn.contract.explicit` | `litmus-packages/try-blocks/outer-proof.accept.json`, `litmus-packages/try-blocks/outer-proof.reject.json`, `litmus-packages/try-blocks/split-proof.accept.json`, `litmus-packages/try-blocks/split-proof.reject.json` |
+| `ops.try.fact` | `litmus-packages/try-blocks/outer-proof.accept.json`, `litmus-packages/try-blocks/outer-proof.reject.json`, `litmus-packages/try-blocks/split-proof.accept.json`, `litmus-packages/try-blocks/split-proof.reject.json`, `litmus-packages/try-blocks/false-failure-fact.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
 | `ops.try.block` | `litmus-packages/try-blocks/double-wrap.reject.json`, `litmus-packages/try-blocks/empty-success.accept.json`, `litmus-packages/try-blocks/reserved-keyword.reject.json`, `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `ops.try.target` | `litmus-packages/try-blocks/missing-carrier.reject.json`, `litmus-packages/try-blocks/success-wrap.accept.json` |
-| `ops.try.residual` | `litmus-packages/try-blocks/different-error.reject.json`, `litmus-packages/try-blocks/explicit-error-map.accept.json`, `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/same-residual.accept.json` |
+| `ops.try.residual` | `litmus-packages/try-blocks/nearest-residual.accept.json`, `litmus-packages/try-blocks/nearest-residual.reject.json`, `litmus-packages/try-blocks/different-error.reject.json`, `litmus-packages/try-blocks/explicit-error-map.accept.json`, `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/same-residual.accept.json` |
 | `ops.try.control` | `litmus-packages/try-blocks/continue-skips-cleanup.reject.json`, `litmus-packages/try-blocks/loop-break-target.accept.json`, `litmus-packages/try-blocks/loop-continue-target.accept.json`, `litmus-packages/try-blocks/nested-closure-target.reject.json`, `litmus-packages/try-blocks/nested-function-target.reject.json`, `litmus-packages/try-blocks/nested-local-target.accept.json`, `litmus-packages/try-blocks/return-destination.accept.json`, `litmus-packages/try-blocks/return-is-not-block-value.reject.json`, `litmus-packages/try-blocks/return-skips-continuation.reject.json` |
 | `ops.try.trait` | `litmus-packages/try-blocks/custom-carrier.accept.json`, `litmus-packages/try-blocks/custom-linear-output.accept.json`, `litmus-packages/try-blocks/lookalike.reject.json`, `litmus-packages/try-blocks/stronger-precondition.reject.json` |
 | `gen.assoc.discard` | `litmus-packages/try-blocks/associated-discard.reject.json`, `litmus-packages/try-blocks/associated-linear.accept.json` |
@@ -328,6 +355,9 @@ change in this PR.
 | `ops.try.standard` | `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
 | `ops.try.cleanup` | `litmus-packages/try-blocks/inner-using-cleanup.accept.json`, `litmus-packages/try-blocks/outer-using-remains.reject.json` |
 | `ops.try.join` | `litmus-packages/try-blocks/outer-linear.accept.json`, `litmus-packages/try-blocks/outer-state-mismatch.reject.json` |
+| `syntax.lex.names` | `litmus-packages/try-blocks/reserved-keyword.reject.json` |
+| `syntax.expr` | `litmus-packages/try-blocks/success-wrap.accept.json` |
+| `syntax.stmt` | `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `elab.table` | `litmus-packages/try-blocks/inner-linear-leak.reject.json`, `litmus-packages/try-blocks/outer-linear.accept.json` |
 
 All rows have acceptance/rejection boundaries. Pending syntax and expected
@@ -340,7 +370,7 @@ remains rejected: its failure actually leaves the ticket's scope.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Nominal Try, associated possibly-linear Output/Residual, context-selected carrier; no GATs, blanket impls, specialization or structural opt-in |
-| Contracts, logic and proofs | Total pure view and checked runtime postconditions; exact snapshot success fact; laws add no axiom or runtime-in-logic call; function postconditions checked on propagated returns |
+| Contracts, logic and proofs | Total pure view and checked runtime postconditions; exact model success fact; laws add no axiom or runtime-in-logic call; function postconditions checked on propagated returns |
 | Ownership and permissions | Destination-sensitive cleanup; outer resources can survive; exited resources cannot leak; scope deeds stay pinned; joins and lifetime-key nonescape unchanged |
 | Erasure and runtime behavior | Erase views/proofs, retain ordinary protocol calls/cases and ordered cleanup; no rollback or panic catching |
 | Modules, compilation and caching | Interface contracts suffice for callers; view bodies remain file-opaque; check impls once, dictionary dispatch in dev and specialization in release under existing rules |

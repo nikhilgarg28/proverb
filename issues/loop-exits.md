@@ -111,3 +111,10 @@ leaves a loop only through its `gives`. `logic.facts.loop-exit` and
 `ops.match.while-let` are revised so that the negation (or the non-match)
 is known in the `else` block only. Fixture `while-let-exit` now states
 its fact in a `gives`; new reject `exit-fact-dropped`.
+
+### 2026-12-15, PR #242, owner review of the migration
+
+Share common facts at loop exits with ordinary joins when practical.
+Use explicit guarantees alone if sharing costs too much to implement
+or compile. Keep iteration invariants explicit.
+See [decision 11](m1-owner-decisions.md).

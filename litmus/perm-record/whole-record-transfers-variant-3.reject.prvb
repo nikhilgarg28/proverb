@@ -1,0 +1,118 @@
+//~ question: Do whole-record transfers follow runtime control flow, and is it rejected when `break` is written as `continue`?
+//~ spec: perm.record, elab.join
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Fungible as Agreement, Asset, Share};
+
+#[derive(Phantom, !Discard)]
+struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
+    count: Nat,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
+    evidence: @(count === 42),
+}
+
+impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
+    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
+        let first = value.evidence;
+        let second = other.evidence;
+
+        _
+    }
+}
+
+impl Piece {
+    logic fn valid_split() -> @(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))) {
+        prove!(_) by |g: Goal| g.open(names!(Piece::valid)).check()
+    }
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+fn main() -> u32 {
+    let (key, owned) = Share::create(
+        Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
+    );
+    let (owned, second) = Share::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
+    let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
+    let repeated = CapturedRight::same(snap!(value), snap!(value));
+    let carried # {returned: carried_right} = return_from_branch<Piece, key>(42, true) #{owned: other};
+    let answer = drain_in_branches<Piece, key>(carried, true) #{owned: carried_right};
+    drain_on_exit<Piece, key>() #{owned: value};
+    answer
+}
+#[attr(Erase)] fn drain_right<R: ?Discard + Charter, key: Asset<R>>()
+    needs(owned: CapturedRight<R, key>)
+{
+    let CapturedRight { e, et, count, owned: share, evidence } = owned;
+    let valid = Share::validate(&share);
+}
+
+fn drain_in_branches<R: ?Discard + Charter, key: Asset<R>>(
+    answer: u32,
+    left: bool,
+) -> u32
+    needs(owned: CapturedRight<R, key>)
+{
+    if left {
+        drain_right<R, key>() #{owned: owned};
+    } else {
+        drain_right<R, key>() #{owned: owned};
+    }
+    answer
+}
+
+fn drain_on_exit<R: ?Discard + Charter, key: Asset<R>>() //~ error[P0200]: a loop iteration must preserve the shares held at its start
+    needs(owned: CapturedRight<R, key>)
+{
+    loop {
+        drain_right<R, key>() #{owned: owned};
+        continue;
+    }
+}
+
+fn return_from_branch<R: ?Discard + Charter, key: Asset<R>>(answer: u32, early: bool) -> u32
+    needs(owned: CapturedRight<R, key>)
+    gives(returned: CapturedRight<R, key>)
+{
+    if early { return answer; }
+    answer
+}

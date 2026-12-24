@@ -1,0 +1,7 @@
+//~ question: Is a nested constructor kept from being read as a fresh binding (a program with `read`)?
+//~ spec: ops.pat.forms, ops.pat.bind
+
+prop One() { Intro(n: Nat) => { n === n } }
+        logic fn read(h: @One()) -> @(0 === 0) {
+            match h { One::Intro(None) @ fact => _ } //~ error[P0200]: expected `Nat`, found `Option<_>`
+        }

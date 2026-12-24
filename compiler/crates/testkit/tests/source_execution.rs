@@ -1,0 +1,790 @@
+//! The same checked source program runs under both representation
+//! policies, with and without optimization, on each native backend.
+#[path = "common/source.rs"]
+mod source;
+
+fn assert_source_returns_42(text: &str) {
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn explicit_models_execute_in_both_profiles_and_all_backends() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
+}
+
+/// What a fact fixes a run-time number to is read into products and
+/// predicates, as it is for a logical variable.
+#[test]
+fn a_known_run_time_number_is_read_into_the_facts() {
+    assert_source_returns_42(include_str!("source-runs/known-run-time-numbers.prvb"));
+}
+
+#[test]
+fn an_inherent_implementation_can_ask_more_than_its_type() {
+    assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
+}
+
+#[test]
+fn a_loop_indexes_beside_its_counter() {
+    assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
+}
+
+#[test]
+fn a_shared_accessor_yields_the_chosen_move_only_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn an_if_with_a_large_condition_is_read_by_its_condition() {
+    assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
+}
+
+#[test]
+fn biconditional_contracts_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
+}
+
+#[test]
+fn nested_field_reborrows_update_the_original_storage_across_a_call() {
+    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
+}
+
+#[test]
+fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-proofs.prvb"));
+}
+
+#[test]
+fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-loops.prvb"));
+}
+
+#[test]
+fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
+}
+
+#[test]
+fn using_blocks_keep_their_effects_and_return_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
+}
+
+#[test]
+fn block_conditions_are_distinct_from_their_branches() {
+    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
+}
+
+#[test]
+fn consuming_a_generic_record_proves_the_extracted_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
+}
+
+#[test]
+fn sibling_tag_matches_keep_guard_order_across_payloads() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}
+
+#[test]
+fn a_matches_anywhere_in_a_condition_tells_both_sides_what_it_came_to() {
+    assert_source_returns_42(include_str!("source-runs/matches-conditions.prvb"));
+}
+
+#[test]
+fn a_matches_in_a_condition_states_no_more_than_it_came_to() {
+    for (body, code) in [
+        (
+            "if matches!(o, Option::Some(k) if k < 5) { prove!(matches!(o, Option::Some(k) if k < 4)); }",
+            "P0312",
+        ),
+        (
+            "if !matches!(o, Option::Some(k) if k < 5) { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 && matches!(o, Option::Some(_)) { } else { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 || matches!(o, Option::Some(_)) { prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if matches!(o, Option::Some(_)) { o = Option::None; prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "while matches!(o, Option::Some(_)) { break; } prove!(!matches!(o, Option::Some(_)));",
+            "P0312",
+        ),
+        // a binding by reference holds the value while the guard runs
+        (
+            "if n > 1 && matches!(o, Option::Some(k) if { o = Option::None; k < 5 }) { }",
+            "P0307",
+        ),
+    ] {
+        let source =
+            format!("use std::option::Option;\nfn f(mut o: Option<u32>, n: u32) {{ {body} }}");
+        assert_eq!(first_code(&source), code, "{source}");
+    }
+}
+
+#[test]
+fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
+}
+
+#[test]
+fn guarded_ticket_moves_only_on_success() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
+}
+#[test]
+fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-join.prvb"));
+}
+
+#[test]
+fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-forks.prvb"));
+}
+
+#[test]
+fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-exports.prvb"));
+}
+
+#[test]
+fn character_models_and_arm_proofs_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
+}
+#[test]
+fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-joins.prvb"));
+}
+
+#[test]
+fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-conditional-proofs.prvb"
+    ));
+}
+#[test]
+fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-historical-proofs.prvb"
+    ));
+}
+
+#[test]
+fn earlier_values_are_read_before_a_later_operand_mutates_the_place() {
+    assert_source_returns_42(
+        r#"
+struct Pair { second: u32, first: u32 }
+fn reset(x: &mut u32) -> u32 { x = 100; 2 }
+fn consume(x: u32, y: u32) -> bool { x == 40 && y == 2 }
+fn main() -> u32 needs(Abort) {
+    let mut x = 40u32;
+    assert(consume(x, reset(&mut x)));
+    x = 40;
+    let p = Pair { first: x, second: reset(&mut x) };
+    assert(p.first == 40 && p.second == 2);
+    x = 40;
+    let a = [x, reset(&mut x)];
+    assert(a[0] == 40 && a[1] == 2);
+    x = 40;
+    let (before, after) = (x, reset(&mut x));
+    assert(before == 40 && after == 2 && x == 100);
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_shared_accessor_uses_its_slice_offset_and_extent() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-slice-element.prvb"
+    ));
+}
+
+#[test]
+fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
+    ));
+}
+
+#[test]
+fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/standard-aggregate-fields.prvb"
+    ));
+}
+
+#[test]
+fn capture_scalars_and_field_models_before_matching() {
+    for text in [
+        include_str!("../../elab/tests/scalar-arm-bindings.prvb"),
+        include_str!("../../elab/tests/shared-match-field.prvb"),
+        include_str!("../../elab/tests/generic-field-holds.prvb"),
+        include_str!("../../elab/tests/indexed-match-holds.prvb"),
+        include_str!("../../elab/tests/common-match-return.prvb"),
+        include_str!("../../elab/tests/exclusive-field-model.prvb"),
+        // `mach.assign` through a split tuple and a unit place
+        include_str!("../../elab/tests/replace-split-tuple.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn pass_runtime_proof_inputs_and_transitive_requirements() {
+    for text in [
+        include_str!("../../elab/tests/runtime-proof-input.prvb"),
+        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn erase_concrete_and_recursive_trait_evidence() {
+    for text in [
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-member-certificates.prvb"),
+        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
+        include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
+        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-member.prvb"),
+        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
+        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
+        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
+    ] {
+        proverb_testkit::checked::with_program(
+            text,
+            proverb_target::Target::host(),
+            |checked, _| {
+                assert!(
+                    checked
+                        .program()
+                        .definitions
+                        .iter()
+                        .any(|def| def.name.contains("example::")),
+                    "{text}"
+                );
+            },
+        )
+        .unwrap();
+        assert_source_returns_42(text);
+    }
+}
+
+/// A logic fn with a measure opens at a value read from a run-time place,
+/// also one that a loop has written.
+#[test]
+fn a_measured_logic_fn_opens_at_run_time_values() {
+    assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
+#[test]
+fn select_the_first_matching_borrowed_payload() {
+    for text in [
+        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn owned_abort_crosses_joins_and_loop_edges() {
+    assert_source_returns_42(
+        r#"
+fn main() -> u32 needs(Abort) {
+    let mut again = true;
+    loop {
+        if again {
+            again = false;
+            let before_continue = false || again;
+            continue;
+        }
+        assert(!again && true);
+        break;
+    }
+    assert(true && true);
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn logical_associated_types_erase_after_source_witnesses_are_checked() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/logical-associated-witness.prvb"
+    ));
+}
+
+#[test]
+fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
+}
+
+#[test]
+fn record_snapshots_and_enum_snapshot_signatures_erase() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/aggregate-snapshot-witness.prvb"
+    ));
+}
+
+#[test]
+fn concrete_entry_snapshots_erase_in_each_compile_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
+}
+
+#[test]
+fn aggregate_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-struct-models.prvb"));
+}
+
+#[test]
+fn enum_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-enum-models.prvb"));
+}
+
+#[test]
+fn signed_generic_models_execute_in_both_profiles_and_all_backends() {
+    source::compare(
+        include_str!("../../elab/tests/generic-signed-models.prvb"),
+        "returns -42",
+        false,
+    );
+}
+
+#[test]
+fn checked_snapshot_signatures_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
+}
+
+#[test]
+fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn facts_that_a_proof_does_not_need_do_not_slow_it() {
+    assert_source_returns_42(include_str!("source-runs/many-conditional-facts.prvb"));
+}
+
+#[test]
+fn a_match_on_two_enums_proves_each_answer() {
+    assert_source_returns_42(include_str!("source-runs/match-on-two-enums.prvb"));
+}
+
+#[test]
+fn a_loop_to_a_computed_end_indexes_a_slice() {
+    assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
+}
+
+#[test]
+fn a_tuple_type_names_a_local() {
+    assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
+}
+
+#[test]
+fn generic_while_conditions_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
+}
+
+#[test]
+fn a_supertrait_at_two_arguments_reaches_each_implementation() {
+    assert_source_returns_42(include_str!("source-runs/supertrait-at-two-arguments.prvb"));
+}
+
+#[test]
+fn erased_member_calls_select_the_override_or_default() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-member.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let (head, implementation) = source.split_once("impl CertifyDeed for bool {").unwrap();
+    let (body, main) = implementation.split_once("\n}\n").unwrap();
+    let (_, proof) = body.split_once("-> @(R::valid(stake))").unwrap();
+    let default = head.replace(
+        "-> @(R::valid(stake));",
+        &format!("-> @(R::valid(stake)){proof}"),
+    ) + "impl CertifyDeed for bool {}\n"
+        + main;
+    assert!(default.contains("impl CertifyDeed for bool {}"));
+    for program in [&source, &default] {
+        let generic = program
+            .replace(
+                "fn main() -> u32 {",
+                "fn certify<S: CertifyDeed>() -> u32 {",
+            )
+            .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
+            + "\nfn main() -> u32 { certify<bool>() }";
+        let relay = program.replace(
+            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
+            "certify<bool, Piece, key, e>(&share)",
+        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
+        for call in [program, &generic, &relay] {
+            source::compare_with(call, "returns 42", false, |ir| {
+                assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+            });
+        }
+    }
+}
+
+/// A projection declared `Copy` is copied, not moved, when a generic body
+/// uses it twice, and a tuple of it ends with no drop (`gen.assoc.copy`).
+#[test]
+fn a_copy_projection_used_twice_in_a_generic_body_runs() {
+    assert_source_returns_42(
+        "trait Mint { type Out: Copy; fn make(&self) -> Out; } \
+         struct Booth { next: u32 } \
+         impl Mint for Booth { type Out = u32; fn make(&self) -> u32 { self.next } } \
+         fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) } \
+         fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
+    );
+}
+
+/// `rem_once` agrees with `%` below twice the divisor, on every unsigned
+/// type. Its contract says so, and is enough to index with the result.
+#[test]
+fn a_remainder_by_one_subtraction_is_the_remainder() {
+    assert_source_returns_42(include_str!("source-runs/rem-once.prvb"));
+}
+
+/// The natural of an `Int` is what its own proof says it is, whatever bound
+/// the scope has.
+#[test]
+fn an_integer_passed_as_a_natural_is_that_number() {
+    assert_source_returns_42(include_str!("source-runs/naturals-of-integers.prvb"));
+}
+
+/// It is that number and no other: each bound is exact.
+#[test]
+fn an_integer_passed_as_a_natural_is_no_other_number() {
+    let callee = "logic fn f(x: Nat, y: Nat, h: @(x === y)) -> Nat { x }\n";
+    for source in [
+        "logic fn g(a: Nat, b: Nat, h: @(b <= a)) -> Nat { f(a - b, a - b + 1, _) }",
+        "logic fn g(z: Int, h: @(0 <= z)) -> Nat { f(z, 0, _) }",
+        "logic fn g(z: Int) -> Nat { f(z, z, _) }",
+        "logic fn g(a: Nat) -> Nat { f(a - 1, a - 1, _) }",
+    ] {
+        let report = proverb_testkit::litmus::report(&format!("{callee}{source}"));
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
+    assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
+}
+
+#[test]
+fn a_value_of_the_logic_is_assigned_as_a_proof_is() {
+    assert_source_returns_42(include_str!(
+        "source-runs/values-of-the-logic-assigned.prvb"
+    ));
+}
+
+#[test]
+
+fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
+    assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
+}
+
+#[test]
+fn a_fact_about_a_variable_tells_what_it_says_of_its_definition() {
+    assert_source_returns_42(include_str!("source-runs/linear-definitions.prvb"));
+}
+
+#[test]
+fn linear_solves_the_equations_of_many_steps() {
+    assert_source_returns_42(include_str!("source-runs/linear-many-steps.prvb"));
+}
+
+/// A loop unrolled by hand names every step, and each is one more unknown for
+/// `linear`, up to its limit of 64.
+#[test]
+fn linear_follows_sixty_named_steps() {
+    let steps: String = (0..60)
+        .map(|k| format!("let i{} = i{k} + 1; ", k + 1))
+        .collect();
+    assert_source_returns_42(&format!(
+        "fn walk(i0: u32, n: u32) -> (r: u32) needs(@(i0 + 60 < n)) gives(@(r < n)) {{ {steps} i60 }}
+         fn main() -> u32 {{ walk(2, 100).wrapping_sub(20) }}"
+    ));
+}
+
+/// A definition adds only what it says: the bound is exact, and a variable
+/// says nothing of the value that another one with its name had.
+#[test]
+fn a_fact_about_a_variable_tells_no_more_than_its_definition() {
+    for source in [
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; if q < 7 { prove!(v < 5); } }",
+        "fn f(v: u32) { let h = v / 2; if h >= 7 { prove!(v >= 15); } }",
+        "fn f(v: i32) needs(@(-100 < v), @(v < 100)) { let q = v + 1; prove!(q < 100); }",
+        "fn f(v: u32) needs(@(v < 100)) { let mut q = v + 1; q = 3; if q < 7 { prove!(v < 7); } }",
+        "fn f(v: u32) needs(@(v < 100)) { let q = v + 1; let q = 3u32; if q < 7 { prove!(v < 7); } }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_disequality_no_proof_takes_uses_up_no_split() {
+    assert_source_returns_42(include_str!("source-runs/linear-unequal.prvb"));
+}
+
+/// A `!=` fact excludes one value and no other, and at most three are used.
+#[test]
+fn a_disequality_excludes_only_its_value() {
+    for source in [
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28)) { prove!(i < n); }",
+        "fn f(i: u32, n: u32) needs(@(i <= n), @(i != 7), @(i != n)) { prove!(i + 1 < n); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 2)) { prove!(2 <= i); }",
+        "fn f(i: u32) needs(@(i != 0), @(i != 1), @(i != 2), @(i != 3)) { prove!(4 <= i); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_search_reads_no_more_than_the_slice_it_borrows() {
+    assert_source_returns_42(include_str!("source-runs/slice-search.prvb"));
+}
+
+/// A use of a place that holds no value says so, whatever the use is
+/// (`values.local`, `values.element.move`): the program is at fault, and not
+/// the compiler.
+#[test]
+fn a_use_of_a_place_with_no_value_says_so() {
+    const TYPES: &str = "enum E { A(u64), B }
+        struct N { k: u64 }
+        struct S { a: u64, b: [N; 2] }
+        fn read(x: &u64) { }
+        fn write(x: &mut u64) { }
+        fn all(x: &[u64]) { }
+        fn eat(x: [N; 2]) { }
+        fn fold(x: E) { }";
+    // of a type that is `Copy`, whose value is never moved out
+    for (ty, uses) in [
+        (
+            "u64",
+            &["read(&s);", "write(&mut s);", "let t = &s;"] as &[&str],
+        ),
+        (
+            "[u64; 2]",
+            &[
+                "s[0] = 5;",
+                "s[0] += 1;",
+                "let y = s[0];",
+                "read(&s[0]);",
+                "let t = &mut s[0];",
+                "all(&s[0..1]);",
+                "let t = &s;",
+                "let n = s.len();",
+                "if n > 3 { s = [1, 2]; } let y = s[0];",
+            ],
+        ),
+        (
+            "[[u64; 2]; 2]",
+            &["s[0][1] = 5;", "s[0] = [1, 2];", "let y = s[0][1];"],
+        ),
+        ("(u64, [u64; 2])", &["let y = s.0;", "s.1[0] = 5;"]),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(n: u64) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0303", "{ty}: {body}");
+        }
+    }
+    // of any other type: moved out, or never given
+    for (ty, uses) in [
+        (
+            "[N; 2]",
+            &[
+                "s[0] = N { k: 1 };",
+                "let n = s.len();",
+                "s = v; eat(s); let y = s[0].k;",
+                "s = v; eat(s); let t = &s;",
+            ] as &[&str],
+        ),
+        (
+            "S",
+            &[
+                "let y = s.a;",
+                "s.b[0].k = 5;",
+                "let t = &s;",
+                "read(&s.a);",
+            ],
+        ),
+        (
+            "E",
+            &[
+                "match s { E::A(x) => { }, E::B => { } }",
+                "if let E::A(x) = &s { }",
+                "s = E::B; fold(s); if matches!(s, E::B) { }",
+            ],
+        ),
+    ] {
+        for body in uses {
+            let source = format!("{TYPES} fn f(v: [N; 2]) {{ let mut s: {ty}; {body} }}");
+            assert_eq!(first_code(&source), "P0310", "{ty}: {body}");
+        }
+    }
+    let partly = format!("{TYPES} fn f(s: S) {{ eat(s.b); let t = &s; }}");
+    assert_eq!(first_code(&partly), "P0304");
+}
+
+fn first_code(source: &str) -> String {
+    let report = proverb_testkit::litmus::report(source);
+    let error = report.all().next().expect(source);
+    error.code.to_string()
+}
+
+#[test]
+fn a_trait_s_logic_fn_takes_the_snapshot_of_a_struct_or_enum() {
+    assert_source_returns_42(include_str!("source-runs/law-over-snapshot.prvb"));
+}
+
+#[test]
+fn array_fills_store_the_value_in_every_element() {
+    assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
+}
+
+#[test]
+fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
+    assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
+}
+
+#[test]
+fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
+    assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
+
+#[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
+}
+
+#[test]
+fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
+    assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
+}
+
+/// `h` proves what the `matches!` says, and nothing of a local that has the
+/// name of a binding.
+#[test]
+fn a_named_matches_states_no_more_than_its_guard() {
+    for (condition, body, code) in [
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "let g: @(matches!(o, Option::Some(n) if n < 4)) = h;",
+            "P0200",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "prove!(k < 5);",
+            "P0312",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "} else { let g: @(!matches!(o, Option::Some(_))) = h;",
+            "P0200",
+        ),
+        ("matches!(o, Option::Some(k) if small(k))", "", "P0300"),
+    ] {
+        let source = format!(
+            "use std::option::Option;\nfn small(x: u32) -> bool {{ x < 5 }}\nfn f(o: Option<u32>, k: u32) {{ if h: {condition} {{ {body} }} }}"
+        );
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn an_assert_form_stops_the_program_unless_its_condition_holds() {
+    let source = include_str!("source-runs/assert-form.prvb");
+    assert_source_returns_42(source);
+    for (call, failing) in [
+        ("&xs[0usize..3usize], 2usize", "&xs[0usize..3usize], 0usize"),
+        ("&xs[0usize..3usize], 2usize", "&xs[0usize..3usize], 3usize"),
+        ("either(9u32, 1u32)", "either(9u32, 3u32)"),
+        ("neither(4u32, 5u32)", "neither(4u32, 2u32)"),
+    ] {
+        let failing = source.replace(call, failing);
+        assert_ne!(failing, source);
+        source::compare(&failing, "aborts", false);
+    }
+}
+
+/// What follows `assert!(c)` knows what `c` came to and no more, and the form
+/// needs the authority to stop the program (`builtin.assert`, `ops.abort`).
+#[test]
+fn an_assert_form_proves_only_its_condition() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) needs(&Abort) { assert!(a < 3 || b < 3); prove!(a < 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) needs(&Abort) { let mut a = a; assert!(a < 3 && b < 3); a = 9; prove!(a < 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, c: bool) needs(&Abort) { if c { assert!(a < 3); } prove!(a < 3); }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { assert!(a < 3); }", "P0224"),
+        ("fn f(a: u32) needs(&Abort) { assert!(a); }", "P0200"),
+        ("fn f(a: u32) needs(&Abort) { assert!(a === 3); }", "P0213"),
+        (
+            "fn f(a: u32) needs(&Abort) { assert!(a < 3, \"small\"); }",
+            "P0300",
+        ),
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
+fn a_loop_s_exit_knows_what_its_condition_came_to() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
+}
+
+/// What a loop's exit knows of its condition is about the values the
+/// condition read, and is known only where every exit knows it
+/// (`logic.facts.loop-exit`, `logic.version`).
+#[test]
+fn a_loop_s_exit_knows_only_its_condition() {
+    const SMALL: &str = "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) { x < 7 }\n";
+    const AT: &str = "fn f(xs: &[u32]) needs(@(0 < xs.len())) { let mut at = 0usize; \
+        let mut h: @(at < xs.len()) = _; while xs[at] != 7 { at = 0; h = _; } ";
+    for source in [
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ if v == 9 {{ break; }} v = 0; }} prove!(v < 7); }}"
+        ),
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ v = 0; }} v = 9; prove!(v < 7); }}"
+        ),
+        format!("{AT}at = 0; h = _; prove!(xs[at] === 7); }}"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}

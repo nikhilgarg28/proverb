@@ -32,6 +32,10 @@ shrinks. `cargo xtask messages --record` rewrites it.
 
 ## A page
 
+A page for a diagnostic specific to Chapter 13 adds a line
+`- **Pipeline:** Chapter 13` after the title. The example runner then
+uses the same declaration checks, elaborator and growth rule as that path.
+
 ````markdown
 # P0207: an integer literal that is not a value of its type
 

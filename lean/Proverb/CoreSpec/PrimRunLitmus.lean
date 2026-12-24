@@ -51,13 +51,13 @@ def RunCase.result (t : RunCase) : Place KTm KTy × Ty :=
 def RunCase.program (P : Program) (t : RunCase) : Program :=
   let call : RVal KTm KTy := .call { callee := .fn "op" } (t.args.map .val) [] [] []
   let (res, resTy) := t.result
-  -- With a second operation, `s := op2(move r)` and `s` is the result.
+  -- With a second operation, `s := op2(r)` and `s` is the result.
   let (res, resTy, wrap, nextFns) : Place KTm KTy × Ty × (S → S) × List (String × KernelLitmus.Sig) :=
     match t.next with
     | none => (res, resTy, id, [])
     | some (op2, r2) =>
       (loc "s", r2, fun k => .var "s" r2 (.assign (loc "s")
-        (.call { callee := .fn "op2" } [.val (.move (loc "r"))] [] [] []) k),
+        (.call { callee := .fn "op2" } [.val (if isCopy P t.ret then .copy (loc "r") else .move (loc "r"))] [] [] []) k),
        [("op2", primSig op2 [t.ret] r2)])
   let (mainRet, body) : Ty × S := match t.want with
     | none => (resTy, .var "r" t.ret (.assign (loc "r") call (wrap (.ret (.copy res) []))))
@@ -238,7 +238,14 @@ def wideUnaryCases : List RunCase :=
     want := wide (-(2 ^ 64) - 1) true },
   unary "a wrapping conversion of a u128 to u32" (.convert .wrapping) u128 u32 (int (2 ^ 64 + 7) 128 false)]
 
-def cases : List RunCase := shiftCases ++ bitsCases ++ wideUnaryCases ++
+/-- Exercise the representation, including a NaN payload and signed zero. -/
+def floatCases : List RunCase :=
+  [(32, 0x7fc01234), (64, 0x8000000000000000)].map fun (w, bits) =>
+    let t := CTy.int w false false
+    { name := s!"f{w} bits round trip", op := .floatBits, ins := [t], ret := .float w,
+      args := [int bits w false], next := some (.floatBits, t), want := some (int bits w false) }
+
+def cases : List RunCase := floatCases ++ shiftCases ++ bitsCases ++ wideUnaryCases ++
   overflowing (arith "an overflowing addition that fits" .add .wrapping u8 8 false 100 27) ++
   overflowing (arith "an overflowing addition past the maximum" .add .wrapping u8 8 false 200 100) ++
   overflowing (arith "an overflowing subtraction below zero" .sub .wrapping u8 8 false 3 5) ++

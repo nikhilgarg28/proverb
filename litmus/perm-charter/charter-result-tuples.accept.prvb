@@ -1,0 +1,33 @@
+//~ question: Do charter result tuples keep logical dependencies?
+//~ spec: perm.charter, perm.tuple
+//~ rfc: 0080
+
+use std::perm::{Asset, Charter, Share as Permission};
+
+#[attr(Erase)] fn forward<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, share: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
+    let (saved_asset, n, saved_deed, proof) = bundle<R>(asset, value, share);
+    confirm<R>(saved_asset, value, &saved_deed, n, proof);
+    (saved_asset, n, saved_deed, proof)
+}
+
+#[attr(Erase)] fn bundle<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, share: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
+    (asset, 7, share, _)
+}
+
+#[attr(Erase)] fn confirm<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, share: &Permission<R, asset, value>, n: Nat, fixed: @(n === 7)
+) {}
+
+#[attr(Erase)] fn tail<R: ?Discard + Charter>(
+    asset: Asset<R>, value: R, share: Permission<R, asset, value>
+) -> (at: Asset<R>, number: Nat, share: Permission<R, at, value>, fixed: @(number === 7)) {
+    forward<R>(asset, value, share)
+}
+
+fn main() -> u32 { 42 }
+
+//~ run: main() => 42

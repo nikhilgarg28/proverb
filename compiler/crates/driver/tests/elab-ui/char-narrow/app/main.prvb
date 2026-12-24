@@ -1,0 +1,1 @@
+fn narrow(c: char) -> u8 { c as u8 }

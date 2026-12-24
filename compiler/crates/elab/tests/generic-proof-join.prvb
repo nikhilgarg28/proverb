@@ -1,15 +1,15 @@
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn choose<T: Copy>(x: T, y: T, branch: bool) -> T {
     let result = if branch { x } else { y };
     let old = result;
     let h: @(same<ModelOf<T>>(old,old)) = {
-        rewrite same<ModelOf<T>>(old,old) => (old === old) using prove!(same<ModelOf<T>>(old,old) === unfold!(same<ModelOf<T>>(old,old)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(same)).check()
     };
     let result = identity<T>(result);
     prove(same<ModelOf<T>>(old,result));

@@ -1,0 +1,16 @@
+{
+  "question": "Does `as` convert f64 to f32, which may round?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn narrow(x: f64) -> f32 { x as f32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`as` converts"
+  }
+}

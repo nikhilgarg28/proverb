@@ -1,0 +1,19 @@
+//~ question: Is reading a cell after its value is taken rejected?
+//~ spec: heap.grant
+//~ rfc: 0082
+
+use std::heap::{alloc, free, init, take, Grant, New, Heap};
+use std::perm::Abort;
+
+struct Point { x: u32, y: u32 }
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
+    let g = init(p, g, Point { x: 1, y: 2 });
+    let (v, g) = take(p, g);
+    let n = g.get(p).x; //~ error[P0312]: cannot prove
+    free(p, g, b);
+    n + v.y
+}
+
+//~ if-run: reads a cell whose value has moved out; its bytes no longer stand for a `Point`

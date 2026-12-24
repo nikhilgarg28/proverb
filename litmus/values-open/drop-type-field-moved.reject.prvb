@@ -1,0 +1,11 @@
+//~ question: Can a field be moved out of a local whose type implements `Drop`, and never put back?
+//~ spec: values.open.owned, core.check.return
+
+struct Name { len: u32 }
+struct File { name: Name, fd: u32 }
+
+impl Drop for File {
+    fn drop(&mut self) { }                                   // closes `fd`
+}
+
+fn name(f: File) -> Name { f.name } //~ error[P0304]: ends here with a field moved out

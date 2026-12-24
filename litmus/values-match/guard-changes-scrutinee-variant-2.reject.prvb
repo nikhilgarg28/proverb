@@ -1,0 +1,9 @@
+//~ question: Is a guard that changes what its match tests rejected (a program with `read`, `choose`)?
+//~ spec: ops.match.order, values.match.place
+
+
+        #[derive(!Discard)] enum Ticket { Seat(u32), Row(u32) }
+        fn read(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => n } }
+        fn choose(t: Ticket, take: bool) -> u32 {
+            match t { Ticket::Seat(mut n) if { n = 42; take } => n, _ => read(t) } //~ error[P0243]: a guard cannot change `n`
+        }

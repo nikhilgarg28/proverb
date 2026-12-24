@@ -21,9 +21,11 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
+            /// All token and node kinds in tag order, including recovery kinds.
+            pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
+
             pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-                const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
-                ALL.get(usize::from(tag)).copied()
+                Self::ALL.get(usize::from(tag)).copied()
             }
 
             /// The keyword a word is, if it is one.
@@ -169,6 +171,7 @@ kinds! {
         Type "type",
         Union "union",
         Using "using",
+        Try "try",
         Where "where",
         While "while",
     }
@@ -309,6 +312,7 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        TryBlockExpr,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,
@@ -320,6 +324,9 @@ kinds! {
         ProveExpr,
         UnfoldExpr,
         AssumeExpr,
+        DecideExpr,
+        // `names!(f, ..)`: what a strategy may use
+        NamesExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,
@@ -343,9 +350,10 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
-        ComputeProof,
         NamedPerms,
         PermEntry,
+        CaptureList,
+        Capture,
     }
 }
 

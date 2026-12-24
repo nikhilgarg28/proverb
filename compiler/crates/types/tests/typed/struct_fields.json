@@ -3,7 +3,8 @@
   "paths": [
     "struct_fields::Small"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "struct_fields",
   "node": 1,
   "tys": [
     {
@@ -56,6 +57,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -89,7 +91,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -98,7 +101,8 @@
   "paths": [
     "struct_fields::Credits"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "struct_fields",
   "node": 31,
   "tys": [
     "nat"
@@ -106,6 +110,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -120,7 +125,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -130,7 +136,8 @@
     "struct_fields::Ticket",
     "struct_fields::Credits"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "struct_fields",
   "node": 56,
   "tys": [
     {
@@ -193,6 +200,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -237,7 +245,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }
@@ -246,7 +255,8 @@
   "paths": [
     "struct_fields::Flag"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "struct_fields",
   "node": 96,
   "tys": [
     "bool",
@@ -296,6 +306,7 @@
   ],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -329,7 +340,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "struct_fields"
     }
   }
 }

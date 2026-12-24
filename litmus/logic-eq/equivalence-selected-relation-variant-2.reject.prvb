@@ -1,0 +1,25 @@
+//~ question: Does logical equivalence call the selected relation, and is it rejected when `Flag::equiv(a,b)` is written as `a === b`?
+//~ spec: logic.eq.equiv
+
+use std::proof::Goal;
+
+
+        use std::logical::PartialEquiv;
+        #[derive(Logical, Copy)]
+        enum Flag { On, Off }
+        impl PartialEquiv for Flag {
+            logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
+            logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            }
+            logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
+            }
+        }
+        logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(a === b) { h } //~ error[P0312]: this proof could not be checked against the declared result
+        logic fn apart(a: Flag, b: Flag, h: @(a != b)) -> @(!Flag::equiv(a,b)) { h }
+        logic fn generic<T: Logical + Copy + PartialEquiv>(a:T,b:T,h:@(a == b))->@(T::equiv(a,b)) { h }
+        logic fn related<T: Logical + Copy + PartialEquiv>(a:T,b:T)->Prop { a == b }
+        logic fn natural(a: Nat, b: Nat) -> Prop { related<Nat>(a,b) }
+        logic fn flags(a: Flag, b: Flag) -> Prop { related<Flag>(a,b) }
+    

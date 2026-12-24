@@ -1,0 +1,16 @@
+{
+  "question": "Does the prelude make Phantom importable from std::mem?",
+  "spec": [
+    "mod.prelude",
+    "mod.std.builtin"
+  ],
+  "rfc": "0083",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Phantom as Ghost;\n\nfn by_name<T: Phantom>(x: T) -> T { x }\nfn by_path<T: Ghost>(x: T) -> T { by_name<T>(x) }\nfn main() { by_path<()>(()); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the module `std::mem` declares no `Phantom`"
+  }
+}

@@ -1,0 +1,33 @@
+//~ question: Does an integer `max` use the primitive comparison's certificate (a program with `Order`, `below`, `refl`)?
+//~ spec: ops.compare.chain, fn.contract.return
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+trait Order {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));
+    fn compare(a: &Self, b: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a))));
+}
+impl Order for u32 {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        a <= b
+    }
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::below)).check()
+    }
+    fn compare(a: &u32, b: &u32) -> (r: bool)
+        gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
+        let known: @(Self::below(a,b) <==> (a <= b)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        let known2: @(Self::below(b,a) <==> (b <= a)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        b <= a //~ error[P0312]: no fact in scope proves what this needs
+    }
+}
+fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::below(a,r) && T::below(b,r))) {
+    if <T as Order>::compare(&a,&b) { b } else { a }
+}
+fn main() -> u32 {
+    if max<u32>(0,0) == 0 && max<u32>(7,42) == 42 && max<u32>(42,7) == 42
+        && max<u32>(4294967295,42) == 4294967295
+        && max<u32>(42,4294967295) == 4294967295 { 42 } else { 0 }
+}

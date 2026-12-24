@@ -1,0 +1,10 @@
+//~ question: Does a C type name of std::ffi match the header's C spelling?
+//~ spec: trust.import.types
+//~ rfc: 0079
+
+use std::ffi::c_longlong;
+use "stdlib.h" {
+    trusted "C standard: llabs" fn llabs(n: c_longlong) -> c_longlong;
+}
+
+fn main() {}

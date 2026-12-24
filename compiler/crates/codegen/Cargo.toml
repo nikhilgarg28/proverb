@@ -8,3 +8,6 @@ publish.workspace = true
 proverb-core = { path = "../core" }
 proverb-erase = { path = "../erase" }
 proverb-target = { path = "../target_config" }
+proverb-work = { path = "../work" }
+blake3 = "1"
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }

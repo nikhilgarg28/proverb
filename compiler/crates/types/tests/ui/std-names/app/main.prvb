@@ -1,0 +1,15 @@
+// The compiler finds std's `Drop` by its language item, not by its
+// name: a program's own trait named `Drop` is an ordinary trait, so a
+// `Copy` type may implement it.
+trait Drop { fn drop(&mut self); }
+
+#[derive(Copy)]
+struct Point { x: u32 }
+
+impl Drop for Point { fn drop(&mut self) {} }
+
+fn main() {
+    let mut p = Point { x: 1u32 };
+    p.drop();
+    for i in 0u32..3u32 { p.x = i; }
+}

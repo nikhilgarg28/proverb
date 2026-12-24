@@ -1,0 +1,58 @@
+check	kernel proofs, a needs proof at a call
+dict_of<Wrap<Pair>>	trait members, a generic implementation's witness from its parameter's, at an instance
+fresh_tag	kernel proofs, a call binds a logical result the result's type names
+is	primitive operations, a char before another compares less
+is	primitive operations, a count of a negative value's ones counts its two's complement bits
+is	primitive operations, a count of ones counts the one bits
+is	primitive operations, a count of zeros counts the zero bits of the width
+is	primitive operations, a proved conversion from u16 to i8 keeps the value
+is	primitive operations, a proved narrowing conversion from i16 to i8 keeps a negative value
+is	primitive operations, a proved narrowing conversion from u16 to u8 keeps the value
+is	primitive operations, a proved negation of a negative value
+is	primitive operations, a proved negation of the maximum
+is	primitive operations, a proved signed division by a negative divisor
+is	primitive operations, a proved signed division of the minimum by one
+is	primitive operations, a proved signed division truncates toward zero
+is	primitive operations, a proved signed remainder of a negative dividend
+is	primitive operations, a proved signed remainder takes the dividend's sign
+is	primitive operations, a signed and of two negatives
+is	primitive operations, a signed complement is minus the value minus one
+is	primitive operations, a signed complement of the minimum is the maximum
+is	primitive operations, a signed or of mixed signs
+is	primitive operations, a signed right shift of a negative value rounds down
+is	primitive operations, a signed wrapping addition of negative values
+is	primitive operations, a signed wrapping addition past the maximum wraps to the minimum
+is	primitive operations, a signed wrapping multiplication of negative values
+is	primitive operations, a signed wrapping multiplication of the minimum by -1 is the minimum
+is	primitive operations, a signed wrapping shift into the sign bit is negative
+is	primitive operations, a signed wrapping shift of a negative value
+is	primitive operations, a signed wrapping subtraction below the minimum wraps to the maximum
+is	primitive operations, a signed xor of mixed signs
+is	primitive operations, a widening conversion from i8 to i16 keeps a negative value
+is	primitive operations, a widening conversion from u8 to i16 keeps the value
+is	primitive operations, a widening conversion from u8 to u16 keeps the value
+is	primitive operations, a wrapping conversion from i16 to i8 wraps
+is	primitive operations, a wrapping conversion from u8 to i8 reads the sign bit
+is	primitive operations, a wrapping conversion of -1 from i16 to u8 keeps the low bits
+is	primitive operations, a wrapping conversion of -1 from i8 to u16 sign-extends
+is	primitive operations, a wrapping conversion of -1 from i8 to u8
+is	primitive operations, a wrapping narrowing conversion keeps the low bits
+is	primitive operations, an and of booleans is false when one is
+is	primitive operations, an or of booleans is true when one is
+is	primitive operations, an overflowing signed addition past the maximum
+is	primitive operations, an overflowing signed addition that fits
+is	primitive operations, an overflowing signed multiplication of the minimum by -1
+is	primitive operations, an overflowing signed subtraction below the minimum
+is	primitive operations, an unsigned complement flips every bit
+is	primitive operations, an xor of equal booleans is false
+is	primitive operations, equal chars compare equal
+is	primitive operations, leading zeros count the zero bits above the highest one
+is	primitive operations, leading zeros of zero are the width
+is	primitive operations, trailing zeros count the zero bits below the lowest one
+is	primitive operations, trailing zeros of zero are the width
+is	primitive operations, unicode scalar round trip 1114111
+is	primitive operations, unicode scalar round trip 55295
+is	primitive operations, unicode scalar round trip 57344
+put	sequence contents, an element written through by a call
+takes_true	holes, a hole in a call's index is the fact in scope
+takes_true	kernel proofs, an index filled with the fact in scope

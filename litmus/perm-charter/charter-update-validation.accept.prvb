@@ -1,0 +1,90 @@
+//~ question: Do charter update and combined validation use checked proofs?
+//~ spec: perm.rules, perm.rules.validate-two
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::{Charter, Share};
+use std::logical::{False, congr};
+
+#[derive(Logical, Copy)]
+pub enum Flag { Off, On }
+
+impl Charter for Flag {
+    logic fn join(a: Flag, b: Flag) -> Flag {
+        match a { Flag::Off => b, Flag::On => Flag::On }
+    }
+    logic fn valid(a: Flag) -> Prop { (0 === 0) }
+    logic fn empty() -> Flag { Flag::Off }
+    logic fn comm(a: Flag, b: Flag) -> @(Self::join(a, b) === Self::join(b, a)) {
+        match a {
+            first: Flag::Off => match b {
+                second: Flag::Off => {
+                    _
+                },
+                second: Flag::On => {
+                    prove!(_) by |g: Goal| g.search(names!(Self::join))
+                },
+            },
+            first: Flag::On => match b {
+                second: Flag::Off => {
+                    prove!(_) by |g: Goal| g.search(names!(Self::join))
+                },
+                second: Flag::On => {
+                    prove!(_) by |g: Goal| g.search(names!(Self::join))
+                },
+            },
+        }
+    }
+    logic fn assoc(a: Flag, b: Flag, c: Flag)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        match a {
+            first: Flag::Off => {
+                prove!(_) by |g: Goal| g.search(names!(Self::join))
+            },
+            first: Flag::On => {
+                prove!(_) by |g: Goal| g.search(names!(Self::join))
+            },
+        }
+    }
+    logic fn unit(a: Flag) -> @(Self::join(a, Self::empty()) === a) {
+        match a {
+            a_eq: Flag::Off => {
+                prove!(_) by |g: Goal| g.search(names!(Self::join, Self::empty))
+            },
+            a_eq: Flag::On => {
+                prove!(_) by |g: Goal| g.search(names!(Self::join, Self::empty))
+            },
+        }
+    }
+    logic fn valid_part(a: Flag, b: Flag, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+impl Flag {
+    logic fn any_valid(flag: Flag) -> @(Self::valid(flag)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+logic fn measure(flag: Flag) -> Nat { match flag { Flag::Off => 0, Flag::On => 1 } }
+logic fn distinct(same: @(Flag::Off === Flag::On)) -> @False {
+    let impossible = congr(same, |f: Flag| measure(f));
+    _
+}
+logic fn unchanged() -> @(forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))) { |f, proof| proof }
+fn main() -> u32 {
+    let (at, whole) = Share::create(
+        Flag::join(Flag::Off, Flag::On), Flag::any_valid(Flag::join(Flag::Off, Flag::On))
+    );
+    let (left, right) = Share::split(Flag::Off, Flag::On, whole);
+    let different = prove(Flag::Off !== Flag::On) by |s| distinct(s);
+    let valid = Share::validate_two(&left, &right, different);
+    prove(Flag::valid(Flag::join(Flag::Off, Flag::On))) by valid;
+    let (again, new_deed) = Share::create(Flag::join(Flag::Off, Flag::On), valid);
+    let frame = prove(forall |f: Flag| Flag::valid(Flag::join(Flag::On, f)) ==> Flag::valid(Flag::join(Flag::On, f))) by unchanged();
+    let updated = Share::update(right, Flag::On, frame);
+    let joined = Share::join(left, updated);
+    42
+}

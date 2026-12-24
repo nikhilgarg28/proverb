@@ -41,17 +41,18 @@ r[elab.table]
 | An integer literal | A constant carrying its resolved integer type and checked value |
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
 | Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
-| `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r`; for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
-| A move of, or assignment to, a field of a whole place | `unpack p` first |
+| A move of a field of a whole place, or an assignment to one that a sibling's type mentions | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
 | `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type, or `I::m<T, ..>(M x, args)` where the type `T` of `x` is a type parameter bounded by `I`; `M` is the mode of `self` |
 | `a + b`, `a / b`, `a < b` | A primitive for built-in types, with a proof argument if the operation is proved; otherwise the trait method |
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; deed)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using<K> HEAD as PAT { body }`, `<K>` and `as PAT` each optional | `hold x = & p` and `enter PAT := enter(&x)`, then `exit(&x, held)` and `release x` at the end of `body`, with `&mut` for `&` throughout where the scope is a `ScopeMut` ([ops.using.exclusive](06-operations.md)); a head that mixes the two holds each component, then enters each; a tuple scope of known type may lower to its components' enters in order and exits in reverse, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -66,8 +67,8 @@ r[elab.table]
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
-| `e?` (RFC 0002 proposal) | One call of Try::branch and a `case`; the breaking arm reconstructs the destination carrier, cleans up crossed scopes and returns or jumps to the local try continuation |
-| `try { body }` (RFC 0002 proposal) | A result place and join point; normal completion calls Try::from_output, cleans up the block and jumps with the result initialized |
+| `e?` (RFC 0002) | One call of Try::branch and a `case`; the continuing arm specializes the `gives` proof to `Continue(x)` and binds it if requested (ops.try.fact); the breaking arm reconstructs the destination carrier, cleans up crossed scopes and returns or jumps to the local try continuation |
+| `try { body }` (RFC 0002) | A result place and join point; normal completion calls Try::from_output, cleans up the block and jumps with the result initialized |
 | `assert(c)` | A call of the library function |
 | A function's name where a function pointer type is expected | `fn g<..>`, its address |
 | `f(args)` where `f` is a function pointer | `call f(args)` |
@@ -170,16 +171,20 @@ holds and retained remainder, on each exit. Rejoining views restores access
 to the original storage and does not concatenate or copy buffers.
 
 r[elab.hold]
-An alias and a `using` are holds from the statement that binds them to the
-end of the enclosing block. Each is released at the end of the block and
+An alias is a hold from the statement that binds it to the end of the
+enclosing block, and a `using` from its head to the end of its body. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
-call of the scope's `exit` with the deed comes just before the release.
+call of the scope's `exit` with what it holds comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
-in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes the deed is an error of [ops.using.deed](06-operations.md);
-its core program would fail [core.check.enter.pinned](13-core.md).
+in the order of [ops.using.order](06-operations.md). What the
+`exit` is passed is taken, before those locals are dropped, from the place
+[ops.using.deed](06-operations.md) says. That place is a core local of its
+own, declared outside the block's body, so that joins and loops treat it as
+any other. Where there is no permission to take the program is rejected; its
+core program could not exit the scope
+([core.check.enter.pinned](13-core.md)).
 
 r[elab.element]
 On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
@@ -249,7 +254,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     case copy c of {
         true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => step b := range_bounds(&self.spare);   // len <= cap, from the deed's validity
+      | false => step b := range_bounds(&self.spare);   // len <= cap, from the share's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }

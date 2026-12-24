@@ -1,0 +1,9 @@
+use "cache.h" {
+    fn reset_cache();
+    fn unused();
+}
+
+fn reset_twice() {
+    reset_cache();
+    reset_cache();
+}

@@ -1,0 +1,9 @@
+exit: 1
+error[P0206]: `as` does not convert `char` to `u8`
+ --> app/main.prvb:1:28
+  |
+1 | fn narrow(c: char) -> u8 { c as u8 }
+  |                            ^^^^^^^ not an admitted conversion pair
+  |
+  = `as` converts between integer types, or from `char` to `u32`; other conversions use explicit functions
+

@@ -1,7 +1,7 @@
 //! `cargo xtask std`: the files of the standard library made from a
-//! template, one for each integer type.
+//! template with an instance for each integer type.
 //!
-//! `std/prim/int.template` is Proverb with placeholders. Each placeholder
+//! `std/prim.template` is Proverb with placeholders. Each placeholder
 //! is a name in braces:
 //!
 //! | | |
@@ -14,14 +14,16 @@
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
-//! and `#end` ends them. A line that starts with `//#` is a note in the
+//! and `#end` ends them. A line `#truncate` stands for the impls of
+//! `Truncate<S>` for the type from every integer type `S`, which differ by
+//! the widths of both. A line that starts with `//#` is a note in the
 //! template and is not copied.
 //!
-//! `std/ops/range.template` makes the one file `std/ops/range.prvb`: its
+//! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
 //! integer type, with the same placeholders.
 //!
-//! `std/tuple/tuple.prvb` holds the comparison traits for `()` and for tuples
+//! `std/tuple.prvb` holds the comparison traits for `()` and for tuples
 //! of 1 to [`TUPLE_ARITY`] components (`gen.std.tuple-impl`, RFC 0064). Its
 //! text is written by [`tuples`] below, since each arity differs only in
 //! how many components it lists.
@@ -47,36 +49,20 @@ const INTS: &[(&str, u32, bool)] = &[
     ("isize", 64, true),
 ];
 
-fn dir(root: &Path) -> PathBuf {
-    root.join("std/prim")
-}
-
 /// Every generated file, by its path, with what it should hold.
 pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-    let path = dir(root).join("int.template");
+    let path = root.join("std/prim.template");
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut generated: Vec<_> = INTS
-        .iter()
-        .map(|&(name, width, signed)| {
-            (
-                dir(root).join(format!("{name}.prvb")),
-                proverb_std::integer_instance(&template, name, width, signed),
-            )
-        })
-        .collect();
-    let names: Vec<_> = INTS
-        .iter()
-        .map(|(name, _, _)| format!("prim/{name}.prvb"))
-        .collect();
-    let combined = proverb_std::combined_primitives(
-        names
-            .iter()
-            .zip(&generated)
-            .map(|(path, (_, text))| (path.as_str(), text.as_str())),
-    );
-    generated.push((root.join("std/prim.prvb"), combined));
-    generated.push(each_integer(root, "std/ops/range")?);
-    generated.push((root.join("std/tuple/tuple.prvb"), tuples()));
+    let combined = proverb_std::combined_primitives(&template, true, 64);
+    let mut generated = vec![(root.join("std/prim.prvb"), combined)];
+    generated.push(each_integer(root, "std/range")?);
+    generated.push((root.join("std/tuple.prvb"), tuples()));
+    // Format only finished files, after all template substitutions. The
+    // compiler's target-specific expansion stays independent of the printer.
+    for (path, source) in &mut generated {
+        *source = proverb_fmt::format_source(source, proverb_fmt::SourceKind::Module)
+            .map_err(|e| format!("cannot format {}: {e:?}", path.display()))?;
+    }
     Ok(generated)
 }
 
@@ -84,7 +70,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 /// type checker gives no comparisons past it either.
 const TUPLE_ARITY: usize = 12;
 
-/// `std/tuple/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
+/// `std/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
 /// and for each tuple of 1 to [`TUPLE_ARITY`] components. Equality compares
 /// the components in order; the orders are lexicographic, stopping at the
 /// first component that is not equal.
@@ -98,7 +84,15 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::option::Option;\n",
+         use std::logical::{PartialEquiv, Equiv, ExactEquiv};\n\
+         use std::option::Option;\n\
+         use std::proof::Goal;\n\
+         \n\
+         // `&&` taken apart and put together. The laws below name each part\n\
+         // with these: a `_` for each would read every fact before it.\n\
+         logic fn init<p: Prop, q: Prop>(h: @(p && q)) -> @(p) { _ }\n\
+         logic fn last<p: Prop, q: Prop>(h: @(p && q)) -> @(q) { _ }\n\
+         logic fn both<p: Prop, q: Prop>(x: @(p), y: @(q)) -> @(p && q) { _ }\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
@@ -134,13 +128,13 @@ fn tuple_impls(n: usize) -> String {
         }
     };
     // the body, inside both operands taken apart as `Option`'s impls do
-    let body = |inner: Vec<String>| -> String {
+    let body = |inner: Vec<String>, left: &str, right: &str| -> String {
         let mut lines = Vec::new();
         if n == 0 {
             lines.extend(inner);
         } else {
-            lines.push("match &self {".to_string());
-            lines.push(format!("    {} => match &other {{", tuple(&names("a"))));
+            lines.push(format!("match {left} {{"));
+            lines.push(format!("    {} => match {right} {{", tuple(&names("a"))));
             lines.push(format!("        {} => {}", tuple(&names("b")), inner[0]));
             lines.extend(inner[1..].iter().map(|l| format!("        {l}")));
             lines.push("    },".to_string());
@@ -191,13 +185,110 @@ fn tuple_impls(n: usize) -> String {
         }
         lines
     };
+    let relation = if n == 0 {
+        "        a === b\n".to_string()
+    } else {
+        let terms = (0..n)
+            .map(|i| format!("a.{i} == b.{i}"))
+            .collect::<Vec<_>>();
+        format!("        {}\n", terms.join("\n            && "))
+    };
+    // the laws (`gen.std.logical.laws`): open the relation on each side,
+    // then each component's own law
+    let by_search =
+        "        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))\n";
+    let open = |x: &str, y: &str| format!("unfold!(<Self as PartialEquiv>::equiv({x}, {y}))");
+    // the first `k` components of `x` and `y`, each equal
+    let chain = |x: &str, y: &str, k: usize| {
+        let terms: Vec<_> = (0..k).map(|i| format!("{x}.{i} == {y}.{i}")).collect();
+        terms.join(" && ")
+    };
+    // `h : x == y` opened, as `{h}{n}`
+    let opened = |h: &str, x: &str, y: &str| {
+        format!(
+            "        let {h}_open: @({}) = {h};\n        let {h}{n}: @({}) = {h}_open;\n",
+            open(x, y),
+            chain(x, y, n)
+        )
+    };
+    // `{h}{n}` as a fact `{h}_{i}` for each component
+    let parts = |h: &str, x: &str, y: &str| -> String {
+        let mut out = String::new();
+        for k in (0..n).rev() {
+            if k == 0 {
+                out.push_str(&format!("        let {h}_0: @({x}.0 == {y}.0) = {h}1;\n"));
+                break;
+            }
+            out.push_str(&format!(
+                "        let {h}_{k}: @({x}.{k} == {y}.{k}) = last({h}{});\n\
+                 \x20       let {h}{k}: @({}) = init({h}{});\n",
+                k + 1,
+                chain(x, y, k),
+                k + 1
+            ));
+        }
+        out
+    };
+    // `x == y` from each component's own law, `law(i)`, over the facts
+    // `known`. Those facts end with their block: the last step, which
+    // closes the relation, reads only what it needs.
+    let whole = |known: &[(&str, &str, &str)], x: &str, y: &str, law: &dyn Fn(usize) -> String| {
+        if n == 0 {
+            return by_search.to_string();
+        }
+        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
+        out.push_str(&format!("        let r: @({}) = {{\n", chain(x, y, n)));
+        out.extend(known.iter().map(|(h, x, y)| parts(h, x, y)));
+        for i in 0..n {
+            out.push_str(&format!(
+                "        let e{i}: @({x}.{i} == {y}.{i}) = {};\n",
+                law(i)
+            ));
+        }
+        out.push_str(&format!("        let r1: @({}) = e0;\n", chain(x, y, 1)));
+        for k in 1..n {
+            out.push_str(&format!(
+                "        let r{}: @({}) = both(r{k}, e{k});\n",
+                k + 1,
+                chain(x, y, k + 1)
+            ));
+        }
+        out + &format!(
+            "        r{n}\n        }};\n        prove!({}) by r\n",
+            open(x, y)
+        )
+    };
+    let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
+        format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
+    });
+    let trans = whole(&[("h1", "a", "b"), ("h2", "b", "c")], "a", "c", &|i| {
+        format!("A{i}::trans(a.{i}, b.{i}, c.{i}, h1_{i}, h2_{i})")
+    });
+    let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
-        "{eq_head}\n\
+        "{relation_head}\n\
+         \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
+         \x20   {{\n{relation}    }}\n\
+         \n\
+         \x20   logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {{\n{symm}    }}\n\
+         \n\
+         \x20   logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {{\n{trans}    }}\n\
+         }}\n\
+         \n\
+         {eq_head}\n\
          \x20   fn eq(&self, other: &Self) -> (r: bool)\n\
          \x20       gives(@(r <==> self == other))\n\
          \x20   {{\n{eq_body}    }}\n\
+         }}\n\
+         \n\
+         {reflexive_head}\n\
+         \x20   logic fn refl(a: Self) -> @(a == a) {{\n{refl_body}    }}\n\
+         }}\n\
+         \n\
+         {exact_head}\n\
+         \x20   logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {{\n{exact_body}    }}\n\
          }}\n\
          \n\
          {eqv_head}}}\n\
@@ -212,13 +303,41 @@ fn tuple_impls(n: usize) -> String {
          \x20       gives(@(match r {{ Ordering::Equal => self == other, _ => !(self == other) }}))\n\
          \x20   {{\n{o_body}    }}\n\
          }}\n",
+        relation_head = head("PartialEquiv", "PartialEquiv"),
         eq_head = head("PartialEq", "PartialEq"),
+        reflexive_head = head("Equiv", "Equiv"),
+        exact_head = head("ExactEquiv", "ExactEquiv"),
+        refl_body = refl,
+        exact_body = if n == 0 {
+            by_search.to_string()
+        } else {
+            // each component's law, then the tuple of the components, which
+            // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
+            let tuple = |x: &str| {
+                let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
+                if n == 1 {
+                    format!("({},)", xs[0])
+                } else {
+                    format!("({})", xs.join(", "))
+                }
+            };
+            format!(
+                "{}{}{}        let g: @({} === {}) = _;\n        g\n",
+                opened("h", "a", "b"),
+                parts("h", "a", "b"),
+                (0..n)
+                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, h_{i});\n"))
+                    .collect::<String>(),
+                tuple("a"),
+                tuple("b")
+            )
+        },
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
-        eq_body = body(eq),
-        po_body = body(partial),
-        o_body = body(total),
+        eq_body = body(eq, "&self", "&other"),
+        po_body = body(partial, "&self", "&other"),
+        o_body = body(total, "&self", "&other"),
     )
 }
 
@@ -256,7 +375,7 @@ pub fn write(root: &Path) -> bool {
                 }
             }
             println!(
-                "std: {} files from int.template, ops/range.template and the tuple arities",
+                "std: {} files from integer and range templates, iterator specs and tuple arities",
                 files.len()
             );
             true
@@ -286,38 +405,67 @@ pub fn stale(root: &Path) -> Vec<String> {
     }
 }
 
+/// Names of the prelude, each with its module of `std`.
+type Names = std::collections::BTreeSet<(String, String)>;
+
+/// The names of a row "names | module", which a third cell may follow, and
+/// whether one does.
+fn prelude_row(row: &str) -> Option<(Names, bool)> {
+    let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+    let (names, module, rfc) = match cells.as_slice() {
+        [names, module] => (names, module, false),
+        [names, module, _rfc] => (names, module, true),
+        _ => return None,
+    };
+    let module = module.strip_prefix("`std::")?.strip_suffix('`')?;
+    let names = names.split(',').map(|n| n.trim().trim_matches('`'));
+    let names = names.map(|n| (n.to_string(), module.to_string()));
+    Some((names.collect(), rfc))
+}
+
+/// The rows that `chapter`, which states the rules of an RFC until they are
+/// built, says the table of `mod.prelude` gains, each in quotes.
+fn prelude_gains(chapter: &str) -> Names {
+    chapter
+        .split("\n\n")
+        .filter(|p| p.starts_with("`mod.prelude`"))
+        .flat_map(|p| p.split('"').skip(1).step_by(2))
+        .filter_map(prelude_row)
+        .flat_map(|(names, _)| names)
+        .collect()
+}
+
 /// Where the compiler's table of the prelude and the specification's
 /// (`mod.prelude`) differ: a name each has that the other has not, or has
-/// in another module.
+/// in another module. The compiler may have the names that an accepted RFC
+/// adds when its build lands, or not have them yet: those of the rule's
+/// second table, whose rows also name an RFC, and those that the RFC's own
+/// chapter says the table gains.
 pub fn prelude_differs(root: &Path) -> Vec<String> {
     let spec = fs::read_to_string(root.join("spec/16-modules.md")).unwrap_or_default();
-    let mut lines = spec.lines().skip_while(|l| l.trim() != "r[mod.prelude]");
-    let mut written = std::collections::BTreeSet::new();
-    let mut in_table = false;
-    for line in lines.by_ref().skip(1) {
-        let line = line.trim();
-        if !line.starts_with('|') {
-            if in_table {
-                break;
-            }
-            continue;
-        }
-        in_table = true;
-        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let [names, module] = cells.as_slice() else {
-            continue;
-        };
-        let Some(module) = module
-            .strip_prefix("`std::")
-            .and_then(|m| m.strip_suffix('`'))
-        else {
-            continue;
-        };
-        for name in names.split(',').map(|n| n.trim().trim_matches('`')) {
-            written.insert((name.to_string(), module.to_string()));
+    let mut written = Names::new();
+    let mut being_built = Names::new();
+    let rule = spec.lines().map(str::trim);
+    let rule = rule.skip_while(|l| *l != "r[mod.prelude]").skip(1);
+    for line in rule.take_while(|l| !l.starts_with("r[")) {
+        match line.starts_with('|').then(|| prelude_row(line)).flatten() {
+            Some((names, false)) => written.extend(names),
+            Some((names, true)) => being_built.extend(names),
+            None => {}
         }
     }
-    let compiler: std::collections::BTreeSet<(String, String)> = proverb_resolve::names::PRELUDE
+    let rfcs = crate::rfc::read(root, &mut crate::Report::default());
+    for path in crate::repo::files(&root.join("spec"), "md") {
+        let chapter = fs::read_to_string(path).unwrap_or_default();
+        let title = chapter.lines().next().unwrap_or_default();
+        let accepted = |r: &crate::rfc::Rfc| {
+            r.status == "accepted" && title.ends_with(&format!("(RFC {})", r.number))
+        };
+        if rfcs.iter().any(accepted) {
+            being_built.extend(prelude_gains(&chapter));
+        }
+    }
+    let compiler: Names = proverb_resolve::names::PRELUDE
         .iter()
         .map(|(n, m)| (n.to_string(), m.to_string()))
         .collect();
@@ -330,10 +478,100 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
             "`mod.prelude` has `{n}` in `std::{m}`, and the compiler's prelude (compiler/crates/resolve/src/names.rs) does not"
         ));
     }
-    for (n, m) in compiler.difference(&written) {
+    for (n, m) in compiler
+        .difference(&written)
+        .filter(|name| !being_built.contains(*name))
+    {
         out.push(format!(
             "the compiler's prelude has `{n}` in `std::{m}`, and `mod.prelude` does not"
         ));
     }
     out
+}
+
+#[test]
+fn a_chapter_says_what_the_prelude_gains() {
+    let chapter = "# 9. Proposed: x (RFC 0009)\n\n`mod.prelude`: the table gains the row \
+        \"`check`, `compute` | `std::proof`\".\n\n`mod.check` gains \"`other` | `std::x`\".\n";
+    let name = |n: &str| (n.to_string(), "proof".to_string());
+    assert_eq!(
+        prelude_gains(chapter),
+        Names::from([name("check"), name("compute")])
+    );
+}
+
+#[test]
+fn formatted_integer_modules_mix_with_target_specializations() {
+    use proverb_target::{Endian, PointerWidth, Target};
+    // On a little-endian 32-bit target only usize/isize are regenerated.
+    // Their imports must agree byte-for-byte with the shipped instances.
+    for endian in [Endian::Little, Endian::Big] {
+        let mut files: Vec<_> = proverb_std::FILES
+            .iter()
+            .map(|&(p, s)| (p.to_owned(), s.to_owned()))
+            .collect();
+        proverb_std::specialize(&mut files, Target::new(PointerWidth::W32, endian));
+        let (_, combined) = files.iter().find(|(p, _)| p == "prim.prvb").unwrap();
+        assert!(combined.contains("4294967295usize"));
+        assert!(proverb_syntax::parse_module(combined).diags.is_empty());
+    }
+}
+
+#[test]
+fn stable_iterator_methods_have_declarations_and_proverb_calls() {
+    use proverb_syntax::{Kind as K, parse_direct_captures};
+    use std::collections::BTreeSet;
+    // Rust 1.100.1 std::iter::Iterator, including next. Exclude nightly APIs.
+    // This is a surface check. The integration tests exercise semantics.
+    let stable = "next size_hint count last nth step_by chain zip map for_each filter
+        filter_map enumerate peekable skip_while take_while map_while skip take scan
+        flat_map flatten fuse inspect by_ref collect partition try_fold try_for_each
+        fold reduce all any find find_map position rposition max min max_by_key max_by
+        min_by_key min_by rev unzip copied cloned cycle sum product cmp partial_cmp
+        eq ne lt le gt ge is_sorted is_sorted_by is_sorted_by_key";
+    let names = |source: &'static str, kind| {
+        let parsed = parse_direct_captures(source);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == kind)
+            .filter_map(|n| n.child(K::Ident).map(|t| t.text(source).to_owned()))
+            .collect::<BTreeSet<_>>()
+    };
+    // A wrapper-only declaration must not satisfy this inventory.
+    let api = include_str!("../../../std/iter/api.prvb");
+    let tree = parse_direct_captures(api);
+    let members = tree
+        .tree
+        .all()
+        .find(|n| {
+            n.kind() == K::TraitItem
+                && n.child(K::Ident)
+                    .is_some_and(|id| id.text(api) == "Iterator")
+        })
+        .unwrap()
+        .child(K::ItemList)
+        .unwrap();
+    let declarations = members
+        .children()
+        .filter(|n| n.kind() == K::FnItem)
+        .filter_map(|n| n.child(K::Ident).map(|id| id.text(api)))
+        .collect::<BTreeSet<_>>();
+    let mut calls = BTreeSet::new();
+    for source in [
+        include_str!("../../../examples/iterators/tests/defaults.prvb"),
+        include_str!("../../../examples/iterators/tests/std_chain.prvb"),
+        include_str!("../../../examples/iterators/tests/combinators.prvb"),
+        include_str!("../../../examples/iterators/tests/sources.prvb"),
+    ] {
+        calls.extend(names(source, K::MethodCall));
+    }
+    for name in stable.split_whitespace() {
+        assert!(
+            declarations.contains(name),
+            "missing declaration for {name}"
+        );
+        assert!(calls.contains(name), "missing Proverb call for {name}");
+    }
 }

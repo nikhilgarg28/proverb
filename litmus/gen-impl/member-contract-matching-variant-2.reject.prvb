@@ -1,0 +1,16 @@
+//~ question: Is an implementation contract matched without unfolding or computing (a program with `Identity`, `same`, `identity`)?
+//~ spec: gen.trait.contract.restate
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+trait Identity {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    fn identity(x: Self) -> (r: Self) gives(@(Self::same(x,r) && 1+2 === 3));
+}
+impl Identity for u32 {
+    logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a === b }
+    fn identity(x: u32) -> (r: u32) gives(@(Self::same(x,r) && 2+1 === 3)) { //~ error[P0200]: the guarantee does not match the trait declaration
+        let known: @(Self::same(x,x)) = prove!(_) by |g: Goal| g.open(names!(Self::same)).check();
+        x
+    }
+}

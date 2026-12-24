@@ -12,6 +12,8 @@ native executions are compared with it. The plan for the compiler is in
 [design/compiler.md](design/compiler.md), and what its errors must look
 like in [design/diagnostics.md](design/diagnostics.md).
 
+[Tour](https://nikhilgarg.net/proverb/tour/) · [Language reference](https://nikhilgarg.net/proverb/reference/) · [Performance](https://nikhilgarg.net/proverb/performance/)
+
 ## What Proverb is
 
 - No garbage collector, no `async`, no `unsafe`.
@@ -39,11 +41,12 @@ Two rules shape the design:
 | `design/rfcs/` | Numbered proposals, decisions and their rule/example traceability |
 | `litmus/` | Small programs that must be accepted or rejected, one question each |
 | `litmus-packages/` | Declarative multi-package design cases; not yet an executable test suite |
-| `litmus-core/` | The same in the core, exported from the Lean model |
 | `issues/` | Open decisions, design work, tasks and soundness questions |
 | `diagnostics/` | One page per error code |
 | `lean/` | The Lean model of the core |
 | `compiler/` | The compiler and the repository's checks |
+| [jitter/](jitter/README.md) | Standalone demand-driven native execution engine and shared artifact store |
+| [website/](website/README.md) | Static website generator, local preview and publishing instructions |
 | `examples/` | Larger programs from the design studies |
 
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
@@ -57,8 +60,9 @@ All check the input first and accept raw programs or exported fixtures.
 Only `pub extern` definitions publish foreign names; type qualification is
 validated before erasure. These library outputs have no host launcher. See
 `compiler/crates/backend_c/README.md` for bindings and representation.
-`cargo xtask diff-run --fuzz 200` compares C, Cranelift and LLVM O0/O3 execution with Lean
-(requires `cd lean && lake build export` and a C compiler with sanitizers; LLVM 19 is also required; native memory operations are not sanitizer-instrumented).
+`cargo xtask diff-run` compares chapter 13 erasure and C, Cranelift and LLVM O0/O3 execution of the `litmus-chapter13` mains with Lean's run
+(requires `cd lean && lake build core-run` and a C compiler with sanitizers; LLVM 23 or 19 is also required; native memory operations are not sanitizer-instrumented).
+`cargo xtask diff-run --fuzz 200` does the same for 200 random chapter 13 programs from the Lean generator (`lean/Proverb/CoreSpec/Fuzz.lean`; requires `lake build export core-run`).
 `cargo xtask bench-backends --record` measures erasure, shared verification,
 all three code generators, external C compilation and linking. See
 `compiler/crates/backend_cranelift/README.md` for the native prototype’s scope.
@@ -123,6 +127,11 @@ thing. The word also has "prove" inside it.
 
 Source files end in `.prvb`. Packages and handles use `proverb-lang`.
 
-The LLVM backend needs the LLVM 19 shared library (`libllvm19` on Debian/Ubuntu).
+The LLVM backend needs the shared library of LLVM 23 or 19 (`libllvm19` on
+Debian/Ubuntu; a Rust toolchain for Linux x86-64 ships LLVM 23).
 See [its README](compiler/crates/backend_llvm/README.md) for installation,
 optimization policy, ABI support and limitations.
+
+## License
+
+Proverb is available under the [MIT License](LICENSE).

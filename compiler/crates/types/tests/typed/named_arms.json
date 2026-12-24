@@ -3,7 +3,8 @@
   "paths": [
     "named_arms::Shape"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 1,
   "tys": [
     {
@@ -43,7 +44,8 @@
   "paths": [
     "named_arms::P"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 18,
   "tys": [
     {
@@ -54,6 +56,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -73,7 +76,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "named_arms"
     }
   }
 }
@@ -82,7 +86,8 @@
   "paths": [
     "named_arms::zero"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 37,
   "tys": [
     {
@@ -203,7 +208,8 @@
     "named_arms::Shape",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 79,
   "tys": [
     {
@@ -238,7 +244,7 @@
       "role": "prop",
       "kind": {
         "logicOp": {
-          "op": "eq",
+          "op": "strictEq",
           "args": [
             {
               "node": 114,
@@ -376,7 +382,8 @@
     "named_arms::P",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 140,
   "tys": [
     {
@@ -412,7 +419,7 @@
       "role": "prop",
       "kind": {
         "logicOp": {
-          "op": "eq",
+          "op": "strictEq",
           "args": [
             {
               "node": 175,
@@ -565,7 +572,8 @@
     "named_arms::lit",
     "named_arms::zero"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 202,
   "tys": [
     {
@@ -763,7 +771,8 @@
     "named_arms::Shape",
     "named_arms::line"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 261,
   "tys": [
     {
@@ -1027,7 +1036,8 @@
     "named_arms::P",
     "named_arms::point"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "named_arms",
   "node": 332,
   "tys": [
     {

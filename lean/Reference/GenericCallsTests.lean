@@ -57,18 +57,18 @@ def boundCall (label : String) (bound : Bool) (result : String) (expected : List
 def concreteCall (label result : String) (overrideResult : Option String)
     (ambiguous : Bool) (expected : List String) (primitive : Bool := false) : IO Unit := do
   let receiver := if primitive then "u32" else "Number"
-  let method (result : String) := node "FnItem" [tok "Fn" "fn",tok "Ident" "get",
+  let method (body : List Tree) (result : String) := node "FnItem" ([tok "Fn" "fn",tok "Ident" "get",
     node "Params" [node "SelfParam" [tok "Amp" "&",tok "SelfLower" "self"]],
-    node "Ret" [ty result]]
+    node "Ret" [ty result]] ++ body)
   let trait (name : String) := node "TraitItem" [tok "Trait" "trait",tok "Ident" name,
-    node "ItemList" [method "u32"]]
+    node "ItemList" [method [block [stmt (lit "42")]] "u32"]]
   let impl (name : String) (methods : List Tree) := node "ImplItem" [tok "Impl" "impl",
     ty name,tok "For" "for",ty receiver,node "ItemList" methods]
   let caller := node "FnItem" [tok "Fn" "fn",tok "Ident" "read_number",
     node "Params" [node "Param" [tok "Ident" "x",node "RefType" [tok "Amp" "&",ty receiver]]],
     node "Ret" [ty result],block [stmt (node "MethodCall" [path "x",tok "Dot" ".",tok "Ident" "get",node "Args" []])]]
   let mut f := sourceFile ([trait "Value",node "StructItem" [tok "Struct" "struct",tok "Ident" "Number"],
-    impl "Value" (overrideResult.toList.map method)] ++
+    impl "Value" (overrideResult.toList.map (method []))] ++
     (if ambiguous then [trait "Other",impl "Other" []] else []) ++ [caller])
   let d := (f.src.nodes 0).back!
   let x := (f.src.child ((f.src.nodes ((f.src.child d "Params").getD 0))[0]!) "Ident").getD 0
@@ -137,7 +137,42 @@ def concreteSelfCall (receiver : String) : IO Unit := do
   let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
   unless errors.isEmpty do throw (IO.userError s!"concrete Self {receiver}: {errors}")
 
+def requiredMembers (methodDefault typeDefault : Bool) (items : List Tree)
+    (expected : List String) : IO Unit := do
+  let method := node "FnItem" ([tok "Fn" "fn",tok "Ident" "read",node "Params" []] ++
+    if methodDefault then [block []] else [])
+  let assoc := node "TypeItem" ([tok "Type" "type",tok "Ident" "Out"] ++
+    if typeDefault then [ty "u32"] else [])
+  let tr := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Read",node "ItemList" [method,assoc]]
+  let impl := node "ImplItem" [tok "Impl" "impl",ty "Read",tok "For" "for",ty "u32",
+    node "ItemList" items]
+  let (files,unsupported) := checkAll #[sourceFile [tr,impl]] false
+  assertThat "member obligations are represented" (unsupported.isEmpty && files.all (·.skipped.isEmpty))
+  let errors := files.toList.flatMap fun f => f.errors.toList.map Prod.fst
+  unless errors == expected do throw (IO.userError s!"member obligations: {errors}, expected {expected}")
+
+-- The same node number denotes a different default in the first file.
+-- Reading it there can give a plausible but wrong implementation receiver.
+def defaultInImplHead : IO Unit := do
+  let tr := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Tag",node "ItemList" []]
+  let wrapper := fun name base => node "StructItem" [tok "Struct" "struct",tok "Ident" name,
+    node "Generics" [node "GenericParam" [tok "Ident" "T",tok "Eq" "=",ty base]]]
+  let other := sourceFile [tr,wrapper "Other" "bool"]
+  let impl := node "ImplItem" [tok "Impl" "impl",ty "Tag",tok "For" "for",ty "Wrap",node "ItemList" []]
+  let f := sourceFile [tr,wrapper "Wrap" "u32",impl]
+  let w := Reference.Types.build #[{ other with pkg := "other" },f]
+  let key := keyOf f (f.src.nodes 0)[1]!
+  assertThat "implementation uses the receiver declaration's default"
+    (w.instances.map (·.application.receiver) == #[Ty.adt key [.int "u32"]])
+
 def run : IO Unit := do
+  defaultInImplHead
+  requiredMembers false false [] ["P0225"]
+  requiredMembers false true [] ["P0225"]
+  requiredMembers true false [] ["P0225"]
+  requiredMembers true true [] []
+  requiredMembers true true [node "TypeItem" [tok "Type" "type",tok "Ident" "Out"]] ["P0225"]
+  requiredMembers false false [node "Elided" []] []
   concreteSelfCall "Number"
   concreteSelfCall "u32"
   associatedMethod true "u32" []

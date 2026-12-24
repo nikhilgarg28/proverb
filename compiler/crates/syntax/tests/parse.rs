@@ -308,7 +308,7 @@ fn unfold_is_a_delimited_proof_expression_in_every_value_position() {
         "unfold!(next(n))",
         "let h = unfold!(next(n)); h",
         "helper(unfold!(next(n)))",
-        "rewrite next(n) => n + 1 using unfold!(next(n)); _",
+        "rewrite next(n) => n + 1 by unfold!(next(n)); _",
     ] {
         let text = format!("logic fn law(n: Nat) -> @(next(n) === n + 1) {{ {body} }}");
         let parsed = parse(&text);
@@ -680,7 +680,6 @@ fn generic_parameter_defaults_are_generic_arguments() {
 #[test]
 fn tuple_structs_are_declared_built_and_taken_apart() {
     let text = "struct P<T>(pub u16, T, @(true)) where T: Copy;\n\
-                perm Deed(asset: Asset, stake: u32);\n\
                 fn f(p: P<u8>) -> u16 { let P(a, .., c) = p; let q = P(1u16, 2u8, _); p.0 }";
     let parsed = parse(text);
     assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
@@ -694,10 +693,14 @@ fn tuple_structs_are_declared_built_and_taken_apart() {
     assert_eq!(fields, ["pub u16", "T", "@(true)"]);
     assert!(parsed.tree.all().any(|n| n.kind() == Kind::RestPat));
     // the old spelling of a permission record is still one error
-    let old = "struct Deed(asset: Asset, stake: u32) {}";
+    let old = "struct Share(asset: Asset, stake: u32) {}";
     let parsed = parse(old);
     assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
-    assert!(parsed.diags[0].message.contains("perm"));
+    assert!(parsed.diags[0].message.contains("generic parameters"));
+    // and so is a `perm` declaration (RFC 0080 D12)
+    let parsed = parse("perm Share(asset: Asset, stake: u32);");
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert!(parsed.diags[0].message.contains("a permission is a struct"));
 }
 
 #[test]
@@ -788,4 +791,87 @@ fn module_specs_and_implementations_are_items() {
         parsed.tree.root().children().next().map(|n| n.kind()),
         Some(Kind::ImplModItem)
     );
+}
+
+#[test]
+fn negative_classes_are_not_bounds() {
+    for text in [
+        "logic fn identity<A: Logical + !Copy>(value: A) -> A { value }",
+        "logic fn identity<A: Logical + Copy + !Discard>(value: A) -> A { value }",
+        "fn f<T>() where T: !Copy {}",
+        "trait Bad: !Discard {}",
+    ] {
+        let parsed = parse(text);
+        check(text, &parsed);
+        assert_eq!(parsed.diags.len(), 1, "{text}");
+        assert_eq!(parsed.diags[0].code, codes::EXPECTED);
+    }
+    let valid = "#[derive(!Discard)] struct Ticket {} fn take<T: ?Discard>(x: T) -> T { x }";
+    assert!(parse(valid).diags.is_empty());
+}
+
+#[test]
+fn a_tuple_type_names_components_for_the_later_ones() {
+    // `syntax.type.tuple.dependent`: `name: type` is a `Param` of the tuple
+    // type, a bare type is not; results may leave a later part unnamed
+    let text = "fn f(t: (r: u32, @(r < 3), u32)) -> Option<(x: u32, @(x < 3))> { None }\n\
+                fn g(n: u32) -> (a: u32, @(a < n)) { (0, _) }\n\
+                fn h(t: (u32,), u: (r: u32,), v: (u32)) {}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let named: Vec<usize> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TupleType)
+        .map(|n| n.children().filter(|c| c.kind() == Kind::Param).count())
+        .collect();
+    assert_eq!(named, [1, 1, 0, 1, 0]);
+    let results: Vec<usize> = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::NamedRet)
+        .map(|n| n.children().filter(|c| c.kind() == Kind::Param).count())
+        .collect();
+    assert_eq!(results, [2]);
+    for wrong in ["fn f(t: (r: u32, : u32)) {}", "fn f(t: (r:, u32)) {}"] {
+        let parsed = parse(wrong);
+        assert!(!parsed.diags.is_empty(), "accepted: {wrong}");
+        check(wrong, &parsed);
+    }
+}
+
+#[test]
+fn direct_capture_headers() {
+    use proverb_syntax::parse_direct_captures;
+    for (expr, expected) in [
+        ("[x, mut y, &z, &mut self] |p: u32| p", Some(4)),
+        ("[] || 0", Some(0)),
+        ("[x,] |v| [v] || v", Some(2)),
+        ("[x] | y", None),
+        ("([x]) | y | z", None),
+        ("[x; 3][0]", None),
+        ("a[x] | y | z", None),
+    ] {
+        let text = format!("fn f() {{ {expr} }}");
+        let parsed = parse_direct_captures(&text);
+        assert!(parsed.diags.is_empty(), "{expr}: {:?}", parsed.diags);
+        check(&text, &parsed);
+        let count = |k| parsed.tree.all().filter(|n| n.kind() == k).count();
+        assert_eq!(count(Kind::CaptureList) > 0, expected.is_some(), "{expr}");
+        assert_eq!(count(Kind::Capture), expected.unwrap_or(0), "{expr}");
+    }
+    for expr in [
+        "[x = y] || x",
+        "[..] || x",
+        "[x: T] || x",
+        "[x.y] || x",
+        "move || x",
+        "[&mut] || x",
+    ] {
+        let text = format!("fn f() {{ {expr} }}");
+        let parsed = parse_direct_captures(&text);
+        check(&text, &parsed);
+        assert!(!parsed.diags.is_empty(), "{expr}");
+    }
 }

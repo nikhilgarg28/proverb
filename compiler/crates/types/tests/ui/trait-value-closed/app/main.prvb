@@ -13,7 +13,7 @@ pub trait Handler {
     fn handle(&mut self) -> u32;
 }
 
-pub struct Holder<T> {
+pub struct Holder<T: ?Discard> {
     t: Ptr<T>,
 }
 

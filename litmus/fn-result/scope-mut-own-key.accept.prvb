@@ -1,0 +1,27 @@
+//~ question: May a program implement `ScopeMut`, and write its place in `enter` and `exit`?
+//~ spec: fn.result.logical, ops.using
+//~ rfc: 0077
+
+use std::lifetime::ScopeMut;
+use std::logical::ModelOf;
+
+struct Depth { now: u32 }
+
+impl ScopeMut for Depth {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) {
+        let was = self.now;
+        self.now = was.wrapping_add(1u32);
+        ((), was)
+    }
+    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_sub(1u32); }
+}
+
+fn visit(d: &mut Depth) -> u32 {
+    using d as was { was }
+}
+
+fn main() {}

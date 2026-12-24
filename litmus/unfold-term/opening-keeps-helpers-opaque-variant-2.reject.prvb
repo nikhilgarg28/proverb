@@ -1,0 +1,8 @@
+//~ question: Does opening keep nested helpers opaque (a program with `first`, `second`, `law`)?
+//~ spec: logic.unfold.helpers, logic.unfold.open
+
+use std::proof::Goal;
+
+logic fn first(n: Nat) -> Nat { n }
+logic fn second(n: Nat) -> Nat { first(n) }
+logic fn law(n: Nat) -> @(second(n) === n) { prove!(_) by |g: Goal| g.open(names!(second)).check() } //~ error[P0312]: the strategy found no proof

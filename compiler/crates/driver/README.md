@@ -5,10 +5,10 @@ current directory or the supplied directory. `--manifest-path` selects a
 manifest exactly. Their aliases are `b`, `c` and `r`. The developer stages
 `resolve`, `typecheck` and `elab` accept the same package and crate selectors.
 
-Passing a source file selects loose-source mode. Use `--loose` to inspect a
-legacy directory tree. In that mode each directory argument is a package,
-each file argument is a single-file package and the first input supplies
-the executable entry. `--core` takes an explicit core JSON file or fixture.
+Passing a `.prvb` file selects a single-file package. A directory selects
+the nearest ancestor manifest, starting in that directory. Only files
+selected by a crate root and its module declarations enter the build.
+`--core` takes an explicit core JSON file or fixture.
 
 ```sh
 proverb check
@@ -30,6 +30,22 @@ signature. `--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
+### Portable Chapter 13 Core
+
+`elab --core main.prvb > program.json` checks the source, fills its proofs
+and exports the client declarations. The envelope records the target,
+entry, foreign names and layout publications. When it names an installed
+library revision, the reader loads that exact prefix for the recorded
+target. Re-export from source after a compiler or library change.
+An explicit source library is included in the program itself.
+
+`check --core program.json`, `erase`, `emit-c` and `emit-header` verify
+the supplied evidence without running proof search. They also accept a
+Chapter 13 program relative to the prelude or a Lean fixture. Fixture fills
+are applied to the supplied declarations. The expected verdict and error
+play no role in admission. For example, changing a rejection fixture's
+`accept` field cannot make it pass.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
@@ -45,8 +61,12 @@ that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
-backends are errors. Native objects use the host ISA, without source debug or
-unwind information. The native backends use the host ISA.
+backends are errors. Native objects have no source debug or unwind information.
+
+An LLVM build runs on every x86-64 processor unless `--target-cpu` names a
+newer set: `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `native` for the features
+of the build machine. Cranelift always uses the features of the build machine.
+The flag is an error where LLVM generates no code.
 
 The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
 `.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
@@ -62,8 +82,8 @@ eight bits as POSIX status; a unit entry returns success.
 shell command. C builds invoke compilation and linking separately. Cranelift and LLVM
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
-LLVM emission requires `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu), or an
-absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+LLVM emission requires `libLLVM-23.so` or `libLLVM-19.so` (`libllvm19` on
+Debian/Ubuntu), or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
@@ -73,8 +93,8 @@ replaces the output on its filesystem; a failed compile/link leaves the old
 artifact intact and retains intermediates at a printed directory. Concurrent
 builds use distinct temporary directories. `--json` writes one diagnostic
 object per line to stdout; progress and timings use stderr. Source bounds proof
-failures are reported as P0312. Other core rejections of elaborated source
-are reported as compiler bugs with saved core when possible.
+failures are reported as P0312. Unexpected Core rejections of elaborated source
+are reported as compiler bugs.
 P0902 explains entry admission; P0903 explains file/tool failures.
 
 `--timings` prints stage wall times. `--timings-json <path>` saves schema 1
@@ -86,10 +106,9 @@ erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
 C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 `llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
-setup, diagnostics and small gaps. Source programs with arithmetic scope
-metadata additionally report `source-proof-scopes`: core admission with source
-fact visibility enforced before erasure or specialization. Backend admission
-still rechecks the transformed program. Timing-report serialization and program
+setup, diagnostics and small gaps. The `chapter13-check` stage checks
+proofs before erasure or specialization. Backend admission checks the
+resulting runtime IR. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated
@@ -121,10 +140,9 @@ modules in the crate. Use `pub use` to publish an identity without publishing
 its containing module.
 
 The embedded standard crate and the runnable code-organization example use
-explicit module roots. The historical compiler and language litmus fixtures
-still use their original loose inputs so their decisions and diagnostic
-locations remain executable until the design migration lands. Manifest tests
-exercise the corresponding explicit module cases independently.
+explicit module roots. Resolver fixtures use an explicit list of files
+in `sources.txt` or a single `main.prvb`. The language litmus harness
+keeps its in-memory examples and original diagnostic locations.
 
 ### Differential tests
 
@@ -218,26 +236,431 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 The runner invokes a checked `std::test::Termination` conversion on each test
 result. Unit, custom reports, and `Result<T, E>` with the designated conversions
 are supported. The current `TestFailure` carries a numeric error code.
-Tests currently need an empty caller interface. Owned text diagnostics,
+Tests may require entry roots by value. Owned text diagnostics,
 test assertion helpers, remaining bang forms, remote candidate selection,
 Git and lock protocols, and host tasks remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
 
 Manifest commands keep local artifacts in `target/proverb-cache` at the
-workspace or standalone package root. They reuse successful file parses,
-the frontend result when selected declaration text agrees, test registration
-when selected headers agree, and checks of unchanged core bodies when their
-checking inputs match. Production and test contexts have separate keys.
+workspace or standalone package root. Test invocations reuse successful
+parses, typed bodies and test registration when their inputs agree.
+Production and test contexts select separate declaration sets. A fresh
+test process checks both sets before consulting the runner cache. A live
+session can also reuse elaboration and proof results across requests.
 
 On Linux x86-64, development tests compile the target with Cranelift and link
 a small C launcher. A changed body can reuse other functions' native code.
 A filter change can reuse the same native object. The linker and fresh test
 children still run. Use `proverb test --timings` to see phase times and reuse
-counts. Source signature, type and elaboration work still rerun when active
-declarations change. Core replay tracks the function signatures each check
-looked up, including when taking a function's address. It compares layouts,
-logical definitions and other non-function declarations as a shared environment.
+counts.
 
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
 manifest source and the existing logical `unfold!(...)` form.
+
+## Chapter 13 test execution
+
+`proverb test` elaborates the generated report wrappers in their
+own modules. The compiler checks production and test feature unions before
+applying filters. It checks each report's two fields and retains the verified
+runtime interface for root selection. A selected static brings its stored
+function addresses into the executable closure.
+
+Within one test command, compatible production and test targets share
+lowered library functions. Each target still checks Core and verifies
+its own linked interface. The driver releases the batch cache before
+launching tests. Use `--timings` to inspect the per-target
+`erased-instance` counts or `--verify-incremental` to compare the batch
+link result, including errors, against a fresh serial run.
+
+A Chapter 13 test can list the root permissions it needs, once each by
+value, just like `main`. For example, `#[test] fn check() needs(Abort) {
+assert(true); }` uses `std::perm::Abort`. The generated wrapper forwards
+those permissions and is checked as an ordinary caller. Calling the test
+from source still requires the declared permissions. Invalid roots fail
+even for an ignored or filtered test.
+
+From `compiler/`, build the driver with one of these optional features.
+
+```sh
+cargo build --release -p proverb-driver --features kv
+cargo build --release -p proverb-driver --features jitter
+```
+
+The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
+without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
+on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
+directory on a local filesystem to persist intermediate and native artifacts.
+Keep LMDB locking enabled. Never replace, truncate or edit its files while
+the environment is open. A missing setting keeps compiler file caches and
+uses in-memory storage for Jitter. A failed cache open emits a warning.
+
+For typed bodies and module signatures, a source revision can have several
+recorded dependency lists. The type checker consults those lists
+for current answers. Each payload address includes the ordered queries
+and their answers. Equal answers to different queries, including empty
+implementation sets, cannot substitute for each other. Old payloads keyed
+only by answers miss automatically. No directory cleanup is needed.
+
+Package checks with the shared store can reuse cancellation plans for
+`by linear` and the automatic linear arithmetic fallback at a proof hole.
+The fallback includes required conjuncts, instantiated let bodies and
+the selected arm of a reducible match. Earlier rules such as transitivity
+still run first in automatic search.
+Speculative subgoals and diagnostic retries skip the store. The key
+includes the compiler and target context
+and the normalized signed rows. Each saved step identifies two rows,
+a pivot and a result. A hit rebuilds the derivation from the current
+premises. Fresh and replayed derivations share the weighted certificate
+builder and its canonical encoding for integer cuts. The kernel checks
+the resulting proof. If it declines the compact form, the canonical
+retry runs without hints. The v2 key separates these derivations from
+the earlier proof builder's row numbering.
+An unusable plan falls back to search. Single-file scripts skip this cache
+to avoid computing a compiler identity just for proof search.
+`--timings` reports these lookups under `linear-plan`.
+`--verify-incremental` compares the filled program or rejection against
+a serial check that does fresh search.
+
+From a Proverb package, run these commands with the resulting driver on PATH.
+
+```sh
+export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
+proverb test --verify-incremental --timings
+proverb test --jitter --timings
+proverb test --jitter --release --timings
+```
+
+`--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
+policy and requests optimized code. An existing matching executable normally
+takes precedence. For an AOT and Jitter comparison, use
+`--jitter --verify-incremental` to bypass that executable and exercise
+demand on eligible tests. Object and packed IR hits remain available.
+The driver checks the selected closure before it creates an image. Direct calls, unit, boolean, character, signed and unsigned
+integers through 128 bits, and struct and enum values are supported
+for a subset of operations. Internal callbacks can also take or return
+these values. Jitter can read and borrow immutable statics, including
+method tables with size, alignment and function entries. Each nonempty
+static has one address across readers in a process. The driver validates
+the selected initializers up front. The `jitter-data` row counts previously
+validated and freshly checked nonempty initializers. A verified selection
+with unchanged static inputs can reuse byte offsets and gate names.
+Each image gets its own deferred loaders and addresses.
+A plain initializer retains the verified
+program and shared layouts. Its first reader triggers the AOT byte writer.
+The first import of a table with function pointers binds its lazy call
+gates. Tables with alignment above 4096 bytes bind gates at image setup
+to accommodate the ORC segment alignment limit. The image provides the
+three [memory helpers](../../../jitter/README.md#embedding) used for bulk
+operations. The isolated image also supplies the slot stack and abort
+handler. A target with an external runtime binding or an unsupported
+instruction uses AOT. So does
+`--no-run`. A failure after launch never causes an AOT retry.
+
+Look for `jitter-object` and `jitter-ir` in the timing report.
+`jitter-fallback` indicates selection of AOT before execution. A native
+hit skips the IR lookup. Checking and batch erasure still precede launch.
+The compiler supplies a pinned revision. Import checks use its declaration
+index. Only first demand constructs the local signature, type and import
+tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
+[packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
+decodes one record on an IR hit or after a cold compile. A native hit
+skips both packing and decoding. The `jitter-unit` counters distinguish
+eligible functions from the subset requested, and show the bytes packed
+and decoded. `jitter-directory` counts reuse of the selected symbol
+index. `jitter-qualification` counts individual bodies whose eligibility
+survived verification. The driver creates request handles only for
+symbols resolved in this image. The `jitter-plan` row separates reused and newly localized
+functions on this request. The `digest_only` field of `jitter-unit` counts
+the subset resolved using a retained fingerprint without binding a plan
+to the request. This includes packed hits validated against a retained
+header and digest after a native miss. If the record is missing or fails
+validation, the compiler binds the plan to pack the current statements.
+Reusing the exact verified revision preserves
+the local signatures, relocations and fingerprints for previously requested
+functions. After a verified local patch, unchanged functions can reuse
+those recipes if all imported signatures and exports still match. A
+full relink discards the table, even if some native objects still hit.
+These counters exclude the earlier whole-target checks.
+The driver makes no persistent acceptance decisions from this store.
+
+Use `proverb test --json` for line-delimited compiler diagnostics and
+harness events in one stream. The harness option `-- --format json`
+applies only to events. With `--no-run`, a successful test target emits
+a build event and no guest is launched.
+
+### Repeated test requests
+
+Run `proverb test --session --timings` to keep a Chapter 13 compiler in
+memory. Add `--jitter` for lazy execution. The package, filters, target and
+profile come from the command line. Send one line containing `run` on
+standard input after saving an edit. Wait for a JSON line with
+`"event":"revision-complete"` before editing again. Its one-based revision
+number counts requests in this process. The `success` field covers all
+targets and tests. A failed check or test leaves the process ready for the
+next request. Closing standard input exits with the last request's status.
+
+A name filter such as `proverb test --session --timings parse` gives
+matching tests and their generated report bridges priority during typing, elaboration, Core
+checking and erasure. When a root finishes typing or replays a validated
+body, the driver also requests its direct client callees by current
+declaration identity before local elaboration starts. These requests can promote pending jobs in the same
+pass and carry into later passes. Calls to the library are excluded.
+Only the original roots trigger requests, so an early completion cannot
+turn a single pull into a transitive walk. The call sites are scheduling
+hints and play no role in cache validation.
+
+The `priority-dispatch` timing entry counts jobs dispatched
+with this priority across the four passes. Its `erasure` field counts
+the subset in erasure, including instances discovered while lowering.
+The `identity_index_built` flag records whether Core or erasure needed
+the shared mapping from body names to declaration identities. Each request
+builds it at most once, on the first lookup. A reused proof or an
+unchanged linked image needs no dispatch. The filter
+cannot remove a checking obligation or change which diagnostic appears first.
+
+With priority requests enabled, elaboration and Core checking index
+pending work by declaration identity. Looking up a retained declaration
+then misses without visiting the pending queue. Building this temporary
+index costs linear time and space on a cold pass. Core records positions
+while removing checked bodies. Each bucket lists pending jobs in source
+order. Dispatch checks the full identity before selecting a job, including
+when several jobs share one declaration. Erasure discovers more
+instances as it publishes results. For up to four distinct interests
+the dispatcher keeps forward cursors over a shared queue of keys. The
+general index links jobs with the same identity in discovery order.
+When appending to the index, the dispatcher discards a consumed prefix
+once it covers at least half the old slots. Pending positions stay
+absolute, including jobs pulled ahead of their siblings. Ordinary
+passes without requests allocate neither index.
+
+Each request reads the manifests and sources again. Separate sessions
+check production and test feature unions before filtering. The driver
+keeps the term store, raw elaborated declarations, checked solutions,
+lowered instances and verified interface per target. Dropping a target
+releases its session. At 64 store layers the driver replaces the target's
+term store to bound the cost of searching past revisions. This restarts
+elaboration, growth checking, admission and publication. Source records
+and typed exports own their terms independently. They still require
+the usual target, namespace and dependency checks.
+Deferred elaboration uses the retained environment’s immutable terms.
+After a parallel check, Core rejoins the reducer's terms to their original
+store if the workers have released it. Rechecking a body under the same
+environment therefore does not consume a layer per edit. Distinct terms
+can still accumulate in the active layer. The depth limit does not bound
+resident bytes.
+
+Each session forks a new test image per request from a blank Jitter
+worker. The worker initializes LLVM once and never receives revision
+data or guest objects. The `jitter-factory` timing counts reuse of that
+process. Each image has its own compiler service, data and promoted code.
+A one-shot invocation starts its image directly.
+
+Jitter shares a bounded in-memory
+artifact cache across requests by default. Set `PROVERB_KV_DIR` to
+retain artifacts across processes as well.
+
+For a differential check use `test --session --verify-incremental`.
+For each target that reaches live elaboration, a serial check starts
+from the same resolved package and library. It rebuilds typed trees
+without worker exports or cached bodies and compares the unfilled
+Chapter 13 program and source origins or the exact elaboration error.
+It then checks proof solutions or the exact rejection without the live
+judgment cache. After successful admission it independently erases and
+links the program, republishes test bridges and verifies the interface.
+A discrepancy reports P0906, drops the session's target state and stops
+that request before launch. The extra timings are `verify-elaboration`,
+`verify-admission`, `verify-erasure` and `verify-publication`. The two
+paths share the term interner. The guest runs only once.
+
+In both one-shot and live test builds, `--verify-incremental` also runs
+`verify-projection` for selected tests. It collects the selected report
+bridges together from checked Core and verifies the resulting interface.
+For closures eligible for native units, it compares packed bodies by
+symbol and compares initializer layouts, values and function references
+against the selection from the full link. Both sides use private plan
+tables. For other closures it compares the preparation error or AOT
+eligibility only. The `projection-size` record gives the distinct report
+count, projected and full function counts, and whether the native unit
+comparison ran. The full build still checks unselected declarations.
+These counts include functions behind an untaken branch.
+
+With `--timings`, the completion event includes the ordered stage records.
+`module-signatures` counts files reused from either memory or storage.
+The `signature_hits` field of `resident-bodies` counts the subset that
+skipped decoding. A live target saves the portable signature fields on
+fresh collection or on a storage hit, before checking class arguments.
+It retains the file and item numbers used by that revision. Subsequent
+requests validate the file inputs, recorded reads and every saved number
+before copying signatures for merging. A changed number forces remapping
+through the portable entry or fresh collection. Storage bytes exclude
+the in-memory signature tables.
+
+`typed-export` reports function trees retained and rebuilt. A live target
+can retain a warning-free runtime or logical export together with its local
+summaries, call sites and visibility edges. The declaration must still
+match its source and all recorded reads. Reuse also requires the same ordered
+declarations, signature text, syntax positions, resolutions, module layout
+and target. A header change anywhere can invalidate all these trees.
+A position change can leave a portable body reusable through remapping
+while forcing fresh export. The live tree never goes to disk.
+
+Live elaboration holds the same immutable declaration tree as the typer.
+A shared allocation establishes tree equality. Independently produced
+trees still compare structurally. On an equal replacement the cache
+adopts the current tree so the old one can be released. Environment,
+dependency and store checks apply in both cases.
+Logical definitions and runtime functions use the same portable typed
+body record. The checker distinguishes their roles when decoding. A
+permission step uses runtime typing even if declared with `logic`.
+Replaying a logical body restores its types, calls and exposure edges.
+Each build still checks visibility and admits the current equations and
+proofs. `--verify-incremental` repeats typing, compares the recorded
+dependency questions and encoded results, and compares retained exports
+with fresh exports.
+In `resident-bodies`, `retained_bytes` covers portable payloads and
+`source_bytes` counts selected source text used for exact spelling
+comparisons. Each live target holds one snapshot per client file with
+retained exports. Unchanged files can share the previous allocation.
+Individual exports never pin old source files. Live trees and indexing
+structures cost additional memory.
+
+`finite-instantiation` counts successful generic growth checks reused
+across edits or adjacent production and test targets in a command.
+A live target tries its own previous inputs before trying the preceding
+target's inputs. Each target retains its own last successful snapshot.
+This check runs before reaching any execution roots. A
+monomorphic body cannot contribute a source parameter to the graph.
+Retain the result when generic signatures, traits, implementations and
+the frozen library layers match and each generic body still requests the
+same calls and function addresses in order. A changed type argument in
+an unreachable body can invalidate this check. Editing a literal without
+changing those requests leaves it valid. Body checking still runs for
+the edit. Only successful checks are retained.
+With `--verify-incremental`, `verify-growth` rebuilds it on each hit.
+
+`admitted-logic` counts whole environments. `admitted-definition` counts
+individual logical declarations outside the pinned library. A live check
+retains judgments from the last successful revision in the same store
+lineage with the same inductives and reserved names. An edited opaque
+value is checked at its original position. If its statement and opacity
+are unchanged, following definitions can keep their judgments. A change
+in name, order, type, opacity or transparent body requires checking the
+remaining suffix. A failed attempt leaves the previous admission intact.
+
+Look for `elaborated-decl` (client declarations), `checked-body` (client
+bodies), `erased-instance` (including library instances), `linked-instance`
+(functions relocated into the current image), `verified-type-table`
+(reuse of the runtime type index and layout cycle checks), `verified-foreign`
+(reuse of the C interface and export checks) and `verified-interface`
+(one per target). A first test build can report reused erased instances
+from its production sibling. Only frozen library functions at
+store-independent arguments can cross this boundary. Both targets check
+their own program and link their own image.
+
+Reusing a declaration requires
+the same typed input, including source node numbers, the same elaboration
+environment and a compatible term store. The `elaboration-ready` job
+count is the subset of those hits prepared on type workers and accepted
+after validating the environment. The separate `fresh` count measures
+changed runtime bodies elaborated on type workers and accepted by the
+ordered reducer. They count as elaboration misses. Live targets stream
+exports even without launch requests. Only launch requests activate
+priority scheduling.
+
+Core indexes callable signatures once per check. It rejects duplicate
+names across ordinary and erased functions
+before matching bodies. The kernel workers share that index. Ordinary
+signature reads use declaration positions within the current namespace.
+Every other source must still match in full for body reuse. Provisional
+lookup during elaboration precedes namespace validation and keeps its
+first-match behavior.
+
+For test targets, `runtime-bridge-index` reports reuse of the slots of
+generated report functions. A local patch must preserve all linked names
+and the ordered test mapping. An unrelated rename could introduce a second
+match. Even on a slot hit, publication checks the report shape in the new
+image. A full relink repeats lookup and uniqueness checking.
+
+When preparing a test executable, both AOT and Jitter use the verified
+image's export index. The `runtime-closure` row counts whether preparation
+reused the last traversal of calls, function addresses and static references.
+Reusing an entire AOT executable bypasses preparation and has no such row.
+The roots must match in order. A local patch can preserve the result if
+the publication and imports match, every changed selected body keeps
+the same outgoing references, and no selected static changed. A new
+binding is always checked against the current declaration, even on a hit.
+Pinned requests keep their own selection when a filter or revision changes.
+
+When a runtime header matches and the function names no other path, its
+type worker can elaborate the new body in a private store based on the
+last environment. A caller can also start early when both resident typed
+bodies have the same archive and slot, ordered dependency keys and answers,
+and identical path and type tables. This scheduling hint holds weak
+references. Losing either record sends the job to the ordinary pass.
+Both paths use the same elaborator. The reducer accepts
+early work only under the very same environment and ordered declaration
+snapshot, after checking the library prefix and term-store lineage. It
+imports new terms in source order. A different header elsewhere, stale
+snapshot or provisional error sends the body through normal elaboration.
+Only that pass can diagnose a failed speculative job. Core still checks
+the result and execution waits for admission of the complete target.
+
+The same record's `environment_reused` flag says whether the workers
+confirmed the complete ordered input to the client environment. An ordinary
+runtime block can change independently. The type exporter records the
+lengths of the path, type, term and local tables before emitting that block.
+Changes confined to body entries can keep the environment. Contracts,
+signature locals, language items, explicit body openings (including the
+paths they resolve to), logical definitions, the library prefix and
+term-store lineage all participate in validation. Changing the block still requires
+elaborating and checking that function. The preparation time is included in
+`typecheck`. When comparing runs, add its time to `chapter13-frontend`.
+Linking and signature filling still run. A rejected proof can leave raw declarations available for
+the next request without changing the last admitted bodies. A body hit
+still involves comparison and applying retained solutions. A changed
+body still incurs global validation, relinking and interface checks.
+An interface hit requires the identical immutable linked program and
+the same mapping from generated report functions to exported names.
+
+## Formatting
+
+```sh
+proverb fmt
+proverb fmt --all --check
+proverb fmt --diff src/
+proverb fmt --stdin-filename src/main.prvb - < src/main.prvb
+```
+
+With no arguments, format the nearest package. At a virtual workspace root
+or with `--all`, include listed workspace members. Outside a package, start
+in the current directory. Explicit directories select `.prvb` files recursively.
+Directory discovery skips symlinks, build and dependency directories,
+generated sources and `//~` fixtures. Pass a fixture by name to format it.
+Regenerate generated files from their templates.
+
+A directory may contain `.proverbfmtignore` with one literal relative
+file or directory path per line. Blank lines and lines starting with
+`#` are ignored. Rules apply when traversing that directory. Explicit
+paths start a fresh scan. Without a manifest, the default scan includes
+nested packages. A package scan stops at nested manifest boundaries.
+
+The parser supports explicit modules. A dash reads stdin and writes formatted source to stdout.
+`--stdin-filename` supplies the diagnostic name. Use `--diff` for a unified
+diff or `--check` for a list of files that would change. Both leave source
+untouched and return 1 if changes are needed. Success returns 0. Errors
+return 2 and leave the affected file alone. Other files can still be formatted.
+
+See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
+
+## Standard library tests
+
+From the checkout or any subdirectory, `proverb test --std` loads
+`std/lib.prvb` from the nearest checkout with `cfg(test)` enabled.
+The compiler provides foundation. No package manifest is needed.
+Use `proverb test --std -- --list` to discover names and
+`proverb test --std FILTER -- --require-match` to run a selection.
+The command uses the usual test harness and accepts `--release`.
+Package selection, custom configuration, features and live sessions
+are unavailable for this target. Build and check retain `--std DIR`
+for selecting a replacement library.

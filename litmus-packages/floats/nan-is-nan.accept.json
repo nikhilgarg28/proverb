@@ -1,0 +1,13 @@
+{
+  "question": "Does a proof know that 0.0 / 0.0 is a NaN?",
+  "spec": [
+    "ops.float.nan",
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn nan() -> (r: f32) gives(@(!(r == r))) { 0.0f32 / 0.0 }\n"
+  }
+}

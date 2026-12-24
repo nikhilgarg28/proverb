@@ -1,0 +1,31 @@
+// Where a logical type may mention itself (RFC 0031).
+
+// allowed: directly, nested in a type that uses its parameter the same way
+#[derive(Logical)]
+enum Chain<A: Logical> { Nil, Cons(A, Chain<A>) }
+#[derive(Logical)]
+enum Tree<A: Logical> { Node(A, Chain<Tree<A>>) }
+#[derive(Logical)]
+struct Pair { both: (Nat, Chain<Pair>) }
+
+// inside a function type
+#[derive(Logical)]
+enum Bad { B(Bad -> Prop) }
+
+// nested in a type that uses its parameter inside a function type
+#[derive(Logical)]
+enum Pred<A: Logical> { P(A -> Prop) }
+#[derive(Logical)]
+enum Worse { W(Pred<Worse>) }
+
+// applied to other arguments than its own parameters
+#[derive(Logical)]
+enum Nest<A: Logical> { Leaf(A), Deep(Nest<(A, A)>) }
+
+// through another declaration
+#[derive(Logical)]
+enum Even { Zero, Succ(Odd) }
+#[derive(Logical)]
+enum Odd { Succ(Even) }
+
+fn main() {}

@@ -1,0 +1,17 @@
+{
+  "question": "Does an implementation apply where the associated type lacks the trait it requires?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show { fn show(&self) -> u32; }\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Show for Wrap<I> where I::Item: Show {\n    fn show(&self) -> u32 { 1 }\n}\n\nstruct Plain {}\nstruct Plains {}\nimpl Source for Plains { type Item = Plain; }\n\nfn need<T: Show>(_t: &T) {}\nfn f(w: &Wrap<Plains>) {\n    need(&w);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Plain"
+  }
+}

@@ -11,7 +11,7 @@ pub trait Source {
     fn next(&mut self) -> Self::Item;
 }
 
-pub struct Holder<T> {
+pub struct Holder<T: ?Discard> {
     t: Ptr<T>,
 }
 

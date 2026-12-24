@@ -1,0 +1,5 @@
+//~ question: Is a proof type passed as a type argument rejected?
+//~ spec: types.param.type, logic.prop
+
+logic fn identity<A: Logical + Copy>(value: A) -> A { value }
+logic fn client(p: Prop, h: @p) -> @p { identity<@p>(h) } //~ error[P0300]: the compiler cannot translate universe-polymorphic logical type arguments yet

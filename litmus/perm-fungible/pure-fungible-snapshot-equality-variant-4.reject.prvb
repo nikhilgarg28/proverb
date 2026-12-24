@@ -1,0 +1,30 @@
+//~ question: Does a pure fungible implementation prove that snapshots are equal, and is it rejected when `snap!(m)` is written as `&m`?
+//~ spec: perm.fungible, types.logical.snapshot
+//~ rfc: 0080
+
+use std::perm::Fungible;
+
+#[derive(Logical, Copy)]
+enum Marker { Only }
+
+impl Fungible for Marker {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        match a { Marker::Only => match b { Marker::Only => _ } }
+    }
+}
+
+logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
+    -> @(a === b)
+{
+    T::same(a, b)
+}
+
+logic fn witness(m: Marker) -> @(m === m) {
+    let known = <Marker as Fungible>::same(snap!(m), &m); //~ error[P0202]: `same` takes `b` by value, and the argument is passed by `&`
+    compare<Marker>(snap!(m), snap!(m))
+}
+
+fn main() -> u32 {
+    prove(Marker::Only === Marker::Only) by witness(Marker::Only);
+    42
+}

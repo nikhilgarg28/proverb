@@ -19,7 +19,16 @@ fn components_and_declaration_identity_control_comparisons() {
     );
     assert!(errors("fn f(a: Option<bool>, b: Option<bool>) -> bool { a < b }").is_empty());
     assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == b }").contains("P0206"));
-    assert!(errors("use std::cmp::PartialEq as Equal; struct S {} impl Equal for S { fn eq(&self, other: &Self) -> bool { true } } fn f(a: S, b: S) -> bool { a == b }").is_empty());
+    let source = "use std::cmp::PartialEq as Equal;
+        use std::logical::{ModelOf, PartialEquiv};
+        use std::proof::Goal;
+        struct S {}
+        impl PartialEquiv for ModelOf<S> {
+            logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() }
+        }
+        impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
+        fn f(a: S, b: S) -> bool { a == b }";
+    assert!(errors(source).is_empty());
 }
 #[test]
 fn pointer_width_changes_bounds_without_changing_type_identity() {
@@ -27,10 +36,7 @@ fn pointer_width_changes_bounds_without_changing_type_identity() {
         "fn u() -> usize { 4294967296usize } fn i() -> isize { -2147483649isize } fn z() -> usize { -0usize }",
     ));
     for (width, expected) in [(PointerWidth::W32, 3), (PointerWidth::W64, 1)] {
-        let t = Target {
-            pointer_width: width,
-            ..Target::host()
-        };
+        let t = Target::new(width, Target::host().endian);
         let c = check_for_target(&r, 1, true, t);
         assert_eq!(c.errors(), expected, "{}", c.render(&r));
     }
@@ -53,6 +59,10 @@ fn integer_methods_use_declared_signatures() {
 #[test]
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
+        use std::logical::{ModelOf, PartialEquiv};
+        use std::proof::Goal;
+        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
+        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
         trait Eligible {}
         struct Yes {} struct Other {} struct No {}
         impl Eligible for Yes {} impl Eligible for Other {}
@@ -102,10 +112,39 @@ fn operators_retain_only_their_selected_dictionaries() {
         assert!(
             method
                 .trait_owner
-                .is_some_and(|id| resolved.world.is_std_item(id, "cmp", "PartialEq"))
+                .is_some_and(|id| resolved.world.is_lang(id, "cmp.partial_eq"))
         );
     }
     assert!(checked_body("unavailable").calls.is_empty());
+}
+
+#[test]
+fn comparison_evidence_preserves_the_callers_payload_bound() {
+    let source = "
+        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }
+        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { a != b }
+        fn direct<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a.eq(&b) }
+        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { a == b }
+        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { a == b }";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let typed = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(typed.errors(), 0, "{}", typed.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &typed);
+    assert_eq!(trees.len(), 5);
+    for (file, tree) in trees {
+        let declaration = tree.unwrap();
+        let name = declaration.path_of(declaration.path);
+        let index = typed
+            .sigs
+            .fns
+            .iter()
+            .position(|f| f.file.0 == file && name == format!("example::{}", f.name))
+            .unwrap();
+        let body = typed.bodies[index].as_ref().unwrap();
+        assert_eq!(body.calls.len(), 1, "{name}");
+        assert_eq!(body.implementations.len(), 1, "{name}");
+    }
 }
 
 #[test]
@@ -148,6 +187,249 @@ fn boolean_payload_coverage_matches_each_subset_of_the_product() {
             assert!(diagnostics.is_empty(), "{diagnostics}");
         } else {
             assert!(diagnostics.contains("P0214"), "{source}: {diagnostics}");
+        }
+    }
+}
+
+#[test]
+fn logical_comparisons_require_evidence_with_and_without_retained_bodies() {
+    let source = r#"
+        use std::logical::{ModelOf, PartialEquiv};
+        #[derive(Logical, Copy)]
+        enum Flag { On, Off }
+        logic fn equal(a: Flag, b: Flag) -> Prop { a == b }
+        logic fn different(a: Flag, b: Flag) -> Prop { a != b }
+        logic fn exact(a: Flag, b: Flag) -> Prop { a === b }
+        logic fn bounded<T: Logical + Copy + PartialEquiv>(a: T, b: T) -> Prop { a == b }
+        logic fn models<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+    "#;
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for locals in [false, true] {
+        let checked = check_for_target(&resolved, 1, locals, Target::host());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), 2, "{diagnostics}");
+        assert_eq!(
+            diagnostics.matches("missing `Flag: PartialEquiv`").count(),
+            2,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn comparison_derives() {
+    let source = r#"
+        use std::logical::{PartialEquiv, Equiv, ModelOf};
+        #[derive(Logical, Copy, PartialEquiv, Equiv)]
+        struct Point { x: Nat, y: Nat }
+        #[derive(Logical, Copy, PartialEquiv, Equiv)]
+        enum Choice { Empty, Pair(Nat, Nat) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Record { id: u32, flag: bool }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        enum Maybe { Empty, Value(u32) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Wrap<T> { x: T }
+        #[derive(Model(derive(PartialEquiv, Equiv)))]
+        struct Tagged { tag: u32 }
+        logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}
+        logic fn points(a: Point,b: Point) -> Prop { a == b }
+        logic fn choices(a: Choice,b: Choice) -> Prop { a != b }
+        logic fn records(a: ModelOf<Record>,b: ModelOf<Record>) -> Prop { a == b }
+        logic fn generic<T: Logical + Copy + Equiv>(a:T, b:T)->Prop { a == b }
+        fn records_eq(a: Record, b: Record) -> bool { a == b }
+        fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
+        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
+    "#;
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_for_target(&resolved, 1, true, Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert!(!trees.is_empty());
+    for (_, tree) in trees {
+        tree.expect("the source declarations and generated impls must reach elaboration");
+    }
+}
+
+#[test]
+fn comparison_laws_require_evidence() {
+    let cases = [
+        (
+            "struct Bare { value: u32 } logic fn compare(a: ModelOf<Bare>, b: ModelOf<Bare>) -> Prop { a == b }",
+            "P0206",
+            "PartialEquiv",
+        ),
+        (
+            "struct Bare {} impl PartialEq for Bare { fn eq(&self, other: &Self) -> bool { true } }",
+            "P0225",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Model, PartialEq, Eq)] #[model(derive(PartialEquiv))] struct Bare { flag: bool }",
+            "P0225",
+            "Equiv",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } impl Equiv for Bare {}",
+            "P0225",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } #[derive(Logical, Copy, PartialEquiv)] struct Outer { inner: Bare }",
+            "P0206",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } impl PartialEquiv for Bare { logic fn equiv(a: Self, b: Self) -> Prop { 0 !== 0 } } impl Equiv for Bare {}",
+            "P0225",
+            "missing `symm`, `trans`",
+        ),
+        (
+            "#[derive(Logical, Copy, PartialEquiv)] enum Bare { A, B } impl Equiv for Bare {}",
+            "P0225",
+            "missing `refl`",
+        ),
+    ];
+    for (case, code, message) in cases {
+        let d = errors(&format!(
+            "use std::logical::{{PartialEquiv, Equiv, ModelOf}}; {case}"
+        ));
+        assert!(d.contains(code) && d.contains(message), "{case}: {d}");
+    }
+    let d = errors(
+        r#"
+        use std::logical::PartialEquiv;
+        #[derive(Logical, Copy)] struct Record { key: Nat, note: Nat }
+        impl PartialEquiv for Record {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key < b.key }
+        }
+    "#,
+    );
+    // the laws are members, proved where they are written
+    // (`gen.std.logical.laws`); a relation without them is incomplete
+    assert!(d.contains("missing `symm`, `trans`"), "{d}");
+}
+
+#[test]
+fn comparison_derives_use_the_standard_model_bounds() {
+    let source = r#"
+        use std::logical::ModelOf;
+        trait PartialEq {}
+        trait Eq {}
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Wrap<T> { value: T }
+        logic fn compare(a: ModelOf<Wrap<u32>>, b: ModelOf<Wrap<u32>>) -> Prop { a == b }
+    "#;
+    let diagnostics = errors(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+}
+
+#[test]
+fn const_lengths_retain_their_own_parameter() {
+    let src = "fn get<const N: usize, const M: usize>(xs: [u32; N], ys: [u32; M], i: usize, h: @(i < N)) -> u32 { xs[i] by h }";
+    let resolved = resolve(PackageSource::from_example(src));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+    assert_eq!(trees.len(), 1);
+    let (_, tree) = trees.into_iter().next().unwrap();
+    let tree = tree.unwrap();
+    let proverb_typed::DeclKind::Fn(f) = &tree.kind else {
+        panic!()
+    };
+    for (p, name) in f.params.iter().zip(["N", "M"]) {
+        assert!(
+            matches!(tree.ty(p.ty),proverb_typed::Ty::Array{len:proverb_typed::LenKey::Param(x),..} if x == name)
+        );
+    }
+}
+
+#[test]
+fn comparison_uses_the_actual_library_impl_bounds() {
+    use proverb_types::check_with_locals;
+    let library = PackageSource {
+        layout: proverb_resolve::package::Layout::Fixture(
+            [
+                ("marker/mod.prvb".into(), vec!["marker".into()]),
+                ("cmp/cmp.prvb".into(), vec!["cmp".into()]),
+                ("option/option.prvb".into(), vec!["option".into()]),
+            ]
+            .into(),
+        ),
+        name: "std".into(),
+        standard: true,
+        shown_under: String::new(),
+        files: vec![
+            ("marker/mod.prvb".into(), String::new()),
+            (
+                "cmp/cmp.prvb".into(),
+                r#"
+                #[attr(Lang { item: "cmp.partial_eq" })]
+                pub trait Same { fn eq(&self, other: &Self) -> bool; }
+                pub trait Allowed {}
+            "#
+                .into(),
+            ),
+            (
+                "option/option.prvb".into(),
+                "
+                use std::cmp::{Same, Allowed};
+                pub enum Option<T> { Some(T), None }
+                impl<T: Allowed> Same for Option<T> {
+                    fn eq(&self, other: &Self) -> bool { true }
+                }
+            "
+                .into(),
+            ),
+        ],
+    };
+    for (payload, allowed) in [("Token", true), ("bool", false)] {
+        let mut sources = vec![library.clone()];
+        sources.extend(PackageSource::from_example(&format!(
+            "use std::cmp::Allowed;
+             use std::option::Option;
+             struct Token {{}}
+             impl Allowed for Token {{}}
+             fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"
+        )));
+        let r = resolve(sources);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
+            let diagnostics = checked.render(&r);
+            assert_eq!(checked.errors(), usize::from(!allowed), "{diagnostics}");
+            if !allowed {
+                assert!(diagnostics.contains("P0206"), "{diagnostics}");
+                assert!(
+                    diagnostics.contains("`Same` implementation"),
+                    "{diagnostics}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn logical_tuple_fields_check_literals_and_reject_wrong_types() {
+    let decl = "use std::logical::Nat;
+                #[derive(Logical, Copy)]
+                struct Count(Nat);";
+    for (value, valid) in [("42", true), ("true", false)] {
+        let r = resolve(PackageSource::from_example(&format!(
+            "{decl} logic fn build() -> Count {{ Count({value}) }}"
+        )));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        for c in [check(&r, 1), proverb_types::check_with_locals(&r, 1)] {
+            let diagnostics = c.render(&r);
+            assert_eq!(c.errors(), usize::from(!valid), "{diagnostics}");
+            if !valid {
+                assert!(diagnostics.contains("P0200"), "{diagnostics}");
+            }
         }
     }
 }

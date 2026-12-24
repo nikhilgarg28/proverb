@@ -34,7 +34,7 @@ pub type Shape = terms::ShapeId;
 
 /// A term of the logic as a tree: the form terms take in JSON, for the
 /// Lean model and the corpus, and the form [`terms::intern`] reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TmTree {
     Var {
@@ -103,12 +103,15 @@ pub enum TmTree {
         s: ShapeTree,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
-    /// into the type `r`: each arm, in variant order, a function of its
-    /// variant's payload to `r`.
+    /// into `r`, a function of the shape's snapshots to types in `Sort u`:
+    /// each arm, in variant order, a function of its variant's payload to
+    /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
         s: ShapeTree,
         t: Box<TmTree>,
         r: Box<TmTree>,
+        #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
+        u: u32,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
@@ -140,11 +143,15 @@ pub enum TmTree {
 }
 
 /// The snapshot type of a runtime type (`Kernel.Shape`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
     Scalar {
         r#type: Box<TmTree>,
+    },
+    /// A proof field's snapshot: the proof of the proposition, in `Prop`.
+    Proof {
+        prop: Box<TmTree>,
     },
     Record {
         name: String,
@@ -168,19 +175,6 @@ pub enum LogicalTy {
     Snap {
         s: Shape,
     },
-    Perm {
-        name: String,
-        indices: Vec<Tm>,
-    },
-    /// A root permission type (`perm.root`), declared by the specification.
-    Root {
-        r: RootPerm,
-    },
-    /// An opaque entry over a runtime type not yet known, whose snapshot
-    /// is a value of the model type `model` (`core.entry.held`).
-    Held {
-        model: Tm,
-    },
     None,
     /// A defined variable's type and value, `v : A := t` (`core.ctx`).
     /// Shared: the checker's state holds one for each primitive result
@@ -189,15 +183,6 @@ pub enum LogicalTy {
         r#type: std::sync::Arc<LogicalTy>,
         value: Tm,
     },
-}
-
-/// The root permission types (`perm.root`, RFC 0003).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RootPerm {
-    Abort,
-    Heap,
-    Globals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,13 +229,24 @@ pub enum Ty {
         elem: Box<Ty>,
     },
     Str,
+    /// A tuple. A dependent one (RFC 0081) names earlier elements in a
+    /// later one's type as bound variables: inside element `i`, `bound k`
+    /// is element `i - 1 - k`. `proofs` are the positions of the elements
+    /// whose types are propositions, ascending, which elaboration knows
+    /// from the source, as a struct's `proofs` (`types.tuple.dependent`).
     Tuple {
         elems: Vec<Ty>,
+        #[serde(default, skip_serializing_if = "terms::omit_empty")]
+        proofs: Vec<usize>,
     },
+    /// A struct, enum or union at type arguments and indices, with the
+    /// evidence of the declaration's bounds there (`core.check.evidence`).
     Named {
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     FnPtr {
         modes: Vec<Mode>,
@@ -261,11 +257,16 @@ pub enum Ty {
         params: Vec<Ty>,
         ret: Box<Ty>,
     },
+    /// `I::N<T, U..; u..; t..>`, receiver first, with the receiver's
+    /// evidence for the trait, `<X as I>::N[e]`, by which it normalizes
+    /// (`core.ty.assoc`, `core.check.evidence`).
     Assoc {
         r#trait: String,
         name: String,
         args: Vec<Ty>,
         indices: Vec<Tm>,
+        #[serde(default, skip_serializing_if = "Evidence::omit")]
+        evidence: Evidence,
     },
     Never,
     Param {
@@ -293,6 +294,33 @@ pub enum Ty {
 /// A type binder of a trait value type: its bounds and whether it is
 /// `?Discard`.
 pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
+/// no part in type equality: evidence is canonical, so equal types carry
+/// equal evidence, and two types that differ only in it are one type.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Evidence(pub Vec<Ev>);
+
+impl Evidence {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether no evidence may be left out when written: only in the tree
+    /// form, as [`terms::omit_empty`]; the stored form writes every field.
+    pub fn omit(&self) -> bool {
+        terms::omit_empty(&self.0)
+    }
+}
+
+impl PartialEq for Evidence {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Evidence {}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this
@@ -424,6 +452,10 @@ pub enum Operand {
         g: String,
         types: Vec<Ty>,
         indices: Vec<Tm>,
+        /// The evidence for each bound of `g`'s type parameters at `types`
+        /// (`core.check.evidence`).
+        #[serde(default)]
+        evidence: Vec<Ev>,
     },
 }
 
@@ -448,15 +480,41 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
+    /// Nested shared places. The shape records leaf markers and tuple
+    /// arities in postfix order, preserving the type of a whole subtree.
+    Group {
+        ps: Vec<Place>,
+        shape: Vec<usize>,
+    },
 }
 
-/// `a ::= t | k | &k | &mut k | &p | &mut p`.
+/// Interpret a shared tuple shape. No leaf can be skipped or used twice
+/// by the encoding. Repeated loans are separate checked places.
+fn group_places<T>(
+    shape: &[usize],
+    mut leaves: impl Iterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
+}
+
+/// `a ::= t`: a logical argument, a term.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LArg {
     Term { t: Tm },
-    Perm { k: String, mode: Mode },
-    Place { p: Place, exclusive: bool },
 }
 
 /// What a call names: a declared function, or a trait member for a
@@ -477,6 +535,30 @@ pub enum Callee {
     },
 }
 
+/// Evidence that a requirement `X: I<B..; t..>` holds
+/// (`core.check.evidence`, `Syntax.Ev`): an implementation by name, at its
+/// type parameters' types and its logical indices, with the evidence of its
+/// requirements (each bound of each of its type parameters, in declaration
+/// order); or a bound in scope, the `k`-th of those its receiver has (a
+/// type parameter, or an associated type of one), followed along `via`,
+/// each step the position of a supertrait in the trait's list. Elaboration
+/// writes it; Core checks it and selects nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ev {
+    Impl {
+        name: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+        reqs: Vec<Ev>,
+    },
+    Bound {
+        recv: Ty,
+        k: usize,
+        via: Vec<usize>,
+    },
+}
+
 /// `f ::= g<T..; t..> | I::m<T..; t..>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -484,12 +566,41 @@ pub struct Target {
     pub callee: Callee,
     pub types: Vec<Ty>,
     pub indices: Vec<Tm>,
+    /// The evidence for each bound of the callee's type parameters at
+    /// `types`, in declaration order, after, for a trait member, the
+    /// receiver's `Self: I` and what the member's default asks beyond it
+    /// (`core.check.call`, `core.check.evidence`).
+    #[serde(default)]
+    pub evidence: Vec<Ev>,
+}
+
+impl Target {
+    /// The evidence for the bounds of the callee's own type parameters,
+    /// `type_params`. A trait member call's evidence starts with that for
+    /// the enclosing parameters (`Context.Target.ownEvidence`).
+    pub fn own_evidence(&self, type_params: &[TyParam]) -> &[Ev] {
+        match self.callee {
+            Callee::Member { .. } => member_evidence(&self.evidence, type_params),
+            Callee::Fn { .. } => &self.evidence,
+        }
+    }
+}
+
+/// The last pieces of a member call's evidence: those for the bounds of the
+/// member's own type parameters (`Kernel.TraitDecl.ownEv`).
+pub fn member_evidence<'e>(evs: &'e [Ev], type_params: &[TyParam]) -> &'e [Ev] {
+    let own: usize = type_params.iter().map(|q| q.bounds.len()).sum();
+    &evs[evs.len().saturating_sub(own)..]
 }
 
 /// `r` of `core.syntax.statements`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RVal {
+    /// A checked term for a pure logical field of an open destination.
+    Term {
+        value: Tm,
+    },
     Use {
         o: Operand,
     },
@@ -516,8 +627,15 @@ pub enum RVal {
         fields: Vec<Operand>,
         logical: Vec<Tm>,
     },
+    /// A tuple literal. A dependent tuple (RFC 0081) gives its type, whose
+    /// element i may name elements 0..i positionally, and the terms of its
+    /// logical elements in order; `elems` are then its runtime elements.
     Tuple {
         elems: Vec<Operand>,
+        #[serde(default, skip_serializing_if = "terms::omit_none")]
+        ty: Option<Ty>,
+        #[serde(default, skip_serializing_if = "terms::omit_empty")]
+        logical: Vec<Tm>,
     },
     Array {
         elem: Ty,
@@ -536,14 +654,102 @@ pub enum RVal {
         p: Place,
         o: Operand,
     },
-    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
-    /// with the witnesses given (`core.any.construct`).
+    /// `o by (t..)` (`logic.transport`, `core.check.transport`): `o`,
+    /// moved, at the type `ty`, which equals the type of `o` except at
+    /// term positions, where each pair that differs is equal by one of the
+    /// proofs `t..`. It costs nothing at run time.
+    Transport {
+        o: Operand,
+        ty: Ty,
+        proofs: Vec<Tm>,
+    },
+    /// `Any<..>[C..; t..; e..](o)`, a trait value built from the payload
+    /// `o` with the witnesses given and the evidence that each type witness
+    /// meets each bound of its binder, binder by binder
+    /// (`core.any.construct`, `core.check.evidence`).
     AnyMk {
         ty: Ty,
         witnesses: Vec<Ty>,
         logical: Vec<Tm>,
+        #[serde(default)]
+        evidence: Vec<Ev>,
         o: Operand,
     },
+}
+
+/// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
+/// the variable `var` names the place's content in the join's body. Where
+/// every arrival leaves the place one value, `x -> v := t` defines the
+/// variable as that value, and each arrival's content must convert to it
+/// (`core.check.join`). It is written as the pair `[x, v]`, or `[x, v, t]`
+/// when defined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub place: String,
+    pub var: String,
+    pub value: Option<Tm>,
+}
+
+impl From<(String, String)> for Listed {
+    fn from((place, var): (String, String)) -> Listed {
+        Listed {
+            place,
+            var,
+            value: None,
+        }
+    }
+}
+
+impl Serialize for Listed {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            return (&self.place, &self.var, &self.value).serialize(s);
+        }
+        match &self.value {
+            None => {
+                let mut t = s.serialize_tuple(2)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.end()
+            }
+            Some(v) => {
+                let mut t = s.serialize_tuple(3)?;
+                t.serialize_element(&self.place)?;
+                t.serialize_element(&self.var)?;
+                t.serialize_element(v)?;
+                t.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Listed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Listed, D::Error> {
+        if terms::as_ids() {
+            let (place, var, value) = <(String, String, Option<Tm>)>::deserialize(d)?;
+            return Ok(Listed { place, var, value });
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Pair(String, String),
+            Defined(String, String, Tm),
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Pair(place, var) => Listed {
+                place,
+                var,
+                value: None,
+            },
+            Form::Defined(place, var, t) => Listed {
+                place,
+                var,
+                value: Some(t),
+            },
+        })
+    }
 }
 
 /// A by-value `case` arm after its variant: the binder list, if written
@@ -568,16 +774,6 @@ pub enum Stmt {
         x: String,
         ty: LogicalTy,
         value: Tm,
-        rest: Box<Stmt>,
-    },
-    Take {
-        k: String,
-        p: Place,
-        rest: Box<Stmt>,
-    },
-    Put {
-        p: Place,
-        k: String,
         rest: Box<Stmt>,
     },
     Unpack {
@@ -626,7 +822,7 @@ pub enum Stmt {
     },
     Join {
         j: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
@@ -637,10 +833,10 @@ pub enum Stmt {
     },
     Loop {
         l: String,
-        listed: Vec<(String, String)>,
+        listed: Vec<Listed>,
         params: Vec<(String, LogicalTy)>,
         inits: Vec<LArg>,
-        exit_listed: Vec<(String, String)>,
+        exit_listed: Vec<Listed>,
         exit_params: Vec<(String, LogicalTy)>,
         body: Box<Stmt>,
         rest: Box<Stmt>,
@@ -661,11 +857,6 @@ pub enum Stmt {
         ps: Vec<Place>,
         gives: Vec<LArg>,
     },
-    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
-    /// (`ops.abort.authority`, `core.check.abort`).
-    Abort {
-        k: String,
-    },
     /// `absurd t`: `t` proves `False`, so no run reaches this point
     /// (`core.check.absurd`, `logic.unreachable`).
     Absurd {
@@ -678,6 +869,14 @@ pub enum Stmt {
     /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
     /// moved-out.
     Clear {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    /// `bind x := p; s`: the logical value in the place `p`, at the type
+    /// the place has there, becomes the defined variable `x`; the place
+    /// keeps it (`core.check.bind`).
+    Bind {
+        x: String,
         p: Place,
         rest: Box<Stmt>,
     },
@@ -702,12 +901,14 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
+    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
+    /// `Scope::enter` call for the hold `x`.
     Enter {
         v: String,
         f: Target,
         x: String,
         key: String,
-        pin: String,
+        facts: Vec<String>,
         rest: Box<Stmt>,
     },
     /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
@@ -720,16 +921,6 @@ pub enum Stmt {
         logicals: Vec<String>,
         body: Box<Stmt>,
     },
-    /// `x := Any<..>[C..; t..](k); s` (`core.any.held`): the logical trait
-    /// value built from the permission `k`, as the variable `x` of `L`.
-    AnyHold {
-        x: String,
-        ty: Ty,
-        witnesses: Vec<Ty>,
-        logical: Vec<Tm>,
-        k: String,
-        rest: Box<Stmt>,
-    },
 }
 
 /// A parameter of a `needs` block.
@@ -737,11 +928,7 @@ pub enum Stmt {
 #[serde(rename_all = "camelCase")]
 pub struct NeedsParam {
     pub name: String,
-    pub mode: Mode,
     pub ty: LogicalTy,
-    pub perm: bool,
-    /// The type a `&mut` permission comes back at, where it changes.
-    pub after: Option<LogicalTy>,
 }
 
 /// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
@@ -922,6 +1109,10 @@ pub struct TyParam {
     /// (`core.check.generic`).
     #[serde(default)]
     pub copy: bool,
+    /// Bounded `Phantom` (`types.class.phantom`): its values have no
+    /// runtime representation.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -948,11 +1139,10 @@ pub struct FnSig {
     pub gives: Vec<(String, LogicalTy)>,
     /// How many of `gives`, from the first, are logical results: a call
     /// binds them before the result, whose type may name them
-    /// (`core.check.logical-results`). Only a function with no body has any.
+    /// (`core.check.logical-results`); a body's `return` gives their terms
+    /// first, and its value's type is checked with them substituted.
     #[serde(default)]
     pub results: usize,
-    pub scope_enter: bool,
-    pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
@@ -966,11 +1156,11 @@ pub struct FnSig {
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub closed: Vec<String>,
-    /// The `needs` entries declared over a runtime type not yet known, each
-    /// with that type: an entry of the type `held A` until the type is
-    /// known (`core.entry.held`).
-    #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub held: Vec<(String, Ty)>,
+    /// The module of the function's body (`core.check.sealed`), a path
+    /// such as `std::perm`; none for a function the checker places in no
+    /// module.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub module: Option<String>,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1013,6 +1203,38 @@ pub enum OpMode {
     Overflowing,
 }
 
+/// A memory operation of RFC 0082's machine model (`mach.model`) at a type
+/// `T`, the first type parameter:
+///
+/// - `load<T>(p: Ptr<T>) -> T` copies the value at `p`;
+/// - `take<T>(p: Ptr<T>) -> T` moves it out;
+/// - `store<T>(p: Ptr<T>, v: T)` moves `v` in;
+/// - `copy<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges apart;
+/// - `move<T>(src: Ptr<T>, dst: Ptr<T>, n: usize)`, ranges may overlap;
+/// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
+///   `T`s to `b`;
+/// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///
+/// The core checks the runtime shape only; the contract is `foundation`'s
+/// declaration's, which the Lean machine model justifies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemOp {
+    Load,
+    Take,
+    Store,
+    Copy,
+    Move,
+    WriteBytes,
+    Via,
+    ViaMut,
+    /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
+    /// constants of the target, opaque to proofs (D167).
+    SizeOf,
+    AlignOf,
+}
+
 /// The primitive operation a bodyless function is (`core.check.prim`).
 /// Elaboration sets it from the standard library item's language
 /// attribute, and erasure maps it to the machine operation; nothing reads a
@@ -1034,6 +1256,10 @@ pub enum Intrinsic {
     Convert {
         mode: OpMode,
     },
+    /// A float and its same-width unsigned bits, in either direction.
+    FloatBits,
+    CharFrom,
+    CharCode,
     /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
     /// that is `Discard` and not plain.
     Drop,
@@ -1045,6 +1271,14 @@ pub enum Intrinsic {
     /// An integer to or from its bytes (`ops.int.bytes`).
     Bytes {
         op: BytesOp,
+    },
+    /// `abort(&a) -> !` (`ops.abort.authority`): ends the run. Its one
+    /// parameter, the authority, is lent; Core does not name its type,
+    /// which only `std` can build (RFC 0080 D7).
+    Abort,
+    /// A memory operation (`mach.model`).
+    Mem {
+        op: MemOp,
     },
 }
 
@@ -1079,14 +1313,17 @@ impl Intrinsic {
     pub fn proved(self) -> bool {
         matches!(
             self,
-            Intrinsic::Arith {
-                mode: OpMode::Proved,
-                ..
-            } | Intrinsic::Neg {
-                mode: OpMode::Proved
-            } | Intrinsic::Convert {
-                mode: OpMode::Proved
-            }
+            Intrinsic::CharFrom
+                | Intrinsic::Arith {
+                    mode: OpMode::Proved,
+                    ..
+                }
+                | Intrinsic::Neg {
+                    mode: OpMode::Proved
+                }
+                | Intrinsic::Convert {
+                    mode: OpMode::Proved
+                }
         )
     }
 }
@@ -1096,6 +1333,9 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Declared `!Discard` independently of the payloads.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub linear: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<Ty>)>,
@@ -1120,16 +1360,28 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// Declared `Phantom` (`types.class.phantom`): no runtime
+    /// representation. It has at most one variant, and every payload is
+    /// Phantom (`core.check.phantom`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
     pub fields: Vec<(String, Ty)>,
+    /// The fields whose types are propositions, which elaboration knows
+    /// from the source: a proof field's snapshot is the proof
+    /// (`types.logical.snapshot`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub proofs: Vec<String>,
     /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
     /// plain when this holds and every field is plain.
     pub plain: bool,
@@ -1155,6 +1407,16 @@ pub struct StructDecl {
     /// (`types.logical.model.replace`).
     #[serde(default)]
     pub own: Option<OwnModel>,
+    /// Declared `Phantom` (`types.class.phantom`): no runtime
+    /// representation. Every field is Phantom (`core.check.phantom`).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub phantom: bool,
+    /// The module whose code sees the type and every field (`mod.vis.default`), when
+    /// the type or a field is not visible everywhere: only a body of that module or
+    /// of one of its descendants builds, unpacks or destructs the struct
+    /// (`core.check.sealed`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub sealed: Option<String>,
 }
 
 /// A struct's own model: its model type, a term over the logical
@@ -1188,10 +1450,30 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// Associated types explicitly declared `?Discard` (`gen.assoc.discard`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub maybe_linear_assocs: Vec<String>,
+    /// Associated types declared `Copy` (`gen.assoc.copy`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub copy_assocs: Vec<String>,
+    /// Bounds required of an associated type, over Self and the trait parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub assoc_bounds: Vec<(String, Bound)>,
+    /// The logical parameters of an associated type that takes them
+    /// (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
+    /// `Self` and the trait's parameters as a member's signature is.
+    #[serde(default)]
+    pub assoc_params: Vec<(String, Vec<(String, Ty)>)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
     pub supers: Vec<Bound>,
+    /// The supertraits whose dictionaries its interface takes after its
+    /// associated types, over `Self` and the trait's parameters, each after
+    /// the supertraits it lists itself: a logical member's type may name a
+    /// supertrait's members through them (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub super_dicts: Vec<Bound>,
     /// Its runtime members, the receiver written as the type parameter
     /// `Self` (`core.syntax.decls`).
     #[serde(default)]
@@ -1208,6 +1490,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Its name, by which evidence names it (`core.check.evidence`):
+    /// unique in the program.
+    #[serde(default)]
+    pub name: String,
     /// `impl<a..>`: the parameters its receiver and arguments are written
     /// in. Each occurs in the receiver or an argument, and each of its
     /// functions takes them first, by these names (`core.syntax.decls`).
@@ -1231,20 +1517,32 @@ pub struct Impl {
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
+    /// For an associated type with logical parameters, the names its
+    /// definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`).
+    #[serde(default)]
+    pub assoc_binders: Vec<(String, Vec<String>)>,
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
-}
-
-/// A permission record `perm Name(indices) { values; fields }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PermRecord {
-    pub name: String,
-    pub linear: bool,
-    pub indices: Vec<(String, Tm)>,
-    pub values: Vec<(String, Tm)>,
-    pub fields: Vec<(String, LogicalTy)>,
+    /// The evidence that its receiver meets each supertrait of its trait,
+    /// in the trait's order, at its head and under its own parameters and
+    /// bounds (`core.check.evidence`).
+    #[serde(default)]
+    pub supers: Vec<Ev>,
+    /// For each associated type it gives, the evidence that its definition
+    /// meets each bound the trait declares on it, in the trait's order
+    /// (`core.check.evidence`).
+    #[serde(default)]
+    pub assoc_evidence: Vec<(String, Vec<Ev>)>,
+    /// For each member it gives its own function in place of a default that
+    /// asks more of an associated type: for each hidden type parameter of
+    /// the member, fixed to a projection whose receiver does not meet its
+    /// trait by this implementation or by a bound of the member, the
+    /// evidence by which the receiver does. The function's signature is
+    /// compared at the types these give. One left out leaves its projection
+    /// as written (`core.check.evidence`).
+    #[serde(default)]
+    pub member_evidence: Vec<(String, Vec<(String, Ev)>)>,
 }
 
 /// The kernel's prelude as the Lean model exports it
@@ -1283,6 +1581,9 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
+    /// Width in bits. Headerless legacy inputs use the 64-bit model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer_width: Option<u32>,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -1292,12 +1593,7 @@ pub struct Program {
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
     pub impls: LayeredVec<Impl>,
-    /// Permission types, with whether each is linear.
-    pub perms: LayeredVec<(String, bool)>,
-    pub records: LayeredVec<PermRecord>,
     pub fns: LayeredVec<(String, FnSig)>,
-    /// Trusted erased functions, with no body: the deed rules.
-    pub trusted: LayeredVec<(String, FnSig)>,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
@@ -1315,6 +1611,14 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The trait that is `std`'s language item `scope` (`core.check.enter`),
+    /// if the program has it.
+    #[serde(default)]
+    pub scope_trait: Option<String>,
+    /// The trait that is `std`'s language item `scope_mut`: a scope entered
+    /// through an exclusive hold (`core.check.enter`), if the program has it.
+    #[serde(default)]
+    pub scope_trait_mut: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1323,7 +1627,6 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
-    Trusted { sig: FnSig },
     Trait { d: TraitDecl },
 }
 
@@ -1344,10 +1647,19 @@ impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
     pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
-        for (name, fs) in fills {
-            if let Some(b) = self.bodies.find_mut(|b| b.0 == *name) {
-                b.1.fill(st, fs);
-            }
+        if fills.is_empty() {
+            return self;
+        }
+        // Resolve before mutation so a library prefix stays shared when
+        // every requested body belongs to the client.
+        let functions = functions::Functions::new(&self);
+        let writes: Vec<_> = fills
+            .iter()
+            .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
+            .collect();
+        drop(functions);
+        for (slot, fs) in writes {
+            slot.body_mut(&mut self).fill(st, fs);
         }
         self
     }
@@ -1368,13 +1680,8 @@ impl Program {
             }
         }
         let mut m = Erased(terms::mk::c(st, "$erased", &[]));
-        for (_, b) in &mut self.bodies {
+        for (_, b) in self.function_bodies_mut() {
             b.map(&mut m);
-        }
-        for (_, (_, b)) in &mut self.erased_fns {
-            if let Some(b) = b {
-                b.map(&mut m);
-            }
         }
         self
     }
@@ -1383,17 +1690,18 @@ impl Program {
     /// their terms ([`Program::without_body_terms`]) and each proof among
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
-    /// as checked (`check::check_program_after`).
-    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
-        let mut env = match kernel::admitted(st, &self) {
-            Ok(env) => env,
-            Err((_, why)) => return Err(why),
-        };
+    /// as checked (`check::check_program_over`). `logic` is what this
+    /// program was admitted to (`check::check_and_fill_library`).
+    pub fn stored_library(
+        self,
+        st: &mut proverb_store::terms::Store,
+        mut logic: crate::proof_kernel::CheckedLogicEnv,
+    ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
-        env.with_store(st, |env| {
+        logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }
@@ -1402,10 +1710,39 @@ impl Program {
         Ok(out)
     }
 
-    /// The program's own declarations after those of a prelude.
-    /// This program after `library`, leaving out what the library already
-    /// declares under the same name: the primitive operations and model
-    /// types that elaboration declares in every program it makes.
+    /// Export only the program's own declarations. The consumer
+    /// reconstructs the exact checked prefix from the toolchain.
+    pub fn declarations_after(self, base: &Program) -> Option<Program> {
+        if !self.extends_library(base) {
+            return None;
+        }
+        Some(Program {
+            pointer_width: self.pointer_width,
+            inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
+            definitions: self
+                .definitions
+                .into_suffix(base.definitions.len())
+                .collect(),
+            structs: self.structs.into_suffix(base.structs.len()).collect(),
+            enums: self.enums.into_suffix(base.enums.len()).collect(),
+            traits: self.traits.into_suffix(base.traits.len()).collect(),
+            impls: self.impls.into_suffix(base.impls.len()).collect(),
+            fns: self.fns.into_suffix(base.fns.len()).collect(),
+            erased_fns: self.erased_fns.into_suffix(base.erased_fns.len()).collect(),
+            bodies: self.bodies.into_suffix(base.bodies.len()).collect(),
+            statics: self.statics.into_suffix(base.statics.len()).collect(),
+            bound: self.bound.into_suffix(base.bound.len()).collect(),
+            reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            // each scope item is declared once, in the library or the program
+            scope_trait: self
+                .scope_trait
+                .filter(|i| base.scope_trait.as_ref() != Some(i)),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+        })
+    }
+
     /// The same program, all of it shared by its clones and by the
     /// programs after it ([`crate::layered`]).
     pub fn freeze(&mut self) {
@@ -1415,13 +1752,28 @@ impl Program {
         self.enums.freeze();
         self.traits.freeze();
         self.impls.freeze();
-        self.perms.freeze();
-        self.records.freeze();
         self.fns.freeze();
-        self.trusted.freeze();
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
+    }
+
+    /// Every declaration retained from a checked library, in order.
+    /// Test before deriving any local declarations or skipping checks.
+    pub(super) fn extends_library(&self, base: &Program) -> bool {
+        (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+            && self.inductives.starts_with(&base.inductives)
+            && self.definitions.starts_with(&base.definitions)
+            && self.structs.starts_with(&base.structs)
+            && self.enums.starts_with(&base.enums)
+            && self.traits.starts_with(&base.traits)
+            && self.impls.starts_with(&base.impls)
+            && self.fns.starts_with(&base.fns)
+            && self.erased_fns.starts_with(&base.erased_fns)
+            && self.bodies.starts_with(&base.bodies)
+            && self.statics.starts_with(&base.statics)
+            && self.bound.starts_with(&base.bound)
+            && self.reserved.starts_with(&base.reserved)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
@@ -1440,21 +1792,24 @@ impl Program {
     /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
         Program {
+            pointer_width: self.pointer_width.or(prelude.pointer_width),
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             structs: self.structs.after(&prelude.structs),
             enums: self.enums.after(&prelude.enums),
             traits: self.traits.after(&prelude.traits),
             impls: self.impls.after(&prelude.impls),
-            perms: self.perms.after(&prelude.perms),
-            records: self.records.after(&prelude.records),
             fns: self.fns.after(&prelude.fns),
-            trusted: self.trusted.after(&prelude.trusted),
             erased_fns: self.erased_fns.after(&prelude.erased_fns),
             bodies: self.bodies.after(&prelude.bodies),
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            // each scope item is declared once, in the prelude or the program
+            scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .or_else(|| prelude.scope_trait_mut.clone()),
         }
     }
 }
@@ -1627,10 +1982,13 @@ pub mod erase;
 pub mod error;
 pub mod fill;
 pub mod founded;
+mod functions;
+pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+mod names;
 pub mod print;
 pub mod terms;
 pub mod tree;

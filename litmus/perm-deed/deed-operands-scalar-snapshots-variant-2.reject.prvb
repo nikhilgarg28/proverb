@@ -1,0 +1,30 @@
+//~ question: Can share operands read scalar snapshots at the call, and is it rejected when `(value)` is written as `other`?
+//~ spec: perm.deed, types.logical.snapshot
+//~ rfc: 0080
+
+use std::perm::Charter;
+use std::perm::{Asset, Share as Permission};
+
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
+    -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
+    (at, share)
+}
+
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
+) {}
+
+logic fn valid_at<R: ?Discard + Charter>(a: Snap<u32>, b: Snap<u32>, same: @(a === b)) -> @(R::valid(R::empty())) { R::valid_empty() }
+fn invoke<R: ?Discard + Charter>(value: u32, other: u32) -> u32 {
+    let (place, original) = Permission::create(R::empty(), valid_at<R>(snap!(value), snap!(other), _)); //~ error[P0312]: cannot prove `_`
+    let saved = value;
+    let valid = Permission::validate(&original);
+    let (carried_at, carried) = relay<R>(place, R::empty(), original);
+    observe<R>(carried_at, R::empty(), &carried, valid);
+    let inspected = Permission::validate(&carried);
+    let (fresh_at, fresh) = Permission::create(R::empty(), inspected);
+    observe<R>(fresh_at, R::empty(), &fresh, inspected);
+    saved
+}
+
+fn main() -> u32 { 42 }

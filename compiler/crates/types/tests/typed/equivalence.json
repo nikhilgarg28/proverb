@@ -1,0 +1,311 @@
+{
+  "path": 0,
+  "paths": [
+    "equivalence::apart",
+    "std::logical::PartialEquiv",
+    "std::logical::PartialEquiv::equiv"
+  ],
+  "file": 27,
+  "module": "equivalence",
+  "node": 9,
+  "tys": [
+    {
+      "param": "T"
+    },
+    "prop"
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [
+        {
+          "name": "T",
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ],
+          "default": null,
+          "maybe_linear": false,
+          "copy": true,
+          "logical": true
+        }
+      ],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 1,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "a",
+          "ty": 0,
+          "mutable": false,
+          "node": 37
+        },
+        {
+          "name": "b",
+          "ty": 0,
+          "mutable": false,
+          "node": 44
+        }
+      ],
+      "body": {
+        "node": 55,
+        "ty": 1,
+        "stmts": [],
+        "tail": {
+          "node": 58,
+          "ty": 1,
+          "role": "prop",
+          "kind": {
+            "logicOp": {
+              "op": "not",
+              "args": [
+                {
+                  "node": 58,
+                  "ty": 1,
+                  "role": "prop",
+                  "kind": {
+                    "call": {
+                      "callee": {
+                        "item": 2,
+                        "types": [
+                          0
+                        ],
+                        "logical": [],
+                        "impls": [
+                          {
+                            "bound": [
+                              {
+                                "trait": 1,
+                                "args": []
+                              },
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "args": [
+                        {
+                          "node": 59,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 0
+                          }
+                        },
+                        {
+                          "node": 63,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "equivalence::mixed",
+    "std::logical::PartialEquiv",
+    "std::logical::PartialEquiv::equiv"
+  ],
+  "file": 27,
+  "module": "equivalence",
+  "node": 67,
+  "tys": [
+    {
+      "param": "T"
+    },
+    "prop"
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [
+        {
+          "name": "T",
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ],
+          "default": null,
+          "maybe_linear": false,
+          "copy": true,
+          "logical": true
+        }
+      ],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 2,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 1,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "a",
+          "ty": 0,
+          "mutable": false,
+          "node": 95
+        },
+        {
+          "name": "b",
+          "ty": 0,
+          "mutable": false,
+          "node": 102
+        },
+        {
+          "name": "c",
+          "ty": 0,
+          "mutable": false,
+          "node": 109
+        }
+      ],
+      "body": {
+        "node": 120,
+        "ty": 1,
+        "stmts": [],
+        "tail": {
+          "node": 123,
+          "ty": 1,
+          "role": "prop",
+          "kind": {
+            "logicOp": {
+              "op": "and",
+              "args": [
+                {
+                  "node": 127,
+                  "ty": 1,
+                  "role": "prop",
+                  "kind": {
+                    "logicOp": {
+                      "op": "strictEq",
+                      "args": [
+                        {
+                          "node": 124,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 0
+                          }
+                        },
+                        {
+                          "node": 128,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "node": 131,
+                  "ty": 1,
+                  "role": "prop",
+                  "kind": {
+                    "call": {
+                      "callee": {
+                        "item": 2,
+                        "types": [
+                          0
+                        ],
+                        "logical": [],
+                        "impls": [
+                          {
+                            "bound": [
+                              {
+                                "trait": 1,
+                                "args": []
+                              },
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "args": [
+                        {
+                          "node": 128,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
+                          }
+                        },
+                        {
+                          "node": 132,
+                          "ty": 0,
+                          "role": "term",
+                          "kind": {
+                            "local": 2
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

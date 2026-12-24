@@ -1,0 +1,4 @@
+//~ question: Do `final!` reads belong to the mutable parameter at return?
+//~ spec: fn.contract.final, life.final
+
+fn final(x:bool)->bool {false} fn f(x:&mut bool) gives(@(snap!(final!(x)) === true)) { x=true; } fn caller()->bool {final(true)}

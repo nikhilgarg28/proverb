@@ -1,0 +1,11 @@
+//~ question: Does a shared pattern's proof carry the selected payload, and is it rejected when `n` is written as `0`?
+//~ spec: ops.match.named, ops.pat.modes
+
+#[derive(Copy)] enum Reading { Sample(u32), Empty }
+fn view(x: &Reading) -> u32 {
+    match &x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(0)) by h; n }, //~ error[P0200]: the term does not have the expected logical type
+        Reading::Empty => 0,
+    }
+}
+fn main() -> u32 { let x = Reading::Sample(42); view(&x) }

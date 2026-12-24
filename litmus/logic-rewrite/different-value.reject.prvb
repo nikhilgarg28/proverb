@@ -1,0 +1,12 @@
+//~ question: Does an equation whose sides are evaluated still speak only of its own value?
+//~ spec: logic.eq.replace
+//~ rfc: 0079
+
+use std::proof::Goal;
+
+logic fn identity(n: Nat) -> Nat { n }
+
+logic fn by_sum() -> @(identity(2) === 2) {
+    let known: @(identity(0 + 1) === 1) = prove!(_) by |g: Goal| g.open(names!(identity)).check();
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}

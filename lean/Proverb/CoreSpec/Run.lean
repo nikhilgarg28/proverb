@@ -44,12 +44,14 @@ inductive Cell where
   | char (c : Nat)
   /-- A location: a block and an offset in it, in cells. -/
   | ptr (block off : Nat)
-  /-- The address of a function at its type arguments. -/
-  | fn (g : String) (types : List Kernel.Ty)
+  /-- The address of a function at its type arguments, with the evidence
+  for its bounds there (`core.check.evidence`). -/
+  | fn (g : String) (types : List Kernel.Ty) (evidence : List Kernel.Ev := [])
   | tag (variant : Nat)
   /-- The type witnesses of a trait value, after the frame's type arguments
-  are substituted (`core.any.dyn`): one cell before the body's cells. -/
-  | types (ts : List Kernel.Ty)
+  are substituted (`core.any.dyn`): one cell before the body's cells, with
+  the evidence for each binder's bounds (`core.check.evidence`). -/
+  | types (ts : List Kernel.Ty) (evidence : List Kernel.Ev := [])
   deriving Inhabited
 
 structure Loc where
@@ -87,6 +89,11 @@ inductive Flow where
 /-- The heap: a block per allocation; a freed block is `none`. -/
 structure Heap where
   blocks : Array (Option (Array Cell)) := #[]
+  /-- The blocks the environment gave (RFC 0082 `env.birth`), with their
+  alignment. Such a block has one cell per byte, and a value at byte offset
+  `o` sits in the cells from `o` (a value has no more cells than bytes). The
+  memory operations reach only these blocks. -/
+  machine : List (Nat × Nat) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -106,24 +113,48 @@ structure Frame where
   names : List (String × Binding) := []
   /-- The type arguments of the function running. -/
   types : List (String × Kernel.Ty) := []
+  /-- The type parameters they stand for, and the evidence for each one's
+  bounds at its argument (`core.check.evidence`): what an associated type
+  of one is, and which implementation a member call runs. -/
+  params : List Kernel.TyParam := []
+  evidence : List (String × List Kernel.Ev) := []
 
 /-- A type as it is at run time: its type parameters replaced by the
-frame's arguments and its associated types normalized. -/
+frame's arguments and its associated types normalized, by the evidence the
+frame carries (`core.check.evidence`). -/
 def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
-  normTy P (T.subst fr.types id id)
+  normTy P (P.substTyEv fr.types [] fr.evidence fr.params T)
+
+/-- Evidence as it is at run time: the frame's type parameters replaced,
+each bound of one becoming the frame's evidence for it. -/
+def closeEv (P : Kernel.Program) (fr : Frame) (e : Kernel.Ev) : Kernel.Ev :=
+  (P.substEv fr.types [] fr.evidence fr.params e).getD e
+
+/-- The frame a function runs in at type arguments and the evidence for
+its bounds there. -/
+def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev) : Frame :=
+  { types := (sig.typeParams.map TyParam.name).zip types, params := sig.typeParams,
+    evidence := evidenceFor sig.typeParams evs }
+
+/-- The type parameters a trait value's binders stand for once opened at
+`names`, with their bounds (`core.any.dyn`). -/
+def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty) × Bool)) : List Kernel.TyParam :=
+  (names.zip bs).map fun (x, (bounds, _)) =>
+    { name := x, bounds := bounds.map fun (I, args) => { trait := I, args } }
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
-  | .named n ts _ => do
+  | .never => some []
+  | .named n ts _ es => do
     let d ← P.enums.find? (·.name == n)
-    d.variantsAt P (image P) ts
+    d.variantsAt P (image P) ts es
   | _ => none
 
 /-- The number of cells of a value P of a sized type. -/
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
-  | .tuple Ts => Ts.foldlM (fun n T => return n + (← size P T)) 0
+  | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
   | .never | .logical _ => pure 0
   -- One cell for the witnesses, then the body (`core.any.dyn`). The body
   -- meets `gen.any.layout`, so its size does not depend on the witnesses and
@@ -131,7 +162,7 @@ partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
   -- has no layout and is stuck.
   | .any _ _ (.logical _) => pure 0
   | .any _ _ body => return 1 + (← size P body)
-  | T@(.named n _ _) => do
+  | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
       let sizes ← vs.mapM fun v => v.2.foldlM (fun n T => return n + (← size P T)) 0
       return 1 + sizes.foldl max 0
@@ -178,6 +209,156 @@ def free (l : Loc) : M Unit := do
   | some (some _) => set { h with blocks := h.blocks.set! l.block none }
   | _ => stuck "a free of a freed block"
 
+/-! ## The machine's memory (RFC 0082)
+
+The byte size and alignment of a type, by the backends' rule
+(`CoreSpec.Layout`) at 64-bit pointers, for the memory operations' bounds
+and alignment. -/
+
+def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
+
+mutual
+
+/-- Fields in order, each at the next multiple of its alignment. -/
+partial def bytesTuple (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop (Nat × Nat) := do
+  let mut size := 0
+  let mut align := 1
+  for T in Ts do
+    let (s, a) ← bytesOf P T
+    size := alignUp size a + s
+    align := max align a
+  pure (alignUp size align, align)
+
+/-- The byte size and alignment of a value of a sized type. -/
+partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat)
+  | .int w .. => pure (w / 8, w / 8)
+  | .bool => pure (1, 1)
+  | .char => pure (4, 4)
+  | .float w => pure (w / 8, w / 8)
+  | .ptr _ | .fnPtr .. | .externFn .. => pure (8, 8)
+  | .array T (Len.lit n) => do
+    let (s, a) ← bytesOf P T
+    pure (n * s, if n * s == 0 then 1 else a)
+  | .tuple Ts .. => bytesTuple P Ts
+  | .never | .logical _ => pure (0, 1)
+  | T@(.named n _ _ _) => do
+    if let some vs := variantsOf P T then
+      let ls ← vs.mapM fun v => bytesTuple P v.2
+      let size := ls.foldl (fun k l => max k l.1) 0
+      let align := ls.foldl (fun k l => max k l.2) 1
+      if P.enums.any (fun d => d.name == n && d.union) then
+        return (alignUp size align, align)
+      if size == 0 then return (4, 4)
+      let start := alignUp 4 align
+      let al := max 4 align
+      return (alignUp (start + size) al, al)
+    match fieldsOf P T with
+    | some fs => bytesTuple P (fs.map (·.2))
+    | none => throw (.stuck s!"no layout for {n}")
+  | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
+
+end
+
+def bytesM (P : Kernel.Program) (T : Kernel.Ty) : M (Nat × Nat) := liftM (bytesOf P T)
+
+/-- `n` values of `T` from byte `l.off` of a block the environment gave:
+the block is live, and the run is inside it and aligned for `T`
+(`mach.model`'s faults). The byte size of one value. -/
+def machineRange (P : Kernel.Program) (T : Kernel.Ty) (l : Loc) (n : Nat) : M Nat := do
+  let h ← get
+  let some al := h.machine.lookup l.block | stuck "a memory operation on memory the environment did not give"
+  let some (some b) := h.blocks[l.block]? | stuck "a memory operation on a retired block"
+  let (size, align) ← bytesM P T
+  if l.off + n * size > b.size then stuck "a memory operation outside its block"
+  if l.off % align != 0 || al % align != 0 then stuck "a memory operation at a misaligned address"
+  pure size
+
+/-- The cells hold a value of `T` (`decode` succeeds): each scalar of the
+right kind, each enum's tag in range, then that variant's payload. -/
+partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except Stop (Bool × List Cell)
+  | .int .., .int _ :: rest | .float _, .int _ :: rest | .bool, .bool _ :: rest
+  | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
+  | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
+  | .never, _ => pure (false, [])
+  | .logical _, cs => pure (true, cs)
+  | .array T (Len.lit n), cs => do
+    let mut rest := cs
+    for _ in [0:n] do
+      let (ok, r) ← decodes P T rest
+      if !ok then return (false, [])
+      rest := r
+    pure (true, rest)
+  | T@(.tuple ..), cs | T@(.named ..), cs => do
+    if let some vs := variantsOf P T then
+      let n ← size P T
+      let .tag i :: payload := cs | return (false, [])
+      let some (_, us) := vs[i]? | return (false, [])
+      let mut rest := payload
+      for U in us do
+        let (ok, r) ← decodes P U rest
+        if !ok then return (false, [])
+        rest := r
+      return (true, cs.drop n)
+    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    let mut rest := cs
+    for (_, U) in fs do
+      let (ok, r) ← decodes P U rest
+      if !ok then return (false, [])
+      rest := r
+    pure (true, rest)
+  | _, _ => pure (false, [])
+
+/-- The integer whose every byte is `b`, of `w` bits. -/
+def repeatByte (b w : Nat) (signed : Bool) : Int :=
+  let u := (List.range (w / 8)).foldl (fun v _ => v * 256 + b) 0
+  if signed && u ≥ 2 ^ (w - 1) then (u : Int) - 2 ^ w else u
+
+/-- The cells of a value of `T` whose every byte is `b`; a cell whose bytes
+are no value of its kind is empty (`write_bytes`). -/
+partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (List Cell)
+  | .int w s _ => pure [.int (repeatByte b w s)]
+  | .float w => pure [.int (repeatByte b w false)]
+  | .bool => pure [if b == 0 then .bool false else if b == 1 then .bool true else .empty]
+  | .char =>
+    let c := (repeatByte b 32 false).toNat
+    pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
+  | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
+  | .never | .logical _ => pure []
+  | .array T (Len.lit n) => do
+    let one ← filled P b T
+    pure ((List.range n).flatMap fun _ => one)
+  | T@(.tuple ..) | T@(.named ..) => do
+    let n ← size P T
+    if let some vs := variantsOf P T then
+      let t := (repeatByte b 32 false).toNat
+      let some (_, us) := vs[t]? | return List.replicate n .empty
+      let payload ← us.flatMapM (filled P b)
+      return (.tag t :: payload ++ List.replicate (n - 1 - payload.length) .empty)
+    let some fs := fieldsOf P T | throw (.stuck "no layout for a type")
+    fs.flatMapM fun (_, U) => filled P b U
+  | _ => throw (.stuck "no layout for an unsized, abstract or parameter type")
+
+/-- The environment's allocator (RFC 0082 `env.birth`), by C symbol: the
+functions of the C library that give and take back blocks.
+`aligned_alloc(align, size)` gives a fresh block at a power-of-two `align`; `free(p)` retires the
+block `p` starts. -/
+def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) := do
+  match g, args with
+  | "aligned_alloc", [[.int al], [.int n]] =>
+    if al ≤ 0 || n < 0 then stuck "aligned_alloc of a negative size or alignment"
+    -- C gives blocks only at a power-of-two alignment.
+    if al.toNat &&& (al.toNat - 1) != 0 then stuck "aligned_alloc at an alignment that is not a power of two"
+    let l ← alloc (List.replicate n.toNat .empty)
+    modify fun h => { h with machine := (l.block, al.toNat) :: h.machine }
+    pure (some [.ptr l.block 0])
+  | "free", [[.ptr blk off]] =>
+    let h ← get
+    if !(h.machine.any (·.1 == blk)) || off != 0 then stuck "free of a pointer the allocator did not give"
+    if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
+    free ⟨blk, off⟩
+    pure (some [])
+  | _, _ => pure none
+
 def asNat : List Cell → M Nat
   | [.int v] => if v < 0 then stuck "a negative index" else pure v.toNat
   | _ => stuck "an index that is not an integer"
@@ -190,36 +371,40 @@ def constCells : Const → List Cell
   | .str s => s.toUTF8.toList.map fun b => .int b.toNat
 
 /-- A function is run only if it is declared with a body to run; any other
-callee (a deed rule, an erased function, a step of a permission record) is
+callee (a share rule, an erased function, a step of a permission record) is
 erased. -/
 def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
-  match P.fns.lookup g with
+  match P.fnSig g with
   | some s => if s.erased then none else some s
   | none => none
 
-/-- The function and type arguments a call P target names in a frame; none
-for an erased function. -/
-def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (String × List Kernel.Ty)) := do
+/-- The function, type arguments and evidence for its bounds a call P
+target names in a frame; none for an erased function. A member call runs
+the implementation its receiver's evidence names (`core.check.evidence`):
+nothing is selected at run time. -/
+def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
+    M (Option (String × List Kernel.Ty × List Kernel.Ev)) := do
   let types := f.types.map (close P fr)
+  let evs := f.evidence.map (closeEv P fr)
   match f.callee with
-  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types))
+  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types, evs))
   | .member I args m _ =>
-    match args.map (close P fr) with
-    | recv :: rest =>
-      -- The implementation's function takes its parameters first; a member
-      -- it names no function for is the trait's default, which takes the
-      -- receiver and the trait's arguments first (`core.check.trait`).
-      let some (i, σ, _) := implAt P recv I rest | stuck "a member call P with no implementation"
+    match args.map (close P fr), evs with
+    | recv :: rest, e :: _ =>
+      -- The implementation's function takes its parameters first, and the
+      -- evidence for its bounds; a member it names no function for is the
+      -- trait's default, which takes the receiver and the trait's
+      -- arguments first, `Self: I` by `e` (`core.check.trait`).
+      let .impl name ps _ reqs := e | stuck "a member call P whose receiver's evidence names no implementation"
+      let some i := P.implNamed name | stuck s!"no implementation {name}"
+      let some t := P.traits.find? (·.name == I) | stuck s!"no trait {I}"
       match i.members.lookup m with
-      | some g =>
-        let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
-          | stuck "an implementation parameter its head does not fix"
-        pure ((runtimeSig P g).map fun _ => (g, ps ++ types))
+      | some g => pure ((runtimeSig P g).map fun _ => (g, ps.map (normTy P) ++ types, reqs ++ t.ownEv m evs))
       | none =>
-        let some g := (P.traits.find? (·.name == I)).bind (·.defaults.lookup m)
-          | stuck "a member its implementation does not name"
-        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types))
-    | [] => stuck "a member call P with no receiver"
+        let some g := t.defaults.lookup m | stuck "a member its implementation does not name"
+        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs))
+    | [], _ => stuck "a member call P with no receiver"
+    | _, [] => stuck "a member call P without its receiver's evidence"
 
 /-- The cells of a primitive operation's result; its abort, or its
 undefined behaviour. -/
@@ -230,11 +415,12 @@ def ofPrim : Prim.Result → M (List Cell)
   | .undefined why => stuck why
 
 /-- The function of the `Drop` implementation of a struct or enum type,
-with the type's arguments (`core.check.drop-def`). -/
-def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty)
-  | .named n ts _ =>
+with the type's arguments and the evidence it carries for the bounds the
+function shares with the type (`core.check.drop-def`). -/
+def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty × List Kernel.Ev)
+  | .named n ts _ es =>
     match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
-    | some (some f), _ | _, some (some f) => some (f, ts)
+    | some (some f), _ | _, some (some f) => some (f, ts, es)
     | _, _ => none
   | _ => none
 
@@ -290,7 +476,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
   | .anyPayload p => do
     let .at l T _ ← place P fr p | stuck "the payload of a tuple of places"
     let .any _ _ body := T | stuck "the payload of a value that is not a trait value"
-    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    let [.types Cs _] ← readCells l 1 | stuck "a trait value with no witnesses"
     -- Logical witnesses are erased; the body at the type witnesses.
     pure (.at ⟨l.block, l.off + 1⟩ (body.instAny 0 Cs (fun _ t => t) (fun _ t => t)) none)
 
@@ -298,7 +484,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
-  | .fnAddr g ts _ => pure [.fn g (ts.map (close P fr))]
+  | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
   | .at l T _ => do readCells l (← sizeM P T)
@@ -324,6 +510,12 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let l ← alloc cs
     pure (.at l T none)
   | .shr p | .mut p => place P fr p
+  | .group ps shape => do
+    let join := fun (bs : List Binding) => Binding.parts bs (.tuple (bs.map fun
+      | .at _ t _ | .parts _ t => t))
+    let some b := groupPlaces join shape (← ps.mapM (place P fr))
+      | stuck "invalid shared tuple shape"
+    pure b
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
@@ -333,6 +525,10 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     M (List Cell) := do
   -- The total operations on bits and bytes, by the operand's type.
   match i, ins, operands with
+  -- Float cells carry the unsigned encoding, including every NaN payload.
+  | .charFrom, [_], [[.int n]] => return [.char n.toNat]
+  | .charCode, [_], [[.char n]] => return [.int n]
+  | .floatBits, [_], [[.int bits]] => return [.int bits]
   | .bits op, .int w s _ :: _, [.int a] :: rest =>
     let n := match rest with | [[.int n]] => n | _ => 0
     return [.int (Prim.bitsOp op w s a n)]
@@ -347,8 +543,8 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
   -- An overflowing operation gives the pair of its wrapped result and its
   -- flag; `R` is the pair's type.
   let (R, overflowing) := match i, R with
-    | .arith _ .overflowing, .tuple [v, _] | .neg .overflowing, .tuple [v, _]
-    | .convert .overflowing, .tuple [v, _] => (v, true)
+    | .arith _ .overflowing, .tuple [v, _] .. | .neg .overflowing, .tuple [v, _] ..
+    | .convert .overflowing, .tuple [v, _] .. => (v, true)
     | _, _ => (R, false)
   let one (flag : Bool) : M Prim.Result := match i, R, operands with
     | .arith op mode, .int w s _, [[.int a], [.int b]] => pure (Prim.arith op (mode.mode flag) w s a b)
@@ -374,12 +570,12 @@ element, in order, and for an enum of the fields of the variant it holds. -/
 partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   let .at l T _ := b | stuck "a drop of a tuple of places"
   if isPlain P T || (← sizeM P T) == 0 then return
-  if let some (f, ts) := dropFnOf P T then
-    let _ ← callFn P f ts [b]
+  if let some (f, ts, es) := dropFnOf P T then
+    let _ ← callFn P f ts es [b]
     return
   -- `core.any.dyn`: the body at the witnesses its cell holds.
   if let .any _ _ body := T then
-    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    let [.types Cs _] ← readCells l 1 | stuck "a trait value with no witnesses"
     dropAt P (.at ⟨l.block, l.off + 1⟩ (body.instAny 0 Cs (fun _ t => t) (fun _ t => t)) none)
     return
   if let .array U (.lit n) := T then
@@ -400,8 +596,64 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
     dropAt P (.at ⟨l.block, l.off + off⟩ U none)
     off := off + (← sizeM P U)
 
+/-- A memory operation (RFC 0082 `mach.model`) at `T`. A `take` reads as
+a `load` does: what it clears is the ghost record, which does not run. -/
+partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (args : List Binding) :
+    M Flow := do
+  let T :: _ := types | stuck "a memory operation without its type"
+  let ptrAt (b : Binding) : M Loc := do
+    let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"
+    pure ⟨blk, off⟩
+  -- The layout of `T` (`mach.value`): the machine's own, whatever the
+  -- cells of a value are.
+  if op matches .sizeOf | .alignOf then
+    let [] := args | stuck "a layout query with arguments"
+    let (size, align) ← bytesM P T
+    return .ret [.int (if op == .sizeOf then size else align)]
+  let cells ← sizeM P T
+  match op, args with
+  | .load, [p] | .take, [p] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    let cs ← readCells l cells
+    let (ok, _) ← liftM (decodes P T cs)
+    if !ok then stuck "a load of memory that does not hold a value of its type"
+    pure (.ret cs)
+  | .store, [p, v] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    writeCells l (← read P v)
+    pure (.ret [])
+  | .copy, [s, d, n] | .move, [s, d, n] => do
+    let ls ← ptrAt s
+    let ld ← ptrAt d
+    let n ← asNat (← read P n)
+    let size ← machineRange P T ls n
+    let _ ← machineRange P T ld n
+    let len := n * size
+    if op == .copy && ls.block == ld.block && len > 0 &&
+        ls.off < ld.off + len && ld.off < ls.off + len then
+      stuck "a copy between overlapping ranges"
+    writeCells ld (← readCells ls len)
+    pure (.ret [])
+  | .writeBytes, [d, b, n] => do
+    let ld ← ptrAt d
+    let [.int byte] ← read P b | stuck "write_bytes of a value that is not a byte"
+    let n ← asNat (← read P n)
+    let size ← machineRange P T ld n
+    let one ← liftM (filled P byte.toNat T)
+    let one := one ++ List.replicate (size - one.length) .empty
+    writeCells ld ((List.range n).flatMap fun _ => one)
+    pure (.ret [])
+  | .via, [p, _] | .viaMut, [p, _] => do
+    let l ← ptrAt p
+    let _ ← machineRange P T l 1
+    pure (.retPlaces [.at l T none])
+  | _, _ => stuck "a memory operation with the wrong arguments"
+
 /-- Run a function at type arguments with its parameters bound. -/
-partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
+partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (evs : List Kernel.Ev)
+    (args : List Binding) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
   -- `drop<T>` (`core.ctx.drop`) ends a whole value.
@@ -409,14 +661,18 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     let [b] := args | stuck "a drop of other than one value"
     dropAt P b
     return .ret []
+  -- `abort` (RFC 0080 D24) stops the run.
+  if sig.intrinsic == some .abort then throw .abort
+  if let some (.mem op) := sig.intrinsic then
+    return (← memOp P op types args)
+  if sig.cAbi && (P.bodies.lookup g).isNone then
+    if let some cs ← environment g (← args.mapM (read P)) then return .ret cs
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
     return .ret (← prim i R ins (← args.mapM (read P)))
-  let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
-  let fr : Frame := {
-    types := (sig.typeParams.map TyParam.name).zip types
-    names := (sig.params.map Prod.fst).zip args }
+  let some body := P.bodyOf g | stuck s!"{g} has no body to run"
+  let fr : Frame := { frameAt sig types evs with names := (sig.params.map Prod.fst).zip args }
   exec P fr body
 
 
@@ -424,28 +680,29 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
 `none` for a call P of an erased function. -/
 partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : List (Arg KTm KTy)) :
     M (Option Flow) := do
-  let some (g, types) ← resolve P fr f | pure none
+  let some (g, types, evs) ← resolve P fr f | pure none
   let some sig := runtimeSig P g | pure none
-  let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip types }
+  let callee := frameAt sig types evs
   let params := sig.params.map fun p => close P callee p.2.2
   if params.length != args.length then stuck "a call P with the wrong number of arguments"
   let bs ← (params.zip args).mapM fun (T, a) => bindArg P fr T a
-  return some (← callFn P g types bs)
+  return some (← callFn P g types evs bs)
 
 partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
-  | .use o => operand P fr o
+  | .term _ => pure []
+  | .use o | .transport o _ _ => operand P fr o
   | .call f args _ _ _ => do
     match ← call P fr f args with
     | none => pure []
     | some (.ret cs) => pure cs
     | some _ => stuck "a call P that does not return a value"
   | .callPtr o args => do
-    let [.fn g ts] ← operand P fr o | stuck "a call P through a value P that is not a function"
+    let [.fn g ts es] ← operand P fr o | stuck "a call P through a value P that is not a function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
-    let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip ts }
+    let callee := frameAt sig ts es
     let params := sig.params.map fun p => close P callee p.2.2
     let bs ← (params.zip args).mapM fun (U, a) => bindArg P fr U a
-    match ← callFn P g ts bs with
+    match ← callFn P g ts es bs with
     | .ret cs => pure cs
     | _ => stuck "a call P that does not return a value"
   | .struct ty fields _ => do
@@ -464,7 +721,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let payload := (← fields.mapM (operand P fr)).flatten
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
-  | .tuple os | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate n cs).flatten)
@@ -479,9 +736,9 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let old ← read P b
     write P b cs
     pure old
-  | .anyMk _ Cs _ o => do
+  | .anyMk _ Cs _ es o => do
     -- `core.any.dyn`: the witness cell, then the body; logical witnesses erase.
-    return .types (Cs.map (close P fr)) :: (← operand P fr o)
+    return .types (Cs.map (close P fr)) (es.map (closeEv P fr)) :: (← operand P fr o)
 
 /-- Run a statement and the rest of its block. -/
 partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
@@ -496,8 +753,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     -- A call P of an erased function has no cells to store.
     if !cs.isEmpty then write P b cs
     exec P fr s
-  | .anyHold _ _ _ _ _ s => exec P fr s
-  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
+  | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
@@ -516,20 +772,26 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
+  -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
+  -- local of the result's type. `&` and `&mut` pass the same place.
   | .enter v f x _ _ s => do
-    let b ← place P fr (.loc v)
-    let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
-    if !cs.isEmpty then write P b cs
-    exec P fr s
+    let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
+    let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+    let .owned T := sig.ret | stuck "enter returns no value"
+    let T := close P (frameAt sig types evs) T
+    let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
+    exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
   -- `core.any.held`: opening a logical trait value has no run-time effect.
   | .openAny _ (.any _ _ (.logical _)) _ _ body => exec P fr body
   | .openAny p _ names _ body => do
-    let .at l (.any ..) _ ← place P fr p | stuck "an open of a value that is not a trait value"
-    let [.types Cs] ← readCells l 1 | stuck "a trait value with no witnesses"
+    let .at l (.any bs _ _) _ ← place P fr p | stuck "an open of a value that is not a trait value"
+    let [.types Cs es] ← readCells l 1 | stuck "a trait value with no witnesses"
     if Cs.length != names.length then stuck "an open with the wrong number of names"
-    exec P { fr with types := names.zip Cs ++ fr.types } body
+    let ps := binderParams names bs
+    exec P { fr with types := names.zip Cs ++ fr.types, params := ps ++ fr.params
+                     evidence := evidenceFor ps es ++ fr.evidence } body
   | .case o _ arms => do
     match o, ← operand P fr o with
     | _, [.bool b] =>
@@ -597,7 +859,6 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   | .break l _ => pure (.brk l)
   | .ret o _ => do return .ret (← operand P fr o)
   | .retPlaces ps _ => do return .retPlaces (← ps.mapM (place P fr))
-  | .abort _ => throw .abort
   -- Unreachable: its proof of `False` says the run never gets here.
   | .absurd _ => stuck "an absurd statement reached"
 
@@ -623,7 +884,7 @@ def allocStatics (P : Kernel.Program) : M Unit :=
 
 /-- Run `g` with no arguments, on at most `fuel` calls and iterations. -/
 def run (P : Kernel.Program) (g : String) (fuel : Nat := 100000) : Outcome :=
-  match (do allocStatics P; callFn P g [] []).run { fuel := fuel } with
+  match (do allocStatics P; callFn P g [] [] []).run { fuel := fuel } with
   | .ok (.ret cs, _) => .returned cs
   | .ok _ => .stuck "the function ended without returning a value"
   | .error .abort => .aborted

@@ -1,0 +1,6 @@
+error[P0312]: cannot prove `b != 0 && !(a == -pow2(64 - 1) && b == -1)`
+ --> main.prvb:1:25
+  |
+1 | fn rem(x: i64) -> i64 { x % -1 }
+  |                         ^^^^^^ here
+help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.

@@ -1,0 +1,11 @@
+//~ question: Do return guarantees ignore facts from inner blocks that ended?
+//~ spec: logic.facts.flow, fn.contract.return
+
+use std::proof::Goal;
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    let known2: @(known(n)) = prove!(_) by |g: Goal| g.open(names!(known)).check();
+}
+ fn f(n: u32) -> () gives(@(known(n))) { let h: @(known(n)) = { prove!(_) by |g: Goal| g.open(names!(known)).check() }; }

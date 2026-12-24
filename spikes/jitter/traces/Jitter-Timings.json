@@ -1,0 +1,167 @@
+{
+  "runs": [
+    {
+      "run": 1,
+      "events": [
+        {
+          "function": "main",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 5107802,
+          "orc_ns": 758586,
+          "total_ns": 5866388,
+          "stages": {
+            "queue_ns": 50394,
+            "native_lookup_ns": 1539,
+            "ir_lookup_ns": 169,
+            "compiler_ns": 422484,
+            "codegen_queue_ns": 96679,
+            "codegen_ns": 4423040,
+            "cache_write_ns": 3582,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "work",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1911414,
+          "orc_ns": 139830,
+          "total_ns": 2051244,
+          "stages": {
+            "queue_ns": 44785,
+            "native_lookup_ns": 772,
+            "ir_lookup_ns": 152,
+            "compiler_ns": 94479,
+            "codegen_queue_ns": 17592,
+            "codegen_ns": 1654950,
+            "cache_write_ns": 8944,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "twice",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1298473,
+          "orc_ns": 86956,
+          "total_ns": 1385429,
+          "stages": {
+            "queue_ns": 31237,
+            "native_lookup_ns": 392,
+            "ir_lookup_ns": 137,
+            "compiler_ns": 429576,
+            "codegen_queue_ns": 16121,
+            "codegen_ns": 754055,
+            "cache_write_ns": 2033,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "inc",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1240888,
+          "orc_ns": 87177,
+          "total_ns": 1328065,
+          "stages": {
+            "queue_ns": 28430,
+            "native_lookup_ns": 317,
+            "ir_lookup_ns": 138,
+            "compiler_ns": 194272,
+            "codegen_queue_ns": 14758,
+            "codegen_ns": 943789,
+            "cache_write_ns": 1561,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "events": [
+        {
+          "function": "main",
+          "origin": "lazy",
+          "source": "native",
+          "object_ns": 476366,
+          "orc_ns": 87343,
+          "total_ns": 563709,
+          "stages": {
+            "queue_ns": 398939,
+            "native_lookup_ns": 7058,
+            "ir_lookup_ns": 0,
+            "compiler_ns": 0,
+            "codegen_queue_ns": 0,
+            "codegen_ns": 0,
+            "cache_write_ns": 0,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "work",
+          "origin": "lazy",
+          "source": "native",
+          "object_ns": 201237,
+          "orc_ns": 77107,
+          "total_ns": 278344,
+          "stages": {
+            "queue_ns": 44409,
+            "native_lookup_ns": 18878,
+            "ir_lookup_ns": 0,
+            "compiler_ns": 0,
+            "codegen_queue_ns": 0,
+            "codegen_ns": 0,
+            "cache_write_ns": 0,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "twice",
+          "origin": "lazy",
+          "source": "native",
+          "object_ns": 64245,
+          "orc_ns": 47958,
+          "total_ns": 112203,
+          "stages": {
+            "queue_ns": 28930,
+            "native_lookup_ns": 1987,
+            "ir_lookup_ns": 0,
+            "compiler_ns": 0,
+            "codegen_queue_ns": 0,
+            "codegen_ns": 0,
+            "cache_write_ns": 0,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "inc",
+          "origin": "lazy",
+          "source": "native",
+          "object_ns": 45602,
+          "orc_ns": 43357,
+          "total_ns": 88959,
+          "stages": {
+            "queue_ns": 27138,
+            "native_lookup_ns": 1418,
+            "ir_lookup_ns": 0,
+            "compiler_ns": 0,
+            "codegen_queue_ns": 0,
+            "codegen_ns": 0,
+            "cache_write_ns": 0,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        }
+      ]
+    }
+  ],
+  "prefetch": []
+}

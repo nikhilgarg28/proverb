@@ -7,7 +7,7 @@ fn effect(n: u32) -> u32 {
     answer
 }
 fn early(n: u32) -> u32 {
-    using<key> n.lend() as r { return r.get(); }
+    using<key> n.lend() as r { if n == 42 { return r.get(); } }
     0
 }
 fn main() -> u32 { if scoped(42) == 42 && early(42) == 42 { effect(42) } else { 0 } }

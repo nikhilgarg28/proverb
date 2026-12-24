@@ -1,0 +1,4 @@
+//~ question: Does a biconditional check both directions and boolean results (a program with `one_way`)?
+//~ spec: logic.prop.forms, logic.eq
+
+logic fn one_way(p: Prop, q: Prop, h: @(p ==> q)) -> @(p <==> q) { _ } //~ error[P0312]: no fact in scope proves what this needs

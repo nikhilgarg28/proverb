@@ -5,7 +5,8 @@
     "std::logical::List",
     "std::logical::get"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_index",
   "node": 14,
   "tys": [
     {
@@ -305,7 +306,8 @@
     "std::logical::to_nat",
     "std::logical::get"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_index",
   "node": 153,
   "tys": [
     "nat",
@@ -488,7 +490,7 @@
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "move",
+              "mode": "copy",
               "place": {
                 "node": 223,
                 "ty": 0,

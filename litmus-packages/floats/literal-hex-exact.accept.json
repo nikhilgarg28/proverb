@@ -1,0 +1,15 @@
+{
+  "question": "Is an exact hexadecimal float literal accepted?",
+  "spec": [
+    "types.float.literal"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn twelve() -> f64 { 0x1.8p3f64 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "hexadecimal float literals await the lexer"
+  }
+}

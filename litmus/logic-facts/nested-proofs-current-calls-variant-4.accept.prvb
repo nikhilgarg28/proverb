@@ -1,0 +1,11 @@
+//~ question: Do nested runtime proofs see current calls and exported values (a program with `known`, `learn`, `f`) (variant 4)?
+//~ spec: logic.facts.flow, logic.prove
+
+use std::proof::Goal;
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    let known2: @(known(n)) = prove!(_) by |g: Goal| g.open(names!(known)).check();
+}
+ fn f(n: u32) { let h: @(known(n)) = { let known2: @(known(n)) = prove!(_) by |g: Goal| g.open(names!(known)).check(); prove(known(n)) }; prove(known(n)) by h; }

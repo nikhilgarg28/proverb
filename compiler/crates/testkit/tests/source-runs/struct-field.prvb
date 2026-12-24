@@ -1,3 +1,4 @@
+//~ exit 9
 // A struct built and one field read.
 struct Pair { a: u32, b: u32 }
 

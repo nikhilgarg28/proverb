@@ -1,0 +1,8 @@
+//~ question: Do explicit model observations keep visibility through aliases and nested fields (`Pair` written as `Outer` and `n` written as `inner.n`)?
+//~ spec: types.logical.model.visibility
+
+// file: library/definitions.prvb
+pub struct Pair { pub n:u32 }
+pub struct Outer { pub inner:Pair }
+// file: library/client.prvb
+use std::logical::ModelOf; logic fn observe(p:ModelOf<Outer>)->Nat { p.inner.n }

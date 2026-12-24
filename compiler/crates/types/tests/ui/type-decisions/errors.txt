@@ -19,13 +19,13 @@ error[P0206]: `==` is not defined for `Option<NoEq>`
   |                                                                     ^^ `==` on `Option<NoEq>`
   |
   = equality is defined on primitive types, and on types that implement `PartialEq`
-help: each component type of `Option<NoEq>` must support `PartialEq`
+help: check the bounds on the `PartialEq` implementation for `Option`
 
 error[P0200]: expected `Ptr<u32>`, found `Ptr<u8>`
  --> app/main.prvb:9:63
   |
 9 | fn wrong_pointer_type(a: Ptr<u32>, b: Ptr<u8>) -> bool { a == b }
-  |                                                          - the other operand
+  |                                                          - this side determines the expected type
   |                                                               ^ this is `Ptr<u8>`
 
 error[P0206]: `-` is not defined for the unsigned type `u32`

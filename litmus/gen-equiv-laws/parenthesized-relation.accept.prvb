@@ -1,0 +1,17 @@
+//~ question: Is a parenthesized field-wise relation accepted once its laws are proved?
+//~ spec: gen.std.logical.laws
+//~ rfc: 0084
+
+use std::proof::Goal;
+use std::logical::PartialEquiv;
+#[derive(Logical, Copy)]
+pub struct K { key: Nat, note: Nat }
+impl PartialEquiv for K {
+    logic fn equiv(a: K, b: K) -> Prop { (a.key == b.key) }
+    logic fn symm(a: K, b: K, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
+    }
+    logic fn trans(a: K, b: K, c: K, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
+    }
+}

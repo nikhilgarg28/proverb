@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jitter · Edit to execution</title>
+<style>
+:root{font:16px/1.55 system-ui,sans-serif;background:#f8fafb;color:#172835;--muted:#526779;--teal:#087469;--blue:#355da1;--border:#d9e0e5}
+*{box-sizing:border-box}body{max-width:1050px;margin:0 auto;padding:60px 32px}header{border-top:2px solid #163545;padding-top:18px}h1{font:500 clamp(38px,6vw,56px)/1.05 Georgia,serif;letter-spacing:-.04em;margin:28px 0 16px}
+h2{font-size:21px;letter-spacing:-.025em;margin:0 0 7px}h3{font-size:16px;margin:0}p{max-width:78ch;margin:6px 0;color:var(--muted)}strong{color:#172835}small,.eyebrow,th{font:600 11px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
+.controls,section{margin-top:32px;padding-top:24px;border-top:1px solid var(--border)}.controls{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:16px;margin-bottom:30px}
+select{display:block;margin-top:7px;font:inherit;padding:6px 10px;background:white;border:1px solid #b9c8d1;border-radius:5px;color:#183443}
+.chart{margin:22px 0 16px}.row{display:grid;grid-template-columns:190px 1fr 78px 78px;gap:14px;align-items:center;font-size:14px;font-variant-numeric:tabular-nums;margin:13px 0}.num{text-align:right}.track{position:relative;background:#e8edf0;height:18px;border-radius:2px}.bar{height:100%;border-radius:2px;background:var(--blue)}.tick{height:24px;position:absolute;top:-3px;width:2px;background:#1d3548}.jit .bar{background:var(--teal)}.jit b{color:var(--teal)}
+.note{border-left:3px solid var(--teal);padding:14px 19px;background:#eaf4f1;margin:22px 0;color:#24403e}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid var(--border);padding:10px 6px;text-align:right}td:first-child,th:first-child{text-align:left}details{margin:20px 0}summary{cursor:pointer;font-weight:600}button{background:white;border:1px solid var(--border);padding:9px 13px;color:#162c3a;cursor:pointer;border-radius:5px}code{font-size:.9em}.box{overflow:auto}
+@media(max-width:660px){body{padding:32px 16px}.row{grid-template-columns:105px 1fr 56px 56px;gap:6px;font-size:12px}table{font-size:12px}}
+</style>
+<header><div class="eyebrow">Jitter &nbsp; / &nbsp; Development latency &nbsp; / &nbsp; Linux x86-64</div>
+<h1>From edit to execution</h1>
+<p>How quickly can a single test reach the function you just changed? Every trial starts after the file closes. The test and the changed function record their own timestamps.</p>
+<div class="note" id="story"></div>
+</header>
+<div class="controls">
+<label><small>Program size</small><select id="size"><option value="1000">1,000 functions</option><option value="10000" selected>10,000 functions</option><option value="30000">30,000 functions</option></select></label>
+<label><small>Time from save to</small><select id="metric"><option value="entry">First statement in test</option><option value="edited">First statement in edited function</option><option value="done">Test body complete</option></select></label>
+<button id="download">Download raw trials ↓</button>
+</div>
+<h2>Matched Rust objects</h2>
+<p id="caption"></p>
+<div id="plot" class="chart"></div>
+<p>Bar length shows the median. The vertical tick marks the 90th percentile. All times are milliseconds. The axis rescales when a selection changes.</p>
+<div class="box"><table id="phases"></table></div>
+<p>Phase medians are measured independently. Prefetch can overlap compilation with image preparation. Summing overlapping times will overstate elapsed time.</p>
+<section id="registration" hidden>
+<h2>Where preparation time went</h2>
+<p>Median milliseconds from the host receiving the edit. Snapshot covers preparing the specified revision. Template covers acquisition after the snapshot, including process turnover. The first test starts after the fork and entry link.</p><p id="factory"></p>
+<div class="box"><table id="prep"></table></div>
+<p id="change">The previous build sent every name to the worker and registered all symbols up front. The current build checks referenced names in batches against the same host snapshot. Both still rebuild the entire host index and start a new template per edit.</p>
+</section>
+<section id="cargoSection">
+<h2>Cargo test baselines</h2>
+<p>Fixed workloads with incremental compilation, warm dependencies, separate target directories and no debug information. The first pair uses the 10,000-function Rust crate. The second uses an existing regression test from regex-automata 0.4.13. The selected timing endpoint applies to both pairs.</p>
+<div id="cargo" class="chart"></div>
+<p>These runs include Cargo, rustc's crate-wide work and the Rust test harness. Jitter's function adapter cannot execute the regex crate. This comparison gives context for local development latency.</p>
+</section>
+<section>
+<h2>What was measured</h2>
+<p>Rust 1.100.1 with LLVM 23.1.5, Wild 0.11.0 and LLD 23.1.5. Jitter uses LLVM 19 ORC for linking. All variants ran serially on the same shared Linux machine with a four-CPU quota. Individual timings vary with host load.</p>
+<details open><summary>Matched path</summary>
+<p>One test calls 16 helpers and the changing leaf. Each trial changes one literal to a unique value, forcing a new object. The 17 unchanged objects on this path are shared between Jitter and AOT. The unedited functions off this path stay indexed in Jitter and are linked as one precompiled object in AOT. A runtime dispatch table keeps them reachable.</p>
+<p>Jitter keeps a running host and a disk-backed cache with a memory front end. Each edit builds a fresh snapshot and ORC template, forks and promotes every linked function. The prefetch mode starts compiling the known changed leaf during preparation. The AOT driver hardcodes the changed file. It recompiles only the leaf and relinks the full binary. This measures perfect invalidation with no dependency discovery. Both invoke the same rustc on identical source shapes and flags.</p></details>
+<details><summary>Timing boundaries and validity checks</summary><p>In-code Linux monotonic timestamps mark the first test statement, the edited body and completion of the checked work. The last marker precedes process teardown. Results and embedded revision IDs are verified. Cold builds, indexing before the first edit, file watcher debounce and disk fsync are excluded. A new native image is required for every edit. The measured program executes 18 functions. The timing excludes any Proverb parsing or proof checking.</p></details>
+</section>
+<script id="data" type="application/json">__SAMPLES__</script>
+<script>
+const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent), main=data[10000].summary_ms;
+const matched=['lazy','prefetch','aot-wild','aot-lld'], cargo=['cargo-wild','cargo-lld','regex-wild','regex-lld'];
+const names=['Jitter · lazy','Jitter · prefetch','AOT · Wild','AOT · LLD','Synthetic · Wild','Synthetic · LLD','Regex · Wild','Regex · LLD'];
+const previous=!!main['previous-lazy'], hasCargo=!!main['cargo-wild'];
+if(previous) {
+ matched.push('previous-lazy','previous-prefetch');
+ names.splice(4,0,'Prior · lazy','Prior · prefetch');
+}
+names[2]='Known leaf · Wild'; names[3]='Known leaf · LLD';
+$('registration').hidden=!previous;
+$('cargoSection').hidden=!hasCargo;
+const label=m=>names[matched.concat(cargo).indexOf(m)], fmt=n=>n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+function chart(id,rows,stats,metric){
+ const peak=Math.max(...rows.map(m=>stats[m][metric].p90))*1.04;
+ $(id).innerHTML='<div class="row"><small>Configuration</small><small>Time, ms</small><small class="num">Median</small><small class="num">p90</small></div>'+rows.map(m=>{
+ const r=stats[m][metric];return '<div class="row '+(matched.indexOf(m)>=0&&matched.indexOf(m)<2?'jit':'')+'"><b>'+label(m)+'</b><div class="track"><div class="bar" style="width:'+100*r.median/peak+'%"></div><div class="tick" style="left:'+100*r.p90/peak+'%"></div></div><b class="num">'+fmt(r.median)+'</b><span class="num">'+fmt(r.p90)+'</span></div>'}).join('');
+}
+function draw(){
+ const d=data[$('size').value],metric=$('metric').value,s=d.summary_ms;
+ $('caption').textContent=d.trials+' unique edits per configuration. The AOT driver knows which single function to rebuild. Wild and LLD link all the objects into a fresh executable.';
+ chart('plot',matched,s,metric);if(hasCargo)chart('cargo',cargo,main,metric);
+ if(d.factory_ns) {
+  $('factory').textContent='One-time blank worker startup at this size took '+fmt(d.factory_ns/1e6)+' ms. This cost and the initial source index are outside the edit timer.';
+  $('change').textContent='Both Jitter builds register symbols lazily. The previous build copied and hashed every function, then launched an ORC process for each edit. The new build overlays the changed function on a shared compiler index, checks imports before object delivery and forks a template from an initialized blank worker.';
+ }
+ if(previous) {
+  const median=a=>{a.sort((x,y)=>x-y);return (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2e6};
+  $('prep').innerHTML='<tr><th>Jitter mode</th><th>Snapshot</th><th>Template</th><th>Test entry</th></tr>'+['lazy','prefetch','previous-lazy','previous-prefetch'].map(m=>{
+    const rows=d.samples.filter(x=>x.mode===m);
+    return '<tr><td>'+label(m)+'</td><td>'+s[m].snapshot.median.toFixed(3)+'</td><td>'+fmt(median(rows.map(x=>x.prepared_ns-x.snapshot_ns)))+'</td><td>'+fmt(s[m].entry.median)+'</td></tr>'
+  }).join('');
+ }
+ const keys=['entry','edited','done'];
+ $('phases').innerHTML='<tr><th>Median ms</th><th>Test entry</th><th>Edited body</th><th>Body done</th></tr>'+matched.map(m=>'<tr><td>'+label(m)+'</td>'+keys.map(k=>'<td>'+fmt(s[m][k].median)+'</td>').join('')+'</tr>').join('');
+}
+$('story').innerHTML='<strong>10,000 functions.</strong> The test began in '+fmt(main['aot-wild'].entry.median)+' ms with known-leaf AOT and Wild, '+fmt(main.lazy.entry.median)+' ms with lazy Jitter and '+fmt(main.prefetch.entry.median)+' ms with prefetch. Prefetch changed the time to reach the edited code from '+fmt(main.lazy.edited.median)+' to '+fmt(main.prefetch.edited.median)+' ms.';
+if(previous)$('story').innerHTML='<strong>10,000 functions.</strong> '+(data[10000].factory_ns?'Compiler-owned revisions and preinitialized workers':'On-demand symbol registration')+' reduced median test entry from '+fmt(main['previous-lazy'].entry.median)+' to '+fmt(main.lazy.entry.median)+' ms. The edited function ran at '+fmt(main.lazy.edited.median)+' ms on demand, '+fmt(main.prefetch.edited.median)+' ms with prefetch and '+fmt(main['aot-wild'].edited.median)+' ms with known-leaf AOT and Wild.';
+$('size').onchange=$('metric').onchange=draw; draw();
+$('download').onclick=()=>{const link=document.createElement('a');link.download='jitter-edits.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+</script></html>

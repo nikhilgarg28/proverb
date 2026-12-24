@@ -1,0 +1,4 @@
+//~ question: Are higher-order helper calls not taken for cycles (`f` written as `unused` and `f(n)` written as `_`)?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Bad { logic fn law(n:Nat)->@(n === n) { helper<Self>(n) } } logic fn helper<T:?Discard + Bad>(n:Nat)->@(n === n) { { let unused=T::law; _ } } //~ error[P0300]: the compiler cannot yet check termination through these function values

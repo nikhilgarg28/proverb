@@ -6,21 +6,21 @@ hands the result to the core checker. It covers ordinary runtime programs,
 generic declarations and the typed logical-contract fragment described below.
 Unsupported source forms report a diagnostic; they do not become unchecked core.
 
-Primitive `Deed<R>` helpers lower to typed Core charter contracts. Their
+Primitive `Share<R>` helpers lower to typed Core charter contracts. Their
 ordinary charter type determines the witness and kernel model. Their
 asset and stake remain typed logical terms throughout lowering.
-A direct call between these helpers can move or share a named deed. An
-owned deed result can bind a local or flow directly into the caller's
+A direct call between these helpers can move or share a named share. An
+owned share result can bind a local or flow directly into the caller's
 return. A single logical result, including a proof, binds a fresh local
 at its call site or flows directly into a return. The local has the
 instantiated type from the signature. The call contributes no equality
 with the callee's implementation. Named result tuples may combine a
-asset, value, proof and owned deed. The deed's indices and a later
+asset, value, proof and owned share. The share's indices and a later
 proof's type can refer to earlier logical results. Destructuring the
-tuple creates those bindings at the call site. `Deed::create(value, valid)`
+tuple creates those bindings at the call site. `Share::create(value, valid)`
 checks `valid` against the selected `Charter` implementation and binds a
-fresh asset together with its deed. Deed helpers can also split,
-join and update owned deeds, and borrow deeds to prove the validity of
+fresh asset together with its share. Share helpers can also split,
+join and update owned shares, and borrow shares to prove the validity of
 one stake or the join of two distinct stakes. The checker
 tracks the current stake across calls, and checks the ledger before
 erasing these operations.
@@ -30,10 +30,10 @@ methods can call these operations in statements and bindings inside
 blocks, branches, matches and loops. A method can use the Charter
 evidence of its enclosing implementation. The logical inputs must be
 available at the call. Implicit proof search uses facts from the current
-source scope, and continuing paths must agree on live deeds.
+source scope, and continuing paths must agree on live shares.
 The same function can capture runtime snapshots and prove ordinary typed
-obligations. A deed action leaves the runtime model unchanged and the
-deed ledger still checks it at that point in control flow. A call to
+obligations. A share action leaves the runtime model unchanged and the
+share ledger still checks it at that point in control flow. A call to
 a charter action can read `snap!(x)` for a scalar local. The ownership
 checker validates the read and its type. Within the charter check, each
 call observes the current version of the local and can reuse that
@@ -42,7 +42,7 @@ that snapshot type. A permission step call can also use an immutable
 `let saved = snap!(x)` binding. Its read stays at the binding, so later
 assignments to `x` preserve the value denoted by `saved`.
 Proof facts from the runtime certificate, charter-produced proofs in
-runtime certificates, trait defaults, and deed ports on runtime
+runtime certificates, trait defaults, and share ports on runtime
 signatures remain outside this fragment.
 
 ## Input and output
@@ -53,9 +53,47 @@ local of every body. The output is a core `Program` with runtime and generic
 declarations and checked logical definitions/certificates where supported. `proverb elab
 --core <dir>` prints it as JSON.
 
-The standard library is read with every program and is not translated: its
-functions are declared with their bodies still to be written
-(`mod.std.pending`).
+The legacy path declares the standard library functions without their
+bodies (`mod.std.pending`). With the built-in library, the Chapter 13
+driver loads the checked program and its elaboration environment as a
+prefix. The type worker exports each client function before releasing
+its expression tables.
+
+The client environment indexes runtime structs and logical functions
+separately. Model lookup uses both namespaces. Trait member lookup and
+the dependency walk reuse the logical index. During a retry, only
+functions missing a type or definition need another visit.
+
+For a runtime function with proof parameters, the environment exports
+the logical binder names and proposition patterns used for argument
+inference and proof folding. The same routine builds the leading
+`needs` entries when the function elaborates. Only the owner interns
+its full signature and publishes its proof holes. Erased steps use
+their own parameter slots because permissions can precede proofs.
+
+In a live target with launch requests, that worker also compares the
+typed tree against the previous input and prepares the matching raw
+declaration. The result
+travels with that revision's immutable export. Each slot belongs to one
+snapshot. If the session advanced in the meantime or two functions used
+the same slot, the reducer compares the trees again. Non-functions take
+the same comparison path.
+
+Every hit requires the same term store ancestry and declaration environment,
+including built-in calls that substitute a prelude definition. Ordinary
+logical calls name a declaration. Only the declaration itself and explicit
+`unfold!` sites read its definition. These reads record the resolved path,
+including implementation selection. Changing a definition or the request
+for its unfolding equation invalidates the readers before the reducer
+takes any prepared result. Fresh declarations then elaborate against the
+current environment. The reducer
+publishes both kinds of results in declaration order. Linking, proof
+filling and admission still follow.
+
+An immutable scalar static elaborates to one Core declaration. The
+initializer and a literal in a runtime body share the same conversion.
+Core checks the initializer against the declared type and verifies the
+mode of each access to the static place.
 
 ## What is covered
 
@@ -84,7 +122,7 @@ functions are declared with their bodies still to be written
 | Integer `!x`, signed `-x`; eager `bool` `&`, `\|`, `^` | XOR with all bits set, checked subtraction from zero; boolean primitives evaluate both operands |
 | `a > b`, `a <= b`, `a >= b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
 | `!c`, `a && b`, `a \|\| b` | A `case` on the operand; the right operand of `&&` and `\|\|` only in the branch that needs it |
-| `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end |
+| `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end. If only one branch continues, the rest of the block stays under its case proof. A write still gives the place a new version |
 | `match e { V(x, ..) => .. }` on an enum | `case` by value on the scrutinee, one arm per variant in the enum's order; `_` stands for each variant no arm names |
 | `loop`, `while c` | `loop L { .. }` ending in `continue L`; `while` tests `c` at the top and breaks |
 | `break`, `continue`, `return` | `release` for every alias of the scopes left, `end` for every local of them, then `break L`, `continue L`, or `return` |
@@ -266,11 +304,29 @@ that establishes an internal callee's precondition.
 Standalone pure `logic fn` definitions with represented logical
 parameters/results are lowered to typed terms: `Nat`, `Prop`, proof types,
 function calls and logical arrow types, decimal natural literals, natural `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, typed
-sameness and propositional conjunction/disjunction. Known primitive logical
-`==` uses sameness; other equivalences need declared trait selection and are
-reported as unsupported. Bodies support explicit openings, immutable logical
+sameness and propositional conjunction/disjunction. Bodies support explicit openings, immutable logical
 lets, annotated nested value/proof blocks and a final expression. Its
 semicolon discards the value and cannot silently become a return.
+
+Logical `===` always denotes sameness. On the scalar carriers specified by
+`logic.eq.equiv`, `==` has the same meaning. For a non-scalar comparison
+the typed tree records a call to the selected `PartialEquiv::equiv` with
+its implementation evidence. A chain records each selection at its own
+operator. Logical `!=` negates that call. A generic caller can get the
+witness from the model bound of `PartialEq`, including through a supertrait.
+A proof of the resulting relation does not supply a constructor equation.
+
+For structural models, the Chapter 13 implementation head keeps the
+original carrier and its type arguments. The list relation uses the
+slice carrier, whose model is the list of element models. The kernel
+checks the dictionary against that model under the implementation's
+bounds. It needs the same bounds when instantiating a method contract
+that selects a conditional witness.
+
+Current law checks for user-written relations recognize a restricted set
+of expressions, including corresponding field comparisons. They do not
+generate general proofs of the laws. Core checks the supplied operation
+and its uses. It gains no axiom for converting equivalence to sameness.
 
 The current generic logical slice accepts explicit `Logical + Copy` type
 parameters and explicit type arguments, such as `Nat` and `Prop`. Type and
@@ -292,12 +348,27 @@ dropped. Recursive definitions and cyclic dependencies between logical files
 remain unsupported by this source slice; the accepted totality rules are not
 replaced by that limitation.
 
+Chapter 13 preserves the named procedure on `prove!`, primitive operators
+and casts, as well as element reads and writes. The typed tree distinguishes a written proof term from a
+procedure and an ordinary hole. The latter two can require facts that
+only exist after the operands have been evaluated. Elaboration uses
+disjoint ranges of its opaque hole IDs for ordinary search, computation
+and linear arithmetic. A change of procedure changes the unfilled body
+used for live proof reuse. Core passes the ID back to search and checks
+the resulting term in the same way as an explicit proof.
+
+Named `linear` submits the obligation to the arithmetic prover alone.
+Computation can construct reflexive proofs on open terms,
+conjunctions, and certificates for closed comparisons with a prelude
+decider. The kernel checks the result in the original context. A failed
+computation cannot fall back to a local proof of the same proposition.
+
 Named source logical definitions are opaque from their first admission.
 Each definition and its checked pointwise equation form an opaque dependent
 bundle with projection exports. `unfold!(f(args))` returns its exact instantiated
 `===` proof, with no ambient comparison effect. Nested helper calls remain opaque.
 Equation values may be bound, returned or passed to ordinary helpers. Source
-`rewrite ... using` accepts an equation expression directly and uses checked
+`rewrite ... by` accepts an equation expression directly and uses checked
 Eq.rec transport, in source order and within lexical scope. The standard names
 sym, trans, congr and subst construct checked Eq.rec terms from ordinary equality
 proofs; no bodyless theorem is admitted. Annotated logical closures supply

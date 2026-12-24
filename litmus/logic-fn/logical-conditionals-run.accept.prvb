@@ -1,0 +1,59 @@
+//~ question: Does a program with logical conditionals run?
+//~ spec: logic.fn, core.ghost
+
+use std::proof::Goal;
+use std::logical::ModelOf;
+logic fn select<A: Logical + Copy>(b: bool, x: A, y: A) -> A {
+    if b { x } else { y }
+}
+logic fn cases(b: bool) -> @(b === true || b === false) {
+    if b { _ } else { _ }
+}
+logic fn same(n:Nat)->Prop { n === n }
+logic fn carry_proof(b:bool,n:Nat)->@(same(n)) {
+    let h=if b {
+        let known: @(same(n)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+        prove(same(n))
+    } else {
+        let known2: @(same(n)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
+        prove(same(n))
+    };
+    h
+}
+logic fn nested<A: Logical + Copy>(a: bool, b: bool, x: A, y: A) -> A {
+    let selected = if a { x } else if b { x } else { y };
+    selected
+}
+logic fn selected_true<A: Logical + Copy>(x: A, y: A) -> @(select<A>(true,x,y) === x) {
+    prove!(_) by |g: Goal| g.open(names!(select)).check()
+}
+fn choose<T: Copy>(b: bool, x: T, y: T) -> (r: T)
+    gives(@(select<ModelOf<T>>(b,x,y) === r)) {
+    let known: @(select<ModelOf<T>>(b,x,y) === if b { x } else { y }) = prove!(_) by |g: Goal| g.open(names!(select)).check();
+    if b {
+        x
+    } else {
+        y
+    }
+}
+#[derive(Copy)] struct Pair { a: u32, b: u32 }
+logic fn field(b:bool,x:ModelOf<Pair>,y:ModelOf<Pair>)->Nat {
+    let p=if b { x } else { y };
+    p.a
+}
+trait Choose {
+    logic fn choose(b:bool,x:ModelOf<Self>,y:ModelOf<Self>)->ModelOf<Self> {
+        if b { x } else { y }
+    }
+    logic fn cases(b:bool)->@(b === true || b === false) {
+        if b { _ } else { _ }
+    }
+}
+impl Choose for Pair {}
+fn main() -> u32 {
+    let flag = choose<bool>(true,true,false);
+    let p = choose<Pair>(flag,Pair { a:42,b:17 },Pair { a:7,b:9 });
+    choose<u32>(false,7,p.a)
+}
+
+//~ run: main() => 42

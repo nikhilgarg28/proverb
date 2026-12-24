@@ -1,0 +1,36 @@
+warning[W0002]: the parameter `n` is never used
+  --> app/main.prvb:11:19
+   |
+11 | fn peek(h: &Half, n: Nat) { }
+   |                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+11 | fn peek(h: &Half, _n: Nat) { }
+
+warning[W0002]: the parameter `n` is never used
+  --> app/main.prvb:14:9
+   |
+14 | fn spin(n: u32) { }
+   |         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+14 | fn spin(_n: u32) { }
+
+error[P0265]: calls of `spin` are removed from the program, but `n` has a runtime type, `u32`
+  --> app/main.prvb:14:12
+   |
+14 | fn spin(n: u32) { }
+   |            ^^^ `n` has a runtime type
+   |
+   = a function whose calls are removed can take only values with no runtime representation
+help: take `n` as a `Phantom` or logical value, or remove the attribute from `spin`
+
+error[P0265]: calls of `count` are removed from the program, but its result has a runtime type, `u32`
+  --> app/main.prvb:17:23
+   |
+17 | fn count(h: &Half) -> u32 { 0 }
+   |                       ^^^ a runtime result
+   |
+   = a function whose calls are removed can return only values with no runtime representation
+help: return a `Phantom` or logical value, or remove the attribute from `count`
+

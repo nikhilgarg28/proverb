@@ -1,0 +1,42 @@
+//~ question: Do match arms track ownership of outer permissions, and is it rejected when `consume(own);` added?
+//~ spec: elab.join, values.open.join
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        use std::perm::Abort;
+        enum Choice { Early, Continue(u32), Other }
+        #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
+        #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}
+        fn consume<k: Lifetime>(own: Alive<k>) -> bool needs(&Abort) { abort!() }
+
+        fn by_tag<k: Lifetime>(choice: Choice) -> u32 needs(own: Alive<k>, &Abort) gives(Alive<k>) {
+            match choice { //~ error[P0311]: a linear value would be discarded here
+                Choice::Early => { let carried = relay(own); return 42; }
+                Choice::Continue(_) => inspect(&own),
+                Choice::Other => { consume(own); }
+            }
+            7
+        }
+        fn by_literal<k: Lifetime>(code: u32, check: bool) -> u32
+            needs(own: Alive<k>) gives(Alive<k>) {
+            match code {
+                42 if check => { let carried = relay(own); return 42; }
+                42 => inspect(&own),
+                _ => {}
+            }
+            7
+        }
+        fn terminal<k: Lifetime>(own: Alive<k>, flag: bool) -> Alive<k> {
+            return match flag {
+                true => relay(own),
+                false => relay(own)
+            };
+        }
+        fn after_guard<k: Lifetime>(own: Alive<k>, flag: bool) -> u32 needs(&Abort) {
+            match flag {
+                _ if consume(own) => 42,
+                _ => 7
+            }
+        }
+    

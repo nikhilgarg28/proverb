@@ -1,0 +1,13 @@
+
+        trait Family { type Out; }
+        impl Family for bool { type Out = u32; }
+        trait Read<A> { fn read(&self) -> u32; }
+        impl Read<u32> for bool { fn read(&self) -> u32 { 42 } }
+        fn need<T: Read<u32>>(value: &T) -> u32 { value.read() }
+        fn forward<T: Read<<bool as Family>::Out>>(value: &T) -> u32 { need(&value) }
+        trait Factory { type Out: Read<<bool as Family>::Out>; fn make() -> Self::Out; }
+        impl Factory for () { type Out = bool; fn make() -> Self::Out { true } }
+        fn make_and_read<F: Factory>() -> u32 { let value = <F as Factory>::make(); need(&value) }
+        fn short_make_and_read<F: Factory>() -> u32 { let value = F::make(); need(&value) }
+        fn main() -> u32 { let value = true; let answer = forward(&value); assert(answer == 42); assert(make_and_read<()>() == 42); short_make_and_read<()>() }
+    

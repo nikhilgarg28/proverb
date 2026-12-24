@@ -1,0 +1,90 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Pin { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Scope {
+    interface := fun _: Sort 1 => Bool;
+    fn enter(x: &Self) -> (result: val (Tag<; k>, Pin); k: Nat, b: Bool);
+    fn exit<; k: Nat>(x: &Self, p: Pin) -> (result: val bool; done: Bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl Scope for bool {
+    witness := Bool.true;
+    enter = begin;
+    exit = begin_exit;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn begin(x: &bool) -> (result: val (Tag<; k>, Pin); k: Nat, b: Bool);
+
+fn begin_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
+
+fn other_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
+
+fn consume<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
+
+fn issue() -> (result: val Pin);
+
+fn main(x: bool) -> (result: val bool) {
+    hold held = &x;
+    enter tag := begin(&held) -> (key, fact);
+    unpack tag;
+    var early: bool;
+    join j() = {
+        var out: bool;
+        out := begin_exit<; key>(&held, move tag.1) -> (done);
+        release held;
+        return (true)
+    } in
+    early := begin_exit<; key>(&held, move tag.1) -> (done);
+    jump j()
+}

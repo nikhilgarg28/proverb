@@ -1,0 +1,67 @@
+//~ question: Do mutable primitive requirements respect mutability and reserve explicit places, and is it rejected when `mut later` is written as `later`?
+//~ spec: fn.contract.modes, values.modes
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[attr(Erase)] fn inspect<key: Asset<Piece>, e: Piece>()
+    needs(@(e === Piece::empty()), read: &Share<Piece, key, e>, write: &mut Share<Piece, key, e>)
+{
+    let first = Share::validate(&read);
+    let second = Share::validate(&write);
+}
+
+impl Piece {
+    logic fn any_valid(value: Piece) -> @(Self::valid(value)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+fn main() -> u32 {
+    let (key, share) = Share::create(
+        Piece::join(Piece::empty(), Piece::empty()),
+        Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
+    );
+    let (older, later) = Share::split(Piece::empty(), Piece::empty(), share);
+    inspect() # { write: &mut later }; //~ error[P0210]: `later` is not declared `mut`, so `later` cannot be borrowed by `&mut`
+    let first = Share::validate(&older);
+    let second = Share::validate(&later);
+    42
+}

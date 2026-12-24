@@ -1,7 +1,4 @@
-use proverb_core::{
-    Program, check_program,
-    proof_kernel::{CheckedLogicEnv, Definition, Term},
-};
+use proverb_core::proof_kernel::{CheckedLogicEnv, Definition, Term};
 
 fn c(name: &str) -> Term {
     Term::Constant {
@@ -19,7 +16,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
         .with_definition(Definition {
             name: "law".into(),
             r#type: c("True"),
-            value: c("True.intro"),
+            value: c("True.intro").into(),
             opaque_body: true,
         })
         .unwrap();
@@ -33,7 +30,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
             .with_definition(Definition {
                 name: "bad".into(),
                 r#type: c("False"),
-                value: c("law"),
+                value: c("law").into(),
                 opaque_body: true,
             })
             .is_err()
@@ -48,7 +45,7 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
     let definition = Definition {
         name: "law".into(),
         r#type: c("True"),
-        value: c("True.intro"),
+        value: c("True.intro").into(),
         opaque_body: false,
     };
     let env = CheckedLogicEnv::new(vec![definition.clone()]).unwrap();
@@ -58,26 +55,11 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
         env.with_definition(Definition {
             name: "law".into(),
             r#type: c("False"),
-            value: c("law"),
+            value: c("law").into(),
             opaque_body: false,
         })
         .is_err()
     );
-}
-
-#[test]
-fn unused_declarations_must_be_checked_before_core_admission() {
-    let mut program: Program =
-        serde_json::from_str(r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#).unwrap();
-    program.logical_definitions.push(Definition {
-        name: "law".into(),
-        r#type: c("True"),
-        value: c("True.intro"),
-        opaque_body: true,
-    });
-    check_program(&program).unwrap();
-    program.logical_definitions[0].r#type = c("False");
-    assert!(check_program(&program).is_err());
 }
 
 #[test]
@@ -102,7 +84,8 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
         value: Term::Lam {
             domain: Box::new(c("Nat")),
             body: Box::new(Term::Bound { index: 0 }),
-        },
+        }
+        .into(),
         opaque_body: false,
     };
     let mut env = CheckedLogicEnv::new(vec![definition]).unwrap();
@@ -203,4 +186,69 @@ fn inference_reuse_keeps_the_complete_binder_context() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn explicit_unfolding_reads_a_checked_body_on_first_use_and_respects_opacity() {
+    for opaque_body in [false, true] {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let definition = Definition {
+            name: "predicate".into(),
+            r#type: Term::Sort { level: 0 },
+            value: c("True").into(),
+            opaque_body,
+        };
+        CheckedLogicEnv::new(vec![definition.clone()]).unwrap();
+        env.admit_checked(definition).unwrap();
+        for _ in 0..2 {
+            let result = env.whnf_unfolding_here(&c("predicate"), "predicate");
+            if opaque_body {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), c("True"));
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_unfolding_preserves_argument_order_and_stops_at_the_next_definition() {
+    let app = |f, arg| Term::App {
+        r#fn: Box::new(f),
+        arg: Box::new(arg),
+    };
+    let pi = |body| Term::Pi {
+        domain: Box::new(c("Nat")),
+        body: Box::new(body),
+    };
+    let lam = |body| Term::Lam {
+        domain: Box::new(c("Nat")),
+        body: Box::new(body),
+    };
+    let mut env = CheckedLogicEnv::new(vec![
+        Definition {
+            name: "zero".into(),
+            r#type: c("Nat"),
+            value: Term::Nat { value: "0".into() }.into(),
+            opaque_body: false,
+        },
+        Definition {
+            name: "first".into(),
+            r#type: pi(pi(c("Nat"))),
+            value: lam(lam(Term::Bound { index: 1 })).into(),
+            opaque_body: false,
+        },
+    ])
+    .unwrap();
+    let call = |arg| app(app(c("first"), c("zero")), arg);
+    let good = call(Term::Nat { value: "1".into() });
+    for _ in 0..2 {
+        assert!(env.whnf_unfolding_here(&good, "zero").is_err());
+        assert!(env.whnf_unfolding_here(&call(c("True")), "first").is_err());
+        assert!(
+            env.whnf_unfolding_here(&app(good.clone(), c("zero")), "first")
+                .is_err()
+        );
+        assert_eq!(env.whnf_unfolding_here(&good, "first").unwrap(), c("zero"));
+    }
 }

@@ -1,0 +1,4 @@
+//~ question: Does a final semicolon keep a logical value or proof from being returned (`Nat { n` written as `@(n === n) { _`)?
+//~ spec: ops.statement.result, logic.fn
+
+logic fn bad(n: Nat) -> @(n === n) { _; } //~ error[P0200]: the function returns `@(..)`, and its body ends without a value

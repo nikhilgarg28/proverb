@@ -89,6 +89,7 @@ pub mod tag {
     pub const SHAPE_RECORD: u32 = 49;
     pub const SHAPE_ENUM: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
+    pub const SHAPE_PROOF: u32 = 52;
 }
 
 /// What a node is: a term, a shape, or a shape's named part.
@@ -103,7 +104,7 @@ pub enum Sort {
 pub fn sort(tag: u32) -> Option<Sort> {
     match tag {
         1..=8 | 32..=43 => Some(Sort::Term),
-        48..=50 => Some(Sort::Shape),
+        48..=50 | 52 => Some(Sort::Shape),
         51 => Some(Sort::Part),
         _ => None,
     }
@@ -130,6 +131,18 @@ enum Op {
     Ids(Sort),
 }
 
+/// The binders of a node of tag `t` that its operand `i` is under, the
+/// `j`th of its list where the operand is one: the variable of a `lam`, `pi`
+/// or `let` in its body, and the fields before it in a field of a record's
+/// shape.
+fn binds(t: u32, i: usize, j: u32) -> u32 {
+    match (t, i) {
+        (tag::LAM | tag::PI, 1) | (tag::LET_E, 2) => 1,
+        (tag::SHAPE_RECORD, 1) => j,
+        _ => 0,
+    }
+}
+
 fn ops(t: u32) -> Option<[Op; 3]> {
     use Op::*;
     const T: Op = Id(Sort::Term);
@@ -147,7 +160,7 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::VARIANT => [S, Sym, Ids(Sort::Term)],
         tag::IS_BOOL => [T, Bool, Unused],
         tag::SHAPE_TY => [S, Unused, Unused],
-        tag::SHAPE_SCALAR => [T, Unused, Unused],
+        tag::SHAPE_SCALAR | tag::SHAPE_PROOF => [T, Unused, Unused],
         tag::CASES => [S, T, Ids(Sort::Term)],
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],
@@ -189,7 +202,7 @@ impl Info {
     const VAR: u32 = 1 << 31;
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
-    const CORE: u32 = 1 << 28;
+    const OTHER_CORE: u32 = 1 << 28;
     const RANGE: u32 = (1 << 28) - 1;
 
     /// Whether a Core variable occurs.
@@ -207,7 +220,13 @@ impl Info {
     /// Whether a node of Core occurs (a tag the kernel does not have): a
     /// term with none is a kernel term as it stands.
     pub fn has_core(self) -> bool {
-        self.0 & Info::CORE != 0
+        self.has_var() || self.has_other_core()
+    }
+    /// Core syntax apart from named variables. A graph with only kernel
+    /// nodes and variables can be lowered at a given binder depth without
+    /// consulting the shapes of those binders.
+    pub fn has_other_core(self) -> bool {
+        self.0 & Info::OTHER_CORE != 0
     }
     /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
@@ -225,14 +244,18 @@ impl Info {
     fn under(self) -> Info {
         Info((self.0 & !Info::RANGE) | self.loose().saturating_sub(1))
     }
+    /// Under `n` binders.
+    fn under_n(self, n: u32) -> Info {
+        Info((self.0 & !Info::RANGE) | self.loose().saturating_sub(n))
+    }
 
     /// The information of node `n`, from that of its children.
     fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
         let i = Info::of_parts(n, child, items);
-        if kernel_tag(n.tag) {
+        if kernel_tag(n.tag) || n.tag == tag::VAR {
             i
         } else {
-            Info(i.0 | Info::CORE)
+            Info(i.0 | Info::OTHER_CORE)
         }
     }
 
@@ -245,6 +268,13 @@ impl Info {
             tag::NOW => Info(Info::NOW),
             tag::LAM | tag::PI => child(a).join(child(b).under()),
             tag::LET_E => child(a).join(child(b)).join(child(c).under()),
+            // a record's field is under a binder for each field before it
+            tag::SHAPE_RECORD => items(b)
+                .into_iter()
+                .enumerate()
+                .fold(Info::default(), |i, (j, x)| {
+                    i.join(child(x).under_n(j as u32))
+                }),
             t => {
                 let Some(kinds) = ops(t) else {
                     return Info::default();
@@ -696,6 +726,15 @@ pub struct Layer {
     pub counts: (u32, u32, u32),
 }
 
+/// Whether everything made under the lineage `old` keeps its meaning under
+/// `new`: `old`'s top layer is one of `new`'s, and a store only grows.
+pub fn grown(old: &[Layer], new: &[Layer]) -> bool {
+    old.last().is_some_and(|top| {
+        new.get(old.len() - 1)
+            .is_some_and(|l| l.serial == top.serial)
+    })
+}
+
 /// How many nodes, names and lists made under the lineage `old` keep their
 /// meaning under `new`: those of the layers the two share from the bottom.
 /// What a cache keyed by id holds past these counts names something else.
@@ -887,6 +926,13 @@ impl Store {
         Store::default()
     }
 
+    /// Which store this is: no other has the same number. A store only
+    /// grows, so an id made while it had this number keeps its meaning for
+    /// as long as it has it.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
     /// The layers of this store, bottom first, this store's own last.
     pub fn lineage(&self) -> Vec<Layer> {
         let mut out = vec![];
@@ -921,6 +967,34 @@ impl Store {
             base: Some(base),
             ..Store::default()
         }
+    }
+
+    /// Finish a parallel pass. The reducer interned its outputs immediately
+    /// above the sealed input, so its indices already have their final
+    /// offsets. Append them to the original store once all workers let go.
+    /// A retained snapshot or a different parent leaves the layers intact.
+    pub fn rejoin(&mut self, parent: Arc<Store>) -> bool {
+        let Some(base) = &self.base else { return false };
+        if !Arc::ptr_eq(base, &(parent.clone() as Arc<dyn Base>)) {
+            return false;
+        }
+        self.base = None;
+        let mut original = match Arc::try_unwrap(parent) {
+            Ok(store) => store,
+            Err(shared) => {
+                self.base = Some(shared);
+                return false;
+            }
+        };
+        original.nodes.append(&mut self.nodes);
+        original.infos.append(&mut self.infos);
+        original.names.append(&mut self.names);
+        original.lists.append(&mut self.lists);
+        original.index.extend(self.index.drain());
+        original.name_index.extend(self.name_index.drain());
+        original.list_index.extend(self.list_index.drain());
+        *self = original;
+        true
     }
 
     fn base_counts(&self) -> (u32, u32, u32) {
@@ -1108,6 +1182,31 @@ impl Store {
         self.mk(View::Nat { value })
     }
 
+    /// The node `id` with each child `c` replaced by `f(self, c, under)`,
+    /// left to right, `under` the binders of `id` itself that `c` is under:
+    /// one for the body of a `lam`, `pi` or `let`, and for a field of a
+    /// record's shape one for each field before it.
+    pub fn map_children(&mut self, id: Id, f: &mut dyn FnMut(&mut Store, Id, u32) -> Id) -> Id {
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        let mut out = n;
+        for (i, k) in kinds.iter().enumerate() {
+            let o = n.ops[i];
+            out.ops[i] = match k {
+                Op::Id(_) => f(self, Id(o), binds(n.tag, i, 0)).0,
+                Op::Ids(_) => {
+                    let items: Vec<u32> = (0..)
+                        .zip(self.items(List(o)))
+                        .map(|(j, c)| f(self, Id(c), binds(n.tag, i, j)).0)
+                        .collect();
+                    self.list(&items).0
+                }
+                _ => o,
+            };
+        }
+        if out == n { id } else { self.mk_node(out) }
+    }
+
     /// The term `id` rewritten bottom up: `leaf` is asked first of each
     /// node, and gives its replacement or `None` to rebuild the node from
     /// its rewritten parts. A node whose [`Info`] `keep` accepts is kept as
@@ -1131,25 +1230,7 @@ impl Store {
         let n = self.node(id);
         let r = match leaf(self, n) {
             Some(r) => r,
-            None => {
-                let kinds = ops(n.tag).expect("a stored node");
-                let mut out = n;
-                for (k, o) in kinds.iter().zip(out.ops.iter_mut()) {
-                    match k {
-                        Op::Id(_) => *o = self.rewrite(Id(*o), keep, leaf, memo).0,
-                        Op::Ids(_) => {
-                            let items: Vec<u32> = self
-                                .items(List(*o))
-                                .into_iter()
-                                .map(|c| self.rewrite(Id(c), keep, leaf, memo).0)
-                                .collect();
-                            *o = self.list(&items).0;
-                        }
-                        _ => {}
-                    }
-                }
-                if out == n { id } else { self.mk_node(out) }
-            }
+            None => self.map_children(id, &mut |st, c, _| st.rewrite(c, keep, leaf, memo)),
         };
         memo.insert(id, r);
         r
@@ -1235,12 +1316,20 @@ impl Store {
     /// Calls `f` on each child of `id`, left to right: the ids among its
     /// operands and in its lists of ids.
     pub fn children(&self, id: Id, f: &mut dyn FnMut(Id)) {
+        self.children_under(id, &mut |c, _| f(c));
+    }
+
+    /// [`Self::children`], each with the binders of `id` itself that it is
+    /// under, as in [`Self::map_children`].
+    pub fn children_under(&self, id: Id, f: &mut dyn FnMut(Id, u32)) {
         let n = self.node(id);
         let kinds = ops(n.tag).expect("a stored node");
-        for (k, o) in kinds.iter().zip(n.ops) {
+        for (i, k) in kinds.iter().enumerate() {
             match k {
-                Op::Id(_) => f(Id(o)),
-                Op::Ids(_) => self.items(List(o)).into_iter().for_each(|c| f(Id(c))),
+                Op::Id(_) => f(Id(n.ops[i]), binds(n.tag, i, 0)),
+                Op::Ids(_) => (0..)
+                    .zip(self.items(List(n.ops[i])))
+                    .for_each(|(j, c)| f(Id(c), binds(n.tag, i, j))),
                 _ => {}
             }
         }
@@ -1450,6 +1539,16 @@ mod tests {
             ops: [3, 0, 0],
         });
         let with_hole = s.app(under, hole);
+        let x = s.sym("x");
+        let var = s.mk_node(Node {
+            tag: tag::VAR,
+            ops: [x.0, 0, 0],
+        });
+        let named = s.app(var, var);
+        assert!(s.info(named).has_var() && s.info(named).has_core());
+        assert!(!s.info(named).has_other_core());
+        let mixed = s.app(named, with_hole);
+        assert!(s.info(mixed).has_var() && s.info(mixed).has_other_core());
         // closed, with nothing of Core
         assert_eq!(s.info(a), Info::default());
         assert!(s.info(c).has_var() && !s.info(c).has_hole() && s.info(c).closed());
@@ -1518,6 +1617,40 @@ mod tests {
         let b = z.write();
         let n = b.len();
         assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+    }
+
+    #[test]
+    fn temporary_layers_preserve_offsets_without_adopting_sibling_ids() {
+        let mut lib = Store::new();
+        let nat = lib.constant("Nat", &[]);
+        let mut program = Store::over_sealed(Arc::new(lib));
+        let one = program.nat("1");
+        let before = program.lineage();
+        let shared = Arc::new(program);
+        let mut worker = Store::over_sealed(shared.clone());
+        let mut output = Store::over_sealed(shared.clone());
+        let other = worker.constant("other", &[2]);
+        let fun = output.constant("f", &[1]);
+        assert_eq!(other, fun);
+        let call = output.app(fun, one);
+        let info = output.info(call);
+        let sibling = worker.lineage();
+        assert!(!output.rejoin(Arc::new(Store::new())));
+        assert!(!output.rejoin(shared.clone()));
+        assert_eq!(output.nat("1"), one);
+        drop(worker);
+        assert!(output.rejoin(shared));
+        assert_eq!(output.lineage().len(), before.len());
+        assert_eq!(
+            kept(&sibling, &output.lineage()),
+            before.last().unwrap().counts
+        );
+        assert_eq!(output.constant("Nat", &[]), nat);
+        assert_eq!(output.nat("1"), one);
+        assert_eq!(output.constant("f", &[1]), fun);
+        assert_eq!(output.app(fun, one), call);
+        assert_eq!(output.info(call), info);
+        assert_ne!(output.constant("other", &[2]), other);
     }
 
     #[test]

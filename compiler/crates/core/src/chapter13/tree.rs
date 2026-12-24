@@ -94,6 +94,52 @@ pub fn int_ty(width: u32, signed: bool) -> Tm {
     }
 }
 
+/// A character carries its scalar range, including the surrogate gap.
+/// Only its code point is visible in the model.
+pub fn scalar_prop(x: Tm) -> Tm {
+    and_prop(nat_le(x.clone(), nat(0x10FFFF)), scalar_side(x))
+}
+pub fn scalar_side(x: Tm) -> Tm {
+    apps(
+        c("Or", &[]),
+        [nat_le(x.clone(), nat(0xD7FF)), nat_le(nat(0xE000), x)],
+    )
+}
+pub fn char_range() -> Tm {
+    lam(c("Nat", &[]), scalar_prop(Tm::Bound { i: 0 }))
+}
+pub fn char_ty() -> Tm {
+    apps(c("PSigma", &[1, 0]), [c("Nat", &[]), char_range()])
+}
+pub fn char_model(x: Tm) -> Tm {
+    apps(c("PSigma.fst", &[1, 0]), [c("Nat", &[]), char_range(), x])
+}
+pub fn char_snap(x: Tm, h: Tm) -> Tm {
+    apps(c("PSigma.mk", &[1, 0]), [c("Nat", &[]), char_range(), x, h])
+}
+pub fn char_const(n: u128) -> Tm {
+    let bound = |a, b| embed(&super::kernel::numeral_le(a, b));
+    let (ctor, pf) = if n <= 0xD7FF {
+        ("Or.inl", bound(n, 0xD7FF))
+    } else {
+        ("Or.inr", bound(0xE000, n))
+    };
+    let side = apps(
+        c(ctor, &[]),
+        [nat_le(nat(n), nat(0xD7FF)), nat_le(nat(0xE000), nat(n)), pf],
+    );
+    let proof = apps(
+        c("And.intro", &[]),
+        [
+            nat_le(nat(n), nat(0x10FFFF)),
+            scalar_side(nat(n)),
+            bound(n, 0x10FFFF),
+            side,
+        ],
+    );
+    char_snap(nat(n), proof)
+}
+
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
@@ -216,10 +262,10 @@ pub fn pow2_of(n: Tm) -> Tm {
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
 /// with the prelude's `Int.le` and `Int.lt` (`CoreSpec.Integers`).
-pub fn signed_fits(width: u32, r: Tm) -> Tm {
+pub(super) fn signed_between(min: Tm, r: Tm, limit: Tm) -> Tm {
     and_prop(
-        apps(c("Int.le", &[]), [int_min(width), r.clone()]),
-        apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
+        apps(c("Int.le", &[]), [min, r.clone()]),
+        apps(c("Int.lt", &[]), [r, limit]),
     )
 }
 
@@ -282,24 +328,24 @@ pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
 
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// ([`super::kernel::slice_range`]).
-pub fn slice_range(e: Tm) -> Tm {
-    let fits = c(
-        &super::kernel::fits_name(super::kernel::USIZE_WIDTH, false),
-        &[],
-    );
+pub fn slice_range(width: u32, e: Tm) -> Tm {
+    let fits = c(&super::kernel::fits_name(width, false), &[]);
     lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(e: Tm) -> Tm {
-    apps(c("PSigma", &[1, 0]), [list_ty(e.clone()), slice_range(e)])
+pub fn slice_ty(width: u32, e: Tm) -> Tm {
+    apps(
+        c("PSigma", &[1, 0]),
+        [list_ty(e.clone()), slice_range(width, e)],
+    )
 }
 
 /// The list of a slice's snapshot `x`.
-pub fn slice_list(e: Tm, x: Tm) -> Tm {
+pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
-        [list_ty(e.clone()), slice_range(e), x],
+        [list_ty(e.clone()), slice_range(width, e), x],
     )
 }
 
@@ -372,14 +418,82 @@ impl Tm {
                 s: shape,
                 t,
                 r,
+                u,
                 arms,
             } => Tm::Cases {
                 s: shape.subst(s),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.subst(s)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
+            _ => self.clone(),
+        }
+    }
+
+    /// `self`, `d` binders in, with each variable `names` lists replaced by
+    /// the bound variable that many binders out (`terms::bind_names`).
+    pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Tm {
+        let b = |t: &Tm, d: u32| Box::new(t.bind_names(names, d));
+        match self {
+            Tm::Var { x } => match names.iter().find(|(y, _)| y == x) {
+                Some((_, k)) => bound(k + d),
+                None => self.clone(),
+            },
+            Tm::App { f, a } => Tm::App {
+                f: b(f, d),
+                a: b(a, d),
+            },
+            Tm::Lam { domain, body } => Tm::Lam {
+                domain: b(domain, d),
+                body: b(body, d + 1),
+            },
+            Tm::Pi { domain, body } => Tm::Pi {
+                domain: b(domain, d),
+                body: b(body, d + 1),
+            },
+            Tm::LetE { ty, value, body } => Tm::LetE {
+                ty: b(ty, d),
+                value: b(value, d),
+                body: b(body, d + 1),
+            },
+            Tm::Field { t, f } => Tm::Field {
+                t: b(t, d),
+                f: f.clone(),
+            },
+            Tm::SetField { t, f, v } => Tm::SetField {
+                t: b(t, d),
+                f: f.clone(),
+                v: b(v, d),
+            },
+            Tm::Record { s, values } => Tm::Record {
+                s: s.bind_names(names, d),
+                values: values.iter().map(|v| v.bind_names(names, d)).collect(),
+            },
+            Tm::Variant { s, v, values } => Tm::Variant {
+                s: s.bind_names(names, d),
+                v: v.clone(),
+                values: values.iter().map(|x| x.bind_names(names, d)).collect(),
+            },
+            Tm::IsBool { t, value } => Tm::IsBool {
+                t: b(t, d),
+                value: *value,
+            },
+            Tm::ShapeTy { s } => Tm::ShapeTy {
+                s: s.bind_names(names, d),
+            },
+            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
+                u: *u,
+                s: s.bind_names(names, d),
+                t: b(t, d),
+                r: b(r, d),
+                arms: arms.iter().map(|a| a.bind_names(names, d)).collect(),
+            },
+            Tm::Model { t, r } => Tm::Model {
+                t: b(t, d),
+                r: b(r, d),
+            },
             _ => self.clone(),
         }
     }
@@ -398,7 +512,7 @@ impl Tm {
                 s.any_var(p) || values.iter().any(|v| v.any_var(p))
             }
             Tm::ShapeTy { s } => s.any_var(p),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
             }
             Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
@@ -406,13 +520,59 @@ impl Tm {
         }
     }
 
+    /// The hole that `self` is, alone or applied to its request: what the
+    /// search is asked to find a proof with (`logic.prove.strategy`).
+    pub fn hole(&self) -> Option<u32> {
+        match self {
+            Tm::Hole { id } => Some(*id),
+            Tm::App { f, .. } => f.hole(),
+            _ => None,
+        }
+    }
+
+    /// Whether `found` holds of a constant the term names, at any depth,
+    /// the types its shapes are made of included. Stops at the first.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Tm::Const { name, .. } => found(name),
+            Tm::App { f, a } => f.any_const(found) || a.any_const(found),
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.any_const(found) || body.any_const(found)
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.any_const(found) || value.any_const(found) || body.any_const(found)
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_const(found),
+            Tm::SetField { t, v, .. } => t.any_const(found) || v.any_const(found),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_const(found) || values.iter().any(|v| v.any_const(found))
+            }
+            Tm::ShapeTy { s } => s.any_const(found),
+            Tm::Cases { s, t, r, arms, .. } => {
+                s.any_const(found)
+                    || t.any_const(found)
+                    || r.any_const(found)
+                    || arms.iter().any(|a| a.any_const(found))
+            }
+            Tm::Model { t, r } => t.any_const(found) || r.any_const(found),
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => false,
+        }
+    }
+
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
-    /// (`elab.hole`).
+    /// (`elab.hole`). A hole goes with its request ([`Self::hole`]).
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
         let b = |t: &Tm| Box::new(t.fill(fs));
         let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
         match self {
             Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
+            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| find(&id)) => t,
             Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
@@ -450,10 +610,11 @@ impl Tm {
                 value: *value,
             },
             Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
-            Tm::Cases { s, t, r, arms } => Tm::Cases {
+            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
                 s: s.fill(fs),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.fill(fs)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
@@ -462,7 +623,8 @@ impl Tm {
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
-    /// id, in order.
+    /// id, in order. A hole in the request of another is the search's to
+    /// fill, and is not listed ([`Self::hole`]).
     pub fn holes(&self) -> Vec<(u32, Option<String>)> {
         let mut out = vec![];
         self.holes_into(&mut out);
@@ -473,6 +635,11 @@ impl Tm {
         match self {
             Tm::Hole { id } => out.push((*id, None)),
             Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
+            Tm::App { f, a } if self.hole().is_some() => {
+                f.holes_into(out);
+                let request = a.holes().into_iter();
+                out.extend(request.filter(|(_, x)| x.is_some()));
+            }
             Tm::App { f, a } => {
                 f.holes_into(out);
                 a.holes_into(out);
@@ -496,7 +663,7 @@ impl Tm {
                 values.iter().for_each(|v| v.holes_into(out));
             }
             Tm::ShapeTy { s } => s.holes_into(out),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.holes_into(out);
                 t.holes_into(out);
                 r.holes_into(out);
@@ -512,10 +679,26 @@ impl Tm {
 }
 
 impl Shape {
+    /// [`Tm::any_const`] of the types and propositions the shape is made
+    /// of. The names of its structs, enums, fields and variants are not
+    /// constants.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().any(|(_, x)| x.any_const(found)),
+        }
+    }
+
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.fill(fs)),
+            },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.fill(fs)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
@@ -536,7 +719,7 @@ impl Shape {
 
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
-            Shape::Scalar { r#type } => r#type.holes_into(out),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
             Shape::Record { fields, .. }
             | Shape::Enum {
                 variants: fields, ..
@@ -550,6 +733,9 @@ impl Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
                 r#type: Box::new(r#type.subst(s)),
+            },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.subst(s)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
@@ -568,9 +754,37 @@ impl Shape {
         }
     }
 
+    /// [`Tm::bind_names`] in a shape: a record's field is under a binder
+    /// for each field before it.
+    pub fn bind_names(&self, names: &[(String, u32)], d: u32) -> Shape {
+        match self {
+            Shape::Scalar { r#type } => Shape::Scalar {
+                r#type: Box::new(r#type.bind_names(names, d)),
+            },
+            Shape::Proof { prop } => Shape::Proof {
+                prop: Box::new(prop.bind_names(names, d)),
+            },
+            Shape::Record { name, fields } => Shape::Record {
+                name: name.clone(),
+                fields: fields
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
+                    .collect(),
+            },
+            Shape::Enum { name, variants } => Shape::Enum {
+                name: name.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
+                    .collect(),
+            },
+        }
+    }
+
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
-            Shape::Scalar { r#type } => r#type.any_var(p),
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
             Shape::Record { fields, .. }
             | Shape::Enum {
                 variants: fields, ..
@@ -600,7 +814,7 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     let mut st = super::new_store();
     let t = intern(&mut st, t)?;
-    super::kernel::lower_under(&st, names, t)
+    super::kernel::lower_under(&mut st, names, t)
 }
 
 /// [`lower_under`] with no binder in scope.

@@ -3,7 +3,8 @@
   "paths": [
     "contract_args::pos"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 1,
   "tys": [
     {
@@ -129,7 +130,8 @@
     "contract_args::a",
     "contract_args::pos"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 41,
   "tys": [
     {
@@ -211,7 +213,8 @@
     "contract_args::b",
     "contract_args::pos"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 68,
   "tys": [
     {
@@ -359,7 +362,8 @@
     "contract_args::c",
     "contract_args::pos"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 119,
   "tys": [
     {
@@ -562,7 +566,8 @@
   "paths": [
     "contract_args::d"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 173,
   "tys": [
     {
@@ -687,7 +692,8 @@
     "contract_args::e",
     "contract_args::d"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "contract_args",
   "node": 214,
   "tys": [
     {

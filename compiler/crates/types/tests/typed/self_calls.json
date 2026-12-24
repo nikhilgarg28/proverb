@@ -3,7 +3,8 @@
   "paths": [
     "self_calls::P"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 76,
   "tys": [
     {
@@ -13,6 +14,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -27,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "self_calls"
     }
   }
 }
@@ -36,8 +39,9 @@
   "paths": [
     "self_calls::E"
   ],
-  "file": 33,
-  "node": 484,
+  "file": 27,
+  "module": "self_calls",
+  "node": 490,
   "tys": [],
   "terms": [],
   "kind": {
@@ -53,7 +57,7 @@
           []
         ]
       ],
-      "logical": false,
+      "logical": true,
       "copy": false,
       "linear": false,
       "drops": false,
@@ -68,7 +72,8 @@
     "self_calls::Same::same",
     "self_calls::Same::differs"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 1,
   "tys": [],
   "terms": [],
@@ -97,7 +102,8 @@
     "self_calls::Sum::ok",
     "self_calls::Sum::sum"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 143,
   "tys": [],
   "terms": [],
@@ -126,7 +132,8 @@
     "self_calls::Join::join",
     "self_calls::Join::comm"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 386,
   "tys": [],
   "terms": [],
@@ -155,8 +162,9 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus::plus"
   ],
-  "file": 33,
-  "node": 744,
+  "file": 27,
+  "module": "self_calls",
+  "node": 761,
   "tys": [
     {
       "param": "Self"
@@ -192,12 +200,13 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#881c6519",
+    "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2",
     "self_calls::Same",
     "self_calls::P",
-    "self_calls::impl#881c6519::same"
+    "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2::same"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 90,
   "tys": [
     {
@@ -230,13 +239,14 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101",
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf",
     "self_calls::Sum",
     "self_calls::P",
-    "self_calls::impl#5cc9a101::ok",
-    "self_calls::impl#5cc9a101::sum"
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::ok",
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::sum"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 223,
   "tys": [
     {
@@ -276,7 +286,8 @@
     "self_calls::P",
     "self_calls::P::twice"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 347,
   "tys": [
     {
@@ -306,14 +317,15 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb",
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a",
     "self_calls::Join",
     "self_calls::E",
-    "self_calls::impl#8f0005fb::join",
-    "self_calls::impl#8f0005fb::comm"
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::join",
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::comm"
   ],
-  "file": 33,
-  "node": 497,
+  "file": 27,
+  "module": "self_calls",
+  "node": 514,
   "tys": [
     {
       "adt": {
@@ -352,8 +364,9 @@
     "self_calls::E",
     "self_calls::E::left"
   ],
-  "file": 33,
-  "node": 650,
+  "file": 27,
+  "module": "self_calls",
+  "node": 667,
   "tys": [
     {
       "adt": {
@@ -385,7 +398,8 @@
     "self_calls::Same::same",
     "self_calls::Same"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 8,
   "tys": [
     {
@@ -458,7 +472,8 @@
     "self_calls::Same",
     "self_calls::Same::same"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 32,
   "tys": [
     {
@@ -611,7 +626,8 @@
     "self_calls::Sum::ok",
     "self_calls::Sum"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 150,
   "tys": [
     "nat",
@@ -682,7 +698,8 @@
     "self_calls::Sum",
     "self_calls::Sum::ok"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 176,
   "tys": [
     {
@@ -822,8 +839,9 @@
     "self_calls::Join::join",
     "self_calls::Join"
   ],
-  "file": 33,
-  "node": 393,
+  "file": 27,
+  "module": "self_calls",
+  "node": 399,
   "tys": [
     {
       "param": "Self"
@@ -843,7 +861,8 @@
           ],
           "default": null,
           "maybe_linear": true,
-          "copy": false
+          "copy": false,
+          "logical": true
         }
       ],
       "generic": [],
@@ -874,13 +893,13 @@
           "name": "a",
           "ty": 0,
           "mutable": false,
-          "node": 400
+          "node": 406
         },
         {
           "name": "b",
           "ty": 0,
           "mutable": false,
-          "node": 407
+          "node": 413
         }
       ],
       "body": null
@@ -894,8 +913,9 @@
     "self_calls::Join",
     "self_calls::Join::join"
   ],
-  "file": 33,
-  "node": 419,
+  "file": 27,
+  "module": "self_calls",
+  "node": 425,
   "tys": [
     {
       "param": "Self"
@@ -907,7 +927,7 @@
   ],
   "terms": [
     {
-      "node": 445,
+      "node": 451,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -915,7 +935,7 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 446,
+              "node": 452,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -940,14 +960,14 @@
                   },
                   "args": [
                     {
-                      "node": 455,
+                      "node": 461,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 455,
+                            "node": 461,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -958,14 +978,14 @@
                       }
                     },
                     {
-                      "node": 459,
+                      "node": 465,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 459,
+                            "node": 465,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -980,7 +1000,7 @@
               }
             },
             {
-              "node": 464,
+              "node": 470,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -1005,14 +1025,14 @@
                   },
                   "args": [
                     {
-                      "node": 473,
+                      "node": 479,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 473,
+                            "node": 479,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -1023,14 +1043,14 @@
                       }
                     },
                     {
-                      "node": 477,
+                      "node": 483,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 477,
+                            "node": 483,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -1062,7 +1082,8 @@
           ],
           "default": null,
           "maybe_linear": true,
-          "copy": false
+          "copy": false,
+          "logical": true
         }
       ],
       "generic": [],
@@ -1093,13 +1114,13 @@
           "name": "a",
           "ty": 0,
           "mutable": false,
-          "node": 426
+          "node": 432
         },
         {
           "name": "b",
           "ty": 0,
           "mutable": false,
-          "node": 433
+          "node": 439
         }
       ],
       "body": null
@@ -1112,8 +1133,9 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus"
   ],
-  "file": 33,
-  "node": 760,
+  "file": 27,
+  "module": "self_calls",
+  "node": 777,
   "tys": [
     {
       "param": "Self"
@@ -1178,13 +1200,13 @@
           "name": "a",
           "ty": 2,
           "mutable": false,
-          "node": 767
+          "node": 784
         },
         {
           "name": "b",
           "ty": 2,
           "mutable": false,
-          "node": 774
+          "node": 791
         }
       ],
       "body": null
@@ -1198,8 +1220,9 @@
     "self_calls::Plus",
     "self_calls::Plus::plus_ok"
   ],
-  "file": 33,
-  "node": 786,
+  "file": 27,
+  "module": "self_calls",
+  "node": 803,
   "tys": [
     {
       "param": "Self"
@@ -1218,7 +1241,7 @@
   ],
   "terms": [
     {
-      "node": 814,
+      "node": 831,
       "ty": 4,
       "role": "prop",
       "kind": {
@@ -1246,7 +1269,7 @@
           },
           "args": [
             {
-              "node": 823,
+              "node": 840,
               "ty": 3,
               "role": "term",
               "kind": {
@@ -1256,7 +1279,7 @@
               }
             },
             {
-              "node": 826,
+              "node": 843,
               "ty": 3,
               "role": "term",
               "kind": {
@@ -1328,19 +1351,19 @@
           "name": "self",
           "ty": 0,
           "mutable": false,
-          "node": 792
+          "node": 809
         },
         {
           "name": "rhs",
           "ty": 1,
           "mutable": false,
-          "node": 795
+          "node": 812
         },
         {
           "name": "_",
           "ty": 5,
           "mutable": false,
-          "node": 809
+          "node": 826
         }
       ],
       "body": null
@@ -1350,10 +1373,11 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#881c6519::same",
+    "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2::same",
     "self_calls::P"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 101,
   "tys": [
     {
@@ -1488,9 +1512,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101::ok"
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::ok"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 234,
   "tys": [
     "nat",
@@ -1576,12 +1601,13 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101::sum",
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::sum",
     "self_calls::P",
     "self_calls::Sum::ok",
-    "self_calls::impl#5cc9a101"
+    "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 271,
   "tys": [
     {
@@ -1839,9 +1865,10 @@
     "self_calls::P::twice",
     "self_calls::P",
     "self_calls::Same::same",
-    "self_calls::impl#881c6519"
+    "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "self_calls",
   "node": 354,
   "tys": [
     {
@@ -1957,27 +1984,18 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb::join",
-    "self_calls::E",
-    "std::logical::Model"
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::join",
+    "self_calls::E"
   ],
-  "file": 33,
-  "node": 508,
+  "file": 27,
+  "module": "self_calls",
+  "node": 525,
   "tys": [
     {
       "adt": {
         "path": 1,
         "args": [],
         "indices": []
-      }
-    },
-    {
-      "assoc": {
-        "trait": 2,
-        "name": "M",
-        "args": [
-          0
-        ]
       }
     }
   ],
@@ -2013,39 +2031,32 @@
           "name": "a",
           "ty": 0,
           "mutable": false,
-          "node": 515
+          "node": 532
         },
         {
           "name": "b",
           "ty": 0,
           "mutable": false,
-          "node": 522
+          "node": 539
         }
       ],
       "body": {
-        "node": 533,
+        "node": 550,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 536,
-          "ty": 1,
+          "node": 553,
+          "ty": 0,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "move",
               "place": {
-                "node": 536,
-                "ty": 1,
+                "node": 553,
+                "ty": 0,
                 "role": "term",
                 "kind": {
-                  "model": {
-                    "node": 536,
-                    "ty": 0,
-                    "role": "runtime",
-                    "kind": {
-                      "local": 0
-                    }
-                  }
+                  "local": 0
                 }
               }
             }
@@ -2058,13 +2069,14 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb::comm",
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::comm",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#8f0005fb"
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a"
   ],
-  "file": 33,
-  "node": 540,
+  "file": 27,
+  "module": "self_calls",
+  "node": 557,
   "tys": [
     {
       "adt": {
@@ -2083,7 +2095,7 @@
   ],
   "terms": [
     {
-      "node": 566,
+      "node": 583,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -2091,7 +2103,7 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 567,
+              "node": 584,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2114,14 +2126,14 @@
                   },
                   "args": [
                     {
-                      "node": 576,
+                      "node": 593,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 576,
+                            "node": 593,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2132,14 +2144,14 @@
                       }
                     },
                     {
-                      "node": 580,
+                      "node": 597,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 580,
+                            "node": 597,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2154,7 +2166,7 @@
               }
             },
             {
-              "node": 585,
+              "node": 602,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2177,14 +2189,14 @@
                   },
                   "args": [
                     {
-                      "node": 594,
+                      "node": 611,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 594,
+                            "node": 611,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2195,14 +2207,14 @@
                       }
                     },
                     {
-                      "node": 598,
+                      "node": 615,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 598,
+                            "node": 615,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2221,7 +2233,7 @@
       }
     },
     {
-      "node": 611,
+      "node": 628,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -2229,7 +2241,7 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 612,
+              "node": 629,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2252,14 +2264,14 @@
                   },
                   "args": [
                     {
-                      "node": 621,
+                      "node": 638,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 621,
+                            "node": 638,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2270,14 +2282,14 @@
                       }
                     },
                     {
-                      "node": 625,
+                      "node": 642,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 625,
+                            "node": 642,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2292,7 +2304,7 @@
               }
             },
             {
-              "node": 630,
+              "node": 647,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2315,14 +2327,14 @@
                   },
                   "args": [
                     {
-                      "node": 639,
+                      "node": 656,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 639,
+                            "node": 656,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2333,14 +2345,14 @@
                       }
                     },
                     {
-                      "node": 643,
+                      "node": 660,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 643,
+                            "node": 660,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2390,26 +2402,26 @@
           "name": "a",
           "ty": 0,
           "mutable": false,
-          "node": 547
+          "node": 564
         },
         {
           "name": "b",
           "ty": 0,
           "mutable": false,
-          "node": 554
+          "node": 571
         }
       ],
       "body": {
-        "node": 603,
+        "node": 620,
         "ty": 3,
         "stmts": [],
         "tail": {
-          "node": 606,
+          "node": 623,
           "ty": 3,
           "role": "proof",
           "kind": {
             "prove": {
-              "node": 611,
+              "node": 628,
               "ty": 1,
               "role": "prop",
               "kind": {
@@ -2417,7 +2429,7 @@
                   "op": "strictEq",
                   "args": [
                     {
-                      "node": 612,
+                      "node": 629,
                       "ty": 0,
                       "role": "term",
                       "kind": {
@@ -2440,14 +2452,14 @@
                           },
                           "args": [
                             {
-                              "node": 621,
+                              "node": 638,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
                                 "use": {
                                   "mode": "move",
                                   "place": {
-                                    "node": 621,
+                                    "node": 638,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -2458,14 +2470,14 @@
                               }
                             },
                             {
-                              "node": 625,
+                              "node": 642,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
                                 "use": {
                                   "mode": "move",
                                   "place": {
-                                    "node": 625,
+                                    "node": 642,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -2480,7 +2492,7 @@
                       }
                     },
                     {
-                      "node": 630,
+                      "node": 647,
                       "ty": 0,
                       "role": "term",
                       "kind": {
@@ -2503,14 +2515,14 @@
                           },
                           "args": [
                             {
-                              "node": 639,
+                              "node": 656,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
                                 "use": {
                                   "mode": "move",
                                   "place": {
-                                    "node": 639,
+                                    "node": 656,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -2521,14 +2533,14 @@
                               }
                             },
                             {
-                              "node": 643,
+                              "node": 660,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
                                 "use": {
                                   "mode": "move",
                                   "place": {
-                                    "node": 643,
+                                    "node": 660,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -2558,10 +2570,11 @@
     "self_calls::E::left",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#8f0005fb"
+    "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a"
   ],
-  "file": 33,
-  "node": 657,
+  "file": 27,
+  "module": "self_calls",
+  "node": 674,
   "tys": [
     {
       "adt": {
@@ -2580,7 +2593,7 @@
   ],
   "terms": [
     {
-      "node": 676,
+      "node": 693,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -2588,7 +2601,7 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 677,
+              "node": 694,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2611,7 +2624,7 @@
                   },
                   "args": [
                     {
-                      "node": 686,
+                      "node": 703,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
@@ -2622,14 +2635,14 @@
                       }
                     },
                     {
-                      "node": 693,
+                      "node": 710,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 693,
+                            "node": 710,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2644,7 +2657,7 @@
               }
             },
             {
-              "node": 698,
+              "node": 715,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2659,7 +2672,7 @@
       }
     },
     {
-      "node": 713,
+      "node": 730,
       "ty": 1,
       "role": "prop",
       "kind": {
@@ -2667,7 +2680,7 @@
           "op": "strictEq",
           "args": [
             {
-              "node": 714,
+              "node": 731,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2690,7 +2703,7 @@
                   },
                   "args": [
                     {
-                      "node": 723,
+                      "node": 740,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
@@ -2701,14 +2714,14 @@
                       }
                     },
                     {
-                      "node": 730,
+                      "node": 747,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 730,
+                            "node": 747,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -2723,7 +2736,7 @@
               }
             },
             {
-              "node": 735,
+              "node": 752,
               "ty": 0,
               "role": "term",
               "kind": {
@@ -2764,20 +2777,20 @@
           "name": "b",
           "ty": 0,
           "mutable": false,
-          "node": 664
+          "node": 681
         }
       ],
       "body": {
-        "node": 705,
+        "node": 722,
         "ty": 3,
         "stmts": [],
         "tail": {
-          "node": 708,
+          "node": 725,
           "ty": 3,
           "role": "proof",
           "kind": {
             "prove": {
-              "node": 713,
+              "node": 730,
               "ty": 1,
               "role": "prop",
               "kind": {
@@ -2785,7 +2798,7 @@
                   "op": "strictEq",
                   "args": [
                     {
-                      "node": 714,
+                      "node": 731,
                       "ty": 0,
                       "role": "term",
                       "kind": {
@@ -2808,7 +2821,7 @@
                           },
                           "args": [
                             {
-                              "node": 723,
+                              "node": 740,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
@@ -2819,14 +2832,14 @@
                               }
                             },
                             {
-                              "node": 730,
+                              "node": 747,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
                                 "use": {
                                   "mode": "move",
                                   "place": {
-                                    "node": 730,
+                                    "node": 747,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -2841,7 +2854,7 @@
                       }
                     },
                     {
-                      "node": 735,
+                      "node": 752,
                       "ty": 0,
                       "role": "term",
                       "kind": {

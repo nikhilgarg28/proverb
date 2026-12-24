@@ -1,0 +1,25 @@
+//~ exit 42
+// A branch inside a `using` block joins while the lend's permission stays
+// pinned to its hold (M1-613), and a value from the scope
+// leaves through the join.
+use std::lifetime::{Alive, Lifetime, Ref};
+
+struct Table { a: u32, b: u32 }
+
+fn pick<k: Lifetime>(r: Ref<k, Table>, first: bool) -> u32
+    needs(&Alive<k>)
+{
+    if first { r.deref().a } else { r.deref().b }
+}
+
+fn main() -> u32 {
+    let t = Table { a: 5u32, b: 42u32 };
+    let m = using t.lend() as r {
+        let y = if pick(r, true) == 5u32 { 1u32 } else { 0u32 };
+        match y {
+            1u32 => pick(r, false),
+            _ => 0u32,
+        }
+    };
+    m
+}

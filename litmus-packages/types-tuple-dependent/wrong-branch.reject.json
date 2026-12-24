@@ -1,0 +1,15 @@
+{
+  "question": "Is a branch rejected when its value does not satisfy the tuple's proof component?",
+  "spec": [
+    "types.tuple.dependent"
+  ],
+  "rfc": "0081",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn maximum(a: u32, b: u32) -> u32 {\n    let (m, upper): (r: u32, @(b <= r)) =\n        if a < b { (a, _) } else { (b, _) };\n    m\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

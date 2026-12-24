@@ -1,0 +1,7 @@
+//~ question: Is a statement after `return` rejected?
+//~ spec: ops.reachable
+//~ rfc: 0079
+
+fn f(x: u32) -> u32 { return x; x } //~ error[P0255]: this statement is never reached
+
+fn main() -> u32 { f(42) }

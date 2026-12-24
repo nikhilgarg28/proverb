@@ -2,8 +2,8 @@ logic fn double(n: Nat) -> Nat { n + n }
 
 #[decreases(w)]
 logic fn count(a: Int, w: Nat) -> Nat {
-    if w === 0 { 0 }
-    else if a % 2 === 0 { count(a / 2, w - 1) }
+    if decide!(w === 0) { 0 }
+    else if decide!(a % 2 === 0) { count(a / 2, w - 1) }
     else { 1 + count((a - 1) / 2, w - 1) }
 }
 

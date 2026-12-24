@@ -1,0 +1,106 @@
+//~ question: Do shared share record arguments keep their owned fields, and is it rejected when `held_deed` is written as `taken = unpack<Piece>(wrapped); let held_deed`?
+//~ spec: perm.record, fn.contract.modes
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
+    let (asset, owned) = Share::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { e: R::empty(), et: _, asset, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
+    let Wrapped { e, et, asset, owned, value } = record;
+    let e1: R = R::empty(); let share: Share<R, asset, e1> = owned by _;
+    let valid = Share::validate(&share);
+    value
+}
+
+fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>) -> u32 {
+    let held = &record.owned;
+    let good = Share::validate(&held);
+    record.value
+}
+
+fn inspect_twice<R: ?Discard + Charter>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
+    let left_ref = &left;
+    let first = inspect<R>(&left_ref);
+    let second = inspect<R>(&right);
+    if first == second { first } else { 0 }
+}
+
+fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: bool) -> u32 {
+    if repeat {
+        let checked = inspect<R>(&record);
+    } else {}
+    let mut again = repeat;
+    loop {
+        let held = &record.owned;
+        let valid = Share::validate(&held);
+        if !repeat { abort!(); } //~ error[P0224]: no local of type `Abort` is in scope for this call
+        if again { again = false; continue; }
+        break;
+    }
+    unpack<R>(record)
+}
+
+fn main() -> u32 {
+    let wrapped = make_wrapped<Piece>(42);
+    let observed = {
+        let view = &wrapped;
+        let other = &view;
+        let taken = unpack<Piece>(wrapped);
+        let held_deed = &other.owned;
+        let reborrowed = &held_deed;
+        let directly = Share::validate(&reborrowed);
+        let via_aliases = inspect_twice<Piece>(&view, &other);
+        if via_aliases == view.value { via_aliases } else { 0 }
+    };
+    let extracted = inspect_across_regions<Piece>(wrapped, true);
+    if observed == extracted { observed } else { 0 }
+}

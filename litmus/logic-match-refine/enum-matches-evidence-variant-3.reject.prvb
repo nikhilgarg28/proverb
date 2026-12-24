@@ -1,0 +1,4 @@
+//~ question: Do logical enum matches reject missing, wrong or leaked evidence (a program with `E`, `F`, `f`) (variant 3)?
+//~ spec: logic.match.refine, logic.prop.match
+
+use std::logical::ModelOf; #[derive(Copy)] enum E { None, Some(u32), Other(u32) } #[derive(Copy)] enum F { None } logic fn f(x:ModelOf<E>)->Nat { match x { E::Some(a,b)=>a, _=>0 } } //~ error[P0201]: `E::Some` holds 1 value, and the pattern has 2

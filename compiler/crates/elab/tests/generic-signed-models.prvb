@@ -1,8 +1,9 @@
+use std::proof::Goal;
 use std::logical::{False, ModelOf};
 
 logic fn same<A: Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => x === x using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn through<T: Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
@@ -35,7 +36,7 @@ fn retained(n:i32,b:bool)->(r:i32) gives(@(r === n)) {
     let mut current=n;
     let h=prove!(same<Int>(n,saved) === unfold!(same<Int>(n,saved)));
     if b { current=-7; } else { current=9; }
-    rewrite same<Int>(n,saved) => n === saved using h;
+    let known: @(same<Int>(n,saved)) = prove!(_) by |g: Goal| g.substitute().check();
     prove(same<Int>(n,saved));
     saved
 }

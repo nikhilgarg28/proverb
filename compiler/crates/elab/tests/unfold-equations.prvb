@@ -1,3 +1,4 @@
+use std::proof::Goal;
 use std::logical::{sym, trans, congr, subst};
 logic fn next(n: Nat) -> Nat { n + 1 }
 logic fn wrapper(n: Nat) -> Nat { next(n) }
@@ -18,17 +19,15 @@ logic fn proposition_equation(n: Nat) -> @(relation(n) === (n === n)) {
 logic fn substituted(n: Nat) -> @(relation(n)) {
     subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n))
 }
-logic fn inline_rewrite(n: Nat) -> @(relation(n)) {
-    rewrite relation(n) => (n === n) using prove!(relation(n) === unfold!(relation(n)));
-    _
+logic fn opened(n: Nat) -> @(relation(n)) {
+    prove!(_) by |g: Goal| g.open(names!(relation)).check()
 }
-logic fn named_rewrite(n: Nat) -> @(relation(n)) {
+logic fn substituted_goal(n: Nat) -> @(relation(n)) {
     let h = prove!(relation(n) === unfold!(relation(n)));
-    rewrite relation(n) => (n === n) using h;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
-logic fn reverse_rewrite(n: Nat) -> @(n + 1 === next(n)) {
-    rewrite n + 1 => next(n) using sym(prove!(next(n) === unfold!(next(n))));
+logic fn reversed(n: Nat) -> @(n + 1 === next(n)) {
+    let known = sym(prove!(next(n) === unfold!(next(n))));
     _
 }
 logic fn helper(n: Nat, h: @(relation(n) === (n === n))) -> @(relation(n)) {
@@ -36,8 +35,7 @@ logic fn helper(n: Nat, h: @(relation(n) === (n === n))) -> @(relation(n)) {
 }
 logic fn forwarded(n: Nat) -> @(relation(n)) { helper(n, prove!(relation(n) === unfold!(relation(n)))) }
 logic fn evaluated_arguments() -> @(next(1) === 2) {
-    rewrite next(0 + 1) => 2 using prove!(next(0 + 1) === unfold!(next(0 + 1)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(next)).check()
 }
 logic fn retained_prove_fact(n: Nat) -> @(relation(n)) {
     prove(relation(n)) by subst(sym(prove!(relation(n) === unfold!(relation(n)))), |p: Prop| p, prove(n === n));

@@ -1,0 +1,4 @@
+//~ question: Do logical enum model annotations keep the source type's requirements (a program with `Maybe`, `R`, `bad`)?
+//~ spec: types.logical.model, types.class.logical
+
+use std::logical::ModelOf; #[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) } struct R { n:u32 } logic fn bad<T:?Discard>(x:ModelOf<Maybe<T>>)->ModelOf<Maybe<T>> { x } //~ error[P0225]: `T` does not satisfy `Copy` required by `Maybe`

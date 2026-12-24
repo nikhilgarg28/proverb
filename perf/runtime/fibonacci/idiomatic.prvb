@@ -1,7 +1,19 @@
 fn fib(n: u32) -> u32 {
-    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+    if n < 2 {
+        n
+    } else {
+        let (sum, over) = fib(n - 1).overflowing_add(fib(n - 2));
+        if over {
+            4294967295
+        } else {
+            sum
+        }
+    }
 }
+
 pub extern fn bench(n: u32) -> u32 {
-    assert(n <= 46);
+    if n > 46 {
+        return 4294967295;
+    }
     fib(n)
 }

@@ -14,10 +14,15 @@ open Proverb.CoreSpec
 
 /-- The toy logic and declarations, decided. -/
 def oracle : Oracle String LTy where
+  proofType _
+    | .prop _ => true
+    | _ => false
   hasType L t A := L.lookup t == some A || A == .prop "true"
   conv _ _ A B := A == B
   convTy _ _ T U := T == U
+  memberBounds _ := true
   implements _ _ := false
+  proves _ _ _ := false
   copy
     | .bool | .int _ _ _ => true
     | _ => false
@@ -26,10 +31,9 @@ def oracle : Oracle String LTy where
     | _ => false
   droppable _ := false
   dependedOn _ _ := false
-  destructible _ := true
+  destructible _ _ := true
   complete _ := true
   erasable _ := false
-  root _ := false
 
 /-- The rule that rejects, or `"ok"`. -/
 def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
@@ -37,12 +41,12 @@ def verdict (sig : FnSig String LTy) (body : Stmt String LTy) : String :=
   | .ok _ => "ok"
   | .error e => e.rule
 
-/-! Seen to fail: with the linear-permission check at `return` removed from
+/-! Seen to fail: with the `!Discard` check at `return` removed from
 `Exec`, the `leak` guard fails; with the missing-proof case of `apartFrom`
 accepted, the `callBoth []` guard fails. -/
 
 #guard verdict mainSig useOnce == "ok"
-#guard verdict mainSig useTwice == "core.check.call"
+#guard verdict mainSig useTwice == "core.check.move"
 #guard verdict mainSig leak == "core.check.return"
 #guard verdict cellSig roundTrip == "ok"
 #guard verdict cellSig packWithoutPut == "core.check.pack"
@@ -50,5 +54,18 @@ accepted, the `callBoth []` guard fails. -/
 #guard verdict pairSig moveField == "core.check.move"
 #guard verdict pickSig (callBoth ["pn"]) == "ok"
 #guard verdict pickSig (callBoth []) == "core.check.apart"
+
+-- Listed places bind their value at the join only during elaboration.
+private def listedRead (filling : Bool) : String :=
+  let reads := { oracle with
+    holesTy := fun _ => [(0, some "place")]
+    var := some }
+  match (paramsHere toy reads {} [("place", "joined")] [("h", .prop "p")]).run
+      { filling := filling } with
+  | .error e => e.rule
+  | .ok (_, g) => if g.fills == [(0, "joined")] then "filled" else "missing"
+
+#guard listedRead true == "filled"
+#guard listedRead false == "core.syntax.terms"
 
 end Proverb.CoreSpec.Examples

@@ -1,0 +1,5 @@
+*.json linguist-generated=true
+*.jsonl linguist-generated=true
+*.log linguist-generated=true
+/Jitter-*.html linguist-generated=true
+traces/stress.jit linguist-generated=true

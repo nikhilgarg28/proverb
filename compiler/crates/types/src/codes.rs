@@ -18,6 +18,8 @@ pub const BORROW_AS_VALUE: Code = Code(211);
 pub const OUTSIDE_LOOP: Code = Code(212);
 pub const LOGICAL_IN_RUNTIME: Code = Code(213);
 pub const NOT_EXHAUSTIVE: Code = Code(214);
+pub const WITNESS_ESCAPES: Code = Code(232);
+pub const PROOF_PARTS: Code = Code(293);
 pub const COPY_FIELD: Code = Code(215);
 pub const LINEAR_FIELD: Code = Code(216);
 pub const MODE_IN_TYPE: Code = Code(217);
@@ -30,12 +32,20 @@ pub const FOREIGN_TYPE: Code = Code(222);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const SCOPE_CALLED: Code = Code(229);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
+/// a contract entry named that the called function does not have, or named
+/// twice (`fn.contract.explicit`)
+pub const NO_ENTRY: Code = Code(224);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
+pub const STATIC_LINEAR: Code = Code(227);
+/// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
+pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
 /// (`trust.abi.call`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
@@ -43,6 +53,9 @@ pub const UNTRUSTED_FOREIGN: Code = Code(231);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+/// `names!` outside the strategy after `by`, or with too many names
+/// (`logic.strategy.names`)
+pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
@@ -52,7 +65,13 @@ pub const LINEAR_UNBOUND: Code = Code(245);
 /// a pattern `matches!` does not take in logical code (`logic.matches`)
 pub const LOGICAL_PATTERN: Code = Code(246);
 pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
+/// a logical struct or enum mentions itself where it cannot
+/// (`types.logical.recursive`, RFC 0031)
+pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `gen.recursion`: a declared type that uses itself at ever larger types;
+/// elaboration reports the calls that do
+pub const GROWING_RECURSION: Code = Code(237);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
@@ -66,6 +85,32 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 /// A trait value type written against `gen.any.type` or
 /// `gen.any.layout`
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
+/// `ops.reachable`: a statement after one that cannot finish
+pub const UNREACHABLE_STATEMENT: Code = Code(255);
+/// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
+/// runtime part
+pub const PHANTOM_FIELD: Code = Code(264);
+/// RFC 0080 `fn.erase`: a function marked erased that the compiled program
+/// would need
+pub const NOT_ERASABLE: Code = Code(265);
+/// RFC 0080 `fn.contract.entries`: a contract value must be interchangeable
+pub const NOT_FUNGIBLE: Code = Code(266);
+/// RFC 0080 `logic.fn.signature`: a logic fn with a borrowed receiver
+pub const LOGIC_REFERENCE: Code = Code(269);
+/// RFC 0081 `types.tuple.dependent`: a dependent tuple type that names a
+/// value which may change
+pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
+/// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
+/// type a proof (nothing is inferred at a join)
+pub const HOLE_NOT_PROOF: Code = Code(270);
+/// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
+/// determines, in a logic body
+pub const UNDETERMINED_PARAMETER: Code = Code(281);
+/// A `Drop` implementation that is not for its type at the type's own
+/// parameters with exactly its bounds (`core.check.drop-def`)
+pub const DROP_HEAD: Code = Code(259);
+/// A try block whose carrier type nothing says (`ops.try.target`).
+pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -74,7 +119,11 @@ pub const UNUSED_LOCAL: Code = Code::warning(3);
 /// (RFC 0050 G5). `W0004` is kept for an unused `needs` entry.
 pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
-/// Every code this crate reports.
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     MISMATCH,
     WRONG_COUNT,
@@ -100,14 +149,18 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
+    SCOPE_CALLED,
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
+    NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    NAMES_PLACE,
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
@@ -116,7 +169,9 @@ pub const ALL: &[Code] = &[
     LINEAR_UNBOUND,
     LOGICAL_PATTERN,
     TRAIT_REQUIRES_ITSELF,
+    RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
     SPEC_RESTATE,
@@ -126,4 +181,16 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    UNREACHABLE_STATEMENT,
+    PHANTOM_FIELD,
+    NOT_ERASABLE,
+    NOT_FUNGIBLE,
+    LOGIC_REFERENCE,
+    TUPLE_NAMES_CHANGEABLE,
+    HOLE_NOT_PROOF,
+    UNDETERMINED_PARAMETER,
+    DROP_HEAD,
+    TRY_CARRIER,
+    WITNESS_ESCAPES,
+    PROOF_PARTS,
 ];

@@ -1,0 +1,4 @@
+//~ question: Does an explicit `prove` use typed checking with no unrelated marker?
+//~ spec: logic.prove, logic.hole
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } logic fn refl(n: Nat) -> @(n === n) { _ } fn f(x: u32) { let y = x; let h = prove(y === y) by refl(y); }

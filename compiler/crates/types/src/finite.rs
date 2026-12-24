@@ -123,12 +123,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
                 if !matches!(&imp.interface, Some((proverb_resolve::Def::Item(i), _)) if *i == tr) {
                     continue;
                 }
-                let value = imp
-                    .associated
-                    .iter()
-                    .find(|a| a.name == name)
-                    .and_then(|a| a.value)
-                    .or(default);
+                let value = imp.associated_value(&name).or(default);
                 if let Some(v) = value {
                     let to = targets(v, &mut nodes, &mut edges);
                     edges[k].extend(to);
@@ -142,7 +137,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
         e.dedup();
     }
     let mut out = Vec::new();
-    let looping = crate::founded::on_cycle(&edges);
+    let looping = proverb_work::graph::on_cycle(&edges);
     for (i, id) in adts.iter().enumerate() {
         let Some(path) = looping[i]
             .then(|| crate::founded::path_back(&edges, i))
@@ -291,7 +286,7 @@ fn held(
                 }
             }
         }
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             let parts = list(l);
             // fixed by the bound: its definition, in the binders' own frame
             if let Some(&receiver) = parts.first()
@@ -337,7 +332,7 @@ fn fixed(
     };
     (0..store.len(entries)).find_map(|k| match store.kind(store.at(entries, k)) {
         Kind::Equal(projection, value) => match store.kind(projection) {
-            Kind::Associated(t, m, _) if t == tr && m == member => Some(value),
+            Kind::Associated(t, m, ..) if t == tr && m == member => Some(value),
             _ => None,
         },
         _ => None,
@@ -385,7 +380,7 @@ fn reach(
                 }
             }
         }
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             f(Reach::Associated(tr, member));
             for p in list(l) {
                 reach(store, inline, p, f);

@@ -15,26 +15,6 @@ error[P0206]: `==` is not defined for `Point`
   = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Point`
 
-error[P0200]: expected `u32`, found `u8`
- --> app/main.prvb:9:22
-  |
-9 |     let sh = 1u32 << 3u8;
-  |                   -- a shift amount is a `u32`
-  |                      ^^^ this is `u8`
-help: write it as a `u32`
-  |
-9 |     let sh = 1u32 << 3u32;
-
-error[P0200]: expected `u32`, found `usize`
-  --> app/main.prvb:10:24
-   |
-10 |     let wide = 1u64 << 2usize;
-   |                     -- a shift amount is a `u32`
-   |                        ^^^^^^ this is `usize`
-help: write it as a `u32`
-   |
-10 |     let wide = 1u64 << 2usu32;
-
 error[P0206]: `&` is not defined for `f32`
   --> app/main.prvb:11:19
    |
@@ -49,7 +29,7 @@ error[P0206]: `<<` is not defined for `bool`
 12 |     let bshift = flag << 1;
    |                       ^^ `<<` on `bool`
    |
-   = `<<` and `>>` shift an integer by a `u32`
+   = `<<` and `>>` shift an integer by an unsigned count
 
 error[P0206]: `-` is not defined for the unsigned type `u32`
   --> app/main.prvb:13:15
@@ -150,7 +130,7 @@ error[P0206]: `!=` is not defined for `Pair<u32, bool>`
    |                                                              ^^ `!=` on `Pair<u32, bool>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Pair`
+help: check the bounds on the `PartialEq` implementation for `Pair`
 
 error[P0206]: `==` is not defined for `Pair<T, U>`
   --> app/main.prvb:47:64
@@ -159,7 +139,7 @@ error[P0206]: `==` is not defined for `Pair<T, U>`
    |                                                                ^^ `==` on `Pair<T, U>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Pair`
+help: check the bounds on the `PartialEq` implementation for `Pair`
 
 error[P0225]: this implementation of `PartialOrd` needs `Wrapper<u32>: PartialEq`, which no bound or implementation gives
   --> app/main.prvb:51:1
@@ -177,7 +157,7 @@ error[P0206]: `>=` is not defined for `Wrapper<bool>`
    |                                                             ^^ `>=` on `Wrapper<bool>`
    |
    = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
-help: implement `PartialOrd` for `Wrapper`
+help: check the bounds on the `PartialOrd` implementation for `Wrapper`
 
 error[P0206]: `==` is not defined for `Conditional<Missing>`
   --> app/main.prvb:66:83
@@ -186,7 +166,7 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
    |                                                                                   ^^ `==` on `Conditional<Missing>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Conditional`
+help: check the bounds on the `PartialEq` implementation for `Conditional`
 
 error[P0206]: `!=` is not defined for `Conditional<T>`
   --> app/main.prvb:68:65
@@ -195,7 +175,7 @@ error[P0206]: `!=` is not defined for `Conditional<T>`
    |                                                                 ^^ `!=` on `Conditional<T>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Conditional`
+help: check the bounds on the `PartialEq` implementation for `Conditional`
 
 error[P0206]: `==` is not defined for `NeedsCopy<Good>`
   --> app/main.prvb:74:66
@@ -204,7 +184,7 @@ error[P0206]: `==` is not defined for `NeedsCopy<Good>`
    |                                                                  ^^ `==` on `NeedsCopy<Good>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `NeedsCopy`
+help: check the bounds on the `PartialEq` implementation for `NeedsCopy`
 
 error[P0206]: `==` is not defined for `Conversion<Good, u32>`
   --> app/main.prvb:83:77
@@ -213,7 +193,7 @@ error[P0206]: `==` is not defined for `Conversion<Good, u32>`
    |                                                                             ^^ `==` on `Conversion<Good, u32>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Conversion`
+help: check the bounds on the `PartialEq` implementation for `Conversion`
 
 error[P0206]: `!=` is not defined for `OnEquality<Missing>`
   --> app/main.prvb:91:83
@@ -222,7 +202,7 @@ error[P0206]: `!=` is not defined for `OnEquality<Missing>`
    |                                                                                   ^^ `!=` on `OnEquality<Missing>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `OnEquality`
+help: check the bounds on the `PartialEq` implementation for `OnEquality`
 
 error[P0206]: `==` is not defined for `OnEquality<Conditional<Missing>>`
   --> app/main.prvb:94:105
@@ -231,7 +211,7 @@ error[P0206]: `==` is not defined for `OnEquality<Conditional<Missing>>`
    |                                                                                                         ^^ `==` on `OnEquality<Conditional<Missing>>`
    |
    = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `OnEquality`
+help: check the bounds on the `PartialEq` implementation for `OnEquality`
 
 error[P0206]: `==` is not defined for `OnTotal<f32>`
    --> app/main.prvb:102:64
@@ -240,7 +220,7 @@ error[P0206]: `==` is not defined for `OnTotal<f32>`
     |                                                                ^^ `==` on `OnTotal<f32>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `OnTotal`
+help: check the bounds on the `PartialEq` implementation for `OnTotal`
 
 error[P0206]: `==` is not defined for `OnTotal<(bool, f32)>`
    --> app/main.prvb:104:77
@@ -249,7 +229,7 @@ error[P0206]: `==` is not defined for `OnTotal<(bool, f32)>`
     |                                                                             ^^ `==` on `OnTotal<(bool, f32)>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `OnTotal`
+help: check the bounds on the `PartialEq` implementation for `OnTotal`
 
 error[P0206]: `==` is not defined for `Phantom<Linear>`
    --> app/main.prvb:112:63
@@ -258,7 +238,7 @@ error[P0206]: `==` is not defined for `Phantom<Linear>`
     |                                                               ^^ `==` on `Phantom<Linear>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Phantom`
+help: check the bounds on the `PartialEq` implementation for `Phantom`
 
 error[P0206]: `==` is not defined for `Conditional<Missing>`
    --> app/main.prvb:116:101
@@ -267,7 +247,7 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
     |                                                                                                     ^^ `==` on `Conditional<Missing>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
-help: implement `PartialEq` for `Conditional`
+help: check the bounds on the `PartialEq` implementation for `Conditional`
 
 error[P0206]: `*` is not defined for `u32`
    --> app/main.prvb:118:48

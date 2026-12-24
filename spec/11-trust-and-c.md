@@ -5,7 +5,7 @@
 r[trust.base]
 The trusted base of a Proverb program is: the kernel that checks proof terms;
 the compiler; the `Static` fact of literals and constants
-([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the deed rules ([perm.rules](08-permissions.md)); `acquire` and
+([text.static](15-text.md)) and `debug` ([text.debug](15-text.md)); the share rules ([perm.rules](08-permissions.md)); `acquire` and
 `release` of a `static mut` ([static.mut](03-values-and-places.md)); the
 memory primitives ([mem.trusted](09-memory.md)); the lifetime rules
 ([life.rules](10-lifetimes.md)) if the program uses that library; and the
@@ -73,9 +73,26 @@ generates. A function with a variable argument list is declared once for
 each list of arguments it is called with, each marked `variadic`.
 
 r[trust.import.types]
-`c_char`, `c_int`, `c_long` and the other C arithmetic types are names for
-the integer types they have on the target. `Ptr<T>` is a pointer that is
-not null, and `Option<Ptr<T>>` one that may be.
+`c_char`, `c_schar`, `c_uchar`, `c_short`, `c_ushort`, `c_int`, `c_uint`,
+`c_long`, `c_ulong`, `c_longlong` and `c_ulonglong` are declared in
+`std::ffi` as aliases of the integer types they have on the selected target;
+they add no type. The target's triple decides the two that vary: `c_char` is
+`u8` where the target's C ABI makes plain `char` unsigned (aarch64, arm,
+PowerPC, RISC-V and s390x, except on Apple and Windows targets) and `i8`
+elsewhere, and `c_long` and `c_ulong` are 32 bits on Windows and on 32-bit
+targets and 64 bits elsewhere. The header check also checks that the target's
+C compiler agrees with the target on both. `c_void` there is a type with no values, written behind a pointer.
+`Ptr<T>` is a pointer that is not null, and `Option<Ptr<T>>` one that may be.
+The header check compares a prototype with C's own type compatibility, and
+spells a type written with one of these names as C does: `c_long` is
+`long`, so it matches a header that says `long`, while `i64` is `int64_t`.
+In an import block, `const` before a pointer type marks a pointer to a
+`const` value: `const Ptr<c_char>` is C's `const char *`. Each pointer is
+marked on its own: `const Ptr<Ptr<c_char>>` is `char *const *` and
+`Ptr<const Ptr<c_char>>` is `const char **`. The mark is part of the
+declaration's C spelling, which the header check compares; it adds no
+type, and Proverb code sees a plain `Ptr<T>`. It is an error outside an
+import block and before any type but `Ptr`.
 
 r[trust.import.out]
 A parameter through which a C function returns a value is a pointer, with a
@@ -89,16 +106,17 @@ checked, and the declaration must carry the keyword `trusted` with a string
 giving the reason.
 
 ```
+use std::ffi::{c_int, c_void};
 use "unistd.h" {
     trusted "POSIX read(2): stores at most n bytes at buf and returns the count, or -1"
-    fn read(fd: c_int, buf: Ptr<u8>, n: usize) -> (r: isize)
+    fn read(fd: c_int, buf: Ptr<c_void>, n: usize) -> (r: isize)
         needs(spare: UninitRange<u8>(buf.addr, 0, n))
         gives(@(r <= n),
               got:  Range<u8>(buf.addr, 0, got_len(r), 1),
               rest: UninitRange<u8>(buf.addr, got_len(r), n));
 }
 
-logic fn got_len(r: Int) -> Nat { if r < 0 { 0 } else { r } }
+logic fn got_len(r: Int) -> Nat { if decide!(r < 0) { 0 } else { r } }
 ```
 
 r[trust.import.all-trusted]

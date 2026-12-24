@@ -3,7 +3,8 @@
   "paths": [
     "logic_unreachable::L"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_unreachable",
   "node": 1,
   "tys": [
     {
@@ -66,7 +67,8 @@
     "logic_unreachable::ln",
     "logic_unreachable::L"
   ],
-  "file": 33,
+  "file": 27,
+  "module": "logic_unreachable",
   "node": 46,
   "tys": [
     {
@@ -92,7 +94,8 @@
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": false
+          "copy": true,
+          "logical": true
         }
       ],
       "generic": [],
@@ -118,34 +121,34 @@
           "name": "l",
           "ty": 1,
           "mutable": false,
-          "node": 60
+          "node": 71
         },
         {
           "name": "rest",
           "ty": 1,
           "mutable": false,
-          "node": 105
+          "node": 116
         }
       ],
       "body": {
-        "node": 77,
+        "node": 88,
         "ty": 2,
         "stmts": [],
         "tail": {
-          "node": 80,
+          "node": 91,
           "ty": 2,
           "role": "runtime",
           "kind": {
             "match": {
               "scrutinee": {
-                "node": 82,
+                "node": 93,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
                   "use": {
                     "mode": "move",
                     "place": {
-                      "node": 82,
+                      "node": 93,
                       "ty": 1,
                       "role": "term",
                       "kind": {
@@ -158,7 +161,7 @@
               "arms": [
                 {
                   "pat": {
-                    "node": 87,
+                    "node": 98,
                     "ty": 1,
                     "kind": {
                       "variant": {
@@ -169,7 +172,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 92,
+                    "node": 103,
                     "ty": 2,
                     "role": "term",
                     "kind": {
@@ -181,19 +184,19 @@
                 },
                 {
                   "pat": {
-                    "node": 96,
+                    "node": 107,
                     "ty": 1,
                     "kind": {
                       "variant": {
                         "variant": "Cons",
                         "fields": [
                           {
-                            "node": 101,
+                            "node": 112,
                             "ty": 0,
                             "kind": "wild"
                           },
                           {
-                            "node": 104,
+                            "node": 115,
                             "ty": 1,
                             "kind": {
                               "bind": {
@@ -209,7 +212,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 108,
+                    "node": 119,
                     "ty": 2,
                     "role": "term",
                     "kind": {
@@ -217,7 +220,7 @@
                         "op": "add",
                         "args": [
                           {
-                            "node": 109,
+                            "node": 120,
                             "ty": 2,
                             "role": "term",
                             "kind": {
@@ -232,14 +235,14 @@
                                 },
                                 "args": [
                                   {
-                                    "node": 115,
+                                    "node": 126,
                                     "ty": 1,
                                     "role": "runtime",
                                     "kind": {
                                       "use": {
                                         "mode": "move",
                                         "place": {
-                                          "node": 115,
+                                          "node": 126,
                                           "ty": 1,
                                           "role": "runtime",
                                           "kind": {
@@ -254,7 +257,7 @@
                             }
                           },
                           {
-                            "node": 120,
+                            "node": 131,
                             "ty": 2,
                             "role": "term",
                             "kind": {
@@ -283,11 +286,11 @@
     "logic_unreachable::L",
     "logic_unreachable::ln",
     "std::ops::unreachable",
-    "std::logical::Model",
     "std::logical::to_nat"
   ],
-  "file": 33,
-  "node": 125,
+  "file": 27,
+  "module": "logic_unreachable",
+  "node": 136,
   "tys": [
     {
       "param": "T"
@@ -309,20 +312,12 @@
     {
       "proof": 1
     },
-    {
-      "assoc": {
-        "trait": 4,
-        "name": "M",
-        "args": [
-          0
-        ]
-      }
-    },
+    "bool",
     "intLogic"
   ],
   "terms": [
     {
-      "node": 171,
+      "node": 193,
       "ty": 3,
       "role": "prop",
       "kind": {
@@ -330,7 +325,7 @@
           "op": "lt",
           "args": [
             {
-              "node": 172,
+              "node": 194,
               "ty": 2,
               "role": "term",
               "kind": {
@@ -338,7 +333,7 @@
               }
             },
             {
-              "node": 176,
+              "node": 198,
               "ty": 2,
               "role": "term",
               "kind": {
@@ -353,14 +348,14 @@
                   },
                   "args": [
                     {
-                      "node": 182,
+                      "node": 204,
                       "ty": 1,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "move",
                           "place": {
-                            "node": 182,
+                            "node": 204,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
@@ -379,7 +374,7 @@
       }
     },
     {
-      "node": 209,
+      "node": 231,
       "ty": 3,
       "role": "prop",
       "kind": "hole"
@@ -393,7 +388,8 @@
           "bounds": [],
           "default": null,
           "maybe_linear": false,
-          "copy": false
+          "copy": true,
+          "logical": true
         }
       ],
       "generic": [],
@@ -431,52 +427,52 @@
           "name": "l",
           "ty": 1,
           "mutable": false,
-          "node": 139
+          "node": 161
         },
         {
           "name": "i",
           "ty": 2,
           "mutable": false,
-          "node": 152
+          "node": 174
         },
         {
           "name": "_",
           "ty": 4,
           "mutable": false,
-          "node": 166
+          "node": 188
         },
         {
           "name": "x",
           "ty": 0,
           "mutable": false,
-          "node": 220
+          "node": 242
         },
         {
           "name": "rest",
           "ty": 1,
           "mutable": false,
-          "node": 223
+          "node": 245
         }
       ],
       "body": {
-        "node": 188,
+        "node": 210,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 191,
+          "node": 213,
           "ty": 0,
           "role": "runtime",
           "kind": {
             "match": {
               "scrutinee": {
-                "node": 193,
+                "node": 215,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
                   "use": {
                     "mode": "move",
                     "place": {
-                      "node": 193,
+                      "node": 215,
                       "ty": 1,
                       "role": "term",
                       "kind": {
@@ -489,7 +485,7 @@
               "arms": [
                 {
                   "pat": {
-                    "node": 198,
+                    "node": 220,
                     "ty": 1,
                     "kind": {
                       "variant": {
@@ -500,7 +496,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 203,
+                    "node": 225,
                     "ty": 0,
                     "role": "term",
                     "kind": {
@@ -513,7 +509,7 @@
                         },
                         "args": [
                           {
-                            "node": 209,
+                            "node": 231,
                             "ty": 5,
                             "role": "proof",
                             "kind": "hole"
@@ -525,14 +521,14 @@
                 },
                 {
                   "pat": {
-                    "node": 214,
+                    "node": 236,
                     "ty": 1,
                     "kind": {
                       "variant": {
                         "variant": "Cons",
                         "fields": [
                           {
-                            "node": 219,
+                            "node": 241,
                             "ty": 0,
                             "kind": {
                               "bind": {
@@ -543,7 +539,7 @@
                             }
                           },
                           {
-                            "node": 222,
+                            "node": 244,
                             "ty": 1,
                             "kind": {
                               "bind": {
@@ -559,65 +555,65 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 226,
+                    "node": 248,
                     "ty": 0,
                     "role": "runtime",
                     "kind": {
                       "if": {
                         "cond": {
-                          "node": 228,
-                          "ty": 3,
-                          "role": "prop",
+                          "node": 250,
+                          "ty": 6,
+                          "role": "term",
                           "kind": {
-                            "logicOp": {
-                              "op": "strictEq",
-                              "args": [
-                                {
-                                  "node": 229,
-                                  "ty": 2,
-                                  "role": "term",
-                                  "kind": {
-                                    "local": 1
-                                  }
-                                },
-                                {
-                                  "node": 233,
-                                  "ty": 2,
-                                  "role": "term",
-                                  "kind": {
-                                    "lit": {
-                                      "int": "0"
+                            "decide": {
+                              "node": 254,
+                              "ty": 3,
+                              "role": "prop",
+                              "kind": {
+                                "logicOp": {
+                                  "op": "strictEq",
+                                  "args": [
+                                    {
+                                      "node": 255,
+                                      "ty": 2,
+                                      "role": "term",
+                                      "kind": {
+                                        "local": 1
+                                      }
+                                    },
+                                    {
+                                      "node": 259,
+                                      "ty": 2,
+                                      "role": "term",
+                                      "kind": {
+                                        "lit": {
+                                          "int": "0"
+                                        }
+                                      }
                                     }
-                                  }
+                                  ]
                                 }
-                              ]
+                              }
                             }
                           }
                         },
                         "then": {
-                          "node": 235,
+                          "node": 262,
                           "ty": 0,
                           "stmts": [],
                           "tail": {
-                            "node": 238,
-                            "ty": 6,
+                            "node": 265,
+                            "ty": 0,
                             "role": "runtime",
                             "kind": {
                               "use": {
-                                "mode": "move",
+                                "mode": "copy",
                                 "place": {
-                                  "node": 238,
-                                  "ty": 6,
+                                  "node": 265,
+                                  "ty": 0,
                                   "role": "term",
                                   "kind": {
-                                    "model": {
-                                      "node": 238,
-                                      "ty": 0,
-                                      "role": "runtime",
-                                      "kind": {
-                                        "local": 3
-                                      }
-                                    }
+                                    "local": 3
                                   }
                                 }
                               }
@@ -625,16 +621,16 @@
                           }
                         },
                         "els": {
-                          "node": 243,
+                          "node": 270,
                           "ty": 0,
                           "role": "runtime",
                           "kind": {
                             "block": {
-                              "node": 243,
+                              "node": 270,
                               "ty": 0,
                               "stmts": [],
                               "tail": {
-                                "node": 246,
+                                "node": 273,
                                 "ty": 0,
                                 "role": "term",
                                 "kind": {
@@ -649,14 +645,14 @@
                                     },
                                     "args": [
                                       {
-                                        "node": 252,
+                                        "node": 279,
                                         "ty": 1,
                                         "role": "runtime",
                                         "kind": {
                                           "use": {
                                             "mode": "move",
                                             "place": {
-                                              "node": 252,
+                                              "node": 279,
                                               "ty": 1,
                                               "role": "runtime",
                                               "kind": {
@@ -667,20 +663,20 @@
                                         }
                                       },
                                       {
-                                        "node": 256,
+                                        "node": 283,
                                         "ty": 2,
                                         "role": "term",
                                         "kind": {
                                           "call": {
                                             "callee": {
-                                              "item": 5,
+                                              "item": 4,
                                               "types": [],
                                               "logical": [],
                                               "impls": []
                                             },
                                             "args": [
                                               {
-                                                "node": 256,
+                                                "node": 283,
                                                 "ty": 7,
                                                 "role": "term",
                                                 "kind": {
@@ -688,7 +684,7 @@
                                                     "op": "sub",
                                                     "args": [
                                                       {
-                                                        "node": 257,
+                                                        "node": 284,
                                                         "ty": 2,
                                                         "role": "term",
                                                         "kind": {
@@ -696,7 +692,7 @@
                                                         }
                                                       },
                                                       {
-                                                        "node": 261,
+                                                        "node": 288,
                                                         "ty": 2,
                                                         "role": "term",
                                                         "kind": {

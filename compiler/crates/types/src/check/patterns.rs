@@ -563,6 +563,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), c) => {
                 let adt = &self.cx.sigs.adts[&id];
                 let (name, tuple, field_names) = match c {
+                    Ctor::Variant(i) if adt.variants[*i].unlisted => return "_".into(),
                     Ctor::Variant(i) => (adt.variants[*i].name.clone(), true, Vec::new()),
                     _ => (
                         adt.name.clone(),
@@ -622,9 +623,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// a value the ones before it do not.
     pub(super) fn check_arms(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
         match self.kind(sty) {
-            // which arms a proof has is its proposition's, and the
-            // proposition is outside its type (`logic.prop.match.proof`)
-            Kind::Proof | Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
+            Kind::Proof => return self.check_proof_arms(n, arms),
+            Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
             _ => {}
         }
         let mut rows: Vec<Pat> = Vec::new();
@@ -662,6 +662,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "values no arm matches".to_string()
             },
         );
+        if let Kind::Adt(id, _) = self.kind(sty)
+            && let adt = &self.cx.sigs.adts[&id]
+            && adt.variants.iter().any(|v| v.unlisted)
+        {
+            d = d.note(format!(
+                "`{}` has other forms, which have no name: only `_` or a binding matches them",
+                adt.name
+            ));
+        }
         if missing.iter().any(|m| m.contains('_'))
             && matches!(self.kind(sty), Kind::Int(IntTy::Usize | IntTy::Isize))
         {
@@ -729,7 +738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn unreachable(&mut self, p: Node<'r>, what: &str) {
+    pub(super) fn unreachable(&mut self, p: Node<'r>, what: &str) {
         self.report(
             Diagnostic::new(
                 codes::UNREACHABLE,
@@ -781,6 +790,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `let p = e;`, a `for` pattern, a parameter: `p` matches every value
     /// (`ops.pat.refutable`).
     pub(super) fn require_irrefutable(&mut self, p: Node<'r>, ty: Ty, what: &str) {
+        if self.kind(ty) == Kind::Proof {
+            return self.only_arm(p);
+        }
         let Some(missing) = self.unmatched(p, ty) else {
             return;
         };
@@ -1015,6 +1027,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Array(e, _) => self.copy_ty(e),
             Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
             Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
+            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
             _ => false,
         }
     }
@@ -1180,11 +1193,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
 /// The value of a constant, when its initializer is a literal or names
 /// another such constant.
 pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
-    let mut id = id;
-    for _ in 0..64 {
+    if reader.resolved().world.item(id).kind != ItemKind::Const {
+        return None;
+    }
+    literal_initializer(reader, id)
+}
+
+/// The first item can also be an immutable static. Subsequent hops
+/// must be constants. A static read always refers to storage.
+pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option<ConstValue> {
+    for depth in 0..64 {
         let world = &reader.resolved().world;
         let item = world.item(id);
-        if item.kind != ItemKind::Const {
+        if item.kind != ItemKind::Const
+            && !(depth == 0
+                && item.kind == ItemKind::Static
+                && reader.node(item.file, item.node).child(K::Mut).is_none())
+        {
             return None;
         }
         let tree = reader.tree(item.file);

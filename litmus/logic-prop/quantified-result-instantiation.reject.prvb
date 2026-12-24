@@ -1,0 +1,4 @@
+//~ question: Must a quantified trait result be instantiated explicitly?
+//~ spec: logic.prop.forall, logic.hole
+
+trait Facts { logic fn p(n:Nat)->Prop; logic fn all()->@(forall |n:Nat| Self::p(n)); } logic fn bad<T:Facts>(n:Nat)->@(T::p(n)) { _ } //~ error[P0312]: no fact in scope proves what this needs

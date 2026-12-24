@@ -123,7 +123,7 @@ fn contract_has_entries(n: Node<'_>) -> bool {
 fn proof_gives(n: Node<'_>) -> bool {
     n.children()
         .filter(|x| x.kind() == K::ContractItem)
-        .all(|x| x.child(K::ProofType).is_some())
+        .all(|x| x.proof_annotation().is_some())
 }
 pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> Option<Diagnostic> {
     let sigs = values.sigs;
@@ -275,4 +275,116 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
         }
     }
     out
+}
+
+/// A trusted signature cannot supply a root on its own
+/// (`trust.import.roots.give`). Check the resolved declarations even when
+/// nobody calls them. A shared or exclusive borrow is not a transfer. The
+/// roots are `std::perm`'s sealed structs, and that module, which builds
+/// them for the entry, is trusted to (RFC 0080 D7, D19).
+pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let world = &reader.resolved().world;
+    let roots: Vec<(ItemId, &crate::AdtSig)> = ["root.abort", "root.heap", "root.globals"]
+        .into_iter()
+        .filter_map(|lang| world.lang_item(lang))
+        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
+        .collect();
+    let mut errors = vec![];
+    let mut held = FastMap::default();
+    for f in &sigs.fns {
+        if sigs.done(f.file) {
+            continue;
+        }
+        let decl = reader.node(f.file, f.node);
+        if decl.child(K::TrustedNote).is_none() || decl.child(K::Block).is_some() {
+            continue;
+        }
+        // FnSig records the typed entries of needs, then gives.
+        let count = f.needs.iter().filter_map(|q| q.permission).count();
+        let (needs, gives) = f.contract_tys.split_at(count);
+        let by_value = |ty: Ty, mode: Mode, root: ItemId| {
+            mode == Mode::Val
+                && matches!(sigs.interner.global_kind(ty), Kind::Adt(id, _) if id == root)
+        };
+        let taken = |root: ItemId| {
+            f.params.iter().any(|p| by_value(p.ty, p.mode, root))
+                || needs.iter().any(|e| by_value(e.ty, e.mode, root))
+        };
+        let outputs = std::iter::once((f.ret, f.ret_span.unwrap_or(f.name_span))).chain(
+            gives
+                .iter()
+                .map(|q| (q.ty, reader.node(f.file, q.node).span())),
+        );
+        for &(root, adt) in &roots {
+            if adt.file == f.file || taken(root) {
+                continue;
+            }
+            if let Some((_, span)) = outputs
+                .clone()
+                .find(|(ty, _)| holds_root(sigs, root, *ty, &[], &mut held))
+            {
+                let name = &adt.name;
+                errors.push((
+                    f.file,
+                    Diagnostic::new(
+                        proverb_resolve::codes::TRUSTED_DECLARATION,
+                        format!("a trusted declaration cannot give {name} it does not take"),
+                        span,
+                        format!("this output holds {name}"),
+                    )
+                    .help(format!(
+                        "Take {name} by value in `needs`, or remove it from the output."
+                    )),
+                ));
+            }
+        }
+    }
+    errors
+}
+
+/// Only inline fields carry authority. Follow the actual field types,
+/// including enum payloads, without expanding generic types recursively.
+/// One bit per argument suffices for each root, so even ill-founded source
+/// declarations have finitely many states. A pointer never owns its target.
+fn holds_root(
+    sigs: &Sigs,
+    root: ItemId,
+    ty: Ty,
+    params: &[bool],
+    held: &mut FastMap<(ItemId, ItemId, Vec<bool>), bool>,
+) -> bool {
+    let types = &sigs.interner;
+    match types.global_kind(ty) {
+        Kind::Param(i) => params.get(i as usize).copied().unwrap_or(false),
+        Kind::Tuple(fields) => types
+            .global_list(fields)
+            .iter()
+            .any(|&t| holds_root(sigs, root, t, params, held)),
+        Kind::Array(t, _) | Kind::Slice(t) => holds_root(sigs, root, t, params, held),
+        Kind::Adt(id, _) if id == root => true,
+        Kind::Adt(id, args) => {
+            let Some(adt) = sigs.adts.get(&id) else {
+                return false;
+            };
+            let args: Vec<_> = types
+                .global_list(args)
+                .iter()
+                .map(|&t| holds_root(sigs, root, t, params, held))
+                .collect();
+            let key = (root, id, args);
+            if let Some(&answer) = held.get(&key) {
+                return answer;
+            }
+            held.insert(key.clone(), false);
+            let answer = adt
+                .fields
+                .iter()
+                .map(|f| f.ty)
+                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                .any(|t| holds_root(sigs, root, t, &key.2, held));
+            held.insert(key, answer);
+            answer
+        }
+        _ => false,
+    }
 }

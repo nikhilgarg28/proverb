@@ -27,7 +27,7 @@ pub logic fn at<T>(l: Seq<T>, i: Nat) -> T
         }
         Seq::Cons(x, rest) => {
             let one = prove!(size(l) === unfold!(size(l)));
-            if i === 0 { x } else { at(rest, i - 1) }
+            if decide!(i === 0) { x } else { at(rest, i - 1) }
         }
     }
 }

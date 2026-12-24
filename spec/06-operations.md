@@ -1,9 +1,5 @@
 # 6. Operations and control flow
 
-The Error propagation section contains three proposed revisions from
-[RFC 0002](../design/rfcs/0002-try-blocks.md). Their accepted predecessors
-remain on the base branch until owner acceptance.
-
 ## Precedence
 
 r[ops.precedence]
@@ -132,6 +128,23 @@ unit result on every normally completing path. With `;`, it may produce
 a value only if ordinary discard/drop rules permit discarding it. A tail
 expression supplies the block's result; a divergent path need not produce
 unit. A semicolon never abandons a linear obligation.
+
+r[ops.reachable]
+A statement that control flow cannot reach is rejected, in runtime, logical
+and proof code alike. A statement cannot finish when it is `return`,
+`break`, `continue` or `abort`, a call or expression of type `!`, a `loop`
+with no `break`, or an `if` or `match` all of whose branches cannot finish.
+The first statement or tail after it in the same block is reported, with
+the statement that cannot finish. Reachability follows the written control
+flow only: no condition is evaluated, so `while true { }` can finish, and
+no proof changes it. A nested declaration after such a statement is not a
+statement and is allowed.
+
+```proverb
+fn f(x: u32) -> u32 { return x; x }                    // reject: ops.reachable
+fn f(c: bool) -> u32 { if c { return 1; } 2 }           // accept
+fn f() -> u32 { while true { } 7 }                     // accept
+```
 
 r[ops.int.neg]
 Bare unary `-` rejects a runtime unsigned integer operand, including
@@ -323,10 +336,21 @@ whose scopes are not left may stay live, subject to the ordinary join rules.
 Returning a failure must also establish the function's declared postcondition.
 
 r[ops.try.fact]
-After `let x = e?;`, the continuing path knows that Try::view of the
-operand's captured entry snapshot equals Continue of x's snapshot.
-This describes the evaluated value, not a re-evaluation of e; it supplies
-no permission and does not survive a join unless the ordinary rules carry it.
+After `let x = e?;`, the continuing path knows what the operand's
+`Try::branch` gives ([ops.try.laws](18-try-blocks.md)) of the operand's
+captured entry model `s` and the branch `Continue(x)`. Through a bound that
+is `took(s, Branch::Continue(x))`, by name. At a known type it is the
+contract as the implementation writes it: `s === Some(x)` for an `Option`,
+so also that `s` was not `None`. The breaking path knows the same of
+`Branch::Break(e)`, and what `from_residual` gives of the value it builds;
+a failure returned from a function proves its postcondition from these.
+The single proof exposed by `?` is the `gives` proof of `Try::branch`
+specialized by the case on its result. In `let x # known = e?;` the
+continuing arm binds that proof to `known` directly (fn.contract.explicit).
+With no binder the fact remains available unnamed. The breaking arm
+transfers control without binding either name. The proof concerns the
+operand already evaluated, grants no permission and survives a join only
+under the ordinary rules.
 
 ## Loops
 
@@ -361,16 +385,17 @@ r[ops.for.iter]
 ```
 
 r[ops.for.consume]
-If the type of `e` does not implement `Iterator`, it must implement
-`Consume`, and the loop is over `e.into_iter()`.
+The value of a by-value loop head must implement `Iterator`. A collection
+with a by-value conversion requires an explicit call, for example
+`for x in xs.into_iter() { body }`. The compiler never inserts that call.
 
 r[ops.for.lend]
-`for x in &p { body }` means
-`{ using r = p.lend(); for x in r.iter() { body } }`, and
-`for x in &mut p { body }` means
-`{ using r = p.lend_mut(); for x in r.iter_mut() { body } }`
-([ops.using](#scopes), [life.lend](10-lifetimes.md)). `&p` has this meaning
-only as the whole head of a `for`.
+A loop head never enters a lending scope. A shared head `&p` is invalid.
+The in-place form `&mut it` requires a writable iterator place
+([`ops.for.place`](40-proposed-loop-exits.md)). For a borrowing collection
+iterator, write `using p.lend() as r { for x in r.iter() { body } }`
+or `using p.lend_mut() as mut r { for x in r.iter_mut() { body } }`
+when the handle provides the corresponding method.
 
 r[ops.for.facts]
 What the body knows about `x` is what the contract of `next` gives. A loop
@@ -379,55 +404,139 @@ that must keep a fact about its position is written over a range.
 ## Scopes
 
 r[ops.using]
-`using name = e;` enters a scope that lasts to the end of the enclosing
-block. `e` is a place whose type implements `Scope`. The statement
+`using [<K>] HEAD [as PAT] { body }` enters a scope for `body`. `HEAD` is
+an expression that names a place of a type that implements `Scope`, or
+`ScopeMut` ([ops.using.exclusive](#scopes)); an
+expression of type `&S` or `&mut S` names the place it refers to, of type
+`S`. The block
 
-1. evaluates `e`;
-2. calls `enter` on it, binds `name` to the value `enter` returns, and
-   brings the key and the permission `enter` gives into scope;
-3. holds the place `e` shared for the rest of the block, as `let _ = &e;`
-   would ([values.alias](03-values-and-places.md));
-4. calls `exit` on the place at the end of the block and before every
-   `return`, `break`, `continue` and `?` that leaves the block.
+1. evaluates `HEAD` to its place;
+2. holds the place for `body`: shared for a `Scope`, as `let _ = &e;`
+   would, and exclusively for a `ScopeMut`, as `let _ = &mut e;` would
+   ([values.alias](03-values-and-places.md));
+3. calls `enter` on it, binds `PAT` to the value `enter` returns, and
+   brings the key, the permission and the fact `enter` gives into scope;
+4. calls `exit` on the place at the end of `body` and before every
+   `return`, `break`, `continue` and `?` that leaves it, after the locals
+   declared in `body` have been dropped, and then releases the hold.
+
+`as PAT` may be left out, and then nothing is bound. The block has the
+value of `body`. A struct literal or struct pattern directly before the
+`{` of the body is parenthesized, as in the head of an `if`. A `using`
+has a body: there is no statement form, and `using e as x;` and
+`using x = e;` are syntax errors.
 
 ```
 trait Scope {
     type Key: Logical;                 // names one entry
-    type Inside<k: Key>;               // what the name is bound to
-    type Deed<k: Key>;                // the permission held while inside
+    type Inside<k: Key>;               // what the pattern is bound to
+    type Held<k: Key>: ?Discard + Fungible;  // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
-    fn exit<k: Key>(&self) needs(Deed<k>);
+    // what entering states about the value it gave
+    logic fn entered<k: Key>(s: ModelOf<Self>, x: ModelOf<Inside<k>>) -> Prop;
+
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>, @(Self::entered::<k>(self, x)));
+    fn exit<k: Key>(&self) needs(Held<k>);
 }
 ```
 
-r[ops.using.block]
-`using name = e { body }` means `{ using name = e; body }` and has the
-value of `body`. A struct literal directly before the `{` is parenthesized,
-as in the head of an `if`.
+The fact names its scope and its value, so a block over a scope of
+unknown type knows `entered(s, x)` and nothing more, with `s` the value of
+the place at the entry. Inside a `ScopeMut` block the place itself cannot
+be named, in logic either ([values.alias.exclusive](03-values-and-places.md)),
+so there the fact is of use only where it does not mention `s`, or together
+with a value recorded before the block. An implementation
+defines `entered` and may restate `enter`'s contract with it unfolded
+([gen.trait.contract.restate](41-proposed-range-loops.md)); a block over a scope of known type
+then knows the unfolded fact, as `x === n` for a lend of `n`.
+
+r[ops.using.exclusive]
+`std::lifetime::ScopeMut` is the trait of a scope that needs its place
+exclusively. It has the members of `Scope`, except that `enter` and `exit`
+take `&mut self`. A place entered through `ScopeMut` is one that may be
+borrowed by `&mut`, and until the exit no other use of it, or of a place
+that overlaps it, is allowed, a second entry included. What was known of
+the place's value before the block does not hold after it.
+
+A type that implements only one of the two traits is entered through that
+one. For a type that implements both, a head written `&mut p` is entered
+through `ScopeMut`, and any other head through `Scope`. A head written
+`&p` is never entered through `ScopeMut`. A head written `&mut p` needs a
+place that may be borrowed by `&mut`, whichever trait it is entered
+through; where the type implements only `Scope`, the place is held shared.
+
+```
+let v = &mut x.lend_mut();        // v: LendingMut<u32>, a ScopeMut
+using v as mut a {
+    using v as mut b { .. }       // error: v is held exclusively
+}
+```
+
+r[ops.using.as]
+In the head of a `using` block, an `as` that is not inside parentheses,
+brackets or braces begins the pattern; it is never a cast. A cast in the
+head is parenthesized: `using (x as T) ..`.
+
+r[ops.using.head]
+A parenthesized list of two or more expressions as the head of a `using`
+block is a tuple of places (`core.check.place-tuple`): each component is
+evaluated, left to right, to its place, two components must be apart
+unless both are held shared, and
+each is held as [ops.using](#scopes) says for its own type, never moved.
+Each component's type implements `Scope` or `ScopeMut`, so one head may
+enter some places shared and others exclusively. Where every component
+implements `Scope`, this is the scope of
+[gen.scope.tuple](07-generics.md). Only the outer
+parentheses make a tuple of places: a parenthesized list inside a
+component is an ordinary tuple value. The pattern is matched against the
+tuple of the values the components' `enter` returns, with `_` binding
+nothing for its component. A pattern of another arity is rejected.
+`using () ..` and `using (e,) ..` are not tuple heads; `()` and a
+one-tuple are not scopes. The key of a head of several places is the tuple
+of its components' keys, and what it holds is the tuple of what they hold,
+whether or not every component is a `Scope`.
 
 r[ops.using.only]
-`enter` and `exit` of `Scope` are called only by `using`. A program cannot
+`enter` and `exit` of `Scope` and `ScopeMut` are called only by `using`. A program cannot
 call them, as it cannot call a destructor.
 
 r[ops.using.key]
-The key is a logical variable local to the block. A type that mentions it
-cannot be written outside the block, so no value of such a type is
-returned from the block or assigned to a variable declared outside it. The
-key has no name in the source unless the pattern gives one:
-`using (k, name) = e;`.
+`using<K> HEAD ..` matches the irrefutable pattern of logical variables
+`K` against the key: `using<k>` for one scope, `using<(j, k)>` for a pair.
+`K` has the shape of the head's key and writes no types or bounds.
+The key is a logical variable local to the block: no value whose type
+mentions it outlives the block, whether by being returned, assigned or
+pushed to an outer place, or captured by a closure that outlives it.
+Without `<K>` the key has no name in the source.
 
 r[ops.using.deed]
-The permission `enter` gives is an ordinary permission in the block's
-context. Every inserted `exit` consumes it. A block in which it has been
-moved away or consumed at any exit is rejected.
+The permission `enter` gives, `Held<k>`, is kept in a place of the block
+that has no name. It may be lent, passed by value or put in a value like
+any owned permission; passing it by value leaves the place empty. While the
+place is empty, a permission of its type that a call in the block gives,
+and that the source does not name, is put in it. Where several such places
+are empty, the innermost block's is filled first, and of one head's the
+leftmost.
 
-r[ops.using.pattern]
-`using (a, b) = (e1, e2);` enters `e1` and then `e2`.
+Every inserted `exit` consumes the permission in its block's place. If the
+place is empty there, it consumes instead one that a local declared in the
+block holds, found by exact type as for a call. This happens before the
+block's locals are dropped. A block that has neither at some exit is
+rejected at that exit. An `exit` never takes a permission from an
+enclosing block's place or from a local declared outside the block.
+
+Where control-flow paths meet and at the head of a loop, the place follows
+[values.open.join](03-values.md) like any owned place: a permission that is
+not `Discard` is there on every path or on none.
+
+A head of several places has one such place for each component, and each
+`exit` consumes its own component's.
 
 r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in
-which they were entered and declared.
+which they were entered and declared. The components of a head of several
+places are entered left to right, after every one of them is held, and
+exited right to left, each before its hold is released.
 
 *(informative)* The language knows the trait and nothing about what
 implements it. Lending a place for a lifetime is one implementation
@@ -435,13 +544,14 @@ implements it. Lending a place for a lifetime is one implementation
 
 ```
 fn pick(xs: &Vec<User>, allowed: &Set<Id>) -> u32 {
-    using allowed = allowed.lend();            // allowed: Ref<k, Set<Id>>
-    let mut total = 0;
-    for u in xs.iter().filter(move |u| allowed.contains(&u.id)) {
-        total += u.score;
-    }
-    total
-}                                              // exit ends k here
+    using allowed.lend() as allowed {          // allowed: Ref<k, Set<Id>>
+        let mut total = 0;
+        for u in xs.iter().filter(move |u| allowed.contains(&u.id)) {
+            total += u.score;
+        }
+        total
+    }                                          // exit ends k here
+}
 ```
 
 ## Termination and abort

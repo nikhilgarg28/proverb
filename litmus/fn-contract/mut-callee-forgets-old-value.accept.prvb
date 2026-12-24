@@ -1,0 +1,15 @@
+//~ question: Does a mutable callee with no guarantee make the caller forget the old value?
+//~ spec: fn.contract.final, logic.version
+
+
+        logic fn key(x:Nat)->Nat { x }
+        fn change(x:&mut u32) { x=42; }
+        fn main()->u32 {
+            let mut n:u32=7;
+            change(&mut n);
+            prove(key(n) === key(n));
+            n
+        }
+    
+
+//~ run: main() => 42

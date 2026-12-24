@@ -1,0 +1,5 @@
+//~ question: Is an equation reused for a different statement or a wrong substitution rejected (a program with `next`, `bad`) (variant 2)?
+//~ spec: logic.eq.replace
+
+use std::proof::Goal;
+use std::logical::{subst,trans}; logic fn next(n: Nat) -> Nat { n + 1 } logic fn bad(n: Nat) -> @(next(n) === n + 1) { let e: @(n === n + 1) = prove!(next(n) === unfold!(next(n))); _ } //~ error[P0200]: this proof does not establish the stated proposition

@@ -4,7 +4,7 @@
 //! its own bodies the proofs, that checking the whole program gives.
 
 use proverb_core::chapter13 as c;
-use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_env, std_library};
+use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_library};
 use proverb_elab::from_typed::FactSearch;
 use proverb_resolve::{PackageSource, resolve};
 use proverb_types::check_with_locals;
@@ -39,8 +39,9 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
     let checked = check_with_locals(&resolved, 1);
     // one store: the bodies of both programs compare by their ids
     let st = &mut c::new_store();
-    let library = std_library(st, &resolved, &checked, 64).expect("the covered library checks");
-    let view = std_env(st, &resolved, &checked, 64).expect("the covered library elaborates");
+    let (library, view, _) =
+        std_library(st, &resolved, &checked, 0).expect("the covered library checks");
+    let kernel = c::kernel::LibraryKernel::admit(st, &library).unwrap();
     let in_library: BTreeSet<&str> = library.fns.iter().map(|(n, _)| n.as_str()).collect();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
     for name in PROGRAMS {
@@ -66,12 +67,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
             .filter(|n| !in_library.contains(n.as_str()))
             .collect();
         let w = c::check::check_program_with(st, &whole, Some(&FactSearch));
-        let a = c::check::check_program_after(
-            st,
-            &after,
-            &|n| in_library.contains(n),
-            Some(&FactSearch),
-        );
+        let a = c::check::check_program_over(st, &after, Some(&FactSearch), &kernel);
         match (w, a) {
             (Ok(wf), Ok(af)) => assert_eq!(
                 own_bodies(st, &whole, &wf, &own),
@@ -81,5 +77,75 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
             (Err(w), Err(a)) => assert_eq!(w.to_string(), a.to_string(), "{name}"),
             (w, a) => panic!("{name}: verdicts differ: {:?} / {:?}", w.err(), a.err()),
         }
+    }
+}
+
+#[test]
+fn an_unsolved_library_proof_identifies_its_source() {
+    let mut packages = PackageSource::from_example(
+        "// file: app/main.prvb\nfn main() {}\n// file: std/broken.prvb\nfn broken() { prove!(false); }",
+    );
+    packages
+        .iter_mut()
+        .find(|p| p.name == "std")
+        .unwrap()
+        .standard = true;
+    let resolved = resolve(packages);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = check_with_locals(&resolved, 1);
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let error = std_library(&mut c::new_store(), &resolved, &checked, 0)
+        .err()
+        .expect("accepted an unprovable library assertion");
+    assert!(
+        error.contains("broken.prvb:1:") && error.contains("prove!(false)"),
+        "{error}"
+    );
+}
+
+/// Replay the whole filled library once, then validate only extensions of
+/// that exact prefix. No search results or checker sessions cross stores.
+#[test]
+fn filled_library_and_source_clients_replay_without_search() {
+    let resolved = resolve(PackageSource::from_example("fn main() {}"));
+    let checked = check_with_locals(&resolved, 1);
+    let mut source = c::new_store();
+    let (library, view, _) = std_library(&mut source, &resolved, &checked, 0).unwrap();
+    let kernel = c::kernel::LibraryKernel::admit(&mut source, &library).unwrap();
+
+    let mut fresh = c::new_store();
+    let mut replay = library.clone();
+    replay.ids(&mut c::ids::Moved::new(&source, &mut fresh));
+    c::check::check_program(&mut fresh, &replay).expect("filled std without search");
+    let prefix = c::kernel::LibraryKernel::admit(&mut fresh, &replay).unwrap();
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
+    for name in [
+        "branch-facts.prvb",
+        "contract-holes.prvb",
+        "logic-holes.prvb",
+        "loop-exits.prvb",
+        "matches-facts.prvb",
+        "proof-application.prvb",
+        "where-bound-call.prvb",
+        "size-int-impls.prvb",
+    ] {
+        let text = std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+        let resolved = resolve(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{name}: {}", resolved.render());
+        let checked = check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{name}: {}", checked.render(&resolved));
+        let (mut client, _) =
+            chapter13_program_after(&mut source, &resolved, &checked, &view, &library)
+                .unwrap_or_else(|s| panic!("{name}: {}", s.why));
+        if name == "branch-facts.prvb" {
+            // Guard against a vacuous replay if search is enabled by default.
+            assert!(c::check::check_program_over(&mut source, &client, None, &kernel).is_err());
+        }
+        c::check::check_and_fill(&mut source, &mut client, &FactSearch, Some(&kernel), 2)
+            .unwrap_or_else(|e| panic!("{name} filling: {e}"));
+        client.ids(&mut c::ids::Moved::new(&source, &mut fresh));
+        c::check::check_program_over(&mut fresh, &client, None, &prefix)
+            .unwrap_or_else(|e| panic!("{name} replay: {e}"));
     }
 }

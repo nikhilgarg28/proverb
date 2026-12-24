@@ -1,0 +1,65 @@
+//~ question: Are charter calls checked before erasure, and is it rejected when `carried_at` is written as `place`?
+//~ spec: perm.charter, core.ghost
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share as Permission};
+
+#[attr(Erase)] fn relay<R: ?Discard + Charter>(at: Asset<R>, value: R, share: Permission<R, at, value>)
+    -> (asset: Asset<R>, carried: Permission<R, asset, value>) {
+    (at, share)
+}
+
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, share: &Permission<R, at, value>, proof: @(R::valid(value))
+) {}
+
+fn invoke<R: ?Discard + Charter>(value: u32) -> u32 {
+    let (place, original) = Permission::create(R::empty(), R::valid_empty());
+    let saved = value;
+    let valid = Permission::validate(&original);
+    let (carried_at, carried) = relay<R>(place, R::empty(), original);
+    observe<R>(place, R::empty(), &carried, valid); //~ error[P0200]: the permission does not have the required type
+    let inspected = Permission::validate(&carried);
+    let (fresh_at, fresh) = Permission::create(R::empty(), inspected);
+    observe<R>(fresh_at, R::empty(), &fresh, inspected);
+    saved
+}
+
+fn main() -> u32 { invoke<Piece>(42) }

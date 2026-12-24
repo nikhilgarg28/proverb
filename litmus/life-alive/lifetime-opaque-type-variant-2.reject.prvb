@@ -1,0 +1,4 @@
+//~ question: Is the standard lifetime an opaque logical value type (a program with `forge`)?
+//~ spec: life.types, types.logical.opaque
+
+logic fn forge(n: Nat) -> Lifetime { n } //~ error[P0200]: expected `Lifetime`, found `Nat`

@@ -47,7 +47,9 @@ of alternatives is written `x @ (p | q)`.
 What stands before `@` decides the form. A new name makes this binding. A
 constructor of a proposition, including a unit arm that a single name
 resolves to (as for [ops.pat.const](#patterns)), makes the proof pattern
-of `logic.prop.match`, after which comes a name or `_`. `x @ y` where both
+of `logic.prop.match`, after which comes a name, `_`, or names in
+parentheses (`logic.prop.match.parts`): `Arm @ (a, b)` is never the binding
+`x @ (p | q)`. `x @ y` where both
 are new names is an error: it binds one value twice.
 
 ```
@@ -72,10 +74,13 @@ r[ops.pat.modes]
 A pattern binds in the mode of the scrutinee (`values.match.modes`). A
 scrutinee whose type is `&T` or `&mut T`, other than one matched by a `&p`
 or `&mut p` pattern, is matched in that mode, as if it were written
-`&*e` or `&mut *e`: a slice pattern on a `&[T]` binds each part as `&T`.
+`&*e` or `&mut *e`: a slice pattern on a `&[T]` binds each part as a
+borrowed place of type `T`. A borrowed binding is read and written with
+ordinary place syntax, like the place it names; `*` is only for an actual
+dereference. Moving out of a shared borrow is rejected.
 
 ```
-fn first(v: &[u32]) -> u32 { match v { [x, ..] => *x, [] => 0 } }   // accept
+fn first(v: &[u32]) -> u32 { match v { [x, ..] => x, [] => 0 } }    // accept
 ```
 
 r[ops.pat.linear]
@@ -138,7 +143,7 @@ written `rest @ ..` ([ops.pat.bind](#patterns)); then `rest` has the
 length that remains.
 
 ```
-match v { [] => 0, [x] => *x, [first, .., last] => *first + *last }  // accept
+match v { [] => 0, [x] => x, [first, .., last] => first + last }    // accept
 match v { [first, ..] => v[1], [] => 0 }                             // reject: ops.pat.slice (only v.len() >= 1 is known)
 ```
 

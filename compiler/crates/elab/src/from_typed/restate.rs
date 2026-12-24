@@ -1,0 +1,611 @@
+//! A concrete member exposes the signature it wrote. The dictionary
+//! exposes the trait's signature. Transport evidence at that boundary
+//! only, using the same checked equations as an explicit opening.
+use super::{
+    c,
+    holes::shift,
+    opening::{Opening, folds},
+    t,
+};
+use c::TmTree as Term;
+
+pub(super) fn name(path: &str) -> String {
+    format!("$contract {path}")
+}
+
+/// Whether a signature opens a logic fn in one of its propositions.
+pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
+    let opened = |ty| matches!(d.ty(ty), t::Ty::Proof(p) if opens(d.term(*p)));
+    match &d.kind {
+        t::DeclKind::LogicFn(f) => {
+            opened(f.ret)
+                || f.params
+                    .iter()
+                    .any(|p| opened(f.locals[p.local.0 as usize].ty))
+                || f.needs.iter().any(|n| opened(n.ty))
+        }
+        t::DeclKind::Fn(f) => {
+            f.gives.iter().any(|g| opened(g.ty)) || f.needs.iter().any(|n| opened(n.ty))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `e` holds an `unfold!` outside any binder of its own, where it
+/// can be written back as the call the trait states.
+fn opens(e: &t::Expr) -> bool {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Unfold { .. } => true,
+        K::LogicOp { args, .. }
+        | K::Call { args, .. }
+        | K::Tuple(args)
+        | K::Variant { fields: args, .. } => args.iter().any(opens),
+        K::Struct { fields, base } => {
+            fields.iter().any(|(_, e)| opens(e)) || base.as_deref().is_some_and(opens)
+        }
+        K::Model(e) | K::Field { base: e, .. } | K::Use { place: e, .. } => opens(e),
+        _ => false,
+    }
+}
+
+/// The openings of `path`'s signature that its trait can state as calls:
+/// those of the logic members of the same implementation
+/// (`gen.trait.contract.restate`). Any other `unfold!` is the trait's too.
+fn own<'s>(path: &str, sites: impl IntoIterator<Item = &'s Opening>) -> Vec<&'s Opening> {
+    let owner = |path: &str| path.rsplit_once("::").map(|(owner, _)| owner.to_owned());
+    let own = owner(path);
+    sites
+        .into_iter()
+        .filter(|o| super::opening::spine(&o.call).is_some_and(|(f, _, _)| owner(f) == own))
+        .collect()
+}
+
+pub(super) type Calls<A> = Vec<Option<(String, Vec<A>)>>;
+
+/// Identify a contract entry by direction and position. Two predicates
+/// can have identical bodies but require different opening equations.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Slot {
+    Need(usize),
+    Give(usize),
+}
+
+pub(super) type Sites = std::collections::BTreeMap<Slot, Vec<Opening>>;
+
+/// What a contract predicate is applied to: a logical parameter or result,
+/// or the model of an input, a final value, the result or a part of it.
+/// Keep positions across the interface, never the trait's local names or
+/// its abstract model functions.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Input {
+    Param(usize),
+    Final(usize),
+    /// A logical parameter, counted from the last: an implementation's own
+    /// come before its member's.
+    Logical(usize),
+    LogicalResult(usize),
+    Result,
+    Part(usize),
+}
+
+pub(super) fn contract_calls(
+    tys: &super::Types<'_>,
+    f: &t::FnDecl,
+    tr: &t::TraitDecl,
+    owner: &t::TypedDecl,
+) -> Calls<Input> {
+    use t::ExprKind as K;
+    let d = tys.d;
+    let input = |mut e: &t::Expr| {
+        while let K::Model(p) | K::Use { place: p, .. } = &e.kind {
+            e = p;
+        }
+        let index = |x| f.params.iter().position(|p| p.local == x);
+        let among = |xs: &[t::LocalId], x| xs.iter().position(|y| *y == x);
+        match e.kind {
+            K::Local(x) if Some(x) == f.result => Some(Input::Result),
+            K::Local(x) => index(x)
+                .map(Input::Param)
+                .or_else(|| {
+                    let i = f.generic.iter().rev().position(|(y, _)| *y == x)?;
+                    Some(Input::Logical(i))
+                })
+                .or_else(|| among(&f.logical_results, x).map(Input::LogicalResult))
+                .or_else(|| among(&f.result_parts, x).map(Input::Part)),
+            K::Final(x) => index(x).map(Input::Final),
+            _ => None,
+        }
+    };
+    tys.contract_needs(f)
+        .into_iter()
+        .map(|n| n.ty)
+        .chain(logical_gives(tys, f).map(|g| g.ty))
+        .map(|ty| {
+            let t::Ty::Proof(id) = d.ty(ty) else {
+                return None;
+            };
+            let K::Call {
+                callee,
+                args,
+                needs,
+            } = &d.term(*id).kind
+            else {
+                return None;
+            };
+            if !needs.is_empty() {
+                return None;
+            }
+            let (member, _) = tr
+                .members
+                .iter()
+                .find(|(_, p)| d.path_of(callee.item) == owner.path_of(*p))?;
+            Some((
+                member.clone(),
+                callee
+                    .logical
+                    .iter()
+                    .chain(args)
+                    .map(input)
+                    .collect::<Option<_>>()?,
+            ))
+        })
+        .collect()
+}
+
+/// The entries of `gives` that stay logical in Core: a value is a part of
+/// the result (`fn.contract.entries`).
+fn logical_gives<'f>(
+    tys: &'f super::Types<'_>,
+    f: &'f t::FnDecl,
+) -> impl Iterator<Item = &'f t::Give> {
+    f.gives.iter().filter(|g| !tys.value_entry(g.ty))
+}
+
+/// Which logical entries of an implementation's `gives` are written out,
+/// by position: those that do not call one of its own members.
+pub(super) fn written_out(
+    tys: &super::Types<'_>,
+    f: &t::FnDecl,
+    members: &std::collections::BTreeMap<String, String>,
+) -> u64 {
+    let calls_member = |ty| {
+        matches!(tys.d.ty(ty), t::Ty::Proof(p)
+            if matches!(&tys.d.term(*p).kind, t::ExprKind::Call { callee, .. }
+                if members.values().any(|m| m == tys.d.path_of(callee.item))))
+    };
+    logical_gives(tys, f)
+        .take(64)
+        .enumerate()
+        .filter(|(_, g)| !calls_member(g.ty))
+        .fold(0, |open, (i, _)| open | 1 << i)
+}
+
+pub(super) fn instantiate(
+    tys: &super::Types<'_>,
+    f: &t::FnDecl,
+    names: &[String],
+    st: &super::Store,
+    sig: &c::FnSig,
+    calls: &Calls<Input>,
+    opened: &mut Sites,
+) -> super::R<()> {
+    let node = tys.d.node;
+    // Proof parameters precede needs, and logical results precede gives.
+    let entries = sig
+        .needs
+        .iter()
+        .enumerate()
+        .skip(sig.needs.len().saturating_sub(tys.contract_needs(f).len()))
+        .map(|(i, n)| (Slot::Need(i), &n.ty))
+        .chain(
+            sig.gives
+                .iter()
+                .enumerate()
+                .skip(sig.results)
+                .take(logical_gives(tys, f).count())
+                .map(|(i, (_, ty))| (Slot::Give(i), ty)),
+        );
+    let local = |x: t::LocalId| Term::Var {
+        x: names[x.0 as usize].clone(),
+    };
+    let result = Term::Var {
+        x: sig.result.clone(),
+    };
+    let parts = tys.result_part_terms(f, &result);
+    // The implementation's own parameters come first in each of its members:
+    // here a run-time function's, whose types are read as their models.
+    let types: Vec<_> = tys
+        .generic_binders(node, &f.type_params)?
+        .into_iter()
+        .map(|(x, ty)| Term::Var {
+            x: match ty {
+                Term::Sort { .. } => c::kernel::model_name(&x),
+                _ => x,
+            },
+        })
+        .collect();
+    for (call, (slot, ty)) in calls.iter().zip(entries) {
+        let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
+            continue;
+        };
+        let mut actual = types.clone();
+        // then its logical parameters, but those its type already fixes
+        // (`Env::member_indices`)
+        let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
+        let fixed = tys.env.member_indices.get(pred.as_str());
+        actual.extend(
+            f.generic
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| !super::fixed_index(f, fixed, i))
+                .map(|(_, (x, _))| *x)
+                .take(arity.saturating_sub(types.len() + args.len()))
+                .map(local),
+        );
+        for arg in args {
+            let missing = || super::unsupported(node, "a restatement missing a parameter");
+            let (ty, value) = match *arg {
+                Input::Logical(i) => {
+                    let Some((x, _)) = f.generic.iter().rev().nth(i) else {
+                        return missing();
+                    };
+                    actual.push(local(*x));
+                    continue;
+                }
+                Input::LogicalResult(i) => {
+                    let Some(x) = f.logical_results.get(i) else {
+                        return missing();
+                    };
+                    actual.push(local(*x));
+                    continue;
+                }
+                Input::Result => {
+                    let part = parts.iter().find(|(x, _)| Some(*x) == f.result);
+                    (f.ret, part.map_or(&result, |(_, v)| v).clone())
+                }
+                Input::Part(i) => {
+                    let Some(x) = f.result_parts.get(i) else {
+                        return missing();
+                    };
+                    let Some((_, v)) = parts.iter().find(|(y, _)| y == x) else {
+                        return missing();
+                    };
+                    (f.locals[x.0 as usize].ty, v.clone())
+                }
+                Input::Param(i) => {
+                    let Some(p) = f.params.get(i) else {
+                        return missing();
+                    };
+                    (p.ty, local(p.local))
+                }
+                Input::Final(i) => {
+                    let Some(p) = f.params.get(i) else {
+                        return missing();
+                    };
+                    let x = c::kernel::final_name(&names[p.local.0 as usize]);
+                    (p.ty, Term::Var { x })
+                }
+            };
+            actual.push(tys.model_of(node, ty, value)?);
+        }
+        let prop = c::tree::tree(st, *r#type);
+        if let Some(site) = written(tys, node, pred, &actual, &prop)? {
+            opened.entry(slot).or_default().push(site);
+        }
+    }
+    Ok(())
+}
+
+/// Only the trait can nominate a predicate to open. Retain the original
+/// arguments under the same de Bruijn binders as the implementation.
+/// An unrelated predicate with an identical body is never a candidate.
+pub(super) fn calls(
+    mut ty: &Term,
+    members: &std::collections::BTreeMap<String, String>,
+) -> Calls<Term> {
+    // The predicate's arguments can themselves call other members
+    // (for example valid(join(a, b))). Close those field references
+    // using the same implementation as the predicate.
+    let fields: Vec<_> = members
+        .iter()
+        .map(|(m, path)| (super::logic::field_var(m), c::tree::c(path, &[])))
+        .collect();
+    let call = |mut t: &Term| {
+        let mut args = vec![];
+        while let Term::App { f, a } = t {
+            args.push(a.subst(&fields));
+            t = f;
+        }
+        let Term::Var { x } = t else {
+            return None;
+        };
+        let path = members
+            .iter()
+            .find(|(m, _)| super::logic::field_var(m) == *x)?
+            .1;
+        args.reverse();
+        Some((path.clone(), args))
+    };
+    let mut result = vec![];
+    while let Term::Pi { domain, body } = ty {
+        result.push(call(domain));
+        ty = body;
+    }
+    result.push(call(ty));
+    result
+}
+
+/// A written-out proposition is a restatement only at the exact arguments
+/// of the trait application (gen.trait.contract.restate). The kernel checks
+/// the equation and the adapter independently of this comparison.
+pub(super) fn written(
+    tys: &super::Types<'_>,
+    node: t::NodeId,
+    path: &str,
+    args: &[Term],
+    prop: &Term,
+) -> super::R<Option<Opening>> {
+    let head = c::tree::c(path, &[]);
+    let call = c::tree::apps(head.clone(), args.iter().cloned());
+    if call == *prop {
+        return Ok(None);
+    }
+    let Some(def) = tys.definition(path) else {
+        return super::unsupported(node, "a restatement awaiting its predicate");
+    };
+    if !def.opaque || def.recursive || def.parameters.len() != args.len() {
+        return Ok(None);
+    }
+    // The same projection can appear as a model recursor in the
+    // equation and as a field of a snapshot in the written contract.
+    // Give Eq.rec the written proposition as its endpoint. Checking its
+    // equation then requires kernel conversion at precisely these args.
+    let body = prop.clone();
+    let eq = proverb_core::proof_kernel::unfold::equation_name(path);
+    let proof = c::tree::apps(c::tree::c(&eq, &[]), args.iter().cloned());
+    Ok(Some(Opening {
+        call,
+        body,
+        ty: Some(Term::Sort { u: 0 }),
+        proof,
+    }))
+}
+
+pub(super) fn logical(
+    path: &str,
+    binders: &[(String, Term)],
+    domains: &[Term],
+    opened: &[Vec<Opening>],
+    ret: &Term,
+    result: &[Opening],
+) -> (Term, Term) {
+    let mut args = vec![];
+    let mut abstract_domains = vec![];
+    for (i, (ty, sites)) in domains.iter().zip(opened).enumerate() {
+        let arg = Term::Bound {
+            i: (domains.len() - i - 1) as u32,
+        };
+        let steps = folds(ty, own(path, sites));
+        // The equations were formed before binding this parameter.
+        let up = |v| shift(v, (domains.len() - i) as u32);
+        args.push(steps.iter().rev().fold(arg, |arg, step| {
+            let step = Opening {
+                call: up(&step.call),
+                body: up(&step.body),
+                ty: step.ty.as_ref().map(up),
+                proof: up(&step.proof),
+            };
+            step.open(&arg)
+        }));
+        abstract_domains.push(steps.last().map_or(ty, |s| &s.call).clone());
+    }
+    let vars = binders.iter().map(|(x, _)| Term::Var { x: x.clone() });
+    let steps = folds(ret, own(path, result));
+    let mut value = c::tree::apps(c::tree::c(path, &[]), vars.chain(args));
+    value = steps.iter().fold(value, |v, step| step.fold(&v));
+    let mut ty = steps.last().map_or(ret, |s| &s.call).clone();
+    for d in abstract_domains.into_iter().rev() {
+        ty = Term::Pi {
+            domain: Box::new(d.clone()),
+            body: Box::new(ty),
+        };
+        value = Term::Lam {
+            domain: Box::new(d.clone()),
+            body: Box::new(value),
+        };
+    }
+    (ty, value)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Adapter {
+    pub sig: c::FnSig,
+    pub body: c::Stmt,
+    pub origins: super::ContractOrigins,
+}
+
+/// The concrete function keeps its contract. Only trait dispatch goes
+/// through this forwarding body, checked like any other Core function.
+pub(super) fn runtime(
+    st: &mut super::Store,
+    env: &super::Env,
+    node: t::NodeId,
+    f: &t::FnDecl,
+    path: &str,
+    sig: &c::FnSig,
+    opened: &Sites,
+) -> super::R<Adapter> {
+    use c::{Arg, Mode, Operand, Place, Stmt};
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        return super::unsupported(node, "an accessor with a restated contract");
+    };
+    let local = |x: &str| Place::Loc { x: x.to_owned() };
+    let operand = |x: &str, ty| {
+        if env.classes(&sig.type_params).copy(ty) {
+            Operand::Copy { p: local(x) }
+        } else {
+            Operand::Move { p: local(x) }
+        }
+    };
+    let result = "$returned";
+    let given = |i: usize| format!("$given {i}");
+    let mut subst = vec![(
+        sig.result.clone(),
+        Term::Now {
+            id: 0,
+            x: result.into(),
+        },
+    )];
+    let mut args = vec![];
+    for (x, (mode, ty)) in &sig.params {
+        args.push(match mode {
+            Mode::Val => Arg::Val { o: operand(x, ty) },
+            Mode::Shr => Arg::Shr { p: local(x) },
+            Mode::Mut => {
+                subst.push((
+                    c::kernel::final_name(x),
+                    Term::Now {
+                        id: subst.len() as u32,
+                        x: x.clone(),
+                    },
+                ));
+                Arg::Mut { p: local(x) }
+            }
+        });
+    }
+    // The result's type may name the logical results, by the names the
+    // call below binds them to.
+    let named: Vec<_> = sig.gives[..sig.results]
+        .iter()
+        .enumerate()
+        .map(|(i, (x, _))| (x.clone(), c::tree::id(st, &Term::Var { x: given(i) })))
+        .collect();
+    let returned = ty.subst(st, &[], &named);
+    let mut contract = sig.clone();
+    let mut binds = vec![];
+    let mut gives = vec![];
+    let mut casts = vec![];
+    // The wrapper declares the result and assigns the call before
+    // converting proofs. Only converted guarantees emit a let.
+    let mut statements = vec![None, None];
+    for (i, (x, a)) in contract.gives.iter_mut().enumerate() {
+        let c::LogicalTy::Ty { r#type } = a else {
+            return super::unsupported(node, "a restated contract returning a permission");
+        };
+        let var = given(binds.len());
+        let proof = Term::Var { x: var.clone() };
+        let goal = c::tree::tree(st, *r#type);
+        let steps = folds(
+            &goal,
+            own(path, opened.get(&Slot::Give(i)).into_iter().flatten()),
+        );
+        let value = if let Some(last) = steps.last() {
+            *r#type = c::tree::id(st, &last.call);
+            // Ret consumes a move-only result before checking its evidence.
+            // Capture the proof while the returned place is still whole.
+            let id = format!("$converted {}", binds.len());
+            let value = steps
+                .iter()
+                .fold(proof.clone(), |v, step| step.fold(&v))
+                .subst(&subst);
+            let ty = c::LogicalTy::Ty {
+                r#type: c::tree::id(st, &last.call.subst(&subst)),
+            };
+            statements.push(Some(i));
+            casts.push((id.clone(), ty, c::tree::id(st, &value)));
+            Term::Var { x: id }
+        } else {
+            proof.clone()
+        };
+        subst.push((x.clone(), proof));
+        binds.push(var);
+        gives.push(c::LArg::Term {
+            t: c::tree::id(st, &value),
+        });
+    }
+    // The wrapper receives the abstract proof. Transport it forward to
+    // the implementation's precondition before making the concrete call.
+    let mut largs = Vec::new();
+    for (i, n) in contract.needs.iter_mut().enumerate() {
+        let mut proof = Term::Var { x: n.name.clone() };
+        if let Some(sites) = opened.get(&Slot::Need(i))
+            && let c::LogicalTy::Ty { r#type } = &mut n.ty
+        {
+            let steps = folds(&c::tree::tree(st, *r#type), own(path, sites));
+            if let Some(last) = steps.last() {
+                *r#type = c::tree::id(st, &last.call);
+                proof = steps.iter().rev().fold(proof, |p, step| step.open(&p));
+            }
+        }
+        largs.push(c::LArg::Term {
+            t: c::tree::id(st, &proof),
+        });
+    }
+    let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
+    let call = c::RVal::Call {
+        f: c::Target {
+            callee: c::Callee::Fn { g: path.into() },
+            types: sig
+                .type_params
+                .iter()
+                .map(|p| c::Ty::Param {
+                    name: p.name.clone(),
+                })
+                .collect(),
+            indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+            // each bound by itself (`core.check.evidence`)
+            evidence: sig
+                .type_params
+                .iter()
+                .flat_map(|p| {
+                    (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                        recv: c::Ty::Param {
+                            name: p.name.clone(),
+                        },
+                        k,
+                        via: vec![],
+                    })
+                })
+                .collect(),
+        },
+        args,
+        binds,
+        apart: vec![],
+        largs,
+    };
+    let mut rest = Stmt::Ret {
+        o: operand(result, &returned),
+        gives,
+    };
+    for (x, ty, value) in casts.into_iter().rev() {
+        rest = Stmt::LetE {
+            x,
+            ty,
+            value,
+            rest: Box::new(rest),
+        };
+    }
+    let body = Stmt::Var {
+        x: result.into(),
+        ty: returned,
+        rest: Box::new(Stmt::Assign {
+            p: local(result),
+            r: call,
+            rest: Box::new(rest),
+        }),
+    };
+    Ok(Adapter {
+        sig: contract,
+        body,
+        origins: super::ContractOrigins {
+            name: name(path),
+            gives: f
+                .gives
+                .iter()
+                .map(|g| f.locals[g.local.0 as usize].node)
+                .collect(),
+            statements,
+        },
+    })
+}

@@ -1,0 +1,9 @@
+//~ question: Do charter assets keep their carrier, and is it rejected when `R` is written as `S`?
+//~ spec: perm.asset, perm.charter
+
+
+        use std::perm::{Asset, Charter};
+        logic fn preserve<R: ?Discard + Charter, S: ?Discard + Charter>(slot: Asset<R>)
+            -> Asset<S> { slot } //~ error[P0200]: expected `Asset<S>`, found `Asset<R>`
+        fn with_charter_bound<R: ?Discard + Charter>() -> u32 { 42 }
+    

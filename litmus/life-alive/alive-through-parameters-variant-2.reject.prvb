@@ -1,0 +1,21 @@
+//~ question: Does `Alive` move through ordinary parameters and results, and is it rejected when `next` is written as `input`?
+//~ spec: life.alive-explicit, perm.value
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+
+        #[attr(Erase)] fn pass<k: Lifetime>(input: Alive<k>) -> Alive<k> { input }
+        #[attr(Erase)] fn borrow<k: Lifetime>(input: &Alive<k>) {}
+        fn transfer<k: Lifetime>(input: Alive<k>) -> Alive<k> {
+            let next = pass(input);
+            borrow(&input); //~ error[P0224]: no available permission matches the required type and passing mode
+            next
+        }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive<k>) gives(Alive<k>) {
+            let received = transfer(own);
+            borrow(&received);
+            42
+        }
+        fn main() -> u32 { 42 }
+    

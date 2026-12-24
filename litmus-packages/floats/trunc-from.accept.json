@@ -1,0 +1,12 @@
+{
+  "question": "Does trunc_from convert a float to an integer, dropping the fraction, when it fits?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn count(x: f64) -> i32\n    needs(@(0.0 <= x && x < 100.0))\n{ i32::trunc_from(x) }\n"
+  }
+}

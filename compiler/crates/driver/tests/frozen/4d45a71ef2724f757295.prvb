@@ -1,0 +1,29 @@
+use std::proof::Goal;
+use std::logical::ModelOf;
+trait Order {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));
+    fn compare(&self, b: &Self) -> (r: bool)
+        gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self))));
+}
+impl Order for bool {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+        a === true ==> b === true
+    }
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::below)).check()
+    }
+    fn compare(&self, b: &bool) -> (r: bool)
+        gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self)))) {
+        let known: @(Self::below(self,b) <==> (self === true ==> b === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        let known2: @(Self::below(b,self) <==> (b === true ==> self === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        if self { b } else { true }
+    }
+}
+fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::below(a,r) && T::below(b,r))) {
+    if a.compare(&b) { b } else { a }
+}
+fn main() -> u32 {
+    if !max<bool>(false,false) && max<bool>(false,true)
+        && max<bool>(true,false) && max<bool>(true,true) { 42 } else { 0 }
+}

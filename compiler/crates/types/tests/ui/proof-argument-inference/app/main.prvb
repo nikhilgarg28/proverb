@@ -1,0 +1,25 @@
+// RFC 0088: what a logic call's proof arguments determine
+// (`logic.call.infer`, `logic.call.infer.proposition`).
+
+logic fn pos(n: Int) -> Prop { 0 < n }
+logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
+logic fn keep<a: Int>(h: @(pos(a))) -> @(pos(a)) { h }
+
+// found: `pos(a)` against `pos(x)`
+logic fn found(x: Int, p: @(pos(x))) -> @(pos(x)) {
+    keep(p)
+}
+
+// matched as written: `pos(x)` is not `0 < a`
+logic fn written_form(x: Int, p: @(pos(x))) -> @(0 <= x) {
+    widen(p)
+}
+
+// a variable bound inside the proposition is not in scope at the call
+logic fn some_le<a: Nat>(h: @(forall |i: Nat| a <= i + a)) -> @(0 <= a) { _ }
+logic fn bound(p: @(forall |i: Nat| i <= i + i)) -> @(true) {
+    let _q = some_le(p);
+    _
+}
+
+fn main() {}

@@ -1,0 +1,86 @@
+//~ question: Do ordinary calls pass and return owned share records, and is it rejected when `new_deed` is written as `old_deed`?
+//~ spec: perm.record, fn.contract.modes
+//~ rfc: 0080
+
+use std::proof::Goal;
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(Self::valid)).check()
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(!Discard)]
+struct Wrapped {
+    value: Piece,
+    asset: Asset<Piece>,
+    owned: Share<Piece, asset, value>,
+    number: u32,
+}
+
+logic fn same_asset(at: Asset<Piece>) -> @(at === at) { _ }
+
+fn use_record<e: Piece>(asset: Asset<Piece>, requested: Asset<Piece>, same: @(asset === requested),
+              owned: Share<Piece, asset, e>, number: u32) -> u32 needs(empty: @(e === Piece::empty())) {
+    let v: Piece = Piece::empty();
+    let moved: Share<Piece, requested, v> = owned by (same, empty);
+    let wrapped = Wrapped { value: Piece::empty(), asset: requested, owned: moved, number };
+    let forwarded = forward_record(wrapped);
+    let replaced = replace_record(forwarded, 42);
+    read_record(replaced)
+}
+
+fn read_record(record: Wrapped) -> u32 {
+    let Wrapped { value: saved_value, asset: saved_asset, owned: saved, number } = record;
+    let restored: Share<Piece, saved_asset, saved_value> = saved;
+    let valid = Share::validate(&restored);
+    number
+}
+
+fn forward_record(record: Wrapped) -> Wrapped { relay_record(record) }
+
+fn relay_record(record: Wrapped) -> Wrapped { record }
+
+fn replace_record(record: Wrapped, replacement: u32) -> Wrapped {
+    let Wrapped { value: old_value, asset: old_asset, owned: old_deed, number } = record;
+    let (fresh, new_deed) = Share::create(Piece::empty(), Piece::valid_empty());
+    let output = Wrapped { value: Piece::empty(), asset: fresh, owned: old_deed, number: replacement }; //~ error[P0312]: the asset of `owned` does not match the record
+    output
+}
+
+fn main() -> u32 {
+    let (asset, owned) = Share::create(Piece::empty(), Piece::valid_empty());
+    let result = use_record(asset, asset, same_asset(asset), owned, 12);
+    result
+}

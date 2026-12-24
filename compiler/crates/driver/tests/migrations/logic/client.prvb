@@ -1,0 +1,18 @@
+use std::perm::Abort;
+struct LawSource {}
+impl IdentityLaw for LawSource { logic fn reflexive(n: Nat) -> @(n === n) { _ } }
+logic fn instantiated_law(n: Nat) -> @(n === n) { bounded_law<LawSource>(n) }
+
+logic fn client_law(n: Nat) -> @(logical_identity(n) === n) { identity_law(n) }
+logic fn generic_client(n: Nat) -> @(generic_identity<Nat>(n) === n) { generic_law<Nat>(n) }
+logic fn generic_prop_client(p: Prop) -> @(generic_identity<Prop>(p) === p) { generic_law<Prop>(p) }
+logic fn apply_client(n: Nat) -> @(generic_apply<Nat, Nat>(logical_identity, n) === logical_identity(n)) { apply_law<Nat, Nat>(logical_identity, n) }
+fn forwarding(n: u32) -> (r: u32)
+    gives(@(r === generic_identity<Nat>(n))) { snapshot_identity(n) }
+fn identity<T: ?Discard>(value: T) -> T { value }
+fn main() -> u32 needs(Abort) {
+    let first = branch_identity(forwarding(42), true);
+    let second = branch_identity(forwarding(42), false);
+    assert(first == second);
+    identity(second)
+}

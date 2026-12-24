@@ -1,0 +1,11 @@
+// Non-place captures are checked separately before elaboration.
+fn moved<T: ?Discard>(x: T) -> T {
+    let y = x;
+    prove(model!(x) === model!(y));
+    y
+}
+fn uninitialized() -> u32 {
+    let n: u32;
+    prove(model!(n) === model!(n));
+    42
+}

@@ -1,0 +1,19 @@
+fn first_below(limit: u32) -> Option<(x: u32, @(x < limit))> {
+    if 0 < limit { Some((0, _)) } else { None }
+}
+
+fn ordered(limit: u32) -> (a: u32, @(a < limit), b: u32, @(a < b)) {
+    (0, _, 1, _)
+}
+
+fn nested(t: (a: u32, (b: u32, @(a < b)))) -> u32 {
+    t.0
+}
+
+fn outside(t: (k: u32, @(k < 3))) -> u32 {
+    k
+}
+
+fn before(t: (@(j < 3), j: u32)) -> u32 {
+    t.1
+}

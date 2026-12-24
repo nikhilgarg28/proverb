@@ -1,0 +1,6 @@
+//~ question: Does a strategy replace along an equation in a named weaker fact?
+//~ spec: logic.eq.replace, logic.hole
+
+use std::proof::Goal;
+
+logic fn test(a:Nat,b:Nat,p:Prop,h:@(a<b),e:@((a<=b)===p))->@p { let w: @(a <= b) = _; prove!(_) by |g: Goal| g.search(names!()) }

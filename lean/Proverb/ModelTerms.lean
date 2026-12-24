@@ -57,6 +57,55 @@ def suffix (types : List Term) (tail value : Term) (count : Nat) : Except String
   let family := .lam first (shift 1 (productType rest tail))
   suffix rest tail (apps (.constant "PSigma.snd" [1,1]) [first,family,value]) (count-1)
 
+/-- `term` with the variable `j` binders out replaced by `value`, written
+outside the term, and the variables beyond it moved one binder in. -/
+def instantiateAt (j : Nat) (value : Term) (term : Term) : Term :=
+  let rec go (depth : Nat) : Term → Term
+    | .bound i =>
+      if i < depth + j then .bound i
+      else if i == depth + j then shift (depth + j) value
+      else .bound (i - 1)
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth + 1) b)
+    | t => t
+  go 0 term
+
+/-! A record's snapshot type is a dependent product: each field's type is
+written under the binders of the fields before it, and is in `Sort u`, `u`
+being 0 for a proof field and 1 otherwise. A product whose types mention no
+earlier field and are all in `Type` is the one `productType` builds. -/
+
+/-- The fields after the first, with the first's binder replaced by
+`value`: the `j`th of them is under `j + 1` binders. -/
+def telescopeRest (rest : List (Term × Nat)) (value : Term) : List (Term × Nat) :=
+  rest.mapIdx fun j (t, u) => (instantiateAt j value t, u)
+
+def telescopeType : List (Term × Nat) → Term → Term
+  | [], tail => tail
+  | (first, u) :: rest, tail => apps (.constant "PSigma" [u, 1])
+      [first, .lam first (telescopeType rest (shift 1 tail))]
+
+def telescopeValue : List (Term × Nat) → Term → List Term → Term → Except String Term
+  | [], _, [], tail => pure tail
+  | (first, u) :: rest, tailType, value :: values, tail => do
+    let family := .lam first (telescopeType rest (shift 1 tailType))
+    let more ← telescopeValue (telescopeRest rest value) tailType values tail
+    return apps (.constant "PSigma.mk" [u, 1]) [first, family, value, more]
+  | _, _, _, _ => throw "runtime model: wrong constructor field arity"
+
+def telescopeProject : List (Term × Nat) → Term → Term → Nat → Except String Term
+  | [], _, _, _ => throw "runtime model: unknown field"
+  | (first, u) :: rest, tail, value, index =>
+    let family := .lam first (telescopeType rest (shift 1 tail))
+    let fst := apps (.constant "PSigma.fst" [u, 1]) [first, family, value]
+    match index with
+    | 0 => pure fst
+    | i + 1 =>
+      let snd := apps (.constant "PSigma.snd" [u, 1]) [first, family, value]
+      telescopeProject (telescopeRest rest fst) tail snd i
+
 /-- Images are oldest source binder first and are all scoped over the complete
 target telescope. Binder-local variables remain local; image terms shift when
 entering a lambda, Pi, or let. A missing free variable is an error. -/

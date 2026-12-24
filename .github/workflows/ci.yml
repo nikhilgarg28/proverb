@@ -1,16 +1,20 @@
 name: ci
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   # started by the restack workflow on a pull request's branch it has moved
   workflow_dispatch:
 
 # A newer push to a pull request's branch, or a restack of it, supersedes
-# the run in progress there. Runs on main are never cancelled.
+# the run in progress there. So does closing or merging the pull request,
+# whose own run then skips every job. A run in progress on main is never
+# cancelled. The event is tested too because `github.ref` is main in the
+# run of a merge.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 jobs:
   # Whether the range is design-only and leaves CI alone (see
@@ -18,6 +22,7 @@ jobs:
   # run are then the base's, already checked on main, so the jobs that only
   # test them are skipped.
   scope:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     outputs:
       skip_implementation: ${{ steps.validation.outputs.skip_implementation }}
@@ -32,6 +37,7 @@ jobs:
         run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
 
   repository:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -57,9 +63,9 @@ jobs:
       - name: Lint
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Install LLVM runtime
+      - name: Select LLVM 23 (the model job runs LLVM 19)
         if: steps.validation.outputs.skip_implementation != 'true'
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
         if: steps.validation.outputs.skip_implementation != 'true'
         with:
@@ -76,7 +82,20 @@ jobs:
           echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
           sudo sysctl -q -w kernel.core_pattern=core
           ulimit -c 0
-          cargo nextest run --workspace --profile ci
+          # The full library replay runs separately below, exactly once.
+          cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
+      - name: Replay filled standard library and source clients without proof search
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: >-
+          cargo nextest run --workspace --profile ci --no-tests=fail
+          -E 'package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search)'
+      - name: Replay serialized filled Core without proof search
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: >-
+          cargo nextest run --workspace --profile ci --no-tests=fail
+          -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
@@ -108,6 +127,27 @@ jobs:
         run: cargo build --locked --package proverb-driver
       - name: Compare cold Linux C executables
         run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
+      - name: Run website examples
+        run: |
+          export PATH="$PWD/compiler/target/debug:$PATH"
+          proverb check website/content/identity.prvb
+          status=0
+          proverb run --manifest-path website/content/maximum/Proverb.toml --backend c || status=$?
+          if [ "$status" -ne 42 ]; then
+            echo "Tour program returned $status, expected 42"
+            exit 1
+          fi
+          proverb test --manifest-path website/content/maximum/Proverb.toml
+      # `--jitter` is a feature no other job builds. It is here, not in a job
+      # of its own, because this job has the compiler built and Linux is the
+      # only system Jitter runs on.
+      - name: Install LLVM runtime
+        run: sudo apt-get update && sudo apt-get install -y libllvm19
+      - name: Build Proverb with Jitter
+        working-directory: compiler
+        run: cargo build --locked --package proverb-driver --features jitter
+      - name: Run an example package's tests in Jitter
+        run: compiler/target/debug/proverb test --jitter --manifest-path examples/iterators/Proverb.toml
 
   model:
     needs: scope
@@ -147,9 +187,6 @@ jobs:
             curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: The model's litmus and random programs
-        working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: lake build litmus && ./.lake/build/bin/litmus
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
@@ -158,26 +195,16 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
           lake build export
-          ./.lake/build/bin/export litmus ../litmus-core
-          git diff --exit-code -- ../litmus-core
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
           test -z "$(git status --porcelain -- ../litmus-chapter13)"
-      - name: The compiler's core checker against the model
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo xtask diff-core --fuzz 20000
       - name: Explicit proof terms against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build Proverb.ProofLoopSource Proverb.ProofLoopExit)
-          (cd lean && lake build proof-kernel term-store proof-plan proof-control proof-loop source-fact-scope)
+          (cd lean && lake build proof-kernel term-store)
           cd compiler
-          cargo xtask diff-proof-loop --fuzz 1200
           cargo xtask diff-proof --fuzz 2000
           cargo xtask diff-store --fuzz 2000
-          cargo xtask diff-proof-plan --fuzz 2000
-          cargo xtask diff-proof-control --fuzz 2000
-          cargo xtask diff-source-fact-scope --fuzz 2000
       - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
@@ -190,11 +217,21 @@ jobs:
       - name: Compare manifest module rules and dependency exposure with Lean
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo test -p proverb-driver --test organization -- --ignored
-      - name: Install LLVM runtime
+      - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
-      - name: C (sanitized), Cranelift and LLVM execution against the model
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo xtask diff-run --fuzz 200
+      - name: Chapter 13 erasure, and C (sanitized), Cranelift and LLVM execution, against the model
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build core-erase core-run)
+          cd compiler
+          cargo xtask lean-compare erase
+          cargo xtask diff-run
+      - name: Random chapter 13 programs, run by the model and by every backend, and planted checker mistakes
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build export core-run)
+          cd compiler
+          cargo xtask diff-run --fuzz 200
       - name: Save the Lean toolchain and build
         if: always() && github.ref == 'refs/heads/main' && steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

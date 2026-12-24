@@ -29,7 +29,7 @@ fn tool(command: &mut Command) -> Result<f64> {
     Ok(ms(start))
 }
 fn sample(
-    p: &proverb_core::Program,
+    p: &crate::core_input::PreludeProgram,
     dir: &Path,
     cc: &std::ffi::OsStr,
     backend: &str,
@@ -38,10 +38,13 @@ fn sample(
 ) -> Result<Value> {
     let total = Instant::now();
     let started = Instant::now();
-    let checked = proverb_erase::Checked::new(p).map_err(|e| e.to_string())?;
+    let mut store = p.store();
+    let checked = proverb_erase::chapter13::Checked13::new(&mut store, &p.program)
+        .map_err(|e| e.to_string())?;
     let check_prepare_ms = ms(started);
     let started = Instant::now();
-    let ir = proverb_erase::erase(&checked, threads).map_err(|e| e.to_string())?;
+    let ir = proverb_erase::chapter13::erase(&checked, proverb_target::Target::LITTLE_64, threads)
+        .map_err(|e| e.to_string())?;
     let erase_ms = ms(started);
     let mut options = proverb_testkit::test_options();
     options.threads = threads;
@@ -62,12 +65,8 @@ fn sample(
         let write_ms = ms(started);
         let c_compile_ms = tool(
             Command::new(cc)
-                .args([
-                    "-std=c11",
-                    "-fPIC",
-                    "-c",
-                    if optimize { "-O2" } else { "-O0" },
-                ])
+                .args(proverb_backend_c::COMPILER_FLAGS)
+                .args(["-fPIC", "-c", if optimize { "-O2" } else { "-O0" }])
                 .arg(&c_path)
                 .arg("-o")
                 .arg(&object),
@@ -85,7 +84,7 @@ fn sample(
             &prepared,
             &proverb_backend_llvm::NativeOptions {
                 optimize,
-                retain_ir: false,
+                ..Default::default()
             },
         )?;
         llvm_verify_ms = result.verify_ms;
@@ -123,7 +122,6 @@ fn sample(
         Command::new(cc)
             .args(["-shared", "-Wl,-z,defs"])
             .arg(&object)
-            .arg(dir.join("bindings.o"))
             .arg("-o")
             .arg(&library),
     )?;
@@ -176,22 +174,6 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
         .arg("--version")
         .output()
         .map_err(|e| e.to_string())?;
-    // The workload includes the model's test-only ticket primitives. Compile
-    // their observer bindings once, shared by every backend/profile, and report
-    // that external C cost separately rather than hiding it in native timings.
-    fs::write(
-        dir.join("bindings.c"),
-        "void test_mint(void) {}\nvoid test_redeem(void) {}\n",
-    )
-    .map_err(|e| e.to_string())?;
-    let fixture_compile_ms = tool(
-        Command::new(&cc)
-            .args(["-std=c11", "-O2", "-fPIC", "-c"])
-            .arg(dir.join("bindings.c"))
-            .arg("-o")
-            .arg(dir.join("bindings.o")),
-    )?;
-    println!("test-only C bindings: {fixture_compile_ms:.2} ms once, shared by all samples");
     let mut results = Vec::new();
     println!(
         "backend    profile run   check    erase  prepare  codegen  LLVM verify  LLVM opt   object  C compile     link    total (ms)"
@@ -234,9 +216,9 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
         let line = json!({"schema":1, "date":output(root,"date",&["-u","+%Y-%m-%dT%H:%M:%SZ"]),
             "commit":format!("{commit}{}",if dirty { "+changes" } else { "" }), "note":crate::flag(args,"--note").unwrap_or_default(),
             "machine":{"cpu":cpu,"cores":std::thread::available_parallelism().map_or(1, usize::from)},
-            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":"19",
+            "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":proverb_backend_llvm::llvm_major()?.to_string(),
             "cc":cc.to_string_lossy(), "cc_version":String::from_utf8_lossy(&cc_version.stdout).lines().next().unwrap_or("unknown"),
-            "functions":functions, "units":units, "fixture_bindings_compile_ms":fixture_compile_ms, "artifact":"shared-library", "results":results});
+            "functions":functions, "units":units, "workload":"chapter13", "artifact":"shared-library", "results":results});
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)

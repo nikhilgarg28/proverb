@@ -1,0 +1,11 @@
+//~ question: Do terminal branch proofs use only their own facts and scope, and is it rejected when `learn(n); prove` is written as `prove`?
+//~ spec: logic.facts.flow
+
+use std::proof::Goal;
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    let known2: @(known(n)) = prove!(_) by |g: Goal| g.open(names!(known)).check();
+}
+ fn f(n: u32, choose: bool) -> () gives(@(known(n))) { if choose { learn(n); prove(known(n)); return; } else { prove(known(n)); return; } } //~ error[P0312]: cannot prove `(known(n))`

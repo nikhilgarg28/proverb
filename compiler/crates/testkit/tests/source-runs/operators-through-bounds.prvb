@@ -1,0 +1,85 @@
+//~ exit 42
+// An operator on a value of a generic type calls its operator trait's
+// member through the bound in scope (`ops.trait`); the bound of the
+// member is proved from the facts in scope. Each is checked here as
+// generic code: std's integer members do not have bodies yet.
+use std::proof::Goal;
+use std::logical::ModelOf;
+use std::ops::{Add, AddAssign, Assurance, Neg, Not, Shl};
+
+fn twice<T: Add<T, Output = T> + Copy>(x: T) -> T
+    needs(h: @(<T as Add<T>>::add_ok(x, x)))
+{
+    x + x
+}
+
+// the result is the member's: the bound's `Output`
+fn sum<T: Add<T, Output = u8> + Copy>(x: T) -> u8
+    needs(h: @(<T as Add<T>>::add_ok(x, x)))
+{
+    x + x
+}
+
+fn negate<T: Neg<Output = T>>(x: T) -> T needs(h: @(<T as Neg>::neg_ok(x))) { -x }
+
+fn flip<T: Not<Output = T>>(x: T) -> T needs(h: @(<T as Not>::not_ok(x))) { !x }
+
+fn shift<T: Shl<u32, Output = T>>(x: T) -> T needs(h: @(<T as Shl<u32>>::shl_ok(x, 1))) { x << 1u32 }
+
+fn bump<T: AddAssign<T> + Copy>(x: &mut T, y: T)
+    needs(h: @(<T as AddAssign<T>>::add_assign_ok(x, y)))
+{
+    x += y;
+}
+
+// the member call, with the bound passed by name (`ops.trait.forms`)
+fn named<T: Add<T, Output = T> + Copy>(x: T, h: @(<T as Add<T>>::add_ok(x, x))) -> T {
+    x.add(x) # {bound: h}
+}
+
+// The right operand selects both the output type and the proof obligation.
+fn small<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u32) -> u32
+    needs(h: @(<T as Add<u32>>::add_ok(x, y)))
+{
+    x + y
+}
+fn large<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u64) -> u64
+    needs(h: @(<T as Add<u64>>::add_ok(x, y)))
+{
+    x + y
+}
+
+// Execute a real operator body whose output differs from its receiver.
+// Forward its second postcondition by name.
+pub struct Flag { n: u32 }
+impl Not for Flag {
+    type Output = u32;
+    logic fn not_ok(a: ModelOf<Flag>) -> Prop { a.n === a.n }
+    logic fn not_value(a: ModelOf<Flag>) -> Nat { a.n }
+    fn not<A: Assurance>(self) -> (r: u32)
+        needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
+        gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
+    {
+        let ok: @(Self::not_ok(self)) = prove!(_) by |g: Goal| g.open(names!(Self::not_ok)).check();
+        let value: @(self.n === Self::not_value(self)) = prove!(_) by |g: Goal| g.open(names!(Self::not_value)).check();
+        self.n
+    }
+}
+fn read<T: Not<Output = u32>>(x: T) -> (answer: u32)
+    needs(h: @(<T as Not>::not_ok(x)))
+    gives(@(answer === <T as Not>::not_value(x)))
+{
+    let r # (_, value) = !x;
+    r # (value)
+}
+
+impl Flag {
+    fn execute() -> u32 {
+        let f = Flag { n: 42 };
+        let known: @(<Flag as Not>::not_ok(f)) = prove!(_) by |g: Goal| g.open(names!(<Flag as Not>::not_ok)).check();
+        let evidence = prove!(<Flag as Not>::not_ok(f));
+        read(f) # {h: evidence}
+    }
+}
+
+fn main() -> u32 { Flag::execute() }

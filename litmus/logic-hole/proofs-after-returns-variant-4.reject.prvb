@@ -1,0 +1,4 @@
+//~ question: Are proofs after declarations and returns still checked (`{ let h = (refl(x)` written as `prove(0 === 1` and `; }` removed)?
+//~ spec: core.sound.statement, logic.hole
+
+logic fn refl(n: Nat) -> @(n === n) { _ } fn f(x: u32) -> u32 { let ok: @(0 === 0) = _; return x; prove(0 === 1); } //~ error[P0255]: this statement is never reached

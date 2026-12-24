@@ -1,0 +1,18 @@
+//~ question: Is a relation that calls a helper logic fn accepted once its laws are proved?
+//~ spec: gen.std.logical.laws
+//~ rfc: 0084
+
+use std::proof::Goal;
+use std::logical::PartialEquiv;
+logic fn same_key(a: Nat, b: Nat) -> Prop { a === b }
+#[derive(Logical, Copy)]
+pub struct J { key: Nat }
+impl PartialEquiv for J {
+    logic fn equiv(a: J, b: J) -> Prop { same_key(a.key, b.key) }
+    logic fn symm(a: J, b: J, h: @(a == b)) -> @(b == a) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv, same_key))
+    }
+    logic fn trans(a: J, b: J, c: J, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv, same_key))
+    }
+}
