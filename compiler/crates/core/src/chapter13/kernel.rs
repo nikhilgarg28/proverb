@@ -28,12 +28,10 @@ use std::rc::Rc;
 
 /// How a field type refers to the preceding fields of its record.
 #[derive(Clone, Copy)]
-enum FieldScope<'a> {
+enum FieldScope {
     /// By [`field_name`].
     Named,
-    // Where the walk stands, for model readers under field binders.
-    // Composing an already shaped model only needs the field types.
-    Bound(Option<&'a Within<'a>>),
+    Bound,
     Snapshot(Tm),
 }
 
@@ -1146,6 +1144,23 @@ pub fn slot_trait(i: &str, n: usize) -> String {
     }
 }
 
+/// Where a walk stands that asks what a type argument's variables are
+/// (`Kernel.varTerms`): its snapshot and model types are those `at` gives,
+/// its model function the one composed from `read`.
+#[derive(Clone, Copy)]
+pub(super) struct Walk<'a> {
+    read: &'a Within<'a>,
+    at: &'a Within<'a>,
+}
+
+impl Walk<'_> {
+    /// Outside every type.
+    pub(super) const TOP: Walk<'static> = Walk {
+        read: &Within::TOP,
+        at: &Within::TOP,
+    };
+}
+
 /// The logical variable for the bound `a: I`.
 pub fn dict_name(a: &str, i: &str) -> String {
     format!("{a}::{i}")
@@ -1570,14 +1585,6 @@ struct Declarations<'p> {
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
-/// How a type argument is read by the logical part of a declaration.
-struct ArgImages<'a> {
-    /// Its snapshot, which its own name stands for.
-    snapshot: &'a dyn Fn(&mut Store, &Ty) -> Tm,
-    /// Its model, which `ModelOf` of it stands for.
-    model: &'a dyn Fn(&mut Store, &Ty) -> Tm,
-}
-
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1596,6 +1603,9 @@ pub struct Kernel<'p> {
     /// Whether each struct or enum a walk met inside itself mentions itself
     /// in its declaration ([`Within::fields_of`]).
     recursive: Rc<RefCell<std::collections::HashMap<String, bool>>>,
+    /// Whether each struct or enum asked about has its own model or holds a
+    /// value that does ([`Kernel::declares_own`]).
+    own_inside: Rc<RefCell<std::collections::HashMap<String, bool>>>,
     /// Each implementation's head as the kernel spells its image, its
     /// parameters free, by the implementation's index, found when the
     /// search first reads a logical type by them ([`Kernel::logical_witness`]).
@@ -3108,6 +3118,7 @@ impl<'p> Kernel<'p> {
             signature_reads: None,
             held: Rc::default(),
             recursive: Rc::default(),
+            own_inside: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
@@ -3177,6 +3188,7 @@ impl<'p> Kernel<'p> {
             signature_reads: None,
             held: Rc::default(),
             recursive: Rc::default(),
+            own_inside: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
@@ -3194,6 +3206,7 @@ impl<'p> Kernel<'p> {
             signature_reads: self.signature_reads.clone(),
             held: Rc::clone(&self.held),
             recursive: Rc::clone(&self.recursive),
+            own_inside: Rc::clone(&self.own_inside),
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
@@ -3309,7 +3322,7 @@ impl<'p> Kernel<'p> {
             renamed = (ts, ps);
             (types, params) = (&renamed.0, &renamed.1);
         }
-        let mut s = self.type_terms(st, &|st, t| self.image(st, t), types, params, true);
+        let mut s = self.type_terms(st, Walk::TOP, types, params, true);
         s.extend(indices.iter().cloned());
         for (x, y) in &captured {
             if !sig.type_params.iter().any(|q| q.name == *x) {
@@ -3462,12 +3475,12 @@ impl<'p> Kernel<'p> {
     /// witness of the implementation that applies, with its parameters'
     /// logical variables replaced as [`Self::type_terms`] gives them and
     /// its indices as `T` and `args` fix them (`Kernel.witnessOf`,
-    /// `core.check.trait`).
+    /// `core.check.trait`). A witness can name any of a parameter's
+    /// variables.
     pub(super) fn witness_of(
         &self,
         st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
-        models: bool,
+        walk: Walk<'_>,
         t: &Ty,
         i: &str,
         args: &[Ty],
@@ -3495,11 +3508,7 @@ impl<'p> Kernel<'p> {
                     super::typeid::typed_key(&model_name(a), super::tree::var(&dict_name(a, slot)))
                 };
                 let k = super::typeid::type_id_of(&dict, t)?;
-                let me = if models {
-                    self.model_image(st, t)
-                } else {
-                    image(st, t)
-                };
+                let me = self.model_image_within(st, walk.at, t);
                 let k = super::tree::id(st, &k);
                 let ctor = mk::c(st, "Typed.interface.mk", &[]);
                 Some(mk::apps(st, ctor, [me, k]))
@@ -3509,7 +3518,7 @@ impl<'p> Kernel<'p> {
                 if sigma.is_empty() && iota.is_empty() {
                     return Some(m.witness);
                 }
-                let mut terms = self.type_terms(st, image, &sigma, &m.type_params, models);
+                let mut terms = self.type_terms(st, walk, &sigma, &m.type_params, true);
                 terms.extend(iota);
                 Some(m.witness.subst(st, &terms))
             }
@@ -3526,8 +3535,7 @@ impl<'p> Kernel<'p> {
 
     pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
         let t = self.ty_of_image(st, x, i, FUEL);
-        let image = |st: &mut Store, u: &Ty| self.image(st, u);
-        self.witness_of(st, &image, true, &t, i, &[])
+        self.witness_of(st, Walk::TOP, &t, i, &[])
     }
 
     /// The logical type `x`, as the kernel spells it, as programs write it:
@@ -3613,10 +3621,6 @@ impl<'p> Kernel<'p> {
     }
 
     /// Type arguments as terms for the logical variables of the type
-    /// parameters `params`: each one's snapshot type, by `image`, and its
-    /// dictionary and associated types for each bound it brings
-    /// (`Kernel.typeTerms`).
-    /// Type arguments as terms for the logical variables of the type
     /// parameters `params` (`Kernel.typeTermsWith`): snapshot types, and with
     /// `models` model types and model functions (`Kernel.typeModelTerms`),
     /// for each parameter and each associated type of a bound it brings;
@@ -3626,16 +3630,17 @@ impl<'p> Kernel<'p> {
     fn type_terms(
         &self,
         st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
+        walk: Walk<'_>,
         types: &[(String, Ty)],
         params: &[TyParam],
         models: bool,
     ) -> Vec<(String, Tm)> {
+        let Walk { read, at } = walk;
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
-            out.push((v.clone(), image(st, t)));
+            out.push((v.clone(), self.image_within(st, at, t)));
             if models {
-                out.push((model_name(&v), self.model_image(st, t)));
-                out.push((model_fn_name(&v), self.model_fn(st, t)));
+                out.push((model_name(&v), self.model_image_within(st, at, t)));
+                out.push((model_fn_name(&v), self.model_fn_within(st, read, at, t)));
             }
             out.push((layout_name(&v), self.layout(st, t)));
         };
@@ -3648,10 +3653,8 @@ impl<'p> Kernel<'p> {
             for (key, formal) in self.impls().bound_slots(st, q) {
                 let b = formal.subst(types);
                 let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
-                let (Some(tr), Some(w)) = (
-                    tr,
-                    self.witness_of(st, image, models, t, &b.r#trait, &b.args),
-                ) else {
+                let (Some(tr), Some(w)) = (tr, self.witness_of(st, walk, t, &b.r#trait, &b.args))
+                else {
                     continue;
                 };
                 out.push((dict_name(a, &key), w));
@@ -3663,9 +3666,9 @@ impl<'p> Kernel<'p> {
                         .iter()
                         .map(|u| {
                             if models {
-                                self.model_image(st, u)
+                                self.model_image_within(st, at, u)
                             } else {
-                                image(st, u)
+                                self.image_within(st, at, u)
                             }
                         })
                         .collect();
@@ -3752,7 +3755,7 @@ impl<'p> Kernel<'p> {
         types: &[(String, Ty)],
         params: &[TyParam],
     ) -> Vec<(String, Tm)> {
-        self.type_terms(st, &|st, t| self.image(st, t), types, params, true)
+        self.type_terms(st, Walk::TOP, types, params, true)
     }
 
     /// The fields of `d` at type arguments and indices
@@ -3763,11 +3766,11 @@ impl<'p> Kernel<'p> {
     fn fields_at(
         &self,
         st: &mut Store,
-        images: ArgImages,
+        walk: Walk<'_>,
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
-        scope: FieldScope<'_>,
+        scope: FieldScope,
     ) -> Option<Vec<(String, Ty)>> {
         let sigma: Vec<(String, Ty)> = d
             .type_params
@@ -3787,24 +3790,18 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let types = sigma;
-        let mut s = self.type_terms(st, images.snapshot, &types, &d.type_params, false);
+        let mut s = self.type_terms(st, walk, &types, &d.type_params, false);
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
-            let m = (images.model)(st, t);
+            let m = self.model_image_within(st, walk.at, t);
             s.push((model_name(a), m));
             // An opened field can call a generic logic function in its
             // index. Supply the actual model function, even when the
             // caller has a parameter with the same name as the formal.
-            let at = match scope {
-                FieldScope::Bound(at) => at,
-                _ => Some(&Within::TOP),
-            };
-            if let Some(at) = at {
-                let reader = model_fn_name(a);
-                if d.fields.iter().any(|(_, ty)| ty.mentions(st, &reader)) {
-                    s.push((reader, self.model_fn_within(st, &Within::TOP, at, t)));
-                }
+            let reader = model_fn_name(a);
+            if d.fields.iter().any(|(_, ty)| ty.mentions(st, &reader)) {
+                s.push((reader, self.model_fn_within(st, walk.read, walk.at, t)));
             }
         }
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
@@ -3822,7 +3819,7 @@ impl<'p> Kernel<'p> {
                     let ty = t.subst(st, &types, &s);
                     (ty, Some(self.part(st, &root, &RProj::Field(f.clone()))))
                 }
-                FieldScope::Bound(_) => {
+                FieldScope::Bound => {
                     let lifted: Vec<(String, Tm)> = s
                         .iter()
                         .map(|(x, v)| (x.clone(), super::terms::shift(st, *v, j as u32)))
@@ -3842,7 +3839,7 @@ impl<'p> Kernel<'p> {
     fn variants_at(
         &self,
         st: &mut Store,
-        image: &dyn Fn(&mut Store, &Ty) -> Tm,
+        walk: Walk<'_>,
         d: &super::EnumDecl,
         types: &[Ty],
     ) -> Option<Vec<(String, Vec<Ty>)>> {
@@ -3863,7 +3860,7 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let types = sigma;
-        let s = self.type_terms(st, image, &types, &d.type_params, false);
+        let s = self.type_terms(st, walk, &types, &d.type_params, false);
         Some(
             d.variants
                 .iter()
@@ -3945,12 +3942,12 @@ impl<'p> Kernel<'p> {
                 indices,
             } if at.fuel > 0 => {
                 let next = &at.fields_of(t, name, || self.is_recursive(name))?;
-                let image = |st: &mut Store, t: &Ty| {
-                    let s = self.shape_within(st, next, t);
-                    Shape::as_type(st, s)
+                let walk = Walk {
+                    read: &Within::TOP,
+                    at: next,
                 };
                 if let Some(e) = self.program.enums.iter().find(|d| &d.name == name) {
-                    let vs = self.variants_at(st, &image, e, args)?;
+                    let vs = self.variants_at(st, walk, e, args)?;
                     let mut variants = vec![];
                     for (v, us) in &vs {
                         let ps = us
@@ -3963,17 +3960,9 @@ impl<'p> Kernel<'p> {
                     return Some(mk::enum_shape(st, name, &variants));
                 }
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                let model = |st: &mut Store, t: &Ty| match self.model_within(st, next, t) {
-                    Some(m) => m,
-                    None => image(st, t),
-                };
                 let d = &fields_bound(st, d);
-                let images = ArgImages {
-                    snapshot: &image,
-                    model: &model,
-                };
-                let fields =
-                    self.fields_at(st, images, d, args, indices, FieldScope::Bound(Some(next)))?;
+                let bound = FieldScope::Bound;
+                let fields = self.fields_at(st, walk, d, args, indices, bound)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -4250,21 +4239,33 @@ impl<'p> Kernel<'p> {
         Some(&own.r#fn)
     }
 
-    // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
-    // cannot recover the model function of a nested type argument.
-    fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
-        let Ty::Named { name, args, .. } = ty else {
-            return false;
-        };
-        fuel != 0
-            && (self
-                .program
-                .structs
-                .iter()
-                .any(|d| d.name == *name && d.own.is_some())
-                || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
+    /// Whether a value of type `ty` holds one of a struct with its own
+    /// model, in a field or an element at any depth (`Program.holdsOwn`).
+    fn holds_own(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Named { name, args, .. } => {
+                self.declares_own(name) || args.iter().any(|u| self.holds_own(u))
+            }
+            Ty::Tuple { elems, .. } => elems.iter().any(|u| self.holds_own(u)),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => self.holds_own(elem),
+            _ => false,
+        }
     }
 
+    /// `holds_own` of the struct or enum `name`, whatever its arguments.
+    fn declares_own(&self, name: &str) -> bool {
+        if let Some(own) = self.own_inside.borrow().get(name) {
+            return *own;
+        }
+        let own = super::founded::declares_own(self.program, name);
+        self.own_inside.borrow_mut().insert(name.to_string(), own);
+        own
+    }
+
+    /// The model function of a struct or enum that holds a value whose
+    /// model is not read from its snapshot alone, such as one of a struct
+    /// with its own model: its model's constructor at the model of each
+    /// field (`composedModel`).
     fn composed_model(
         &self,
         st: &mut Store,
@@ -4280,23 +4281,22 @@ impl<'p> Kernel<'p> {
         else {
             return None;
         };
-        if !args.iter().any(|u| self.has_own_arg(FUEL, u)) {
+        if !self.holds_own(ty) {
             return None;
         }
         let s = self.shape_within(st, at, ty)?;
         let domain = mk::shape_ty(st, s);
         let args_m = self.model_args(st, at, args)?;
         let value = mk::bound(st, 0);
-        let image = |st: &mut Store, u: &Ty| self.image_within(st, at, u);
+        let walks = Walk { read: walk, at };
         let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
             let m = e.model.as_ref()?;
             let mut arms = vec![];
-            for (v, us) in self.variants_at(st, &image, e, args)? {
+            for (v, us) in self.variants_at(st, walks, e, args)? {
                 let mut parts = args_m.clone();
                 for (i, u) in us.iter().rev().enumerate().rev() {
-                    let f = self.model_fn_within(st, walk, at, u);
                     let x = mk::bound(st, i as u32);
-                    parts.push(app(st, f, x));
+                    parts.push(self.model_at(st, walk, at, u, x));
                 }
                 let ctor = c(st, &format!("{m}.{v}"), &[]);
                 let mut arm = apps(st, ctor, parts);
@@ -4313,24 +4313,45 @@ impl<'p> Kernel<'p> {
         } else {
             let d = self.program.structs.iter().find(|d| d.name == *name)?;
             let m = d.model.as_ref()?;
-            let model = |st: &mut Store, u: &Ty| self.model_image_within(st, at, u);
-            let bound = fields_bound(st, d);
-            let images = ArgImages {
-                snapshot: &image,
-                model: &model,
-            };
-            let fields =
-                self.fields_at(st, images, &bound, args, indices, FieldScope::Bound(None))?;
+            let d = &fields_bound(st, d);
+            let fields = self.fields_at(st, walks, d, args, indices, FieldScope::Bound)?;
             let mut parts = args_m;
-            for (name, u) in fields {
-                let f = self.model_fn_within(st, walk, at, &u);
-                let x = mk::field(st, value, &name);
-                parts.push(app(st, f, x));
+            for (j, (name, u)) in fields.iter().enumerate() {
+                if d.proofs.contains(name) {
+                    continue;
+                }
+                // a field before it, which its type names by its binder, is
+                // that field of the value
+                let before = &fields[..j];
+                let u = u.map_free(st, 0, &mut |st, i, depth| match before
+                    .len()
+                    .checked_sub(i as usize + 1)
+                {
+                    Some(k) => {
+                        let x = mk::bound(st, depth);
+                        mk::field(st, x, &before[k].0)
+                    }
+                    None => mk::bound(st, i - before.len() as u32 + 1 + depth),
+                });
+                let x = mk::field(st, value, name);
+                parts.push(self.model_at(st, walk, at, &u, x));
             }
             let ctor = c(st, &format!("{m}.mk"), &[]);
             apps(st, ctor, parts)
         };
         Some(mk::lam(st, domain, body))
+    }
+
+    /// The model of `x`, a snapshot of a value of the type `t`.
+    fn model_at(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty, x: Tm) -> Tm {
+        if matches!(t, Ty::Named { .. }) && !self.holds_own(t) {
+            return match self.model_within(st, at, t) {
+                Some(m) => mk::model(st, x, m),
+                None => x,
+            };
+        }
+        let f = self.model_fn_within(st, walk, at, t);
+        app(st, f, x)
     }
 
     fn model_fn_within(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
@@ -4465,17 +4486,7 @@ impl<'p> Kernel<'p> {
                 indices,
             } => {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                self.fields_at(
-                    st,
-                    ArgImages {
-                        snapshot: &|st, t| self.image(st, t),
-                        model: &|st, t| self.model_image(st, t),
-                    },
-                    d,
-                    args,
-                    indices,
-                    FieldScope::Snapshot(root),
-                )
+                self.fields_at(st, Walk::TOP, d, args, indices, FieldScope::Snapshot(root))
             }
             Ty::Tuple { elems, .. } => Some(
                 elems
@@ -4509,17 +4520,7 @@ impl<'p> Kernel<'p> {
                 indices,
             } => {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                self.fields_at(
-                    st,
-                    ArgImages {
-                        snapshot: &|st, t| self.image(st, t),
-                        model: &|st, t| self.model_image(st, t),
-                    },
-                    d,
-                    args,
-                    indices,
-                    FieldScope::Named,
-                )
+                self.fields_at(st, Walk::TOP, d, args, indices, FieldScope::Named)
             }
             _ => None,
         }
@@ -5053,7 +5054,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn terms_of(&self, st: &mut Store, s: &Inst) -> Vec<(String, Tm)> {
-        let mut out = self.type_terms(st, &|st, t| self.image(st, t), &s.types, &s.params, true);
+        let mut out = self.type_terms(st, Walk::TOP, &s.types, &s.params, true);
         out.extend(s.terms.iter().cloned());
         out
     }
@@ -6050,7 +6051,7 @@ impl<'p> Kernel<'p> {
                     .enums
                     .iter()
                     .find(|d| &d.name == name && !d.union)?;
-                self.variants_at(st, &|st, t| self.image(st, t), e, args)
+                self.variants_at(st, Walk::TOP, e, args)
             }
             _ => None,
         }
@@ -6065,7 +6066,7 @@ impl<'p> Kernel<'p> {
                     .enums
                     .iter()
                     .find(|d| &d.name == name && d.union)?;
-                self.variants_at(st, &|st, t| self.image(st, t), e, args)
+                self.variants_at(st, Walk::TOP, e, args)
             }
             _ => None,
         }

@@ -125,7 +125,7 @@ def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List
   | .never => some []
   | .named n ts _ => do
     let d ← P.enums.find? (·.name == n)
-    d.variantsAt P (image P) ts
+    d.variantsAt P (image P) (modelImage P) (modelFn P) ts
   | _ => none
 
 /-- The number of cells of a value P of a sized type. -/

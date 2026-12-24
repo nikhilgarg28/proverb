@@ -393,6 +393,30 @@ fn main() -> u32 needs(Heap, Abort) {
 }
 
 #[test]
+fn a_generic_member_calls_what_its_bounds_supertrait_gives() {
+    assert_source_returns_42(include_str!(
+        "source-runs/generic-member-of-bounded-trait.prvb"
+    ));
+}
+
+#[test]
+fn a_member_of_a_generic_implementation_gives_a_result_with_its_proof() {
+    assert_source_returns_42(include_str!(
+        "source-runs/dependent-result-of-generic-impl.prvb"
+    ));
+}
+
+#[test]
+fn a_field_names_what_meets_a_bound_at_the_arguments_own_arguments() {
+    assert_source_returns_42(include_str!("source-runs/bounded-argument-in-field.prvb"));
+}
+
+#[test]
+fn a_list_keeps_the_facts_of_values_that_hold_one_with_its_own_model() {
+    assert_source_returns_42(include_str!("source-runs/own-model-in-fields.prvb"));
+}
+
+#[test]
 fn moving_nested_boxes_through_vec_growth_preserves_the_first_value() {
     assert_source_returns_42(include_str!("source-runs/nested-vec-growth.prvb"));
 }
