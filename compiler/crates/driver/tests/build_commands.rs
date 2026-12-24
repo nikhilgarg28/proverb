@@ -9177,6 +9177,12 @@ fn proof_strategy_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 69);
 }
 
+/// The examples of arrays lent whole (RFC 0106), each checked the same way.
+#[test]
+fn whole_view_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
+}
+
 /// Strategies over the members of traits and of types. With one arm of
 /// `join` wrong, what follows from it is no longer found, and the error
 /// says what was tried and what was known.
