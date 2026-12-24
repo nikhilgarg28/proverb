@@ -1,10 +1,11 @@
 {
   "question": "On x86-64, does a parameter of type `&mut Gpr` take any general register, a different one at each call?",
   "spec": [
-    "asm.reg",
     "asm.fn",
-    "syntax.fn",
+    "asm.fn.call",
     "asm.operand.order",
+    "asm.reg",
+    "syntax.fn",
     "values.exclusive.extent"
   ],
   "rfc": "0121",

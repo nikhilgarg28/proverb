@@ -3,7 +3,8 @@
   "spec": [
     "asm.code",
     "asm.fn",
-    "asm.flow"
+    "asm.flow",
+    "asm.fn.call"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

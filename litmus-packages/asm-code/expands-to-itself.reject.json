@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, may an `asm fn` call itself?",
+  "question": "On x86-64, may the body of an `asm fn` have an `inline` call of itself?",
   "spec": [
     "asm.fn.expand"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, sub};\nasm x86_64 fn f(d: &mut Gpr)\n    needs(g: &mut Flags, @(matches!(d, Set(_))))\n{\n    sub(&mut d, 1);\n    if !equal() { f(&mut d); }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, sub};\nasm x86_64 fn f(d: &mut Gpr)\n    needs(g: &mut Flags, @(matches!(d, Set(_))))\n{\n    sub(&mut d, 1);\n    if !equal() { inline f(&mut d); }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

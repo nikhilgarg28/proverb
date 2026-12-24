@@ -19,6 +19,7 @@ r[syntax.asm]
 asm-block   = `asm` name `{` statement* expr? part* `}`
 part        = attr* lifetime parameters? needs? block
             | lifetime `[` name `]` parameters? needs? `=` `[` target,* `]` `;`
+asm-call    = `inline`? call
 jump        = `jump` lifetime (`[` expr `]`)? args? hints? (`using` expr)? `;`
 target      = lifetime args? hints?
 function    = (`trusted` string)? (`logic` | `extern` | `asm` name)? `fn` ..
@@ -35,8 +36,8 @@ keyword in asm code only.
 r[asm.code]
 The parts of asm code that run are these and no others:
 
-- a call of an `asm fn`, as a statement or as `let () # (h) = f(..);`, which names what
-  it proves (`fn.contract.explicit`);
+- a call of an `asm fn`, `f(..)` or `inline f(..)`, as a statement or as `let () # (h) = f(..);`,
+  which names what it proves (`fn.contract.explicit`);
 - a move into a register by `set`, or out of one into a frame place (`asm.move`);
 - a declaration of stack data (`asm.stack`);
 - `let a = &p;` and `let a = &mut p;` for a register `p`, which name it (`values.alias`) and emit
@@ -293,7 +294,8 @@ memory operand of an instruction.
 
 r[asm.stack]
 `let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow, declares stack data:
-room in the frame of the function that contains the asm code, aligned for `T`. It emits nothing.
+room in the frame of the function that contains the asm code, or of a copy of an `asm fn`
+(`asm.fn.call`), aligned for `T`. It emits nothing.
 `let mut s: T = e;`, or without `mut`, also stores `e`, which is a read of a register, or a constant
 that the architecture stores without another register.
 
@@ -408,19 +410,60 @@ let d = &rdx;
 mul(rcx);                   // reject: `mul` changes rdx, which `d` holds by `&`
 ```
 
+r[asm.fn.call]
+In asm code a call `f(..)` of an `asm fn` that has a body is one call instruction, `call` or `bl`.
+It goes to a copy of the body. The caller knows of it what the signature says, and the same of
+`inline f(..)` (`asm.fn.expand`), so no proof depends on which of the two a call is, but for `x30`
+below. An `asm fn` may reach itself by such calls.
+
+The compiler makes one copy for each choice of type and const arguments, of registers, and of the
+addresses of `Mem` arguments, as it makes one of a generic function for each choice of types. The
+copy uses the registers that the call names. The call moves nothing and saves nothing.
+
+Where a path ends the body, by `return` or at its end, the copy has `ret`. An `if c { return; }`
+jumps to the last of these. The stack data of a copy lies in a frame of its own. The compiler makes
+room for it before the first instruction and gives it back before each `ret`, with instructions that
+change no flag and no register that asm code can name.
+
+A frame place of the caller lies elsewhere for the copy. So a `Mem` argument whose address has one
+as its base, or is one, is an error that names both ways out: `inline`, or its address in a
+register.
+
+On aarch64 the instruction writes the return address into `x30`. So a call there takes `x30` as if
+the function called listed an entry `&mut X30` in its `needs`: an `asm fn` that makes such a call
+lists it too, and after the call nothing is known of `x30`. If the function called does list
+`&mut X30`, it is the same entry, and its copy keeps the return address in its frame. The call is
+an error where a condition of its signature is about that entry, or the entry is `&X30`. The
+compiler places copies so that the linker needs no code of its own between a call and a copy, which
+could change `x16` and `x17`.
+
+```
+asm x86_64 {
+    rdi.set(s.ptr().addr());
+    fill(rdi.mem(&mut s), &rcx);       // accept: a call
+    fill(&mut s, &rcx);                // reject: `s` is in the frame of this function
+    inline fill(&mut s, &rcx);         // accept: the body stands here
+}
+```
+
 r[asm.fn.expand]
-A call of an `asm fn` stands for its body: the body's instructions are placed where the call is,
-with the call's registers and places in place of the parameters. There is no call instruction, no
-frame and no copy, so it takes no inlining hint. Its stack data is in the frame of the function that
-contains the asm code.
+`inline f(..)`, for an `asm fn` `f` that has a body, stands for the body: its instructions are placed
+where the call is, with the call's registers and places in place of the parameters. There is no call
+instruction and no frame, and the stack data of `f` is in the frame around the call. `inline` is
+about this one call. The calls in the body of `f` are what they are there.
 
-An `asm fn` whose body calls itself is an error. One that would expand to itself through others
-has no code, so a program that calls it is refused when its code is made.
+`inline` is a word of asm code only, and stands only before a call. An instruction is itself in any
+case, so `inline` before one is an error. An `asm fn` takes no hint on inlining, since each call
+says it.
 
-A call that satisfies the signature fails in the expansion only where it could not be known at the
-declaration: a place or a static too far off, or a jump too long, for the instruction (`asm.exact`),
-and an address with a const parameter in it (`asm.mem.address`). The error names the call and the
-instruction.
+An `asm fn` whose body has an `inline` call of itself is an error. One that would expand to itself
+through others has no code, so a program that calls it is refused when its code is made.
+
+A call that satisfies the signature fails when the copy or the expansion is made only where it could
+not be known at the declaration: a place or a static too far off, or a jump too long, for the
+instruction (`asm.exact`), an address with a const parameter in it (`asm.mem.address`), and a `Mem`
+parameter that the body hands to a call and that is a frame place there. The error names the call
+and the instruction.
 
 ## Operands
 
@@ -816,16 +859,18 @@ They run where the loop is entered and not between its rounds.
 
 r[asm.flow.out-of-line]
 `#[out_of_line]` before an `if` without `else` in asm code places its body behind the code of the
-function that contains the asm code: a jump there if `c`, and at the body's end a jump back. It
-takes the place of the rows of `asm.flow` for this `if`. Several such bodies stand in the order of
-their `if`s, and one inside another after it. No optimization hint (the hints RFC, PR 366) may stand
-in asm code, since a hint is a preference and here every place is fixed.
+function, or of the copy (`asm.fn.call`), that contains the asm code: a jump there if `c`, and at
+the body's end a jump back. It takes the place of the rows of `asm.flow` for this `if`. Several such
+bodies stand in the order of their `if`s, and one inside another after it. No optimization hint (the
+hints RFC, PR 366) may stand in asm code, since a hint is a preference and here every place is
+fixed.
 
 ## What is guaranteed
 
 r[asm.exact]
 From the first instruction of a block to its last, the machine code has the instructions that the
-block and its expansions name, with their operands and in their order, the jumps and places of
+block and its expansions name, with their operands and in their order, one call instruction for each
+call that is not `inline` (`asm.fn.call`), the jumps and places of
 `asm.flow`, `asm.flow.out-of-line`, `asm.label.code` and `asm.label.table`, the padding of
 `asm.flow.align`, and the moves of `asm.move` that stand between them. The compiler adds no other,
 and replaces, merges, reorders and drops none. The assembler may choose among the encodings of one
@@ -833,7 +878,10 @@ instruction that have the same operands in the same places. Where the machine ha
 what is written, as for a frame place too far from the stack pointer or a jump too long, the program
 is refused and the error names the instruction.
 
-Before the first and after the last instruction the compiler places what the
+The same holds of a copy from its first instruction to its last, but for its `ret`s and the
+instructions for its frame that `asm.fn.call` describes.
+
+Before the first and after the last instruction of a block the compiler places what the
 surrounding code needs: moves in and out, saved registers, the frame, and state that
 an instruction set asks to be reset before other code runs, such as `vzeroupper`.
 
@@ -894,10 +942,10 @@ No instruction is declared that
 
 Accepting the RFC changes these rules in their own chapters:
 
-- `syntax.lex.names`: `asm` joins the keywords, and `jump` in asm code. `syntax.lex.contextual`:
-  `needs` is a word after a part's label and parameters too. `syntax.fn`: the productions of
-  `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a statement may be a
-  `jump`.
+- `syntax.lex.names`: `asm` joins the keywords, and `jump` and `inline` in asm code.
+  `syntax.lex.contextual`: `needs` is a word after a part's label and parameters too. `syntax.fn`:
+  the productions of `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a
+  statement may be a `jump`.
 - `cfg.helpers`, in all code: "An `if` expression in a body whose test is `cfg!(p)`, or a chain of
   `&&` that begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is
   false, it is its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if`

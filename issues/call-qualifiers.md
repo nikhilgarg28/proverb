@@ -38,6 +38,8 @@ with three states, written in C with labels, took about 13% less time than as a 
 
 ### `inline f(..)`
 
+RFC 0121 has this word before the call of an `asm fn`, in asm code. This is about all other calls.
+
 The body of the function is copied to this call, and other calls of it stay as they are. A caller
 knows that a call stands in a hot loop, and the author of the function does not. The hints RFC (PR
 366) sets inlining for all calls of a function, and as advice. The word is about one call: not about
@@ -68,4 +70,5 @@ Raised with RFC 0121, whose labels take arguments that only proofs see. The owne
 those to asm code, and to look at tail calls in an RFC of their own.
 
 The owner asked whether `inline` should be offered before a call, and agreed to plan it with `jump`
-in one later RFC.
+in one later RFC. The owner then moved `inline` in asm code into RFC 0121, "and figure out if we
+want to bring it out to other functions later or not".
