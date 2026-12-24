@@ -240,6 +240,7 @@ impl B {
             })
             .collect();
         t::TypedDecl {
+            type_impls: Vec::new(),
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
@@ -661,6 +662,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         public: true,
     };
     let p = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -692,6 +694,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let i32 = b.i32();
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1179,6 +1182,7 @@ fn generic_opt() -> t::TypedDecl {
     let tp = b.ty(t::Ty::Param("T".into()));
     let opt = b.path("app::Opt");
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1282,6 +1286,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         logical: false,
     };
     let st = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1493,6 +1498,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         logical: false,
     };
     let st = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1563,6 +1569,7 @@ fn generic_choice() -> t::TypedDecl {
         ("Neither".into(), vec![]),
     ];
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1838,6 +1845,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let me = b.path("app::Size");
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1868,6 +1876,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let i32 = b.i32();
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1922,6 +1931,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let point = b.adt("app::Point");
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -1940,6 +1950,8 @@ fn a_trait_and_its_implementation_reach_core() {
             wheres: vec![],
             where_impls: vec![],
             super_impls: vec![],
+            assoc_impls: vec![],
+            member_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: size_trait,
@@ -1972,9 +1984,18 @@ fn a_trait_and_its_implementation_reach_core() {
             place: Box::new(place),
         },
     );
+    let me = b.path("app::impl#1");
     let mut call = b.call("app::Size::size", i32, vec![arg]);
     if let K::Call { callee, .. } = &mut call.kind {
         callee.types = vec![point];
+        // the type checker's choice, which elaboration writes as evidence
+        // (`elab.evidence`)
+        callee.impls = vec![t::ImplRef::Impl {
+            path: me,
+            args: vec![],
+            indices: vec![],
+            impls: vec![],
+        }];
     }
     let body = b.block(i32, vec![], Some(call));
     decls.push(b.func("app::use_it", vec![(p, t::Mode::Val)], i32, body));
@@ -2404,6 +2425,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let me = b.path("app::Eqish");
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2436,6 +2458,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let eqish = b.path("app::Eqish");
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -2454,6 +2477,8 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             wheres: vec![],
             where_impls: vec![],
             super_impls: vec![],
+            assoc_impls: vec![],
+            member_impls: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: eqish,
@@ -3112,6 +3137,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         )
     };
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3381,6 +3407,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         public: true,
     };
     let decl = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3470,6 +3497,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     let credits = b.adt("app::Credits");
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
@@ -3556,6 +3584,7 @@ fn nats_decl() -> t::TypedDecl {
         public: true,
     };
     t::TypedDecl {
+        type_impls: Vec::new(),
         lang: None,
         langs: vec![],
         opened_bodies: vec![],

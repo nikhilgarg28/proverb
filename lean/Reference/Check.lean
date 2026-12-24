@@ -2631,6 +2631,28 @@ partial def propTypes (path : Nat) (key : String) (of : PropDecl) : B (Array Ty)
         return itself
   return types
 
+/-- The witnesses `values` of the arm `arm` of `decl`, built at `built`. -/
+partial def armWitnesses (built : Nat) (decl : PropDecl) (arm : PropArm) (values : Array Nat) : B Unit := do
+  let f ← file
+  let types ← instantiate decl.generics
+  logical do
+    if values.size != arm.witnesses.size then
+      report "P0201" ((f.child built "Args").getD built)
+    for (a, (_, t)) in values.zip arm.witnesses do let _ ← expr a (some (t.subst types))
+    for a in values.extract arm.witnesses.size values.size do
+      let t ← expr a none
+      let _ ← unify t .unknown
+
+/-- `P::Arm` or `P::Arm(e, ..)` at `built` with no `@` after it: the proof
+of the condition is always written (`logic.prop.build`). None where `d` is no
+arm of a proposition. -/
+partial def armWithoutProof (built : Nat) (d : RDef) (values : Array Nat) : B (Option Ty) := do
+  let some (_, of, i) ← armNamed d | return none
+  let some arm := (of.arms.getD #[])[i]? | return none
+  armWitnesses built of arm values
+  report "P0293" built
+  return some .proof
+
 /-- `P::Arm(e, ..) @ h` and `P::Arm(e, ..) @ (h1, .., hn)`: a proof of `P`
 from the arm's witnesses and the proof of its condition, or one proof for
 each of its parts (`logic.prop.build`). -/
@@ -2648,19 +2670,13 @@ partial def buildProof (n : Nat) : B Ty := do
     if d != .unresolved then report "P0200" built
     return .proof
   let some arm := (of.arms.getD #[])[i]? | return .proof
-  let types ← instantiate of.generics
   -- `@ h` names a proof
   if let some h := ((f.children n).toList.dropWhile (f.kind · != "At")).find? (f.kind · == "Ident") then
     if let .loc d _ ← nameOf h then
       if let some l := (← get).locals[d]? then expect h l.ty (some .proof)
   let proofs := ((f.child n "Args").map f.nodes).getD #[]
+  armWitnesses built of arm given
   logical do
-    if given.size != arm.witnesses.size then
-      report "P0201" ((f.child built "Args").getD built)
-    for (a, (_, t)) in given.zip arm.witnesses do let _ ← expr a (some (t.subst types))
-    for a in given.extract arm.witnesses.size given.size do
-      let t ← expr a none
-      let _ ← unify t .unknown
     for h in proofs do let _ ← expr h (some .proof)
   if proofs.size > 1 && proofs.size != arm.parts then report "P0293" ((f.child n "Args").getD n)
   return .proof
@@ -3135,7 +3151,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         report "P0209" last
         return .error
       | none => return .unknown
-    | none => return .unknown
+    | none => return (← armWithoutProof n (.variant key v) #[]).getD .unknown
   -- the propositions `False` and `True`
   | .planned "logical" "False" | .planned "logical" "True" => return .prop
   | .builtin "prim" _ | .selfType =>
@@ -4557,6 +4573,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         let t := match model, mexp with
           | some _, some e => e
           | _, _ => Ty.adt key vs.toList
+        expect n t exp
+        return t
+      let given := ((f.child n "Args").map f.nodes).getD #[]
+      if let some t ← armWithoutProof n (.variant key v) given then
         expect n t exp
         return t
     | .member =>

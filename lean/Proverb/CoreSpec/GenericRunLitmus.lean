@@ -28,12 +28,12 @@ def int (value : Int) (width : Nat) (signed : Bool) : Operand KTm KTy :=
   .const (.int value width signed false)
 
 /-- `struct GPair<T> { a: T, b: T }` -/
-def gpair (t : Ty) : Ty := .named "GPair" [t] []
+def gpair (t : Ty) : Ty := .named "GPair" [t] [] []
 def gpairDecl : StructDecl :=
   { name := "GPair", typeParams := [{ name := "T" }], fields := [("a", T), ("b", T)], plain := true }
 
 /-- `enum GOpt<T> { None, Some(T) }` -/
-def gopt (t : Ty) : Ty := .named "GOpt" [t] []
+def gopt (t : Ty) : Ty := .named "GOpt" [t] [] []
 def goptDecl : EnumDecl :=
   { name := "GOpt", typeParams := [{ name := "T" }], variants := [("None", []), ("Some", [T])], plain := true }
 
@@ -47,10 +47,49 @@ def valFn (t : Ty) (n : Int) : Sg × S :=
   ({ params := [("x", .shr, t)], ret := .owned u32 }, .ret (int n 32 false) [])
 
 def valImpl (t : Ty) (f : String) : Impl :=
-  { ty := t, trait := "Val", witness := star, members := [("val", f)] }
+  { name := s!"val_{f}", ty := t, trait := "Val", witness := star, members := [("val", f)] }
+
+/-- The evidence elaboration writes for `t: Val` here
+(`core.check.evidence`): the bound at a type parameter, else the
+implementation for the type, `GPair<X>`'s with `X`'s evidence. -/
+def valEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | .named "GPair" [X] [] _ => .impl "val_pair" [X] [] [valEv X]
+  | .int 8 false false => .impl "val_u8_val" [] [] []
+  | _ => .impl "val_u64_val" [] [] []
+
+/-- The evidence for `t: Big`: the bound at a type parameter, else the
+implementation for `u8` or for `u64`. -/
+def bigEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | .int 8 false false => .impl "big_u8" [] [] []
+  | _ => .impl "big_u64" [] [] []
+
+/-- The evidence for `t: Pass`, implemented for `u8` alone. -/
+def passEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | _ => .impl "pass_u8" [] [] []
+
+/-- The evidence that a tuple built from `u8`, or `u8`, is a `Scope`
+(`gen.scope.tuple`). -/
+def scopeEv : Ty → Ev
+  | .tuple ts _ => .impl (tupleScopeImplName ts.length) ts [] (ts.map scopeEv)
+  | _ => .impl "scope_u8" [] [] []
+
+/-- The evidence for the bounds of the generic functions below at `types`,
+as elaboration writes it. -/
+def callEv (f : String) (types : List Ty) : List Ev :=
+  match f, types with
+  | "sum", [t] | "gval", [t] | "pair_sum", [t] | "vhold_dropper", [t] => [valEv t]
+  | "both", [t] => [bigEv t]
+  | "pass_dyn", t :: _ | "pass_u32", t :: _ | "keep_dyn", t :: _ => [passEv t]
+  | "by_byte", [_] => [.impl "mix_u32_mix8" [] [] []]
+  | "within", [t] => [scopeEv t]
+  | "by_half", [_] => [.impl "mix_u32_mix16" [] [] []]
+  | _, _ => []
 
 def call (f : String) (types : List Ty) (args : List (Arg KTm KTy)) : RVal KTm KTy :=
-  .call { callee := .fn f, types } args [] [] []
+  .call { callee := .fn f, types, evidence := callEv f types } args [] [] []
 
 /-- `drop<T>(move p)` (`core.ctx.drop`). -/
 def dropSig : Sg :=
@@ -105,7 +144,7 @@ def gvalSig : Sg :=
   { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("p", .shr, gpair T)], ret := .owned u32 }
 def gvalBody : S :=
   .holdCall "h" { callee := .fn "gfirst", types := [T] } [.shr (loc "p")] [] [] [] <|
-  .var "r" u32 <| .assign (loc "r") (.call { callee := .member "Val" [T] "val" } [.shr (loc "h")] [] [] []) <|
+  .var "r" u32 <| .assign (loc "r") (.call { callee := .member "Val" [T] "val", evidence := [valEv T] } [.shr (loc "h")] [] [] []) <|
   .release "h" [] <| .ret (.copy (loc "r")) []
 
 /-- `fn sum<T: Val>(x: &T, y: &T) -> u32 { Val::val(x) + Val::val(y) }` -/
@@ -117,7 +156,7 @@ def addSig : Sg :=
     intrinsic := some (.arith .add .wrapping) }
 def sumBody : S :=
   let val (x : String) : RVal KTm KTy :=
-    .call { callee := .member "Val" [T] "val" } [.shr (loc x)] [] [] []
+    .call { callee := .member "Val" [T] "val", evidence := [valEv T] } [.shr (loc x)] [] [] []
   .var "a" u32 (.assign (loc "a") (val "x")
     (.var "b" u32 (.assign (loc "b") (val "y")
       (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
@@ -147,19 +186,21 @@ def bigDefaultSig : Sg :=
     ret := .owned u32 }
 def bigDefaultBody : S :=
   .var "a" u32 (.assign (loc "a")
-    (.call { callee := .member "Val" [.param "Self"] "val" } [.shr (loc "x")] [] [] [])
+    (.call { callee := .member "Val" [.param "Self"] "val", evidence := [.bound (.param "Self") 0 [0]] }
+      [.shr (loc "x")] [] [] [])
     (.ret (.copy (loc "a")) []))
 
 /-- `impl Big for u8 { fn big(x: &u8) -> u32 { 100 } }`, and `impl Big
 for u64 {}`, which uses the default. -/
 def bigImpls : List Impl :=
-  [{ ty := .int 8 false false, trait := "Big", witness := star, members := [("big", "u8_big")] },
-   { ty := u64, trait := "Big", witness := star }]
+  [{ name := "big_u8", ty := .int 8 false false, trait := "Big", witness := star, members := [("big", "u8_big")]
+     supers := [valEv (.int 8 false false)] },
+   { name := "big_u64", ty := u64, trait := "Big", witness := star, supers := [valEv u64] }]
 
 /-- `impl<T: Val> Val for GPair<T> { fn val(x: &GPair<T>) -> u32 { 30 } }`:
 its function takes the implementation's parameter first. -/
 def pairValImpl : Impl :=
-  { typeParams := [{ name := "T", bounds := ["Val"] }], ty := gpair T, trait := "Val", witness := star
+  { name := "val_pair", typeParams := [{ name := "T", bounds := ["Val"] }], ty := gpair T, trait := "Val", witness := star
     members := [("val", "pair_val")] }
 def pairValSig : Sg :=
   { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("x", .shr, gpair T)]
@@ -170,17 +211,18 @@ of the bound and one of its supertrait. -/
 def bothSig : Sg :=
   { typeParams := [{ name := "T", bounds := ["Big"] }], params := [("x", .shr, T)], ret := .owned u32 }
 def bothBody : S :=
-  let m (I f : String) : RVal KTm KTy := .call { callee := .member I [T] f } [.shr (loc "x")] [] [] []
-  .var "a" u32 (.assign (loc "a") (m "Big" "big")
-    (.var "b" u32 (.assign (loc "b") (m "Val" "val")
+  let m (I f : String) (via : List Nat) : RVal KTm KTy :=
+    .call { callee := .member I [T] f, evidence := [.bound T 0 via] } [.shr (loc "x")] [] [] []
+  .var "a" u32 (.assign (loc "a") (m "Big" "big" [])
+    (.var "b" u32 (.assign (loc "b") (m "Val" "val" [0])
       (.var "r" u32 (.assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))])
         (.ret (.copy (loc "r")) []))))))
 
 /-- `struct Guard { n: u32 }` with a `Drop` implementation whose `drop`
 does nothing, and `struct Outer { g: Guard, x: u32 }`, which has none but
 holds a field that does: a value of either has cleanup (`core.ctx.drop`). -/
-def guard : Ty := .named "Guard" [] []
-def outer : Ty := .named "Outer" [] []
+def guard : Ty := .named "Guard" [] [] []
+def outer : Ty := .named "Outer" [] [] []
 def guardDecl : StructDecl := { name := "Guard", fields := [("n", u32)], drop := some "guard_drop" }
 def outerDecl : StructDecl := { name := "Outer", fields := [("g", guard), ("x", u32)], plain := true }
 def guardDropSig : Sg :=
@@ -188,7 +230,7 @@ def guardDropSig : Sg :=
 
 /-- `struct Holder<T> { v: T }` with `impl<T> Drop for Holder<T>`, whose
 `drop` does nothing. -/
-def holder (t : Ty) : Ty := .named "Holder" [t] []
+def holder (t : Ty) : Ty := .named "Holder" [t] [] []
 def holderDecl : StructDecl :=
   { name := "Holder", typeParams := [{ name := "T" }], fields := [("v", T)], drop := some "holder_drop" }
 def holderDropSig : Sg :=
@@ -197,8 +239,9 @@ def holderDropSig : Sg :=
 
 /-- `struct VHold<T: Val> { v: T }` with `impl<T: Val> Drop for
 VHold<T>`, whose `drop` calls a member of the bound:
-`fn drop(&mut self) { let n = Val::val(&self.v); }`. -/
-def vhold (t : Ty) : Ty := .named "VHold" [t] []
+`fn drop(&mut self) { let n = Val::val(&self.v); }`. A `VHold<t>` carries
+the evidence for `t: Val` (`core.check.evidence`). -/
+def vhold (t : Ty) : Ty := .named "VHold" [t] [] [valEv t]
 def valT : TyParam := { name := "T", bounds := ["Val"] }
 def vholdDecl : StructDecl :=
   { name := "VHold", typeParams := [valT], fields := [("v", T)], drop := some "vhold_drop" }
@@ -206,7 +249,7 @@ def vholdDropSig : Sg :=
   { typeParams := [valT], params := [("self", .mut, vhold T)], ret := .owned (.tuple []), dropDef := true }
 def vholdDropBody : S :=
   .var "n" u32 (.assign (loc "n")
-    (.call { callee := .member "Val" [T] "val" } [.shr (.field (loc "self") "v")] [] [] [])
+    (.call { callee := .member "Val" [T] "val", evidence := [valEv T] } [.shr (.field (loc "self") "v")] [] [] [])
     (.ret (.const .unit) []))
 
 /-- `drop(x); n` -/
@@ -264,7 +307,8 @@ def keepSig : Sg :=
 def passTrait : TraitDecl :=
   { name := "Pass", interface := .lam (.sort 1) boolTy, members := [("pass", passSig), ("keep", keepSig)] }
 def passImpl : Impl :=
-  { ty := .int 8 false false, trait := "Pass", witness := star, members := [("pass", "u8_pass"), ("keep", "u8_keep")] }
+  { name := "pass_u8", ty := .int 8 false false, trait := "Pass", witness := star,
+    members := [("pass", "u8_pass"), ("keep", "u8_keep")] }
 def u8PassSig : Sg :=
   { typeParams := [{ name := "U" }], params := [("x", .shr, .int 8 false false), ("y", .val, U)], ret := .owned U }
 def u8KeepSig : Sg :=
@@ -273,7 +317,7 @@ def u8KeepSig : Sg :=
 def u8KeepBody : S :=
   .var "u" (.tuple []) (.assign (loc "u") (call "drop" [U] [.val (.move (loc "y"))]) (.ret (.copy (loc "n")) []))
 def memberCall (m : String) (types : List Ty) (args : List (Arg KTm KTy)) : RVal KTm KTy :=
-  .call { callee := .member "Pass" [T] m, types } args [] [] []
+  .call { callee := .member "Pass" [T] m, types, evidence := [passEv T] } args [] [] []
 /-- `fn pass_dyn<T: Pass, V>(s: &T, v: V) -> V { Pass::pass::<V>(s, v) }`,
 `fn pass_u32<T: Pass>(s: &T) -> u32 { Pass::pass::<u32>(s, 6) }` and
 `fn keep_dyn<T: Pass, V>(s: &T, v: V) -> u32 { Pass::keep::<V>(s, v, 4) }`. -/
@@ -300,7 +344,7 @@ def mixTrait : TraitDecl :=
   { name := "Mix", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
     members := [("mix", { params := [("x", .shr, .param "Self"), ("r", .val, .param "R")], ret := .owned u32 })] }
 def mixImpl (R : Ty) (f : String) : Impl :=
-  { ty := u32, trait := "Mix", witness := star, args := [R], members := [("mix", f)] }
+  { name := s!"mix_{f}", ty := u32, trait := "Mix", witness := star, args := [R], members := [("mix", f)] }
 def mixFn (R : Ty) : Sg := { params := [("x", .shr, u32), ("r", .val, R)], ret := .owned u32 }
 /-- `fn mix_at<T: Mix<R>>(x: &T) -> u32 { Mix::<R>::mix(x, 1) }`, at `R`
 `u8` (`by_byte`) and `u16` (`by_half`). -/
@@ -309,7 +353,7 @@ def mixAtSig (R : Ty) : Sg :=
     ret := .owned u32 }
 def mixAtBody (R : Ty) (w : Nat) : S :=
   .var "r" u32 (.assign (loc "r")
-    (.call { callee := .member "Mix" [T, R] "mix" } [.shr (loc "x"), .val (int 1 w false)] [] [] [])
+    (.call { callee := .member "Mix" [T, R] "mix", evidence := [.bound T 0 []] } [.shr (loc "x"), .val (int 1 w false)] [] [] [])
     (.ret (.copy (loc "r")) []))
 
 /-- `fn pair_sum<T: Val>(p: &GPair<T>) -> u32 { sum::<GPair<T>>(p, p) }`: a
@@ -333,7 +377,7 @@ trait and its implementation for `u8`, whose inside is a `u32`:
         fn exit(&self, p: Self::Held);
     }
 -/
-def pinTy : Ty := .named "Pin" [] []
+def pinTy : Ty := .named "Pin" [] [] []
 def pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
 def enterSig (recv inside held : Ty) : Sg :=
   { params := [("x", .shr, recv)], ret := .owned (.tuple [inside, held]), gives := [("k", .ty (c "Nat"))]
@@ -342,11 +386,11 @@ def exitSig (recv held : Ty) : Sg :=
   { params := [("x", .shr, recv), ("p", .val, held)], generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple []) }
 def scopeTrait : TraitDecl :=
   { name := "Scope", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)), assocs := ["Inside", "Held"]
-    members := [("enter", enterSig (.param "Self") (.assoc "Scope" "Inside" [.param "Self"] [])
-        (.assoc "Scope" "Held" [.param "Self"] [])),
-      ("exit", exitSig (.param "Self") (.assoc "Scope" "Held" [.param "Self"] []))] }
+    members := [("enter", enterSig (.param "Self") (.assoc "Scope" "Inside" [.param "Self"] [] [])
+        (.assoc "Scope" "Held" [.param "Self"] [] [])),
+      ("exit", exitSig (.param "Self") (.assoc "Scope" "Held" [.param "Self"] [] []))] }
 def scopeImpl : Impl :=
-  { ty := u8, trait := "Scope", witness := star, assocTys := [("Inside", u32), ("Held", pinTy)]
+  { name := "scope_u8", ty := u8, trait := "Scope", witness := star, assocTys := [("Inside", u32), ("Held", pinTy)]
     members := [("enter", "u8_enter"), ("exit", "u8_exit")] }
 def enterBody : S :=
   .var "p" pinTy <| .assign (loc "p") (.struct pinTy [("_seal", .const .unit)] []) <|
@@ -359,11 +403,11 @@ def withinSig : Sg :=
     ret := .owned u32 }
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
-  .enter "in" { callee := .member "Scope" [T] "enter" } "held" "key" [] <| .unpack (loc "in") <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" [] <| .unpack (loc "in") <|
   .var "out" (.tuple []) <|
-  .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"] }
+  .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|
-  .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [.assoc "Scope" "Inside" [T] []] [.val (.move (.field (loc "in") "0"))]) <|
+  .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [.assoc "Scope" "Inside" [T] [] [.bound T 0 []]] [.val (.move (.field (loc "in") "0"))]) <|
   .release "held" [] <| .ret (.copy (loc "n")) []
 
 /-- The generic functions every program declares. -/
