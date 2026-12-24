@@ -4589,7 +4589,9 @@ impl<'p> Kernel<'p> {
             renamed = r;
             (types, params, indices, evs) = (&renamed.0, &renamed.1, &renamed.2, &renamed.3);
         }
-        let mut s = self.impls().type_terms_ev(st, &|st, t| self.image(st, t), types, params, true, evs);
+        let mut s =
+            self.impls()
+                .type_terms_ev(st, &|st, t| self.image(st, t), types, params, true, evs);
         s.extend(indices.iter().cloned());
         let impls = self.impls();
         // substitution carries evidence (`core.check.evidence`)
