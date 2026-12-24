@@ -522,6 +522,11 @@ fn array_fills_store_the_value_in_every_element() {
 }
 
 #[test]
+fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
+    assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
+}
+
+#[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
 }
