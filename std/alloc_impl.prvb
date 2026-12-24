@@ -1,5 +1,6 @@
 // Allocation: the implementation of alloc.prvb.
 
+use foundation::logical;
 use std::heap::{system_alloc, system_free};
 
 impl<a: Loc, n: Nat> Raw<a, n> {
@@ -110,5 +111,46 @@ impl Allocator for Global {
     {
         let mut sys = System {};
         sys.free(raw)
+    }
+}
+
+impl Fungible for NoPages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl NoPages {
+    logic fn is() -> @(<NoPages as Allocator>::id() === Issuer::Nobody) {
+        rewrite <NoPages as Allocator>::id() => unfold!(<NoPages as Allocator>::id());
+        _
+    }
+}
+
+impl Allocator for NoPages {
+    logic fn id() -> Issuer {
+        Issuer::Nobody
+    }
+
+    fn alloc(&mut self, _size: usize, _align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === _size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= _align),
+        ),
+    >
+        needs(&Heap, @(_size > 0 && is_pow2(_align)))
+    {
+        None
+    }
+
+    // Nothing names `Nobody` as its issuer, so there is nothing to free.
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        let issued = Receipt::issued(snap!(raw.ticket));
+        let nobody: @(raw.ticket.issuer() === Issuer::Nobody) = logical::trans(_, NoPages::is());
+        unreachable(_)
     }
 }

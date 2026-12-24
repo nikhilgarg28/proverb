@@ -7,7 +7,7 @@ use foundation::logical;
 use foundation::logical::Nat;
 use foundation::mem::{Loc, is_pow2};
 
-use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::lifetime::ScopeMut;
 use std::logical::ModelOf;
@@ -91,16 +91,16 @@ fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
         let align: Nat = Bytes::block_align(snap!(raw.bytes));
         let from: @(issuer === Issuer::Direct(f)) = _;
         let of: @(align === 4096) = _;
-        let (k, arena) = Arena::new(raw, 1048576, 4096);
+        let (k, arena) = Arena::start_in(raw, 1048576, 4096, Global {});
         let source: @(k.source === Issuer::Direct(f)) = logical::trans(_, from);
         let whole: @(k.align === 4096) = logical::trans(_, of);
         let mut arena = arena;
-        let small = fill<Arena<k, b, 1048576>>(1000);
-        let large = fill<Arena<k, b, 1048576>>(140000);
+        let small = fill<Arena<k>>(1000);
+        let large = fill<Arena<k>>(140000);
         if !arena.is_unused() {
             abort()
         }
-        let raw = arena.finish();
+        let (raw, _global) = arena.finish_in<b, 1048576>();
         let issued: @(raw.ticket.issuer() === Issuer::Direct(f)) = logical::trans(_, source);
         let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
         let (_q, back) =

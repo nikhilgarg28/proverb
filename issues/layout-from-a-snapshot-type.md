@@ -3,7 +3,7 @@
 - **Kind:** soundness
 - **Status:** open
 - **Blocks:** merging the build of the Heap, `Box` and `Vec`
-- **Rules:** `mach.value`
+- **Rules:** `mach.value`, `mach.value.size`
 
 ## What is accepted
 
@@ -62,3 +62,11 @@ time, which would reject types the library already returns.
 ### 2026-12-23, review of RFC 0107
 Found by a reviewer of RFC 0107 and reproduced on the build's branch. The
 rule is from RFC 0082, and RFC 0107 does not depend on how it is answered.
+
+### 2026-12-23, the owner's answer
+Proofs compute the size and alignment of every type without type
+parameters, and a type parameter's layout is a logical value of its own.
+Distinct types have provably equal sizes where their sizes are equal, so
+`usize` and `u64` do on a 64-bit target.
+[RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) has the rule and
+the rejected examples. This issue closes when it is accepted.

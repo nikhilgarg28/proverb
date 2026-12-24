@@ -37,6 +37,27 @@ logic fn carry<p: Prop>(h: @(p)) -> @(p) {
     h
 }
 
+// A proof under an equation of its proposition.
+logic fn carried<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
+    rewrite q => p by logical::sym(same);
+    h
+}
+
+logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
+    rewrite p => q by same;
+    h
+}
+
+logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
+    rewrite n => 0 by none;
+    _
+}
+
+logic fn no_elements<X: Logical + Copy>(l: List<X>, none: @(l === List::Nil)) -> @(len(l) === 0) {
+    rewrite l => List::Nil by none;
+    len_nil<X>()
+}
+
 // Name the logical count before using it as a dependent index.
 logic fn as_count(n: Nat) -> Nat {
     n
@@ -486,6 +507,137 @@ struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
     from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
 }
 
+// A vector without its allocator's type: the same parts, and the receipt says
+// who takes the block back.
+struct Parts<T: ?Discard> {
+    ptr: Ptr<T>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    len: usize,
+    cap: usize,
+    fits: @(len <= cap),
+    // the cells: the first `len` full, the rest empty
+    l: Nat,
+    counted: @(l === len),
+    c: Nat,
+    capped: @(c === cap),
+    // the empty cells' count, named so no fact here subtracts
+    spare: Nat,
+    split: @(c === l + spare),
+    run: LiveRun<T, a, c, l>,
+    // the block they were made from, and the allocator that takes it back
+    n: Nat,
+    sized: @(n === c * layout_size<T>()),
+    rest: Spent<a, n>,
+    carved: @(rest.size() === layout_size<T>() && rest.count() === c),
+    aligned: @(layout_align<T>() <= rest.align()),
+    ticket: Receipt<a, n>,
+    level: @(ticket.align() === rest.block_align()),
+}
+
+impl<T: ?Discard> Parts<T> {
+    logic fn elems(self: Snap<Self>) -> List<Snap<T>> {
+        LiveRun::elems(self.run)
+    }
+
+    logic fn is_from(p: Snap<Self>, id: Issuer) -> Prop {
+        p.n > 0 ==> Receipt::issuer(p.ticket) === id
+    }
+
+    logic fn from_is(p: Snap<Self>, id: Issuer) -> @(
+        Self::is_from(p, id) === (p.n > 0 ==> Receipt::issuer(p.ticket) === id)
+    ) {
+        prove!(Self::is_from(p, id) === unfold!(Self::is_from(p, id)))
+    }
+
+    // Nobody needs to take back a block of no bytes.
+    logic fn from_nobody(p: Snap<Self>, id: Issuer, none: @(p.n === 0)) -> @(Self::is_from(p, id)) {
+        let of = vacuous(p.n, Receipt::issuer(p.ticket) === id, none);
+        folded(Self::from_is(p, id), of)
+    }
+
+    fn elems_len(&self) -> @(len(Self::elems(snap!(self))) === self.l) {
+        self.run.length(self.spare, self.split)
+    }
+
+    fn new(id: Issuer) -> (p: Self)
+        gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)))
+    {
+        if size_of<T>() == 0 {
+            let max = usize::MAX;
+            let zero: @(max * layout_size<T>() === 0) = zero_bytes(max, layout_size<T>(), _);
+            Self::empty_with_capacity(max, id)
+        } else {
+            let zero: @(0 * layout_size<T>() === 0) = logical::zero_mul(layout_size<T>());
+            Self::empty_with_capacity(0, id)
+        }
+    }
+
+    fn empty_with_capacity(cap: usize, id: Issuer) -> (p: Self)
+        needs(@(cap * layout_size<T>() === 0))
+        gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)))
+    {
+        let align = align_of<T>();
+        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
+        let (a, p, bytes, ticket) = nothing(align);
+        let capacity: Nat = as_count(cap);
+        let capped: @(capacity === cap) = count_eq(cap);
+        let size: @(capacity * layout_size<T>() === 0) =
+            capacity_bytes(cap, capacity, layout_size<T>(), capped, _);
+        let (cells, rest) = bytes.into_grants<T>(capacity);
+        let init = empty_prefix<T>(Grants::slots(snap!(cells)), _);
+        let ptr: Ptr<T> = p.cast();
+        let at = same_loc(ptr.loc(), p.loc(), a, _, _);
+        let split: @(capacity === 0 + capacity) = _;
+        let full: @(all_init(logical::take(Grants::slots(snap!(cells)), 0))) = _;
+        let empty: @(every_is(skip(Grants::slots(snap!(cells)), 0), snap!(Slot::Uninit))) = _;
+        let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
+        let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
+        let aligned: @(layout_align<T>() <= rest.align()) = _;
+        let run = pack_run(cells, 0, full, empty);
+        let level: @(ticket.align() === rest.block_align()) = _;
+        let p: Self = Parts {
+            ptr,
+            a,
+            at,
+            len: 0,
+            cap,
+            l: 0,
+            counted: _,
+            fits: _,
+            c: capacity,
+            capped,
+            spare: capacity,
+            split,
+            run,
+            n: 0,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+        };
+        let length = p.elems_len();
+        let bare = logical::len_zero(Self::elems(snap!(p)), _);
+        let from = Self::from_nobody(snap!(p), id, _);
+        p
+    }
+}
+
+// Who takes a block back, under another name.
+logic fn issued_to(
+    n: Nat,
+    i: Issuer,
+    a: Issuer,
+    b: Issuer,
+    was: @(n > 0 ==> i === a),
+    same: @(a === b),
+) -> @(n > 0 ==> i === b) {
+    rewrite b => a by logical::sym(same);
+    was
+}
+
 // The values the cells hold, in order.
 logic fn values<T: ?Discard>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
     match l {
@@ -680,65 +832,14 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     fn new() -> (v: Self)
         gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
     {
-        if size_of<T>() == 0 {
-            let max = usize::MAX;
-            let zero: @(max * layout_size<T>() === 0) = zero_bytes(max, layout_size<T>(), _);
-            Self::empty_with_capacity(max)
-        } else {
-            let zero: @(0 * layout_size<T>() === 0) = logical::zero_mul(layout_size<T>());
-            Self::empty_with_capacity(0)
-        }
-    }
-
-    fn empty_with_capacity(cap: usize) -> (v: Self)
-        needs(@(cap * layout_size<T>() === 0))
-        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
-    {
-        let align = align_of<T>();
-        let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
-        let (a, p, bytes, ticket) = nothing(align);
-        let capacity: Nat = as_count(cap);
-        let capped: @(capacity === cap) = count_eq(cap);
-        let size: @(capacity * layout_size<T>() === 0) =
-            capacity_bytes(cap, capacity, layout_size<T>(), capped, _);
-        let (cells, rest) = bytes.into_grants<T>(capacity);
-        let init = empty_prefix<T>(Grants::slots(snap!(cells)), _);
-        let ptr: Ptr<T> = p.cast();
-        let at = same_loc(ptr.loc(), p.loc(), a, _, _);
-        let split: @(capacity === 0 + capacity) = _;
-        let full: @(all_init(logical::take(Grants::slots(snap!(cells)), 0))) = _;
-        let empty: @(every_is(skip(Grants::slots(snap!(cells)), 0), snap!(Slot::Uninit))) = _;
-        let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
-        let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
-        let aligned: @(layout_align<T>() <= rest.align()) = _;
-        let from: @(
-            (0 > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()
-        ) = _;
-        let run = pack_run(cells, 0, full, empty);
-        let v = Vec {
-            ptr,
-            a,
-            at,
-            len: 0,
-            cap,
-            l: 0,
-            counted: _,
-            fits: _,
-            c: capacity,
-            capped,
-            spare: capacity,
-            split,
-            run,
-            n: 0,
-            sized,
-            rest,
-            carved,
-            aligned,
-            ticket,
-            from,
-        };
-        let length = v.elems_len();
-        let empty = logical::len_zero(Self::elems(snap!(v)), _);
+        let p: Parts<T> = Parts::new(A::id());
+        let l: List<Snap<T>> = Parts::elems(snap!(p));
+        let bare: @(l === List::Nil) = _;
+        let from: @(Parts::is_from(snap!(p), A::id())) = _;
+        let v = Self::from_parts(p, A::id(), from, _);
+        let moved: @(Self::elems(snap!(v)) === l) = _;
+        let empty: @(Self::elems(snap!(v)) === List::Nil) = logical::trans(moved, bare);
+        let none = no_elements(Self::elems(snap!(v)), empty);
         v
     }
 
@@ -1143,6 +1244,120 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         let length = v.elems_len();
         let empty = logical::len_zero(Vec::elems(snap!(v)), _);
         v
+    }
+
+    fn into_parts(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
+        gives(
+            @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
+            @(Parts::is_from(snap!(p), id)),
+        )
+    {
+        let Vec {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+        } = self;
+        let kept: @(n > 0 ==> ticket.issuer() === A::id()) = _;
+        let kept = issued_to(n, Receipt::issuer(snap!(ticket)), A::id(), id, kept, named);
+        let p = Parts {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level: _,
+        };
+        let from = Parts::from_is(snap!(p), id);
+        p
+    }
+
+    fn from_parts(
+        p: Parts<T>,
+        id: Issuer,
+        kept: @(Parts::is_from(snap!(p), id)),
+        named: @(A::id() === id),
+    ) -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === Parts::elems(snap!(p))))
+    {
+        let from = carried(Parts::from_is(snap!(p), id), kept);
+        let Parts {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+        } = p;
+        let from: @(n > 0 ==> ticket.issuer() === id) = _;
+        let from =
+            issued_to(n, Receipt::issuer(snap!(ticket)), id, A::id(), from, logical::sym(named));
+        Vec {
+            ptr,
+            a,
+            at,
+            len,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run,
+            n,
+            sized,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from: _,
+        }
     }
 
     fn deinit(self) needs(alloc: &mut A, @(Self::elems(snap!(self)) === List::Nil)) {

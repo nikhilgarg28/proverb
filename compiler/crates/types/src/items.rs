@@ -3673,7 +3673,9 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // inherited bounds explicit here, after merging shards, so calls and
     // definitions agree on the binders: for a standalone logic fn, and for
     // an implementation with logic members, its bounds and its members'
-    // alike (`core.check.trait`).
+    // alike (`core.check.trait`). Its runtime members take its parameters
+    // too, so they get the same bounds on those, but keep their own
+    // parameters as the trait has them.
     let model = resolved.world.lang_item("model");
     let logical_impls: std::collections::BTreeSet<u32> = sigs
         .fns
@@ -3682,17 +3684,23 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         .filter(|f| f.logic && f.file.0 >= done)
         .filter_map(|f| f.owner.map(|o| o.0))
         .collect();
-    for k in logical_impls {
+    for &k in &logical_impls {
         if let Some(imp) = sigs.impls.get_mut(k as usize)
             && imp.file.0 >= done
         {
-            explicit_supers(&sigs.interner, &sigs.traits, model, &mut imp.bounds);
+            let all = imp.generics.len();
+            explicit_supers(&sigs.interner, &sigs.traits, model, all, &mut imp.bounds);
         }
     }
     for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
-        if f.logic && f.trait_owner.is_none() {
-            explicit_supers(&sigs.interner, &sigs.traits, model, &mut f.bounds);
-        }
+        let explicit = if f.logic && f.trait_owner.is_none() {
+            f.generics.len()
+        } else if f.owner.is_some_and(|o| logical_impls.contains(&o.0)) {
+            f.inherited_generics
+        } else {
+            continue;
+        };
+        explicit_supers(&sigs.interner, &sigs.traits, model, explicit, &mut f.bounds);
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
@@ -3713,12 +3721,14 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-/// `bounds` with, after each bound on a type parameter, the simple
-/// supertraits of its trait at that parameter, transitively, each once.
+/// `bounds` with, after each bound on one of the first `upto` parameters,
+/// the simple supertraits of its trait at that parameter, transitively,
+/// each once.
 fn explicit_supers(
     interner: &crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
+    upto: usize,
     bounds: &mut Vec<TraitApplication>,
 ) {
     let mut i = 0;
@@ -3726,7 +3736,7 @@ fn explicit_supers(
         let b = &bounds[i];
         i += 1;
         let receiver = b.receiver;
-        if !matches!(interner.global_kind(receiver), Kind::Param(_)) {
+        if !matches!(interner.global_kind(receiver), Kind::Param(p) if (p as usize) < upto) {
             continue;
         }
         let Some(tr) = traits.get(&b.interface) else {

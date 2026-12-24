@@ -72,6 +72,13 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// For each instance in `tys` of a struct or enum whose type parameters
+    /// have trait bounds, what meets each bound, in the order of the
+    /// parameters and then of the bounds on each. Left out: one that has
+    /// only type parameters for its bounded parameters, whose bounds are
+    /// theirs, and one a bound of which nothing here is found to meet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1435,6 +1442,7 @@ mod tests {
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
+            type_impls: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

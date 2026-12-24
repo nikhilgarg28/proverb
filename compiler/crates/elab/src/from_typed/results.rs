@@ -110,25 +110,31 @@ impl Types<'_> {
 
     /// The terms a call of a generic function gives its type parameters'
     /// logical variables (`Kernel.typeTerms` with models): each one's
-    /// snapshot type, model type and layout, and for each bound whose trait has
-    /// logical members, the witness that meets it. A model function or an
+    /// snapshot type, model type, model function and layout, and for each
+    /// bound whose trait has logical members, the witness that meets it. An
     /// associated type is not given: a type that names one is not built
     /// here.
-    pub(super) fn type_values(
+    ///
+    /// The type parameters are `names`, with the traits of their `bounds`;
+    /// the call gives them `types`, and `impls` meets the bounds in order.
+    pub(super) fn type_values<'i>(
         &self,
         node: t::NodeId,
-        r: &ResultTuple,
-        callee: &t::Callee,
+        (names, bounds): (&[String], &[Vec<String>]),
+        types: &[t::TyId],
+        impls: impl IntoIterator<Item = &'i t::ImplRef>,
     ) -> R<Vec<(String, c::TmTree)>> {
-        if r.types.len() != callee.types.len() || r.bounds.len() != r.types.len() {
+        if names.len() != types.len() || bounds.len() != names.len() {
             return unsupported(node, "a generic call with a dependent result");
         }
         let mut out = vec![];
-        let mut impls = callee.impls.iter();
-        for ((a, bounds), &u) in r.types.iter().zip(&r.bounds).zip(&callee.types) {
-            out.push((a.clone(), self.snapshot_type(node, u)?));
-            out.push((k::model_name(a), self.image(node, u)?));
-            out.push((k::layout_name(a), self.layout(node, u)?));
+        let mut impls = impls.into_iter();
+        for ((a, bounds), &u) in names.iter().zip(bounds).zip(types) {
+            out.extend(
+                super::logic::type_vars(a)
+                    .into_iter()
+                    .zip(self.type_arg_terms(node, u)?),
+            );
             for (pos, tr) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|i| *i == tr).count();
                 let Some(imp) = impls.next() else {
@@ -252,16 +258,7 @@ impl Types<'_> {
         }
         Ok(ResultTuple {
             types: sig.type_params.iter().map(|p| p.name.clone()).collect(),
-            bounds: f
-                .type_params
-                .iter()
-                .map(|q| {
-                    q.bounds
-                        .iter()
-                        .map(|b| self.d.path_of(b.r#trait).to_string())
-                        .collect()
-                })
-                .collect(),
+            bounds: super::bound_traits(self.d, &f.type_params),
             generic: sig.generic.iter().map(|(x, _)| x.clone()).collect(),
             params: sig.params.iter().map(|(x, _)| x.clone()).collect(),
             whole: c::Ty::Tuple { elems, proofs },
@@ -710,7 +707,10 @@ impl Body<'_> {
         let given = r.generic.len().saturating_sub(indices.len());
         let mut values: Vec<(String, c::Tm)> =
             (r.generic[given..].iter().cloned()).zip(indices).collect();
-        for (x, v) in self.tys.type_values(node, &r, callee)? {
+        for (x, v) in
+            self.tys
+                .type_values(node, (&r.types, &r.bounds), &callee.types, &callee.impls)?
+        {
             values.push((x, self.id(&v)));
         }
         for (x, a) in r.params.iter().zip(&args) {

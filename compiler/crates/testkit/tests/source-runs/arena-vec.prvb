@@ -4,9 +4,8 @@
 // come from pages the arena takes from Global (`mem.alloc.arena`). A second
 // arena gets its first page from the first one.
 use foundation::logical;
-use foundation::logical::Nat;
-use foundation::mem::{Loc, is_pow2, pow2_is_pow2};
-use std::alloc::{Allocator, Issuer, System};
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Global, Issuer, System};
 use std::arena::{Arena, ArenaKey};
 use std::boxed::Box;
 use std::heap::Receipt;
@@ -44,13 +43,11 @@ fn sum_below<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, al
 }
 
 // A list and a box in an arena that is named, not a parameter.
-fn named<k: ArenaKey, page: Loc, room: Nat>(arena: &mut Arena<k, page, room>) -> u32
-    needs(&Heap, &Abort)
-{
-    let mut list: Vec<u32, Arena<k, page, room>> = Vec::new();
+fn named<k: ArenaKey>(arena: &mut Arena<k>) -> u32 needs(&Heap, &Abort) {
+    let mut list: Vec<u32, Arena<k>> = Vec::new();
     let kept = list.try_push(40).is_ok();
     assert(kept);
-    let two = match Box<u32, Arena<k, page, room>>::try_new_in(2) {
+    let two = match Box<u32, Arena<k>>::try_new_in(2) {
         Ok(b) => b.into_inner(),
         Err(x) => x,
     };
@@ -64,26 +61,23 @@ fn named<k: ArenaKey, page: Loc, room: Nat>(arena: &mut Arena<k, page, room>) ->
 }
 
 // `sum_below` in an arena that is itself in `outer`.
-fn nested<k: ArenaKey, page: Loc, room: Nat>(outer: &mut Arena<k, page, room>) -> u32
-    needs(&Heap, &Abort)
-{
+fn nested<k: ArenaKey>(outer: &mut Arena<k>) -> u32 needs(&Heap, &Abort) {
     let power: @(is_pow2(8)) = pow2_is_pow2(3);
     match outer.alloc(24, 8) {
         None => abort(),
         Some((a, n, block, facts)) => {
             let issuer: Issuer = Receipt::issuer(snap!(block.ticket));
-            let from: @(issuer === <Arena<k, page, room> as Allocator>::id()) = _;
-            let (j, inner) = Arena::new(block, 24, 8);
+            let from: @(issuer === <Arena<k> as Allocator>::id()) = _;
+            let (j, inner) = Arena::start_in(block, 24, 8, Global {});
             let kept: @(j.source === issuer) = _;
-            let back: @(j.source === <Arena<k, page, room> as Allocator>::id()) =
-                logical::trans(kept, from);
+            let back: @(j.source === <Arena<k> as Allocator>::id()) = logical::trans(kept, from);
             let mut inner = inner;
-            let sum = sum_below<Arena<j, a, n>>(100);
+            let sum = sum_below<Arena<j>>(100);
             if !inner.is_unused() {
                 abort()
             }
-            let first = inner.finish();
-            let whole: @(first.ticket.issuer() === <Arena<k, page, room> as Allocator>::id()) =
+            let (first, _global) = inner.finish_in<a, n>();
+            let whole: @(first.ticket.issuer() === <Arena<k> as Allocator>::id()) =
                 logical::trans(_, back);
             outer.free(first);
             sum
@@ -99,18 +93,18 @@ fn main() -> u32 needs(Heap, Abort) {
         Some((a, n, block, facts)) => {
             let issuer: Issuer = Receipt::issuer(snap!(block.ticket));
             let from: @(issuer === System::id()) = _;
-            let (k, arena) = Arena::new(block, 64, 16);
+            let (k, arena) = Arena::start_in(block, 64, 16, Global {});
             let kept: @(k.source === issuer) = _;
             let back: @(k.source === System::id()) = logical::trans(kept, from);
             let mut arena = arena;
-            let small = sum_below<Arena<k, a, n>>(4);
-            let large = sum_below<Arena<k, a, n>>(1000);
+            let small = sum_below<Arena<k>>(4);
+            let large = sum_below<Arena<k>>(1000);
             let inside = nested(&mut arena);
             let both = named(&mut arena);
             if !arena.is_unused() {
                 abort()
             }
-            let first = arena.finish();
+            let (first, _global) = arena.finish_in<a, n>();
             let whole: @(first.ticket.issuer() === System::id()) = logical::trans(_, back);
             system.free(first);
             if small == 6 && large == 499500 && inside == 4950 && both == 42 {

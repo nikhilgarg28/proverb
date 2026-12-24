@@ -1013,6 +1013,7 @@ logic fn stands(w: Terms, a: Loc, n: Nat) -> Prop {
     match w.issuer {
         Issuer::Direct(d) => (w.root === a && w.width === n) && w.from === d,
         Issuer::Ledger(k) => (w.width === 0 && n > 0) && w.ledger === k,
+        Issuer::Nobody => false,
     }
 }
 
@@ -1022,6 +1023,7 @@ logic fn record(w: Terms) -> HeapStake {
     match w.issuer {
         Issuer::Direct(_d) => token(w.root.addr().blk, w.width, w.al),
         Issuer::Ledger(_k) => hborn(w.root.addr().blk, w.width, w.al),
+        Issuer::Nobody => <HeapStake as Charter>::empty(),
     }
 }
 
@@ -1158,6 +1160,19 @@ logic fn stands_on_nothing(w: Terms, a: Loc, n: Nat, empty: @(n === 0)) -> @(
             _
         },
         Issuer::Ledger(k) => |h: @((w.width === 0 && n > 0) && w.ledger === k)| unreachable(_),
+        Issuer::Nobody => |h: @(false)| unreachable(_),
+    }
+}
+
+// Every receipt has somebody who takes the bytes back.
+logic fn stands_on_somebody(w: Terms, a: Loc, n: Nat) -> @(
+    stands(w, a, n) ==> w.issuer !== Issuer::Nobody
+) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    match w.issuer {
+        Issuer::Direct(d) => |h: @((w.root === a && w.width === n) && w.from === d)| _,
+        Issuer::Ledger(k) => |h: @((w.width === 0 && n > 0) && w.ledger === k)| _,
+        Issuer::Nobody => |h: @(false)| unreachable(_),
     }
 }
 
@@ -1378,6 +1393,13 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
     // The C allocator of the block it holds the birth of.
     logic fn source(s: Snap<Self>) -> AllocId {
         s.w.from
+    }
+
+    logic fn issued(t: Snap<Self>) -> @(Self::issuer(t) !== Issuer::Nobody) {
+        rewrite Self::issuer(t)
+            => t.w.issuer
+            by prove!(Self::issuer(t) === unfold!(Self::issuer(t)));
+        stands_on_somebody(t.w, a, n)(t.says)
     }
 
     // The receipt for no bytes names the C allocator it was born with.
@@ -3887,6 +3909,139 @@ fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     >(b, ticket)
         # (_, named);
     corp::forget_empty(f)
+}
+
+impl<a: Loc, n: Nat> Bytes<a, n> {
+    // A claim to nothing, set apart from these, and put back.
+    fn part_none(self) -> (
+        b: Self,
+        none: Holding<
+            HeapStake,
+            Heap,
+            {
+                <HeapStake as Charter>::empty()
+            },
+        >,
+    )
+        gives(@(b.block_align() === self.block_align()))
+    {
+        let was = Bytes::parts(snap!(self));
+        let Bytes { al, power, claim: cover } = self;
+        let claim =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(cover);
+        let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
+        let (own, none) = Holding::split(x, <HeapStake as Charter>::empty(), claim)
+            # (stake_sym(<HeapStake as Charter>::unit(x)));
+        let b: Bytes<a, n> = Bytes {
+            al: al,
+            power: power,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(own),
+        };
+        let now = Bytes::parts(snap!(b));
+        (b, none)
+    }
+
+    fn put_none(
+        self,
+        none: Holding<
+            HeapStake,
+            Heap,
+            {
+                <HeapStake as Charter>::empty()
+            },
+        >,
+    ) -> (b: Self)
+        gives(@(b.block_align() === self.block_align()))
+    {
+        let was = Bytes::parts(snap!(self));
+        let Bytes { al, power, claim: cover } = self;
+        let claim =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(cover);
+        let x: HeapStake = fill(a.addr(), n, al, Carve::Raw);
+        let (j, joined, whole) = Holding::join(claim, none);
+        let same: @(j === x) = stake_trans(joined, <HeapStake as Charter>::unit(x));
+        let own = Holding::exchange(whole, x, exchanges_equal<Heap>(j, x, same));
+        let b: Bytes<a, n> = Bytes {
+            al: al,
+            power: power,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(own),
+        };
+        let now = Bytes::parts(snap!(b));
+        b
+    }
+}
+
+fn claim_nothing() -> Holding<
+    HeapStake,
+    Heap,
+    {
+        <HeapStake as Charter>::empty()
+    },
+> {
+    let even = one_is_pow2();
+    let (_a, _p, b, ticket) = nothing(1);
+    let (b, none) = b.part_none();
+    forget_nothing(b, ticket);
+    none
+}
+
+fn forget_claim(
+    h: Holding<
+        HeapStake,
+        Heap,
+        {
+            <HeapStake as Charter>::empty()
+        },
+    >,
+) {
+    let even = one_is_pow2();
+    let (_a, _p, b, ticket) = nothing(1);
+    let b = b.put_none(h);
+    forget_nothing(b, ticket)
+}
+
+logic fn one_is_pow2() -> @(is_pow2(1)) {
+    pow2_is_pow2(0)
 }
 
 // Every cell holds a value.
