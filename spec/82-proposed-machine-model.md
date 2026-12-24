@@ -41,8 +41,9 @@ copyable; `move` carries the records and clears them at the source;
 no logical part, and none otherwise. The runs of a bulk operation are
 aligned for its type, and on zero values it changes nothing. A write
 replaces the records it hits, over its bytes or at its locations, and
-faults unless each is copyable. Blocks are born and retired only by the
-environment and the stack. Memory is sequential: one thread, no atomics. A
+faults unless each is copyable. Retiring a block loses the records left in
+it, and faults unless each is copyable. Blocks are born and retired only by
+the environment and the stack. Memory is sequential: one thread, no atomics. A
 checked program never reaches a fault, provided the contracts of its
 trusted declarations are true.
 
@@ -109,19 +110,23 @@ r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of
 its stakes and its books: a logical relation between the memory of the
 blocks tagged with it, which is all its books can see, and the join of the
-stakes it has handed out. Those stakes are held as Shares at the Corp's own
-asset, which `create` never returns. An implementation proves that its
-books accept the empty memory with the empty stake, that any stake they
-accept is valid in its charter, that they still hold when part of the stake
-is dropped, that a birth keeps them with the born stake (which names the
-block's size and alignment) added, that a retire keeps them with that stake
-removed, and that books holding a block's born stake know the block is
-live. At a Corp's asset, a Share is created only by a birth, given up
-only by a retire, and otherwise split, joined, or changed by an access the
-books allow or by an exchange that keeps the books for every rest; `update`
-is refused there. `reads<C, T>(x, a, v)` holds when `a` is in a block of
-`C` and, in every memory that `C`'s books accept with `x` joined to some
-rest, observing a `T` at `a` gives `v`;
+stakes it has handed out. A program holds those stakes as linear claims
+(`corp.claim`) at the Corp's own asset, which `create` never returns. An
+implementation proves that its books accept the empty memory with the empty
+stake, that any stake they accept is valid in its charter, that a birth keeps
+them with the born stake (which names the block's size and alignment) added,
+that a retire keeps them with that stake removed, and that books holding a
+block's born stake know the block is live. It need not prove that they hold
+with a stake missing. The Heap's do not, because they account for all its live
+memory: the token of each live block is claimed, each byte of a live block is
+claimed as raw or as part of a run of cells, and where a byte is part of a run,
+all of that run is claimed as part of it, with each of its cells claimed whole.
+So no exchange gives up a value stored in the Heap. At a Corp's asset, a claim
+is created only by a birth, given up only by a retire, and otherwise split,
+joined, or changed by an access the books allow or by an exchange that keeps
+the books for every rest; `update` is refused there. `reads<C, T>(x, a, v)`
+holds when `a` is in a block of `C` and, in every memory that `C`'s books
+accept with `x` joined to some rest, observing a `T` at `a` gives `v`;
 `writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and
 replacing the value at `a` by `v` turns every such memory into one that
 `C`'s books accept with `y` and the same rest; the old value and its
@@ -201,7 +206,8 @@ one that so contains a value of any other sealed type (`perm.struct`) is
 accepted only in the module that declares that type, or a descendant. When that value owns a Corp's Shares, the declaration's
 memory is born into that Corp with the stake `born`; a declaration that
 takes such Shares by value retires the block and takes back its whole
-`born` stake.
+`born` stake. Its contract has to make sure that every record left in the
+block is copyable.
 
 r[mach.assign]
 Every assignment `p = e` to an initialized place installs the new value
