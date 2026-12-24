@@ -646,8 +646,10 @@ A *condition* is an instruction declared with a result, `-> (b: bool)`: a
 conditional jump, which reads flags or a register, and whose opposite the architecture has too. It
 stands only as the whole test of an `if` or a `while`, or there after one `!`. In a branch its
 `gives` is known, with `true` or `false` in place of `b`. `if h: c()` names that proof.
-A test on `cfg!` (`cfg.helpers`) is no condition and emits nothing: `if cfg!(p) { A }`, where `p`
-holds, becomes `A`. After `cfg!(p) &&` a condition stands as the whole test.
+An `if` on `cfg!` is selected by `cfg.helpers`. What stays of its test is no condition and emits
+nothing: where `p` holds, `if cfg!(p) { A }` emits only `A`, and its paths are those of an `if`.
+After `cfg!(p) &&` a condition stands as the whole test. The test of a `while` in asm code has no
+`cfg!`.
 
 ```
 cmp(rdi, rsi);
@@ -889,22 +891,25 @@ Accepting the RFC changes these rules in their own chapters:
   `needs` is a word after a part's label and parameters too. `syntax.fn`: the productions of
   `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a statement may be a
   `jump`.
-- `cfg.helpers`, in all code: "An `if` expression whose test is `cfg!(p)`, or a chain of `&&` that
-  begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is false, it is
-  its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if` with an `else`
-  is its first branch, as a block. One without an `else`, and one with a longer test, stays and is
-  checked as any `if`. So code after an `if cfg!(p) { return a; }` is reached, and is checked in
-  every build. More `cfg!`s after the first in such a chain count as parts of `p`, and parentheses
-  change nothing. An `if` with a named test, `if h: cfg!(p)`, is not selected, and in any other
-  place `cfg!` is a Boolean. No warning says that a name is unused which left-out code uses." The
-  sentences that `cfg!` removes no source, and that both branches of an `if` are checked, go.
-  `cfg.selection`: such an `if` is one of the forms that are selected.
-- `cfg.placement`, in all code: "`cfg!` is an error in a declaration's own types, parameters,
-  bounds, `needs` and `gives`, and in the conditions of a `prop`. In the contents of a body, outside
-  the signature of a declaration nested there, and in the value of a `const` or a `static` it is a
-  Boolean like another. A part of asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains
-  `cfg!`. So the text of a signature says the same in every configuration, as far as the
-  declarations that it names do.
+- `cfg.helpers`, in all code: "An `if` expression in a body whose test is `cfg!(p)`, or a chain of
+  `&&` that begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is
+  false, it is its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if`
+  with an `else` is its first branch, as a block, and so is one that is itself the `else` of
+  another such `if`. Any other one stays and is checked as any `if`. So code after an `if cfg!(p) {
+  return a; }` is reached, and is checked in every build. `!cfg!(p)` counts as `cfg!(not(p))`.
+  `cfg!`s that directly follow the first in such a chain count as parts of `p`. Parentheses change
+  nothing. An `if` with a named test, `if h: cfg!(p)`, is not selected, and in any other place that
+  `cfg.placement` allows, as in the test of a `while`, `cfg!` is a Boolean. No warning says that a
+  name is unused whose spelling occurs in a branch left out in this way." The sentences that
+  `cfg!` removes no source, and that both branches of an `if` are checked, go. `cfg.selection`: such
+  an `if` is one of the forms that are selected.
+- `cfg.placement`, in all code: "`cfg!`, as the source has it before any `if` is selected, is an
+  error in a declaration's own types, parameters, bounds, `needs` and `gives`, and in the conditions
+  of a `prop`. In the contents of a body, outside the signature of a declaration nested there, and
+  in the value of a `const` or a `static` it is a Boolean like another, but for `cfg.helpers`. A part
+  of asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains `cfg!`, and still has no `if`:
+  two constants, each with its `#[cfg]`, give one name two values. So the text of a signature says
+  the same in every configuration, as far as the declarations that it names do.
 - `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
   stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the

@@ -177,3 +177,9 @@ The twelfth, by one more, looked only at those fixes. The rules for registers, p
 held. The rule for code after an early return under `cfg!` did not: a function declared there was
 called without having been checked. It is gone. Only the branch itself is left out, and all other
 code is checked as usual.
+
+The thirteenth, by one more, looked only at that simpler rule. It found no program that runs or
+relies on unchecked code. The last branch of a chain without a last `else` gave a value only in
+builds that did not select it, and that is fixed. So are smaller gaps: which later `cfg!`s count,
+`!cfg!(..)`, constants, a guarantee with `if cfg!(..)`, a `while` in asm code, and the warning about
+unused names.
