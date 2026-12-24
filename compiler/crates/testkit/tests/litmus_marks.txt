@@ -1,3 +1,20 @@
+bytes-class/align-parameter-padding.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/bool-field-any-bytes.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/byte-order-other.reject.prvb:12 P0312: stopped: P0103 on line 5
+bytes-class/drop.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/enum-payload-into.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/generic-aligned.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/generic-padding.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/generic-without-bound.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/padding-into.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/payload-proof.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/pointer-field.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/proof-field.reject.prvb:8 P0297: stopped: P0103 on line 5
+bytes-class/round-trip-over-limit.reject.prvb:11 P0312: wrong: reports P0100, P0203
+bytes-class/same-model-same-bytes.reject.prvb:10 P0312: stopped: P0103 on line 5
+bytes-class/without-derive.reject.prvb:14 P0225: wrong: reports P0203
+bytes-class/without-repr.reject.prvb:7 P0297: wrong: reports P0100
+bytes-class/written-by-hand.reject.prvb:12 P0223: wrong: reports P0100
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: reported
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
@@ -95,6 +112,7 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
+fn-contract/inferred-from-a-later-block.reject.prvb:19 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:11 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:12 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:13 P0201: reported
@@ -130,6 +148,7 @@ fn-contract/recursive-contracts-declared-variant-3.reject.prvb:9 P0312: reported
 fn-contract/requirement-shared-field-argument-variant-2.reject.prvb:7 P0312: reported
 fn-contract/requirements-at-calls-and-entry-variant-2.reject.prvb:11 P0312: reported
 fn-contract/requirements-at-calls-and-entry-variant-3.reject.prvb:14 P0312: reported
+fn-contract/result-index-not-from-scope.reject.prvb:17 P0201: reported
 fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-contract/shared-payload-guarantee.reject.prvb:12 P0312: reported
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:56 P0224: reported
@@ -275,6 +294,23 @@ gen-trait/supertrait-bounds-generic-callers.reject.prvb:4 P0225: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
+layout-repr/align-by-own-size.reject.prvb:9 P0296: wrong: reports P0020
+layout-repr/align-no-bytes.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/align-not-a-power.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/align-parameter-not-a-power.reject.prvb:11 P0901: stopped: P0020 on line 5
+layout-repr/align-parameter-unknown.reject.prvb:14 P0312: stopped: P0103 on line 5
+layout-repr/align-too-large.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/c-offset-is-padded.reject.prvb:12 P0312: stopped: P0020 on line 5
+layout-repr/enum-c-alone.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/enum-parameter-without-c.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/enum-payload-without-c.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/enum-without-variants.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/offset-of-a-proof.reject.prvb:12 P0329: wrong: reports P0100
+layout-repr/offset-without-repr.reject.prvb:11 P0329: wrong: reports P0100
+layout-repr/on-extern-struct.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/packed.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/transparent-two-fields.reject.prvb:5 P0296: wrong: reports P0020
+layout-repr/transparent-two-parameters.reject.prvb:5 P0296: wrong: reports P0020
 life-alive/alive-through-fields-variant-2.reject.prvb:19 P0310: stopped: P0311 on line 17
 life-alive/alive-through-fields-variant-3.reject.prvb:11 P0224: stopped: P0311 on line 24
 life-alive/alive-through-parameters-variant-2.reject.prvb:12 P0224: wrong: reports P0310
@@ -956,6 +992,20 @@ static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: the compiler ca
 static-read/static-written.reject.prvb:7 P0228: not yet: the compiler cannot yet emit this initializer
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
+transmute/bool-unknown.reject.prvb:10 P0312: wrong: reports P0203
+transmute/char-surrogate.reject.prvb:10 P0312: wrong: reports P0203
+transmute/generic-size-unknown.reject.prvb:8 P0312: wrong: reports P0203
+transmute/generic-some-bytes.reject.prvb:10 P0312: stopped: P0103 on line 5
+transmute/signed-to-bool.reject.prvb:10 P0312: wrong: reports P0203
+transmute/sizes-differ.reject.prvb:8 P0312: stopped: P0103 on line 5
+transmute/target-not-fixed.reject.prvb:8 P0201: wrong: reports P0203
+transmute/try-sizes-differ.reject.prvb:8 P0312: wrong: reports P0203
+transmute/two-bools.reject.prvb:17 P0312: stopped: P0103 on line 5
+transmute/view-holds-the-place.reject.prvb:10 P0307: stopped: P0103 on line 5
+transmute/view-mut-bool.reject.prvb:8 P0225: wrong: reports P0203
+transmute/view-over-limit.reject.prvb:8 P0901: wrong: reports P0203
+transmute/view-try-none.reject.prvb:14 P0312: stopped: P0203 on line 11
+transmute/view-unaligned.reject.prvb:8 P0312: stopped: P0103 on line 5
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported

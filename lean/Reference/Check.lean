@@ -837,8 +837,12 @@ def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
 
 /-- The explicit parameters of a call that no written argument fixes. One
 that a `needs` or `gives` entry mentions takes its default now; the others
-take theirs if the body leaves them unfixed (`gen.param.default.call`). -/
-def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array Ty) := do
+take theirs if the body leaves them unfixed (`gen.param.default.call`). One
+that an entry mentions, that has no default and that is read back only from the
+result is an error where the call writes nothing: an expected type does not fix
+it (`fn.contract.determined.gives`). -/
+def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) (written : Bool) :
+    B (Array Ty) := do
   let cx ← read
   let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
   let mut vs := vs
@@ -852,6 +856,10 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
         if !(← contractInput n s sc i) then
           vs := vs.set! i d
           continue
+      else if !written && occurs i s.ret && !(← contractInput n s sc i) then
+        report "P0201" n
+        vs := vs.set! i .error
+        continue
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
 
@@ -863,7 +871,7 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
   let cx ← read
   let own := (genericsIn cx.w.files[s.file]!.src s.node).size
   let offset := s.generics.size - own
-  let some written := written | return ← callDefaults n s vs offset
+  let some written := written | return ← callDefaults n s vs offset false
   let given := f.nodes written
   -- a logic call's list may stop early, the rest found from its proof
   -- arguments (`logic.call.infer`)
@@ -879,7 +887,7 @@ def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty)
       else
         for (code,pos) in typeErrors cx.w cx.fi g (some (← scope)) do report code pos
         vs := vs.set! (offset+i) (readTy cx.w (← scope) g)
-  callDefaults n s vs (offset + min given.size own)
+  callDefaults n s vs (offset + min given.size own) true
 
 /-- Explicit arguments on a function/method name bind that declaration's own
 parameters. Enclosing implementation parameters still come from its receiver.
