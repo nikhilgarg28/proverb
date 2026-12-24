@@ -14,6 +14,7 @@ its hands has left no such value behind (`nothing_lost`).
 This holds for any number of Corps at once, whose cells hold each other's
 claims.
 -/
+import Proverb.Machine.Adoption
 import Proverb.Machine.ByteHeap
 import Proverb.Machine.Place
 
@@ -395,8 +396,31 @@ theorem replace_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w)
   subst this
   exact alone_root O inv' rfl (K nc) st q
 
-/-- What a program does: runs whose stores leave a claim that is alone, and
-    writes through borrows that do. -/
+/-- A block with nothing in it swapped for another such block: no stored value
+    is new. -/
+theorem empty_rooted (O : ∀ t, Owning (S.C t)) {m : Mem S.Vs} (hr : Rooted O m) {k : Nat}
+    {b : Block S.Vs} (none : b.recs = []) : Rooted O (m.set k b) := by
+  refine hr.step (fun _ _ => False) (fun t i r h _ => .inr ?_) fun _ _ _ p => p.elim
+  obtain ⟨b', hl, et, hr'⟩ := h
+  by_cases e : i = k
+  · subst e
+    simp only [Mem.live, Mem.set_blocks, ite_true] at hl
+    split at hl
+    · cases hl; rw [none] at hr'; cases hr'
+    · cases hl
+  · exact ⟨b', by simpa [Mem.live, Mem.set_blocks, e] using hl, et, hr'⟩
+
+/-- The same for a block that the program had no part of before. -/
+theorem reserve_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hr : Rooted O w.mem) (d : Adoption.Receipt) : Rooted O (Adoption.reserve w d).mem := by
+  refine hr.step (fun _ _ => False) (fun t i r h _ => .inr ?_) fun _ _ _ p => p.elim
+  obtain ⟨b, hl, et, hr'⟩ := h
+  by_cases e : i = w.mem.next
+  · simp [Mem.live, Adoption.reserve, Mem.grow, e, Adoption.hidden] at hl
+  · exact ⟨b, by simpa [Mem.live, Adoption.reserve, Mem.grow, e] using hl, et, hr'⟩
+
+/-- What a program does: runs whose stores leave a claim that is alone, writes
+    through borrows that do, and blocks of an allocator that a Corp adopts and
+    releases again. -/
 inductive Runs (O : ∀ t, Owning (S.C t)) : World S → World S → Prop
   | refl w : Runs O w w
   | run {w w' w'' : World S} : Runs O w w' → Run S (Keeps O) w' w'' → Runs O w w''
@@ -406,6 +430,14 @@ inductive Runs (O : ∀ t, Owning (S.C t)) : World S → World S → Prop
       S.Vs.hasTy v t → (¬ S.Vs.copyable (S.Vs.ghost v) → (O c).Alone (X' c) a) →
       w'.own = join X (join (S.gst (S.Vs.ghost v)) o) → Replace w'.mem t a v old m' →
       Runs O w ⟨m', join X' (join (S.gst (S.Vs.ghost old)) o)⟩
+  | reserve {w w' : World S} (d : Adoption.Receipt) :
+      Runs O w w' → d.base = w'.mem.next → Runs O w (Adoption.reserve w' d)
+  | adopt {w w' : World S} (d : Adoption.Receipt) (c : Nat) :
+      Runs O w w' → w'.mem.blocks d.base = some (Adoption.hidden S.Vs d) →
+      Runs O w (Adoption.adopt w' d c)
+  | release {w w' : World S} (d : Adoption.Receipt) (c : Nat) (rest : Holding S.F) :
+      Runs O w w' → Adoption.Clean S d c → w'.own = join rest (Adoption.stake S d c) →
+      Runs O w (Adoption.release w' d rest)
 
 theorem run_rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0)
     (r0 : Rooted O w0.mem) (run : Run S (Keeps O) w0 w) : Rooted O w.mem := by
@@ -426,6 +458,10 @@ theorem Runs.keep {O : ∀ t, Owning (S.C t)} {w0 w : World S} (h0 : Inv S w0)
   | run _ more ih => exact ⟨adequacy ih.1 more, run_rooted O ih.1 ih.2 more⟩
   | replace c t a v old X X' o m' _ W same ht K ho s ih =>
     exact ⟨(replace_step ih.1 W same ht ho).2 old m' s, replace_rooted O ih.1 ih.2 W same ht K ho s⟩
+  | reserve d _ id ih => exact ⟨(Adoption.reserve_ok ih.1 id).1, reserve_rooted O ih.2 d⟩
+  | adopt d c _ at_i ih => exact ⟨Adoption.adopt_ok ih.1 at_i, empty_rooted O ih.2 rfl⟩
+  | release d c rest _ clean whole ih =>
+    exact ⟨(Adoption.release_ok ih.1 clean whole).1, empty_rooted O ih.2 rfl⟩
 
 /-- The program holds a part of the claim to the stored value, or a stored
     value does that the program can get to in the same way. -/
