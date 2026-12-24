@@ -198,20 +198,28 @@ fn a_command_ends_its_streams_and_leaves_its_test_worker() {
 #[test]
 fn a_program_runs_as_the_command_and_not_in_the_daemon() {
     let w = Workspace::new("fn main() { while true {} }");
-    let mut command = w.start(&["run"]);
-    let id = command.id();
-    let program = format!("/proc/{id}/exe");
-    if cfg!(target_os = "linux") {
-        eventually(|| {
-            let program = fs::read_link(&program).ok()?;
-            program.starts_with(&w.0.0).then_some(())
-        });
-        // The daemon is free meanwhile.
-        success(&w.run(&["check"]));
-        assert!(!w.status().contains("busy"), "{}", w.status());
+    // From memory, and as an executable.
+    let executable = w.0.0.join("target/dev");
+    for (code, mapped) in [
+        ("--jit", "/memfd:jitter-"),
+        ("--aot", executable.to_str().unwrap()),
+    ] {
+        let mut command = w.start(&["run", code]);
+        if cfg!(target_os = "linux") {
+            let maps = format!("/proc/{}/maps", command.id());
+            eventually(|| {
+                fs::read_to_string(&maps)
+                    .ok()?
+                    .contains(mapped)
+                    .then_some(())
+            });
+            // The daemon is free meanwhile.
+            success(&w.run(&["check"]));
+            assert!(!w.status().contains("busy"), "{}", w.status());
+        }
+        command.kill().unwrap();
+        command.wait().unwrap();
     }
-    command.kill().unwrap();
-    command.wait().unwrap();
 }
 
 #[test]

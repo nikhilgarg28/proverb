@@ -2448,7 +2448,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     } else {
         "c"
     };
-    let args = ["run", "--backend", backend, "--timings"];
+    let args = ["run", "--aot", "--backend", backend, "--timings"];
     let cold = w.run(&args);
     assert_eq!(cold.status.code(), Some(3), "{}", text(&cold));
     assert!(
@@ -4791,7 +4791,9 @@ fn a_source_file_is_a_single_file_package() {
     let lock = fs::read_to_string(state.join(&entry).join("Proverb.lock")).unwrap();
     assert!(lock.contains("name = \"hello_world\""), "{lock}");
     assert!(lock.contains("path = \"hello-world.prvb\""), "{lock}");
+    success(w.run(&["build", "--manifest-path", "hello-world.prvb"]));
     assert!(state.join(&entry).join("target/dev/hello-world").is_file());
+    assert_eq!(names(&w.0), ["hello-world.prvb"]);
     w.write(
         "unit.prvb",
         "#[test]\nfn works() { let x = 1u32; }\nfn main() {}\n",
