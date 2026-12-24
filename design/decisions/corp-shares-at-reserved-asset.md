@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0082 (PR #261)
 - **Audit:** —
+- **Superseded by:** [Books account for every claim](books-account-for-every-claim.md) (the law `books_drop`; the reserved asset and `exchange` stay)

@@ -1,0 +1,14 @@
+//~ question: Is a union as large as an enum with the same variants?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::mem::layout_size;
+
+enum Tagged { Empty, Full(u32) }
+union Untagged { Empty, Full(u32) }
+
+logic fn same() -> @(layout_size<Tagged>() === layout_size<Untagged>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

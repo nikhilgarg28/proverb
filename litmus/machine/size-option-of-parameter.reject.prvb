@@ -1,0 +1,11 @@
+//~ question: Is it rejected that `Option<T>` is larger than `T`, which is false where `T` is a pointer?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::mem::layout_size;
+
+logic fn tagged<T>() -> @(layout_size<T>() < layout_size<Option<T>>()) {
+    _ //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}

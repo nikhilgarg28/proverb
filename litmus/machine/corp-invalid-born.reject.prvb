@@ -13,9 +13,6 @@ impl Corp for Loose {
     logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { _ }
     logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
     { _ } //~ error[P0312]: cannot prove
-    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
-        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
-    { _ }
     logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, x) && m.fresh(a, n, al)
              ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))

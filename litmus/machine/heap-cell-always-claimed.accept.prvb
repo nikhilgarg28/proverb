@@ -1,0 +1,63 @@
+//~ question: Can a program prove that no exchange gives nothing for the claim to a full cell of the Heap?
+//~ spec: corp.trait
+//~ rfc: 0116
+
+use foundation::corp::{Corp, View, exchanges, exchanges_at};
+use foundation::logical::Snap;
+use foundation::mem::Loc;
+use foundation::perm::Charter;
+use std::heap::{HeapStake, cell_never_lost, cell_of, filled};
+use std::perm::Heap;
+
+// To claim nothing beside `rest` is to claim `rest`.
+logic fn only_rest(
+    m: View,
+    rest: HeapStake,
+    h: @(
+        <Heap as Corp>::books(
+            m,
+            <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest),
+        )
+    ),
+) -> @(<Heap as Corp>::books(m, rest)) {
+    rewrite <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest)
+        => <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
+        by <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
+    rewrite <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
+        => rest
+        by <HeapStake as Charter>::unit(rest);
+    h
+}
+
+// In a memory `m` whose cell at `a` holds `v`, the books would have to hold
+// with nobody claiming the cell, and they do not.
+logic fn not_for_nothing<T: ?Discard>(
+    a: Loc,
+    v: Snap<T>,
+    m: View,
+    rest: HeapStake,
+    h: @(<Heap as Corp>::books(m, <HeapStake as Charter>::join(cell_of<T>(a, filled<T>(v)), rest))),
+    e: @(exchanges<Heap>(cell_of<T>(a, filled<T>(v)), <HeapStake as Charter>::empty())),
+) -> @(false === true) {
+    let after: @(
+        <Heap as Corp>::books(
+            m,
+            <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest),
+        )
+    ) =
+        exchanges_at<Heap>(
+            cell_of<T>(a, filled<T>(v)),
+            <HeapStake as Charter>::empty(),
+            e,
+            m,
+            rest,
+            h,
+        );
+    let unclaimed: @(<Heap as Corp>::books(m, rest)) = only_rest(m, rest, after);
+    let never: @(!<Heap as Corp>::books(m, rest)) = cell_never_lost<T>(a, v, m, rest, h);
+    unreachable(_)
+}
+
+fn main() -> u32 {
+    0
+}

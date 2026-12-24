@@ -1,0 +1,12 @@
+//~ question: Is an array of two twice as large as its element, with nothing said about the size limit?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::mem::layout_size;
+
+// at `T = [u8; 2^62]` the left side is over the limit
+logic fn twice<T>() -> @(layout_size<[T; 2]>() === 2 * layout_size<T>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

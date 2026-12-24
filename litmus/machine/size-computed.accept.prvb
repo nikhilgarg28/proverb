@@ -1,0 +1,47 @@
+//~ question: Can a proof use the size of a struct, an array or an enum, and compare sizes of two types?
+//~ spec: mach.value.size, mach.value
+//~ rfc: 0112
+
+use foundation::logical::Snap;
+use foundation::mem::{layout_align, layout_size, size_of};
+
+struct Padded {
+    a: u8,
+    b: u32,
+    c: u8,
+}
+
+struct Marked {
+    v: u32,
+    seen: Snap<u64>,
+} // `seen` takes no bytes
+enum Shape {
+    Dot,
+    Rect(u32, u8),
+} // a `u32` tag, then the payload at 4
+
+logic fn padded() -> @(layout_size<Padded>() === 12 && layout_align<Padded>() === 4) {
+    _
+}
+
+logic fn marked() -> @(layout_size<Marked>() === layout_size<u32>()) {
+    _
+}
+
+logic fn shape() -> @(layout_size<Shape>() === 12) {
+    _
+}
+
+logic fn bytes() -> @(layout_size<[u8; 4]>() === layout_size<u32>()) {
+    _
+}
+
+// a pointer is as large as `usize`, whatever it points to
+logic fn pointer<T>() -> @(layout_size<Ptr<T>>() === layout_size<usize>()) {
+    _
+}
+
+fn main() {
+    let n = size_of<Padded>();
+    let same: @(n === 12) = _;
+}

@@ -1,5 +1,5 @@
 //~ question: Is freeing a cell that still holds a value rejected?
-//~ spec: heap.grant
+//~ spec: heap.grant, mach.model, env.birth
 //~ rfc: 0082
 
 use std::heap::{alloc, free, init, Grant, New, Heap};

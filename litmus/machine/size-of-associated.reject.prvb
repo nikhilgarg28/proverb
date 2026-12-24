@@ -1,0 +1,13 @@
+//~ question: Is an associated type as large as the type it belongs to when no bound fixes it?
+//~ spec: mach.value
+//~ rfc: 0112
+
+use foundation::mem::layout_size;
+
+trait Holds { type Item; }
+
+logic fn same<T: Holds>() -> @(layout_size<T::Item>() === layout_size<T>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

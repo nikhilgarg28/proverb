@@ -57,11 +57,25 @@ machine/free-while-init.reject.prvb: P0103 New alloc init free
 machine/grant-read-write.accept.prvb: P0103 New alloc init take free
 machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
 machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
+machine/heap-cell-always-claimed.accept.prvb: P0103 P0103 P0103 P0103 P0103 View HeapStake Corp Charter Loc cell_of filled exchanges exchanges_at cell_never_lost
+machine/heap-claim-exchanged.accept.prvb: P0103 P0103 P0103 P0103 HeapStake exchanges exchanges_by View Corp Charter Loc Grant FULL Slot cell_of a Holding
+machine/heap-claim-for-nothing.reject.prvb: P0103 P0103 P0103 P0103 P0103 View HeapStake Corp Charter exchanges exchanges_by trans Loc Grant FULL Slot cell_of a Holding b exchanges_equal
 machine/heap-cycle.accept.prvb: P0103 New alloc init take free
 machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant halves take whole free
 machine/offset-in-run.accept.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of within layout_size run_within Claim a valid offset
 machine/offset-past-run.reject.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of Claim a offset
 machine/read-after-take.reject.prvb: P0103 New alloc init take free
+machine/size-computed.accept.prvb: P0103 P0103 layout_size layout_align
+machine/size-of-associated.reject.prvb: P0103 layout_size
+machine/size-of-parameter.reject.prvb: P0103 layout_size
+machine/size-of-snapshot-generic.reject.prvb: P0103 P0103 layout_size
+machine/size-of-snapshot-part.reject.prvb: P0103 P0103 layout_size
+machine/size-of-snapshot.reject.prvb: P0103 P0103 layout_size
+machine/size-of-union.reject.prvb: P0103 layout_size
+machine/size-option-of-parameter.reject.prvb: P0103 layout_size
+machine/size-over-limit.reject.prvb: P0103 layout_size
+machine/size-pointer-or-nothing.accept.prvb: P0103 P0103 layout_size
+machine/size-rounded.accept.prvb: P0103 P0103 layout_size
 machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
 machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
 mem-cell/nested-ownership.accept.prvb: halves whole

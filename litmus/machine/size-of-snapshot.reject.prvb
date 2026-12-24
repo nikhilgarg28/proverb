@@ -1,0 +1,12 @@
+//~ question: Is a snapshot as large as the value it is of?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::logical::Snap;
+use foundation::mem::layout_size;
+
+logic fn same() -> @(layout_size<Snap<u32>>() === layout_size<u32>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

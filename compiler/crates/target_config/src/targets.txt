@@ -1,0 +1,323 @@
+# Made by `cargo xtask targets` from rustc 1.97.0 (2d8144b78 2026-07-07). Do not edit.
+# triple	target_arch	target_vendor	target_os	target_env	target_abi	target_family	target_feature	target_has_atomic	target_pointer_width	target_endian
+#every	aarch64,amdgpu,arm,arm64ec,bpf,csky,hexagon,loongarch32,loongarch64,m68k,mips,mips32r6,mips64,mips64r6,nvptx64,powerpc,powerpc64,riscv32,riscv64,s390x,sparc,sparc64,wasm32,wasm64,x86,x86_64,xtensa	amd,apple,espressif,fortanix,ibm,kmc,mti,nintendo,nvidia,openwrt,pc,risc0,sony,sun,unikraft,unknown,uwp,vex,win7,wrs	aix,amdhsa,android,cuda,cygwin,dragonfly,emscripten,espidf,freebsd,fuchsia,haiku,helenos,hermit,horizon,hurd,illumos,ios,l4re,linux,lynxos178,macos,managarm,motor,netbsd,none,nto,nuttx,openbsd,psp,psx,qurt,redox,rtems,solaris,solid_asp3,teeos,trusty,tvos,uefi,unknown,vexos,visionos,vita,vxworks,wasi,watchos,windows,xous,zkvm	,gnu,macabi,mlibc,msvc,musl,newlib,nto70,nto71,nto71_iosock,nto80,ohos,p1,p2,p3,relibc,sgx,sim,uclibc,v5	,abi64,abiv2,abiv2hf,eabi,eabihf,elfv1,elfv2,fortanix,ilp32,ilp32e,llvm,macabi,sim,softfloat,spe,uwp,vec-extabi,x32	unix,wasm,windows	a,aes,avx,avx2,b,bmi1,bmi2,bulk-memory,c,cmpxchg16b,crc,crt-static,d,dit,dotprod,dpb,dpb2,f,f16c,fcma,fhm,flagm,fma,fp16,frintts,fxsr,jsconv,lor,lse,lsx,lzcnt,m,movbe,multivalue,mutable-globals,neon,nontrapping-fptoint,paca,pacg,pan,pmuv3,popcnt,ras,rcpc,rcpc2,rdm,rdrand,rdseed,reference-types,sb,sha2,sha3,sign-ext,ssbs,sse,sse2,sse3,sse4.1,sse4.2,ssse3,vh,xsave,xsaveopt,za128rs,za64rs,zaamo,zalrsc,zawrs,zba,zbb,zbs,zca,zcb,zcmop,zic64b,zicbom,zicbop,zicboz,ziccamoa,ziccif,zicclsm,ziccrse,zicntr,zicond,zicsr,zifencei,zihintntl,zihintpause,zihpm,zimop,zkt	128,16,32,64,8	32,64	big,little
+aarch64-apple-darwin	aarch64	apple	macos			unix	aes,crc,dit,dotprod,dpb,dpb2,fcma,fhm,flagm,fp16,frintts,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rcpc2,rdm,sb,sha2,sha3,ssbs,vh	128,16,32,64,8	64	little
+aarch64-apple-ios	aarch64	apple	ios			unix	aes,neon,pmuv3,sha2	128,16,32,64,8	64	little
+aarch64-apple-ios-macabi	aarch64	apple	ios	macabi	macabi	unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+aarch64-apple-ios-sim	aarch64	apple	ios	sim	sim	unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+aarch64-apple-tvos	aarch64	apple	tvos			unix	aes,neon,pmuv3,sha2	128,16,32,64,8	64	little
+aarch64-apple-tvos-sim	aarch64	apple	tvos	sim	sim	unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+aarch64-apple-visionos	aarch64	apple	visionos			unix	aes,neon,pmuv3,sha2	128,16,32,64,8	64	little
+aarch64-apple-visionos-sim	aarch64	apple	visionos	sim	sim	unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+aarch64-apple-watchos	aarch64	apple	watchos			unix	aes,neon,pmuv3,sha2	128,16,32,64,8	64	little
+aarch64-apple-watchos-sim	aarch64	apple	watchos	sim	sim	unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+aarch64-kmc-solid_asp3	aarch64	kmc	solid_asp3				neon	128,16,32,64,8	64	little
+aarch64-linux-android	aarch64	unknown	android			unix	neon	128,16,32,64,8	64	little
+aarch64-nintendo-switch-freestanding	aarch64	nintendo	horizon				aes,crc,neon,sha2	128,16,32,64,8	64	little
+aarch64-pc-windows-gnullvm	aarch64	pc	windows	gnu	llvm	windows	neon	128,16,32,64,8	64	little
+aarch64-pc-windows-msvc	aarch64	pc	windows	msvc		windows	neon	128,16,32,64,8	64	little
+aarch64-unknown-freebsd	aarch64	unknown	freebsd			unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-fuchsia	aarch64	unknown	fuchsia			unix	aes,crc,neon,sha2	128,16,32,64,8	64	little
+aarch64-unknown-helenos	aarch64	unknown	helenos				neon	128,16,32,64,8	64	little
+aarch64-unknown-hermit	aarch64	unknown	hermit				neon	128,16,32,64,8	64	little
+aarch64-unknown-illumos	aarch64	unknown	illumos			unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-linux-gnu	aarch64	unknown	linux	gnu		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-linux-gnu_ilp32	aarch64	unknown	linux	gnu	ilp32	unix	neon	128,16,32,64,8	32	little
+aarch64-unknown-linux-musl	aarch64	unknown	linux	musl		unix	crt-static,neon	128,16,32,64,8	64	little
+aarch64-unknown-linux-ohos	aarch64	unknown	linux	ohos		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-managarm-mlibc	aarch64	unknown	managarm	mlibc		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-netbsd	aarch64	unknown	netbsd			unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-none	aarch64	unknown	none				neon	128,16,32,64,8	64	little
+aarch64-unknown-none-softfloat	aarch64	unknown	none		softfloat			128,16,32,64,8	64	little
+aarch64-unknown-nto-qnx700	aarch64	unknown	nto	nto70		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-nto-qnx710	aarch64	unknown	nto	nto71		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-nto-qnx710_iosock	aarch64	unknown	nto	nto71_iosock		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-nto-qnx800	aarch64	unknown	nto	nto80		unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-nuttx	aarch64	unknown	nuttx			unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-openbsd	aarch64	unknown	openbsd			unix	neon	128,16,32,64,8	64	little
+aarch64-unknown-redox	aarch64	unknown	redox	relibc		unix	crt-static,neon	128,16,32,64,8	64	little
+aarch64-unknown-teeos	aarch64	unknown	teeos				neon	128,16,32,64,8	64	little
+aarch64-unknown-trusty	aarch64	unknown	trusty				crt-static,neon	128,16,32,64,8	64	little
+aarch64-unknown-uefi	aarch64	unknown	uefi				neon	128,16,32,64,8	64	little
+aarch64-uwp-windows-msvc	aarch64	uwp	windows	msvc	uwp	windows	neon	128,16,32,64,8	64	little
+aarch64-wrs-vxworks	aarch64	wrs	vxworks	gnu		unix	crt-static,neon	128,16,32,64,8	64	little
+aarch64_be-unknown-hermit	aarch64	unknown	hermit				neon	128,16,32,64,8	64	big
+aarch64_be-unknown-linux-gnu	aarch64	unknown	linux	gnu		unix	neon	128,16,32,64,8	64	big
+aarch64_be-unknown-linux-gnu_ilp32	aarch64	unknown	linux	gnu	ilp32	unix	neon	128,16,32,64,8	32	big
+aarch64_be-unknown-linux-musl	aarch64	unknown	linux	musl		unix	neon	128,16,32,64,8	64	big
+aarch64_be-unknown-netbsd	aarch64	unknown	netbsd			unix	neon	128,16,32,64,8	64	big
+aarch64_be-unknown-none-softfloat	aarch64	unknown	none		softfloat			128,16,32,64,8	64	big
+aarch64v8r-unknown-none	aarch64	unknown	none				crc,dit,dpb,flagm,lse,neon,paca,pacg,pan,ras,rcpc,rcpc2	128,16,32,64,8	64	little
+aarch64v8r-unknown-none-softfloat	aarch64	unknown	none		softfloat		crc,dit,dpb,flagm,lse,paca,pacg,pan,ras,rcpc,rcpc2	128,16,32,64,8	64	little
+amdgcn-amd-amdhsa	amdgpu	amd	amdhsa					16,32,64,8	64	little
+arm-linux-androideabi	arm	unknown	android		eabi	unix		16,32,8	32	little
+arm-unknown-linux-gnueabi	arm	unknown	linux	gnu	eabi	unix		16,32,64,8	32	little
+arm-unknown-linux-gnueabihf	arm	unknown	linux	gnu	eabihf	unix		16,32,64,8	32	little
+arm-unknown-linux-musleabi	arm	unknown	linux	musl	eabi	unix	crt-static	16,32,64,8	32	little
+arm-unknown-linux-musleabihf	arm	unknown	linux	musl	eabihf	unix	crt-static	16,32,64,8	32	little
+arm64_32-apple-watchos	aarch64	apple	watchos			unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	32	little
+arm64e-apple-darwin	aarch64	apple	macos			unix	aes,crc,dit,dotprod,dpb,dpb2,fcma,fhm,flagm,fp16,frintts,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rcpc2,rdm,sb,sha2,sha3,ssbs,vh	128,16,32,64,8	64	little
+arm64e-apple-ios	aarch64	apple	ios			unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+arm64e-apple-tvos	aarch64	apple	tvos			unix	aes,crc,dpb,fcma,fp16,jsconv,lor,lse,neon,paca,pacg,pan,pmuv3,ras,rcpc,rdm,sha2,vh	128,16,32,64,8	64	little
+arm64ec-pc-windows-msvc	arm64ec	pc	windows	msvc		windows	neon	128,16,32,64,8	64	little
+armeb-unknown-linux-gnueabi	arm	unknown	linux	gnu	eabi	unix		16,32,64,8	32	big
+armebv7r-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	big
+armebv7r-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	big
+armv4t-none-eabi	arm	unknown	none		eabi				32	little
+armv4t-unknown-linux-gnueabi	arm	unknown	linux	gnu	eabi	unix		16,32,8	32	little
+armv5te-none-eabi	arm	unknown	none		eabi				32	little
+armv5te-unknown-linux-gnueabi	arm	unknown	linux	gnu	eabi	unix		16,32,8	32	little
+armv5te-unknown-linux-musleabi	arm	unknown	linux	musl	eabi	unix	crt-static	16,32,8	32	little
+armv5te-unknown-linux-uclibceabi	arm	unknown	linux	uclibc	eabi	unix		16,32,8	32	little
+armv6-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	little
+armv6-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+armv6-unknown-freebsd	arm	unknown	freebsd		eabihf	unix		16,32,64,8	32	little
+armv6-unknown-netbsd-eabihf	arm	unknown	netbsd		eabihf	unix		16,32,64,8	32	little
+armv6k-nintendo-3ds	arm	nintendo	horizon	newlib	eabihf	unix		16,32,8	32	little
+armv7-linux-androideabi	arm	unknown	android		eabi	unix		16,32,64,8	32	little
+armv7-rtems-eabihf	arm	unknown	rtems	newlib	eabihf	unix		16,32,64,8	32	little
+armv7-sony-vita-newlibeabihf	arm	sony	vita	newlib	eabihf	unix		16,32,64,8	32	little
+armv7-unknown-freebsd	arm	unknown	freebsd		eabihf	unix		16,32,64,8	32	little
+armv7-unknown-linux-gnueabi	arm	unknown	linux	gnu	eabi	unix		16,32,64,8	32	little
+armv7-unknown-linux-gnueabihf	arm	unknown	linux	gnu	eabihf	unix		16,32,64,8	32	little
+armv7-unknown-linux-musleabi	arm	unknown	linux	musl	eabi	unix	crt-static	16,32,64,8	32	little
+armv7-unknown-linux-musleabihf	arm	unknown	linux	musl	eabihf	unix	crt-static	16,32,64,8	32	little
+armv7-unknown-linux-ohos	arm	unknown	linux	ohos	eabi	unix		16,32,64,8	32	little
+armv7-unknown-linux-uclibceabi	arm	unknown	linux	uclibc	eabi	unix		16,32,64,8	32	little
+armv7-unknown-linux-uclibceabihf	arm	unknown	linux	uclibc	eabihf	unix		16,32,64,8	32	little
+armv7-unknown-netbsd-eabihf	arm	unknown	netbsd		eabihf	unix		16,32,64,8	32	little
+armv7-unknown-trusty	arm	unknown	trusty		eabi		crt-static	16,32,64,8	32	little
+armv7-wrs-vxworks-eabihf	arm	wrs	vxworks	gnu	eabihf	unix	crt-static	16,32,64,8	32	little
+armv7a-kmc-solid_asp3-eabi	arm	kmc	solid_asp3		eabi			16,32,64,8	32	little
+armv7a-kmc-solid_asp3-eabihf	arm	kmc	solid_asp3		eabihf			16,32,64,8	32	little
+armv7a-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	little
+armv7a-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+armv7a-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,64,8	32	little
+armv7a-nuttx-eabihf	arm	unknown	nuttx		eabihf	unix		16,32,64,8	32	little
+armv7a-vex-v5	arm	vex	vexos	v5	eabihf			16,32,64,8	32	little
+armv7k-apple-watchos	arm	apple	watchos			unix		16,32,64,8	32	little
+armv7r-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	little
+armv7r-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+armv7s-apple-ios	arm	apple	ios			unix		16,32,64,8	32	little
+armv8r-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+bpfeb-unknown-none	bpf	unknown	none						64	big
+bpfel-unknown-none	bpf	unknown	none						64	little
+csky-unknown-linux-gnuabiv2	csky	unknown	linux	gnu	abiv2	unix		16,32,8	32	little
+csky-unknown-linux-gnuabiv2hf	csky	unknown	linux	gnu	abiv2hf	unix		16,32,8	32	little
+hexagon-unknown-linux-musl	hexagon	unknown	linux	musl		unix		16,32,8	32	little
+hexagon-unknown-none-elf	hexagon	unknown	none					16,32,8	32	little
+hexagon-unknown-qurt	hexagon	unknown	qurt			unix		16,32,8	32	little
+i386-apple-ios	x86	apple	ios	sim	sim	unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	16,32,64,8	32	little
+i586-unknown-linux-gnu	x86	unknown	linux	gnu		unix		16,32,64,8	32	little
+i586-unknown-linux-musl	x86	unknown	linux	musl		unix	crt-static	16,32,64,8	32	little
+i586-unknown-netbsd	x86	unknown	netbsd			unix		16,32,64,8	32	little
+i586-unknown-redox	x86	unknown	redox	relibc		unix	crt-static	16,32,64,8	32	little
+i686-apple-darwin	x86	apple	macos			unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	16,32,64,8	32	little
+i686-linux-android	x86	unknown	android			unix	fxsr,sse,sse2,sse3,ssse3	16,32,64,8	32	little
+i686-pc-nto-qnx700	x86	pc	nto	nto70		unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-pc-windows-gnu	x86	pc	windows	gnu		windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-pc-windows-gnullvm	x86	pc	windows	gnu	llvm	windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-pc-windows-msvc	x86	pc	windows	msvc		windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-freebsd	x86	unknown	freebsd			unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-haiku	x86	unknown	haiku			unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-helenos	x86	unknown	helenos				fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-hurd-gnu	x86	unknown	hurd	gnu		unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-linux-gnu	x86	unknown	linux	gnu		unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-linux-musl	x86	unknown	linux	musl		unix	crt-static,fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-netbsd	x86	unknown	netbsd			unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-openbsd	x86	unknown	openbsd			unix	fxsr,sse,sse2	16,32,64,8	32	little
+i686-unknown-uefi	x86	unknown	uefi				fxsr	16,32,64,8	32	little
+i686-uwp-windows-gnu	x86	uwp	windows	gnu	uwp	windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-uwp-windows-msvc	x86	uwp	windows	msvc	uwp	windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-win7-windows-gnu	x86	win7	windows	gnu		windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-win7-windows-msvc	x86	win7	windows	msvc		windows	fxsr,sse,sse2	16,32,64,8	32	little
+i686-wrs-vxworks	x86	wrs	vxworks	gnu		unix	crt-static,fxsr,sse,sse2	16,32,64,8	32	little
+loongarch32-unknown-none	loongarch32	unknown	none				d,f	16,32,8	32	little
+loongarch32-unknown-none-softfloat	loongarch32	unknown	none		softfloat			16,32,8	32	little
+loongarch64-unknown-linux-gnu	loongarch64	unknown	linux	gnu		unix	d,f,lsx	16,32,64,8	64	little
+loongarch64-unknown-linux-musl	loongarch64	unknown	linux	musl		unix	d,f,lsx	16,32,64,8	64	little
+loongarch64-unknown-linux-ohos	loongarch64	unknown	linux	ohos		unix	d,f,lsx	16,32,64,8	64	little
+loongarch64-unknown-none	loongarch64	unknown	none				d,f	16,32,64,8	64	little
+loongarch64-unknown-none-softfloat	loongarch64	unknown	none		softfloat			16,32,64,8	64	little
+m68k-unknown-linux-gnu	m68k	unknown	linux	gnu		unix		16,32,8	32	big
+m68k-unknown-none-elf	m68k	unknown	none					16,32,8	32	big
+mips-mti-none-elf	mips	mti	none					16,32,8	32	big
+mips-unknown-linux-gnu	mips	unknown	linux	gnu		unix		16,32,8	32	big
+mips-unknown-linux-musl	mips	unknown	linux	musl		unix		16,32,8	32	big
+mips-unknown-linux-uclibc	mips	unknown	linux	uclibc		unix		16,32,8	32	big
+mips64-openwrt-linux-musl	mips64	openwrt	linux	musl	abi64	unix		16,32,64,8	64	big
+mips64-unknown-linux-gnuabi64	mips64	unknown	linux	gnu	abi64	unix		16,32,64,8	64	big
+mips64-unknown-linux-muslabi64	mips64	unknown	linux	musl	abi64	unix		16,32,64,8	64	big
+mips64el-unknown-linux-gnuabi64	mips64	unknown	linux	gnu	abi64	unix		16,32,64,8	64	little
+mips64el-unknown-linux-muslabi64	mips64	unknown	linux	musl	abi64	unix		16,32,64,8	64	little
+mipsel-mti-none-elf	mips	mti	none					16,32,8	32	little
+mipsel-sony-psp	mips	sony	psp					16,32,8	32	little
+mipsel-sony-psx	mips	sony	psx						32	little
+mipsel-unknown-linux-gnu	mips	unknown	linux	gnu		unix		16,32,8	32	little
+mipsel-unknown-linux-musl	mips	unknown	linux	musl		unix		16,32,8	32	little
+mipsel-unknown-linux-uclibc	mips	unknown	linux	uclibc		unix		16,32,8	32	little
+mipsel-unknown-netbsd	mips	unknown	netbsd			unix		16,32,8	32	little
+mipsel-unknown-none	mips	unknown	none					16,32,8	32	little
+mipsisa32r6-unknown-linux-gnu	mips32r6	unknown	linux	gnu		unix		16,32,8	32	big
+mipsisa32r6el-unknown-linux-gnu	mips32r6	unknown	linux	gnu		unix		16,32,8	32	little
+mipsisa64r6-unknown-linux-gnuabi64	mips64r6	unknown	linux	gnu	abi64	unix		16,32,64,8	64	big
+mipsisa64r6el-unknown-linux-gnuabi64	mips64r6	unknown	linux	gnu	abi64	unix		16,32,64,8	64	little
+nvptx64-nvidia-cuda	nvptx64	nvidia	cuda					16,32,64,8	64	little
+powerpc-unknown-freebsd	powerpc	unknown	freebsd			unix		16,32,8	32	big
+powerpc-unknown-helenos	powerpc	unknown	helenos					16,32,8	32	big
+powerpc-unknown-linux-gnu	powerpc	unknown	linux	gnu		unix		16,32,8	32	big
+powerpc-unknown-linux-gnuspe	powerpc	unknown	linux	gnu	spe	unix		16,32,8	32	big
+powerpc-unknown-linux-musl	powerpc	unknown	linux	musl		unix		16,32,8	32	big
+powerpc-unknown-linux-muslspe	powerpc	unknown	linux	musl	spe	unix		16,32,8	32	big
+powerpc-unknown-netbsd	powerpc	unknown	netbsd			unix		16,32,8	32	big
+powerpc-unknown-openbsd	powerpc	unknown	openbsd			unix		16,32,8	32	big
+powerpc-wrs-vxworks	powerpc	wrs	vxworks	gnu		unix	crt-static	16,32,8	32	big
+powerpc-wrs-vxworks-spe	powerpc	wrs	vxworks	gnu	spe	unix	crt-static	16,32,8	32	big
+powerpc64-ibm-aix	powerpc64	ibm	aix		vec-extabi	unix		16,32,64,8	64	big
+powerpc64-unknown-freebsd	powerpc64	unknown	freebsd		elfv2	unix		16,32,64,8	64	big
+powerpc64-unknown-linux-gnu	powerpc64	unknown	linux	gnu	elfv1	unix		16,32,64,8	64	big
+powerpc64-unknown-linux-musl	powerpc64	unknown	linux	musl	elfv2	unix		16,32,64,8	64	big
+powerpc64-unknown-openbsd	powerpc64	unknown	openbsd		elfv2	unix		16,32,64,8	64	big
+powerpc64-wrs-vxworks	powerpc64	wrs	vxworks	gnu	elfv1	unix	crt-static	16,32,64,8	64	big
+powerpc64le-unknown-freebsd	powerpc64	unknown	freebsd		elfv2	unix		16,32,64,8	64	little
+powerpc64le-unknown-linux-gnu	powerpc64	unknown	linux	gnu	elfv2	unix		16,32,64,8	64	little
+powerpc64le-unknown-linux-musl	powerpc64	unknown	linux	musl	elfv2	unix	crt-static	16,32,64,8	64	little
+riscv32-wrs-vxworks	riscv32	wrs	vxworks	gnu		unix	a,c,crt-static,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,8	32	little
+riscv32e-unknown-none-elf	riscv32	unknown	none		ilp32e				32	little
+riscv32em-unknown-none-elf	riscv32	unknown	none		ilp32e		m		32	little
+riscv32emc-unknown-none-elf	riscv32	unknown	none		ilp32e		c,m,zca		32	little
+riscv32gc-unknown-linux-gnu	riscv32	unknown	linux	gnu		unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,8	32	little
+riscv32gc-unknown-linux-musl	riscv32	unknown	linux	musl		unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,8	32	little
+riscv32i-unknown-none-elf	riscv32	unknown	none						32	little
+riscv32im-risc0-zkvm-elf	riscv32	risc0	zkvm				m	16,32,64,8	32	little
+riscv32im-unknown-none-elf	riscv32	unknown	none				m		32	little
+riscv32ima-unknown-none-elf	riscv32	unknown	none				a,m,zaamo,zalrsc	16,32,8	32	little
+riscv32imac-esp-espidf	riscv32	espressif	espidf	newlib		unix	a,c,m,zaamo,zalrsc,zca	16,32,8	32	little
+riscv32imac-unknown-none-elf	riscv32	unknown	none				a,c,m,zaamo,zalrsc,zca	16,32,8	32	little
+riscv32imac-unknown-nuttx-elf	riscv32	unknown	nuttx			unix	a,c,m,zaamo,zalrsc,zca	16,32,8	32	little
+riscv32imac-unknown-xous-elf	riscv32	unknown	xous				a,c,m,zaamo,zalrsc,zca	16,32,8	32	little
+riscv32imafc-esp-espidf	riscv32	espressif	espidf	newlib		unix	a,c,m,zaamo,zalrsc,zca,zicsr	16,32,8	32	little
+riscv32imafc-unknown-none-elf	riscv32	unknown	none				a,c,m,zaamo,zalrsc,zca,zicsr	16,32,8	32	little
+riscv32imafc-unknown-nuttx-elf	riscv32	unknown	nuttx			unix	a,c,m,zaamo,zalrsc,zca,zicsr	16,32,8	32	little
+riscv32imc-esp-espidf	riscv32	espressif	espidf	newlib		unix	c,m,zca	16,32,8	32	little
+riscv32imc-unknown-none-elf	riscv32	unknown	none				c,m,zca		32	little
+riscv32imc-unknown-nuttx-elf	riscv32	unknown	nuttx			unix	c,m,zca	16,32,8	32	little
+riscv64-linux-android	riscv64	unknown	android			unix	a,b,c,m,zaamo,zalrsc,zba,zbb,zbs,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64-wrs-vxworks	riscv64	wrs	vxworks	gnu		unix	a,c,crt-static,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64a23-unknown-linux-gnu	riscv64	unknown	linux	gnu		unix	a,b,c,m,za128rs,za64rs,zaamo,zalrsc,zawrs,zba,zbb,zbs,zca,zcb,zcmop,zic64b,zicbom,zicbop,zicboz,ziccamoa,ziccif,zicclsm,ziccrse,zicntr,zicond,zicsr,zihintntl,zihintpause,zihpm,zimop,zkt	16,32,64,8	64	little
+riscv64gc-unknown-freebsd	riscv64	unknown	freebsd			unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-fuchsia	riscv64	unknown	fuchsia			unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-hermit	riscv64	unknown	hermit				a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-linux-gnu	riscv64	unknown	linux	gnu		unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-linux-musl	riscv64	unknown	linux	musl		unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-managarm-mlibc	riscv64	unknown	managarm	mlibc		unix	a,c,m,zaamo,zalrsc,zca,zicsr	16,32,64,8	64	little
+riscv64gc-unknown-netbsd	riscv64	unknown	netbsd			unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-none-elf	riscv64	unknown	none				a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-nuttx-elf	riscv64	unknown	nuttx			unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-openbsd	riscv64	unknown	openbsd			unix	a,c,m,zaamo,zalrsc,zca,zicsr,zifencei	16,32,64,8	64	little
+riscv64gc-unknown-redox	riscv64	unknown	redox	relibc		unix	a,c,crt-static,m,zaamo,zalrsc,zca,zicsr	16,32,64,8	64	little
+riscv64im-unknown-none-elf	riscv64	unknown	none				m		64	little
+riscv64imac-unknown-none-elf	riscv64	unknown	none				a,c,m,zaamo,zalrsc,zca	16,32,64,8	64	little
+riscv64imac-unknown-nuttx-elf	riscv64	unknown	nuttx			unix	a,c,m,zaamo,zalrsc,zca	16,32,64,8	64	little
+s390x-unknown-linux-gnu	s390x	unknown	linux	gnu		unix		128,16,32,64,8	64	big
+s390x-unknown-linux-musl	s390x	unknown	linux	musl		unix		128,16,32,64,8	64	big
+s390x-unknown-none-softfloat	s390x	unknown	none		softfloat			128,16,32,64,8	64	big
+sparc-unknown-linux-gnu	sparc	unknown	linux	gnu		unix		16,32,8	32	big
+sparc-unknown-none-elf	sparc	unknown	none					16,32,8	32	big
+sparc64-unknown-helenos	sparc64	unknown	helenos					16,32,64,8	64	big
+sparc64-unknown-linux-gnu	sparc64	unknown	linux	gnu		unix		16,32,64,8	64	big
+sparc64-unknown-netbsd	sparc64	unknown	netbsd			unix		16,32,64,8	64	big
+sparc64-unknown-openbsd	sparc64	unknown	openbsd			unix		16,32,64,8	64	big
+sparcv9-sun-solaris	sparc64	sun	solaris			unix		16,32,64,8	64	big
+thumbv4t-none-eabi	arm	unknown	none		eabi				32	little
+thumbv5te-none-eabi	arm	unknown	none		eabi				32	little
+thumbv6-none-eabi	arm	unknown	none		eabi			16,32,8	32	little
+thumbv6m-none-eabi	arm	unknown	none		eabi				32	little
+thumbv6m-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,8	32	little
+thumbv7a-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	little
+thumbv7a-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+thumbv7a-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,64,8	32	little
+thumbv7a-nuttx-eabihf	arm	unknown	nuttx		eabihf	unix		16,32,64,8	32	little
+thumbv7a-pc-windows-msvc	arm	pc	windows	msvc		windows		16,32,64,8	32	little
+thumbv7a-uwp-windows-msvc	arm	uwp	windows	msvc	uwp	windows		16,32,64,8	32	little
+thumbv7em-none-eabi	arm	unknown	none		eabi			16,32,8	32	little
+thumbv7em-none-eabihf	arm	unknown	none		eabihf			16,32,8	32	little
+thumbv7em-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,8	32	little
+thumbv7em-nuttx-eabihf	arm	unknown	nuttx		eabihf	unix		16,32,8	32	little
+thumbv7m-none-eabi	arm	unknown	none		eabi			16,32,8	32	little
+thumbv7m-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,8	32	little
+thumbv7neon-linux-androideabi	arm	unknown	android		eabi	unix		16,32,64,8	32	little
+thumbv7neon-unknown-linux-gnueabihf	arm	unknown	linux	gnu	eabihf	unix		16,32,64,8	32	little
+thumbv7neon-unknown-linux-musleabihf	arm	unknown	linux	musl	eabihf	unix		16,32,64,8	32	little
+thumbv7r-none-eabi	arm	unknown	none		eabi			16,32,64,8	32	little
+thumbv7r-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+thumbv8m.base-none-eabi	arm	unknown	none		eabi			16,32,8	32	little
+thumbv8m.base-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,8	32	little
+thumbv8m.main-none-eabi	arm	unknown	none		eabi			16,32,8	32	little
+thumbv8m.main-none-eabihf	arm	unknown	none		eabihf			16,32,8	32	little
+thumbv8m.main-nuttx-eabi	arm	unknown	nuttx		eabi	unix		16,32,8	32	little
+thumbv8m.main-nuttx-eabihf	arm	unknown	nuttx		eabihf	unix		16,32,8	32	little
+thumbv8r-none-eabihf	arm	unknown	none		eabihf			16,32,64,8	32	little
+wasm32-unknown-emscripten	wasm32	unknown	emscripten			unix,wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-unknown-unknown	wasm32	unknown	unknown			wasm	bulk-memory,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-wali-linux-musl	wasm32	unknown	linux	musl		unix,wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-wasip1	wasm32	unknown	wasi	p1		wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-wasip1-threads	wasm32	unknown	wasi	p1		wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-wasip2	wasm32	unknown	wasi	p2		wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32-wasip3	wasm32	unknown	wasi	p3		wasm	bulk-memory,crt-static,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	32	little
+wasm32v1-none	wasm32	unknown	none			wasm	mutable-globals	16,32,64,8	32	little
+wasm64-unknown-unknown	wasm64	unknown	unknown			wasm	bulk-memory,multivalue,mutable-globals,nontrapping-fptoint,reference-types,sign-ext	16,32,64,8	64	little
+x86_64-apple-darwin	x86_64	apple	macos			unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	128,16,32,64,8	64	little
+x86_64-apple-ios	x86_64	apple	ios	sim	sim	unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	128,16,32,64,8	64	little
+x86_64-apple-ios-macabi	x86_64	apple	ios	macabi	macabi	unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	128,16,32,64,8	64	little
+x86_64-apple-tvos	x86_64	apple	tvos	sim	sim	unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	128,16,32,64,8	64	little
+x86_64-apple-watchos-sim	x86_64	apple	watchos	sim	sim	unix	cmpxchg16b,fxsr,sse,sse2,sse3,sse4.1,ssse3	128,16,32,64,8	64	little
+x86_64-fortanix-unknown-sgx	x86_64	fortanix	unknown	sgx	fortanix		fxsr,rdrand,rdseed,sse,sse2	16,32,64,8	64	little
+x86_64-linux-android	x86_64	unknown	android			unix	fxsr,popcnt,sse,sse2,sse3,sse4.1,sse4.2,ssse3	16,32,64,8	64	little
+x86_64-lynx-lynxos178	x86_64	unknown	lynxos178			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-cygwin	x86_64	pc	cygwin			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-nto-qnx710	x86_64	pc	nto	nto71		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-nto-qnx710_iosock	x86_64	pc	nto	nto71_iosock		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-nto-qnx800	x86_64	pc	nto	nto80		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-solaris	x86_64	pc	solaris			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-pc-windows-gnu	x86_64	pc	windows	gnu		windows	cmpxchg16b,fxsr,sse,sse2,sse3	128,16,32,64,8	64	little
+x86_64-pc-windows-gnullvm	x86_64	pc	windows	gnu	llvm	windows	cmpxchg16b,fxsr,sse,sse2,sse3	128,16,32,64,8	64	little
+x86_64-pc-windows-msvc	x86_64	pc	windows	msvc		windows	cmpxchg16b,fxsr,sse,sse2,sse3	128,16,32,64,8	64	little
+x86_64-unikraft-linux-musl	x86_64	unikraft	linux	musl		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-dragonfly	x86_64	unknown	dragonfly			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-freebsd	x86_64	unknown	freebsd			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-fuchsia	x86_64	unknown	fuchsia			unix	cmpxchg16b,fxsr,popcnt,sse,sse2,sse3,sse4.1,sse4.2,ssse3	128,16,32,64,8	64	little
+x86_64-unknown-haiku	x86_64	unknown	haiku			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-helenos	x86_64	unknown	helenos				fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-hermit	x86_64	unknown	hermit				fxsr,rdrand,rdseed,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-hurd-gnu	x86_64	unknown	hurd	gnu		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-illumos	x86_64	unknown	illumos			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-l4re-uclibc	x86_64	unknown	l4re	uclibc		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-gnu	x86_64	unknown	linux	gnu		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-gnuasan	x86_64	unknown	linux	gnu		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-gnumsan	x86_64	unknown	linux	gnu		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-gnutsan	x86_64	unknown	linux	gnu		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-gnux32	x86_64	unknown	linux	gnu	x32	unix	fxsr,sse,sse2	16,32,64,8	32	little
+x86_64-unknown-linux-musl	x86_64	unknown	linux	musl		unix	crt-static,fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-none	x86_64	unknown	linux			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-linux-ohos	x86_64	unknown	linux	ohos		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-managarm-mlibc	x86_64	unknown	managarm	mlibc		unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-motor	x86_64	unknown	motor				crt-static,fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-netbsd	x86_64	unknown	netbsd			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-none	x86_64	unknown	none				fxsr	16,32,64,8	64	little
+x86_64-unknown-openbsd	x86_64	unknown	openbsd			unix	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-redox	x86_64	unknown	redox	relibc		unix	crt-static,fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-trusty	x86_64	unknown	trusty				crt-static,sse,sse2	16,32,64,8	64	little
+x86_64-unknown-uefi	x86_64	unknown	uefi				fxsr	16,32,64,8	64	little
+x86_64-uwp-windows-gnu	x86_64	uwp	windows	gnu	uwp	windows	cmpxchg16b,fxsr,sse,sse2,sse3	128,16,32,64,8	64	little
+x86_64-uwp-windows-msvc	x86_64	uwp	windows	msvc	uwp	windows	cmpxchg16b,fxsr,sse,sse2,sse3	128,16,32,64,8	64	little
+x86_64-win7-windows-gnu	x86_64	win7	windows	gnu		windows	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-win7-windows-msvc	x86_64	win7	windows	msvc		windows	fxsr,sse,sse2	16,32,64,8	64	little
+x86_64-wrs-vxworks	x86_64	wrs	vxworks	gnu		unix	crt-static,fxsr,sse,sse2	16,32,64,8	64	little
+x86_64h-apple-darwin	x86_64	apple	macos			unix	avx,avx2,bmi1,bmi2,cmpxchg16b,f16c,fma,fxsr,lzcnt,movbe,popcnt,sse,sse2,sse3,sse4.1,sse4.2,ssse3,xsave,xsaveopt	128,16,32,64,8	64	little
+xtensa-esp32-espidf	xtensa	espressif	espidf	newlib		unix		16,32,8	32	little
+xtensa-esp32-none-elf	xtensa	espressif	none					16,32,8	32	little
+xtensa-esp32s2-espidf	xtensa	espressif	espidf	newlib		unix		16,32,8	32	little
+xtensa-esp32s2-none-elf	xtensa	espressif	none						32	little
+xtensa-esp32s3-espidf	xtensa	espressif	espidf	newlib		unix		16,32,8	32	little
+xtensa-esp32s3-none-elf	xtensa	espressif	none					16,32,8	32	little
