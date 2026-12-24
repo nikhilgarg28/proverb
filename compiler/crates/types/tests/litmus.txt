@@ -49,6 +49,7 @@ gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
 gen-exact-equiv/float-not-exact.reject.prvb: P0225
+gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
@@ -153,6 +154,8 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
+machine/heap-cell-always-claimed.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
