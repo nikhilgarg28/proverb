@@ -1,8 +1,8 @@
 # RFC 0120: Remove `rewrite`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/retire-rewrite.md
-- **Supersedes:** none
+- **Supersedes:** RFC 0086
 
 ## Summary
 
@@ -23,14 +23,14 @@ logic fn is_even(n: Nat) -> @(double(n) % 2 === 0) {
 
 The owner decided on 2026-12-24 that `rewrite` goes
 ([record](../decisions/rewrite-is-removed.md)). This RFC says what the language is
-without it. Accepting it removes four rules, `logic.rewrite`, `logic.rewrite.by`,
+without it, and the owner accepted it on the same day
+([record](../decisions/rfc-0120-accepted.md)). It removes four rules, `logic.rewrite`, `logic.rewrite.by`,
 `logic.rewrite.compare` and `logic.rewrite.limits`, and authorizes a build that
 removes the statement from the parser, the type checker, elaboration and the Lean
 model. `unfold!` stays as it is, usable anywhere, as the owner decided on 2026-12-23.
 
 It takes the place of [RFC 0086](0086-rewrite-by.md), a rewrite takes its proof after
-`by`, which is marked superseded when this one is accepted. So are the decisions that
-are only about `rewrite`:
+`by`, which is now superseded. So are the decisions that are only about `rewrite`:
 [1](../decisions/rfc-0086-accepted.md),
 [2](../decisions/rewrite-proof-after-by-hard-switch.md),
 [3](../decisions/rewrite-proof-has-proof-slot-form.md),
@@ -41,12 +41,12 @@ says of `rewrite` goes.
 
 ### The choices
 
-The first is made. The others are recommendations, and are on
-[retire-rewrite](../../issues/retire-rewrite.md).
+The owner made the first by itself and the others by accepting this RFC. The options and
+reasons are on [retire-rewrite](../../issues/retire-rewrite.md).
 
-| # | Choice | Proposed |
+| # | Choice | Chosen |
 |---|---|---|
-| W1 | Whether `rewrite` goes | **Decided: yes** |
+| W1 | Whether `rewrite` goes | Yes |
 | W3 | What the word is afterwards | Reserved, as `import` is, with an error that says what to write |
 | W4 | Whether both are accepted for a time | No. The repository is converted first, and then one build removes it |
 | W5 | Whether steps replace along `p <==> q` | No. It is used by its two halves |
@@ -253,9 +253,8 @@ follows them. They change what a proof may look through and replace nothing, and
 
 ## Unresolved questions
 
-W3 to W6 are on [retire-rewrite](../../issues/retire-rewrite.md), each with the
-recommendation above. Each can be answered without the others. None blocks the
-conversion of std or of the litmus files.
+None. The choices are made, and are on
+[retire-rewrite](../../issues/retire-rewrite.md).
 
 ### What has been run
 

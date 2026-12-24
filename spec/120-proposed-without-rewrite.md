@@ -1,9 +1,9 @@
 # 120. Proposed: the language without `rewrite` (RFC 0120)
 
-**Every rule in this chapter is proposed by
-[RFC 0120](../design/rfcs/0120-remove-rewrite.md). None is accepted and none is
-implemented.** Once they are, these rules join chapters 5 and 30, and the
-amendments at the end are made. The choices behind them are on
+**Every rule in this chapter is from
+[RFC 0120](../design/rfcs/0120-remove-rewrite.md), which the owner accepted on
+2026-12-24. None is implemented yet.** When they are, these rules join chapters 5
+and 30, and the amendments at the end are made. The choices behind them are on
 [retire-rewrite](../issues/retire-rewrite.md).
 
 r[logic.eq.replace]

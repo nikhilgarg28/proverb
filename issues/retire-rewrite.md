@@ -1,8 +1,9 @@
 # Whether `rewrite` is still needed once strategies exist
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** accepting [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which removes `rewrite` from the language
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0120 (PR #604)
+- **Blocks:** [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which removes `rewrite` from the language
 - **Rules:** `logic.rewrite`, `logic.rewrite.compare`, `logic.unfold.open`, `logic.eq.replace`, `syntax.lex.rewrite`
 
 ## Question
@@ -32,8 +33,8 @@ v[a]
 | W1 | Does `rewrite` go? | (a) yes, if converted proofs come out as short and check as fast; (b) no. **The owner chose (a)** |
 | W2 | What becomes of `unfold!`? | (a) it stays only in signatures, where it states a definition's body and nothing is proved, and proofs open definitions by strategies; (b) it stays as it is, usable anywhere. **The owner chose (b)** |
 
-Four smaller choices follow from W1 (a). They are open, and RFC 0120 is written with
-the recommended ones.
+Four smaller choices follow from W1 (a). RFC 0120 is written with the recommended ones,
+and **the owner chose (a) for all four** by accepting it.
 
 | # | Question | Options |
 |---|---|---|
@@ -188,3 +189,10 @@ of them accepted, and 58 cases.
 
 A trial on 241 of the accepted files converted 563 of 593 places with a script. 273 of them needed nothing in place of the statement. Each kind
 of place that the script left was converted once by hand.
+
+### 2026-12-24, project thread "Build proof strategies": W3 to W6 decided
+
+The owner chose "Accept it" for "Accept RFC 0120, which removes `rewrite`, with its four
+recommendations?". W3 to W6 are (a). What is left is the build: std
+([#607](https://github.com/nikhilgarg28/proverb/pull/607)), then the litmus files, the
+compiler's test programs and the examples, and last the statement itself.
