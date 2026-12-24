@@ -4419,8 +4419,10 @@ impl<'p> Kernel<'p> {
         Some(&own.r#fn)
     }
 
-    /// Whether a value of type `ty` holds one of a struct with its own
+    /// Whether a value of type `ty` may hold one of a struct with its own
     /// model, in a field or an element at any depth (`Program.holdsOwn`).
+    /// One of an associated type may: a declaration does not say which type
+    /// that is at its arguments.
     fn holds_own(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Named { name, args, .. } => {
@@ -4428,6 +4430,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Tuple { elems, .. } => elems.iter().any(|u| self.holds_own(u)),
             Ty::Array { elem, .. } | Ty::Slice { elem } => self.holds_own(elem),
+            Ty::Assoc { .. } => self.program.structs.iter().any(|d| d.own.is_some()),
             _ => false,
         }
     }
@@ -4442,10 +4445,10 @@ impl<'p> Kernel<'p> {
         own
     }
 
-    /// The model function of a struct or enum that holds a value whose
-    /// model is not read from its snapshot alone, such as one of a struct
-    /// with its own model: its model's constructor at the model of each
-    /// field (`composedModel`).
+    /// The model function of a struct, enum or tuple that holds a value
+    /// whose model is not read from its snapshot alone, such as one of a
+    /// struct with its own model: its model's constructor at the model of
+    /// each field (`composedModel`).
     fn composed_model(
         &self,
         st: &mut Store,
@@ -4453,73 +4456,118 @@ impl<'p> Kernel<'p> {
         at: &Within<'_>,
         ty: &Ty,
     ) -> Option<Tm> {
-        let Ty::Named {
-            name,
-            args,
-            indices,
-        } = ty
-        else {
-            return None;
-        };
         if !self.holds_own(ty) {
             return None;
         }
         let s = self.shape_within(st, at, ty)?;
         let domain = mk::shape_ty(st, s);
-        let args_m = self.model_args(st, at, args)?;
-        let value = mk::bound(st, 0);
-        let walks = Walk { read: walk, at };
-        let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
-            let m = e.model.as_ref()?;
-            let mut arms = vec![];
-            for (v, us) in self.variants_at(st, walks, e, args)? {
-                let mut parts = args_m.clone();
-                for (i, u) in us.iter().rev().enumerate().rev() {
-                    let x = mk::bound(st, i as u32);
-                    parts.push(self.model_at(st, walk, at, u, x));
-                }
-                let ctor = c(st, &format!("{m}.{v}"), &[]);
-                let mut arm = apps(st, ctor, parts);
-                for u in us.iter().rev() {
-                    let dom = self.image_within(st, at, u);
-                    arm = mk::lam(st, dom, arm);
-                }
-                arms.push(arm);
+        let body = match ty {
+            // none where the tuple is seen by its snapshot
+            Ty::Tuple { elems, proofs } => {
+                let model = self.model_within(st, at, ty)?;
+                let View::ShapeTy { s } = st.tm_view(model) else {
+                    return None;
+                };
+                let s = super::terms::shift_shape(st, s, 1);
+                let fields: Vec<(String, Ty)> = (elems.iter().enumerate())
+                    .map(|(i, u)| (i.to_string(), u.clone()))
+                    .collect();
+                let proofs: Vec<String> = proofs.iter().map(usize::to_string).collect();
+                let parts = self.field_models(st, walk, at, &fields, &proofs);
+                mk::record(st, s, &parts)
             }
-            let head = c(st, m, &[]);
-            let result = apps(st, head, args_m);
-            let motive = mk::lam(st, domain, result);
-            mk::cases(st, s, value, motive, 1, &arms)
-        } else {
-            let d = self.program.structs.iter().find(|d| d.name == *name)?;
-            let m = d.model.as_ref()?;
-            let d = &fields_bound(st, d);
-            let fields = self.fields_at(st, walks, d, args, indices, FieldScope::Bound)?;
-            let mut parts = args_m;
-            for (j, (name, u)) in fields.iter().enumerate() {
-                if d.proofs.contains(name) {
-                    continue;
-                }
-                // a field before it, which its type names by its binder, is
-                // that field of the value
-                let before = &fields[..j];
-                let u = u.map_free(st, 0, &mut |st, i, depth| match before
-                    .len()
-                    .checked_sub(i as usize + 1)
-                {
-                    Some(k) => {
-                        let x = mk::bound(st, depth);
-                        mk::field(st, x, &before[k].0)
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => {
+                let args_m = self.model_args(st, at, args)?;
+                let args_under = |st: &mut Store, k: u32| -> Vec<Tm> {
+                    let args = args_m.iter();
+                    args.map(|a| super::terms::shift(st, *a, k)).collect()
+                };
+                let walks = Walk { read: walk, at };
+                if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
+                    let m = e.model.as_ref()?;
+                    let mut arms = vec![];
+                    for (v, us) in self.variants_at(st, walks, e, args)? {
+                        let under = |st: &mut Store, k: u32, u: &Ty| {
+                            u.map_free(st, 0, &mut |st, i, depth| mk::bound(st, i + k + depth))
+                        };
+                        let k = us.len() as u32;
+                        let mut parts = args_under(st, k + 1);
+                        for (i, u) in us.iter().enumerate() {
+                            let u = under(st, k + 1, u);
+                            let x = mk::bound(st, k - 1 - i as u32);
+                            parts.push(self.model_at(st, walk, at, &u, x));
+                        }
+                        let ctor = c(st, &format!("{m}.{v}"), &[]);
+                        let mut arm = apps(st, ctor, parts);
+                        for (i, u) in us.iter().enumerate().rev() {
+                            let u = under(st, i as u32 + 1, u);
+                            let dom = self.image_within(st, at, &u);
+                            arm = mk::lam(st, dom, arm);
+                        }
+                        arms.push(arm);
                     }
-                    None => mk::bound(st, i - before.len() as u32 + 1 + depth),
-                });
-                let x = mk::field(st, value, name);
-                parts.push(self.model_at(st, walk, at, &u, x));
+                    let head = c(st, m, &[]);
+                    let args = args_under(st, 2);
+                    let result = apps(st, head, args);
+                    let here = super::terms::shift(st, domain, 1);
+                    let motive = mk::lam(st, here, result);
+                    let s = super::terms::shift_shape(st, s, 1);
+                    let value = mk::bound(st, 0);
+                    mk::cases(st, s, value, motive, 1, &arms)
+                } else {
+                    let d = self.program.structs.iter().find(|d| d.name == *name)?;
+                    let m = d.model.as_ref()?;
+                    let d = &fields_bound(st, d);
+                    let fields = self.fields_at(st, walks, d, args, indices, FieldScope::Bound)?;
+                    let mut parts = args_under(st, 1);
+                    parts.extend(self.field_models(st, walk, at, &fields, &d.proofs));
+                    let ctor = c(st, &format!("{m}.mk"), &[]);
+                    apps(st, ctor, parts)
+                }
             }
-            let ctor = c(st, &format!("{m}.mk"), &[]);
-            apps(st, ctor, parts)
+            _ => return None,
         };
         Some(mk::lam(st, domain, body))
+    }
+
+    /// The models of the fields `fields` of a snapshot, the innermost
+    /// binder, each of `proofs` left out. Field `j`'s type is under the
+    /// binders of the `j` fields before it.
+    fn field_models(
+        &self,
+        st: &mut Store,
+        walk: &Within<'_>,
+        at: &Within<'_>,
+        fields: &[(String, Ty)],
+        proofs: &[String],
+    ) -> Vec<Tm> {
+        let value = mk::bound(st, 0);
+        let mut parts = vec![];
+        for (j, (name, u)) in fields.iter().enumerate() {
+            if proofs.contains(name) {
+                continue;
+            }
+            // a field before it, which its type names by its binder, is
+            // that field of the value
+            let before = &fields[..j];
+            let u = u.map_free(st, 0, &mut |st, i, depth| match before
+                .len()
+                .checked_sub(i as usize + 1)
+            {
+                Some(k) => {
+                    let x = mk::bound(st, depth);
+                    mk::field(st, x, &before[k].0)
+                }
+                None => mk::bound(st, i - before.len() as u32 + 1 + depth),
+            });
+            let x = mk::field(st, value, name);
+            parts.push(self.model_at(st, walk, at, &u, x));
+        }
+        parts
     }
 
     /// The model of `x`, a snapshot of a value of the type `t`.
@@ -4637,6 +4685,11 @@ impl<'p> Kernel<'p> {
                 if let Some(walk) = walk.fields_of(ty, name, || self.is_recursive(name))
                     && let Some(f) = self.composed_model(st, &walk, at, ty)
                 {
+                    return f;
+                }
+            }
+            ref ty @ Ty::Tuple { .. } if walk.fuel > 0 => {
+                if let Some(f) = self.composed_model(st, &walk.deeper(), at, ty) {
                     return f;
                 }
             }
