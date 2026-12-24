@@ -3,5 +3,5 @@
 //~ rfc: 0084
 
 use std::logical::Equiv;
-logic fn back<T: Equiv>(a: T, b: T, h: @(a === b)) -> @(a == b) { _ }
-logic fn neg<T: Equiv>(a: T, b: T, h: @(!(a == b))) -> @(!(a === b)) { _ }
+logic fn back<T: Copy + Equiv>(a: T, b: T, h: @(a === b)) -> @(a == b) { _ }
+logic fn neg<T: Copy + Equiv>(a: T, b: T, h: @(!(a == b))) -> @(!(a === b)) { _ }
