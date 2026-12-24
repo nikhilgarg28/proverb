@@ -1,3 +1,4 @@
+//~ exit 42
 // A tuple's type may name an immutable local, not only a parameter: one
 // with a value already, or one the block that makes the tuple gives its
 // value.
