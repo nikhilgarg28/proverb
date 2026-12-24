@@ -195,7 +195,8 @@ fn tuple_impls(n: usize) -> String {
     };
     // the laws (`gen.std.logical.laws`): open the relation on each side,
     // then each component's own law
-    let by_search = "        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))\n";
+    let by_search =
+        "        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))\n";
     let open = |x: &str, y: &str| format!("unfold!(<Self as PartialEquiv>::equiv({x}, {y}))");
     // the first `k` components of `x` and `y`, each equal
     let chain = |x: &str, y: &str, k: usize| {
@@ -252,7 +253,10 @@ fn tuple_impls(n: usize) -> String {
                 chain(x, y, k + 1)
             ));
         }
-        out + &format!("        r{n}\n        }};\n        prove!({}) by r\n", open(x, y))
+        out + &format!(
+            "        r{n}\n        }};\n        prove!({}) by r\n",
+            open(x, y)
+        )
     };
     let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
         format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
