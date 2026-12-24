@@ -3733,6 +3733,380 @@ logic fn finish_block<T: Logical + Copy, M: Logical + Copy>(
     )
 }
 
+logic fn settle_frame<T: Logical + Copy>(
+    xs: List<T>,
+    orig: List<T>,
+    lo: Nat,
+    hi: Nat,
+    l: Nat,
+    h: Nat,
+    left: @(l === lo),
+    right: @(h === hi),
+    prev: @(
+        forall |k: Nat|
+            (k < lo || hi <= k)
+                ==> forall |u: @(k < length(xs))|
+                    forall |v: @(k < length(orig))| read_at(xs, k, u) === read_at(orig, k, v)
+    ),
+) -> @(
+    forall |k: Nat|
+        (k < l || h <= k)
+            ==> forall |u: @(k < length(xs))|
+                forall |v: @(k < length(orig))| read_at(xs, k, u) === read_at(orig, k, v)
+) {
+    rewrite l => lo by left;
+    rewrite h => hi by right;
+    prev
+}
+
+logic fn settle_block<T: Logical + Copy>(
+    xs: List<T>,
+    orig: List<T>,
+    lo: Nat,
+    hi: Nat,
+    l: Nat,
+    h: Nat,
+    src: Nat,
+    left: @(l === lo),
+    right: @(h === hi),
+    prev: @(
+        forall |k: Nat|
+            forall |j: Nat|
+                lo <= k
+                    ==> k < hi
+                        ==> k + src === j + l
+                            ==> forall |u: @(k < length(xs))|
+                                forall |v: @(j < length(orig))|
+                                    read_at(xs, k, u) === read_at(orig, j, v)
+    ),
+) -> @(
+    forall |k: Nat|
+        forall |j: Nat|
+            l <= k
+                ==> k < h
+                    ==> k + src === j + l
+                        ==> forall |u: @(k < length(xs))|
+                            forall |v: @(j < length(orig))|
+                                read_at(xs, k, u) === read_at(orig, j, v)
+) {
+    |k, j, p, q| prev(k, j, subst(left, |a: Nat| a <= k, p), subst(right, |b: Nat| k < b, q))
+}
+
+// Copies `count` cells from `from` to `dst`, in the order that reads
+// each cell before it is written.
+fn copy_cells<T: Copy + Model>(s: &mut [T], from: usize, count: usize, dst: usize)
+    needs(@(from + count <= s.len()), @(dst + count <= s.len()))
+    gives(
+        @(final!(s).len() === s.len()),
+        @(
+            forall |k: Nat|
+                (k < dst || dst + count <= k)
+                    ==> forall |u: @(k < final!(s).len())|
+                        forall |v: @(k < s.len())|
+                            read_at(snapshots<T>(snap!(final!(s))), k, u)
+                                === read_at(snapshots<T>(snap!(s)), k, v)
+        ),
+        @(
+            forall |k: Nat|
+                forall |j: Nat|
+                    dst <= k
+                        ==> k < dst + count
+                            ==> k + from === j + dst
+                                ==> forall |u: @(k < final!(s).len())|
+                                    forall |v: @(j < s.len())|
+                                        read_at(snapshots<T>(snap!(final!(s))), k, u)
+                                            === read_at(snapshots<T>(snap!(s)), j, v)
+        ),
+    )
+{
+    let n = s.len();
+    let orig: List<Snap<T>> = snapshots<T>(snap!(s));
+    let end = dst + count;
+    if from < dst {
+        let mut pos = end;
+        let mut size: @(s.len() === n) = _;
+        let mut low: @(dst <= pos) = _;
+        let mut high: @(pos <= end) = _;
+        let mut frame: @(
+            forall |k: Nat|
+                (k < pos || end <= k)
+                    ==> forall |u: @(k < s.len())|
+                        forall |v: @(k < length(orig))|
+                            read_at(snapshots<T>(snap!(s)), k, u) === read_at(orig, k, v)
+        ) =
+            |_k, _g, _u, _v| _;
+        let mut block: @(
+            forall |k: Nat|
+                forall |j: Nat|
+                    pos <= k
+                        ==> k < end
+                            ==> k + from === j + dst
+                                ==> forall |u: @(k < s.len())|
+                                    forall |v: @(j < length(orig))|
+                                        read_at(snapshots<T>(snap!(s)), k, u)
+                                            === read_at(orig, j, v)
+        ) =
+            |_k, _t, _l, _h, _m, _u, _v| unreachable(_);
+        while dst < pos {
+            let i = pos - 1;
+            let dec: @(i + 1 === pos) = _;
+            let off = i - dst;
+            let offset: @(off + dst === i) = _;
+            let j = from + off;
+            let link: @(i + from === j + dst) = _;
+            let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+            let same: @(length(xs) === length(orig)) = _;
+            let ib: @(i < n) = _;
+            let jb: @(j < n) = _;
+            let a: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), size, ib);
+            let b: @(j < length(orig)) = flip_bound(length(orig), model!(j), model!(n), _, jb);
+            let c: @(j < length(xs)) = flip_bound(length(xs), model!(j), model!(n), size, jb);
+            let cell = s[j];
+            let x: Snap<T> = snap!(cell);
+            let old: @(x === read_at(xs, j, c)) = _;
+            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
+            s[i] = cell;
+            size = _;
+            let outside: @(
+                forall |k: Nat|
+                    (k < i || end <= k)
+                        ==> forall |u: @(k < s.len())|
+                            forall |v: @(k < length(orig))|
+                                read_at(snapshots<T>(snap!(s)), k, u) === read_at(orig, k, v)
+            ) =
+                grow_frame(
+                    xs,
+                    orig,
+                    x,
+                    model!(i),
+                    model!(pos),
+                    model!(end),
+                    model!(i),
+                    model!(end),
+                    same,
+                    _,
+                    _,
+                    _,
+                    _,
+                    frame,
+                );
+            let filled: @(
+                forall |k: Nat|
+                    forall |j: Nat|
+                        i <= k
+                            ==> k < end
+                                ==> k + from === j + dst
+                                    ==> forall |u: @(k < s.len())|
+                                        forall |v: @(j < length(orig))|
+                                            read_at(snapshots<T>(snap!(s)), k, u)
+                                                === read_at(orig, j, v)
+            ) =
+                grow_block(
+                    xs,
+                    orig,
+                    x,
+                    model!(i),
+                    model!(pos),
+                    model!(end),
+                    model!(i),
+                    model!(end),
+                    same,
+                    _,
+                    _,
+                    _,
+                    _,
+                    model!(from),
+                    model!(dst),
+                    model!(j),
+                    link,
+                    _,
+                    _,
+                    _,
+                    _,
+                    a,
+                    b,
+                    value,
+                    _,
+                    _,
+                    block,
+                );
+            pos = i;
+            low = _;
+            high = _;
+            frame = outside;
+            block = filled;
+        }
+        let closed: @(dst === pos) = _;
+        return ()
+            # (
+                size,
+                settle_frame(
+                    snapshots<T>(snap!(s)),
+                    orig,
+                    model!(pos),
+                    model!(end),
+                    model!(dst),
+                    model!(end),
+                    closed,
+                    _,
+                    frame,
+                ),
+                settle_block(
+                    snapshots<T>(snap!(s)),
+                    orig,
+                    model!(pos),
+                    model!(end),
+                    model!(dst),
+                    model!(end),
+                    model!(from),
+                    closed,
+                    _,
+                    block,
+                ),
+            );
+    }
+    let mut pos = dst;
+    let mut size: @(s.len() === n) = _;
+    let mut low: @(dst <= pos) = _;
+    let mut high: @(pos <= end) = _;
+    let mut frame: @(
+        forall |k: Nat|
+            (k < dst || pos <= k)
+                ==> forall |u: @(k < s.len())|
+                    forall |v: @(k < length(orig))|
+                        read_at(snapshots<T>(snap!(s)), k, u) === read_at(orig, k, v)
+    ) =
+        |_k, _g, _u, _v| _;
+    let mut block: @(
+        forall |k: Nat|
+            forall |j: Nat|
+                dst <= k
+                    ==> k < pos
+                        ==> k + from === j + dst
+                            ==> forall |u: @(k < s.len())|
+                                forall |v: @(j < length(orig))|
+                                    read_at(snapshots<T>(snap!(s)), k, u) === read_at(orig, j, v)
+    ) =
+        |_k, _t, _l, _h, _m, _u, _v| unreachable(_);
+    while pos < end {
+        let i = pos;
+        let next = pos + 1;
+        let off = i - dst;
+        let offset: @(off + dst === i) = _;
+        let j = from + off;
+        let link: @(i + from === j + dst) = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(s));
+        let same: @(length(xs) === length(orig)) = _;
+        let ib: @(i < n) = _;
+        let jb: @(j < n) = _;
+        let a: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), size, ib);
+        let b: @(j < length(orig)) = flip_bound(length(orig), model!(j), model!(n), _, jb);
+        let c: @(j < length(xs)) = flip_bound(length(xs), model!(j), model!(n), size, jb);
+        let cell = s[j];
+        let x: Snap<T> = snap!(cell);
+        let old: @(x === read_at(xs, j, c)) = _;
+        let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
+        s[i] = cell;
+        size = _;
+        let outside: @(
+            forall |k: Nat|
+                (k < dst || next <= k)
+                    ==> forall |u: @(k < s.len())|
+                        forall |v: @(k < length(orig))|
+                            read_at(snapshots<T>(snap!(s)), k, u) === read_at(orig, k, v)
+        ) =
+            grow_frame(
+                xs,
+                orig,
+                x,
+                model!(i),
+                model!(dst),
+                model!(pos),
+                model!(dst),
+                model!(next),
+                same,
+                _,
+                _,
+                _,
+                _,
+                frame,
+            );
+        let filled: @(
+            forall |k: Nat|
+                forall |j: Nat|
+                    dst <= k
+                        ==> k < next
+                            ==> k + from === j + dst
+                                ==> forall |u: @(k < s.len())|
+                                    forall |v: @(j < length(orig))|
+                                        read_at(snapshots<T>(snap!(s)), k, u)
+                                            === read_at(orig, j, v)
+        ) =
+            grow_block(
+                xs,
+                orig,
+                x,
+                model!(i),
+                model!(dst),
+                model!(pos),
+                model!(dst),
+                model!(next),
+                same,
+                _,
+                _,
+                _,
+                _,
+                model!(from),
+                model!(dst),
+                model!(j),
+                link,
+                _,
+                _,
+                _,
+                _,
+                a,
+                b,
+                value,
+                _,
+                _,
+                block,
+            );
+        pos = next;
+        low = _;
+        high = _;
+        frame = outside;
+        block = filled;
+    }
+    let closed: @(end === pos) = _;
+    ()
+        # (
+            size,
+            settle_frame(
+                snapshots<T>(snap!(s)),
+                orig,
+                model!(dst),
+                model!(pos),
+                model!(dst),
+                model!(end),
+                _,
+                closed,
+                frame,
+            ),
+            settle_block(
+                snapshots<T>(snap!(s)),
+                orig,
+                model!(dst),
+                model!(pos),
+                model!(dst),
+                model!(end),
+                model!(from),
+                _,
+                closed,
+                block,
+            ),
+        )
+}
+
 impl<T: Copy + Model> [T] {
     fn copy_within(&mut self, src: Range<usize>, dst: usize)
         needs(
@@ -3782,309 +4156,9 @@ impl<T: Copy + Model> [T] {
         let from = src.start;
         let stop = src.end;
         let count = stop - from;
-        let n = self.len();
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
         let end = dst + count;
-        if from < dst {
-            let mut pos = end;
-            let mut size: @(self.len() === n) = _;
-            let mut low: @(dst <= pos) = _;
-            let mut high: @(pos <= end) = _;
-            let mut frame: @(
-                forall |k: Nat|
-                    (k < pos || end <= k)
-                        ==> forall |u: @(k < self.len())|
-                            forall |v: @(k < length(orig))|
-                                read_at(snapshots<T>(snap!(self)), k, u) === read_at(orig, k, v)
-            ) =
-                |_k, _g, _u, _v| _;
-            let mut block: @(
-                forall |k: Nat|
-                    forall |j: Nat|
-                        pos <= k
-                            ==> k < end
-                                ==> k + from === j + dst
-                                    ==> forall |u: @(k < self.len())|
-                                        forall |v: @(j < length(orig))|
-                                            read_at(snapshots<T>(snap!(self)), k, u)
-                                                === read_at(orig, j, v)
-            ) =
-                |_k, _t, _l, _h, _m, _u, _v| unreachable(_);
-            while dst < pos {
-                let i = pos - 1;
-                let dec: @(i + 1 === pos) = _;
-                let off = i - dst;
-                let offset: @(off + dst === i) = _;
-                let j = from + off;
-                let link: @(i + from === j + dst) = _;
-                let xs: List<Snap<T>> = snapshots<T>(snap!(self));
-                let same: @(length(xs) === length(orig)) = _;
-                let ib: @(i < n) = _;
-                let jb: @(j < n) = _;
-                let a: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), size, ib);
-                let b: @(j < length(orig)) = flip_bound(length(orig), model!(j), model!(n), _, jb);
-                let c: @(j < length(xs)) = flip_bound(length(xs), model!(j), model!(n), size, jb);
-                let cell = self[j];
-                let x: Snap<T> = snap!(cell);
-                let old: @(x === read_at(xs, j, c)) = _;
-                let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
-                self[i] = cell;
-                size = _;
-                let outside: @(
-                    forall |k: Nat|
-                        (k < i || end <= k)
-                            ==> forall |u: @(k < self.len())|
-                                forall |v: @(k < length(orig))|
-                                    read_at(snapshots<T>(snap!(self)), k, u) === read_at(orig, k, v)
-                ) =
-                    grow_frame(
-                        xs,
-                        orig,
-                        x,
-                        model!(i),
-                        model!(pos),
-                        model!(end),
-                        model!(i),
-                        model!(end),
-                        same,
-                        _,
-                        _,
-                        _,
-                        _,
-                        frame,
-                    );
-                let filled: @(
-                    forall |k: Nat|
-                        forall |j: Nat|
-                            i <= k
-                                ==> k < end
-                                    ==> k + from === j + dst
-                                        ==> forall |u: @(k < self.len())|
-                                            forall |v: @(j < length(orig))|
-                                                read_at(snapshots<T>(snap!(self)), k, u)
-                                                    === read_at(orig, j, v)
-                ) =
-                    grow_block(
-                        xs,
-                        orig,
-                        x,
-                        model!(i),
-                        model!(pos),
-                        model!(end),
-                        model!(i),
-                        model!(end),
-                        same,
-                        _,
-                        _,
-                        _,
-                        _,
-                        model!(from),
-                        model!(dst),
-                        model!(j),
-                        link,
-                        _,
-                        _,
-                        _,
-                        _,
-                        a,
-                        b,
-                        value,
-                        _,
-                        _,
-                        block,
-                    );
-                pos = i;
-                low = _;
-                high = _;
-                frame = outside;
-                block = filled;
-            }
-            let closed: @(pos === dst) = _;
-            let now: List<Snap<T>> = snapshots<T>(snap!(self));
-            let same: @(length(now) === length(orig)) = _;
-            let ends =
-                finish_frame(
-                    now,
-                    orig,
-                    model!(dst),
-                    model!(from),
-                    model!(stop),
-                    model!(pos),
-                    model!(end),
-                    same,
-                    _,
-                    _,
-                    |v: Snap<T>| v,
-                    frame,
-                );
-            let outer: @(
-                forall |k: Nat|
-                    (k < dst || dst + stop <= k + from)
-                        ==> forall |a: @(k < length(now))|
-                            forall |b: @(k < length(orig))|
-                                read_at(now, k, a) === read_at(orig, k, b)
-            ) =
-                |k, g, _a, b| ends(k, b, g);
-            let inner: @(
-                forall |k: Nat|
-                    forall |j: Nat|
-                        from <= j
-                            ==> j < stop
-                                ==> k + from === j + dst
-                                    ==> forall |a: @(k < length(now))|
-                                        forall |b: @(j < length(orig))|
-                                            read_at(now, k, a) === read_at(orig, j, b)
-            ) =
-                |k, j, _l, _h, m, a, b| block(k, j, _, _, m, a, b);
-            return ()
-                # (
-                    size,
-                    outer,
-                    inner,
-                    finish_frame(
-                        now,
-                        orig,
-                        model!(dst),
-                        model!(from),
-                        model!(stop),
-                        model!(pos),
-                        model!(end),
-                        same,
-                        _,
-                        _,
-                        |v: Snap<T>| T::model(v),
-                        frame,
-                    ),
-                    finish_block(
-                        now,
-                        orig,
-                        model!(dst),
-                        model!(from),
-                        model!(stop),
-                        model!(pos),
-                        model!(end),
-                        same,
-                        _,
-                        _,
-                        |v: Snap<T>| T::model(v),
-                        block,
-                    ),
-                );
-        }
-        let mut pos = dst;
-        let mut size: @(self.len() === n) = _;
-        let mut low: @(dst <= pos) = _;
-        let mut high: @(pos <= end) = _;
-        let mut frame: @(
-            forall |k: Nat|
-                (k < dst || pos <= k)
-                    ==> forall |u: @(k < self.len())|
-                        forall |v: @(k < length(orig))|
-                            read_at(snapshots<T>(snap!(self)), k, u) === read_at(orig, k, v)
-        ) =
-            |_k, _g, _u, _v| _;
-        let mut block: @(
-            forall |k: Nat|
-                forall |j: Nat|
-                    dst <= k
-                        ==> k < pos
-                            ==> k + from === j + dst
-                                ==> forall |u: @(k < self.len())|
-                                    forall |v: @(j < length(orig))|
-                                        read_at(snapshots<T>(snap!(self)), k, u)
-                                            === read_at(orig, j, v)
-        ) =
-            |_k, _t, _l, _h, _m, _u, _v| unreachable(_);
-        while pos < end {
-            let i = pos;
-            let next = pos + 1;
-            let off = i - dst;
-            let offset: @(off + dst === i) = _;
-            let j = from + off;
-            let link: @(i + from === j + dst) = _;
-            let xs: List<Snap<T>> = snapshots<T>(snap!(self));
-            let same: @(length(xs) === length(orig)) = _;
-            let ib: @(i < n) = _;
-            let jb: @(j < n) = _;
-            let a: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), size, ib);
-            let b: @(j < length(orig)) = flip_bound(length(orig), model!(j), model!(n), _, jb);
-            let c: @(j < length(xs)) = flip_bound(length(xs), model!(j), model!(n), size, jb);
-            let cell = self[j];
-            let x: Snap<T> = snap!(cell);
-            let old: @(x === read_at(xs, j, c)) = _;
-            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
-            self[i] = cell;
-            size = _;
-            let outside: @(
-                forall |k: Nat|
-                    (k < dst || next <= k)
-                        ==> forall |u: @(k < self.len())|
-                            forall |v: @(k < length(orig))|
-                                read_at(snapshots<T>(snap!(self)), k, u) === read_at(orig, k, v)
-            ) =
-                grow_frame(
-                    xs,
-                    orig,
-                    x,
-                    model!(i),
-                    model!(dst),
-                    model!(pos),
-                    model!(dst),
-                    model!(next),
-                    same,
-                    _,
-                    _,
-                    _,
-                    _,
-                    frame,
-                );
-            let filled: @(
-                forall |k: Nat|
-                    forall |j: Nat|
-                        dst <= k
-                            ==> k < next
-                                ==> k + from === j + dst
-                                    ==> forall |u: @(k < self.len())|
-                                        forall |v: @(j < length(orig))|
-                                            read_at(snapshots<T>(snap!(self)), k, u)
-                                                === read_at(orig, j, v)
-            ) =
-                grow_block(
-                    xs,
-                    orig,
-                    x,
-                    model!(i),
-                    model!(dst),
-                    model!(pos),
-                    model!(dst),
-                    model!(next),
-                    same,
-                    _,
-                    _,
-                    _,
-                    _,
-                    model!(from),
-                    model!(dst),
-                    model!(j),
-                    link,
-                    _,
-                    _,
-                    _,
-                    _,
-                    a,
-                    b,
-                    value,
-                    _,
-                    _,
-                    block,
-                );
-            pos = next;
-            low = _;
-            high = _;
-            frame = outside;
-            block = filled;
-        }
-        let closed: @(pos === end) = _;
+        let _ # (size, frame, block) = copy_cells(&mut self, from, count, dst);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let same: @(length(now) === length(orig)) = _;
         let ends =
@@ -4095,7 +4169,7 @@ impl<T: Copy + Model> [T] {
                 model!(from),
                 model!(stop),
                 model!(dst),
-                model!(pos),
+                model!(end),
                 same,
                 _,
                 _,
@@ -4120,7 +4194,7 @@ impl<T: Copy + Model> [T] {
                                         read_at(now, k, a) === read_at(orig, j, b)
         ) =
             |k, j, _l, _h, m, a, b| block(k, j, _, _, m, a, b);
-        return ()
+        ()
             # (
                 size,
                 outer,
@@ -4132,7 +4206,7 @@ impl<T: Copy + Model> [T] {
                     model!(from),
                     model!(stop),
                     model!(dst),
-                    model!(pos),
+                    model!(end),
                     same,
                     _,
                     _,
@@ -4146,14 +4220,14 @@ impl<T: Copy + Model> [T] {
                     model!(from),
                     model!(stop),
                     model!(dst),
-                    model!(pos),
+                    model!(end),
                     same,
                     _,
                     _,
                     |v: Snap<T>| T::model(v),
                     block,
                 ),
-            );
+            )
     }
 }
 
@@ -5974,10 +6048,16 @@ impl<T: ?Discard + Model + Ord> [T] {
     {
         let n = self.len();
         let bound: @(i < n) = _;
+        let count = n - (i + 1);
+        let pos: @(0 <= n - (i + 1)) = _;
+        let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
         let old: List<Snap<T>> = snapshots<T>(snap!(self));
         self.sort_unstable();
         let sorted: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(self.len() === n) = _;
+        // The bounds of the parts, before the facts about their contents.
+        let head: @(0 <= i && i <= self.len()) = _;
+        let tail: @(i + 1 <= n && n <= self.len()) = _;
         let len: @(length(sorted) === n) = _;
         let h: @(i < length(sorted)) = _;
         let perm: @(permutation(old, sorted)) = _;
@@ -6006,9 +6086,6 @@ impl<T: ?Discard + Model + Ord> [T] {
                                     T::model(read_at(sorted, j, hj)),
                                 )
         ) = _;
-        let count = n - (i + 1);
-        let pos: @(0 <= n - (i + 1)) = _;
-        let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
         (self[..i], self[i], self[i + 1..n])
             # (
                 _,
@@ -6092,10 +6169,16 @@ impl<T: ?Discard + Model> [T] {
     {
         let n = self.len();
         let bound: @(i < n) = _;
+        let count = n - (i + 1);
+        let pos: @(0 <= n - (i + 1)) = _;
+        let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
         let old: List<Snap<T>> = snapshots<T>(snap!(self));
         self.sort_unstable_by(cmp);
         let sorted: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(self.len() === n) = _;
+        // The bounds of the parts, before the facts about their contents.
+        let head: @(0 <= i && i <= self.len()) = _;
+        let tail: @(i + 1 <= n && n <= self.len()) = _;
         let len: @(length(sorted) === n) = _;
         let h: @(i < length(sorted)) = _;
         let perm: @(permutation(old, sorted)) = _;
@@ -6113,9 +6196,6 @@ impl<T: ?Discard + Model> [T] {
                 === sorted
         ) =
             join_at_split(sorted, model!(i), model!(n), h, len);
-        let count = n - (i + 1);
-        let pos: @(0 <= n - (i + 1)) = _;
-        let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
         (self[..i], self[i], self[i + 1..n])
             # (
                 _,
