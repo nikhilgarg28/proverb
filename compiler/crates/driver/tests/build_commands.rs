@@ -5659,11 +5659,15 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
          #[derive(Model, PartialEq)] struct Pair { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<Pair> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x && a.y == b.y }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); let e1 = <Nat as PartialEquiv>::symm(a.y, b.y, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); let e1 = <Nat as PartialEquiv>::trans(a.y, b.y, c.y, _, _); _ }
          }",
         "use std::logical::{ModelOf, PartialEquiv};
          #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<R> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); _ }
          }",
         "logic fn equiv(a: Nat, b: Nat) -> Prop { a === a && b === b }
          fn bad() { prove!(equiv(1,2)); }",
