@@ -4880,9 +4880,14 @@ impl Types<'_> {
             c::TmTree::Const { name, .. } if self.env.logic_types.contains_key(name) => name,
             _ => path,
         };
-        let (mut ty, args) = match self.member_at_bound(path, value) {
-            Some(at_bound) => at_bound,
-            None => (self.env.logic_types.get(path)?.at(symbolic).clone(), spine),
+        let (mut ty, args) = match (head, self.member_at_bound(path, value)) {
+            // a definition opened where it is called says its type itself
+            // (`specialized_lambda`)
+            (c::TmTree::LetE { ty, body, .. }, _) if **body == (c::TmTree::Bound { i: 0 }) => {
+                ((**ty).clone(), spine)
+            }
+            (_, Some(at_bound)) => at_bound,
+            _ => (self.env.logic_types.get(path)?.at(symbolic).clone(), spine),
         };
         for a in args.iter().rev() {
             let c::TmTree::Pi { body, .. } = ty else {
@@ -6588,7 +6593,7 @@ impl Types<'_> {
         let value = if renamed.is_empty() {
             value
         } else {
-            filled = value.fill(&renamed);
+            filled = value.renumber(&renamed);
             &filled
         };
         // A logical constant already stands for its value wherever it is
@@ -7330,7 +7335,7 @@ impl Types<'_> {
         node: t::NodeId,
         s: &mut Scope,
         holes: &[super::holes::Hole],
-    ) -> R<Vec<(u32, c::TmTree)>> {
+    ) -> R<Vec<(u32, u32)>> {
         let mut renamed = vec![];
         for h in holes {
             let index = match (&s.holes, s.next_id) {
@@ -7360,7 +7365,8 @@ impl Types<'_> {
             } else {
                 s.next_id = Some(index as u32 + 1);
             }
-            renamed.push((h.id, c::TmTree::Hole { id }));
+            s.strategies.push((id, node));
+            renamed.push((h.id, id));
         }
         Ok(renamed)
     }
@@ -7482,7 +7488,7 @@ impl Types<'_> {
                         && let Some((node, scope)) = site
                     {
                         let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
-                        (def.ty.fill(&fresh), def.value.fill(&fresh))
+                        (def.ty.renumber(&fresh), def.value.renumber(&fresh))
                     } else {
                         (def.ty.clone(), (*def.value).clone())
                     };
@@ -7703,7 +7709,8 @@ impl Types<'_> {
             ));
         }
         if needs.is_empty() {
-            let large = generic.iter().any(|a| self.env.large(a));
+            // the arguments of the call may be what finds a type argument
+            let large = args[..generic.len()].iter().any(|a| self.env.large(a));
             let mut call = if large {
                 let Some(def) = self.definition(path) else {
                     return unsupported(e.node, "a semantic specialization before its definition");
@@ -7723,8 +7730,8 @@ impl Types<'_> {
                     }
                     let renamed = Self::fresh_proof_slots(e.node, s, &def.holes)?;
                     let Some(lambda) = Self::specialized_lambda(
-                        def.ty.fill(&renamed),
-                        def.value.fill(&renamed),
+                        def.ty.renumber(&renamed),
+                        def.value.renumber(&renamed),
                         &args[..n],
                     ) else {
                         return unsupported(
@@ -11140,7 +11147,7 @@ mod specialization_tests {
                 .into_iter()
                 .enumerate()
             {
-                assert_eq!(slots[i], (requests[i].id, c::TmTree::Hole { id }));
+                assert_eq!(slots[i], (requests[i].id, id));
                 let h = &scope.holes.as_ref().unwrap()[offset as usize + i];
                 assert_eq!((h.id, h.node), (id, node));
             }

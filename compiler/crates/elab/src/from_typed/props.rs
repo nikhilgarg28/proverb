@@ -819,15 +819,15 @@ impl<'a> Types<'a> {
     /// `t`, whose holes are another declaration's, with holes of its own
     /// where it stands: each is the same proposition, found again.
     fn with_own_holes(&self, node: t::NodeId, t: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
-        let mut own: Vec<(u32, c::TmTree)> = vec![];
+        let mut own: Vec<(u32, u32)> = vec![];
         for (id, _) in t.holes() {
             if !own.iter().any(|(x, _)| *x == id) {
                 let new = self.fresh_hole(node, "", s)?;
                 s.strategies.push((new, node));
-                own.push((id, c::TmTree::Hole { id: new }));
+                own.push((id, new));
             }
         }
-        Ok(if own.is_empty() { t } else { t.fill(&own) })
+        Ok(if own.is_empty() { t } else { t.renumber(&own) })
     }
 
     /// Whether a `match` with these arms on `scrutinee` takes a proof

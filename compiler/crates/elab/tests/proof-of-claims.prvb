@@ -70,7 +70,28 @@ logic fn searched(
     prove!(_) by |g: Goal| g.search(names!(pick, choose))
 }
 
-// A lemma of std over any type, at a claim.
+// Lemmas of std over any type, at a claim. Each is opened where it is
+// called, and the strategies in it find their proofs there.
 logic fn at_a_claim(x: HeapStake, y: HeapStake, h: @(x === y)) -> @(y === x) {
     logical::sym(h)
+}
+
+logic fn chained(
+    x: HeapStake,
+    y: HeapStake,
+    z: HeapStake,
+    first: @(y === x),
+    second: @(y === z),
+) -> @(x === z) {
+    logical::trans(logical::sym(first), second)
+}
+
+logic fn under(
+    x: HeapStake,
+    y: HeapStake,
+    p: HeapStake -> HeapStake -> Prop,
+    h: @(x === y),
+    k: @(p(x)(x)),
+) -> @(p(y)(x)) {
+    logical::subst(h, |z: HeapStake| p(z)(x), k)
 }
