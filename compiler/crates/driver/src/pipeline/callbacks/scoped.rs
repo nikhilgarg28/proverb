@@ -427,11 +427,10 @@ impl Signature<'_> {
         }
         let file = self.resolved.world.file(self.site);
         let tree = &file.parsed.tree;
-        let stmt = (0..local.decl)
-            .rev()
-            .map(|i| tree.node(i))
-            .find(|s| s.kind() == K::LetStmt && s.end_index() > local.decl)?;
-        if stmt.child(K::IdentPat)?.child(K::Ident)?.index() != local.decl {
+        // A binding of its own, not a part of a larger pattern.
+        let pattern = tree.node(local.decl).parent()?;
+        let stmt = pattern.parent()?;
+        if (pattern.kind(), stmt.kind()) != (K::IdentPat, K::LetStmt) {
             return None;
         }
         let value = stmt.child(K::Lit)?.child(K::Int)?;
