@@ -21,6 +21,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - in asm code a register is a place with its bare name, `rax`;
 - `cfg` selects the code for an architecture. `asm x86_64` names it for the reader, and is an error
   in a build for another;
+- in all code, `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is an error in a
+  signature or a contract (choice A12);
 - the registers and flags that an instruction fixes are not written at a call;
 - a register that has not been written cannot be read;
 - where an instruction uses only a part of a number, the code says so, unless a proof shows that
@@ -29,8 +31,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed.
 
-Five choices are open. They are in order of how hard they are to change later. Six more follow from
-what the owner has said, or are easy to change later, and hold unless he objects.
+Four choices are open. They are in order of how hard they are to change later. Six more follow from
+what the owner has said, or are easy to change later, and hold unless the owner objects.
 
 ## To decide
 
@@ -58,19 +60,6 @@ also where a copy would be faster. And the proofs then rely on what every backen
 aligned, never at address 0 (today an empty slice is), and not within 4096 bytes of either end of
 memory, so that a loop may step past the end of a buffer. A form for alignment alone was looked at,
 and needs the same rules.
-
-### A12. Does `if cfg!(..)` leave out the branch that is not selected?
-
-- **(a) Yes, in all code.** `if cfg!(target_arch = "x86_64") { asm x86_64 { rax.set(x); .. } } else
-  { .. }`
-- (b) No. `#[cfg(..)]` stands on each block, and the block for all other architectures lists those
-  that it is not for.
-- (c) No, and a new form selects one of several blocks, like Rust's `cfg_select!`.
-
-Recommended: (a). Today both branches of an `if cfg!(..)` are checked, as in Rust, so an ARM build
-would refuse `rax`. (a) adds no form. Its price is that a build no longer checks the other branch:
-the body of `if cfg!(debug_assertions)` is not checked in a release build. It changes `cfg.helpers`
-of RFC 0006. It works only where `cfg!(..)` stands in the `if` itself, alone or before `&&`.
 
 ### A11. How is a memory address written?
 
@@ -171,3 +160,8 @@ binding had no meaning at a part, that an argument of a jump through a table was
 that an erased function could loop through parts, and that a write at an unknown index left old
 facts about partly written stack data. Three accepted examples lacked a fact or a line, and four
 refused ones had a second error. All are fixed.
+
+The owner then agreed to both changes of `cfg!` (A12): an `if cfg!(..)` leaves out the branch that
+is not selected, in all code, and no signature or contract contains `cfg!`. On the question when a
+CPU feature is tested, the chapter now says that a program tests it where it is written, that the
+answer is kept, and that asm code cannot make the test.

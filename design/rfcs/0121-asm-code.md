@@ -330,6 +330,11 @@ like any other.
 The price is that a build no longer checks the branch that it does not select, such as the body of
 `if cfg!(debug_assertions)` in a release build.
 
+A form that leaves out code must not reach a signature, which RFC 0050 keeps the same in every
+configuration. So `cfg!` becomes an error there, where today a contract may contain it: then
+`gives(@(cfg!(debug_assertions) ==> p))` promises different things in two builds. A signature may
+still name a constant or a type that differs, as before.
+
 A feature that only some CPUs have is a test at run time:
 
 ```
@@ -343,6 +348,12 @@ fn sum(xs: &[u32]) -> (r: u32) gives(@(r === total(xs))) {
 `has_avx2()` proves `@Has(Avx2)`, which the AVX2 instructions need. Using one without the test is a
 compile error. In a build for CPUs that all have AVX2 the test costs nothing, and the program does
 not run on others, as in C.
+
+The test is an ordinary call where the program writes it. The first one in a run asks the CPU, and
+the answer is kept, as Rust's `is_x86_feature_detected!` does. Asking took about 20 microseconds on
+a virtual machine, and reading the kept answer well under a nanosecond. The proof costs nothing and
+holds for the whole run. So a program tests once, outside its loops, and the functions inside ask
+for the proof: `fn sum_avx2(xs: &[u32]) -> u32 needs(@Has(Avx2))`.
 
 ### Exactly these instructions
 
@@ -561,6 +572,7 @@ part of the build.
 | `syntax.fn` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/trait-member.reject.json` |
 | `syntax.stmt` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/label-entered-in-the-middle.accept.json` |
 | `cfg.helpers` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/cfg-if-in-asm-code.accept.json`, `litmus-packages/asm-code/feature-tested.accept.json`, `litmus-packages/asm-code/arch-without-a-version.reject.json`, `litmus-packages/asm-code/cfg-in-a-larger-test.reject.json` |
+| `cfg.placement` | `litmus-packages/asm-code/cfg-in-a-constant.accept.json`, `litmus-packages/asm-code/cfg-in-a-contract.reject.json`, `litmus-packages/asm-code/cfg-in-a-field-type.reject.json` |
 | `syntax.attr` | `litmus-packages/asm-code/aligned-loop.accept.json`, `litmus-packages/asm-code/branch-out-of-line.accept.json`, `litmus-packages/asm-code/aligned-to-three.reject.json`, `litmus-packages/asm-code/own-instruction.reject.json` |
 | `builtin.syntax` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json` |
 | `syntax.expr.builtin` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json` |
@@ -619,7 +631,7 @@ places, have none.
 | Ownership and permissions | Registers borrow as local variables do. Memory is reached only through a borrow or a permission. Values that are not plain cannot enter a register. Where a signature speaks of a parameter's address, a variable or a part of one is lent to it by a pointer and never as a copy. |
 | Erasure and runtime behavior | Logical code, rights, and the choice between `Set` and `Unset` erase. The rest is emitted as written. |
 | Modules, compilation and caching | A body and a part are checked once, at their declaration. As with a generic function, code that calls an `asm fn` is compiled again when its body changes, and not checked again. Checking depends on the target's architecture and features. `std` is prebuilt for one target today and needs a prebuilt copy for each target first. |
-| Configuration | `if cfg!(..)` leaves out the branch that is not selected, in all code (RFC 0006 has both checked). When it is built, the case `litmus-packages/code-organization/cfg-helpers.reject.json` is accepted, and moves. |
+| Configuration | `if cfg!(..)` leaves out the branch that is not selected, in all code (RFC 0006 has both checked), and `cfg!` is an error in a signature (RFC 0050 refuses only `cfg` there). When it is built, the case `litmus-packages/code-organization/cfg-helpers.reject.json` is accepted, and moves. |
 | Constants | None. A constant's initializer calls no function (`const.expr`). An RFC that allows calls there has to refuse those that reach asm code. |
 | C interoperability | None. A C call stands between two blocks. A block may stand in an exported function. |
 | Diagnostics | A failed proof that a register is `Set` names the write, call or path that left it `Unset`. A read of too many bits names both counts. A proof that names a flag after a later instruction changed it reads the new flag, which is an easy mistake, so a failed proof about a flag names the instruction that wrote it last. A failed proof at a jump names the part and the jump. |
@@ -666,6 +678,9 @@ places, have none.
   it. That takes rounds until nothing changes, and an error would show far from its cause.
 - **A name that selects, `asm x86_64 { .. } else asm aarch64 { .. }`.** It would be a second way to
   say what `cfg` says, for asm code alone. The name is there for the reader, and is checked.
+- **A feature test in the form of the block**, such as `asm x86_64 + avx2 { .. }`. Either it tests
+  by itself, and then a loop around it tests in every round without showing it, or it only repeats
+  what the instructions ask for.
 - **No name, `asm { .. }`.** The build determines the architecture, so the compiler does not need
   it. But a reader would have to find the `cfg` around the code, which may be in another file.
 - **`cfg!` as it is, with `#[cfg]` on each block.** It needs no change of a rule. The version for

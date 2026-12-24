@@ -98,12 +98,17 @@ instruction that not every CPU of its architecture has lists `@Has(F)` in its `n
 that names a register which not every CPU has, such as `xmm16` or `k1`. There are two ways to prove
 it:
 
-- the functions `has_f()` of the module test it at run time:
-  `fn has_avx2() -> (r: bool) gives(@(r ==> Has(Avx2)))`;
+- the functions `has_f()` of the module test it at run time, such as `fn has_avx2() -> (r: bool)
+  gives(@(r ==> Has(Avx2)))`. The first call of any of them in a run asks the CPU and the operating
+  system about every feature and keeps the answers. Each call after it reads the kept answer.
+  Threads that ask at the same time find the same answers;
 - where `cfg(target_feature = "f")` holds, `Has(F)` is a known fact everywhere
   (`logic.hole.fact`), and `has_f()` is `true` without a test.
 
-With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes.
+With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes. A `has_f()` is an
+ordinary function that runs, so asm code cannot call it: the test stands before the asm code, or a
+caller makes it and passes the proof on, as for any other `needs`. The compiler tests nothing by
+itself, and picks no version.
 
 ```
 fn sum(xs: &[u32]) -> (r: u32) {
@@ -877,6 +882,10 @@ Accepting the RFC changes these rules in their own chapters:
   the `else`, or nothing. Where `p` is true the `else` of `if cfg!(p)` is left out and its first
   branch stands as a block, and `if cfg!(p) && c` is `if c`. In any other place `cfg!` is a Boolean,
   and leaves out nothing." The sentence that both branches of an `if` using `cfg!` are checked goes.
+- `cfg.placement`, in all code: "Inside a declaration `cfg!` stands only in the contents of a body
+  and in the value of a `const` or a `static`. In a type, a parameter, a bound, a `needs` or a
+  `gives` it is an error." So the text of a signature says the same in every configuration, as far
+  as the declarations that it names do.
 - `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
   stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
