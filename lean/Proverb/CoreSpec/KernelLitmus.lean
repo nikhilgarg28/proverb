@@ -547,6 +547,10 @@ def arrayEvidenceCases : List TraitCase :=
     base { generic, params := [("p", .val, T)], ret := .owned .bool } (getOf T "p" e)
   let project (T : Ty) (e : Ev) :=
     base { params := [("p", .val, T)], ret := .owned (.assoc "Flag" "Out" [T] [] [e]) } (.ret (.move (loc "p")) [])
+  -- Core reads a length only where the array is the whole receiver
+  let declare (T : Ty) (name expect : String) : TraitCase :=
+    { call pair (flagEv pair) (name := name) (expect := expect) with
+        impls := [flagImpl, { flagArray with ty := T }] }
   let two : Ty := .array pair (.lit 2)
   let grid : Ty := .array two (.lit 3)
   let open_ (x : String) : Ty := .array pair (.word x 64)
@@ -566,7 +570,9 @@ def arrayEvidenceCases : List TraitCase :=
       (name := "an array's evidence at an index that is no length") (expect := "core.check.evidence"),
     project two (ev pair (word 2)) (name := "an associated type at an array's length") (expect := "ok"),
     project grid (ev two (word 3) (ev pair (word 2))) (name := "an associated type at an array of arrays")
-      (expect := "ok") ]
+      (expect := "ok"),
+    declare (.tuple [own, .bool] []) "an implementation whose length stands inside a tuple" "core.check.trait",
+    declare (.array own (.lit 2)) "an implementation whose length stands inside another array" "core.check.trait" ]
 
 /-- Logical indices of traits and implementations (`core.check.trait`,
 `gen.impl.coherence`): an implementation is selected by types, its indices

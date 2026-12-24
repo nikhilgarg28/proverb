@@ -244,14 +244,7 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
-        let closed = t.subst_types_lens(s, &|n| match n
-            .param()
-            .and_then(|x| c::kernel::lookup(s, x))
-        {
-            Some(Ty::Array { len, .. }) => len.clone(),
-            _ => n.clone(),
-        });
-        self.norm(&closed, scope, &[])
+        self.norm(&replace(t, s), scope, &[])
     }
 
     pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
@@ -399,7 +392,8 @@ impl<'p> Cx<'p> {
     /// The types evidence gives the parameters of the implementation
     /// `name`, then a [`length_key`] for each of its [`impl_lengths`]:
     /// erasure makes no term, so a length replaced in evidence is replaced
-    /// in its key.
+    /// in its key. Only closed evidence inside erasure has the keys. Core's
+    /// check takes the parameters' types alone, and never sees it.
     fn ev_types<'t>(&self, name: &str, types: &'t [Ty], indices: &[c::Tm]) -> Cow<'t, [Ty]> {
         if indices.is_empty() {
             return Cow::Borrowed(types);
