@@ -392,6 +392,42 @@ fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
 }
 
 #[test]
+fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
+    assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
+}
+
+/// `h` proves what the `matches!` says, and nothing of a local that has the
+/// name of a binding.
+#[test]
+fn a_named_matches_states_no_more_than_its_guard() {
+    for (condition, body, code) in [
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "let g: @(matches!(o, Option::Some(n) if n < 4)) = h;",
+            "P0200",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "prove!(k < 5);",
+            "P0312",
+        ),
+        (
+            "matches!(o, Option::Some(k) if k < 5)",
+            "} else { let g: @(!matches!(o, Option::Some(_))) = h;",
+            "P0200",
+        ),
+        ("matches!(o, Option::Some(k) if small(k))", "", "P0300"),
+    ] {
+        let source = format!(
+            "use std::option::Option;\nfn small(x: u32) -> bool {{ x < 5 }}\nfn f(o: Option<u32>, k: u32) {{ if h: {condition} {{ {body} }} }}"
+        );
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, code, "{source}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn an_assert_form_stops_the_program_unless_its_condition_holds() {
     let source = include_str!("source-runs/assert-form.prvb");
     assert_source_returns_42(source);
