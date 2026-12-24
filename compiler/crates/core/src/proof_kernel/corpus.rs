@@ -1244,6 +1244,114 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     for bad in ["", "-1", "2x"] {
         add("malformed natural", r(n(bad), c("Nat")), false);
     }
+    // `Prop.classical` (`logic.classical`): its law decides every
+    // proposition, and nothing else is known of it.
+    let of = |p: Term| a(c("Prop.classical"), p);
+    let holds = |p: Term, value: &str| eq(c("Bool"), of(p), c(value));
+    let not = |p: Term| pi(p, c("False"));
+    // `False` from `false = true`
+    let absurd = |h: Term| {
+        let by_value = apps(
+            cu("Bool.rec", vec![1]),
+            [lam(c("Bool"), s(0)), c("True"), c("False"), b(1)],
+        );
+        let motive = lam(
+            c("Bool"),
+            lam(eq(c("Bool"), c("Bool.false"), b(0)), by_value),
+        );
+        apps(
+            cu("Eq.rec", vec![0, 1]),
+            [
+                c("Bool"),
+                c("Bool.false"),
+                motive,
+                c("True.intro"),
+                c("Bool.true"),
+                h,
+            ],
+        )
+    };
+    // the half `side` of the law at the proposition `p`
+    let half = |side: &str, p: u32| {
+        let sound = pi(holds(b(p), "Bool.true"), b(p + 1));
+        let complete = pi(b(p), holds(b(p + 1), "Bool.true"));
+        apps(c(side), [sound, complete, a(c("Prop.classical.law"), b(p))])
+    };
+    let either = |p: u32| apps(c("Or"), [b(p), not(b(p))]);
+    let middle = {
+        let yes = apps(c("Or.inl"), [b(1), not(b(1)), a(half("And.left", 1), b(0))]);
+        // under `p`, `h : classical p = false` and `x : p`
+        let moved = apps(
+            cu("Eq.rec", vec![0, 1]),
+            [
+                c("Bool"),
+                of(b(2)),
+                lam(
+                    c("Bool"),
+                    lam(
+                        eq(c("Bool"), of(b(3)), b(0)),
+                        eq(c("Bool"), b(1), c("Bool.true")),
+                    ),
+                ),
+                a(half("And.right", 2), b(0)),
+                c("Bool.false"),
+                b(1),
+            ],
+        );
+        let no = apps(c("Or.inr"), [b(1), not(b(1)), lam(b(1), absurd(moved))]);
+        let motive = lam(c("Bool"), pi(eq(c("Bool"), of(b(1)), b(0)), either(2)));
+        lam(
+            s(0),
+            apps(
+                cu("Bool.rec", vec![0]),
+                [
+                    motive,
+                    lam(holds(b(0), "Bool.false"), no),
+                    lam(holds(b(0), "Bool.true"), yes),
+                    of(b(0)),
+                    refl(c("Bool"), of(b(0))),
+                ],
+            ),
+        )
+    };
+    add(
+        "the classical law gives excluded middle",
+        r(middle, pi(s(0), either(0))),
+        true,
+    );
+    for value in ["Bool.true", "Bool.false"] {
+        add(
+            &format!("classical of True has no value, {value}"),
+            r(refl(c("Bool"), c(value)), holds(c("True"), value)),
+            false,
+        );
+    }
+    add(
+        "classical takes a proposition up to conversion",
+        r(
+            lam(s(0), refl(c("Bool"), of(b(0)))),
+            pi(s(0), eq(c("Bool"), of(b(0)), of(a(lam(s(0), b(0)), b(0))))),
+        ),
+        true,
+    );
+    add(
+        "classical of two propositions may differ",
+        r(
+            lam(s(0), lam(s(0), refl(c("Bool"), of(b(1))))),
+            pi(s(0), pi(s(0), eq(c("Bool"), of(b(1)), of(b(0))))),
+        ),
+        false,
+    );
+    add(
+        "the classical law does not prove its proposition",
+        r(lam(s(0), half("And.left", 0)), pi(s(0), b(0))),
+        false,
+    );
+    add(
+        "classical takes a proposition, not a bool",
+        r(of(c("Bool.true")), c("Bool")),
+        false,
+    );
     for primitive in [
         "Nat",
         "Nat.zero",
@@ -1286,6 +1394,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         "PSigma.mk",
         "PSigma.fst",
         "PSigma.snd",
+        "Prop.classical",
+        "Prop.classical.law",
     ] {
         let levels = vec![1; prelude::arity(primitive).unwrap()];
         add(
