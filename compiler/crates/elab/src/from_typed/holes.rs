@@ -614,11 +614,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         found
             .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
             .map_err(|why| {
-                why.or_else(|| {
-                    let split = self.search.split_needed(id, self.k, st, &l, &goal)?;
-                    let advice = search::split_advice(st, split, &self.written);
-                    Some(Why::Note(advice.into()))
-                })
+                why.or_else(|| self.search.why(id, self.k, st, &l, &goal, &self.written))
             })
     }
 
