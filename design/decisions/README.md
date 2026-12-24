@@ -8,6 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
@@ -240,6 +241,7 @@ when it is out of date.
 | [RFC 0109 (a `using` block may use up its permission, if it holds one again at every exit) accepted](rfc-0109-accepted.md) | 2026-12-23 10:28Z | `ops.using.deed`, `core.check.enter.pinned`, `core.check.enter.tuple`, `perm.tuple`, `core.ctx.content`, `core.check.hold.exit`, `core.check.release`, `core.sound.trusted`, `elab.hold` | — |
 | [RFC 0112 accepted: proofs compute the size and the alignment of every type without type parameters](rfc-0112-accepted.md) | 2026-12-24 00:20Z | `mach.value`, `mach.value.size` | — |
 | [RFC 0120 accepted: the language without `rewrite`; the build that removes it starts once std and the litmus files are converted](rfc-0120-accepted.md) | 2026-12-24 07:38Z | `logic.eq.replace`, `syntax.lex.rewrite`, `logic.eq`, `logic.eq.use`, `logic.transport`, `syntax.lex.names`, `syntax.stmt` | — |
+| [RFC 0124 accepted: a program is rejected if it needs a generic function at a type nested more than 128 deep, and no package may raise the limit](rfc-0124-accepted.md) | 2026-12-24 20:24Z | `gen.recursion` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
