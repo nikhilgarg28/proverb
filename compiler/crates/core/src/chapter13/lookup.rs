@@ -4,6 +4,7 @@
 use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
 use crate::intern::FxHasher;
 use crate::layered::{Keyed, LayeredVec};
+use crate::proof_kernel::Inductive;
 use std::hash::{Hash, Hasher};
 
 fn key(parts: impl Hash) -> u64 {
@@ -33,6 +34,30 @@ macro_rules! named {
     )*};
 }
 named!(StructDecl, EnumDecl, TraitDecl, StaticDecl);
+
+impl Keyed for Inductive {
+    fn key(&self) -> u64 {
+        key(self.name.as_str())
+    }
+    fn other_keys(&self) -> impl Iterator<Item = u64> {
+        self.ctors.iter().map(|ctor| key(ctor.name.as_str()))
+    }
+}
+impl Named for Inductive {
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// The inductive type with the constructor of this name, and which of its
+/// constructors that is.
+pub(super) fn constructor<'a>(
+    rows: &'a LayeredVec<Inductive>,
+    name: &str,
+) -> Option<(&'a Inductive, usize)> {
+    rows.with_key(key(name))
+        .find_map(|i| Some((i, i.ctors.iter().position(|ctor| ctor.name == name)?)))
+}
 
 /// The first declaration of this name.
 pub fn declared<'a, T: Named>(rows: &'a LayeredVec<T>, name: &str) -> Option<&'a T> {

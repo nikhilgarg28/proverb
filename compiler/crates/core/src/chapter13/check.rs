@@ -6889,9 +6889,7 @@ fn bound_ok(p: &Program) -> Chk<()> {
     for (name, b) in p.bound.iter() {
         let same = match b {
             super::BoundDecl::Inductive { d } if name == "Or" => is_disjunction(d),
-            super::BoundDecl::Inductive { d } => {
-                p.inductives.iter().find(|i| i.name == *name) == Some(d)
-            }
+            super::BoundDecl::Inductive { d } => declared(&p.inductives, name) == Some(d),
             super::BoundDecl::Trait { d } => declared(&p.traits, name) == Some(d),
         };
         if !same {

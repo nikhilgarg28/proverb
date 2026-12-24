@@ -13,6 +13,7 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{lookup, model_fn_name};
+use super::lookup::declared;
 use super::terms::{ShapeView, Terms, TmId, View, mk, shape_bound_below};
 use super::{LogicalTy, Shape};
 use crate::layered::LayeredVec;
@@ -878,11 +879,7 @@ impl Lower<'_> {
         let Some((name, _, args)) = self.head(r) else {
             return Err("a model whose type is not an inductive type".into());
         };
-        let ind = self
-            .scope
-            .inds
-            .iter()
-            .find(|i| i.name == name)
+        let ind = declared(self.scope.inds, name)
             .ok_or_else(|| format!("a model at {name}, which is not an inductive type"))?;
         if args.len() != ind.params as usize {
             return Err(format!(

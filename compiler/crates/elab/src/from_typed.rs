@@ -12973,11 +12973,7 @@ impl<'a> Body<'a> {
 
     /// `ty` with its associated types at the bounds in scope worked out.
     fn normal_type(&mut self, ty: &c::Ty) -> c::Ty {
-        c::kernel::Impls {
-            program: &c::Program::default(),
-            scope: &self.scope,
-        }
-        .norm_ty(self.st, ty)
+        c::kernel::Impls::new(&c::Program::default(), &self.scope).norm_ty(self.st, ty)
     }
 
     /// The locals [`Self::find_entry`] may take, latest first. The type is

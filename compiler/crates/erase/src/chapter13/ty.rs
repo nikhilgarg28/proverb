@@ -297,10 +297,7 @@ impl Cx<'_> {
                             return kept;
                         }
                         let seen: Vec<Ty> = seen.iter().cloned().chain([kept.clone()]).collect();
-                        let impls = c::kernel::Impls {
-                            program: self.p,
-                            scope,
-                        };
+                        let impls = c::kernel::Impls::new(self.p, scope);
                         let fixed = scope
                             .iter()
                             .filter(|q| &q.name == a)
@@ -364,10 +361,7 @@ impl Cx<'_> {
     /// The built-in implementation of `Scope` covers the tuple at `i`
     /// (`gen.scope.tuple`): two or more components, each a scope.
     fn tuple_scope(&self, i: &str, elems: &[Ty], args: &[Ty], scope: &[c::TyParam]) -> bool {
-        let impls = c::kernel::Impls {
-            program: self.p,
-            scope,
-        };
+        let impls = c::kernel::Impls::new(self.p, scope);
         impls.tuple_scope(i, elems, args) && elems.iter().all(|u| impls.implements_types(u, i, &[]))
     }
 
@@ -380,11 +374,7 @@ impl Cx<'_> {
         i: &str,
         args: &[Ty],
     ) -> Option<(&c::Impl, Vec<(String, Ty)>)> {
-        c::kernel::Impls {
-            program: self.p,
-            scope: &[],
-        }
-        .impl_at_types(recv, i, args)
+        c::kernel::Impls::new(self.p, &[]).impl_at_types(recv, i, args)
     }
 
     /// Core's classes over the program's declarations, at closed types.

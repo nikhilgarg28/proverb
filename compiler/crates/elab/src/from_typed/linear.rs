@@ -1200,7 +1200,7 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::T
             .then(|| inner_args[2 + part].clone());
     }
     let name = head.strip_suffix(".rec")?;
-    let ind = k.inductives().find(|i| i.name == name)?;
+    let ind = k.inductive(name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1

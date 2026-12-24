@@ -9,6 +9,10 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// names can share one, so a reader still compares what it asked for.
 pub trait Keyed {
     fn key(&self) -> u64;
+    /// What else the row is looked up by.
+    fn other_keys(&self) -> impl Iterator<Item = u64> {
+        std::iter::empty()
+    }
 }
 
 /// Keys are hashes already.
@@ -37,7 +41,11 @@ pub(crate) struct Index {
 
 impl Index {
     pub(crate) fn of<'a, T: Keyed + 'a>(rows: impl Iterator<Item = &'a T>) -> Self {
-        let mut keyed: Vec<(u64, u32)> = rows.zip(0..).map(|(row, i)| (row.key(), i)).collect();
+        let mut keyed: Vec<(u64, u32)> = vec![];
+        for (row, i) in rows.zip(0..) {
+            keyed.push((row.key(), i));
+            keyed.extend(row.other_keys().map(|key| (key, i)));
+        }
         keyed.sort_unstable();
         let mut index = Self {
             ranges: HashMap::with_capacity_and_hasher(keyed.len(), Default::default()),

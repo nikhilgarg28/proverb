@@ -20,7 +20,7 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Term, stored};
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term, stored};
 use crate::runtime_model;
 use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
@@ -1409,11 +1409,33 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
-    /// What the types met so far are in the logic. That depends on `scope`,
-    /// so it is not shared.
-    types: RefCell<KnownTypes>,
+    /// What the types met so far are in the logic.
+    types: Known,
     scope: Vec<TyParam>,
 }
+
+/// Answers by the hash of their question, so that asking again does not
+/// copy it.
+struct Answers<Q, A>(crate::intern::FxMap<u64, Vec<(Q, A)>>);
+
+impl<Q, A> Default for Answers<Q, A> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<Q, A> Answers<Q, A> {
+    fn get(&self, hash: u64, same: impl Fn(&Q) -> bool) -> Option<&A> {
+        let rows = self.0.get(&hash)?;
+        rows.iter().find(|(q, _)| same(q)).map(|(_, a)| a)
+    }
+    fn put(&mut self, hash: u64, question: Q, answer: A) {
+        self.0.entry(hash).or_default().push((question, answer));
+    }
+}
+
+/// Answers about a type, looking through so many layers of it.
+type OfType<A> = Answers<(u32, Ty), A>;
 
 /// The types met so far as the logic sees them, in the store numbered
 /// `store`. A call puts the same arguments into each type and term of a
@@ -1421,12 +1443,24 @@ pub struct Kernel<'p> {
 #[derive(Default)]
 struct KnownTypes {
     store: u64,
-    /// The snapshots, by the hash of the fuel and the type
-    /// ([`Kernel::shape_of_ty_fuel`]).
-    shapes: crate::intern::FxMap<u64, Vec<(u32, Ty, Option<Shape>)>>,
-    /// By the hash of the types and the parameters.
-    args: crate::intern::FxMap<u64, Vec<KnownArgs>>,
+    /// [`Kernel::shape_of_ty_fuel`].
+    shapes: OfType<Option<Shape>>,
+    /// [`Kernel::model_of_ty_fuel`].
+    models: OfType<Option<Tm>>,
+    /// [`Kernel::model_fn_fuel`].
+    model_fns: OfType<Tm>,
+    /// The projections replaced by what implementations give
+    /// ([`Impls::norm_ty`]).
+    norms: Answers<Ty, Ty>,
+    /// Which bounds hold, with or without their indices
+    /// ([`Impls::meets_at`]).
+    meets: Answers<(Ty, Bound, bool), bool>,
+    /// The terms of the logical variables of type parameters at types
+    /// ([`Kernel::type_terms`]).
+    args: Answers<TypeArgs, Rc<Vec<(String, Tm)>>>,
 }
+/// What type parameters stand for, and the parameters.
+type TypeArgs = (Vec<(String, Ty)>, Vec<TyParam>);
 
 impl KnownTypes {
     /// The table for the store `st`, empty if it was for another one.
@@ -1441,12 +1475,27 @@ impl KnownTypes {
     }
 }
 
-/// The terms of the logical variables of `params` at `types`
-/// ([`Kernel::type_terms`]).
-struct KnownArgs {
-    types: Vec<(String, Ty)>,
-    params: Vec<TyParam>,
-    terms: Rc<Vec<(String, Tm)>>,
+/// The types met by a kernel and the kernels that [`Kernel::scoped`]
+/// makes of it.
+#[derive(Default)]
+struct Known {
+    /// Those that mention no type parameter. The program alone says what
+    /// they are, so all scopes share them.
+    closed: Rc<RefCell<KnownTypes>>,
+    /// Those that depend on the type parameters in scope.
+    scoped: RefCell<KnownTypes>,
+}
+
+impl Known {
+    fn about(&self, closed: bool) -> &RefCell<KnownTypes> {
+        if closed { &self.closed } else { &self.scoped }
+    }
+    fn rescoped(&self) -> Self {
+        Self {
+            closed: Rc::clone(&self.closed),
+            scoped: RefCell::default(),
+        }
+    }
 }
 
 /// The snapshots of the scalar constants met so far, each built once in the
@@ -1755,6 +1804,25 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
     Some(())
 }
 
+impl Ty {
+    /// The type mentions no type parameter, nor binds one.
+    pub(super) fn is_closed(&self) -> bool {
+        match self {
+            Ty::Param { .. } | Ty::Any { .. } => false,
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+                t.is_closed()
+            }
+            Ty::Tuple { elems: ts, .. }
+            | Ty::Named { args: ts, .. }
+            | Ty::Assoc { args: ts, .. } => ts.iter().all(Ty::is_closed),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                ret.is_closed() && params.iter().all(Ty::is_closed)
+            }
+            _ => true,
+        }
+    }
+}
+
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
@@ -1988,11 +2056,21 @@ pub fn impl_indices(
 /// environment, so erasure resolves members exactly as the checker does.
 #[derive(Clone, Copy)]
 pub struct Impls<'p, 's> {
-    pub program: &'p Program,
-    pub scope: &'s [TyParam],
+    program: &'p Program,
+    scope: &'s [TyParam],
+    known: Option<&'s Known>,
 }
 
-impl<'p> Impls<'p, '_> {
+impl<'p, 's> Impls<'p, 's> {
+    /// Resolution that keeps no answers.
+    pub fn new(program: &'p Program, scope: &'s [TyParam]) -> Self {
+        Self {
+            program,
+            scope,
+            known: None,
+        }
+    }
+
     /// `T` implements `I<args..>`, its indices not asked about
     /// ([`Impls::implements_at`]).
     pub fn implements(&self, st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> bool {
@@ -2093,6 +2171,25 @@ impl<'p> Impls<'p, '_> {
 
     /// [`Impls::meets`], at the bound's indices only when `indexed`.
     pub fn meets_at(&self, st: &mut Store, t: &Ty, b: &Bound, indexed: bool) -> bool {
+        let Some(known) = self.known else {
+            return self.find_meets(st, t, b, indexed);
+        };
+        let hash = crate::intern::hash_of(&(t, b, indexed));
+        let closed = t.is_closed()
+            && b.args.iter().all(Ty::is_closed)
+            && b.bindings.iter().all(|(_, u)| u.is_closed());
+        let known = known.about(closed);
+        let same = |(u, c, i): &(Ty, Bound, bool)| *i == indexed && u == t && c == b;
+        if let Some(&holds) = known.borrow_mut().within(st).meets.get(hash, same) {
+            return holds;
+        }
+        let holds = self.find_meets(st, t, b, indexed);
+        let question = (t.clone(), b.clone(), indexed);
+        (known.borrow_mut().within(st).meets).put(hash, question, holds);
+        holds
+    }
+
+    fn find_meets(&self, st: &mut Store, t: &Ty, b: &Bound, indexed: bool) -> bool {
         self.implements_at(
             st,
             t,
@@ -2361,6 +2458,22 @@ impl<'p> Impls<'p, '_> {
     /// replaced now in `seen`: a binding that leads back to one of them
     /// leaves it as written, so normalizing ends (`Kernel.normTyIn`).
     fn norm_in(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
+        // What is being replaced matters to type parameters alone.
+        let closed = t.is_closed();
+        let known = match (t, self.known) {
+            (Ty::Assoc { .. }, Some(known)) if closed || seen.is_empty() => known.about(closed),
+            _ => return self.find_norm(st, t, seen),
+        };
+        let hash = crate::intern::hash_of(t);
+        if let Some(u) = (known.borrow_mut().within(st).norms).get(hash, |u| u == t) {
+            return u.clone();
+        }
+        let u = self.find_norm(st, t, seen);
+        (known.borrow_mut().within(st).norms).put(hash, t.clone(), u.clone());
+        u
+    }
+
+    fn find_norm(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
         let all = |st: &mut Store, ts: &[Ty]| {
             ts.iter()
                 .map(|t| self.norm_in(st, t, seen))
@@ -2629,11 +2742,7 @@ impl<'p> Admission<'p> {
 
     /// Admit one more inductive declaration after what is admitted, for the
     /// search of the definitions after it.
-    pub fn admit_inductive(
-        &mut self,
-        st: &mut Store,
-        i: crate::proof_kernel::Inductive,
-    ) -> Result<(), String> {
+    pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), String> {
         match &mut *self.0.env.borrow_mut() {
             Ok(env) => env.with_store(st, |env| env.admit_inductive(i)),
             Err(e) => Err(e.why.clone()),
@@ -2703,7 +2812,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
-            types: RefCell::default(),
+            types: Known::default(),
             scope: vec![],
         }
     }
@@ -2755,7 +2864,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
-            types: RefCell::default(),
+            types: Known::default(),
             scope: vec![],
         }
     }
@@ -2771,7 +2880,7 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
-            types: RefCell::default(),
+            types: self.types.rescoped(),
             scope,
         }
     }
@@ -2779,7 +2888,7 @@ impl<'p> Kernel<'p> {
     /// Go on under the type parameters `scope`.
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
         self.scope = scope;
-        self.types = RefCell::default();
+        self.types.scoped = RefCell::default();
     }
 
     /// Why the program's logical declarations are not admitted, and the
@@ -2788,8 +2897,15 @@ impl<'p> Kernel<'p> {
         self.env.borrow().as_ref().err().cloned()
     }
 
-    pub fn inductives(&self) -> impl Iterator<Item = &'p crate::proof_kernel::Inductive> {
-        self.program.inductives.iter()
+    /// The program's inductive type of this name.
+    pub fn inductive(&self, name: &str) -> Option<&'p Inductive> {
+        declared(&self.program.inductives, name)
+    }
+
+    /// The program's inductive type with the constructor of this name, and
+    /// which of its constructors that is.
+    pub fn constructor(&self, name: &str) -> Option<(&'p Inductive, usize)> {
+        super::lookup::constructor(&self.program.inductives, name)
     }
 
     /// The implementation-resolution view of this kernel, which needs no
@@ -2798,6 +2914,7 @@ impl<'p> Kernel<'p> {
         Impls {
             program: self.program,
             scope: &self.scope,
+            known: Some(&self.types),
         }
     }
 
@@ -3223,17 +3340,34 @@ impl<'p> Kernel<'p> {
         if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. } | Ty::Any { .. }) {
             return self.find_shape(st, fuel, t);
         }
+        self.once(
+            st,
+            |k| &mut k.shapes,
+            fuel,
+            t,
+            |st| self.find_shape(st, fuel, t),
+        )
+    }
+
+    /// Answer a question about a type once.
+    fn once<A: Copy>(
+        &self,
+        st: &mut Store,
+        table: fn(&mut KnownTypes) -> &mut OfType<A>,
+        fuel: u32,
+        t: &Ty,
+        find: impl FnOnce(&mut Store) -> A,
+    ) -> A {
         let hash = crate::intern::hash_of(&(fuel, t));
-        if let Some(rows) = self.types.borrow_mut().within(st).shapes.get(&hash)
-            && let Some((.., shape)) = rows.iter().find(|(f, u, _)| *f == fuel && u == t)
+        let known = self.types.about(t.is_closed());
+        if let Some(a) =
+            table(known.borrow_mut().within(st)).get(hash, |(f, u)| *f == fuel && u == t)
         {
-            return *shape;
+            return *a;
         }
-        let shape = self.find_shape(st, fuel, t);
-        let mut known = self.types.borrow_mut();
-        let rows = known.within(st).shapes.entry(hash).or_default();
-        rows.push((fuel, t.clone(), shape));
-        shape
+        let a = find(st);
+        table(known.borrow_mut().within(st)).put(hash, (fuel, t.clone()), a);
+        a
     }
 
     fn find_shape(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
@@ -3408,6 +3542,19 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
+        if !matches!(t, Ty::Named { .. } | Ty::Assoc { .. }) {
+            return self.find_model(st, fuel, t);
+        }
+        self.once(
+            st,
+            |k| &mut k.models,
+            fuel,
+            t,
+            |st| self.find_model(st, fuel, t),
+        )
+    }
+
+    fn find_model(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
             Ty::Bool => Some(bool_ty(st)),
@@ -3637,6 +3784,16 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
+        self.once(
+            st,
+            |k| &mut k.model_fns,
+            fuel,
+            t,
+            |st| self.find_model_fn(st, fuel, t),
+        )
+    }
+
+    fn find_model_fn(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
@@ -4248,20 +4405,16 @@ impl<'p> Kernel<'p> {
             return Rc::default();
         }
         let hash = crate::intern::hash_of(&(&s.types, &s.params));
-        if let Some(rows) = self.types.borrow_mut().within(st).args.get(&hash)
-            && let Some(row) = (rows.iter()).find(|r| r.types == s.types && r.params == s.params)
-        {
-            return row.terms.clone();
+        let known = self.types.about(s.types.iter().all(|(_, t)| t.is_closed()));
+        let same = |(types, params): &TypeArgs| *types == s.types && *params == s.params;
+        if let Some(terms) = known.borrow_mut().within(st).args.get(hash, same) {
+            return terms.clone();
         }
         let image = |st: &mut Store, t: &Ty| self.image(st, t);
         let terms = Rc::new(self.type_terms(st, &image, &s.types, &s.params, true));
-        let mut known = self.types.borrow_mut();
-        let rows = known.within(st).args.entry(hash).or_default();
-        rows.push(KnownArgs {
-            types: s.types.clone(),
-            params: s.params.clone(),
-            terms: terms.clone(),
-        });
+        let question = (s.types.clone(), s.params.clone());
+        let mut known = known.borrow_mut();
+        (known.within(st).args).put(hash, question, terms.clone());
         terms
     }
 

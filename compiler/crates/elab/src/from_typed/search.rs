@@ -4313,7 +4313,7 @@ fn only_projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree, goal: &c::TmTree) ->
                 let Some(name) = rec.strip_suffix(".rec") else {
                     return false;
                 };
-                let Some(ind) = k.inductives().find(|ind| ind.name == name) else {
+                let Some(ind) = k.inductive(name) else {
                     return false;
                 };
                 if ind.ctors.len() != 1 || args.len() != ind.params as usize + 2 || occurs(t, f) {
@@ -4347,9 +4347,7 @@ fn case_pattern(k: &c::kernel::Kernel<'_>, v: &c::TmTree) -> bool {
     match name {
         "Bool.true" | "Bool.false" | "Nat.zero" => args.is_empty(),
         "Nat.succ" | "Int.ofNat" | "Int.negSucc" => args.len() == 1,
-        _ => k
-            .inductives()
-            .any(|ind| ind.ctors.iter().any(|ctor| ctor.name == name)),
+        _ => k.constructor(name).is_some(),
     }
 }
 
@@ -5273,11 +5271,11 @@ impl<'p> CtorValue<'p> {
         let as_written = t;
         let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
         let (name, _, args) = spine(&t)?;
-        let (ind, ctor, n) = k.inductives().find_map(|ind| {
-            let ctor = ind.ctors.iter().position(|c| c.name == name)?;
-            let n = ind.params as usize;
-            (args.len() >= n).then_some((ind, ctor, n))
-        })?;
+        let (ind, ctor) = k.constructor(name)?;
+        let n = ind.params as usize;
+        if args.len() < n {
+            return None;
+        }
         let params = args[..n].iter().map(|a| (*a).clone()).collect();
         let fields: Vec<c::TmTree> = args[n..].iter().map(|a| reduced(k, st, l, a)).collect();
         let written = spine(as_written)

@@ -845,7 +845,7 @@ impl Cong<'_> {
     fn split(&mut self, head: Tm, ind: &str, args: &[Tm]) -> Result<Option<Tm>, Refused> {
         let params = match ind {
             "Bool" | "Nat" | "Int" => 0,
-            _ => match self.inductives.iter().find(|i| i.name == ind) {
+            _ => match c::lookup::declared(self.inductives, ind) {
                 Some(i) => i.params as usize,
                 None => return Ok(None),
             },
