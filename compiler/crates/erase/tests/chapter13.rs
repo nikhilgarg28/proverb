@@ -2360,3 +2360,188 @@ fn a_session_links_what_it_is_asked_for() {
         assert_eq!(link(&p, Some(&["main"])).unwrap().0, ["main"]);
     }
 }
+
+/// What no request asked for is translated after it, once, and then again
+/// only where an edit leads to it. The session needs no bodies for that.
+#[test]
+fn a_session_checks_what_nobody_asked_for() {
+    use proverb_codegen::DirectPublication;
+    use proverb_erase::chapter13::{Erasure, LiveSession, Specialization::*};
+    use proverb_target::Target;
+    enum Unfit {
+        Untranslated(proverb_erase::Error),
+        Invalid(String),
+    }
+    impl From<proverb_erase::Error> for Unfit {
+        fn from(e: proverb_erase::Error) -> Self {
+            Self::Untranslated(e)
+        }
+    }
+    let named = "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json";
+    let target = Target::LITTLE_64;
+    for (policy, keep) in [
+        (AlwaysShare, false),
+        (AlwaysSpecialize, false),
+        (AlwaysShare, true),
+    ] {
+        let mut st = c::new_store();
+        let fixture: Fixture = read(&mut st, &corpus().join(named));
+        let mut p = fixture.whole(&mut st, c::prelude());
+        let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+        let copy = |p: &mut Program, name: &str| {
+            let body = p
+                .bodies
+                .iter()
+                .find(|(n, _)| n == "main")
+                .unwrap()
+                .1
+                .clone();
+            p.fns.push((name.into(), sig.clone()));
+            p.bodies.push((name.into(), body));
+        };
+        copy(&mut p, "another");
+        let mut session = LiveSession::with_search(NoFacts, None);
+        let mut publication = DirectPublication::default();
+        // Links these functions, then the rest. Returns how many were
+        // lowered for the rest and how many verified functions stayed, or
+        // nothing if there was nothing to do.
+        let mut rest = |p: &Program, names: Option<&[&str]>| {
+            let mut p = p.clone();
+            let pending = session.check_and_fill(&mut st, &mut p, 2).unwrap();
+            let roots = names.map(|names| {
+                let roots = pending.checked().roots(names.iter().copied());
+                roots.unwrap()
+            });
+            let pending = match &roots {
+                Some(roots) => pending.only(roots.clone()),
+                None => pending,
+            };
+            let revision = pending.erase(target, policy, 2).unwrap();
+            let functions = revision.checked().functions().clone();
+            drop(revision);
+            let checked = || Checked13::again(&st, &p, functions.clone());
+            let clean = Erasure::new(&checked(), target, policy).unwrap().collect(1);
+            let how = (target, policy.into());
+            let found = session.check_rest(checked(), how, (false, keep), None, 2, |rest| {
+                if keep {
+                    rest.ir().matches(clean.as_ref().unwrap()).unwrap();
+                }
+                let (published, _) = publication.publish(rest, 2).map_err(Unfit::Invalid)?;
+                Ok((rest.lowered_instances, published.retained_checks))
+            });
+            match found {
+                Ok(done) => {
+                    clean.unwrap();
+                    Ok(done)
+                }
+                Err(Unfit::Untranslated(e)) => {
+                    assert_eq!(clean.unwrap_err(), e);
+                    Err(e)
+                }
+                Err(Unfit::Invalid(e)) => panic!("{e}"),
+            }
+        };
+        let main = Some(&["main"][..]);
+        let (all, kept) = rest(&p, main).unwrap().unwrap();
+        assert!(all > 1);
+        assert_eq!(kept, 0);
+        assert_eq!(rest(&p, main).unwrap(), None);
+        assert_eq!(rest(&p, Some(&["another"])).unwrap(), None);
+        // A new function, and an edit of each of the three.
+        copy(&mut p, "third");
+        let redone = Some((1, all));
+        assert_eq!(rest(&p, main).unwrap(), redone);
+        let zero = serde_json::json!({"ret": {
+            "o": {"const": {"c": {"int": {"signed": true, "width": 64, "value": "0"}}}},
+            "gives": [],
+        }});
+        let ret: c::Stmt = serde_json::from_value(zero).unwrap();
+        for name in ["another", "main", "third"] {
+            let body = p.bodies.iter_mut().find(|(n, _)| n == name).unwrap();
+            let old = std::mem::replace(&mut body.1, ret.clone());
+            assert_eq!(rest(&p, main).unwrap(), redone, "{name}");
+            // An edit that is undone, with one that nobody checked between.
+            let body = p.bodies.iter_mut().find(|(n, _)| n == name).unwrap();
+            body.1 = old;
+            assert_eq!(rest(&p, main).unwrap(), redone, "{name}");
+        }
+        // One that cannot be translated is found until it is gone.
+        let before = p.clone();
+        p.fns.push(("std::lifetime::read".into(), sig.clone()));
+        for _ in 0..2 {
+            let e = rest(&p, main).unwrap_err();
+            assert_eq!(e.function.as_deref(), Some("std::lifetime::read"));
+        }
+        assert_eq!(rest(&before, main).unwrap(), Some((all + 1, 0)));
+        // Nothing is left after a request for the whole program.
+        assert_eq!(rest(&before, None).unwrap(), None);
+        assert_eq!(rest(&before, main).unwrap(), None);
+    }
+}
+
+/// The rest of a program catches up with several edits at once.
+#[test]
+fn the_rest_of_a_program_can_wait() {
+    use proverb_codegen::DirectPublication;
+    use proverb_erase::chapter13::{Erasure, LiveSession, Specialization::*};
+    use proverb_target::Target;
+    let named = "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json";
+    let target = Target::LITTLE_64;
+    let mut st = c::new_store();
+    let fixture: Fixture = read(&mut st, &corpus().join(named));
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let (sig, body) = {
+        let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap();
+        let body = p.bodies.iter().find(|(n, _)| n == "main").unwrap();
+        (sig.1.clone(), body.1.clone())
+    };
+    let add = |p: &mut Program, name: &str| {
+        p.fns.push((name.into(), sig.clone()));
+        p.bodies.push((name.into(), body.clone()));
+    };
+    for name in ["f0", "f1", "f2"] {
+        add(&mut p, name);
+    }
+    let mut before = p.clone();
+    add(&mut before, "last");
+    let mut session = LiveSession::with_search(NoFacts, None);
+    let mut publication = DirectPublication::default();
+    let mut step = |p: &Program, rest: bool| {
+        let mut p = p.clone();
+        let pending = session.check_and_fill(&mut st, &mut p, 2).unwrap();
+        let roots = pending.checked().roots(["main"]).unwrap();
+        let revision = pending.only(roots).erase(target, AlwaysShare, 2).unwrap();
+        let functions = revision.checked().functions().clone();
+        drop(revision);
+        if !rest {
+            return None;
+        }
+        let checked = Checked13::again(&st, &p, functions);
+        let clean = Erasure::new(&checked, target, AlwaysShare).unwrap();
+        let clean = clean.collect(1).unwrap();
+        let how = (target, AlwaysShare.into());
+        let found = session.check_rest(checked, how, (false, true), None, 2, |rest| {
+            rest.ir().matches(&clean).unwrap();
+            publication.publish(rest, 2).unwrap();
+            Ok::<_, proverb_erase::Error>(rest.lowered_instances)
+        });
+        found.unwrap()
+    };
+    let all = step(&before, true).unwrap();
+    // The last function goes, another one comes in its place, and a third
+    // changes twice.
+    step(&p, false);
+    add(&mut p, "new");
+    let zero = serde_json::json!({"ret": {
+        "o": {"const": {"c": {"int": {"signed": true, "width": 64, "value": "0"}}}},
+        "gives": [],
+    }});
+    let ret: c::Stmt = serde_json::from_value(zero).unwrap();
+    p.bodies.iter_mut().find(|(n, _)| n == "f1").unwrap().1 = ret;
+    step(&p, false);
+    p.bodies.iter_mut().find(|(n, _)| n == "f1").unwrap().1 = body.clone();
+    step(&p, false);
+    assert_eq!(step(&p, true), Some(2));
+    assert_eq!(step(&p, true), None);
+    assert!(all > 5);
+}

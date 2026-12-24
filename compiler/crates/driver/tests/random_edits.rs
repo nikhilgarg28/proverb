@@ -67,15 +67,17 @@ enum Extra {
     Closure,
     /// the generic function of its module
     Generic,
-    /// an error in the parser, a name, a type or a proof
+    /// an error in the parser, a name, a type, a proof or the lowering
     Error(usize),
 }
 
-const ERRORS: [&str; 4] = [
+/// `#` stands for the number of the module.
+const ERRORS: [&str; 5] = [
     "let e = ; ",
     "let e = nowhere(1u32); ",
     "let e: u32 = true; ",
     "let e = 4294967295u32 + 1u32; ",
+    "let limit = LIMIT#; let e = peek#(&limit); ",
 ];
 
 #[derive(Clone)]
@@ -444,7 +446,10 @@ impl Package {
             body += &format!(
                 "static LIMIT{m}: u32 = {};\n\
                  fn same{m}<T: ?Discard>(x: T) -> T {{\n// {}\nx }}\n\
-                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n",
+                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n\
+                 trait At{m} {{ fn at(&self) -> &u32; }}\n\
+                 impl At{m} for u32 {{ fn at(&self) -> &u32 {{ self }} }}\n\
+                 fn peek{m}<T: At{m}>(p: &T) -> u32 {{ p.at() }}\n",
                 module.limit, module.note
             );
         }
@@ -504,7 +509,7 @@ impl Package {
                     }
                     Extra::Generic => format!("same{m}<u32>({}u32)", f.constant),
                     Extra::Error(kind) => {
-                        lets += ERRORS[*kind];
+                        lets += &ERRORS[*kind].replace('#', &m.to_string());
                         continue;
                     }
                 };

@@ -7,7 +7,7 @@ use crate::pipeline::{FrontendSession, Result};
 use crate::testing::{Bridges, HarnessOptions, TestList};
 use crate::timings::Timings;
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
-use proverb_core::chapter13::check::FillingSession;
+use proverb_core::chapter13::check::{FillingSession, FunctionPositions};
 use proverb_elab::from_typed::ProofSearch;
 use proverb_erase::chapter13::{
     Checked13, Erasure, LibraryInstances, LiveSession, Policy, Revision,
@@ -260,6 +260,25 @@ struct Admission {
 struct Published {
     direct: DirectPublication,
     reports: Option<Reports>,
+    rest: DirectPublication,
+}
+
+/// Why the rest of a program is not fit to run.
+enum Unfit {
+    Untranslated(proverb_erase::Error),
+    Invalid(pipeline::Failure),
+}
+
+impl From<proverb_erase::Error> for Unfit {
+    fn from(e: proverb_erase::Error) -> Self {
+        Self::Untranslated(e)
+    }
+}
+
+/// Whether a revision was made from a program whose closed library was left
+/// out.
+fn library_is_closed(loaded: &Metadata) -> bool {
+    (loaded.cache.as_ref()).is_some_and(|cache| cache.project_library)
 }
 
 struct Reports {
@@ -277,7 +296,8 @@ impl Target {
         self.live.as_ref()?.session.position(program, name)
     }
 
-    /// Its runtime program, and whether its library is closed.
+    /// Its runtime program, where its functions are, and whether its library
+    /// is closed.
     pub(crate) fn check(
         &mut self,
         input: &mut Chapter13,
@@ -285,7 +305,7 @@ impl Target {
         options: &Options,
         timings: &mut Timings,
         command: Wanted<'_, '_>,
-    ) -> Result<(VerifiedProgram, bool)> {
+    ) -> Result<(VerifiedProgram, FunctionPositions, bool)> {
         let (tests, fns) = (&loaded.tests, &input.program.fns);
         let mut bridges = self.bridges.take();
         let bridges = match bridges.take_if(|known| known.follow(tests, fns)) {
@@ -359,7 +379,7 @@ impl Target {
             }
             Wanted::Program(admit) => {
                 if let Some(verified) = admit(source, admitted.checked(), timings)? {
-                    return Ok((verified, false));
+                    return Ok((verified, admitted.checked().functions().clone(), false));
                 }
                 let main = source.main.as_deref();
                 let main = main.filter(|_| options.mode == Mode::Run);
@@ -379,8 +399,7 @@ impl Target {
             // Of a program that is restored in part, chosen functions need
             // nothing else, and all of them only the library.
             let restored = loaded.restored_declarations.is_some();
-            let closed = (loaded.cache.as_ref()).is_some_and(|cache| cache.project_library);
-            let admitted = if closed || (restored && roots.is_some()) {
+            let admitted = if library_is_closed(loaded) || (restored && roots.is_some()) {
                 admitted.project_client()
             } else {
                 admitted
@@ -475,7 +494,62 @@ impl Target {
                 )?;
             }
         }
-        Ok((verified, revision.closed_library))
+        let functions = revision.checked().functions().clone();
+        Ok((verified, functions, revision.closed_library))
+    }
+
+    /// Translate what the last [`Target::check`] of this program left out, to
+    /// say what cannot be. Returns whether its library is closed.
+    pub(crate) fn check_rest(
+        &mut self,
+        input: &Chapter13,
+        loaded: &Metadata,
+        options: &Options,
+        functions: FunctionPositions,
+        timings: &mut Timings,
+    ) -> Result<bool> {
+        let live = self.live.as_mut().expect("a target that was checked");
+        let st = self.frontend.terms.as_ref().expect("its terms");
+        let checked = || Checked13::again(st, &input.program, functions.clone());
+        let reference = options.verify_incremental.then(|| {
+            timings.measure("verify-rest", || {
+                Erasure::new(&checked(), options.target, options.erasure())?.collect(1)
+            })
+        });
+        let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
+        let audited = reference.is_some();
+        let mut reuse = (0, 0);
+        let result = timings.measure("erase-rest", || {
+            live.session.check_rest(
+                checked(),
+                (options.target, options.erasure()),
+                (library_is_closed(loaded), audited),
+                self.instances.as_deref(),
+                threads,
+                |revision| {
+                    if let Some(Ok(clean)) = &reference
+                        && revision.ir().matches(clean).is_err()
+                    {
+                        return Err(Unfit::Invalid(pipeline::Failure::mismatch("whole program")));
+                    }
+                    reuse = (revision.retained_instances, revision.lowered_instances);
+                    let verified = self.published.rest.publish(revision, threads);
+                    verified.map_err(|e| Unfit::Invalid(crate::build::backend_error(e)))?;
+                    Ok(revision.closed_library)
+                },
+            )
+        });
+        timings.reuse("rest-instance", reuse.0, reuse.1);
+        let failure = |e| crate::build::unsupported(e, &input.source, loaded, options.json);
+        match (result, reference) {
+            (Ok(_), Some(Err(_))) => Err(pipeline::Failure::mismatch("whole program")),
+            (Ok(closed), _) => Ok(closed.unwrap_or(false)),
+            (Err(Unfit::Untranslated(e)), Some(clean)) if clean.as_ref().err() != Some(&e) => {
+                Err(pipeline::Failure::mismatch("whole program"))
+            }
+            (Err(Unfit::Untranslated(e)), _) => Err(failure(e)),
+            (Err(Unfit::Invalid(failure)), _) => Err(failure),
+        }
     }
 }
 

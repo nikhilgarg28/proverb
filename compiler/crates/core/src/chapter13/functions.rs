@@ -116,6 +116,12 @@ fn scope_members(p: &Program) -> FxMap<String, ScopeMember> {
 }
 
 impl Directory {
+    /// Whether a program has as many functions and bodies as this names. It
+    /// finds a mix-up, and proves nothing.
+    pub fn fits(&self, p: &Program) -> bool {
+        (self.slots.len(), self.order.len()) == (p.fns.len(), p.bodies.len())
+    }
+
     /// Ordinary slots only. This requires neither a decoded signature
     /// nor a body. Inline erased functions have no ordinary positions.
     pub fn positions(&self, name: &str) -> Option<(usize, Option<usize>)> {

@@ -160,6 +160,21 @@ impl<'p> Checked13<'p> {
         })
     }
 
+    /// The program that a check accepted and returned these positions for,
+    /// read again.
+    pub fn again(
+        st: &'p proverb_store::terms::Store,
+        program: &'p c::Program,
+        functions: c::check::FunctionPositions,
+    ) -> Self {
+        assert!(functions.fits(program), "positions of another program");
+        Checked13 {
+            st,
+            program,
+            functions,
+        }
+    }
+
     pub fn program(&self) -> &'p c::Program {
         self.program
     }

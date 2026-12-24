@@ -151,6 +151,92 @@ fn chapter13_live_pending_binding_is_diagnosed_only_when_reached() {
     assert!(child.wait().unwrap().success());
 }
 
+/// A test run also says what cannot be translated in code that none of its
+/// tests reach, but it gives their results first.
+#[test]
+fn a_test_run_translates_what_its_tests_do_not_reach() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"rest\"\n");
+    // The body of `unused` is an edit that no test sees. It can call a
+    // function that is refused.
+    let write = |unused: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "struct P {{ x: u32 }}\n\
+                 trait At {{ fn at(&self) -> &u32; }}\n\
+                 impl At for P {{ fn at(&self) -> &u32 {{ self.x }} }}\n\
+                 fn read<T: At>(p: &T) -> u32 {{ p.at() }}\n\
+                 pub fn unused() -> u32 {{ {unused} }}\n\
+                 pub fn used() -> u32 {{ 1u32 }}\n\
+                 #[test] fn works() -> Result<(), u32> {{\n\
+                     if used() == 1u32 {{ Ok(()) }} else {{ Err(1u32) }}\n\
+                 }}\n\
+                 #[test] fn other() {{}}\n"
+            ),
+        );
+    };
+    let refused = "let p = P { x: 1u32 }; read(&p)";
+    let message = "a trait member that returns places, through a bound";
+    let commands: [(&[&str], &str); 5] = [
+        (&["works"], "test works ... ok\n"),
+        (&["works", "--no-cache"], "test works ... ok\n"),
+        (&["missing"], "running 0 tests\n"),
+        (&["--no-run"], ""),
+        (&["--", "--list"], "other: test\nworks: test\n"),
+    ];
+    for (args, printed) in commands {
+        let args = [&["test"], args].concat();
+        write("2u32");
+        success(w.run(&args));
+        write(refused);
+        let out = w.run(&args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.starts_with(printed), "{args:?}: {stdout}");
+        let listed = args.contains(&"--list");
+        assert_eq!(out.status.success(), listed, "{args:?}: {}", text(&out));
+        assert_eq!(
+            text(&out).contains(message),
+            !listed,
+            "{args:?}: {}",
+            text(&out)
+        );
+    }
+
+    // A session translates again only what an edit leads to, once in the
+    // library and once in its tests.
+    write("2u32");
+    let command = w.command(&["test", "--session", "--timings", "works"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let mut step = |unused: &str| {
+        write(unused);
+        let (events, done) = request();
+        let at = |found: &dyn Fn(&Value) -> bool| events.iter().position(found);
+        let finished = at(&|e| e["event"] == "finished").expect("a result");
+        assert_eq!(events[finished]["status"], "ok", "{events:?}");
+        let error = at(&|e| e["code"] == "P0300");
+        assert_eq!(done["success"], error.is_none(), "{events:?}");
+        assert!(error.is_none_or(|error| error > finished), "{events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        (error.is_none(), revision_counts(stages, "rest-instance"))
+    };
+    let (fine, first) = step("2u32");
+    assert!(fine && first.len() == 2);
+    assert_eq!(step("2u32"), (true, vec![(0, 0); 2]));
+    let one = |all: &[(u64, u64)]| all.iter().map(|(a, b)| (a + b - 1, 1)).collect::<Vec<_>>();
+    assert_eq!(step("3u32"), (true, one(&first)));
+    for _ in 0..2 {
+        assert!(!step(refused).0);
+    }
+    let (fine, _) = step("4u32");
+    assert!(fine);
+    assert_eq!(step("5u32"), (true, one(&first)));
+    drop(step);
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
@@ -10028,6 +10114,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             ("verify-admission", admitted),
             ("verify-erasure", erased),
             ("verify-publication", erased),
+            ("verify-rest", erased),
         ] {
             assert_eq!(
                 stages.iter().filter(|e| e["stage"] == name).count(),

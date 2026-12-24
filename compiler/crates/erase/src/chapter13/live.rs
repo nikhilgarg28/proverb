@@ -11,7 +11,7 @@ use crate::{Program, Result};
 use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_store::terms::Store;
 use proverb_target::Target;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 /// A sequence of checks against the same live store. Consumers can pin
@@ -24,7 +24,21 @@ pub struct LiveSession<C = c::check::Session> {
 
 #[derive(Default)]
 struct LinkSession {
+    /// The program that revisions asked for.
     last: Option<Snapshot>,
+    /// Every function that can start a program with what it reaches, without
+    /// bodies: only to tell what cannot be translated.
+    rest: Option<Snapshot>,
+    /// The revision that both are at.
+    at: Option<Checkpoint>,
+}
+
+/// A checked revision whose functions were asked for, for one target.
+struct Checkpoint {
+    functions: c::check::FunctionPositions,
+    target: Target,
+    policy: Policy,
+    constraints: super::body::Constraints,
 }
 
 /// Local runtime bodies shared by targets built over one admitted library.
@@ -421,9 +435,7 @@ struct Snapshot {
     /// those that a revision asked for.
     whole: bool,
     index: link::Index,
-    target: Target,
     policy: Policy,
-    constraints: super::body::Constraints,
     // Same order as ir.functions, with none in a vacant slot. One source
     // body can own multiple specializations and a shared body.
     slots: Vec<Option<Entry>>,
@@ -432,6 +444,43 @@ struct Snapshot {
     /// The slots of the functions made for a type or a trait.
     mentions: Mentions<usize>,
     ir: Arc<Program>,
+    /// The program as a revision had it last.
+    given: Weak<Program>,
+    due: Due,
+}
+
+/// What revisions left to do since a program was last brought up to date.
+#[derive(Default)]
+struct Due {
+    /// The functions to lower again. Their entries are still there.
+    slots: BTreeSet<usize>,
+    /// The positions that got a function with another signature.
+    declared: BTreeSet<usize>,
+    /// The statics that say something else.
+    statics: BTreeSet<String>,
+    /// The functions that are gone, whose slots are still empty.
+    removed: Vec<usize>,
+    forgotten: link::Forgotten,
+    /// What stood in the slots that were written.
+    written: BTreeMap<usize, Option<Arc<crate::Function>>>,
+}
+
+impl Due {
+    fn is_empty(&self) -> bool {
+        let Self {
+            slots,
+            declared,
+            statics,
+            removed,
+            forgotten,
+            written: _,
+        } = self;
+        slots.is_empty()
+            && declared.is_empty()
+            && statics.is_empty()
+            && removed.is_empty()
+            && forgotten.tables.is_empty()
+    }
 }
 
 /// Whether the instances of a function stay instances of it under another
@@ -501,30 +550,25 @@ impl Snapshot {
         slots
     }
 
-    /// Lower the affected functions again and link just these, with what
-    /// they newly refer to, and those of the `wanted` functions that are not
-    /// there yet. That is every function without such a list. A function that
-    /// only the old bodies used stays
-    /// in the program until the next full link: nothing runs it.
-    ///
-    /// An error may come from such a function, so the caller has to link
-    /// everything to know. Every entry left here is up to date by then.
-    fn patch(
+    /// Forget what an edit replaced, and note what it asks to lower again.
+    fn follow(
         &mut self,
         cx: &Cx<'_>,
-        (edits, wanted): (&c::check::Changes, Option<&[Instance]>),
+        edits: &c::check::Changes,
         signatures: &Signatures,
         constraints: &HashSet<String>,
-        threads: usize,
-    ) -> Result<(usize, LinkedPatch)> {
-        let mut written = BTreeMap::new();
+    ) {
         let mut removed = vec![];
-        let mut forgotten = link::Forgotten::default();
         if let Some(reached) = &edits.retyped {
             self.forget(&reached.names, &mut removed);
-            forgotten = self.index.forget(&reached.names);
+            let forgotten = self.index.forget(&reached.names);
+            self.due.forgotten.tables.extend(forgotten.tables);
+            self.due.forgotten.types.extend(forgotten.types);
+            let runtime = |name: &&String| cx.static_ids.contains_key(name.as_str());
+            let statics = reached.names.iter().filter(runtime);
+            self.due.statics.extend(statics.cloned());
         }
-        let affected = &self.affected(cx, edits, signatures, constraints);
+        let affected = self.affected(cx, edits, signatures, constraints);
         for (_, old) in &edits.previous_signatures {
             let Some((name, old)) = old else { continue };
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
@@ -539,18 +583,51 @@ impl Snapshot {
                 &mut removed,
             );
         }
+        let due = &mut self.due;
         for &i in &removed {
             let ir = Arc::make_mut(&mut self.ir);
             let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
-            written.insert(i, Some(old));
+            due.written.entry(i).or_insert(Some(old));
+            due.slots.remove(&i);
         }
-        let mut jobs = Vec::with_capacity(affected.len());
-        for &i in affected {
-            if let Some(entry) = self.slots[i].take() {
-                self.readers.remove(i, &entry);
-                jobs.push((i, entry.input.clone()));
-            }
+        due.removed.extend(removed);
+        let there = |i: &usize| self.slots[*i].is_some();
+        due.slots.extend(affected.into_iter().filter(there));
+        let declared = edits.previous_signatures.iter().map(|(i, _)| *i);
+        due.declared.extend(declared);
+        let statics = edits.previous_statics.iter();
+        let statics = statics.filter_map(|(i, _)| cx.p.statics.get(*i));
+        due.statics.extend(statics.map(|decl| decl.name.clone()));
+    }
+
+    /// Lower what is due and link just that, with what it newly refers to,
+    /// and those of the `wanted` functions that are not there yet. That is
+    /// every function without such a list. A function that only the old
+    /// bodies used stays in the program until the next full link: nothing
+    /// runs it.
+    ///
+    /// An error may come from such a function, so the caller has to link
+    /// everything to know. Nothing here is of use after one.
+    fn lower(
+        &mut self,
+        cx: &Cx<'_>,
+        wanted: Option<&[Instance]>,
+        threads: usize,
+    ) -> Result<(usize, LinkedPatch)> {
+        let Due {
+            slots: due,
+            declared,
+            statics,
+            removed,
+            forgotten,
+            mut written,
+        } = std::mem::take(&mut self.due);
+        let mut jobs = Vec::with_capacity(due.len());
+        for &i in &due {
+            let entry = self.slots[i].take().expect("a function");
+            self.readers.remove(i, &entry);
+            jobs.push((i, entry.input));
         }
         let before = Extent::of(&self.ir);
         let policy = self.policy;
@@ -565,8 +642,7 @@ impl Snapshot {
             linker.job(&root)
         };
         if self.whole {
-            let signatures = edits.previous_signatures.iter();
-            let new = signatures.filter_map(|(i, _)| start(cx.p.fns.get(*i)?));
+            let new = declared.iter().filter_map(|&i| start(cx.p.fns.get(i)?));
             jobs.extend(new);
         } else if wanted.is_none() {
             jobs.extend(cx.p.fns.iter().filter_map(start));
@@ -579,7 +655,7 @@ impl Snapshot {
         jobs.extend(wanted.filter_map(|root| linker.job(root)));
         // An unchanged function that refers to one with another signature
         // is still part of the patch.
-        let every = !edits.previous_signatures.is_empty();
+        let every = !declared.is_empty();
         let (slots, by_name) = (&mut self.slots, &mut self.by_name);
         let (readers, mentions) = (&mut self.readers, &mut self.mentions);
         let mut lowered = 0;
@@ -604,7 +680,7 @@ impl Snapshot {
                 let function = linker.relocate(slot, function, &l, &imports)?;
                 let entry = Entry::new(input, reads, &l);
                 lowered += 1;
-                let new = affected.binary_search(&slot).is_err();
+                let new = !due.contains(&slot);
                 if new {
                     let slots = by_name.entry(entry.input.name).or_default();
                     slots.push(slot);
@@ -626,17 +702,8 @@ impl Snapshot {
                 Ok::<_, crate::Error>(())
             },
         )?;
-        for (i, _) in &edits.previous_statics {
-            if let Some(decl) = cx.p.statics.get(*i) {
-                linker.redefine(&decl.name, self.whole);
-            }
-        }
-        if let Some(reached) = &edits.retyped {
-            let ids = reached.names.iter().filter_map(|n| cx.static_ids.get(&**n));
-            let ids: std::collections::BTreeSet<_> = ids.copied().collect();
-            for id in ids {
-                linker.redefine(&cx.statics[id].decl.name, self.whole);
-            }
+        for name in &statics {
+            linker.redefine(name, self.whole);
         }
         let statics = linker.define_data()?;
         #[cfg(debug_assertions)]
@@ -886,6 +953,67 @@ impl<C> LiveSession<C> {
     }
 }
 
+impl<C> LiveSession<C> {
+    /// Translate what no request for this revision asked for, and give it to
+    /// `verify`. Returns nothing if nothing is left to do. The session keeps
+    /// what it has to know of each function to redo only what later edits
+    /// lead to, but no bodies unless it is told so (`keep`).
+    ///
+    /// After a request that was projected ([`PendingRevision::project_client`])
+    /// it keeps nothing, and leaves out the library if that is closed.
+    pub fn check_rest<'p, R, E: From<crate::Error>>(
+        &mut self,
+        checked: Checked13<'p>,
+        (target, policy): (Target, Policy),
+        (closed, keep): (bool, bool),
+        library: Option<&LibraryInstances>,
+        threads: usize,
+        verify: impl FnOnce(&Revision<'p>) -> std::result::Result<R, E>,
+    ) -> std::result::Result<Option<R>, E> {
+        let link = &mut self.link;
+        let same = |at: &Checkpoint| {
+            Arc::ptr_eq(&at.functions, &checked.functions)
+                && (at.target, at.policy) == (target, policy)
+        };
+        if !link.at.as_ref().is_some_and(same) {
+            let (mut plan, _) = Erasure::prepare(&checked, target, policy, None, closed)?;
+            plan.cx.track_reads = true;
+            let roots = (None, closed);
+            let (revision, _) = Snapshot::link(checked, &plan, roots, library, threads)?;
+            return verify(&revision).map(Some);
+        }
+        if link.last.as_ref().is_some_and(|last| last.whole) {
+            link.rest = None;
+            return Ok(None);
+        }
+        if link.rest.as_ref().is_some_and(|rest| rest.due.is_empty()) {
+            return Ok(None);
+        }
+        let at = link.at.take().expect("the same revision");
+        let rest = link.rest.take();
+        let mut plan = Erasure::with(&checked, target, policy)?;
+        plan.cx.constraints = super::Sharing::Complete(at.constraints);
+        plan.cx.track_reads = true;
+        let roots = (None, false);
+        let linked = Snapshot::advance(rest, checked, &plan, roots, library, threads);
+        link.at = Some(Checkpoint {
+            constraints: plan.cx.constraints.into_complete(),
+            ..at
+        });
+        let (revision, mut rest) = linked?;
+        let result = verify(&revision)?;
+        let written = match revision.patch {
+            _ if keep => vec![],
+            Some((_, patch)) => patch.functions,
+            None => (0..revision.ir.functions.len()).collect(),
+        };
+        drop(revision.ir);
+        rest.strip(written);
+        link.rest = Some(rest);
+        Ok(Some(result))
+    }
+}
+
 impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
     /// Check and fill the new revision before reusing or producing IR.
     pub fn update_and_fill<'p>(
@@ -933,8 +1061,8 @@ pub struct PendingRevision<'s, 'p> {
     pub definition_reuse: (usize, usize),
     pub primitive_reuse: (usize, usize),
     edits: Option<&'s c::check::Changes>,
-    last: Option<Snapshot>,
-    publish: &'s mut Option<Snapshot>,
+    last: LinkSession,
+    publish: &'s mut LinkSession,
     projected: bool,
     only: Option<Roots>,
 }
@@ -999,8 +1127,8 @@ impl LinkSession {
             definition_reuse: work.definition_reuse,
             primitive_reuse: work.primitive_reuse,
             edits,
-            last: self.last.take(),
-            publish: &mut self.last,
+            last: std::mem::take(self),
+            publish: self,
             projected: false,
             only: None,
         }
@@ -1026,7 +1154,7 @@ impl<'p> PendingRevision<'_, 'p> {
     /// library must be closed if nothing is chosen. Never apply or publish a
     /// whole-program patch across that boundary.
     pub fn project_client(mut self) -> Self {
-        self.last = None;
+        self.last = LinkSession::default();
         self.projected = true;
         self
     }
@@ -1059,10 +1187,11 @@ impl<'p> PendingRevision<'_, 'p> {
             only,
             ..
         } = self;
-        let mut last =
-            last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
+        let LinkSession { last, rest, at } = last;
+        let known = |at: &Checkpoint| at.target == target && at.policy == policy;
+        let known = at.filter(known).zip(edits);
+        let (mut last, mut rest) = known.as_ref().map_or((None, None), |_| (last, rest));
         let wanted = only.as_ref().map(|Roots(only)| &**only);
-        let whole = wanted.is_none();
         let mut signatures = Signatures::default();
         for (i, old) in edits.iter().flat_map(|delta| &delta.previous_signatures) {
             let new = checked.program.fns.get(*i);
@@ -1081,12 +1210,11 @@ impl<'p> PendingRevision<'_, 'p> {
         let restated = reached.iter().flat_map(|reached| &reached.signatures);
         signatures.positions.extend(restated);
         let local = edits.filter(|_| signatures.is_empty() && reached.is_none());
-        if let (Some(old), Some(delta)) = (last.as_mut(), local)
+        if let (Some(old), Some(delta)) = (&last, local)
             && delta.bodies.is_empty()
             && delta.previous_statics.is_empty()
             && old.has(wanted)
         {
-            let base = Arc::downgrade(&old.ir);
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
@@ -1095,47 +1223,101 @@ impl<'p> PendingRevision<'_, 'p> {
                 lowered_instances: 0,
                 linked_instances: 0,
                 closed_library: false,
-                patch: Some((base, LinkedPatch::of(&old.ir))),
+                patch: Some((old.given.clone(), LinkedPatch::of(&old.ir))),
             };
-            *publish = last;
+            let at = known.map(|(at, _)| Checkpoint {
+                functions: revision.checked.functions.clone(),
+                ..at
+            });
+            *publish = LinkSession { last, rest, at };
             return Ok(revision);
         }
 
-        let prior = last
-            .as_mut()
-            .zip(edits)
-            .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
+        let prior = known.map(|(at, delta)| (at.constraints, delta));
         let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
-        if let (Some(old), Some(delta)) = (last.as_mut(), edits) {
-            let base = Arc::downgrade(&old.ir);
-            // Discard an error. The collector will diagnose a failure if
-            // the function is still reachable.
-            let edits = (delta, wanted);
-            if let Ok((lowered, linked)) = old.patch(cx, edits, &signatures, &changed, threads) {
-                let revision = Revision {
-                    checked,
-                    ir: old.ir.clone(),
-                    retained_checks,
-                    retained_instances: old.slots.iter().flatten().count() - lowered,
-                    lowered_instances: lowered,
-                    linked_instances: linked.functions.len(),
-                    closed_library: false,
-                    patch: Some((base, linked)),
-                };
-                old.constraints = plan.cx.constraints.into_complete();
-                *publish = last;
-                return Ok(revision);
+        if let Some(delta) = edits {
+            for old in [&mut last, &mut rest].into_iter().flatten() {
+                old.follow(cx, delta, &signatures, &changed);
             }
         }
+        let functions = checked.functions.clone();
+        let roots = (wanted, projected);
+        let linked = Snapshot::advance(last, checked, &plan, roots, library, threads);
+        if projected {
+            return linked.map(|(revision, _)| Revision {
+                retained_checks,
+                ..revision
+            });
+        }
+        // The rest of the program is of use after an error here too.
+        publish.rest = rest;
+        publish.at = Some(Checkpoint {
+            functions,
+            constraints: plan.cx.constraints.into_complete(),
+            target,
+            policy,
+        });
+        let (revision, last) = linked?;
+        publish.last = Some(last);
+        Ok(Revision {
+            retained_checks,
+            ..revision
+        })
+    }
+}
+
+impl Snapshot {
+    /// Bring a program up to date, or link another one if there is none.
+    fn advance<'p>(
+        old: Option<Self>,
+        checked: Checked13<'p>,
+        plan: &Erasure<'p>,
+        roots: (Option<&[Instance]>, bool),
+        library: Option<&LibraryInstances>,
+        threads: usize,
+    ) -> Result<(Revision<'p>, Self)> {
+        // Discard an error. The collector will diagnose a failure if the
+        // function is still reachable.
+        let patched = old.and_then(|mut old| {
+            let patch = old.lower(&plan.cx, roots.0, threads).ok()?;
+            Some((old, patch))
+        });
+        let Some((mut old, (lowered, patch))) = patched else {
+            return Self::link(checked, plan, roots, library, threads);
+        };
+        let base = std::mem::replace(&mut old.given, Arc::downgrade(&old.ir));
+        let revision = Revision {
+            checked,
+            ir: old.ir.clone(),
+            retained_checks: 0,
+            retained_instances: old.slots.iter().flatten().count() - lowered,
+            lowered_instances: lowered,
+            linked_instances: patch.functions.len(),
+            closed_library: false,
+            patch: Some((base, patch)),
+        };
+        Ok((revision, old))
+    }
+
+    /// Link these functions, or every one that can start a program, with
+    /// what they reach.
+    fn link<'p>(
+        checked: Checked13<'p>,
+        plan: &Erasure<'p>,
+        (wanted, projected): (Option<&[Instance]>, bool),
+        library: Option<&LibraryInstances>,
+        threads: usize,
+    ) -> Result<(Revision<'p>, Self)> {
+        let (cx, policy) = (&plan.cx, plan.policy);
+        let whole = wanted.is_none();
         let shared = library.and_then(|cache| cache.lookup(cx, policy));
         let exporting = shared.as_ref().filter(|_| !projected);
         enum Source {
             Local(Box<(Entry, LocalSlots)>),
             Library(Arc<Unlinked>, bool),
         }
-        drop(last);
         let mut published = FxMap::default();
         let mut slots = vec![];
         let mut by_name = FxMap::<Name, Vec<usize>>::default();
@@ -1193,31 +1375,45 @@ impl<'p> PendingRevision<'_, 'p> {
         )?;
         let shared = shared.filter(|_| !projected);
         let closed_library = shared.is_some_and(|ext| ext.publish(published, whole));
-        let linked_instances = ir.functions.len();
         let ir = Arc::new(ir);
-        let lowered_instances = slots.len() - retained_instances;
-        *publish = (!projected).then(|| Snapshot {
+        let revision = Revision {
+            checked,
+            ir: ir.clone(),
+            retained_checks: 0,
+            retained_instances,
+            lowered_instances: slots.len() - retained_instances,
+            linked_instances: ir.functions.len(),
+            closed_library,
+            patch: None,
+        };
+        let snapshot = Self {
             whole,
             index,
-            target,
             policy,
-            constraints: plan.cx.constraints.into_complete(),
             slots,
             by_name,
             readers,
             mentions,
-            ir: ir.clone(),
-        });
-        Ok(Revision {
-            checked,
+            given: Arc::downgrade(&ir),
             ir,
-            retained_checks,
-            retained_instances,
-            lowered_instances,
-            linked_instances,
-            closed_library,
-            patch: None,
-        })
+            due: Due::default(),
+        };
+        Ok((revision, snapshot))
+    }
+
+    /// Keep only what a caller has to know of these functions, which have
+    /// been verified.
+    fn strip(&mut self, slots: Vec<usize>) {
+        let functions = &mut Arc::make_mut(&mut self.ir).functions;
+        for i in slots {
+            let Some(function) = functions.get_mut(i) else {
+                continue;
+            };
+            let params = function.params.iter().map(|param| param.local.0 + 1);
+            function.locals.truncate(params.max().unwrap_or(0));
+            function.locals.shrink_to_fit();
+            function.statements = vec![];
+        }
     }
 }
 

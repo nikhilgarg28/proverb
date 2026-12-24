@@ -444,7 +444,7 @@ fn build(
     };
     let verified = if let Some(target) = live.as_deref_mut() {
         let wanted = crate::session::Wanted::Program(&mut admit);
-        let (verified, closed) = target.check(input, loaded, options, timings, wanted)?;
+        let (verified, _, closed) = target.check(input, loaded, options, timings, wanted)?;
         if options.mode == Mode::Check
             && let Some(cache) = &loaded.cache
         {

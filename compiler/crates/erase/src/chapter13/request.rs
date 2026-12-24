@@ -12,7 +12,7 @@ use std::collections::HashSet;
 /// index computes specialization constraints, but lowers no instances.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
-    policy: Policy,
+    pub(super) policy: Policy,
 }
 
 /// Only a root or an import from another lowered item can construct one.
@@ -102,6 +102,23 @@ impl<'p> Erasure<'p> {
         Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
+    /// Without any specialization constraints yet.
+    pub(super) fn with(
+        checked: &Checked13<'p>,
+        target: proverb_target::Target,
+        policy: Policy,
+    ) -> Result<Self> {
+        let width = checked.program.pointer_width;
+        if width.is_some_and(|w| w != target.pointer_width.bits()) {
+            return Err(unsupported(
+                "a program checked for a different pointer width",
+            ));
+        }
+        let functions = checked.functions.clone();
+        let cx = Cx::new(checked.st, checked.program, target, functions)?;
+        Ok(Self { cx, policy })
+    }
+
     /// Live checking supplies the changes of an edit. Return names whose
     /// sharing constraints changed, including unedited callers that depend
     /// on a shared callee.
@@ -112,21 +129,7 @@ impl<'p> Erasure<'p> {
         prior: Option<(body::Constraints, &c::check::Changes)>,
         projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
-        if checked
-            .program
-            .pointer_width
-            .is_some_and(|w| w != target.pointer_width.bits())
-        {
-            return Err(unsupported(
-                "a program checked for a different pointer width",
-            ));
-        }
-        let mut cx = Cx::new(
-            checked.st,
-            checked.program,
-            target,
-            checked.functions.clone(),
-        )?;
+        let Self { mut cx, policy } = Self::with(checked, target, policy)?;
         let mut changed = HashSet::new();
         if policy.specialization != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {

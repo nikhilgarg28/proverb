@@ -69,6 +69,13 @@ and take over the functions that are the same. Eight targets stay beside those
 of the last command. A release build uses none of this: it does everything
 again, except for the standard library, which is compiled with the compiler.
 
+`run` compiles only the functions that the program reaches, and `test` those
+that the chosen tests reach. All other code is still parsed, resolved and
+checked, with its proofs. What is left are the few things that the compiler can
+check but not lower yet. `test` finds them too: it prints its results, then
+lowers the rest of each target without compiling it, and fails if that finds an
+error. `run` leaves them to `test`, `check` and `build`.
+
 ```sh
 proverb daemon status        # its process, age, memory and current command
 proverb daemon stop          # also ends the command that it works for
