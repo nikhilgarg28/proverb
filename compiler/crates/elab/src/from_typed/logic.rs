@@ -3075,21 +3075,17 @@ impl Types<'_> {
 
     /// The witness `w` of the implementation `i` as a definition over its
     /// type parameters and their bounds' witnesses: its type, the trait's
-    /// interface at the implementation's types, and its value.
+    /// interface at what `w` gives its constructor before the members, and
+    /// its value.
     pub(super) fn witness_definition(
         &self,
         node: t::NodeId,
         iface: &super::Interface,
         i: &t::ImplDecl,
-        tr: &t::TraitRef,
         w: c::TmTree,
-        assocs: &[c::TmTree],
     ) -> R<(c::TmTree, c::TmTree)> {
-        let mut args = vec![self.image(node, i.self_ty)?];
-        for a in &tr.args {
-            args.push(self.image(node, *a)?);
-        }
-        args.extend(assocs.iter().cloned());
+        let (_, args) = spine(&w);
+        let args = &args[..args.len() - iface.members.len()];
         // both are open over the implementation's own variables
         let binders = self.generic_binders(node, &i.type_params)?;
         let own = self.own_generic_vars(self.d.path_of(self.d.path));
@@ -3100,7 +3096,7 @@ impl Types<'_> {
             .into_iter()
             .zip(binders.iter().map(|(x, _)| t_::var(x)))
             .collect();
-        let mut ty = t_::apps(t_::c(&iface.name, &[]), args).subst(&named);
+        let mut ty = t_::apps(t_::c(&iface.name, &[]), args.iter().copied().cloned()).subst(&named);
         let mut value = w.subst(&named);
         for (x, domain) in binders.iter().rev() {
             let (Some(t), Some(v)) = (

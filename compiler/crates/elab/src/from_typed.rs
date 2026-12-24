@@ -2704,7 +2704,7 @@ fn elaborate_with_reads(
                     .all(|(_, f)| env.logic_decls.contains(d.path_of(*f)))
                 && hides_a_parameter(&tys, st, d.node, i, tr, &carrier)?
             {
-                let (ty, value) = tys.witness_definition(d.node, iface, i, tr, witness, &models)?;
+                let (ty, value) = tys.witness_definition(d.node, iface, i, witness)?;
                 let lower = |t: &c::TmTree| {
                     c::tree::lower_closed(t).or_else(|_| {
                         unsupported(
