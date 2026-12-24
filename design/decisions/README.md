@@ -50,7 +50,7 @@ when it is out of date.
 | [A declared proposition with arms is an inductive family in `Prop` in the kernels](declared-propositions-are-kernel-families.md) | 2026-12-13 02:25Z | core.decl.prop | — |
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |
 | [RFC 0080's build renames `Deed` to `Share` and holders to Corps](deed-renamed-share-holders-corps.md) | 2026-12-16 18:26Z | ch08, `corp.trait` | D152 |
-| [Default layout stays opaque to proofs; exact layout only under `repr(C)` and similar, as in Rust](default-layout-opaque.md) | 2026-12-16 16:26Z | `mach.value` | D150 |
+| [Default layout stays opaque to proofs; exact layout only under `repr(C)` and similar, as in Rust](default-layout-opaque.md) (superseded by [type-sizes-are-computed-in-proofs](type-sizes-are-computed-in-proofs.md)) | 2026-12-16 16:26Z | `mach.value` | D150 |
 | [Dependent snapshot products in Core; shapes gain a proof form; a field's type may name earlier fields; proof-ness is a flag set by elaboration](dependent-snapshot-products-in-core.md) | 2026-12-16 06:09Z, 06:54Z, 07:26Z | Core | D108 |
 | [`*n` on a `&`/`&mut` parameter stays an error](deref-of-reference-parameter-is-error.md) | 2026-12-11 | ch03 | D53 |
 | [Decision 12: separate derive expansion from resolution; keep token templates selected by language item until library macros replace them; source diagnostics before legacy deletion](derive-expansion-separate-from-resolution.md) | 2026-12-15 | derive, diagnostics | D96 |
@@ -229,6 +229,7 @@ when it is out of date.
 | [RFC 0101 accepted: a proof strategy is a `logic fn` from `Goal` to `Option<Proof>`, asked for with `by`; build starts](rfc-0101-accepted.md) | 2026-12-23 15:37Z | `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase` | — |
 | [RFC 0104 accepted: `_` takes only steps that need no input and prove nothing twice; build starts](rfc-0104-accepted.md) | 2026-12-23 15:37Z | `logic.hole.principle`, `logic.hole.goal`, `logic.hole.ruled-out`, `logic.hole`, `logic.hole.fact`, `logic.hole.narrow`, `logic.eq.use` | — |
 | [RFC 0109 (a `using` block may use up its permission, if it holds one again at every exit) accepted](rfc-0109-accepted.md) | 2026-12-23 10:28Z | `ops.using.deed`, `core.check.enter.pinned`, `core.check.enter.tuple`, `perm.tuple`, `core.ctx.content`, `core.check.hold.exit`, `core.check.release`, `core.sound.trusted`, `elab.hold` | — |
+| [RFC 0112 accepted: proofs compute the size and the alignment of every type without type parameters](rfc-0112-accepted.md) | 2026-12-24 00:20Z | `mach.value`, `mach.value.size` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
@@ -267,6 +268,7 @@ when it is out of date.
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
+| [Proofs know the size and alignment of every type without type parameters, computed from its fields; field order and offsets stay unknown without a `repr` (reverses [D150](default-layout-opaque.md) for size and alignment)](type-sizes-are-computed-in-proofs.md) | 2026-12-23 09:30Z | `mach.value`, `mach.value.size` | — |
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |

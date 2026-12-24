@@ -311,6 +311,40 @@ fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
     }
 }
 
+/// A type in a kept body may name a local, an argument or a field of a
+/// value there as its index. An edit above the function moves all three.
+#[test]
+fn warm_indices_rebase_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    for seed in ["41u32", "40u32.wrapping_add(2u32)"] {
+        let source = r#"
+use std::logical::Nat;
+
+fn seed() -> u32 { SEED }
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _seal: () }
+#[derive(!Discard)]
+struct Held { k: Nat, t: Token<k> }
+
+logic fn two() -> Nat { 2 }
+fn mint<n: Nat>() -> Token<n> { Token { _seal: () } }
+fn spend<n: Nat>(t: Token<n>) { let Token { _seal } = t; }
+fn some() -> (k: Nat, t: Token<k>) { (4, mint()) }
+fn exact(n: Nat, t: Token<n>) { spend(t) }
+fn look<n: Nat>(_t: &Token<n>) {}
+
+fn local() { let (_k, t) = some(); spend(t) }
+fn argument() { exact(two(), mint()) }
+fn field(h: &Held) { look(&h.t) }
+
+fn main() -> u32 { local(); argument(); seed() }
+"#;
+        w.write("main.prvb", source.replace("SEED", seed));
+        success(w.run(&["check", "main.prvb"]));
+    }
+}
+
 #[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
@@ -1166,13 +1200,49 @@ fn main() -> u32 { if total(3) == 3000 { 42 } else { 1 } }",
     }
 }
 
+/// A build for some processors selects the code written for them, and a
+/// check with the same option checks that code.
+#[test]
+fn target_cpu_decides_the_features_cfg_sees() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "#[cfg(target_feature = \"avx2\")] fn wide() -> u32 { true }
+#[cfg(not(target_feature = \"avx2\"))] fn wide() -> u32 { 1 }
+fn main() -> u32 { wide() }",
+    );
+    let check = |target: &str, cpu: &str| {
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--target",
+            target,
+            "--target-cpu",
+            cpu,
+        ])
+    };
+    let (linux, arm) = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu");
+    for (cpu, accepted) in [("x86-64", true), ("x86-64-v2", true), ("x86-64-v3", false)] {
+        let out = check(linux, cpu);
+        assert_eq!(out.status.success(), accepted, "{cpu}: {}", text(&out));
+    }
+    let out = check(arm, "x86-64-v3");
+    let message = "`x86-64-v3` is a processor for x86_64, not for `aarch64-unknown-linux-gnu`";
+    assert!(text(&out).contains(message), "{}", text(&out));
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let build = ["build", "main.prvb", "--profile=release"];
+        success(w.run(&build));
+        let out = w.run(&[&build[..], &["--target-cpu=x86-64-v3"]].concat());
+        assert!(!out.status.success() && text(&out).contains("P0200"));
+    }
+}
+
 #[test]
 fn target_cpu_is_refused_where_llvm_generates_no_code() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() {}");
     for args in [
-        &["check", "main.prvb", "--backend=llvm"][..],
-        &["build", "main.prvb", "--backend=llvm", "--emit=header"],
+        &["build", "main.prvb", "--backend=llvm", "--emit=header"][..],
         &["build", "main.prvb", "--backend=cranelift"],
         &["build", "main.prvb", "--backend=c"],
     ] {
