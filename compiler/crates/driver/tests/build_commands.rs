@@ -11251,7 +11251,7 @@ fn main() {}",
     assert_eq!(d["message"], "cannot prove 2 === 3 by compute");
 }
 
-/// The chain takes 25 of the 32 facts `linear` reads. What the snapshots say
+/// The chain takes 57 of the 64 facts `linear` reads. What the snapshots say
 /// of the models would be eight more, so `linear` first runs without them.
 #[test]
 fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
@@ -11261,10 +11261,10 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
     w.write(
         "example.prvb",
         format!(
-            "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
-            list(26, &|i| format!("x{i}: u32")),
+            "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x57);\n}}\n",
+            list(58, &|i| format!("x{i}: u32")),
             list(8, &|i| format!("y{i}: u32")),
-            list(25, &|i| format!("@(x{i} < x{})", i + 1)),
+            list(57, &|i| format!("@(x{i} < x{})", i + 1)),
             list(8, &|i| format!("@(snap!(y{i}) === snap!(x{i}))")),
         ),
     );
