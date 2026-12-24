@@ -16,6 +16,19 @@ only the current rules; the history lives here.
 - The size of a logical type in an implementation's head counts every constant
   in its term (`core.check.impl.founded`).
 
+### A claim to heap memory cannot be let go (RFC 0116, accepted, being built)
+
+- `trait Corp` loses the law `books_drop`, that the books hold with a stake
+  missing (`corp.trait`). With it, a program could exchange the claim to a full
+  heap cell for a claim to nothing, and lose the value in the cell.
+- The Heap's books account for all of its live memory, so no exchange gives up
+  a value stored there.
+- Retiring a block faults unless the records left in it are copyable
+  (`mach.model`), and a declaration that takes a block back has to make sure of
+  that (`env.birth`).
+- A program can still lose a linear value through a Corp it writes itself:
+  [issue](issues/a-corp-can-lose-a-linear-value.md).
+
 ## 2026-12-23
 
 ### `decide!` works as in Lean (RFC 0113, accepted, not built)
@@ -48,6 +61,14 @@ only the current rules; the history lives here.
 - It now proves `f(a) === f(b)` from `a === b`, `a === c` from `a === b` and
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
+
+### A `using` block may use up its permission (RFC 0109, accepted, being built)
+
+- The block may pass the permission `enter` gave it by value. It must hold
+  one of the same type at every exit, whichever one it is
+  (`ops.using.deed`, `core.check.enter.pinned`). Before, only `exit` could
+  take it. A helper that takes the permission and gives it back is now
+  accepted.
 
 ### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
 

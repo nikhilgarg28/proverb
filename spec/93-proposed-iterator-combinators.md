@@ -70,7 +70,7 @@ linear Fungible types by their component equality proofs. Apply
 For a runtime pair with separate sources, pass the component loans via
 RFC 0024's tuple of places as retained by RFC 0091. Two shared positions
 may point to the same place. No contiguous allocation or copy of an
-owned permission is implied. Never store or duplicate a pinned token. Erase only under `erase.phantom`.
+owned permission is implied. Never store or duplicate a scope's permission. Erase only under `erase.phantom`.
 
 | Type | Item | Needs |
 |---|---|---|
