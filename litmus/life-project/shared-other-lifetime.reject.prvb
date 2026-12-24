@@ -1,0 +1,52 @@
+//~ question: Is a selector that returns a place of another lifetime rejected?
+//~ spec: life.project, life.alive-explicit
+//~ rfc: 0105
+
+use std::lifetime::{Lifetime, Part, Ref};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+#[derive(Copy)]
+struct Second<j: Lifetime> {
+    other: Ref<j, u32>,
+}
+
+impl<j: Lifetime> Part<Pair> for Second<j> {
+    type Out = u32;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair>) -> Prop {
+        0 === 0
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Pair>, v: ModelOf<u32>) -> Prop {
+        0 === 0
+    }
+
+    fn check(self, whole: &Pair) -> (b: bool)
+        gives(
+            @(b === true ==> Self::ok(self, whole)),
+            @(b === false ==> !Self::ok(self, whole)),
+        )
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
+        let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn get(self, whole: &Pair) -> (r: &u32)
+        needs(@(Self::ok(self, whole)))
+        gives(@(Self::shows(self, whole, r)))
+    {
+        let x = &self.other.deref(); //~ error[P0224]: `j` is not known to be alive
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
+        let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);
+        x # (shows)
+    }
+}
+//~ if-run: the result would be used after the lifetime `j` of the place it names had ended

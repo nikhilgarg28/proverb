@@ -3,7 +3,7 @@
   "paths": [
     "operand_names::inverse"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 1,
   "tys": [
@@ -162,7 +162,7 @@
   "paths": [
     "operand_names::and"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 51,
   "tys": [
@@ -425,7 +425,7 @@
     "operand_names::or",
     "operand_names::inverse"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 107,
   "tys": [
@@ -743,7 +743,7 @@
   "paths": [
     "operand_names::ratio"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 183,
   "tys": [
@@ -880,7 +880,7 @@
     "operand_names::bounded",
     "operand_names::ratio"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 237,
   "tys": [
@@ -1107,7 +1107,7 @@
     "operand_names::both",
     "operand_names::ratio"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 313,
   "tys": [
@@ -1328,7 +1328,7 @@
     "operand_names::either",
     "operand_names::ratio"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 383,
   "tys": [
@@ -1560,7 +1560,7 @@
   "paths": [
     "operand_names::get"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 453,
   "tys": [
@@ -1696,7 +1696,7 @@
   "paths": [
     "operand_names::pair"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 501,
   "tys": [
@@ -1883,7 +1883,7 @@
     "std::option::Option",
     "operand_names::get"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 559,
   "tys": [
@@ -2244,7 +2244,7 @@
     "std::option::Option",
     "operand_names::get"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 665,
   "tys": [
@@ -2609,9 +2609,13 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
 {
   "path": 0,
   "paths": [
-    "operand_names::slot"
+    "operand_names::slot",
+    "std::ops::Index::index",
+    "std::ops::Proved",
+    "std::slice::impl#540189ca52f4455fe27db86bafdc0528fb8507bc489f79b6bb853a046fc0acd5",
+    "std::ops::impl#d862a723e940ff2abccc33503afe299e67c1bdb14e500e53ff0e0c64b9560105"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 873,
   "tys": [
@@ -2634,6 +2638,13 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "nat",
     {
       "proof": 0
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
     }
   ],
   "terms": [
@@ -2822,7 +2833,33 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
                                         }
                                       }
                                     },
-                                    "via": null,
+                                    "via": {
+                                      "item": 1,
+                                      "types": [
+                                        1,
+                                        2,
+                                        7
+                                      ],
+                                      "logical": [],
+                                      "impls": [
+                                        {
+                                          "impl": {
+                                            "path": 3,
+                                            "args": [
+                                              0
+                                            ],
+                                            "impls": []
+                                          }
+                                        },
+                                        {
+                                          "impl": {
+                                            "path": 4,
+                                            "args": [],
+                                            "impls": []
+                                          }
+                                        }
+                                      ]
+                                    },
                                     "proof": {
                                       "term": {
                                         "node": 935,
@@ -2877,7 +2914,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
   "paths": [
     "operand_names::mid"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 943,
   "tys": [
@@ -3063,7 +3100,7 @@ no tree: node 815: a named branch whose condition reads a value that is not a pl
     "operand_names::compare",
     "operand_names::mid"
   ],
-  "file": 27,
+  "file": 34,
   "module": "operand_names",
   "node": 1001,
   "tys": [

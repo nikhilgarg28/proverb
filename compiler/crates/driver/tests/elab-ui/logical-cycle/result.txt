@@ -1,8 +1,8 @@
 exit: 1
-error[P0326]: this logical definition depends on itself through the definitions it uses
+error[P0326]: `bad` depends on itself
  --> app/main.prvb:4:18
   |
 4 | impl Bad for S { logic fn bad() -> @(0 === 1) { helper<S>() } }
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
-help: A call in it is given an implementation that needs this definition. Prove it without that call.
+help: `bad` can use itself only by a call on a smaller part of a parameter, or with a smaller measure.
 

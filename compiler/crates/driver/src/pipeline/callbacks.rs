@@ -142,7 +142,7 @@ fn indexed_type(
         }
         Kind::Array(elem, Some(len)) => {
             let elem = indexed_type(view, elem, scope, path, index)?;
-            let len = Tokens::index(len.try_into().ok()?);
+            let len = Tokens::index(len.literal()?.try_into().ok()?);
             return Some(quote!("[" [elem] ";" [len] "]"));
         }
         Kind::Tuple(l) => (Tokens::literal("("), l, ")"),

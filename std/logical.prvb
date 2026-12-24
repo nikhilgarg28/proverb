@@ -123,6 +123,47 @@ pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
     T::exact(a, b, h)
 }
 
+// Sameness that evaluation decides: `decide!(a === b)` at a type other than
+// `Nat`, `Int` and `bool` is `T::same(a, b)` (logic.decide.forms).
+#[attr(Lang { item: "logic.decidable_eq" })]
+pub trait DecidableEq: Logical {
+    logic fn same(a: Self, b: Self) -> bool;
+
+    logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b);
+}
+
+impl DecidableEq for Nat {
+    logic fn same(a: Nat, b: Nat) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Nat, b: Nat) -> @(<Nat as DecidableEq>::same(a, b) === true <==> a === b) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
+impl DecidableEq for Int {
+    logic fn same(a: Int, b: Int) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Int, b: Int) -> @(<Int as DecidableEq>::same(a, b) === true <==> a === b) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
+impl DecidableEq for bool {
+    logic fn same(a: bool, b: bool) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: bool, b: bool) -> @(
+        <bool as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
@@ -641,7 +682,7 @@ pub prop Exists<T: Logical>(p: T -> Prop) {
 // Core's. `len` and `get` are ordinary logic fns; proof search knows that
 // `len` agrees with Core's own length.
 #[attr(Lang { item: "list" })]
-#[derive(Logical)]
+#[derive(Logical, DecidableEq)]
 pub enum List<T> {
     Nil,
     Cons(T, List<T>),
@@ -853,4 +894,808 @@ pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B)
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
     prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Direct views of the prelude operations on snapshots. Each elided
+// declaration is checked against a definition already in Core.
+// Unlike get on an element model, read_at takes an explicit bound.
+#[attr(Lang { item: "list.length" })]
+pub logic fn length<T: Logical + Copy>(xs: List<T>) -> Nat {
+    ..
+}
+
+#[attr(Lang { item: "list.read" })]
+pub logic fn read_at<T: Logical + Copy>(xs: List<T>, i: Nat, h: @(i < length(xs))) -> T {
+    ..
+}
+
+#[attr(Lang { item: "list.modify" })]
+pub logic fn modify<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> List<T> {
+    ..
+}
+
+#[attr(Lang { item: "slice.snapshots" })]
+pub logic fn snapshots<T: ?Discard>(s: Snap<[T]>) -> List<Snap<T>> {
+    ..
+}
+
+// Splitting an index into zero and successor keeps the proof on Nat.
+// The successor case recurses on the tail of the list.
+logic fn predecessor_step(i: Nat, ok: @(1 <= i), h: @(0 <= i - 1)) -> @(
+    i === (to_nat(i - 1) # (h)) + 1
+) {
+    _
+}
+
+logic fn successor_eq(a: Nat, b: Nat, h: @(a === b)) -> @(a + 1 === b + 1) {
+    _
+}
+
+logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i))) -> @(p(j)) {
+    rewrite j => i by eq;
+    next
+}
+
+// A property of zero and of every successor holds of every number.
+pub logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat| p(n + 1))) -> @(
+    p(i)
+) {
+    if decide!(i === 0) {
+        let h: @(i === 0) = _;
+        transfer_index(p, 0, i, h, z)
+    } else {
+        let ok: @(1 <= i) = _;
+        let b: @(0 <= i - 1) = _;
+        transfer_index(
+            p,
+            (to_nat(i - 1) # (b)) + 1,
+            i,
+            predecessor_step(i, ok, b),
+            s(to_nat(i - 1) # (b)),
+        )
+    }
+}
+
+pub logic fn modified_length<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+    length(modify(xs, i, f)) === length(xs)
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| length(modify(List::Cons(x, rest), n, f)) === length(List::Cons(x, rest)),
+            i,
+            _,
+            |n| successor_eq(length(modify(rest, n, f)), length(rest), modified_length(rest, n, f)),
+        ),
+    }
+}
+
+// Writing an entry back at its own index preserves the entire list.
+pub logic fn restore_at<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))| xs === modify(xs, i, |_q: X| read_at(xs, i, h))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let zero: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |h: @(n < length(List::Cons(x, rest)))|
+                List::Cons(x, rest)
+                    === modify(List::Cons(x, rest), n, |_q: X| read_at(List::Cons(x, rest), n, h)),
+            i,
+            |_h| _,
+            |n, _h| {
+                let size: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let low: @(n < length(rest)) = _;
+                let ih: @(
+                    forall |h: @(n < length(rest))|
+                        rest === modify(rest, n, |_q: X| read_at(rest, n, h))
+                ) =
+                    restore_at(rest, n);
+                congr(ih(low), |ys: List<X>| List::Cons(x, ys))
+            },
+        ),
+    }
+}
+
+// At the written index, reading applies the update to the original value.
+pub logic fn written<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -> @(
+    forall |b: @(i < length(xs))|
+        forall |a: @(i < length(modify(xs, i, f)))|
+            read_at(modify(xs, i, f), i, a) === f(read_at(xs, i, b))
+) {
+    match xs {
+        List::Nil => |_b, _a| {
+            let z: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |b: @(n < length(List::Cons(x, rest)))|
+                forall |a: @(n < length(modify(List::Cons(x, rest), n, f)))|
+                    read_at(modify(List::Cons(x, rest), n, f), n, a)
+                        === f(read_at(List::Cons(x, rest), n, b)),
+            i,
+            |_b, _a| _,
+            |n, _b, _a| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let l2: @(
+                    length(modify(List::Cons(x, rest), n + 1, f)) === length(modify(rest, n, f)) + 1
+                ) = _;
+                let low: @(n < length(rest)) = _;
+                let stable: @(length(modify(rest, n, f)) === length(rest)) =
+                    modified_length(rest, n, f);
+                let high: @(n < length(modify(rest, n, f))) = _;
+                let ih: @(
+                    forall |u: @(n < length(rest))|
+                        forall |v: @(n < length(modify(rest, n, f)))|
+                            read_at(modify(rest, n, f), n, v) === f(read_at(rest, n, u))
+                ) =
+                    written(rest, n, f);
+                ih(low, high)
+            },
+        ),
+    }
+}
+
+logic fn apart_step(k: Nat, n: Nat, h: @(!(k + 1 === n + 1))) -> @(!(k === n)) {
+    |_eq| h(_)
+}
+
+// A different index reads the original snapshot, even for a non-injective model.
+pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> @(
+    !(j === i)
+        ==> forall |b: @(j < length(xs))|
+            forall |a: @(j < length(modify(xs, i, f)))|
+                read_at(modify(xs, i, f), j, a) === read_at(xs, j, b)
+) {
+    match xs {
+        List::Nil => |_apart, _b, _a| {
+            let z: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |u: Nat| !(j === u)
+                ==> forall |b: @(j < length(List::Cons(x, rest)))|
+                    forall |a: @(j < length(modify(List::Cons(x, rest), u, f)))|
+                        read_at(modify(List::Cons(x, rest), u, f), j, a)
+                            === read_at(List::Cons(x, rest), j, b),
+            i,
+            index_cases(
+                |v: Nat| !(v === 0)
+                    ==> forall |b: @(v < length(List::Cons(x, rest)))|
+                        forall |a: @(v < length(modify(List::Cons(x, rest), 0, f)))|
+                            read_at(modify(List::Cons(x, rest), 0, f), v, a)
+                                === read_at(List::Cons(x, rest), v, b),
+                j,
+                |_apart, _b, _a| unreachable(_),
+                |_k, _apart, _b, _a| _,
+            ),
+            |n| index_cases(
+                |v: Nat| !(v === n + 1)
+                    ==> forall |b: @(v < length(List::Cons(x, rest)))|
+                        forall |a: @(v < length(modify(List::Cons(x, rest), n + 1, f)))|
+                            read_at(modify(List::Cons(x, rest), n + 1, f), v, a)
+                                === read_at(List::Cons(x, rest), v, b),
+                j,
+                |_apart, _b, _a| _,
+                |k, apart, _b, _a| {
+                    let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                    let l2: @(
+                        length(modify(List::Cons(x, rest), n + 1, f))
+                            === length(modify(rest, n, f)) + 1
+                    ) = _;
+                    let low: @(k < length(rest)) = _;
+                    let high: @(k < length(modify(rest, n, f))) = _;
+                    let diff = apart_step(k, n, apart);
+                    let ih: @(
+                        !(k === n)
+                            ==> forall |b: @(k < length(rest))|
+                                forall |a: @(k < length(modify(rest, n, f)))|
+                                    read_at(modify(rest, n, f), k, a) === read_at(rest, k, b)
+                    ) =
+                        kept(rest, n, f, k);
+                    ih(diff, low, high)
+                },
+            ),
+        ),
+    }
+}
+
+// The structural map used by the models of arrays and slices.
+#[attr(Lang { item: "list.map" })]
+pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M> {
+    ..
+}
+
+pub logic fn project_length<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> @(
+    length(project(xs, f)) === length(xs)
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, rest) => successor_eq(
+            length(project(rest, f)),
+            length(rest),
+            project_length(rest, f),
+        ),
+    }
+}
+
+pub logic fn project_read<T: Logical + Copy, M: Logical + Copy>(
+    xs: List<T>,
+    f: T -> M,
+    i: Nat,
+) -> @(
+    forall |b: @(i < length(xs))|
+        forall |a: @(i < length(project(xs, f)))|
+            read_at(project(xs, f), i, a) === f(read_at(xs, i, b))
+) {
+    match xs {
+        List::Nil => |_b, _a| {
+            let z: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |b: @(n < length(List::Cons(x, rest)))|
+                forall |a: @(n < length(project(List::Cons(x, rest), f)))|
+                    read_at(project(List::Cons(x, rest), f), n, a)
+                        === f(read_at(List::Cons(x, rest), n, b)),
+            i,
+            |_b, _a| _,
+            |n, _b, _a| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let low: @(n < length(rest)) = _;
+                let stable: @(length(project(rest, f)) === length(rest)) = project_length(rest, f);
+                let high: @(n < length(project(rest, f))) = _;
+                let ih: @(
+                    forall |u: @(n < length(rest))|
+                        forall |v: @(n < length(project(rest, f)))|
+                            read_at(project(rest, f), n, v) === f(read_at(rest, n, u))
+                ) =
+                    project_read(rest, f, n);
+                ih(low, high)
+            },
+        ),
+    }
+}
+
+// The operations used by Core for a range. Both definitions already
+// reduce by recursion on lists and natural numbers in the prelude.
+#[attr(Lang { item: "list.take" })]
+pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
+    ..
+}
+
+#[attr(Lang { item: "list.drop" })]
+pub logic fn drop_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T> {
+    ..
+}
+
+pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+    n <= length(xs) ==> length(take_list(n, xs)) === n
+) {
+    match xs {
+        List::Nil => {
+            let z: @(length(xs) === 0) = _;
+            let nil: @(length(take_list(n, xs)) === 0) = _;
+            |_h| _
+        },
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| i <= length(List::Cons(x, rest))
+                ==> length(take_list(i, List::Cons(x, rest))) === i,
+            n,
+            |_h| _,
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k <= length(rest)) = _;
+                successor_eq(length(take_list(k, rest)), k, take_length(rest, k)(lower))
+            },
+        ),
+    }
+}
+
+pub logic fn drop_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
+    n <= length(xs) ==> length(drop_list(n, xs)) + n === length(xs)
+) {
+    match xs {
+        List::Nil => {
+            let z: @(length(xs) === 0) = _;
+            index_cases(
+                |i: Nat| i <= length(xs) ==> length(drop_list(i, xs)) + i === length(xs),
+                n,
+                |_h| _,
+                |_k, _h| unreachable(_),
+            )
+        },
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| i <= length(List::Cons(x, rest))
+                ==> length(drop_list(i, List::Cons(x, rest))) + i === length(List::Cons(x, rest)),
+            n,
+            |_h| _,
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k <= length(rest)) = _;
+                let step: @(length(drop_list(k, rest)) + k === length(rest)) =
+                    drop_length(rest, k)(lower);
+                let part: @(
+                    length(drop_list(k + 1, List::Cons(x, rest))) === length(drop_list(k, rest))
+                ) = _;
+                _
+            },
+        ),
+    }
+}
+
+// Mapping commutes with a bounded view, even for models that forget data.
+logic fn project_take<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M, n: Nat) -> @(
+    project(take_list(n, xs), f) === take_list(n, project(xs, f))
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| project(take_list(i, List::Cons(x, rest)), f)
+                === take_list(i, project(List::Cons(x, rest), f)),
+            n,
+            _,
+            |k| {
+                let h: @(project(take_list(k, rest), f) === take_list(k, project(rest, f))) =
+                    project_take(rest, f, k);
+                congr(h, |ys: List<M>| List::Cons(f(x), ys))
+            },
+        ),
+    }
+}
+
+logic fn project_drop<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M, n: Nat) -> @(
+    n <= length(xs) ==> project(drop_list(n, xs), f) === drop_list(n, project(xs, f))
+) {
+    match xs {
+        List::Nil => {
+            let z: @(length(xs) === 0) = _;
+            index_cases(
+                |i: Nat| i <= length(xs)
+                    ==> project(drop_list(i, xs), f) === drop_list(i, project(xs, f)),
+                n,
+                |_h| _,
+                |_k, _h| unreachable(_),
+            )
+        },
+        List::Cons(x, rest) => index_cases(
+            |i: Nat| i <= length(List::Cons(x, rest))
+                ==> project(drop_list(i, List::Cons(x, rest)), f)
+                    === drop_list(i, project(List::Cons(x, rest), f)),
+            n,
+            |_h| _,
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k <= length(rest)) = _;
+                project_drop(rest, f, k)(lower)
+            },
+        ),
+    }
+}
+
+pub logic fn project_view<T: Logical + Copy, M: Logical + Copy>(
+    xs: List<T>,
+    f: T -> M,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+) -> @(
+    project(drop_list(lo, take_list(hi, xs)), f) === drop_list(lo, take_list(hi, project(xs, f)))
+) {
+    let size: @(length(take_list(hi, xs)) === hi) = take_length(xs, hi)(bound);
+    let fits: @(lo <= length(take_list(hi, xs))) = _;
+    let first: @(
+        project(drop_list(lo, take_list(hi, xs)), f)
+            === drop_list(lo, project(take_list(hi, xs), f))
+    ) =
+        project_drop(take_list(hi, xs), f, lo)(fits);
+    let part: @(project(take_list(hi, xs), f) === take_list(hi, project(xs, f))) =
+        project_take(xs, f, hi);
+    let second: @(
+        drop_list(lo, project(take_list(hi, xs), f))
+            === drop_list(lo, take_list(hi, project(xs, f)))
+    ) =
+        congr(part, |ys: List<M>| drop_list(lo, ys));
+    trans(first, second)
+}
+
+pub logic fn view_length<T: Logical + Copy>(
+    xs: List<T>,
+    lo: Nat,
+    hi: Nat,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+) -> @(length(drop_list(lo, take_list(hi, xs))) + lo === hi) {
+    let first: @(length(take_list(hi, xs)) === hi) = take_length(xs, hi)(bound);
+    let fits: @(lo <= length(take_list(hi, xs))) = _;
+    trans(drop_length(take_list(hi, xs), lo)(fits), first)
+}
+
+use std::logical::False as Impossible;
+
+pub logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _s) => _,
+    }
+}
+
+pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(take_list(i, xs)))|
+            forall |b: @(k < length(xs))| read_at(take_list(i, xs), k, h) === read_at(xs, k, b)
+) {
+    match xs {
+        List::Nil => |_k, _h, _b| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |k: Nat|
+                forall |h: @(k < length(take_list(j, List::Cons(x, rest))))|
+                    forall |b: @(k < length(List::Cons(x, rest)))|
+                        read_at(take_list(j, List::Cons(x, rest)), k, h)
+                            === read_at(List::Cons(x, rest), k, b),
+            i,
+            |_k, _h, _b| {
+                let z: @(length(take_list(0, List::Cons(x, rest))) === 0) = _;
+                let no: @(Impossible) = _;
+                _
+            },
+            |j, k| index_cases(
+                |m: Nat| forall |h: @(m < length(List::Cons(x, take_list(j, rest))))|
+                    forall |b: @(m < length(List::Cons(x, rest)))|
+                        read_at(List::Cons(x, take_list(j, rest)), m, h)
+                            === read_at(List::Cons(x, rest), m, b),
+                k,
+                |_h, _b| _,
+                |m, _h, _b| {
+                    let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                    let r: @(
+                        length(List::Cons(x, take_list(j, rest))) === length(take_list(j, rest)) + 1
+                    ) = _;
+                    let small: @(m < length(take_list(j, rest))) = _;
+                    let fits: @(m < length(rest)) = _;
+                    take_index(rest, j)(m, small, fits)
+                },
+            ),
+        ),
+    }
+}
+
+// What is left from an index is the element there and what is left after it.
+pub logic fn drop_next<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        drop_list(i, xs) === List::Cons(read_at(xs, i, h), drop_list(i + 1, xs))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                drop_list(j, List::Cons(x, rest))
+                    === List::Cons(
+                        read_at(List::Cons(x, rest), j, h),
+                        drop_list(j + 1, List::Cons(x, rest)),
+                    ),
+            i,
+            |_h| cons_same(x, rest),
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                drop_next(rest, k)(lower)
+            },
+        ),
+    }
+}
+
+logic fn cons_same<X: Logical + Copy>(x: X, rest: List<X>) -> @(
+    List::Cons(x, rest) === List::Cons(x, drop_list(0, rest))
+) {
+    rewrite drop_list(0, rest) => rest by drop_zero(rest);
+    _
+}
+
+pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |k: Nat|
+        forall |h: @(k < length(drop_list(i, xs)))|
+            forall |b: @(k + i < length(xs))|
+                read_at(drop_list(i, xs), k, h) === read_at(xs, k + i, b)
+) {
+    match xs {
+        List::Nil => |_k, _h, _b| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |k: Nat|
+                forall |h: @(k < length(drop_list(j, List::Cons(x, rest))))|
+                    forall |b: @(k + j < length(List::Cons(x, rest)))|
+                        read_at(drop_list(j, List::Cons(x, rest)), k, h)
+                            === read_at(List::Cons(x, rest), k + j, b),
+            i,
+            |_k, _h, _b| _,
+            |j: Nat, k: Nat, h, _b| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let fits: @(k + j < length(rest)) = _;
+                drop_index(rest, j)(k, h, fits)
+            },
+        ),
+    }
+}
+
+pub logic fn join_at<X: Logical + Copy>(a: List<X>, x: X, b: List<X>) -> List<X> {
+    match a {
+        List::Nil => List::Cons(x, b),
+        List::Cons(y, tail) => List::Cons(y, join_at(tail, x, b)),
+    }
+}
+
+logic fn join_zero<X: Logical + Copy>(x: X, rest: List<X>) -> @(
+    join_at(List::Nil, x, drop_list(0, rest)) === List::Cons(x, rest)
+) {
+    rewrite drop_list(0, rest) => rest by drop_zero(rest);
+    rewrite join_at(List::Nil, x, rest) => unfold!(join_at(List::Nil, x, rest));
+    _
+}
+
+logic fn join_next<X: Logical + Copy>(
+    x: X,
+    front: List<X>,
+    y: X,
+    back: List<X>,
+    rest: List<X>,
+    eq: @(join_at(front, y, back) === rest),
+) -> @(join_at(List::Cons(x, front), y, back) === List::Cons(x, rest)) {
+    rewrite join_at(List::Cons(x, front), y, back)
+        => unfold!(join_at(List::Cons(x, front), y, back));
+    congr(eq, |tail: List<X>| List::Cons(x, tail))
+}
+
+// Split at zero or reduce the cut by one and keep the leading element.
+logic fn reconstruct<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, xs)) === xs
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                join_at(
+                    take_list(j, List::Cons(x, rest)),
+                    read_at(List::Cons(x, rest), j, h),
+                    drop_list(j + 1, List::Cons(x, rest)),
+                )
+                    === List::Cons(x, rest),
+            i,
+            |_h| join_zero(x, rest),
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                let ih: @(
+                    join_at(take_list(k, rest), read_at(rest, k, lower), drop_list(k + 1, rest))
+                        === rest
+                ) =
+                    reconstruct(rest, k)(lower);
+                join_next(
+                    x,
+                    take_list(k, rest),
+                    read_at(rest, k, lower),
+                    drop_list(k + 1, rest),
+                    rest,
+                    ih,
+                )
+            },
+        ),
+    }
+}
+
+pub logic fn take_whole<X: Logical + Copy>(xs: List<X>) -> @(take_list(length(xs), xs) === xs) {
+    match xs {
+        List::Nil => _,
+        List::Cons(y, rest) => {
+            let h: @(take_list(length(rest), rest) === rest) = take_whole(rest);
+            congr(h, |l: List<X>| List::Cons(y, l))
+        },
+    }
+}
+
+logic fn roundtrip<X: Logical + Copy>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
+    join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(length(xs), xs))) === xs
+) {
+    rewrite take_list(length(xs), xs) => xs by take_whole(xs);
+    reconstruct(xs, i)(h)
+}
+
+pub logic fn join_at_split<X: Logical + Copy>(
+    xs: List<X>,
+    i: Nat,
+    n: Nat,
+    h: @(i < length(xs)),
+    size: @(length(xs) === n),
+) -> @(join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(n, xs))) === xs) {
+    rewrite n => length(xs) by sym(size);
+    roundtrip(xs, i, h)
+}
+
+// Total order up to logical equivalence (gen.std.logical).
+#[attr(Lang { item: "logic.total_order" })]
+pub trait TotalOrder: Equiv {
+    logic fn le(a: Self, b: Self) -> Prop;
+
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
+    logic fn le_refl(a: Self) -> @(Self::le(a, a));
+
+    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
+
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(
+        Self::le(a, c)
+    );
+
+    logic fn le_antisym(a: Self, b: Self, ab: @(Self::le(a, b)), ba: @(Self::le(b, a))) -> @(
+        a == b
+    );
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
+}
+
+impl TotalOrder for Nat {
+    logic fn le(a: Nat, b: Nat) -> Prop {
+        a <= b
+    }
+
+    logic fn le_decidable(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
+        rewrite <Nat as TotalOrder>::le(a, a) => unfold!(<Nat as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_trans(
+        a: Nat,
+        b: Nat,
+        c: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        bc: @(<Nat as TotalOrder>::le(b, c)),
+    ) -> @(<Nat as TotalOrder>::le(a, c)) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, c) => unfold!(<Nat as TotalOrder>::le(b, c));
+        rewrite <Nat as TotalOrder>::le(a, c) => unfold!(<Nat as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Nat,
+        b: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        ba: @(<Nat as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Nat, b: Nat, eq: @(a == b)) -> @(
+        <Nat as TotalOrder>::le(a, b) && <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+impl TotalOrder for Int {
+    logic fn le(a: Int, b: Int) -> Prop {
+        a <= b
+    }
+
+    logic fn le_decidable(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
+        rewrite <Int as TotalOrder>::le(a, a) => unfold!(<Int as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_trans(
+        a: Int,
+        b: Int,
+        c: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        bc: @(<Int as TotalOrder>::le(b, c)),
+    ) -> @(<Int as TotalOrder>::le(a, c)) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, c) => unfold!(<Int as TotalOrder>::le(b, c));
+        rewrite <Int as TotalOrder>::le(a, c) => unfold!(<Int as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Int,
+        b: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        ba: @(<Int as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Int, b: Int, eq: @(a == b)) -> @(
+        <Int as TotalOrder>::le(a, b) && <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+// Expose the comparison on numeric carriers without opening an implementation
+// body in a client of the logical module.
+impl Nat {
+    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        _
+    }
+}
+
+impl Int {
+    pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        _
+    }
 }

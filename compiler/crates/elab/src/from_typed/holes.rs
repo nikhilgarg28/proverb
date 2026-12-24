@@ -294,6 +294,19 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
     }
 }
 
+/// The goal of a hole written as an argument of the proof `f`, whose
+/// proposition elaboration did not know: the premise `f` takes next, read
+/// from its type in `l`.
+pub(super) fn premise(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    f: c::Tm,
+) -> Option<c::Tm> {
+    let (ty, _) = k.type_of(st, l, &f)?;
+    term::pi(st, ty).map(|(domain, _)| domain)
+}
+
 /// A shape with each of its scalar types mapped by `f`, given the number
 /// of binders the type is under inside the shape: a record's field is
 /// under one for each field before it (`types.logical.snapshot`). None
@@ -404,7 +417,7 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 /// The body `t` of `vs.len()` binders with their variables replaced by
 /// `vs`, the outermost binder's first: [`instantiate`] for each binder in
 /// turn, in one pass over `t`.
-fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
+pub(super) fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
     let n = vs.len() as u32;
     map_free(t, 0, &|j, d| match j.checked_sub(n) {
         None => shift(vs[(n - 1 - j) as usize], d),
@@ -458,6 +471,20 @@ pub(super) fn fill(
     walk.term(st, t)
 }
 
+/// [`fill`], for a value with the marks that a decider reads
+/// ([`super::deciding`]).
+pub(super) fn fill_marked(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: c::Tm,
+    parameters: &[String],
+) -> Result<c::Tm, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.marked = true;
+    walk.term(st, t)
+}
+
 /// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
@@ -465,7 +492,7 @@ pub(super) fn fill_in(
     l: &[(String, c::LogicalTy)],
     t: c::Tm,
 ) -> Result<c::Tm, Unfilled> {
-    fill_with(&super::FactSearch, k, st, l, t)
+    fill_with(&super::FactSearch, k, st, l, t, None)
 }
 
 pub(super) fn fill_with(
@@ -474,8 +501,11 @@ pub(super) fn fill_with(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: c::Tm,
+    answers: Option<&mut Vec<(u32, c::Tm)>>,
 ) -> Result<c::Tm, Unfilled> {
-    Walk::new(search, k, st, l, t).term(st, t)
+    let mut walk = Walk::new(search, k, st, l, t);
+    walk.answers = answers;
+    walk.term(st, t)
 }
 
 /// The walk of a definition's value. It leaves the variables of the binders
@@ -504,6 +534,12 @@ struct Walk<'a, 'p> {
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
     written: Vec<(String, String)>,
+    /// Whether the term has marks, which a binder's type in the context is
+    /// without.
+    marked: bool,
+    /// Where the proof of each hole is recorded, for a caller that keeps
+    /// them.
+    answers: Option<&'a mut Vec<(u32, c::Tm)>>,
 }
 
 impl<'a, 'p> Walk<'a, 'p> {
@@ -525,6 +561,8 @@ impl<'a, 'p> Walk<'a, 'p> {
             open: vec![],
             parameters: &[],
             written: vec![],
+            marked: false,
+            answers: None,
         };
         walk.read_quotients(st, t);
         walk
@@ -554,14 +592,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         if let Some((id, goal, hole)) = hole_at(st, t) {
             let goal = self.term(st, goal)?;
             let (hole, goal) = (self.opened(st, hole), self.opened(st, goal));
-            let proof = self
-                .solve(st, id, hole, goal)
-                .map_err(|why| Unfilled::Unproved {
-                    id,
-                    l: std::mem::take(&mut self.l),
-                    why,
-                })?;
-            return term::under(st, proof, &self.names).ok_or(Unfilled::Form);
+            return self.answer(st, id, hole, goal);
         }
         match st.tm_view(t) {
             View::LetE { ty, value, body } => {
@@ -586,9 +617,52 @@ impl<'a, 'p> Walk<'a, 'p> {
                 let body = self.under(st, domain, None, body)?;
                 Ok(mk::pi(st, domain, body))
             }
+            View::App { f, a } => {
+                let f = self.term(st, f)?;
+                let a = match c::terms::hole(st, a) {
+                    Some(id) => {
+                        let (hole, named) = (self.opened(st, a), self.opened(st, f));
+                        let goal = premise(self.k, st, &self.l, named).ok_or_else(|| {
+                            Unfilled::Unproved {
+                                id,
+                                l: std::mem::take(&mut self.l),
+                                why: None,
+                            }
+                        })?;
+                        self.answer(st, id, hole, goal)?
+                    }
+                    None => self.term(st, a)?,
+                };
+                Ok(mk::app(st, f, a))
+            }
             View::Now { .. } if !self.names.is_empty() => Err(Unfilled::Form),
             _ => c::terms::map_children(st, t, &mut |st, t, _| self.term(st, t)),
         }
+    }
+
+    /// The proof of `hole`, the hole `id`, at `goal`, whose variables of the binders
+    /// the walk is under are named: closed over them, and recorded where
+    /// answers are kept. Solving a hole replaces its whole annotation,
+    /// including any proofs inside it, so each is recorded before that.
+    fn answer(
+        &mut self,
+        st: &mut Store,
+        id: u32,
+        hole: c::Tm,
+        goal: c::Tm,
+    ) -> Result<c::Tm, Unfilled> {
+        let proof = self
+            .solve(st, id, hole, goal)
+            .map_err(|why| Unfilled::Unproved {
+                id,
+                l: std::mem::take(&mut self.l),
+                why,
+            })?;
+        let closed = term::under(st, proof, &self.names).ok_or(Unfilled::Form)?;
+        if let Some(answers) = &mut self.answers {
+            answers.push((id, closed));
+        }
+        Ok(closed)
     }
 
     /// A proof of `goal` where the walk stands. Each `Nat` quotient `a % m`
@@ -659,7 +733,11 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
-        let mut domain = search::prop(self.opened(st, ty));
+        let mut ty = self.opened(st, ty);
+        if self.marked {
+            ty = super::deciding::unmarked(st, ty);
+        }
+        let mut domain = search::entry(st, ty);
         if let Some(value) = value {
             domain = c::LogicalTy::Defined {
                 r#type: std::sync::Arc::new(domain),

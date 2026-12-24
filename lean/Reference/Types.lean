@@ -23,6 +23,15 @@ open Reference
 
 /-! ## Types -/
 
+inductive ArrayLen where
+  | lit (value : Nat)
+  | param (index : Nat)
+  deriving BEq, Repr, Inhabited
+
+def ArrayLen.literal : ArrayLen → Option Nat
+  | .lit n => some n
+  | .param _ => none
+
 /-- A runtime type. `unknown` is a type this stage does not know: it agrees
 with every type. `error` is a type that could not be found, once an error
 has been reported: it agrees with every type too. -/
@@ -33,7 +42,7 @@ inductive Ty where
   | char
   | str
   | tuple (parts : List Ty)
-  | array (elem : Ty) (len : Option Nat)
+  | array (elem : Ty) (len : Option ArrayLen)
   | slice (elem : Ty)
   /-- a struct, enum or union, by the key of its declaration -/
   | adt (key : String) (args : List Ty)
@@ -133,7 +142,7 @@ partial def Ty.text : Ty → String
   | .str => "str"
   | .tuple [t] => s!"({t.text},)"
   | .tuple ts => "(" ++ ", ".intercalate (ts.map Ty.text) ++ ")"
-  | .array t n => s!"[{t.text}; {match n with | some n => toString n | none => "_"}]"
+  | .array t n => s!"[{t.text}; {match n with | some (.lit k) => toString k | some (.param i) => s!"param {i}" | none => "_"}]"
   | .slice t => s!"[{t.text}]"
   | .adt k [] => k
   | .adt k as => k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
@@ -454,6 +463,10 @@ structure World where
   comparisonIfaces : Std.HashMap String (Array (String × TraitInstance)) := {}
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
+  /-- Inherent functions on fixed scalar carriers, including the logical
+  integer types. Their receiver has no type parameters. -/
+  scalarMethods : Std.HashMap String (Array Nat) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
@@ -626,6 +639,30 @@ def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
         if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
         if f.kind t == "GenericArgs" then args := some t
   return (segs, args)
+
+/-- Whether the entry `b` of a `derive` stands for implementations written
+beside the declaration, or for the model that every type has. Either asks
+nothing of the classes of the type itself (`gen.derive.impl`). -/
+def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let names (b : Nat) : Array Nat := ((f.child b "PathType").map fun p => (segments f p).1).getD #[]
+  let some name := (names b).back? | return false
+  let some (.item key) := tf.names[name]? | return false
+  let isAny (items : List String) := items.any (w.lang.get? · == some key)
+  let some args := f.child b "DeriveArgs" |
+    return isAny (["model", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+  -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
+  let relations := modelRelations.filterMap fun item => do
+    let (file, decl) ← w.locate (← w.lang.get? item)
+    let source := w.files[file]!.src
+    return source.text (← source.child decl "Ident")
+  return isAny ["model"] && (f.nodes args).all fun a =>
+    let nested := (f.nodes a).filter (f.kind · == "Bound")
+    (f.child a "Ident").any (f.text · == "derive") && !nested.isEmpty &&
+      nested.all fun r => match (names r).toList with
+        | [name] => relations.contains (f.text name)
+        | _ => false
 
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
@@ -1012,7 +1049,14 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let parts := f.nodes n
     let elem := readTy w sc parts[0]! busy
     let len := parts[1]? >>= fun e =>
-      if f.kind e == "Lit" then (f.children e)[0]? >>= fun t => intValue (f.text t) else none
+      match f.kind e with
+      | "Lit" => (f.children e)[0]? >>= fun t => (intValue (f.text t)).map ArrayLen.lit
+      | "PathExpr" => do
+        let tok ← (segments f e).1.back?
+        let some (.loc decl "generic") := tf.names[tok]? | none
+        let i ← sc.generics.findIdx? (fun g => g.kind == .const && g.decl == decl)
+        return ArrayLen.param i
+      | _ => none
     .array elem len
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
   -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and
@@ -1932,6 +1976,17 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ifaceMethods := w.ifaceMethods.insert k ((w.ifaceMethods[k]?.getD #[]).push id) }
             else
               w := { w with methods := w.methods.insert k ((w.methods[k]?.getD #[]).push id) }
+          if !iface then
+            if [.nat, .logicInt, .bool, .char].contains selfTy then
+              let k := selfTy.text
+              w := { w with scalarMethods := w.scalarMethods.insert k ((w.scalarMethods.getD k #[]).push id) }
+            let sequence := match selfTy with
+              | .array .. => some true
+              | .slice _ => some false
+              | _ => none
+            if let some array := sequence then
+              let k := (array, sig.name)
+              w := { w with sequenceMethods := w.sequenceMethods.insert k ((w.sequenceMethods[k]?.getD #[]).push id) }
           if let .int name := selfTy then
             if iface then
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }

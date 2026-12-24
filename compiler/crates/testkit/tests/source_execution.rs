@@ -483,6 +483,88 @@ fn an_integer_passed_as_a_natural_is_no_other_number() {
 }
 
 #[test]
+fn logical_integer_order_proofs_erase_from_generic_comparisons() {
+    assert_source_returns_42(concat!(
+        include_str!("../../elab/tests/logical-order-client.prvb"),
+        r#"
+        fn main() -> u32 {
+            let x = 0u8;
+            let y = 255u8;
+            if ordered_pair(&x, &y) && ordered_pair(&y, &y) && !ordered_pair(&y, &x) {
+                42
+            } else {
+                0
+            }
+        }
+        "#
+    ));
+}
+
+#[test]
+fn tuple_lexicographic_order_matches_rust() {
+    let values = [(0u8, 255u8), (1, 0), (1, 1), (255, 0)];
+    let mut program = String::from("use std::cmp::Ordering;\nfn main() -> u32 {\n");
+    for (i, (a, b)) in values.iter().enumerate() {
+        program.push_str(&format!("let v{i} = ({a}u8, {b}u8);\n"));
+    }
+    for (i, x) in values.iter().enumerate() {
+        for (j, y) in values.iter().enumerate() {
+            let expected = x.cmp(y);
+            let le = expected.is_le();
+            program.push_str(&format!(
+                "if (v{i} <= v{j}) != {le} {{ return 0; }}\n\
+                 if !matches!(<(u8, u8) as Ord>::cmp(&v{i}, &v{j}), Ordering::{expected:?}) {{ return 0; }}\n"
+            ));
+        }
+    }
+    program.push_str("42 }");
+    assert_source_returns_42(&program);
+}
+
+#[test]
+fn comparison_direction_matches_rust_through_twelve_fields() {
+    let mut program = String::from(include_str!("../../elab/tests/comparison-direction.prvb"));
+    program.push_str("\nfn main() -> u32 {\n");
+    let examples = [
+        [0_u8; 12],
+        [1; 12],
+        [2; 12],
+        {
+            let mut last = [1; 12];
+            last[11] = 2;
+            last
+        },
+        {
+            let mut first = [0; 12];
+            first[0] = 2;
+            first
+        },
+    ];
+    for (i, values) in examples.iter().enumerate() {
+        let fields = values
+            .iter()
+            .map(|v| format!("{v}u8"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        program.push_str(&format!("let v{i} = ({fields});\n"));
+    }
+    let examples =
+        examples.map(|[a, b, c, d, e, f, g, h, i, j, k, l]| (a, b, c, d, e, f, g, h, i, j, k, l));
+    for (i, left) in examples.iter().enumerate() {
+        for (j, right) in examples.iter().enumerate() {
+            program.push_str(&format!(
+                "if ordered(&v{i}, &v{j}) != {} {{ return 0; }}\n\
+                 if strict(&v{i}, &v{j}) != {} {{ return 0; }}\n",
+                left <= right,
+                left < right,
+            ));
+        }
+    }
+    program.push_str("42\n}\n");
+    assert_source_returns_42(&program);
+}
+
+#[test]
 fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
     assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
 }
@@ -558,6 +640,29 @@ fn a_disequality_excludes_only_its_value() {
         let error = report.all().next().expect(source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+/// The function that makes a descriptor returns it by value: its own slot
+/// has ended when the caller reads the place.
+#[test]
+fn a_returned_slice_outlives_the_function_that_cut_it() {
+    assert_source_returns_42(include_str!("source-runs/lent-slice.prvb"));
+}
+
+/// A copy of the descriptor would lose a write to the field beside it.
+#[test]
+fn a_returned_struct_holds_a_slice_and_nothing_else() {
+    let source = "struct Tail { FIELD xs: [u32] }
+        fn same(t: &Tail) -> (r: &Tail) { t }
+        fn main() -> u32 { 42 }";
+    let alone = proverb_testkit::litmus::erased(&source.replace("FIELD", ""));
+    if let Some(error) = alone.all().next() {
+        panic!("{}", error.rendered);
+    }
+    let beside = proverb_testkit::litmus::erased(&source.replace("FIELD", "n: u32,"));
+    let error = beside.all().next().expect("a slice next to another field");
+    assert_eq!(error.code, "P0300", "{}", error.rendered);
+    assert!(error.message.contains("a slice next to other fields"));
 }
 
 #[test]

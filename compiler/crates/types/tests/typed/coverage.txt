@@ -8,7 +8,6 @@
 3: a permission argument other than a local
 3: a value whose model the compiler does not compute
 3: an index that is not a parameter in scope
-3: this logical expression (BangExpr)
 3: this static initializer
 2: an `extern fn` pointer type
 2: this name as a value

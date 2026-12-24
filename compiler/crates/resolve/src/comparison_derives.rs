@@ -7,19 +7,24 @@ use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quot
 mod template;
 use template::Declaration;
 
+/// The language item `std::logical::DecidableEq`.
+const DECIDABLE_EQ: &str = "logic.decidable_eq";
+
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
-    ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"]
-        .into_iter()
-        .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
+    [
+        "logic.partial_equiv",
+        "logic.equiv",
+        "logic.exact_equiv",
+        DECIDABLE_EQ,
+    ]
+    .into_iter()
+    .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
 }
 
 pub(super) fn expand(world: &mut World, done: usize) {
     for i in done..world.files.len() {
         let file = &world.files[i];
-        if world.in_std(file.module)
-            || !file.text.contains("derive")
-            || !file.parsed.diags.is_empty()
-        {
+        if !file.text.contains("derive") || !file.parsed.diags.is_empty() {
             continue;
         }
         let text = &file.text;
@@ -119,11 +124,15 @@ pub(super) fn expand(world: &mut World, done: usize) {
                             expanded.push(b.index());
                         }
                     }
-                    if let Some(relation) = world.model_relation(id).or_else(|| {
-                        ["cmp.partial_eq", "cmp.eq"]
-                            .into_iter()
-                            .find(|key| world.is_lang(id, key))
-                    }) {
+                    if let Some(relation) = world
+                        .model_relation(id)
+                        .filter(|k| *k != "logic.total_order")
+                        .or_else(|| {
+                            ["cmp.partial_eq", "cmp.eq"]
+                                .into_iter()
+                                .find(|key| world.is_lang(id, key))
+                        })
+                    {
                         direct.push((relation, Tokens::capture(path, text), id, b.span()));
                         if b.child(K::DeriveArgs).is_none() {
                             expanded.push(b.index());
@@ -157,8 +166,10 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 .map(|d| d.3)
                 .or_else(|| model.first().map(|m| m.1));
             // the law proofs open `PartialEquiv`'s relation by its path
-            let partial_equiv = world
-                .lang_item("logic.partial_equiv")
+            let mut relations = (direct.iter().map(|d| d.0)).chain(model.iter().map(|m| m.0));
+            let partial_equiv = (relations.any(|relation| relation != DECIDABLE_EQ))
+                .then(|| world.lang_item("logic.partial_equiv"))
+                .flatten()
                 .map(|id| import(world, id, &prefix, &mut imports))
                 .unwrap_or_default();
             for (relation, path, id, at) in direct {
@@ -166,11 +177,16 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     "the `{}` implementation derived for `{name}`",
                     world.item(id).name
                 );
-                let laws = template::Laws {
-                    partial_equiv: &partial_equiv,
-                    model_of: None,
+                let item = match relation {
+                    DECIDABLE_EQ => input.decidable_eq(&path, &receiver, None),
+                    _ => {
+                        let laws = template::Laws {
+                            partial_equiv: &partial_equiv,
+                            model_of: None,
+                        };
+                        input.expand(relation, &path, &receiver, &path, &laws)
+                    }
                 };
-                let item = input.expand(relation, &path, &receiver, &path, &laws);
                 generate(&mut suffix, item, at, what);
             }
             for (relation, at) in model {
@@ -183,6 +199,15 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     .entry("model")
                     .or_insert_with(|| quote!("use std::logical::ModelOf as" [model_of] ";"));
                 let target = quote!([model_of] "<" [receiver] ">");
+                let what = format!(
+                    "the `{}` implementation derived for the model of `{name}`",
+                    world.item(trait_id).name
+                );
+                if relation == DECIDABLE_EQ {
+                    let item = input.decidable_eq(&path, &target, Some(&model_of));
+                    generate(&mut suffix, item, at, what);
+                    continue;
+                }
                 let bound = if !input.generic() {
                     Tokens::default()
                 } else {
@@ -195,10 +220,6 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     };
                     import(world, id, &prefix, &mut imports)
                 };
-                let what = format!(
-                    "the `{}` implementation derived for the model of `{name}`",
-                    world.item(trait_id).name
-                );
                 let laws = template::Laws {
                     partial_equiv: &partial_equiv,
                     model_of: Some(&model_of),

@@ -3095,7 +3095,7 @@ impl<'w> R<'w> {
                 })
             {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if (self.in_header || in_std) && has_body {
+            } else if self.in_header && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)
@@ -3135,7 +3135,13 @@ impl<'w> R<'w> {
                         self.walk(m);
                     }
                 }
-                Kind::Attr if proverb_syntax::decreases_measure(c).is_some() => {}
+                Kind::Attr => {
+                    // the fn `#[decidable(p)]` names (`logic.decide.fn.proof`)
+                    let decidable = c.child(Kind::Decidable);
+                    if let Some(p) = decidable.and_then(proverb_syntax::decidable_proof) {
+                        self.walk(p);
+                    }
+                }
                 Kind::Ret => {
                     if let Some(named) = c.child(Kind::NamedRet) {
                         let scope = self.locals.len();

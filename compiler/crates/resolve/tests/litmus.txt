@@ -18,16 +18,6 @@ life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
 logic-call-infer/nested-call.accept.prvb: std
-logic-decide/decider-of-itself.reject.prvb: std::logical
-logic-decide/derived-on-a-model.accept.prvb: std::logical
-logic-decide/derived-over-a-field-without-it.reject.prvb: std::logical
-logic-decide/derived-with-fields.accept.prvb: std::logical
-logic-decide/enum-equality.accept.prvb: std::logical
-logic-decide/generic-equality.accept.prvb: std::logical
-logic-decide/generic-lemma-at-nat.accept.prvb: std::logical
-logic-decide/handwritten-is-closed.reject.prvb: std::logical
-logic-decide/known-values.accept.prvb: std::logical
-logic-decide/wrong-decider.reject.prvb: std::logical
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
@@ -150,6 +140,9 @@ types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
+types-slice/array-loan-width.reject.prvb: std::slice
+types-slice/array-loan.accept.prvb: std::slice
+types-slice/empty-array-loan.accept.prvb: std::slice
 types-static/address-for-c.accept.prvb: Static
 types-static/empty-text-address.accept.prvb: Static
 types-static/form-generic-unknown.reject.prvb: Literal Static

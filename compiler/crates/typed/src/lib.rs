@@ -197,7 +197,8 @@ pub struct TraitRef {
 
 /// A `where` predicate whose receiver is not a type parameter,
 /// `ModelOf<Self>: Sum<ModelOf<Rhs>>`; a parameter's own bounds are on
-/// its `TyParam`.
+/// its `TyParam`, and so are those on its model in a declaration of logic
+/// alone, where the parameter stands for that model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WhereBound {
     pub ty: TyId,
@@ -264,12 +265,31 @@ pub struct FnAttrs {
     pub lang: Option<String>,
 }
 
+/// The language items of the only functions that build a `Ref` or a `RefMut`
+/// from its fields (`mod.std.trusted.checked`). Type checking holds every
+/// other function to that.
+pub const PROJECTIONS: [&str; 3] = [
+    "lifetime.project_ref",
+    "lifetime.project_mut",
+    "lifetime.split_mut",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
     pub name: String,
     pub ty: TyId,
     pub mutable: bool,
     pub node: NodeId,
+}
+
+/// What decides the proposition that a logic fn states.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Decidable {
+    /// The decider written from the fn's body.
+    Body,
+    /// The one that `proof`, named at `node`, is about
+    /// (`logic.decide.fn.proof`).
+    By { proof: PathId, node: NodeId },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +329,10 @@ pub struct FnDecl {
     /// smaller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decreases: Option<Expr>,
+    /// `#[decidable]`, on a logic fn that returns `Prop`
+    /// (`logic.decide.fn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decidable: Option<Decidable>,
     pub attrs: FnAttrs,
     /// Every binding of the body, parameters first, in source order.
     pub locals: Vec<LocalDecl>,
@@ -480,7 +504,9 @@ pub struct ImplDecl {
     /// What meets each supertrait with logical members of the implemented
     /// trait at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary takes it too (`core.check.trait`). Those the trait
+    /// declares come first, in its order; one trait may be there at
+    /// several arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
     /// What meets each bound the implemented trait declares on each of its
@@ -611,7 +637,7 @@ pub enum Quantifier {
 #[serde(rename_all = "camelCase")]
 pub enum ImplRef {
     /// A declared implementation at these type arguments, with what
-    /// meets each of its own bounds, in declaration order.
+    /// meets each of its own bounds, in the order of [`Callee::impls`].
     Impl {
         path: PathId,
         args: Vec<TyId>,
@@ -645,7 +671,8 @@ pub struct Callee {
     pub outputs: Vec<(usize, Give)>,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
-    /// One per bound of the callee and of its trait, in declaration order.
+    /// One per bound of the callee and of its trait: those of each type
+    /// parameter together, as `TyParam::bounds` has them, then the others.
     pub impls: Vec<ImplRef>,
     /// Where a proof argument found a logical parameter as another term
     /// than the one that stands (`logic.call.infer.agree`).
@@ -787,6 +814,14 @@ pub enum ExprKind {
         end: Option<Box<Expr>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<PrimProof>,
+    },
+    /// A logical update of one element, or a bounded overwrite of
+    /// `start..end`. Both preserve the original sequence length.
+    SequenceWrite {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        value: Box<Expr>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
@@ -1122,6 +1157,24 @@ pub enum ExprKind {
     /// proposition `p`, a comparison of numbers or of `bool`s or a
     /// connective of such; `true` exactly when `p` holds.
     Decide(Box<Expr>),
+    /// `a === b` in `decide!`, at a type whose `DecidableEq::same` decides
+    /// it (`logic.decide.forms`): the proposition is the equation of the
+    /// two `args`, and its decider a call of `callee` on them.
+    Same {
+        callee: Callee,
+        args: Vec<Expr>,
+    },
+    /// A `call` in `decide!` of a fn with `#[decidable(p)]`: the
+    /// proposition is the call, and its decider the one that `by` states,
+    /// `p` at the call's type arguments (`logic.decide.fn.proof`).
+    Decided {
+        call: Box<Expr>,
+        by: Callee,
+    },
+    /// `classical!(p)` (`logic.classical`): the `bool` that is `true`
+    /// exactly when the proposition `p` holds, for any `p`. It has no value
+    /// that evaluation finds.
+    Classical(Box<Expr>),
     Model(Box<Expr>),
     /// A `Nat` where run-time code takes an `Int`: that `Int`.
     ToInt(Box<Expr>),
@@ -1457,6 +1510,7 @@ pub enum IntTy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {
+    Word(String),
     Lit(u64),
     Param(String),
 }
@@ -1526,6 +1580,7 @@ mod tests {
                 logical_results: Vec::new(),
                 gives: vec![],
                 decreases: None,
+                decidable: None,
                 attrs: FnAttrs::default(),
                 locals: vec![],
                 unwritten: vec![],
