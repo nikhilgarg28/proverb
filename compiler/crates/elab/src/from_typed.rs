@@ -63,12 +63,15 @@ mod order;
 mod props;
 mod ranges;
 mod results;
+mod rows;
+mod said;
 mod search;
 mod unused;
 
 use conditions::Knows;
 pub use linear::PlanStore;
 use ranges::Values;
+use rows::Rows;
 pub use search::{ProofSearch, ProofSearch::FactSearch};
 pub use unused::{UNUSED_NEED, Unused};
 #[cfg(test)]
@@ -1292,48 +1295,6 @@ impl Env {
         terms
     }
 
-    /// Take back what [`Env::declare`] and [`Env::describe`] added.
-    fn withdraw(&mut self, path: &str) -> Called {
-        Called {
-            accessor: self.accessors.remove(path),
-            tuple_accessor: self.tuple_accessors.remove(path),
-            gives: self.gives.remove(path),
-            whole: self.result_tuples.remove(path),
-            dependent: self.dependent_results.remove(path),
-            proofs: self.fn_proofs.remove(path),
-        }
-    }
-
-    /// Add again what [`Env::withdraw`] took back.
-    fn restore(&mut self, path: String, called: Called) {
-        let Called {
-            accessor,
-            tuple_accessor,
-            gives,
-            whole,
-            dependent,
-            proofs,
-        } = called;
-        if accessor {
-            self.accessors.insert(path.clone());
-        }
-        if tuple_accessor {
-            self.tuple_accessors.insert(path.clone());
-        }
-        if let Some(gives) = gives {
-            self.gives.insert(path.clone(), gives);
-        }
-        if let Some(whole) = whole {
-            self.result_tuples.insert(path.clone(), whole);
-        }
-        if let Some(dependent) = dependent {
-            self.dependent_results.insert(path.clone(), dependent);
-        }
-        if let Some(proofs) = proofs {
-            self.fn_proofs.insert(path, proofs);
-        }
-    }
-
     /// Core's classes over the declarations as Core has them, under the
     /// type parameters `scope`; an associated type is not looked through,
     /// but is `Copy` where its trait declares it so.
@@ -1369,16 +1330,6 @@ impl Env {
             _ => false,
         }
     }
-}
-
-/// What a view says of one run-time function to its callers.
-struct Called {
-    accessor: bool,
-    tuple_accessor: bool,
-    gives: Option<GiveCounts>,
-    whole: Option<results::ResultTuple>,
-    dependent: Option<(Vec<String>, c::Ty)>,
-    proofs: Option<(Vec<String>, Vec<c::TmTree>)>,
 }
 
 /// Whether [`Env::describe`] has something to add for a function.
@@ -2713,6 +2664,45 @@ impl FnOrigins {
         }
     }
 
+    /// Where the parts of a logic fn's body come from, if it has a proof or
+    /// a `let`.
+    fn of_logic_fn(
+        identity: Option<proverb_types::identity::Identity>,
+        d: &t::TypedDecl,
+        f: &t::FnDecl,
+        def: &LogicDef,
+    ) -> Option<Self> {
+        let proof_result = f
+            .body
+            .as_ref()
+            .and_then(|body| body.tail.as_deref())
+            .filter(|_| matches!(d.ty(f.ret), t::Ty::Proof(_)))
+            .map(|tail| tail.node);
+        let logical_bindings: Vec<_> = f
+            .body
+            .iter()
+            .flat_map(|b| &b.stmts)
+            .map_while(|stmt| match stmt {
+                t::Stmt::Let { init: Some(e), .. } => Some(e.node),
+                _ => None,
+            })
+            .collect();
+        let any =
+            proof_result.is_some() || !logical_bindings.is_empty() || def.proof_sites.is_some();
+        any.then(|| FnOrigins {
+            identity,
+            name: d.path_of(d.path).to_owned(),
+            file: d.file,
+            decl: d.node,
+            origins: Arc::default(),
+            proof_result,
+            proof_sites: def.proof_sites.clone(),
+            logical_bindings,
+            contract: None,
+            unwritten: vec![],
+        })
+    }
+
     /// The error of the proof written at `node` for a stated proposition.
     pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
         let mut sites = self.proof_sites.as_ref()?.iter();
@@ -2826,13 +2816,9 @@ pub(crate) fn elaborate_program_over(
     };
     let mut origins = Vec::new();
     let mut prims = BTreeMap::new();
-    // A trait member's declaration gives its trait the member's signature,
-    // with the receiver `Self` and the trait's parameters left free.
-    let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
+    // A trait member's declaration gives its trait the member's signature.
+    let mut members: BTreeMap<String, rows::Declared> = BTreeMap::new();
     let mut trait_sources = Vec::new();
-    // A member with a body: that body is the trait's default, a function
-    // over `Self` and the trait's parameters (`core.check.trait`).
-    let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut propositions: Vec<props::PendingProp> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
@@ -2841,139 +2827,41 @@ pub(crate) fn elaborate_program_over(
     let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
     live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
         let d = decls[i].borrow();
-        let path = d.path_of(d.path).to_string();
-        if let Some(m) = env.members.get(&path)
-            && !env.logic_decls.contains(&path)
-        {
-            let Elaborated::Fn(f) = &elaborated else {
-                return unsupported(d.node, "this kind of trait member");
-            };
-            if !f.sig_holes.is_empty() {
-                return unsupported(
-                    d.node,
-                    "a trait member whose contract leaves proofs to find",
-                );
-            }
-            let mut sig = f.sig.clone();
-            if sig.type_params.len() < m.trait_arity {
-                return unsupported(d.node, "a trait member without its trait's types");
-            }
-            sig.type_params.drain(..m.trait_arity);
-            // the trait's indices are the trait's binders, not the member's
-            // (`core.check.trait`)
-            if sig.generic.len() < m.trait_indices {
-                return unsupported(d.node, "a trait member without its trait's indices");
-            }
-            sig.generic.drain(..m.trait_indices);
-            member_sigs.insert(path.clone(), sig);
-            if f.body.is_none() {
-                return Ok(());
-            }
-            defaults.insert(path);
-        } else if let t::DeclKind::LogicFn(f) = &d.kind
-            && let Some(def) = env.logic_fns.get(&path)
-        {
-            if let Some(adapter) = &def.adapter {
-                let lower = |term| {
-                    c::tree::lower_closed(term)
-                        .or_else(|_| unsupported(d.node, "a restated logical member"))
-                };
-                p.definitions.push(proverb_core::proof_kernel::Definition {
-                    name: restate::name(&path),
-                    r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?,
-                    opaque_body: true,
-                });
-            }
-            let proof_result = f
-                .body
-                .as_ref()
-                .and_then(|body| body.tail.as_deref())
-                .filter(|_| matches!(d.ty(f.ret), t::Ty::Proof(_)))
-                .map(|tail| tail.node);
-            let logical_bindings: Vec<_> = f
-                .body
-                .iter()
-                .flat_map(|b| &b.stmts)
-                .map_while(|stmt| match stmt {
-                    t::Stmt::Let { init: Some(e), .. } => Some(e.node),
-                    _ => None,
-                })
-                .collect();
-            if proof_result.is_some() || !logical_bindings.is_empty() || def.proof_sites.is_some() {
-                origins.push(FnOrigins {
-                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
-                    name: path,
-                    file: d.file,
-                    decl: d.node,
-                    origins: Arc::default(),
-                    proof_result,
-                    proof_sites: def.proof_sites.clone(),
-                    logical_bindings,
-                    contract: None,
-                    unwritten: vec![],
-                });
-            }
+        let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
+        let defines = matches!(elaborated, Elaborated::Definitions(_));
+        let rows = Rows::of(env, d, identity, elaborated)?;
+        if let Some(member) = rows.member {
+            members.insert(d.path_of(d.path).to_string(), member);
         }
-        match elaborated {
-            Elaborated::Fn(f) => {
-                let identity =
-                    ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
-                origins.push(FnOrigins::of_function(identity, d, &f));
-                let ElabFn {
-                    adapter,
-                    name,
-                    sig,
-                    body,
-                    origins: _,
-                    prims: ps,
-                    strings,
-                    sig_holes,
-                    unwritten: _,
-                } = *f;
-                prims.extend(ps);
-                for (name, value) in strings {
-                    p.statics.push(text_place(&name, &value));
-                }
-                if let Some(pair) = adapter {
-                    let restate::Adapter { sig, body, origins } = *pair;
-                    p.fns.push((origins.name.clone(), sig));
-                    p.bodies.push((origins.name, body));
-                }
-                if let Some(b) = body {
-                    p.bodies.push(b);
-                }
-                // A restatement adapter occupies the preceding slot.
-                if !sig_holes.is_empty() {
-                    sigs.push(PendingSig {
-                        slot: p.fns.len(),
-                        file: d.file,
-                        holes: sig_holes,
-                    });
-                }
-                p.fns.push((name, sig));
-            }
-            Elaborated::Static(s) => p.statics.push(s),
-            Elaborated::Struct(s) => p.structs.push(s),
-            Elaborated::Enum(e) => p.enums.push(e),
-            Elaborated::Trait(t, interface) => {
-                trait_sources.push(d);
-                p.traits.push(t);
-                p.inductives.extend(interface);
-            }
-            Elaborated::Impl(i) => p.impls.push(i),
-            Elaborated::Definitions(ds) => {
-                for def in &ds {
-                    sites.insert(def.name.clone(), (d.file, d.node));
-                }
-                p.definitions.extend(ds);
-            }
-            Elaborated::Pending(def) => pending.push(*def),
-            Elaborated::Inductive(i) => p.inductives.push(i),
-            Elaborated::Prop(prop) => propositions.push(*prop),
-            Elaborated::Bound(b) => p.bound.extend(b),
-            Elaborated::Nothing => {}
+        if defines {
+            let names = rows.definitions.iter().map(|def| def.name.clone());
+            sites.extend(names.map(|name| (name, (d.file, d.node))));
         }
+        p.fns.extend(rows.fns);
+        if !rows.unfilled.signature.is_empty() {
+            // A restatement adapter occupies the preceding slot.
+            sigs.push(PendingSig {
+                slot: p.fns.len() - 1,
+                file: d.file,
+                holes: rows.unfilled.signature,
+            });
+        }
+        rows.bodies.into_iter().for_each(|body| p.bodies.push(body));
+        p.statics.extend(rows.statics);
+        p.structs.extend(rows.structs);
+        p.enums.extend(rows.enums);
+        if let Some(row) = rows.r#trait {
+            trait_sources.push(d);
+            p.traits.push(row);
+        }
+        p.impls.extend(rows.r#impl.map(|(_, row)| row));
+        p.definitions.extend(rows.definitions);
+        p.inductives.extend(rows.inductives);
+        p.bound.extend(rows.bound);
+        origins.extend(rows.origins);
+        prims.extend(rows.prims);
+        pending.extend(rows.unfilled.definition);
+        propositions.extend(rows.unfilled.proposition);
         Ok(())
     })?;
     p.inductives.extend(env.model_inductives.iter().cloned());
@@ -3000,20 +2888,8 @@ pub(crate) fn elaborate_program_over(
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
     // may have arrived later, so join them now in declaration order.
-    for (t, d) in p.traits.iter_mut().zip(trait_sources) {
-        let t::DeclKind::Trait(tr) = &d.kind else {
-            unreachable!("only a trait declaration elaborates to a trait");
-        };
-        debug_assert_eq!(t.name, d.path_of(d.path));
-        for (m, path) in &tr.members {
-            let path = d.path_of(*path);
-            if let Some(sig) = member_sigs.remove(path) {
-                t.members.push((m.clone(), sig));
-            }
-            if defaults.contains(path) {
-                t.defaults.push((m.clone(), path.to_string()));
-            }
-        }
+    for (row, d) in p.traits.iter_mut().zip(trait_sources) {
+        rows::join(row, d, |path| members.remove(path));
     }
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.

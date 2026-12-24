@@ -7760,6 +7760,172 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
     }
 }
 
+/// Declarations of each kind that lean on each other's headers.
+#[cfg(feature = "kv")]
+const DECLARED_PROGRAM: &str = r#"
+use std::logical::ModelOf;
+struct Point { x: u32 }
+enum Shape { Dot, Line(u32) }
+type Count = u32;
+pub logic fn is_five(n: ModelOf<u32>) -> Prop { n === 5u32 }
+logic fn hidden(n: ModelOf<u32>) -> Prop { n === 5u32 }
+trait Size {
+    fn size(&self) -> u32;
+    fn double(&self) -> u32 { self.size().wrapping_mul(2) }
+}
+impl Size for Point { fn size(&self) -> u32 { self.x } }
+impl Size for Shape {
+    fn size(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
+}
+fn five() -> (n: u32) gives(@(n === 5u32)) { 5 }
+pub fn from_five() -> (n: u32) gives(@(unfold!(is_five(n)))) { five() }
+fn count(n: Count) -> Count { n }
+fn total() -> u32 {
+    let p = Point { x: 3 };
+    let s = Shape::Line(4);
+    p.double().wrapping_add(s.size()).wrapping_add(from_five()).wrapping_add(count(1))
+}
+fn alone(n: u32) -> u32 { n }
+#[test] fn report() -> Result<(), u32> { Err(alone(total())) }
+"#;
+
+/// An edit of any declaration redoes what it reaches, and nothing else.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_edits_of_any_declaration_stay_sparse() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let mut source = DECLARED_PROGRAM.to_string();
+    // What the test reports or the error, and how many declarations each
+    // target elaborates again.
+    for (edits, expected, again) in [
+        (&[][..], Ok(16), None),
+        (
+            &[
+                ("Point { x: u32 }", "Point { x: u32, y: bool }"),
+                ("Point { x: 3 }", "Point { x: 4, y: true }"),
+            ],
+            Ok(18),
+            Some(5),
+        ),
+        (
+            &[
+                ("Dot, Line(u32)", "Dot, Line(u32), Wide"),
+                ("Shape::Dot => 1", "Shape::Dot | Shape::Wide => 1"),
+            ],
+            Ok(18),
+            Some(5),
+        ),
+        (&[("Shape::Line(4)", "Shape::Wide")], Ok(15), Some(1)),
+        (
+            &[
+                ("type Count = u32", "type Count = u64"),
+                (
+                    "wrapping_add(count(1))",
+                    "wrapping_add(u32::truncate(count(1)))",
+                ),
+            ],
+            Ok(15),
+            Some(3),
+        ),
+        (&[("wrapping_mul(2)", "wrapping_mul(3)")], Ok(19), Some(1)),
+        // An implementation's own member takes the place of the default.
+        (
+            &[("{ self.x } }", "{ self.x } fn double(&self) -> u32 { 9 } }")],
+            Ok(16),
+            Some(5),
+        ),
+        // Another implementation, then a call that finds it.
+        (
+            &[(
+                "impl Size for Shape",
+                "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
+            )],
+            Ok(16),
+            Some(4),
+        ),
+        (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
+        // A proof that rests on a definition whose user has the same text.
+        (
+            &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
+            Ok(22),
+            Some(2),
+        ),
+        (
+            &[("{ 5u32 === n }\nlogic", "{ n === 6u32 }\nlogic")],
+            Err("P0312"),
+            Some(2),
+        ),
+        (
+            &[("{ n === 6u32 }\nlogic", "{ n === 5u32 }\nlogic")],
+            Ok(22),
+            Some(2),
+        ),
+        // A signature that shows what its callers cannot name, because of
+        // the definition that it opens.
+        (
+            &[("{ n === 5u32 }\nlogic", "{ hidden(n) }\nlogic")],
+            Err("P0250"),
+            None,
+        ),
+        (
+            &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
+            Ok(22),
+            None,
+        ),
+        // What a function promises, which its caller needs.
+        (
+            &[(
+                "five() -> (n: u32) gives(@(n === 5u32))",
+                "five() -> (n: u32)",
+            )],
+            Err("P0312"),
+            Some(3),
+        ),
+        (
+            &[(
+                "five() -> (n: u32) {",
+                "five() -> (n: u32) gives(@(n === 5u32)) {",
+            )],
+            Ok(22),
+            Some(3),
+        ),
+    ] {
+        for (from, to) in edits {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        w.write("src/lib.prvb", &source);
+        let (events, done) = request();
+        let what = edits.last().map_or("nothing", |(_, to)| to);
+        let found = events.iter().find(|e| e["event"] == "finished");
+        let error = events.iter().find(|e| e["severity"] == "error");
+        match expected {
+            Ok(code) => {
+                assert!(error.is_none(), "{what}: {error:?}");
+                assert_eq!(found.unwrap()["code"], code, "{what}");
+            }
+            Err(code) => assert_eq!(error.expect(what)["code"], code, "{what}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        for s in stages.iter().filter(|_| again.is_some()) {
+            if s["stage"] == "resident-bodies" || s["stage"] == "elaboration-ready" {
+                assert_eq!(s["sparse"], true, "{what}: {s}");
+            }
+        }
+        let ready = stages.iter().find(|s| s["stage"] == "elaboration-ready");
+        if let Some(again) = again {
+            assert_eq!(ready.expect(what)["visited"], again, "{what}");
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {

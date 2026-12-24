@@ -1,30 +1,49 @@
-//! The program that a session assembled last. A revision that differs from
-//! it in run-time functions alone replaces those rows of its tables, so
-//! that everything else, and each page that holds none of them, stays the
-//! very one that later stages know already.
-use super::super::{Called, ElabFn, FnOrigins, bound_name, text_place};
+//! The program that a session assembled last. A revision replaces the rows
+//! of the declarations that an edit reaches, so that everything else, and
+//! each page that holds none of them, stays the very one that later stages
+//! know already.
+use super::super::rows::{self, Declared, Rows};
+use super::super::said::{Withdrawn, model_name};
+use super::super::{FnOrigins, bound_name, described};
+use super::admission::{Admission, Logic};
+use super::names::{Names, Reach, Trees};
 use super::*;
 use crate::entry::{self, Functions};
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
-use std::borrow::Borrow;
 use std::collections::HashSet;
 
-/// Where a session keeps each function. Later stages name a function by its
-/// position, so one that stays keeps its place when others are added or
-/// removed, whatever their order in the source. A new function takes the
+/// Where a session keeps each row of a table, by name. Later stages know a
+/// row by its position, so one that stays keeps its place when others are
+/// added or removed, whatever their order in the source. A new row takes the
 /// first free place. The first revision is in source order, as every program
 /// is without a session.
 #[derive(Default)]
-pub(super) struct Places(FxMap<String, usize>);
+pub(super) struct Places {
+    at: FxMap<Arc<str>, usize>,
+    names: Vec<Arc<str>>,
+}
+
+/// The places in each table whose order is the session's to choose.
+#[derive(Default)]
+pub(super) struct Tables {
+    fns: Places,
+    bodies: Places,
+    statics: Places,
+    structs: Places,
+    enums: Places,
+    traits: Places,
+    impls: Places,
+    origins: Places,
+}
 
 /// A table of a program: the library's rows, then one for each name.
-trait Table: std::ops::Index<usize, Output: Sized> {
-    /// What it takes a row from.
-    type Row: Borrow<Self::Output>;
-    fn name(row: &Self::Output) -> &str;
+trait Table {
+    type Row: PartialEq;
     fn len(&self) -> usize;
+    fn holds(&self, i: usize, row: &Self::Row) -> bool;
     fn push(&mut self, row: Self::Row);
     fn set(&mut self, i: usize, row: Self::Row);
     /// Take a row away. The last one stands in its place then.
@@ -32,14 +51,15 @@ trait Table: std::ops::Index<usize, Output: Sized> {
 }
 
 macro_rules! tables {
-    ($($table:ty [$given:ty] { $row:pat => $name:expr })+) => {$(
+    ($($table:ty [$given:ty] { ($there:pat, $row:pat) => $same:expr })+) => {$(
         impl Table for $table {
             type Row = $given;
-            fn name($row: &Self::Output) -> &str {
-                $name
-            }
             fn len(&self) -> usize {
                 self.len()
+            }
+            fn holds(&self, i: usize, $row: &Self::Row) -> bool {
+                let $there = &self[i];
+                $same
             }
             fn push(&mut self, row: Self::Row) {
                 self.push(row)
@@ -55,93 +75,141 @@ macro_rules! tables {
 }
 
 tables! {
-    c::Signatures [(String, c::FnSig)] { (name, _) => name }
-    c::Bodies [c::SharedBody] { (name, _) => name }
-    LayeredVec<c::StaticDecl> [c::StaticDecl] { row => &row.name }
-    LayeredVec<FnOrigins> [FnOrigins] { row => &row.name }
+    c::Signatures [(String, c::FnSig)] { (there, row) => there == row }
+    c::Bodies [c::SharedBody] { (there, row) => *there == **row }
+    LayeredVec<c::StaticDecl> [c::StaticDecl] { (there, row) => there == row }
+    LayeredVec<c::StructDecl> [c::StructDecl] { (there, row) => there == row }
+    LayeredVec<c::EnumDecl> [c::EnumDecl] { (there, row) => there == row }
+    LayeredVec<c::TraitDecl> [c::TraitDecl] { (there, row) => there == row }
+    LayeredVec<c::Impl> [c::Impl] { (there, row) => there == row }
+    LayeredVec<FnOrigins> [FnOrigins] { (there, row) => there == row }
+}
+
+/// What an edit does to one table.
+struct Change<T> {
+    /// the names of the rows that the declarations it reaches had
+    old: Vec<String>,
+    now: Vec<(String, T)>,
+}
+
+impl<T> Default for Change<T> {
+    fn default() -> Self {
+        Change {
+            old: vec![],
+            now: vec![],
+        }
+    }
+}
+
+impl<T: PartialEq> Change<T> {
+    fn left(&mut self, rows: impl IntoIterator<Item = String>) {
+        self.old.extend(rows);
+    }
+
+    fn come(&mut self, rows: impl IntoIterator<Item = T>, name: impl Fn(&T) -> &str) {
+        let rows = rows.into_iter().map(|row| (name(&row).to_owned(), row));
+        self.now.extend(rows);
+    }
+
+    /// Leave only what differs from the table. None if a name that comes is
+    /// one that another declaration has.
+    fn settle(&mut self, places: &Places, table: &impl Table<Row = T>) -> Option<()> {
+        let old: HashSet<&str> = self.old.iter().map(String::as_str).collect();
+        let taken = |name: &str| places.at.contains_key(name) && !old.contains(name);
+        if self.now.iter().any(|(name, _)| taken(name)) {
+            return None;
+        }
+        let now: HashSet<&str> = self.now.iter().map(|(name, _)| name.as_str()).collect();
+        let stays: Vec<bool> = self.old.iter().map(|name| now.contains(&**name)).collect();
+        if now.len() != self.now.len() {
+            return None;
+        }
+        let mut stays = stays.into_iter();
+        self.old.retain(|_| !stays.next().expect("one for each"));
+        self.now.retain(|(name, row)| {
+            let at = places.of(table, name);
+            at.is_none_or(|at| !table.holds(at, row))
+        });
+        Some(())
+    }
 }
 
 impl Places {
     /// The place of each name, in the order given.
     pub fn assign(&mut self, names: &[&str]) -> Vec<usize> {
-        let mut taken = vec![false; names.len()];
+        let mut now: Vec<Option<Arc<str>>> = vec![None; names.len()];
         let kept: Vec<_> = names
             .iter()
             .map(|&name| {
-                let place = *self.0.get(name)?;
-                let free = taken.get_mut(place)?;
-                (!std::mem::replace(free, true)).then_some(place)
+                let (name, &place) = self.at.get_key_value(name)?;
+                let free = now.get_mut(place).filter(|there| there.is_none())?;
+                *free = Some(name.clone());
+                Some(place)
             })
             .collect();
-        let mut free = (0..names.len()).filter(|&place| !taken[place]);
-        let places: Vec<_> = kept
-            .into_iter()
-            .zip(names)
-            .map(|(place, &name)| {
-                place.unwrap_or_else(|| {
-                    let place = free.next().expect("as many places as names");
-                    self.0.insert(name.to_owned(), place);
-                    place
-                })
-            })
-            .collect();
-        if self.0.len() > names.len() {
-            let live: HashSet<_> = names.iter().copied().collect();
-            self.0.retain(|name, _| live.contains(name.as_str()));
+        let mut free = 0;
+        let mut places = Vec::with_capacity(names.len());
+        for (place, &name) in kept.into_iter().zip(names) {
+            places.push(place.unwrap_or_else(|| {
+                while now[free].is_some() {
+                    free += 1;
+                }
+                now[free] = Some(name.into());
+                free
+            }));
         }
+        let now = now.into_iter().map(|name| name.expect("a name for each"));
+        self.names = now.collect();
+        self.at = self.names.iter().cloned().zip(0..).collect();
         places
     }
 
     /// Whether each row of `table` after the library's has a name of its own.
     fn cover(&self, table: &impl Table, library: usize) -> bool {
-        self.0.len() == table.len() - library
+        self.at.len() == table.len() - library
     }
 
     /// The position in `table` of the row of its own with this name.
     fn of(&self, table: &impl Table, name: &str) -> Option<usize> {
-        Some(table.len().checked_sub(self.0.len())? + self.0.get(name)?)
+        Some(table.len().checked_sub(self.names.len())? + self.at.get(name)?)
     }
 
-    /// Put the rows `now` into a table, each at the place of its name, and
-    /// take those away whose names are `gone`. The table has a place for
-    /// each name that stands, and a name can go and come back at once.
-    fn revise<T: Table>(&mut self, table: &mut T, gone: &[&str], now: Vec<T::Row>) {
-        let library = table.len() - self.0.len();
+    /// Put the rows that come into a table, each at the place of its name,
+    /// and take the old ones away. No name does both.
+    fn revise<T: Table>(&mut self, table: &mut T, change: Change<T::Row>) {
+        let library = table.len() - self.names.len();
         let mut new = Vec::new();
-        let mut back = HashSet::new();
-        for row in now {
-            let name = T::name(row.borrow());
-            match self.0.get(name) {
-                Some(place) => {
-                    back.insert(name.to_owned());
-                    table.set(library + place, row);
-                }
-                None => new.push(row),
+        for (name, row) in change.now {
+            match self.at.get(&*name) {
+                Some(place) => table.set(library + place, row),
+                None => new.push((name, row)),
             }
         }
-        let gone = gone.iter().filter(|name| !back.contains(**name));
-        let mut free: Vec<_> = gone.filter_map(|name| self.0.remove(*name)).collect();
+        let gone = change.old.iter();
+        let mut free: Vec<_> = gone.filter_map(|name| self.at.remove(&**name)).collect();
         free.sort_unstable();
         let mut free = free.into_iter();
-        for row in new {
-            let name = T::name(row.borrow()).to_owned();
+        for (name, row) in new {
+            let name: Arc<str> = name.into();
             let place = match free.next() {
                 Some(place) => {
                     table.set(library + place, row);
+                    self.names[place] = name.clone();
                     place
                 }
                 None => {
                     table.push(row);
-                    table.len() - 1 - library
+                    self.names.push(name.clone());
+                    self.names.len() - 1
                 }
             };
-            self.0.insert(name, place);
+            self.at.insert(name, place);
         }
         for place in free.rev() {
             table.take(library + place);
-            if library + place < table.len() {
-                let moved = T::name(&table[library + place]);
-                *self.0.get_mut(moved).expect("a name that stands") = place;
+            self.names.swap_remove(place);
+            if let Some(moved) = self.names.get(place) {
+                *self.at.get_mut(moved).expect("a name that stands") = place;
             }
         }
     }
@@ -155,159 +223,177 @@ pub(super) struct Assembly {
     origins: LayeredVec<FnOrigins>,
     /// how many functions call each primitive operation
     prims: FxMap<String, u32>,
-    /// The functions that an implementation names. What its trait says of
-    /// them depends on how each is declared.
-    members: HashSet<String>,
     /// The name of the host's entry in place of each function that has one.
     entries: FxMap<String, String>,
+    /// what the declarations say of each other, once an edit needs it
+    names: Option<Names>,
+    /// the order of the definitions and inductive types, once an edit
+    /// changes one
+    admission: Option<Admission>,
 }
 
-/// How a revision's functions differ from those of the program assembled
+/// How a revision's declarations differ from those of the program assembled
 /// last.
 struct Edits<'a> {
-    gone: Vec<Identity>,
-    changed: Vec<Edit<'a>>,
+    gone: HashSet<Identity>,
+    changed: FxMap<Identity, &'a Replacement>,
+    /// those of which more than a function's body is another one
+    declared: Vec<Identity>,
 }
 
-/// A function that is new or another one.
-#[derive(Clone, Copy)]
-struct Edit<'a> {
-    change: &'a Replacement,
-    /// whether more than its body is
-    declared: bool,
+impl<'a> Edits<'a> {
+    fn trees<'b>(&'b self, items: &'b FxMap<Identity, Box<Entry>>) -> Trees<'b> {
+        Trees::new(items, &self.changed, &self.gone)
+    }
 }
 
-/// What the environment said of functions before an edit, and the names of
-/// those it says something else of now.
-struct Declared {
-    before: Vec<(String, Called)>,
-    now: Vec<String>,
-}
-
-/// A function of this revision, elaborated.
-struct Lowered<'a> {
-    edit: Edit<'a>,
+/// A declaration of this revision, elaborated.
+struct Lowered {
+    key: Identity,
+    tree: Arc<t::TypedDecl>,
     item: Elaborated,
     dependencies: Dependencies,
 }
 
-fn function(item: &Elaborated) -> &ElabFn {
-    match item {
-        Elaborated::Fn(f) => f,
-        _ => unreachable!("only functions are replaced"),
-    }
-}
-
-fn path(d: &t::TypedDecl) -> &str {
-    d.path_of(d.path)
-}
-
-/// The rows of a program that belong to single functions, besides those
-/// under their names.
+/// What an edit does to a program.
 #[derive(Default)]
-struct Shared<'a> {
-    prims: BTreeMap<&'a str, (i64, Option<&'a c::FnSig>)>,
-    /// the text places that go, and those that come
-    gone: Vec<&'a str>,
-    come: Vec<c::StaticDecl>,
+struct Changes {
+    fns: Change<(String, c::FnSig)>,
+    bodies: Change<c::SharedBody>,
+    statics: Change<c::StaticDecl>,
+    structs: Change<c::StructDecl>,
+    enums: Change<c::EnumDecl>,
+    traits: Change<c::TraitDecl>,
+    impls: Change<c::Impl>,
+    origins: Change<FnOrigins>,
+    /// the names of the old definitions and inductive types
+    logic: Vec<String>,
+    now: Logic,
+    /// by how much the number of functions that call each primitive grows
+    prims: BTreeMap<String, (i64, Option<c::FnSig>)>,
+    /// what the trait members that come give their traits
+    members: FxMap<String, Declared>,
+    /// how many declarations are elaborated for it
+    lowered: usize,
 }
 
-impl<'a> Shared<'a> {
-    /// A function is another one, new or gone.
-    fn replace(&mut self, old: Option<&'a ElabFn>, new: Option<&'a ElabFn>) {
-        for name in old.into_iter().flat_map(|f| f.prims.keys()) {
+impl Changes {
+    fn leave(&mut self, rows: Rows) {
+        self.fns.left(rows.fns.into_iter().map(|(name, _)| name));
+        let bodies = rows.bodies.iter();
+        self.bodies.left(bodies.map(|body| body.0.clone()));
+        self.statics.left(rows.statics.into_iter().map(|s| s.name));
+        self.structs.left(rows.structs.into_iter().map(|s| s.name));
+        self.enums.left(rows.enums.into_iter().map(|e| e.name));
+        self.traits.left(rows.r#trait.map(|row| row.name));
+        self.impls.left(rows.r#impl.map(|(name, _)| name));
+        self.origins.left(rows.origins.into_iter().map(|o| o.name));
+        self.logic
+            .extend(rows.definitions.into_iter().map(|d| d.name));
+        self.logic
+            .extend(rows.inductives.into_iter().map(|i| i.name));
+        for name in rows.prims.into_keys() {
             self.prims.entry(name).or_default().0 -= 1;
         }
-        for (name, sig) in new.into_iter().flat_map(|f| &f.prims) {
+    }
+
+    fn come(&mut self, rows: Rows) {
+        self.fns.come(rows.fns, |(name, _)| name);
+        self.bodies.come(rows.bodies, |body| &body.0);
+        self.statics.come(rows.statics, |s| &s.name);
+        self.structs.come(rows.structs, |s| &s.name);
+        self.enums.come(rows.enums, |e| &e.name);
+        self.traits.come(rows.r#trait, |row| &row.name);
+        self.impls.now.extend(rows.r#impl);
+        self.origins.come(rows.origins, |o| &o.name);
+        self.now.definitions.extend(rows.definitions);
+        self.now.inductives.extend(rows.inductives);
+        for (name, sig) in rows.prims {
             let (by, known) = self.prims.entry(name).or_default();
             *by += 1;
             *known = Some(sig);
         }
-        // A text's name says its function and its value.
-        let has = |f: Option<&ElabFn>, text: &str| f.is_some_and(|f| f.strings.contains_key(text));
-        let old_texts = old.into_iter().flat_map(|f| f.strings.keys());
-        self.gone
-            .extend(old_texts.map(String::as_str).filter(|text| !has(new, text)));
-        let new_texts = new.into_iter().flat_map(|f| &f.strings);
-        let come = new_texts.filter(|(text, _)| !has(old, text));
-        self.come
-            .extend(come.map(|(name, value)| text_place(name, value)));
     }
-}
 
-impl Assembly {
-    /// Whether what a function's declaration says concerns its callers
-    /// alone. A language item or a member of a trait or an implementation
-    /// takes part in other declarations, and a definition that a body opens
-    /// is open to all.
-    fn stands_alone(&self, base: &Env, env: &Env, d: &t::TypedDecl) -> bool {
-        let t::DeclKind::Fn(f) = &d.kind else {
-            return false;
-        };
-        let path = d.path_of(d.path);
-        let bound = |(path, lang): &(t::PathId, String)| {
-            bound_name(lang).is_none_or(|core| base.bound.get(d.path_of(*path)) == Some(&core))
-        };
-        f.body.is_some()
-            && !f.attrs.erased
-            && f.attrs.lang.is_none()
-            && d.lang.is_none()
-            && !env.members.contains_key(path)
-            && !self.members.contains(path)
-            && d.langs.iter().all(bound)
-            && (d.opened_bodies.iter()).all(|&p| !env.source_logic.contains_key(d.path_of(p)))
+    /// Leave only what differs from the program. None if a name that comes
+    /// is not free.
+    fn settle(&mut self, places: &Tables, assembly: &Assembly) -> Option<()> {
+        let p = &assembly.program;
+        self.fns.settle(&places.fns, &p.fns)?;
+        self.bodies.settle(&places.bodies, &p.bodies)?;
+        self.statics.settle(&places.statics, &p.statics)?;
+        self.structs.settle(&places.structs, &p.structs)?;
+        self.enums.settle(&places.enums, &p.enums)?;
+        self.traits.settle(&places.traits, &p.traits)?;
+        self.impls.settle(&places.impls, &p.impls)?;
+        self.origins.settle(&places.origins, &assembly.origins)
     }
-}
-
-/// Whether two results of one function differ in their bodies alone. The
-/// proofs that a signature leaves to the search are found once, and the
-/// forwarding body of a restated contract reads the signature alone.
-fn same_declaration(a: &ElabFn, b: &ElabFn) -> bool {
-    let forwards =
-        |f: &ElabFn| (f.adapter.as_ref()).map(|pair| (pair.sig.clone(), pair.body.clone()));
-    a.name == b.name
-        && a.sig == b.sig
-        && a.sig_holes == b.sig_holes
-        && forwards(a) == forwards(b)
-        && a.body.is_some()
-        && b.body.is_some()
 }
 
 impl ElaborationCache {
-    /// Order a program's own functions and statics as this session keeps
-    /// them, and what is known of each function in the same way.
+    /// Order a program's own rows as this session keeps them, and what is
+    /// known of each function in the same way.
     pub fn place(
         &mut self,
         library: &c::Program,
         program: &mut c::Program,
         origins: &mut [FnOrigins],
     ) {
+        self.place_named(library, program, origins);
+        let Some(old) = &self.previous else {
+            return;
+        };
+        // An implementation has the name of its declaration.
+        let impls = old.items.values();
+        let mut impls: Vec<_> = impls
+            .filter(|entry| matches!(entry.output, Elaborated::Impl(_)))
+            .collect();
+        impls.sort_unstable_by_key(|entry| entry.position);
+        let names: Vec<_> = impls.iter().map(|entry| path(&entry.input)).collect();
+        let own = program.impls.suffix_mut();
+        if names.len() == own.len() {
+            proverb_core::layered::place(own, self.tables.impls.assign(&names));
+        }
+    }
+
+    /// Order the rows that have names of their own.
+    fn place_named(
+        &mut self,
+        library: &c::Program,
+        program: &mut c::Program,
+        origins: &mut [FnOrigins],
+    ) {
         use proverb_core::layered::place;
-        let own = program.fns.clients_mut();
-        let names: Vec<_> = own.iter().map(|(name, _)| name.as_str()).collect();
-        let places = self.functions.assign(&names);
-        place(own, places);
-        let names = program.bodies.names().skip(library.bodies.len());
-        let places = self.bodies.assign(&names.collect::<Vec<_>>());
+        let names: Vec<_> = program.bodies.names().skip(library.bodies.len()).collect();
+        let places = self.tables.bodies.assign(&names);
         program.bodies.place_clients(places);
-        let own = &mut program.statics.suffix_mut()[..];
-        let names: Vec<_> = own.iter().map(|s| s.name.as_str()).collect();
-        let places = self.statics.assign(&names);
-        place(own, places);
-        let names: Vec<_> = origins.iter().map(|o| o.name.as_str()).collect();
-        let places = self.origins.assign(&names);
-        place(origins, places);
+        macro_rules! place {
+            ($($table:ident: $rows:expr, $name:expr;)+) => {$({
+                let own = $rows;
+                let names: Vec<_> = own.iter().map($name).collect();
+                let places = self.tables.$table.assign(&names);
+                place(own, places);
+            })+};
+        }
+        place! {
+            fns: program.fns.clients_mut(), |row| row.0.as_str();
+            statics: program.statics.suffix_mut(), |row| row.name.as_str();
+            structs: program.structs.suffix_mut(), |row| row.name.as_str();
+            enums: program.enums.suffix_mut(), |row| row.name.as_str();
+            traits: program.traits.suffix_mut(), |row| row.name.as_str();
+            origins: origins, |row| row.name.as_str();
+        }
     }
 
     /// The position of one of the functions that `program` has after the
     /// library's, if it is the program that this session elaborated last.
     pub fn position(&self, program: &c::Program, name: &str) -> Option<usize> {
-        let at = self.functions.of(&program.fns, name)?;
+        let at = self.tables.fns.of(&program.fns, name)?;
         (at < program.fns.len() && program.fns.name(at) == name).then_some(at)
     }
 
     /// Keep an assembled program, so that the next revision can replace
-    /// single functions in it.
+    /// rows of it.
     pub(crate) fn retain_assembly(
         &mut self,
         version: proverb_types::ExportVersion,
@@ -325,20 +411,11 @@ impl ElaborationCache {
         }
         old.version = Some(version);
         // A name given twice is an error for a later stage to report.
-        if !self.functions.cover(&program.fns, library.fns.len())
-            || !self.bodies.cover(&program.bodies, library.bodies.len())
-            || !self.statics.cover(&program.statics, library.statics.len())
-            || !self.origins.cover(origins, 0)
-        {
+        if !self.tables.cover(library, program, origins) {
             return;
         }
         let mut prims = FxMap::default();
-        let mut members = HashSet::new();
         for entry in old.items.values() {
-            let input = &entry.input;
-            if let t::DeclKind::Impl(i) = &input.kind {
-                members.extend(i.members.iter().map(|(_, f)| input.path_of(*f).to_owned()));
-            }
             let Elaborated::Fn(f) = &entry.output else {
                 continue;
             };
@@ -358,21 +435,23 @@ impl ElaborationCache {
             program: program.clone(),
             origins: origins.clone(),
             prims,
-            members,
             entries,
+            names: None,
+            admission: None,
         });
     }
 
-    /// The program with the functions of this revision, when it differs
-    /// from the last one in run-time functions alone. None leaves the
-    /// revision to the ordinary reducer. An error is the reducer's first
-    /// one, since every function before it elaborates as before.
+    /// The program of this revision, by an edit of the last one. None
+    /// leaves the revision to the ordinary reducer. An error is the
+    /// reducer's first one, since every declaration before it elaborates as
+    /// before.
     pub(crate) fn replace(
         &mut self,
         st: &mut Store,
         base: &Env,
         library: &c::Program,
         checked: &proverb_types::Checked,
+        threads: usize,
         host: &mut entry::Host<'_>,
     ) -> Option<R<(c::Program, LayeredVec<FnOrigins>)>> {
         let old = self.previous.as_mut()?;
@@ -382,272 +461,521 @@ impl ElaborationCache {
         {
             return None;
         }
-        let edits = old.edits(assembly, base, &self.functions, edits)?;
-        let headers = old.declare(st, &edits);
-        let lowered = match old.lower(st, &edits.changed) {
+        let edits = old.edits(base, edits)?;
+        let mut changes = Changes::default();
+        let reach = old.reach(&edits, &mut changes)?;
+        let before = old.say(st, &edits, &reach);
+        let result = old.lower(st, &edits, &reach, &before, &mut changes, threads);
+        let result = match result {
+            Some(Ok(lowered)) => changes
+                .settle(&self.tables, old.assembly.as_ref()?)
+                .and_then(|()| old.admit(&mut changes))
+                .map(|()| Ok(lowered)),
+            failed => failed,
+        };
+        if result.is_some() {
+            self.streamed = 0;
+            self.early = 0;
+            self.environment_reused = reach.names.is_empty();
+            self.sparse = true;
+            let new = edits.changed.keys();
+            let new = new.filter(|&key| !old.items.contains_key(key)).count();
+            let all = old.items.len() - edits.gone.len() + new;
+            self.counts = (all - changes.lowered, changes.lowered);
+        }
+        let lowered = match result {
             Some(Ok(lowered)) => lowered,
             // Nothing of a failed revision becomes a parent of the next.
             failed => {
-                old.withdraw(headers);
+                let env = Arc::make_mut(&mut old.env);
+                env.withdraw(&reach.names);
+                env.restore(before);
                 return failed.map(|e| e.map(|_| unreachable!("a revision that failed")));
             }
         };
-        let declared = !headers.before.is_empty() || !headers.now.is_empty();
+        let complete = old
+            .assembly
+            .as_mut()?
+            .write(&mut self.tables, changes, host);
+        old.version = Some(checked.export_version());
+        // Core fills its own copy. Point updates detach only the relevant pages.
+        let assembly = old.assembly.as_ref()?;
+        let output = (assembly.program.clone(), assembly.origins.clone());
 
-        let mut shared = Shared::default();
-        for key in &edits.gone {
-            shared.replace(Some(function(&old.items[key].output)), None);
+        old.keep(&edits, lowered);
+        if !complete {
+            old.assembly = None;
         }
-        for new in &lowered {
-            let before = old.items.get(&new.edit.change.key);
-            let before = before.map(|entry| function(&entry.output));
-            shared.replace(before, Some(function(&new.item)));
+        old.tag = Arc::new(());
+        old.lineage = st.lineage();
+        Some(Ok(output))
+    }
+
+    /// Compare what `replace` left with a whole elaboration of the same
+    /// revision. A session chose the order of the rows, never what each is.
+    pub(crate) fn assert_revision(
+        &mut self,
+        env: &Env,
+        library: &c::Program,
+        mut program: c::Program,
+        mut origins: Vec<FnOrigins>,
+        edited: &(c::Program, LayeredVec<FnOrigins>),
+    ) {
+        let old = self.previous.as_ref().expect("a revision was replaced");
+        assert!(old.env.agrees(env), "an edit left another environment");
+        let (edited, edited_origins) = edited;
+        self.place_named(library, &mut program, &mut origins);
+        fn same_rows<T: Clone + PartialEq + std::fmt::Debug>(
+            whole: impl Iterator<Item = T>,
+            edited: impl Iterator<Item = T>,
+            key: impl Fn(&T) -> String,
+        ) {
+            let by_key = |rows: Vec<T>| -> BTreeMap<String, T> {
+                let len = rows.len();
+                let rows: BTreeMap<_, _> = rows.into_iter().map(|row| (key(&row), row)).collect();
+                assert_eq!(rows.len(), len, "each row has a key of its own");
+                rows
+            };
+            let (whole, edited) = (by_key(whole.collect()), by_key(edited.collect()));
+            for (key, row) in &whole {
+                assert_eq!(edited.get(key), Some(row), "an edit left another {key}");
+            }
+            for key in edited.keys() {
+                assert!(whole.contains_key(key), "an edit left {key}");
+            }
         }
-        let assembly = old.assembly.as_mut()?;
-        let program = &mut assembly.program;
-        let (mut unused, mut used) = (Vec::new(), Vec::new());
-        for (&name, &(by, sig)) in &shared.prims {
-            let calls = assembly.prims.entry(name.to_owned()).or_default();
+        same_rows(
+            program.impls.iter().cloned(),
+            edited.impls.iter().cloned(),
+            |row| format!("{row:?}"),
+        );
+        same_rows(
+            program.definitions.iter().cloned(),
+            edited.definitions.iter().cloned(),
+            |row| row.name.clone(),
+        );
+        let free = |row: &proverb_core::proof_kernel::Inductive| {
+            let mut row = row.clone();
+            row.after = None;
+            row
+        };
+        same_rows(
+            program.inductives.iter().map(free),
+            edited.inductives.iter().map(free),
+            |row| row.name.clone(),
+        );
+        program.impls = edited.impls.clone();
+        program.definitions = edited.definitions.clone();
+        program.inductives = edited.inductives.clone();
+        if program != *edited {
+            let rows = difference(&program, edited);
+            panic!("an edit left another program: {rows}");
+        }
+        assert!(
+            origins.iter().eq(edited_origins.iter()),
+            "an edit left other origins"
+        );
+    }
+}
+
+/// The first row of each table at which two programs differ.
+fn difference(whole: &c::Program, edited: &c::Program) -> String {
+    let mut out = String::new();
+    macro_rules! tables {
+        ($($table:ident),*) => {$(
+            let mut rows = whole.$table.iter().zip(edited.$table.iter());
+            if let Some((a, b)) = rows.find(|(a, b)| a != b) {
+                out += &format!("\n{}: {a:?}\nnot {b:?}", stringify!($table));
+            }
+            if whole.$table.len() != edited.$table.len() {
+                out += &format!(
+                    "\n{}: {} rows, not {}",
+                    stringify!($table),
+                    whole.$table.len(),
+                    edited.$table.len()
+                );
+            }
+        )*};
+    }
+    tables!(
+        structs, enums, traits, impls, fns, erased_fns, bodies, statics, bound, reserved
+    );
+    out
+}
+
+impl Tables {
+    /// Whether each row after the library's has a name of its own.
+    fn cover(
+        &self,
+        library: &c::Program,
+        program: &c::Program,
+        origins: &LayeredVec<FnOrigins>,
+    ) -> bool {
+        self.fns.cover(&program.fns, library.fns.len())
+            && self.bodies.cover(&program.bodies, library.bodies.len())
+            && (self.statics).cover(&program.statics, library.statics.len())
+            && (self.structs).cover(&program.structs, library.structs.len())
+            && self.enums.cover(&program.enums, library.enums.len())
+            && self.traits.cover(&program.traits, library.traits.len())
+            && self.impls.cover(&program.impls, library.impls.len())
+            && self.origins.cover(origins, 0)
+    }
+}
+
+impl Assembly {
+    /// Bring the program in line with an edit. False if the host refuses an
+    /// entry, so that the caller will reject the program.
+    fn write(&mut self, tables: &mut Tables, changes: Changes, host: &mut entry::Host<'_>) -> bool {
+        let program = &mut self.program;
+        let mut fns = changes.fns;
+        // Only a function that is declared otherwise can have another entry.
+        let mut callable: Vec<String> = fns.old.clone();
+        callable.extend(fns.now.iter().map(|(name, _)| name.clone()));
+        let come: Vec<String> = fns.now.iter().map(|(name, _)| name.clone()).collect();
+        for (name, (by, sig)) in changes.prims {
+            let calls = self.prims.entry(name.clone()).or_default();
             let before = std::mem::replace(
                 calls,
                 u32::try_from(i64::from(*calls) + by).expect("calls counted before"),
             );
             // The library's stand in its own rows.
-            let own = || library.fns.named(name).is_none();
+            let own = || self.library.fns.named(&name).is_none();
             match (before, *calls) {
                 (0, 1..) if own() => {
                     let sig = sig.expect("a primitive that a new body calls");
-                    used.push((name.to_owned(), sig.clone()));
+                    fns.now.push((name.clone(), (name, sig)));
                 }
-                (1.., 0) if own() => unused.push(name),
+                (1.., 0) if own() => fns.old.push(name),
                 _ => {}
             }
         }
-        self.statics
-            .revise(&mut program.statics, &shared.gone, shared.come);
-        let mut rows = used;
-        let headers_now = lowered.iter().filter(|new| new.edit.declared);
-        rows.extend(headers_now.map(|new| {
-            let f = function(&new.item);
-            (f.name.clone(), f.sig.clone())
-        }));
-        let mut left = unused;
-        left.extend(headers.before.iter().map(|(name, _)| name.as_str()));
-        self.functions.revise(&mut program.fns, &left, rows);
-        let bodies = lowered.iter().map(|new| {
-            let body = function(&new.item).body.as_ref();
-            body.expect("a function with a body").clone()
-        });
-        let left: Vec<_> = (headers.before.iter())
-            .map(|(name, _)| name.as_str())
+        tables.fns.revise(&mut program.fns, fns);
+        tables.bodies.revise(&mut program.bodies, changes.bodies);
+        tables.statics.revise(&mut program.statics, changes.statics);
+        tables.structs.revise(&mut program.structs, changes.structs);
+        tables.enums.revise(&mut program.enums, changes.enums);
+        tables.traits.revise(&mut program.traits, changes.traits);
+        tables.impls.revise(&mut program.impls, changes.impls);
+        tables.origins.revise(&mut self.origins, changes.origins);
+        if callable.is_empty() {
+            return true;
+        }
+
+        let mut old: Vec<_> = (callable.iter())
+            .filter_map(|function| self.entries.remove(function))
             .collect();
-        self.bodies
-            .revise(&mut program.bodies, &left, bodies.collect());
-        let origins = lowered.iter().map(|new| {
-            FnOrigins::of_function(
-                Some(new.edit.change.key),
-                &new.edit.change.tree,
-                function(&new.item),
-            )
-        });
-        self.origins
-            .revise(&mut assembly.origins, &left, origins.collect());
-
-        // Only a function that is declared otherwise can have another entry.
-        let mut complete = true;
-        if declared {
-            let names = left.iter().copied();
-            let mut old: Vec<_> = names.filter_map(|f| assembly.entries.remove(f)).collect();
-            let at = |name: &str| self.functions.of(&program.fns, name);
-            let functions = Functions::kept(program, &at);
-            let names = headers.now.iter().map(String::as_str);
-            let now = entry::entries(&functions, names, host);
-            complete = now.is_ok();
-            let (mut sigs, mut bodies) = (vec![], vec![]);
-            for (function, (name, sig, body)) in now.unwrap_or_default() {
-                old.extend(assembly.entries.insert(function, name.clone()));
-                sigs.push((name.clone(), sig));
-                bodies.push(Arc::new((name, body)));
-            }
-            let old: Vec<_> = old.iter().map(String::as_str).collect();
-            self.functions.revise(&mut program.fns, &old, sigs);
-            self.bodies.revise(&mut program.bodies, &old, bodies);
+        let at = |name: &str| tables.fns.of(&program.fns, name);
+        let functions = Functions::kept(program, &at);
+        let now = entry::entries(&functions, come.iter().map(String::as_str), host);
+        let complete = now.is_ok();
+        let mut sigs = Change::default();
+        let mut bodies = Change::default();
+        for (function, (name, sig, body)) in now.unwrap_or_default() {
+            old.retain(|old| *old != name);
+            self.entries.insert(function, name.clone());
+            sigs.now.push((name.clone(), (name.clone(), sig)));
+            bodies.now.push((name.clone(), Arc::new((name, body))));
         }
-        old.version = Some(checked.export_version());
-        // Core fills its own copy. Point updates detach only the relevant pages.
-        let output = (program.clone(), assembly.origins.clone());
-        if !complete {
-            old.assembly = None;
-        }
-
-        let fresh = lowered.len();
-        for key in &edits.gone {
-            old.items.remove(key);
-        }
-        for new in lowered {
-            let change = new.edit.change;
-            let entry = Entry {
-                // Functions stand after everything else, in any order.
-                position: usize::MAX,
-                header: Header::of(change),
-                input: change.tree.clone(),
-                output: new.item,
-                dependencies: new.dependencies,
-            };
-            old.items.insert(change.key, Box::new(entry));
-        }
-        old.tag = Arc::new(());
-        old.lineage = st.lineage();
-        self.streamed = 0;
-        self.early = 0;
-        self.environment_reused = !declared;
-        self.sparse = true;
-        self.counts = (old.items.len() - fresh, fresh);
-        Some(Ok(output))
-    }
-
-    /// Debug builds compare what `replace` left with a whole elaboration of
-    /// the same revision.
-    pub(crate) fn assert_environment(&self, env: &Env) {
-        let old = self.previous.as_ref().expect("a revision was replaced");
-        assert!(*old.env == *env, "an edit left another environment");
+        (sigs.old, bodies.old) = (old.clone(), old);
+        tables.fns.revise(&mut program.fns, sigs);
+        tables.bodies.revise(&mut program.bodies, bodies);
+        complete
     }
 }
 
+/// Whether a session follows edits of this declaration. What a language item
+/// says, every part of a program can depend on.
+fn followed(base: &Env, d: &t::TypedDecl) -> bool {
+    let item = match &d.kind {
+        t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => f.attrs.lang.is_some(),
+        _ => false,
+    };
+    let bound = |(path, lang): &(t::PathId, String)| {
+        bound_name(lang).is_none_or(|core| base.bound.get(d.path_of(*path)) == Some(&core))
+    };
+    !item && d.lang.is_none() && d.langs.iter().all(bound)
+}
+
 impl Snapshot {
-    /// The functions that differ, when their callers alone can tell.
-    fn edits<'a>(
-        &self,
-        assembly: &Assembly,
-        base: &Env,
-        places: &Places,
-        edits: proverb_types::Edits<'a>,
-    ) -> Option<Edits<'a>> {
-        let alone = |d: &t::TypedDecl| assembly.stands_alone(base, &self.env, d);
+    /// The declarations that differ, when a session can follow them all.
+    fn edits<'a>(&self, base: &Env, edits: proverb_types::Edits<'a>) -> Option<Edits<'a>> {
         // One that came since that revision was never in the program.
-        let mut gone = edits.gone;
-        gone.retain(|key| self.items.contains_key(key));
-        let mut leaving = HashSet::new();
-        for key in &gone {
-            let input = &*self.items[key].input;
-            if !alone(input) {
-                return None;
-            }
-            leaving.insert(path(input));
-        }
-        let mut changed = Vec::with_capacity(edits.changed.len());
-        for change in edits.changed {
-            let before = self.items.get(&change.key);
-            let end = change.end;
-            let same = before.is_some_and(|entry| {
-                entry.header.end == end && same_runtime_header(&entry.input, &change.tree, end)
+        let gone = edits.gone.into_iter();
+        let gone: HashSet<_> = gone.filter(|key| self.items.contains_key(key)).collect();
+        let mut declared = Vec::new();
+        for change in &edits.changed {
+            let same = self.items.get(&change.key).is_some_and(|entry| {
+                entry.header.end == change.end
+                    && same_runtime_header(&entry.input, &change.tree, change.end)
             });
             if !same {
-                if let Some(before) = before {
-                    if !alone(&before.input) {
-                        return None;
-                    }
-                    leaving.insert(path(&before.input));
-                }
-                // The name of a function that stands is not free.
-                let name = path(&change.tree);
-                if !alone(&change.tree) || places.0.contains_key(name) && !leaving.contains(name) {
-                    return None;
-                }
+                declared.push(change.key);
             }
-            changed.push(Edit {
-                change,
-                declared: !same,
-            });
         }
-        Some(Edits { gone, changed })
+        let trees = declared.iter().chain(&gone);
+        let old = trees.filter_map(|key| Some(&*self.items.get(key)?.input));
+        let new = edits.changed.iter().map(|change| &*change.tree);
+        if !old.chain(new).all(|d| followed(base, d)) {
+            return None;
+        }
+        Some(Edits {
+            gone,
+            changed: edits.changed.iter().map(|&c| (c.key, c)).collect(),
+            declared,
+        })
     }
 
-    /// Have the environment say what each function declares now. All of them
-    /// come before any body, which can call any of them.
-    fn declare(&mut self, st: &mut Store, edits: &Edits) -> Declared {
-        let declared = || edits.changed.iter().filter(|edit| edit.declared);
-        let env = Arc::make_mut(&mut self.env);
-        let before = (edits.gone.iter())
-            .chain(declared().map(|edit| &edit.change.key))
-            .filter_map(|key| {
-                let name = path(&self.items.get(key)?.input);
-                Some((name.to_owned(), env.withdraw(name)))
-            })
-            .collect();
-        let mut now = Vec::new();
-        let mut terms = false;
-        for edit in declared() {
-            let d = &*edit.change.tree;
-            let t::DeclKind::Fn(f) = &d.kind else {
-                unreachable!("only a run-time function stands alone");
-            };
-            env.declare(d, f);
-            terms |= env.describe(st, d, f);
-            now.push(path(d).to_owned());
+    /// What the edits reach through the headers of declarations, and which
+    /// rows go with those. None if the search has a part in one of them.
+    fn reach(&mut self, edits: &Edits, changes: &mut Changes) -> Option<Reach> {
+        let assembly = self.assembly.as_mut()?;
+        assembly.names.take_if(|names| names.outgrown());
+        let quiet = edits.declared.is_empty() && edits.gone.is_empty();
+        if !quiet {
+            let names = || Names::of(&self.items);
+            assembly.names.get_or_insert_with(names);
         }
+        if let Some(names) = &mut assembly.names {
+            names.learn(&self.items, edits.changed.values().copied());
+        }
+        let mut reach = Reach::default();
+        if let Some(names) = assembly.names.as_ref().filter(|_| !quiet) {
+            let trees = edits.trees(&self.items);
+            let old = edits.declared.iter().chain(&edits.gone);
+            let old: Vec<_> = old.filter_map(|key| trees.before(key)).collect();
+            let new = edits.declared.iter();
+            let new = new.filter_map(|key| Some((*key, trees.get(key)?)));
+            reach = names.reach(&trees, &old, &new.collect::<Vec<_>>());
+        }
+        let again: HashSet<&Identity> = reach.again.iter().collect();
+        for key in again.iter().copied().chain(&edits.gone) {
+            if let Some(entry) = self.items.get(key) {
+                let rows = entry.rows(&self.env, *key);
+                rows.unfilled.is_empty().then_some(())?;
+                rows.bound.is_empty().then_some(())?;
+                changes.leave(rows);
+            }
+        }
+        Some(reach)
+    }
+
+    /// Have the environment say what the declarations that the edits reach
+    /// say now. All of them come before any body, which can read any of
+    /// them. Gives what it said before.
+    fn say(&mut self, st: &mut Store, edits: &Edits, reach: &Reach) -> Withdrawn {
+        let env = Arc::make_mut(&mut self.env);
+        let before = env.withdraw(&reach.names);
+        if reach.again.is_empty() {
+            return before;
+        }
+        let trees = edits.trees(&self.items);
+        let again = reach.again.iter().filter_map(|key| trees.get(key));
+        let mut decls: Vec<_> = again.map(|tree| tree.decl.clone()).collect();
+        decls.sort_unstable_by_key(|d| (d.file, d.node.0));
+        let width = env.pointer_width;
+        let mut now = std::mem::replace(env, Env::empty(width)).source(&decls);
+        for name in &reach.names {
+            if let Some(opened) = now.source_logic.get_mut(name) {
+                *opened = reach.opens(name);
+            }
+        }
+        *env = now.with_inputs(st, &decls);
+        // Declarations are elaborated over the terms of their environment.
+        let terms = decls.iter().any(|d| match &d.kind {
+            t::DeclKind::Fn(f) => described(d, f),
+            kind => matches!(kind, t::DeclKind::Struct(_) | t::DeclKind::Enum(_)),
+        });
         if terms {
-            // Functions are elaborated over the terms of their environment.
             let sealed = std::mem::take(st).seal();
             *st = Store::over_sealed(sealed.clone());
             self.terms = Some(sealed);
         }
-        Declared { before, now }
+        before
     }
 
-    /// Undo [`Snapshot::declare`].
-    fn withdraw(&mut self, headers: Declared) {
-        if headers.before.is_empty() && headers.now.is_empty() {
-            return;
-        }
-        let env = Arc::make_mut(&mut self.env);
-        for name in headers.now {
-            env.withdraw(&name);
-        }
-        for (name, called) in headers.before {
-            env.restore(name, called);
-        }
-    }
-
-    /// Elaborate the functions that changed. None when one of them makes
-    /// more of the program differ than its own rows.
-    fn lower<'a>(&self, st: &mut Store, edits: &[Edit<'a>]) -> Option<R<Vec<Lowered<'a>>>> {
-        let mut all = Vec::with_capacity(edits.len());
-        for &edit in edits {
-            let base = self.terms.as_ref()?;
-            let (own, mut item, dependencies) =
-                match lower(base, &self.env, &edit.change.tree, None, true) {
-                    Ok(product) => product,
-                    Err(e) => return Some(Err(e)),
-                };
-            item.ids(&mut c::ids::Moved::new(&own, st));
-            let Elaborated::Fn(new) = &item else {
-                return None;
+    /// Elaborate what the edits reach, and find the rows that go and come
+    /// with it. None when the search has a part in one of them.
+    fn lower(
+        &self,
+        st: &mut Store,
+        edits: &Edits,
+        reach: &Reach,
+        before: &Withdrawn,
+        changes: &mut Changes,
+        threads: usize,
+    ) -> Option<R<Vec<Lowered>>> {
+        let assembly = self.assembly.as_ref()?;
+        let trees = edits.trees(&self.items);
+        let again: HashSet<&Identity> = reach.again.iter().collect();
+        // Those that only their bodies lead to.
+        let mut bodies: Vec<Identity> = (edits.changed.keys())
+            .filter(|key| !again.contains(key))
+            .copied()
+            .collect();
+        if let Some(names) = &assembly.names {
+            let same = |i: usize| {
+                let (name, said) = &before.said[i];
+                self.env.still_says(name, said)
             };
-            let own_rows = if edit.declared {
-                // An adapter, or a proof that a signature leaves to the
-                // search, is more than the rows of one function.
-                let plain = |f: &ElabFn| f.adapter.is_none() && f.sig_holes.is_empty();
-                let before = self.items.get(&edit.change.key);
-                plain(new) && before.is_none_or(|entry| plain(function(&entry.output)))
-            } else {
-                same_declaration(function(&self.items[&edit.change.key].output), new)
+            bodies.extend(names.bodies(&trees, reach, same));
+        }
+        bodies.sort_unstable();
+        bodies.dedup();
+        let mut signatures = FxMap::default();
+        for key in &bodies {
+            let Some(entry) = self.items.get(key) else {
+                continue;
             };
-            if !own_rows || new.body.is_none() {
+            let mut rows = entry.rows(&self.env, *key);
+            if !rows.bound.is_empty()
+                || rows.unfilled.definition.is_some()
+                || rows.unfilled.proposition.is_some()
+            {
                 return None;
             }
+            // Nothing that its signature says is another thing now, and the
+            // proofs that the search found for it are in the program.
+            let fns = std::mem::take(&mut rows.fns);
+            let holes = std::mem::take(&mut rows.unfilled.signature);
+            signatures.insert(*key, (fns, holes, rows.member.take()));
+            changes.leave(rows);
+        }
+
+        let mut keys: Vec<_> = reach.again.iter().chain(&bodies).copied().collect();
+        keys.sort_unstable_by_key(|key| trees.get(key).map(|tree| tree.site()));
+        let decls: Option<Vec<_>> = keys.iter().map(|key| Some(trees.get(key)?.decl)).collect();
+        let decls = decls?;
+        changes.lowered = decls.len();
+        let terms = self.terms.as_ref()?;
+        // A thread costs more than a few small functions.
+        let threads = if keys.len() < 8 { 1 } else { threads };
+        let products = proverb_resolve::in_parallel(keys.len(), threads, |i| {
+            lower(terms, &self.env, decls[i], None, true)
+        });
+        let mut all = Vec::with_capacity(keys.len());
+        let mut traits = Vec::new();
+        for ((key, tree), product) in keys.into_iter().zip(decls).zip(products) {
+            let (own, mut item, dependencies) = match product {
+                Ok(product) => product,
+                Err(e) => return Some(Err(e)),
+            };
+            item.ids(&mut c::ids::Moved::new(&own, st));
+            let mut rows = match Rows::of(&self.env, tree, Some(key), item.clone()) {
+                Ok(rows) => rows,
+                Err(e) => return Some(Err(e.in_file(tree.file))),
+            };
+            if let Some((fns, holes, member)) = signatures.remove(&key) {
+                if (&fns, &holes, &member) != (&rows.fns, &rows.unfilled.signature, &rows.member) {
+                    return None;
+                }
+                rows.fns.clear();
+                rows.unfilled.signature.clear();
+            }
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+                return None;
+            }
+            if let Some(member) = rows.member.take() {
+                changes.members.insert(path(tree).to_owned(), member);
+            }
+            traits.extend(rows.r#trait.take().map(|row| (row, tree)));
+            changes.come(rows);
             all.push(Lowered {
-                edit,
+                key,
+                tree: tree.clone(),
                 item,
                 dependencies,
             });
         }
+        for (mut row, tree) in traits {
+            rows::join(&mut row, tree, |member| changes.members.remove(member));
+            changes.traits.now.push((row.name.clone(), row));
+        }
+        // The models of run-time structs and enums.
+        let models = before.models().map(|i| i.name.clone());
+        changes.logic.extend(models);
+        for name in &reach.names {
+            let model = declared(&self.env.model_inductives, &model_name(name));
+            changes.now.inductives.extend(model.cloned());
+        }
         Some(Ok(all))
     }
+
+    /// Put the definitions and inductive types that come into the program,
+    /// each after what it uses. None if one needs itself.
+    fn admit(&mut self, changes: &mut Changes) -> Option<()> {
+        let old = std::mem::take(&mut changes.logic);
+        let now = std::mem::take(&mut changes.now);
+        if old.is_empty() && now.definitions.is_empty() && now.inductives.is_empty() {
+            return Some(());
+        }
+        let assembly = self.assembly.as_mut()?;
+        assembly.admission.take_if(|admission| admission.outgrown());
+        let (library, program) = (&assembly.library, &mut assembly.program);
+        let of = || Admission::of(library, program);
+        let mut admission = assembly.admission.take().unwrap_or_else(of);
+        let names =
+            (now.definitions.iter().map(|d| &d.name)).chain(now.inductives.iter().map(|i| &i.name));
+        let mut come = HashSet::new();
+        for name in names {
+            if !come.insert(name.as_str()) || admission.has(name) && !old.contains(name) {
+                return None;
+            }
+        }
+        let gone = old.iter().filter(|name| !come.contains(name.as_str()));
+        let gone: Vec<_> = gone.cloned().collect();
+        admission.revise(library, program, &gone, now).ok()?;
+        assembly.admission = Some(admission);
+        Some(())
+    }
+
+    /// Go on from this revision.
+    fn keep(&mut self, edits: &Edits, lowered: Vec<Lowered>) {
+        let mut names = self.assembly.as_mut().and_then(|a| a.names.as_mut());
+        let input = |entry: &Entry| entry.input.clone();
+        for key in edits.gone.iter().chain(&edits.declared) {
+            if let Some(names) = &mut names {
+                let old = self.items.get(key).map(|entry| input(entry));
+                let new = edits.changed.get(key).map(|change| &*change.tree);
+                names.commit(old.as_deref(), new);
+            }
+        }
+        for key in &edits.gone {
+            self.items.remove(key);
+        }
+        for new in lowered {
+            let header = match edits.changed.get(&new.key) {
+                Some(change) => Header::of(change),
+                None => self.items[&new.key].header.clone(),
+            };
+            let entry = Entry {
+                // It stands after everything else, in any order.
+                position: usize::MAX,
+                header,
+                input: new.tree,
+                output: new.item,
+                dependencies: new.dependencies,
+            };
+            self.items.insert(new.key, Box::new(entry));
+        }
+    }
+}
+
+impl Entry {
+    /// What the declaration gave its program, by the environment that it
+    /// was elaborated in.
+    fn rows(&self, env: &Env, key: Identity) -> Rows {
+        Rows::of(env, &self.input, Some(key), self.output.clone())
+            .unwrap_or_else(|_| unreachable!("the program has these rows"))
+    }
+}
+
+fn path(d: &t::TypedDecl) -> &str {
+    d.path_of(d.path)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::text_place;
     use super::*;
 
     #[test]
@@ -700,7 +1028,11 @@ mod tests {
             let rows = words(now)
                 .into_iter()
                 .map(|name| text_place(name, expected));
-            places.revise(&mut table, &words(gone), rows.collect());
+            let mut change = Change::default();
+            change.left(words(gone).into_iter().map(str::to_owned));
+            change.come(rows, |row| &row.name);
+            change.settle(&places, &table).expect("free names");
+            places.revise(&mut table, change);
             let names: Vec<_> = table.iter().skip(1).map(|row| row.name.as_str()).collect();
             assert_eq!(names, words(expected));
             for name in words(now) {

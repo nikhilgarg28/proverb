@@ -1,0 +1,193 @@
+//! What an elaboration view says under the name of a declaration. A session
+//! takes it back when the declaration, or one that its header names, is
+//! another one, and adds what the declaration says now.
+use super::*;
+use proverb_core::chapter13::lookup::Named;
+use std::collections::HashSet;
+
+/// Every table of [`Env`], by what its rows are filed under. A new table
+/// must be named here.
+macro_rules! said {
+    (
+        maps { $($map:ident: $value:ty,)+ }
+        sets { $($set:ident,)+ }
+        rest { $($rest:ident,)+ }
+    ) => {
+        /// All that a view says under one name.
+        pub(super) struct Said {
+            $($map: Option<$value>,)+
+            $($set: bool,)+
+        }
+
+        impl Env {
+            fn take(&mut self, name: &str) -> Said {
+                // what the maps and the sets do not hold: see `withdraw`
+                let Env { $($map: _,)+ $($set: _,)+ $($rest: _,)+ } = &*self;
+                Said {
+                    $($map: self.$map.remove(name),)+
+                    $($set: self.$set.remove(name),)+
+                }
+            }
+
+            fn put(&mut self, name: String, said: Said) {
+                $(if let Some(value) = said.$map {
+                    self.$map.insert(name.clone(), value);
+                })+
+                $(if said.$set {
+                    self.$set.insert(name.clone());
+                })+
+            }
+
+            /// Whether the maps and the sets say the same of a name as
+            /// before.
+            pub(super) fn still_says(&self, name: &str, said: &Said) -> bool {
+                $(self.$map.get(name) == said.$map.as_ref())&&+
+                    $(&& self.$set.contains(name) == said.$set)+
+            }
+        }
+    };
+}
+
+said! {
+    maps {
+        members: Member,
+        structs: StructFields,
+        enums: Vec<(String, usize)>,
+        logical_adts: LogicalAdt,
+        models: LogicalAdt,
+        logic_fns: LogicDef,
+        logic_types: LogicSignature,
+        gives: GiveCounts,
+        simple_supers: Vec<String>,
+        interfaces: Interface,
+        impl_members: BTreeMap<String, String>,
+        member_indices: Vec<String>,
+        param_indices: Vec<Option<ParamIndices>>,
+        dependent_results: (Vec<String>, c::Ty),
+        result_tuples: results::ResultTuple,
+        source_logic: bool,
+        law_calls: restate::Calls<c::TmTree>,
+        runtime_calls: restate::Calls<restate::Input>,
+        witnesses: (c::TmTree, Vec<c::TmTree>),
+        fn_proofs: (Vec<String>, Vec<c::TmTree>),
+        logic_generics: Vec<LogicGeneric>,
+        trait_assocs: Vec<String>,
+        copy_assocs: Vec<String>,
+        logical_assocs: Vec<String>,
+        logical_fields: Vec<(String, c::TmTree)>,
+        own_models: OwnModel,
+        props: props::PropInfo,
+    }
+    sets {
+        perms,
+        drop_fns,
+        accessors,
+        tuple_accessors,
+        unreachable_fns,
+        logic_decls,
+        restated,
+        own_model_fns,
+    }
+    // The ordered rows, and what only language items say, which no session
+    // follows.
+    rest {
+        pointer_width,
+        adts,
+        model_inductives,
+        pow_fn,
+        list_get,
+        fungible,
+        scope_trait,
+        scope_trait_mut,
+        bound,
+        exists,
+    }
+}
+
+/// The name of the model of a run-time struct or enum.
+pub(super) fn model_name(path: &str) -> String {
+    format!("{path}.model")
+}
+
+/// What a view said under some names.
+pub(super) struct Withdrawn {
+    pub said: Vec<(String, Said)>,
+    structs: Vec<c::StructDecl>,
+    enums: Vec<c::EnumDecl>,
+    models: Vec<proverb_core::proof_kernel::Inductive>,
+}
+
+impl Withdrawn {
+    /// The models of run-time structs and enums among them.
+    pub fn models(&self) -> impl Iterator<Item = &proverb_core::proof_kernel::Inductive> {
+        self.models.iter()
+    }
+}
+
+impl Env {
+    /// Take back all that the view says under these names, none of which a
+    /// library has.
+    pub(super) fn withdraw(&mut self, names: &[String]) -> Withdrawn {
+        fn rows<T: Named>(rows: &mut LayeredVec<T>, names: &HashSet<String>) -> Vec<T> {
+            let mut out = vec![];
+            if !names.is_empty() {
+                rows.retain(|row| {
+                    let stays = !names.contains(row.name());
+                    if !stays {
+                        out.push(row.clone());
+                    }
+                    stays
+                });
+            }
+            out
+        }
+        let mut structs = HashSet::new();
+        let mut enums = HashSet::new();
+        let mut models = HashSet::new();
+        let said = names.iter().map(|name| {
+            let said = self.take(name);
+            if said.models.is_some() {
+                models.insert(model_name(name));
+            }
+            if said.structs.is_some() {
+                structs.insert(name.clone());
+            }
+            if said.enums.is_some() {
+                enums.insert(name.clone());
+            }
+            (name.clone(), said)
+        });
+        Withdrawn {
+            said: said.collect(),
+            structs: rows(&mut self.adts.0, &structs),
+            enums: rows(&mut self.adts.1, &enums),
+            models: rows(&mut self.model_inductives, &models),
+        }
+    }
+
+    /// Say again what [`Env::withdraw`] took back.
+    pub(super) fn restore(&mut self, withdrawn: Withdrawn) {
+        for (name, said) in withdrawn.said {
+            self.put(name, said);
+        }
+        self.adts.0.extend(withdrawn.structs);
+        self.adts.1.extend(withdrawn.enums);
+        self.model_inductives.extend(withdrawn.models);
+    }
+
+    /// Whether two views say the same, whatever the order of their rows: a
+    /// session puts the row of a new declaration last.
+    pub(super) fn agrees(&self, other: &Env) -> bool {
+        fn ordered(env: &Env) -> Env {
+            fn by_name<T: Named>(rows: &mut LayeredVec<T>) {
+                rows.make_mut().sort_by(|a, b| a.name().cmp(b.name()));
+            }
+            let mut env = env.clone();
+            by_name(&mut env.adts.0);
+            by_name(&mut env.adts.1);
+            by_name(&mut env.model_inductives);
+            env
+        }
+        ordered(self) == ordered(other)
+    }
+}

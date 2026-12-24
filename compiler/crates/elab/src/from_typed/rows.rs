@@ -1,0 +1,186 @@
+//! What one declaration gives the tables of its program. Assembling a
+//! whole program and replacing the rows of an edit both start from this.
+use super::*;
+use proverb_core::proof_kernel::{Definition, Inductive};
+
+/// The rows of one declaration, in the order of its program's tables.
+#[derive(Default)]
+pub(super) struct Rows {
+    /// a contract's adapter stands before its function
+    pub fns: Vec<(String, c::FnSig)>,
+    pub bodies: Vec<c::SharedBody>,
+    pub statics: Vec<c::StaticDecl>,
+    pub structs: Vec<c::StructDecl>,
+    pub enums: Vec<c::EnumDecl>,
+    /// without the signatures of its members, which their own declarations
+    /// give
+    pub r#trait: Option<c::TraitDecl>,
+    /// what it gives its trait, as the declaration of a member
+    pub member: Option<Declared>,
+    /// under the path of the implementation, which has no other name
+    pub r#impl: Option<(String, c::Impl)>,
+    pub definitions: Vec<Definition>,
+    pub inductives: Vec<Inductive>,
+    pub bound: Vec<(String, c::BoundDecl)>,
+    pub origins: Vec<FnOrigins>,
+    /// the primitive operations that its body calls
+    pub prims: BTreeMap<String, c::FnSig>,
+    /// What needs the search before it is a row.
+    pub unfilled: Unfilled,
+}
+
+/// The parts of a declaration that leave proofs to the search.
+#[derive(Default)]
+pub(super) struct Unfilled {
+    pub definition: Option<Pending>,
+    pub proposition: Option<props::PendingProp>,
+    /// of the last signature among the rows
+    pub signature: Vec<holes::Hole>,
+}
+
+impl Unfilled {
+    pub fn is_empty(&self) -> bool {
+        self.definition.is_none() && self.proposition.is_none() && self.signature.is_empty()
+    }
+}
+
+/// A trait's member, by its declaration.
+#[derive(Clone, PartialEq)]
+pub(super) struct Declared {
+    /// with the receiver `Self` and the trait's parameters left free
+    pub sig: c::FnSig,
+    /// Whether it has a body: that body is the trait's default, a function
+    /// over `Self` and the trait's parameters (`core.check.trait`).
+    pub default: bool,
+}
+
+impl Rows {
+    pub fn of(
+        env: &Env,
+        d: &t::TypedDecl,
+        identity: Option<proverb_types::identity::Identity>,
+        elaborated: Elaborated,
+    ) -> R<Rows> {
+        let mut rows = Rows::default();
+        let path = d.path_of(d.path);
+        if let Some(m) = env.members.get(path)
+            && !env.logic_decls.contains(path)
+        {
+            let member = Declared::of(d, m, &elaborated)?;
+            let default = member.default;
+            rows.member = Some(member);
+            if !default {
+                return Ok(rows);
+            }
+        } else if let t::DeclKind::LogicFn(f) = &d.kind
+            && let Some(def) = env.logic_fns.get(path)
+        {
+            if let Some(adapter) = &def.adapter {
+                let lower = |term| {
+                    c::tree::lower_closed(term)
+                        .or_else(|_| unsupported(d.node, "a restated logical member"))
+                };
+                rows.definitions.push(Definition {
+                    name: restate::name(path),
+                    r#type: lower(&adapter.0)?,
+                    value: lower(&adapter.1)?,
+                    opaque_body: true,
+                });
+            }
+            rows.origins
+                .extend(FnOrigins::of_logic_fn(identity, d, f, def));
+        }
+        match elaborated {
+            Elaborated::Fn(f) => {
+                rows.origins.push(FnOrigins::of_function(identity, d, &f));
+                let ElabFn {
+                    adapter,
+                    name,
+                    sig,
+                    body,
+                    origins: _,
+                    prims,
+                    strings,
+                    sig_holes,
+                    unwritten: _,
+                } = *f;
+                rows.prims = prims;
+                let texts = strings.iter().map(|(name, value)| text_place(name, value));
+                rows.statics.extend(texts);
+                if let Some(pair) = adapter {
+                    let restate::Adapter { sig, body, origins } = *pair;
+                    rows.fns.push((origins.name.clone(), sig));
+                    rows.bodies.push(Arc::new((origins.name, body)));
+                }
+                rows.bodies.extend(body);
+                rows.unfilled.signature = sig_holes;
+                rows.fns.push((name, sig));
+            }
+            Elaborated::Static(s) => rows.statics.push(s),
+            Elaborated::Struct(s) => rows.structs.push(s),
+            Elaborated::Enum(e) => rows.enums.push(e),
+            Elaborated::Trait(t, interface) => {
+                rows.r#trait = Some(t);
+                rows.inductives.extend(interface);
+            }
+            Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
+            Elaborated::Definitions(ds) => rows.definitions.extend(ds),
+            Elaborated::Pending(def) => rows.unfilled.definition = Some(*def),
+            Elaborated::Inductive(i) => rows.inductives.push(i),
+            Elaborated::Prop(prop) => rows.unfilled.proposition = Some(*prop),
+            Elaborated::Bound(b) => rows.bound = b,
+            Elaborated::Nothing => {}
+        }
+        Ok(rows)
+    }
+}
+
+impl Declared {
+    fn of(d: &t::TypedDecl, m: &Member, elaborated: &Elaborated) -> R<Declared> {
+        let Elaborated::Fn(f) = elaborated else {
+            return unsupported(d.node, "this kind of trait member");
+        };
+        if !f.sig_holes.is_empty() {
+            return unsupported(
+                d.node,
+                "a trait member whose contract leaves proofs to find",
+            );
+        }
+        let mut sig = f.sig.clone();
+        if sig.type_params.len() < m.trait_arity {
+            return unsupported(d.node, "a trait member without its trait's types");
+        }
+        sig.type_params.drain(..m.trait_arity);
+        // the trait's indices are the trait's binders, not the member's
+        // (`core.check.trait`)
+        if sig.generic.len() < m.trait_indices {
+            return unsupported(d.node, "a trait member without its trait's indices");
+        }
+        sig.generic.drain(..m.trait_indices);
+        Ok(Declared {
+            sig,
+            default: f.body.is_some(),
+        })
+    }
+}
+
+/// Complete a trait with what the declarations of its members give it.
+pub(super) fn join(
+    row: &mut c::TraitDecl,
+    d: &t::TypedDecl,
+    mut member: impl FnMut(&str) -> Option<Declared>,
+) {
+    let t::DeclKind::Trait(tr) = &d.kind else {
+        unreachable!("only a trait declaration elaborates to a trait");
+    };
+    debug_assert_eq!(row.name, d.path_of(d.path));
+    for (name, path) in &tr.members {
+        let path = d.path_of(*path);
+        if let Some(Declared { sig, default }) = member(path) {
+            row.members.push((name.clone(), sig));
+            if default {
+                row.defaults.push((name.clone(), path.to_owned()));
+            }
+        }
+    }
+}

@@ -1,15 +1,17 @@
 //! Retain raw per-declaration products. Linking trait members, admitting
 //! definitions, solving signature holes and checking bodies all happen
 //! after this point, including on a hit.
-use super::{Bindings, Elaborated, Env, R, c, elaborate_with_reads, t};
+use super::{Bindings, Elaborated, Env, MODEL, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
 use proverb_types::{identity::Identities, replay::BodyInputs, typed_out::SignatureEnd};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod admission;
 mod assembly;
-use assembly::{Assembly, Places};
+mod names;
+use assembly::{Assembly, Tables};
 
 #[derive(Default)]
 pub struct ElaborationCache {
@@ -19,10 +21,7 @@ pub struct ElaborationCache {
     streamed: usize,
     early: usize,
     environment_reused: bool,
-    functions: Places,
-    bodies: Places,
-    statics: Places,
-    origins: Places,
+    tables: Tables,
 }
 
 impl ElaborationCache {
@@ -669,17 +668,15 @@ pub(super) fn deliver(
         Ok(())
     };
     advance(st, None, if count == 0 { decls.len() } else { index(0) })?;
-    if count != 0 {
-        // Deferred jobs need the same immutable terms as early jobs.
-        // Retained products already published into st are not inputs.
-        let shared = terms.clone().unwrap_or_else(|| {
-            let base = std::mem::take(st).seal();
-            *st = Store::over_sealed(base.clone());
-            base
-        });
-        if client.is_some() {
-            terms = Some(shared.clone());
-        }
+    // Deferred jobs need the same immutable terms as early jobs, and so does
+    // an edit of this revision, also when every declaration was known.
+    // Retained products already published into st are not inputs.
+    if terms.is_none() && (count != 0 || client.is_some()) {
+        let base = std::mem::take(st).seal();
+        *st = Store::over_sealed(base.clone());
+        terms = Some(base);
+    }
+    if let Some(shared) = terms.clone().filter(|_| count != 0) {
         let locate = |identity: &[u8; 32], offset| positions.get(identity, offset);
         schedule.ordered_indexed(
             count,
@@ -721,7 +718,7 @@ pub(super) fn deliver(
             version: None,
             tag: Arc::new(()),
             lineage: st.lineage(),
-            terms,
+            terms: terms.filter(|_| base.is_some()),
             env,
             base,
             items: next,

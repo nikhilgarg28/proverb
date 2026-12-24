@@ -380,7 +380,7 @@ pub fn chapter13_revision(
 ) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
     let checked = checked.into();
     if let Some(live) = cache.as_deref_mut()
-        && let Some(output) = live.replace(st, std_env, library, &checked, host)
+        && let Some(output) = live.replace(st, std_env, library, &checked, schedule.threads, host)
     {
         if cfg!(debug_assertions) {
             assert_replaced(
@@ -440,15 +440,9 @@ fn assert_replaced(
     let env = std_env.clone().source(&own).with_inputs(st, &own);
     let whole = after_with_workers(st, &env, &own, library, schedule, Some(&identities), None);
     match (whole, output) {
-        (Ok((mut program, mut origins)), Ok((replaced, places))) => {
-            live.assert_environment(&env);
+        (Ok((mut program, origins)), Ok(edited)) => {
             let _ = crate::entry::add(&mut program, library.fns.len(), host);
-            live.place(library, &mut program, &mut origins);
-            assert!(program == *replaced, "an edit left another program");
-            assert!(
-                origins.iter().eq(places.iter()),
-                "an edit left other origins"
-            );
+            live.assert_revision(&env, library, program, origins, edited);
         }
         (Err(_), Err(_)) => {}
         (whole, _) => panic!("an edit left another verdict: {:?}", whole.err()),

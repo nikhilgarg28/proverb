@@ -122,6 +122,31 @@ impl Definitions {
     pub fn push(&mut self, d: Definition) {
         self.0.push(DefinitionRef::owned(d))
     }
+    pub fn get(&self, i: usize) -> Option<&Definition> {
+        self.0.get(i).map(AsRef::as_ref)
+    }
+    pub fn name(&self, i: usize) -> &str {
+        self.0[i].name()
+    }
+    /// Put a definition at a place of its own or after all others.
+    pub fn set(&mut self, i: usize, d: Definition) {
+        self.put(i, DefinitionRef::owned(d))
+    }
+    /// The same with one of another list, whose terms both share.
+    pub fn set_from(&mut self, i: usize, from: &Self, j: usize) {
+        self.put(i, from.0[j].clone())
+    }
+    fn put(&mut self, i: usize, d: DefinitionRef) {
+        match i < self.len() {
+            true => self.0.set(i, d),
+            false => self.0.push(d),
+        }
+    }
+    pub fn truncate(&mut self, len: usize) {
+        while self.len() > len {
+            self.0.swap_remove(self.len() - 1);
+        }
+    }
     pub fn swap_remove(&mut self, i: usize) -> Definition {
         self.0.swap_remove(i).into_owned()
     }

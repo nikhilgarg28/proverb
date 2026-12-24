@@ -77,6 +77,10 @@ impl<V: Clone + DeserializeOwned> Table<V> {
     pub(super) fn insert(&mut self, key: String, value: V) {
         self.local.insert(key, value);
     }
+    /// Take back an entry that no stored image holds.
+    pub(super) fn remove(&mut self, key: &str) -> Option<V> {
+        self.local.remove(key)
+    }
     pub(super) fn extend(&mut self, values: impl IntoIterator<Item = (String, V)>) {
         self.local.extend(values);
     }
