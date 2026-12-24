@@ -258,7 +258,7 @@ impl TargetCache {
         resolved: &proverb_resolve::Resolved,
     ) {
         if let Some(bodies) = self.resident(state) {
-            bodies.advance(resolved);
+            bodies.advance(resolved, crate::pipeline::is_generated);
             self.prior = Some(std::mem::take(bodies));
         }
     }

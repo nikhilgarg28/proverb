@@ -40,7 +40,7 @@ impl Rounds<'_> {
         self.spent += start.elapsed();
         self.reused &= reused;
         if resolved.errors() == 0 {
-            self.live.bodies.advance(&resolved);
+            (self.live.bodies).advance(&resolved, callbacks::is_generated);
         }
         resolved
     }

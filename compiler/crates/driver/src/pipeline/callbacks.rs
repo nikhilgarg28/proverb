@@ -746,6 +746,11 @@ const GENERATED: [&str; 5] = [
     "ProverbPointer",
 ];
 
+/// Whether a type has a generated name, where no source crowds them.
+pub(crate) fn is_generated(name: &str) -> bool {
+    GENERATED.iter().any(|kind| name.starts_with(kind))
+}
+
 /// Whether a source writes something that a generated name has to avoid.
 /// Such a name depends on everything in its package.
 pub(super) fn crowds(text: &str) -> bool {

@@ -7,6 +7,7 @@ mod reports;
 mod selection;
 mod sources;
 use crate::{build_options::Options, timings::Timings};
+pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
 use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks};
 pub(crate) use per_file::PerFile;

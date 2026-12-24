@@ -13,7 +13,7 @@ use crate::identity::{Identities, Identity};
 use crate::keys::Key;
 use crate::record::Dep;
 use crate::replay::{Declarations, Export, Place, ResidentBodies, Revisions};
-use crate::revise::{Changes, Declared};
+use crate::revise::{Changes, Declared, IsGenerated};
 use crate::ty::FastMap;
 use crate::typed_out::{Header, Unsupported};
 use crate::{FnId, Job, Snapshot};
@@ -32,6 +32,9 @@ pub(crate) struct Unchecked {
     /// Those that read something that is another now, if only its place.
     /// What the check of one read may still say the same.
     pub readers: Vec<Reader>,
+    /// Those of them for which it is more than implementations of generated
+    /// types that came or went.
+    pub reached: FastSet<Job>,
     /// The functions that are gone, with the calls that they made.
     pub gone: Vec<Gone>,
     /// What everything that is gone was filed under.
@@ -133,7 +136,7 @@ impl ResidentBodies {
     /// Take what this keeps on to the next revision, as far as that can be
     /// told without checking any function. Drops the tables that cannot
     /// follow; what each function's check read is still there then.
-    pub fn advance(&mut self, resolved: &Resolved) {
+    pub fn advance(&mut self, resolved: &Resolved, is_generated: IsGenerated) {
         let source = resolved.body_revision();
         let current = |base: &Snapshot| source.is_some_and(|source| source.same(&base.source));
         if self.snapshot.as_ref().is_some_and(current) {
@@ -166,7 +169,10 @@ impl ResidentBodies {
                 let movement = source.movement().filter(|_| !stays);
                 self.enter(&mut saved, &mut base, pending, bodies, movement, resolved)
             }
-            None => self.follow(&mut saved, &mut base, pending, source, resolved),
+            None => {
+                let (saved, base) = (&mut saved, &mut base);
+                self.follow(saved, base, pending, source, resolved, is_generated)
+            }
         };
         if next.is_none() {
             self.namespace = None;
@@ -223,6 +229,7 @@ impl ResidentBodies {
         mut unchecked: Unchecked,
         source: &BodyRevision,
         resolved: &Resolved,
+        is_generated: IsGenerated,
     ) -> Option<Unchecked> {
         let world = &resolved.world;
         let edit = source.declarations_since(&base.source)?;
@@ -361,6 +368,7 @@ impl ResidentBodies {
             files: &files,
             collect,
             gone,
+            is_generated,
         };
         let revised = sigs.revise(
             &changes,
@@ -387,24 +395,33 @@ impl ResidentBodies {
             declared(identities.of(f.file, f.node)?);
         }
         filed.values().for_each(|id| declared(*id));
-        for set in &revised.sets {
-            let key = |id| identities.item(world, id);
-            // One of a type or a trait that is gone has no reader left.
-            match *set {
-                Dep::ImplsOf(id) if world.items.get(id.0 as usize).is_some() => {
-                    keys.push(Key::ImplsOf(key(id)?));
+        let key = |id| identities.item(world, id);
+        let add = |keys: &mut Vec<Key>, sets: &[Dep]| {
+            for set in sets {
+                // One of a type or a trait that is gone has no reader left.
+                match *set {
+                    Dep::ImplsOf(id) if world.items.get(id.0 as usize).is_some() => {
+                        keys.push(Key::ImplsOf(key(id)?));
+                    }
+                    Dep::ImplsOfTrait(id) if world.items.get(id.0 as usize).is_some() => {
+                        keys.push(Key::ImplsOfTrait(key(id)?));
+                    }
+                    _ => {}
                 }
-                Dep::ImplsOfTrait(id) if world.items.get(id.0 as usize).is_some() => {
-                    keys.push(Key::ImplsOfTrait(key(id)?));
-                }
-                _ => {}
             }
-        }
-        keys.sort_unstable();
-        keys.dedup();
-        let readers: FastSet<Reader> = (keys.iter())
-            .flat_map(|key| index.of(*key).iter().copied())
-            .collect();
+            keys.sort_unstable();
+            keys.dedup();
+            Some(())
+        };
+        add(&mut keys, &revised.sets)?;
+        let mut readers = FastSet::default();
+        readers.extend(keys.iter().flat_map(|key| index.of(*key)));
+        unchecked
+            .reached
+            .extend(readers.iter().map(|reader: &Reader| reader.job));
+        keys.clear();
+        add(&mut keys, &revised.generated)?;
+        readers.extend(keys.iter().flat_map(|key| index.of(*key)));
 
         // The tables by number, with nothing yet of the new declarations.
         unchecked.declared = true;

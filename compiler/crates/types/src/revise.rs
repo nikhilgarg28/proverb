@@ -185,7 +185,12 @@ pub(crate) struct Changes<'a> {
     /// Those to collect again, or for the first time.
     pub collect: Vec<Declared>,
     pub gone: Vec<Declared>,
+    pub is_generated: IsGenerated,
 }
+
+/// Whether a name is one that expansion gives to a type of its own. Only
+/// what one function expands to can name such a type.
+pub type IsGenerated = fn(&str) -> bool;
 
 /// What became of the numbered rows.
 #[derive(Default)]
@@ -199,6 +204,34 @@ pub(crate) struct Revised {
     pub gone_impls: Vec<((FileId, u32), ImplId)>,
     /// the sets of implementations that hold one that is another now
     pub sets: Vec<Dep>,
+    /// those of these sets that are only so for implementations of
+    /// generated types
+    pub generated: Vec<Dep>,
+}
+
+impl Revised {
+    fn reaches(&mut self, sets: impl Iterator<Item = Dep>, generated: bool) {
+        let to = if generated {
+            &mut self.generated
+        } else {
+            &mut self.sets
+        };
+        to.extend(sets);
+    }
+
+    fn settle(&mut self) {
+        for sets in [&mut self.sets, &mut self.generated] {
+            sets.sort_unstable();
+            sets.dedup();
+        }
+        let known = &self.sets;
+        self.generated.retain(|set| !known.contains(set));
+    }
+
+    /// All these sets.
+    pub fn sets(&self) -> impl Iterator<Item = Dep> + '_ {
+        self.sets.iter().chain(&self.generated).copied()
+    }
 }
 
 /// The numbers of the functions and implementations that some declarations
@@ -346,13 +379,18 @@ impl Sigs {
         };
         let had_equalities = impl_equalities(self);
 
+        let generated = |sigs: &Self, i: usize| {
+            let receiver = sigs.impls.unrecorded()[i].self_ty;
+            matches!(sigs.interner.global_kind(receiver), Kind::Adt(id, _)
+                if (changes.is_generated)(&sigs.adts.unrecorded()[&id].name))
+        };
         // Everything that finds an implementation reads its old row.
         for id in old.impls.values() {
             let i = id.0 as usize;
             if self.impls.unrecorded()[i].derived {
                 return None;
             }
-            revised.sets.extend(self.sets_of(i));
+            revised.reaches(self.sets_of(i), generated(self, i));
             self.unindex_impl(i);
         }
         let heads = Arc::make_mut(&mut self.short_heads);
@@ -429,18 +467,17 @@ impl Sigs {
         let impls: Vec<_> = pending.impls.clone();
         for &i in &impls {
             self.index_impl(i);
-            revised.sets.extend(self.sets_of(i));
+            revised.reaches(self.sets_of(i), generated(self, i));
         }
         if (!old.impls.is_empty() || !impls.is_empty()) && impl_equalities(self) != had_equalities {
             return None;
         }
-        revised.sets.sort_unstable();
-        revised.sets.dedup();
+        revised.settle();
 
         let functions_only = pending.impls.is_empty()
             && pending.adts.is_empty()
             && pending.traits.is_empty()
-            && revised.sets.is_empty()
+            && revised.sets().next().is_none()
             && !changes
                 .gone
                 .iter()
@@ -458,8 +495,8 @@ impl Sigs {
 
         // The reports on these, and on those that asked for an
         // implementation where the answer can be another now.
-        if !revised.sets.is_empty() {
-            let sets = revised.sets.iter().copied().chain([Dep::Whole]);
+        if revised.sets().next().is_some() {
+            let sets = revised.sets().chain([Dep::Whole]);
             for row in self.report_reads.of(sets) {
                 let lives = match row {
                     Row::Function(i) => self.fns.lives(i),

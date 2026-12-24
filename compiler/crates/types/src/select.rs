@@ -101,7 +101,8 @@ impl ResidentBodies {
     }
 
     /// The declarations that no check has seen yet as they are, or that read
-    /// something which is another now.
+    /// something which is another now, other than implementations of
+    /// generated types.
     pub fn reached(&self, resolved: &Resolved) -> Option<Vec<(FileId, u32)>> {
         let (saved, base, unchecked) = self.tables(resolved)?;
         let sigs = &saved.sigs;
@@ -116,6 +117,7 @@ impl ResidentBodies {
             base.incremental.locations.clone(),
         );
         let readers = unchecked.readers.iter();
+        let readers = readers.filter(|reader| unchecked.reached.contains(&reader.job));
         let readers = readers.filter(|reader| !self.holds(&current, reader));
         let jobs = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
         let site = |job| match job {
