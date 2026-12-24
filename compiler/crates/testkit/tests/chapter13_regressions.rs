@@ -57,6 +57,64 @@ fn every_part_of_a_long_conjunction_is_known() {
     }
 }
 
+/// A tuple's type reads the value of a local that is not a parameter
+/// (`types.tuple.dependent`), so its proof is checked against that value:
+/// a false one is refused, wherever the local was given it. A local with
+/// no value where the tuple is made has none to read.
+#[test]
+fn a_tuple_type_reads_the_value_of_the_local_it_names() {
+    let program = |body: &str| {
+        format!(
+            "fn f(x: u64, y: u64, c: bool, p: @(x === y)) -> u64 {{ {body} low }} fn main() {{}}"
+        )
+    };
+    let pair = "let (low, h): (low: u64, @(low === high)) =";
+    for body in [
+        format!("let high = y; {pair} (x, p);"),
+        format!("let high: u64; {pair} {{ high = y; (x, p) }};"),
+        format!("let high: u64; {pair} {{ let k = x; {{ high = y; (k, p) }} }};"),
+        format!("let high: u64; {pair} {{ high = y; if c {{ (x, p) }} else {{ (y, _) }} }};"),
+    ] {
+        expect_accepted(&program(&body));
+    }
+    for (body, code) in [
+        (format!("let high = 7; {pair} (x, p);"), "P0200"),
+        (format!("let high = 7; {pair} (x, _);"), "P0312"),
+        (
+            format!("let high: u64; {pair} {{ high = 7; (x, _) }};"),
+            "P0312",
+        ),
+        (format!("let mut high = y; {pair} (x, p);"), "P0268"),
+        (format!("let high: u64; {pair} (x, p); high = y;"), "P0310"),
+        (
+            format!(
+                "let high: u64; {pair} if c {{ high = y; (x, p) }} else {{ high = x; (x, _) }};"
+            ),
+            "P0300",
+        ),
+    ] {
+        expect_source_error(&program(&body), code);
+    }
+}
+
+/// A proof written for a tuple's component or a struct's field that proves
+/// something else is a mismatch in the program, as it is for a `let`.
+#[test]
+fn a_component_proved_by_another_fact_is_a_mismatch() {
+    let given = "x: u64, y: u64, z: u64, p: @(x === y)";
+    for program in [
+        format!("fn f({given}) {{ let h: @(x === z) = p; }}"),
+        format!("fn f({given}) {{ let (low, h): (low: u64, @(low === z)) = (x, p); }}"),
+        format!("fn f({given}) -> (low: u64, @(low === z)) {{ (x, p) }}"),
+        format!(
+            "struct S {{ low: u64, z: u64, h: @(low === z) }}
+             fn f({given}) {{ let s = S {{ low: x, z, h: p }}; }}"
+        ),
+    ] {
+        expect_source_error(&format!("{program} fn main() {{}}"), "P0200");
+    }
+}
+
 /// Decision 1 (`logic.decide`): a condition in logic is a `bool`. 026921's
 /// `if n === 0` is rejected with a fix-it; its migration `decide!(n === 0)`
 /// checks, and each branch knows the decision. A proposition with no
@@ -3242,63 +3300,5 @@ fn a_recursive_call_finds_its_proof_arguments() {
                 expect_source_error(&program, "P0312");
             }
         }
-    }
-}
-
-/// A tuple's type reads the value of a local that is not a parameter
-/// (`types.tuple.dependent`), so its proof is checked against that value:
-/// a false one is refused, wherever the local was given it. A local with
-/// no value where the tuple is made has none to read.
-#[test]
-fn a_tuple_type_reads_the_value_of_the_local_it_names() {
-    let program = |body: &str| {
-        format!(
-            "fn f(x: u64, y: u64, c: bool, p: @(x === y)) -> u64 {{ {body} low }} fn main() {{}}"
-        )
-    };
-    let pair = "let (low, h): (low: u64, @(low === high)) =";
-    for body in [
-        format!("let high = y; {pair} (x, p);"),
-        format!("let high: u64; {pair} {{ high = y; (x, p) }};"),
-        format!("let high: u64; {pair} {{ let k = x; {{ high = y; (k, p) }} }};"),
-        format!("let high: u64; {pair} {{ high = y; if c {{ (x, p) }} else {{ (y, _) }} }};"),
-    ] {
-        expect_accepted(&program(&body));
-    }
-    for (body, code) in [
-        (format!("let high = 7; {pair} (x, p);"), "P0200"),
-        (format!("let high = 7; {pair} (x, _);"), "P0312"),
-        (
-            format!("let high: u64; {pair} {{ high = 7; (x, _) }};"),
-            "P0312",
-        ),
-        (format!("let mut high = y; {pair} (x, p);"), "P0268"),
-        (format!("let high: u64; {pair} (x, p); high = y;"), "P0310"),
-        (
-            format!(
-                "let high: u64; {pair} if c {{ high = y; (x, p) }} else {{ high = x; (x, _) }};"
-            ),
-            "P0300",
-        ),
-    ] {
-        expect_source_error(&program(&body), code);
-    }
-}
-
-/// A proof written for a tuple's component or a struct's field that proves
-/// something else is a mismatch in the program, as it is for a `let`.
-#[test]
-fn a_component_proved_by_another_fact_is_a_mismatch() {
-    let given = "x: u64, y: u64, z: u64, p: @(x === y)";
-    for program in [
-        format!("fn f({given}) {{ let h: @(x === z) = p; }}"),
-        format!("fn f({given}) {{ let (low, h): (low: u64, @(low === z)) = (x, p); }}"),
-        format!("fn f({given}) -> (low: u64, @(low === z)) {{ (x, p) }}"),
-        format!(
-            "struct S {{ low: u64, z: u64, h: @(low === z) }}
-             fn f({given}) {{ let s = S {{ low: x, z, h: p }}; }}"
-        ),
-    ] {
-        expect_source_error(&format!("{program} fn main() {{}}"), "P0200");
     }
 }
