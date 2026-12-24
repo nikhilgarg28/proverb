@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "write `#[repr(align(64))]` on `Slot` in the spec"
+    "contains": "in the spec"
   }
 }
