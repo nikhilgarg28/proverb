@@ -44,7 +44,7 @@ use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::Store;
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -680,56 +680,13 @@ impl<'a> Proof<'a> {
         self.close(st, body)
     }
 
-    /// `body` under the `let`s of the rows it uses, each after those it
-    /// uses.
+    /// `body` under the `let`s of the rows it uses. A row can only mention
+    /// earlier rows.
     fn close(self, st: &mut Store, body: Tm) -> Option<Tm> {
-        // A row can only mention earlier rows. Mark the transitive
-        // dependencies before assigning indices, so discarded rows leave
-        // no gaps. Never walk a growing nest of lets.
-        let names: Vec<Sym> = (0..self.rows.len())
-            .map(|i| st.sym(&self.name(i)))
-            .collect();
-        let ids: FxMap<Sym, usize> = names.iter().enumerate().map(|(i, x)| (*x, i)).collect();
-        let mut marked = Marked {
-            ids: &ids,
-            used: vec![false; names.len()],
-            seen: FxMap::default(),
-        };
-        marked.mark(st, body);
-        for (i, (ty, value)) in self.rows.iter().enumerate().rev() {
-            if marked.used[i] {
-                marked.mark(st, *ty);
-                marked.mark(st, *value);
-            }
-        }
-        let defs: Vec<_> = (0..self.rows.len())
-            .filter(|i| marked.used[*i])
-            .map(|i| (self.name(i), self.rows[i].0, self.rows[i].1))
+        let defs: Vec<_> = (self.rows.iter().enumerate())
+            .map(|(i, &(ty, value))| (self.name(i), ty, value))
             .collect();
         term::lets(st, body, &defs)
-    }
-}
-
-/// The rows that terms mention by name.
-struct Marked<'a> {
-    ids: &'a FxMap<Sym, usize>,
-    used: Vec<bool>,
-    seen: FxMap<Tm, ()>,
-}
-
-impl Marked<'_> {
-    fn mark(&mut self, st: &Store, t: Tm) {
-        if !st.info(t.0).has_var() || self.seen.insert(t, ()).is_some() {
-            return;
-        }
-        // a case analysis also has the shape of its type among its parts
-        if c::terms::is_tm(st, t.0)
-            && let View::Var { x } = st.tm_view(t)
-            && let Some(&i) = self.ids.get(&x)
-        {
-            self.used[i] = true;
-        }
-        st.children(t.0, &mut |c| self.mark(st, Tm::from(c)));
     }
 }
 
@@ -2270,39 +2227,6 @@ mod tests {
         );
         let (last, expected) = (id(st, &row(4)), id(st, &expected));
         assert_eq!(p.close(st, last), Some(expected));
-    }
-
-    #[test]
-    fn a_row_named_in_a_case_analysis_or_its_shape_is_marked() {
-        let st = &mut c::new_store();
-        let names = ["scrutinee", "shape", "arm"];
-        let ids = (names.iter().enumerate())
-            .map(|(i, x)| (st.sym(x), i))
-            .collect();
-        let shape = c::ShapeTree::Enum {
-            name: "E".into(),
-            variants: vec![(
-                "E::A".into(),
-                c::ShapeTree::Scalar {
-                    r#type: Box::new(var("shape")),
-                },
-            )],
-        };
-        let t = c::TmTree::Cases {
-            s: shape,
-            t: Box::new(var("scrutinee")),
-            r: Box::new(lam(nat_ty(), nat_ty())),
-            u: 1,
-            arms: vec![var("arm")],
-        };
-        let t = id(st, &t);
-        let mut marked = super::Marked {
-            ids: &ids,
-            used: vec![false; 3],
-            seen: Default::default(),
-        };
-        marked.mark(st, t);
-        assert_eq!(marked.used, [true; 3]);
     }
 
     #[test]
