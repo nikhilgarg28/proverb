@@ -1,0 +1,16 @@
+{
+  "question": "Is the old statement `rewrite t => u by h;` rejected, with what to write instead?",
+  "spec": [
+    "syntax.lex.rewrite"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn moved(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(b))) -> @(p(a)) {\n    rewrite a => b by e;\n    h\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`rewrite` is no longer a statement: use `g.substitute()`"
+  }
+}

@@ -6,43 +6,28 @@
 //! `needs`, the conditions of the `if`s around it) are a context the
 //! search reads, and writes the proof found in place of the `let`.
 
-use super::search;
+use super::{laws, quotient, search, term};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::Why;
+use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
 
-// The IDs belong to elaboration. Keep procedure choice in the identity
-// of a pending proof so a change to `by` also invalidates retained fills.
-// The checker treats IDs solely as keys and checks every returned term.
-// Current values and ordinary holes use the first range.
+// The IDs belong to elaboration. The checker treats them solely as keys
+// and checks every returned term. Current values and ordinary holes use
+// the first range. A hole that a strategy fills is applied to its request
+// (`super::strategy::request`).
 pub(super) const LIMIT: u32 = 1 << 30;
-pub(super) fn request(id: u32, procedure: Option<proverb_typed::Procedure>) -> u32 {
-    use proverb_typed::Procedure::*;
-    id | match procedure {
-        None => 0,
-        Some(Compute) => LIMIT,
-        Some(Linear) => 2 * LIMIT,
-    }
-}
 
 /// A written proof met along the rewrites in force (`logic.rewrite.compare`):
 /// its hole is filled from that proof alone, which a marker fact names
 /// ([`super::search::WRITTEN_FACT`]).
 pub(super) fn written_proof(id: u32) -> u32 {
-    id | (3 * LIMIT)
+    id | LIMIT
 }
 
 pub(super) fn is_written(id: u32) -> bool {
-    id / LIMIT == 3
-}
-
-pub(super) fn procedure(id: u32) -> Option<proverb_typed::Procedure> {
-    use proverb_typed::Procedure::*;
-    match id / LIMIT {
-        1 => Some(Compute),
-        2 => Some(Linear),
-        _ => None,
-    }
+    id >= LIMIT
 }
 
 /// A hole of a logic fn's body: its id and the node that leaves it.
@@ -54,55 +39,196 @@ pub struct Hole {
     pub callee: String,
 }
 
-/// `let h : goal := ?id in h`, the form of a hole whose type is `goal`.
-pub(super) fn written(goal: c::TmTree, id: u32) -> c::TmTree {
+/// `let h : goal := hole in h`, the form of a hole whose type is `goal`.
+pub(super) fn written(goal: c::TmTree, hole: c::TmTree) -> c::TmTree {
     c::TmTree::LetE {
         ty: Box::new(goal),
-        value: Box::new(c::TmTree::Hole { id }),
+        value: Box::new(hole),
         body: Box::new(c::TmTree::Bound { i: 0 }),
     }
 }
 
-/// Whether `t`, under `d` of its own binders, names a binder outside it.
-/// Reads the term in place and stops at the first one.
-pub(super) fn has_loose(t: &c::TmTree, d: u32) -> bool {
-    use c::TmTree as T;
-    let here = |t: &T| has_loose(t, d);
+/// `t` as [`written`] writes it: the hole's id, its goal, and the hole with
+/// its request.
+pub(super) fn as_written(t: &c::TmTree) -> Option<(u32, &c::TmTree, &c::TmTree)> {
     match t {
-        T::Bound { i } => *i >= d,
-        T::ShapeTy { s } => shape_has_loose(s, d),
-        T::App { f, a } => here(f) || here(a),
-        T::Lam { domain, body } | T::Pi { domain, body } => here(domain) || has_loose(body, d + 1),
-        T::LetE { ty, value, body } => here(ty) || here(value) || has_loose(body, d + 1),
-        T::Field { t, .. } | T::IsBool { t, .. } => here(t),
-        T::SetField { t, v, .. } => here(t) || here(v),
-        T::Record { s, values } | T::Variant { s, values, .. } => {
-            shape_has_loose(s, d) || values.iter().any(here)
+        c::TmTree::LetE { ty, value, body } if **body == (c::TmTree::Bound { i: 0 }) => {
+            Some((value.hole()?, ty, value))
         }
-        T::Cases { s, t, r, arms, .. } => {
-            shape_has_loose(s, d) || here(t) || here(r) || arms.iter().any(here)
-        }
-        T::Model { t, r } => here(t) || here(r),
-        T::Var { .. }
-        | T::Const { .. }
-        | T::Nat { .. }
-        | T::Sort { .. }
-        | T::Unrepresented { .. }
-        | T::Hole { .. }
-        | T::Now { .. } => false,
+        _ => None,
     }
 }
 
-/// [`has_loose`] of the types in a shape, at the depths [`map_shape`]
-/// gives them.
-fn shape_has_loose(s: &c::ShapeTree, d: u32) -> bool {
-    match s {
-        c::ShapeTree::Scalar { r#type: t } | c::ShapeTree::Proof { prop: t } => has_loose(t, d),
-        c::ShapeTree::Record { fields, .. } => fields
-            .iter()
-            .zip(d..)
-            .any(|((_, s), d)| shape_has_loose(s, d)),
-        c::ShapeTree::Enum { variants, .. } => variants.iter().any(|(_, s)| shape_has_loose(s, d)),
+/// [`as_written`] of a term of the store.
+pub(super) fn hole_at(st: &Store, t: c::Tm) -> Option<(u32, c::Tm, c::Tm)> {
+    match st.tm_view(t) {
+        View::LetE { ty, value, body } if st.tm_view(body) == (View::Bound { i: 0 }) => {
+            Some((c::terms::hole(st, value)?, ty, value))
+        }
+        _ => None,
+    }
+}
+
+/// The proofs that the signature of a logic fn leaves to find
+/// (`logic.prove.strategy`). Each becomes a definition of its own over
+/// what is in scope where it stands, and the signature names that. So a
+/// caller reads a signature with its proofs, and they are found once.
+pub(super) struct SignatureProofs<'a> {
+    pub path: &'a str,
+    /// The generic binders, which are variables in a signature.
+    pub generic: &'a [(String, c::TmTree)],
+    pub found: Vec<SignatureProof>,
+}
+
+/// `name : ty := value`, the generic binders still variables in both.
+pub(super) struct SignatureProof {
+    pub name: String,
+    pub ty: c::TmTree,
+    pub value: c::TmTree,
+    pub hole: Hole,
+    /// How many binders it is over besides the generic ones.
+    pub arity: usize,
+}
+
+const SIGNATURE_PROOF: &str = ".proof";
+
+/// The logic fn whose signature the definition `name` is a proof of, or
+/// itself.
+pub(super) fn signature_of(name: &str) -> &str {
+    match name.rsplit_once(SIGNATURE_PROOF) {
+        Some((path, n)) if n.bytes().all(|b| b.is_ascii_digit()) => path,
+        _ => name,
+    }
+}
+
+impl SignatureProofs<'_> {
+    /// `t`, a type in the signature under binders of the types `scope`,
+    /// with each of its `holes` named, there and in `openings`.
+    pub fn name(
+        &mut self,
+        t: c::TmTree,
+        scope: &[c::TmTree],
+        holes: &[Hole],
+        openings: &mut [super::opening::Opening],
+    ) -> c::TmTree {
+        if holes.is_empty() {
+            return t;
+        }
+        let mut named = std::collections::BTreeMap::new();
+        let mut scope = scope.to_vec();
+        let t = self.named(&t, &mut scope, holes, &mut named);
+        for o in openings {
+            let terms = [&mut o.call, &mut o.body, &mut o.proof].into_iter();
+            for t in terms.chain(&mut o.ty) {
+                *t = map_written(t, &mut vec![], &mut |id, _, _, _| named.get(&id).cloned());
+            }
+        }
+        t
+    }
+
+    fn named(
+        &mut self,
+        t: &c::TmTree,
+        scope: &mut Vec<c::TmTree>,
+        holes: &[Hole],
+        named: &mut std::collections::BTreeMap<u32, c::TmTree>,
+    ) -> c::TmTree {
+        map_written(t, scope, &mut |id, goal, hole, scope| {
+            if let Some(t) = named.get(&id) {
+                return Some(t.clone());
+            }
+            let of = holes.iter().find(|h| h.id == id)?.clone();
+            let goal = self.named(goal, scope, holes, named);
+            let name = format!("{}{SIGNATURE_PROOF}{}", self.path, self.found.len());
+            let binders = || scope.iter().rev().cloned();
+            self.found.push(SignatureProof {
+                ty: binders().fold(goal.clone(), |t, d| c::tree::pi(d, t)),
+                value: binders().fold(written(goal, hole.clone()), |t, d| c::tree::lam(d, t)),
+                name: name.clone(),
+                hole: of,
+                arity: scope.len(),
+            });
+            let generic = self.generic.iter().map(|(x, _)| c::tree::var(x));
+            let scope = (0..scope.len() as u32).rev();
+            let args = generic.chain(scope.map(|i| c::TmTree::Bound { i }));
+            let t = c::tree::apps(c::tree::c(&name, &[]), args);
+            named.insert(id, t.clone());
+            Some(t)
+        })
+    }
+}
+
+/// What [`map_written`] puts for a hole: its id, its goal and the hole with
+/// its request, under binders of these types.
+type PutFor<'f> =
+    dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<c::TmTree>) -> Option<c::TmTree> + 'f;
+
+/// `t`, under binders of the types `scope`, with what `f` puts for each
+/// hole [`written`] there.
+fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) -> c::TmTree {
+    if let Some((id, goal, hole)) = as_written(t)
+        && let Some(t) = f(id, goal, hole, scope)
+    {
+        return t;
+    }
+    let mut under = |ty: &c::TmTree, body: &c::TmTree, scope: &mut Vec<c::TmTree>| {
+        let ty = map_written(ty, scope, f);
+        scope.push(ty.clone());
+        let body = map_written(body, scope, f);
+        scope.pop();
+        (Box::new(ty), Box::new(body))
+    };
+    match t {
+        c::TmTree::App { f: g, a } => c::TmTree::App {
+            f: Box::new(map_written(g, scope, f)),
+            a: Box::new(map_written(a, scope, f)),
+        },
+        c::TmTree::Lam { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Lam { domain, body }
+        }
+        c::TmTree::Pi { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Pi { domain, body }
+        }
+        c::TmTree::LetE { ty, value, body } => {
+            let (ty, body) = under(ty, body, scope);
+            let value = Box::new(map_written(value, scope, f));
+            c::TmTree::LetE { ty, value, body }
+        }
+        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
+            t: Box::new(map_written(t, scope, f)),
+            value: *value,
+        },
+        _ => t.clone(),
+    }
+}
+
+/// The names of the constants in the requests of `t`'s holes: what their
+/// strategies name and run.
+pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![t];
+    while let Some(t) = todo.pop() {
+        match as_written(t) {
+            Some((_, goal, hole)) => {
+                out.extend(constants(hole));
+                todo.push(goal);
+            }
+            None => parts(t, &mut todo),
+        }
+    }
+    out
+}
+
+/// `hole` under the id `id`, with the same request.
+pub(super) fn renumbered(hole: &c::TmTree, id: u32) -> c::TmTree {
+    match hole {
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: Box::new(renumbered(f, id)),
+            a: a.clone(),
+        },
+        _ => c::TmTree::Hole { id },
     }
 }
 
@@ -275,16 +401,44 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
     })
 }
 
+/// The body `t` of `vs.len()` binders with their variables replaced by
+/// `vs`, the outermost binder's first: [`instantiate`] for each binder in
+/// turn, in one pass over `t`.
+fn instantiate_all(t: &c::TmTree, vs: &[&c::TmTree]) -> c::TmTree {
+    let n = vs.len() as u32;
+    map_free(t, 0, &|j, d| match j.checked_sub(n) {
+        None => shift(vs[(n - 1 - j) as usize], d),
+        Some(j) => c::TmTree::Bound { i: j + d },
+    })
+}
+
+/// The type `ty` and the value `value` of a definition at its first
+/// arguments `args`. None where it has fewer binders.
+pub(super) fn instantiate_prefix(
+    ty: &c::TmTree,
+    value: &c::TmTree,
+    args: &[&c::TmTree],
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (mut cod, mut inner) = (ty, value);
+    for _ in args {
+        let (c::TmTree::Pi { body: c, .. }, c::TmTree::Lam { body: b, .. }) = (cod, inner) else {
+            return None;
+        };
+        (cod, inner) = (c, b);
+    }
+    Some((instantiate_all(cod, args), instantiate_all(inner, args)))
+}
+
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it.
+    /// No proof of it is found.
     Unproved {
         /// The hole's.
         id: u32,
         /// The context it stands in.
         l: Vec<(String, c::LogicalTy)>,
-        /// Why, where the program can do something about it.
-        why: Option<String>,
+        /// Why, where there is more to say than that.
+        why: Option<Why>,
     },
     /// The walk meets a form it does not look under.
     Form,
@@ -296,12 +450,12 @@ pub(super) enum Unfilled {
 pub(super) fn fill(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
-    t: &c::TmTree,
+    t: c::Tm,
     parameters: &[String],
-) -> Result<c::TmTree, Unfilled> {
+) -> Result<c::Tm, Unfilled> {
     let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
     walk.parameters = parameters;
-    walk.term(t)
+    walk.term(st, t)
 }
 
 /// The term `t` with its holes filled in the logical context `l`.
@@ -309,8 +463,8 @@ pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-) -> Result<c::TmTree, Unfilled> {
+    t: c::Tm,
+) -> Result<c::Tm, Unfilled> {
     fill_with(&super::FactSearch, k, st, l, t)
 }
 
@@ -319,37 +473,9 @@ pub(super) fn fill_with(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-) -> Result<c::TmTree, Unfilled> {
-    Walk::new(search, k, st, l, t).term(t)
-}
-
-/// Puts each node of `t` that a hole stands in into `holed`; whether `t`
-/// is one.
-fn mark(t: &c::TmTree, holed: &mut std::collections::HashSet<*const c::TmTree>) -> bool {
-    let mut all = |ts: &[&c::TmTree]| ts.iter().fold(false, |any, t| mark(t, holed) | any);
-    let found = match t {
-        c::TmTree::App { f, a } => all(&[f, a]),
-        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => all(&[domain, body]),
-        c::TmTree::LetE { ty, value, body } => all(&[ty, value, body]),
-        c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => all(&[t]),
-        c::TmTree::SetField { t, v, .. } => all(&[t, v]),
-        c::TmTree::Model { t, r } => all(&[t, r]),
-        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
-            all(&values.iter().collect::<Vec<_>>());
-            !t.holes().is_empty()
-        }
-        c::TmTree::Cases { t: of, r, arms, .. } => {
-            all(&[of, r]);
-            all(&arms.iter().collect::<Vec<_>>());
-            !t.holes().is_empty()
-        }
-        _ => !t.holes().is_empty(),
-    };
-    if found {
-        holed.insert(t);
-    }
-    found
+    t: c::Tm,
+) -> Result<c::Tm, Unfilled> {
+    Walk::new(search, k, st, l, t).term(st, t)
 }
 
 /// The walk of a definition's value. It leaves the variables of the binders
@@ -359,23 +485,20 @@ fn mark(t: &c::TmTree, holed: &mut std::collections::HashSet<*const c::TmTree>) 
 struct Walk<'a, 'p> {
     search: &'a search::ProofSearch,
     k: &'a c::kernel::Kernel<'p>,
-    st: &'a mut Store,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
-    /// The law entries of the first entries of `l` ([`super::laws::entries`]),
+    /// The law entries of the first entries of `l` ([`laws::entries`]),
     /// read when a hole first needs them.
-    laws: Vec<Vec<super::laws::Entry>>,
+    laws: Vec<Vec<laws::Entry>>,
     /// The names in `l` of the binders the walk is under, outermost first.
     names: Vec<String>,
-    /// The nodes of the term the walk began at that a hole stands in.
-    holed: std::collections::HashSet<*const c::TmTree>,
-    /// Whether that term names a `Nat` quotient at all.
+    /// Whether the term the walk began at names a `Nat` quotient at all.
     divides: bool,
     /// The `Nat` quotients written in the term the walk began at and in
     /// each binder's body it has opened on the way to where it stands, its
     /// variables named locals: they give their facts to a hole
     /// ([`Walk::solve`]).
-    open: Vec<Vec<(c::TmTree, c::TmTree)>>,
+    open: Vec<Vec<(c::Tm, c::Tm)>>,
     /// The program's names of the binders the walk opens next, while it
     /// is among the parameters of a definition.
     parameters: &'a [String],
@@ -387,172 +510,119 @@ impl<'a, 'p> Walk<'a, 'p> {
     fn new(
         search: &'a search::ProofSearch,
         k: &'a c::kernel::Kernel<'p>,
-        st: &'a mut Store,
+        st: &mut Store,
         l: &[(String, c::LogicalTy)],
-        t: &c::TmTree,
+        t: c::Tm,
     ) -> Self {
-        let mut holed = std::collections::HashSet::new();
-        mark(t, &mut holed);
         let mut walk = Self {
             search,
             k,
-            st,
             l: l.to_vec(),
             fresh: 0,
             laws: vec![],
             names: vec![],
-            holed,
-            divides: t.any_const(&mut |name| matches!(name, "Nat.mod" | "Nat.div")),
+            divides: st.info(t.0).has_hole() && quotient::divides(st, t),
             open: vec![],
             parameters: &[],
             written: vec![],
         };
-        walk.read_quotients(t);
+        walk.read_quotients(st, t);
         walk
     }
 
     /// `t`, written under the binders the walk is under, its variables of
     /// them named.
-    fn opened(&self, t: &c::TmTree) -> c::TmTree {
-        let n = self.names.len();
-        map_free(t, 0, &|j, d| match n.checked_sub(j as usize + 1) {
-            Some(at) => c::TmTree::Var {
-                x: self.names[at].clone(),
-            },
-            None => c::TmTree::Bound {
-                i: j - n as u32 + d,
-            },
-        })
+    fn opened(&self, st: &mut Store, t: c::Tm) -> c::Tm {
+        term::open(st, t, &self.names)
     }
 
     /// Reads the quotients of `t`, where the walk stands, for the holes in it.
-    fn read_quotients(&mut self, t: &c::TmTree) {
+    fn read_quotients(&mut self, st: &mut Store, t: c::Tm) {
         let found = if self.divides {
-            super::logic::quotients(&self.opened(t))
+            let t = self.opened(st, t);
+            quotient::quotients(st, t)
         } else {
             vec![]
         };
         self.open.push(found);
     }
 
-    fn term(&mut self, t: &c::TmTree) -> Result<c::TmTree, Unfilled> {
-        if !self.holed.contains(&std::ptr::from_ref(t)) {
-            return Ok(t.clone());
+    fn term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
+        if !st.info(t.0).has_hole() {
+            return Ok(t);
         }
-        let go = |w: &mut Self, t: &c::TmTree| w.term(t).map(Box::new);
-        Ok(match t {
-            c::TmTree::LetE { ty, value, body }
-                if matches!(**value, c::TmTree::Hole { .. })
-                    && matches!(**body, c::TmTree::Bound { i: 0 }) =>
-            {
-                let c::TmTree::Hole { id } = **value else {
-                    unreachable!()
-                };
-                let goal = self.term(ty)?;
-                let goal = self.opened(&goal);
-                let proof = self.solve(id, goal)?;
-                return super::binding::under(proof, &self.names).ok_or(Unfilled::Form);
+        if let Some((id, goal, hole)) = hole_at(st, t) {
+            let goal = self.term(st, goal)?;
+            let (hole, goal) = (self.opened(st, hole), self.opened(st, goal));
+            let proof = self
+                .solve(st, id, hole, goal)
+                .map_err(|why| Unfilled::Unproved {
+                    id,
+                    l: std::mem::take(&mut self.l),
+                    why,
+                })?;
+            return term::under(st, proof, &self.names).ok_or(Unfilled::Form);
+        }
+        match st.tm_view(t) {
+            View::LetE { ty, value, body } => {
+                let ty = self.term(st, ty)?;
+                let value = self.term(st, value)?;
+                let body = self.under(st, ty, Some(value), body)?;
+                Ok(mk::let_e(st, ty, value, body))
             }
-            c::TmTree::Lam { domain, body } => {
+            View::Lam { domain, body } => {
                 // a binder inside the domain is not a parameter
                 let parameters = std::mem::take(&mut self.parameters);
-                let domain = self.term(domain)?;
+                let domain = self.term(st, domain)?;
                 if let Some((name, rest)) = parameters.split_first() {
                     self.written.push((self.local(), name.clone()));
                     self.parameters = rest;
                 }
-                let body = self.under(&domain, body)?;
-                c::TmTree::Lam {
-                    domain: Box::new(domain),
-                    body: Box::new(body),
-                }
+                let body = self.under(st, domain, None, body)?;
+                Ok(mk::lam(st, domain, body))
             }
-            c::TmTree::Pi { domain, body } => {
-                let domain = self.term(domain)?;
-                let body = self.under(&domain, body)?;
-                c::TmTree::Pi {
-                    domain: Box::new(domain),
-                    body: Box::new(body),
-                }
+            View::Pi { domain, body } => {
+                let domain = self.term(st, domain)?;
+                let body = self.under(st, domain, None, body)?;
+                Ok(mk::pi(st, domain, body))
             }
-            c::TmTree::LetE { ty, value, body } => {
-                let ty = self.term(ty)?;
-                let value = go(self, value)?;
-                let body = self.under_let(&ty, &value, body)?;
-                c::TmTree::LetE {
-                    ty: Box::new(ty),
-                    value,
-                    body: Box::new(body),
-                }
-            }
-            c::TmTree::App { f, a } => c::TmTree::App {
-                f: go(self, f)?,
-                a: go(self, a)?,
-            },
-            c::TmTree::Field { t, f } => c::TmTree::Field {
-                t: go(self, t)?,
-                f: f.clone(),
-            },
-            c::TmTree::SetField { t, f, v } => c::TmTree::SetField {
-                t: go(self, t)?,
-                f: f.clone(),
-                v: go(self, v)?,
-            },
-            c::TmTree::Record { s, values } => c::TmTree::Record {
-                s: s.clone(),
-                values: self.all(values)?,
-            },
-            c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-                s: s.clone(),
-                v: v.clone(),
-                values: self.all(values)?,
-            },
-            c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
-                t: go(self, t)?,
-                value: *value,
-            },
-            c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
-                s: s.clone(),
-                t: go(self, t)?,
-                r: go(self, r)?,
-                u: *u,
-                arms: self.all(arms)?,
-            },
-            c::TmTree::Model { t, r } => c::TmTree::Model {
-                t: go(self, t)?,
-                r: go(self, r)?,
-            },
-            c::TmTree::Now { .. } if !self.names.is_empty() => return Err(Unfilled::Form),
-            _ => t.clone(),
-        })
+            View::Now { .. } if !self.names.is_empty() => Err(Unfilled::Form),
+            _ => c::terms::map_children(st, t, &mut |st, t, _| self.term(st, t)),
+        }
     }
 
     /// A proof of `goal` where the walk stands. Each `Nat` quotient `a % m`
     /// or `a / m` written in the term around the hole, of no variable bound
     /// below where the walk stands, gives its facts (`r < m` for a positive
-    /// `m`, and `a = q * m + r`) as it does in a body
-    /// ([`super::logic::quotients`]): they join the context the search
-    /// reads, each bound by a `let` around the proof found.
-    fn solve(&mut self, id: u32, goal: c::TmTree) -> Result<c::TmTree, Unfilled> {
+    /// `m`, and `a = q * m + r`) as it does in a body: they join the
+    /// context the search reads, each bound by a `let` around the proof
+    /// found.
+    fn solve(
+        &mut self,
+        st: &mut Store,
+        id: u32,
+        hole: c::Tm,
+        goal: c::Tm,
+    ) -> Result<c::Tm, Option<Why>> {
         // `rewrite x => unfold!(f(y));` asks for `x === u` with `u` the body
         // of `x`: true by conversion, so it needs none of the facts below
         if !is_written(id)
-            && procedure(id).is_none()
-            && let Some(("Eq", _, args)) = search::spine(&goal)
-            && let [c::TmTree::Sort { u: 0 }, _, _] = args.as_slice()
-            && let Some(proof) = search::reflexivity(self.k, self.st, &self.l, &goal)
+            && matches!(st.tm_view(hole), View::Hole { .. })
+            && let Some((_, [ty, ..])) = term::eq_at(st, goal)
+            && matches!(st.tm_view(ty), View::Sort { u: 0 })
+            && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
         {
             return Ok(proof);
         }
-        let mut pairs = vec![];
+        let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
         for q in self.open.iter().flatten() {
-            if !pairs.contains(&q) {
-                pairs.push(q);
+            if !pairs.contains(q) {
+                pairs.push(*q);
             }
         }
         let mut facts = vec![];
         for (a, m) in pairs {
-            for (prop, proof) in super::logic::quotient_gives(a, m) {
+            for (prop, proof) in quotient::gives(st, a, m) {
                 let x = format!("$q{}", self.fresh);
                 self.fresh += 1;
                 facts.push((x, prop, proof));
@@ -561,85 +631,57 @@ impl<'a, 'p> Walk<'a, 'p> {
         // each law of each relation's dictionary in scope, named
         // (`logic.hole.laws`)
         for (x, a) in &self.l[self.laws.len()..] {
-            self.laws.push(super::laws::entries(self.k, self.st, x, a));
+            self.laws.push(laws::entries(self.k, st, x, a));
         }
         facts.extend(self.laws.iter().flatten().cloned());
-        facts.extend(super::laws::concrete_entries(
-            self.k, self.st, &self.l, &goal,
-        ));
+        facts.extend(laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
-        for (x, prop, _) in &facts {
-            l.push((x.clone(), search::prop(self.st, prop)));
-        }
-        let goal = search::prop(self.st, &goal);
-        self.search
-            .solution(id, self.k, self.st, &l, &goal)
-            .and_then(|proof| super::binding::lets(proof, facts))
-            .ok_or_else(|| {
-                let split = self.search.split_needed(id, self.k, self.st, &l, &goal);
-                Unfilled::Unproved {
-                    id,
-                    l: std::mem::take(&mut self.l),
-                    why: split.map(|h| search::split_advice(&h, &self.written)),
-                }
+        l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
+        let goal = search::prop(goal);
+        let found = self.search.solution(id, hole, self.k, st, &l, &goal);
+        found
+            .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
+            .map_err(|why| {
+                why.or_else(|| self.search.why(id, self.k, st, &l, &goal, &self.written))
             })
     }
 
-    fn all(&mut self, ts: &[c::TmTree]) -> Result<Vec<c::TmTree>, Unfilled> {
-        ts.iter().map(|t| self.term(t)).collect()
-    }
-
-    /// The body of a binder of type `domain`, its variable a named local
-    /// while the walk is under it.
-    fn under(&mut self, domain: &c::TmTree, body: &c::TmTree) -> Result<c::TmTree, Unfilled> {
-        if !self.holed.contains(&std::ptr::from_ref(body)) {
-            return Ok(body.clone());
-        }
-        let domain = self.opened(domain);
-        let domain = search::prop(self.st, &domain);
-        self.open_binder(domain, body)
-    }
-
-    /// The body of `let x: ty = value;`, its variable a named local that
-    /// keeps its value (`core.ctx`), as Core checks the body.
-    fn under_let(
+    /// The body of a binder of type `ty`, its variable a named local while
+    /// the walk is under it, which keeps the `value` a `let` gives it
+    /// (`core.ctx`), as where Core checks the body.
+    fn under(
         &mut self,
-        ty: &c::TmTree,
-        value: &c::TmTree,
-        body: &c::TmTree,
-    ) -> Result<c::TmTree, Unfilled> {
-        if !self.holed.contains(&std::ptr::from_ref(body)) {
-            return Ok(body.clone());
+        st: &mut Store,
+        ty: c::Tm,
+        value: Option<c::Tm>,
+        body: c::Tm,
+    ) -> Result<c::Tm, Unfilled> {
+        if !st.info(body.0).has_hole() {
+            return Ok(body);
         }
-        let (ty, value) = (self.opened(ty), self.opened(value));
-        let defined = c::LogicalTy::Defined {
-            r#type: std::sync::Arc::new(search::prop(self.st, &ty)),
-            value: c::tree::id(self.st, &value),
-        };
-        self.open_binder(defined, body)
-    }
-
-    /// The name the next binder's variable gets.
-    fn local(&self) -> String {
-        format!("$b{}", self.fresh)
-    }
-
-    fn open_binder(
-        &mut self,
-        domain: c::LogicalTy,
-        body: &c::TmTree,
-    ) -> Result<c::TmTree, Unfilled> {
+        let mut domain = search::prop(self.opened(st, ty));
+        if let Some(value) = value {
+            domain = c::LogicalTy::Defined {
+                r#type: std::sync::Arc::new(domain),
+                value: self.opened(st, value),
+            };
+        }
         let x = self.local();
         self.fresh += 1;
         self.l.push((x.clone(), domain));
         self.names.push(x);
-        self.read_quotients(body);
-        let filled = self.term(body);
+        self.read_quotients(st, body);
+        let filled = self.term(st, body);
         self.open.pop();
         self.names.pop();
         self.l.pop();
         self.laws.truncate(self.l.len());
         filled
+    }
+
+    /// The name the next binder's variable gets.
+    fn local(&self) -> String {
+        format!("$b{}", self.fresh)
     }
 }
 
@@ -732,4 +774,62 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
         false
     });
     out
+}
+
+/// Push the terms directly in `t`. A shape in it is a type, which has no
+/// hole.
+fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
+    match t {
+        c::TmTree::App { f, a } => out.extend([&**f, &**a]),
+        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+            out.extend([&**domain, &**body])
+        }
+        c::TmTree::LetE { ty, value, body } => out.extend([&**ty, &**value, &**body]),
+        c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => out.push(t),
+        c::TmTree::SetField { t, v, .. } => out.extend([&**t, &**v]),
+        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => out.extend(values),
+        c::TmTree::Cases { t, r, arms, .. } => {
+            out.extend([&**t, &**r]);
+            out.extend(arms);
+        }
+        c::TmTree::Model { t, r } => out.extend([&**t, &**r]),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c::tree::{app, bound, lam, pi, var};
+
+    #[test]
+    fn a_prefix_is_instantiated_as_its_binders_are_one_by_one() {
+        // the arguments name binders around the call, and the body names
+        // them too, under a binder of its own
+        let ty = pi(
+            var("A"),
+            pi(bound(0), pi(bound(2), app(bound(2), bound(4)))),
+        );
+        let value = lam(
+            var("A"),
+            lam(
+                bound(0),
+                lam(app(bound(1), bound(3)), app(bound(0), bound(1))),
+            ),
+        );
+        let args = [app(var("f"), bound(0)), lam(bound(1), bound(0))];
+        let one_by_one = |t: &c::TmTree| {
+            args.iter().fold(t.clone(), |t, a| match &t {
+                c::TmTree::Pi { body, .. } | c::TmTree::Lam { body, .. } => instantiate(body, a),
+                _ => unreachable!("two binders"),
+            })
+        };
+        let prefix: Vec<_> = args.iter().collect();
+        assert_eq!(
+            instantiate_prefix(&ty, &value, &prefix),
+            Some((one_by_one(&ty), one_by_one(&value)))
+        );
+        let a = &args[0];
+        assert_eq!(instantiate_prefix(&ty, &value, &[a, a, a, a]), None);
+    }
 }

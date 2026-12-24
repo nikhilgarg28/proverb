@@ -130,7 +130,10 @@ pub fn main() -> u32 {{ kernel(7) }}"
         params[1].contains("noalias readonly dereferenceable(24)"),
         "{set}"
     );
-    assert!(params[2].contains("noalias dereferenceable(24)"), "{set}");
+    assert!(
+        params[2].contains("noalias writable dereferenceable(24)"),
+        "{set}"
+    );
 
     for call in ["set(q, &p, &mut q)", "set(p, &q, &mut q)"] {
         let target = Target::host();
@@ -174,6 +177,62 @@ pub fn main() -> u32 { kernel(7) }",
             "{before}"
         );
     }
+}
+
+/// A function without a loop does not repeat the fact above. Inlined into the
+/// loop of a search, that would keep LLVM from comparing several elements at
+/// once.
+#[test]
+fn llvm_vectorizes_a_search_that_reads_through_a_function() {
+    let source = "fn first(xs: &[u8]) -> u8 { if xs.len() == 0 { 0 } else { xs[0] } }
+fn ascii(xs: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if first(&xs[i..]) >= 128 { return false; }
+        i = i + 1;
+    }
+    true
+}
+fn all(xs: &[u8]) -> bool { ascii(&xs) }
+pub fn kernel(n: u32) -> u32 {
+    let xs = [u8::truncate(n); 999];
+    if all(&xs[..]) { 1 } else { 0 }
+}
+pub fn main() -> u32 { kernel(7) }";
+    let known = proverb_backend_llvm::llvm_major().unwrap() >= 23;
+    let facts = |text: &str| text.matches("[ \"dereferenceable\"(ptr ").count();
+    // `ascii` and its caller `all` say it. `first` does not: its `if` joins two
+    // paths but runs no loop.
+    let text = llvm_kernel(source, false);
+    assert_eq!(facts(&text), if known { 2 } else { 0 }, "{text}");
+    if known {
+        let text = llvm_kernel(source, true);
+        assert!(text.contains("load <16 x i8>"), "{text}");
+    }
+}
+
+/// A value comes back to a place borrowed by `&mut` whether or not the body
+/// writes one. So a loop that writes there for only some elements may keep the
+/// value in a register and write it once at the end, and use SIMD.
+#[test]
+fn llvm_vectorizes_a_loop_that_sometimes_writes_through_a_borrow() {
+    let source = "struct Stats { even: u32, last: u32 }
+fn count(xs: &[u32], s: &mut Stats) {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if xs[i] & 1 == 0 { s.even = s.even.wrapping_add(1); }
+        i = i + 1;
+    }
+}
+pub fn kernel(n: u32) -> u32 {
+    let xs = [n; 999];
+    let mut s = Stats { even: 0, last: n };
+    count(&xs[..], &mut s);
+    s.even.wrapping_add(s.last)
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, true);
+    assert!(text.contains("phi <4 x i32>"), "{text}");
 }
 
 /// The numbers in `needs` that bound a parameter reach LLVM. Facts of another
@@ -292,7 +351,11 @@ pub fn main() -> u32 {{ kernel(7) }}"
         let text = llvm_kernel(&source, false);
         let copy = text
             .split("define internal")
-            .find(|f| f.contains("readonly dereferenceable(1) %a0, ptr noalias dereferenceable(1)"))
+            .find(|f| {
+                f.contains(
+                    "readonly dereferenceable(1) %a0, ptr noalias writable dereferenceable(1)",
+                )
+            })
             .unwrap_or_else(|| panic!("{text}"));
         let loads: Vec<&str> = copy.lines().filter(|l| l.contains(" = load i8")).collect();
         assert!(!loads.is_empty(), "{copy}");

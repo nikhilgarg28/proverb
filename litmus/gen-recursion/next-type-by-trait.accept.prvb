@@ -1,0 +1,40 @@
+//~ question: May an associated type pick the type of the next call where the types repeat?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+trait State {
+    type Next: State;
+
+    fn next(&self) -> Self::Next;
+
+    fn id(&self) -> u32;
+}
+
+struct Ping {}
+
+struct Pong {}
+
+impl State for Ping {
+    type Next = Pong;
+
+    fn next(&self) -> Pong { Pong {} }
+
+    fn id(&self) -> u32 { 1 }
+}
+
+impl State for Pong {
+    type Next = Ping;
+
+    fn next(&self) -> Ping { Ping {} }
+
+    fn id(&self) -> u32 { 2 }
+}
+
+// Two instances are enough: `run<Ping>` and `run<Pong>`.
+fn run<S: State>(more: u32, s: S) -> u32 {
+    if more == 0 { s.id() } else { run(more.wrapping_sub(1), s.next()) }
+}
+
+fn main() -> u32 { run(3, Ping {}) }
+
+//~ run: main() => 2

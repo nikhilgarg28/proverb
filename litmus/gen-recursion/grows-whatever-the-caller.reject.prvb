@@ -1,0 +1,17 @@
+//~ question: Is a function rejected that can't work for any type, though its next type depends on its caller?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait State {
+    type Next: State;
+
+    fn next(&self) -> Self::Next;
+}
+
+fn deep<S: State, T>(more: u32, s: S, _x: Option<T>) -> u32 {
+    if more == 0 { return 0; }
+    let none: Option<Wrap<T>> = None;
+    deep(more.wrapping_sub(1), s.next(), none) //~ error[P0237]: whatever `S` is, `T` becomes Wrap<T>, then Wrap<Wrap<T>>, without end
+}

@@ -1,0 +1,530 @@
+// What the step `search` finds, one way of reasoning at a time.
+use std::logical::{len, List, ModelOf};
+use std::proof::Goal;
+
+#[derive(Logical, Copy)]
+struct Place {
+    block: Nat,
+    cell: Nat,
+}
+
+#[derive(Logical, Copy)]
+enum Part {
+    Nothing,
+    Whole(Nat, Nat),
+    Bad,
+}
+
+struct Sides {
+    left: Part,
+    right: Part,
+}
+
+struct View {
+    blocks: Nat -> Option<Nat>,
+    parts: Place -> Part,
+}
+
+logic fn join(a: Part, b: Part) -> Part {
+    match a {
+        Part::Nothing => b,
+        Part::Whole(_n, _k) => match b {
+            Part::Nothing => a,
+            _ => Part::Bad,
+        },
+        Part::Bad => Part::Bad,
+    }
+}
+
+logic fn join_nothing(a: Part) -> @(join(a, Part::Nothing) === a) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.open(names!(join)).check(),
+        Part::Whole(_n, _k) => prove!(_) by |g: Goal| g.open(names!(join)).check(),
+        Part::Bad => prove!(_) by |g: Goal| g.open(names!(join)).check(),
+    }
+}
+
+logic fn joined(x: View, y: View) -> View {
+    View { blocks: x.blocks, parts: |p: Place| join((x.parts)(p), (y.parts)(p)) }
+}
+
+logic fn part_ok(v: View, p: Place, part: Part) -> Prop {
+    match part {
+        Part::Nothing => true === true,
+        Part::Whole(n, _k) => (v.blocks)(p.block) === Option::Some(n),
+        Part::Bad => true === false,
+    }
+}
+
+logic fn both_ok(v: View, p: Place, s: Sides) -> Prop {
+    part_ok(v, p, s.left) && part_ok(v, p, s.right)
+}
+
+logic fn whole(n: Nat, k: Nat) -> Sides {
+    Sides { left: Part::Whole(n, k), right: Part::Whole(n, k) }
+}
+
+// A call that stands under a field: `whole(n, k).left`.
+logic fn whole_ok(
+    v: View,
+    p: Place,
+    n: Nat,
+    k: Nat,
+    b: @((v.blocks)(p.block) === Option::Some(n)),
+) -> @(both_ok(v, p, whole(n, k))) {
+    prove!(_) by |g: Goal| g.search(names!(both_ok, whole, part_ok))
+}
+
+// A goal that goes on after an equation is used in it.
+logic fn unwritten(v: View, p: Place, e: @((v.parts)(p) === Part::Nothing)) -> @(
+    join((v.parts)(p), (v.parts)(p)) === Part::Nothing
+) {
+    prove!(_) by |g: Goal| g.search(names!(join))
+}
+
+// `None` and `Some(n)` are two values.
+logic fn clash(
+    f: Nat -> Option<Nat>,
+    a: Nat,
+    b: Nat,
+    n: Nat,
+    none: @(f(a) === Option::None),
+    some: @(f(b) === Option::Some(n)),
+) -> @(a !== b) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Equal values have equal fields.
+logic fn same_field(
+    f: Nat -> Option<Nat>,
+    n: Nat,
+    m: Nat,
+    x: @(f(0) === Option::Some(n)),
+    y: @(f(0) === Option::Some(m)),
+) -> @(n === m) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// And values with equal fields are equal.
+logic fn join_twice(a: Sides, b: Sides) -> @(
+    Sides { left: join(a.left, b.left), right: join(a.right, b.right) }
+        === Sides { left: join(b.left, a.left), right: join(b.right, a.right) }
+) {
+    prove!(_) by |g: Goal| g.search(names!(join_comm))
+}
+
+logic fn join_comm(a: Part, b: Part) -> @(join(a, b) === join(b, a)) {
+    match a {
+        Part::Nothing => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Whole(_n, _k) => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+        },
+        Part::Whole(_n, _k) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Whole(_m, _j) => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+        },
+        Part::Bad => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Whole(_m, _j) => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+        },
+    }
+}
+
+// The value of a call is the value of what it opens to.
+logic fn hits(a: Place, b: Place) -> bool {
+    decide!(a.block === b.block)
+}
+
+logic fn hit(a: Place, b: Place, h: @(hits(a, b) === true)) -> @(a.block === b.block) {
+    prove!(_) by |g: Goal| g.search(names!(hits))
+}
+
+// The comparison that a call opens to, decided by a fact.
+logic fn miss(a: Place, b: Place, d: @(a.block !== b.block)) -> @(hits(a, b) === false) {
+    prove!(_) by |g: Goal| g.search(names!(hits))
+}
+
+// By cases on the premise of a lemma.
+logic fn hit_by_miss(a: Place, b: Place, h: @(hits(a, b) === true)) -> @(a.block === b.block) {
+    prove!(_) by |g: Goal| g.search(names!(miss))
+}
+
+// A `forall` fact about what a field or a parameter holds.
+logic fn at_place(
+    v: View,
+    f: Place -> Nat,
+    p: Place,
+    all: @(forall |q: Place| (v.parts)(q) === Part::Nothing),
+    some: @(forall |q: Place| f(q) === 0),
+) -> @((v.parts)(p) === Part::Nothing && f(p) === 0) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// `a === d` through other values, each equation used either way.
+logic fn through(
+    a: Part,
+    f: Nat -> Part,
+    d: Part,
+    x: @(f(0) === a),
+    y: @(f(0) === f(1)),
+    z: @(d === f(1)),
+) -> @(a === d) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// An equation between functions, used where they are called.
+logic fn same_parts(
+    x: View,
+    y: View,
+    p: Place,
+    e: @(x.parts === y.parts),
+    n: @((y.parts)(p) === Part::Nothing),
+) -> @((x.parts)(p) === Part::Nothing) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Equal numbers in the arguments of calls that give data.
+logic fn same_block(
+    v: View,
+    p: Place,
+    i: Nat,
+    q: @(p.block === i),
+    e: @((v.blocks)(i) === Option::None),
+) -> @((v.blocks)(p.block) === Option::None) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A variable that stands for a number, by an equation found on the way.
+logic fn at_size(
+    p: Place,
+    f: Nat -> Place,
+    s: Nat,
+    n: Nat,
+    a: @(p === f(s)),
+    b: @(p.cell === 0 ==> s === n),
+    c: @(p.cell === 0),
+) -> @(p === f(n)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn joined_parts(x: View, y: View, p: Place) -> @(
+    (joined(x, y).parts)(p) === join((x.parts)(p), (y.parts)(p))
+) {
+    prove!(_) by |g: Goal| g.search(names!(joined))
+}
+
+// A `forall` to prove from a `forall` about something else: its value is
+// guessed from the goal.
+logic fn all_ok(
+    v: View,
+    x: View,
+    y: View,
+    none: @(forall |p: Place| (y.parts)(p) === Part::Nothing),
+    h: @(forall |p: Place| part_ok(v, p, (joined(x, y).parts)(p))),
+) -> @(forall |p: Place| part_ok(v, p, (x.parts)(p))) {
+    prove!(_) by |g: Goal| g.search(names!(joined_parts, join_nothing))
+}
+
+// A lemma with a `forall` as its premise, whose variables no single call
+// has.
+logic fn moved(
+    v: View,
+    w: View,
+    p: Place,
+    part: Part,
+    same: @(forall |i: Nat| i === p.block ==> (v.blocks)(i) === (w.blocks)(i)),
+) -> @(part_ok(v, p, part) ==> part_ok(w, p, part)) {
+    let here: @((v.blocks)(p.block) === (w.blocks)(p.block)) = same(p.block)(_);
+    match part {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!(part_ok)),
+        Part::Whole(_n, _k) => prove!(_) by |g: Goal| g.search(names!(part_ok)),
+        Part::Bad => prove!(_) by |g: Goal| g.search(names!(part_ok)),
+    }
+}
+
+logic fn still_ok(
+    v: View,
+    w: View,
+    p: Place,
+    part: Part,
+    same: @(forall |i: Nat| (w.blocks)(i) === (v.blocks)(i)),
+    ok: @(part_ok(v, p, part)),
+) -> @(part_ok(w, p, part)) {
+    prove!(_) by |g: Goal| g.search(names!(moved))
+}
+
+fn main() {}
+
+// A function that a call gives, applied at once.
+logic fn put(f: Nat -> Part, i: Nat, v: Part) -> Nat -> Part {
+    |j: Nat| if decide!(i === j) {
+        v
+    } else {
+        f(j)
+    }
+}
+
+logic fn put_there(f: Nat -> Part, i: Nat, v: Part) -> @(put(f, i, v)(i) === v) {
+    prove!(_) by |g: Goal| g.search(names!(put))
+}
+
+// A fact that is a `match`, at what its value equals.
+logic fn holds(f: Nat -> Option<Nat>, i: Nat, n: Nat) -> Prop {
+    match f(i) {
+        Option::Some(m) => m === n,
+        Option::None => true === false,
+    }
+}
+
+logic fn held(
+    f: Nat -> Option<Nat>,
+    i: Nat,
+    n: Nat,
+    m: Nat,
+    e: @(f(i) === Option::Some(m)),
+    h: @(holds(f, i, n)),
+) -> @(m === n) {
+    prove!(_) by |g: Goal| g.search(names!(holds))
+}
+
+logic fn holds_too(
+    f: Nat -> Option<Nat>,
+    g: Nat -> Option<Nat>,
+    i: Nat,
+    n: Nat,
+    e: @(f(i) === g(i)),
+) -> @(holds(f, i, n) ==> holds(g, i, n)) {
+    prove!(_) by |g: Goal| g.search(names!(holds))
+}
+
+// A struct is the literal of its fields.
+logic fn no_sides() -> Sides {
+    Sides { left: Part::Nothing, right: Part::Nothing }
+}
+
+logic fn by_sides(s: Sides, l: @(s.left === Part::Nothing), r: @(s.right === Part::Nothing)) -> @(
+    s === no_sides()
+) {
+    prove!(_) by |g: Goal| g.search(names!(no_sides))
+}
+
+struct Pair<A, B> {
+    a: A,
+    b: B,
+}
+
+logic fn by_parts<A: Logical + Copy, B: Logical + Copy>(p: Pair<A, B>, x: A, h: @(p.a === x)) -> @(
+    Pair { a: x, b: p.b } === p
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A struct in a struct, and numbers that are equal only by `linear`.
+struct At {
+    place: Place,
+    index: Nat,
+}
+
+logic fn after(a: At, k: Nat, n: Nat) -> At {
+    At { place: Place { block: a.place.block, cell: a.place.cell + k * n }, index: a.index + k }
+}
+
+logic fn after_twice(a: At, k: Nat, i: Nat, n: Nat, d: @((k + i) * n === k * n + i * n)) -> @(
+    after(after(a, k, n), i, n) === after(a, k + i, n)
+) {
+    prove!(_) by |g: Goal| g.search(names!(after))
+}
+
+// A struct stated by its own fields can't be replaced; its fields can.
+logic fn not_after(a: At, k: Nat, n: Nat, some: @(1 <= k)) -> @(a !== after(a, k, n)) {
+    prove!(_) by |g: Goal| g.search(names!(after))
+}
+
+logic fn first(block: Nat, n: Nat, k: Nat) -> At {
+    At { place: Place { block: block, cell: k * n }, index: k }
+}
+
+logic fn first_block(a: At, i: Nat, n: Nat, h: @(a === first(i, n, a.index))) -> @(
+    a.place.block === i
+) {
+    prove!(_) by |g: Goal| g.search(names!(first))
+}
+
+// What a call returns decides a comparison, which `linear` then uses.
+logic fn below(a: At, count: Nat) -> bool {
+    if decide!(a.place.block === a.index) {
+        decide!(a.index < count)
+    } else {
+        false
+    }
+}
+
+logic fn not_below(
+    a: At,
+    count: Nat,
+    own: @(a.place.block === a.index),
+    no: @(below(a, count) === false),
+) -> @(count <= a.index) {
+    prove!(_) by |g: Goal| g.search(names!(below))
+}
+
+// A fact is used at the values its premise has, also when the goal has none.
+logic fn kept(
+    old: Nat -> Option<Nat>,
+    new: Nat -> Option<Nat>,
+    keep: @(
+        forall |i: Nat| forall |n: Nat| new(i) === Option::Some(n) ==> old(i) === Option::Some(n)
+    ),
+    small: @(forall |i: Nat| forall |n: Nat| old(i) === Option::Some(n) ==> n <= 8),
+) -> @(forall |i: Nat| forall |n: Nat| new(i) === Option::Some(n) ==> n <= 8) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A call may hold a proof about a value that an equation replaces: `xs[i]`
+// holds that `i` is in range. The proof goes along.
+logic fn at_equal(
+    xs: List<Nat>,
+    i: Nat,
+    j: Nat,
+    _i: @(i < len(xs)),
+    _j: @(j < len(xs)),
+    _same: @(i === j),
+) -> @(xs[i] === xs[j]) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn replaced(
+    xs: List<Nat>,
+    i: Nat,
+    j: Nat,
+    _i: @(i < len(xs)),
+    _j: @(j < len(xs)),
+    _same: @(j === i),
+    _small: @(xs[i] < 3),
+) -> @(xs[j] < 3) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn in_an_equal_list(
+    xs: List<Nat>,
+    ys: List<Nat>,
+    i: Nat,
+    _x: @(i < len(xs)),
+    _y: @(i < len(ys)),
+    _same: @(ys === xs),
+    _small: @(xs[i] < 3),
+) -> @(ys[i] < 3) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// The proof is from the premise that is replaced with it.
+logic fn under_a_premise(
+    xs: List<Nat>,
+    i: Nat,
+    j: Nat,
+    _same: @(i === j),
+    _small: @(j < len(xs) ==> xs[j] < 3),
+) -> @(i < len(xs) ==> xs[i] < 3) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Which proof a call holds does not matter where a fact is used.
+logic fn at_any(xs: List<Nat>, i: Nat, _small: @(forall |k: Nat| k < len(xs) ==> xs[k] < 3)) -> @(
+    i < len(xs) ==> xs[i] < 3
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A name for the number that a call gives, where a lemma speaks of the call.
+logic fn twice(n: Nat) -> Nat {
+    n + n
+}
+
+logic fn fits(n: Nat, k: Nat) -> Prop {
+    k <= n + k
+}
+
+logic fn twice_fits(i: Nat, k: Nat) -> @(fits(i * twice(k), k)) {
+    prove!(_) by |g: Goal| g.search(names!(fits))
+}
+
+logic fn size_fits(n: Nat, k: Nat, _size: @(twice(k) === n)) -> @(forall |i: Nat| fits(i * n, k)) {
+    prove!(_) by |g: Goal| g.search(names!(twice_fits))
+}
+
+// A call that equals another one has the value of that.
+logic fn joined_sides(a: Sides, b: Sides) -> Sides {
+    Sides { left: join(a.left, b.left), right: join(a.right, b.right) }
+}
+
+logic fn nothing_of(a: Part, b: Part) -> @(join(a, b) === Part::Nothing ==> a === Part::Nothing) {
+    match a {
+        Part::Nothing => prove!(_) by |g: Goal| g.search(names!()),
+        Part::Whole(_n, _k) => match b {
+            Part::Nothing => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Whole(_m, _j) => prove!(_) by |g: Goal| g.search(names!(join)),
+            Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+        },
+        Part::Bad => prove!(_) by |g: Goal| g.search(names!(join)),
+    }
+}
+
+logic fn no_sides_of(a: Sides, b: Sides) -> @(
+    joined_sides(a, b) === no_sides() ==> a === no_sides()
+) {
+    prove!(_) by |g: Goal| g.search(names!(joined_sides, no_sides, nothing_of))
+}
+
+// A `forall` fact that names a proposition speaks of what that opens to.
+logic fn free(v: View, p: Place) -> Prop {
+    (v.parts)(p) === Part::Nothing
+}
+
+logic fn free_there(v: View, i: Nat, _all: @(forall |p: Place| p.block === i ==> free(v, p))) -> @(
+    forall |p: Place| p.block === i ==> (v.parts)(p) === Part::Nothing
+) {
+    prove!(_) by |g: Goal| g.search(names!(free))
+}
+
+// The same in run-time code, where a loop says how its variable was found.
+logic fn small(n: Nat) -> Prop {
+    n < 10
+}
+
+fn last_small(xs: [u32; 4]) -> u32 {
+    let mut n = 0u32;
+    let mut found: @(small(n)) = prove!(_) by |g: Goal| g.search(names!(small));
+    for i in 0..4usize {
+        if xs[i] < 10 {
+            n = xs[i];
+            found = prove!(_) by |g: Goal| g.search(names!(small));
+        }
+    }
+    n
+}
+
+// A `match` on an enum is no read of a field, though an arm may give what the
+// constructor holds. A fact about a run-time enum says which arm it takes.
+#[derive(Copy)]
+enum Slot {
+    Empty,
+    Holds(u32),
+}
+
+logic fn in_slot(s: ModelOf<Slot>) -> Nat {
+    match s {
+        Slot::Empty => 0,
+        Slot::Holds(n) => n,
+    }
+}
+
+fn empty_holds(s: Slot) needs(@(s === Slot::Empty)) {
+    let _none: @(in_slot(s) === 0) = prove!(_) by |g: Goal| g.search(names!(in_slot));
+}
+
+fn full_holds(s: Slot, n: u32) needs(@(s === Slot::Holds(n))) {
+    let _some: @(in_slot(s) === n) = prove!(_) by |g: Goal| g.search(names!(in_slot));
+}

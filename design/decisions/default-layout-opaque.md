@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0082 (PR #261)
 - **Audit:** —
+- **Superseded by:** [type-sizes-are-computed-in-proofs](type-sizes-are-computed-in-proofs.md)
