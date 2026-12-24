@@ -679,6 +679,9 @@ struct Emit<'a> {
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
+    /// The bindings of each run-time `matches!` whose guard is being stated,
+    /// with the logical ones that its proposition has in their place.
+    stated_bindings: Vec<(t::LocalId, t::LocalId)>,
     /// by the token that declares the local
     local_index: FastMap<u32, t::LocalId>,
     /// The key local of each `using` scope, by the node the typer names
@@ -843,6 +846,7 @@ impl<'a> Emit<'a> {
             ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
+            stated_bindings: Vec::new(),
             local_index: FastMap::default(),
             scope_keys: FastMap::default(),
             moves: false,
@@ -3863,6 +3867,22 @@ impl<'a> Emit<'a> {
         self.def_at(tok)
     }
 
+    /// The variant `v` of the enum `id`, that `n` builds. An arm of a
+    /// proposition is none: it builds a proof only with an `@`
+    /// (`logic.prop.build`), and the tree of a program with that error is
+    /// still asked for.
+    fn enum_variant(
+        &self,
+        n: Node<'_>,
+        id: proverb_resolve::ItemId,
+        v: u32,
+    ) -> R<&'a crate::items::VariantSig> {
+        match self.sigs.adts.get(&id) {
+            Some(adt) => Ok(&adt.variants[v as usize]),
+            None => unsupported(n, "an arm of a proposition without its proof"),
+        }
+    }
+
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s inherent `impl` that its signature never
     /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
@@ -4294,7 +4314,7 @@ impl<'a> Emit<'a> {
                         t::ExprKind::Lit(self.constant(n, id)?)
                     }
                     Some(Def::Variant(id, v)) => {
-                        let variant = &self.sigs.adts[&id].variants[v as usize];
+                        let variant = self.enum_variant(n, id, v)?;
                         if !variant.payload.is_empty() {
                             return unsupported(n, "a variant that holds values, as a function");
                         }
@@ -5661,15 +5681,8 @@ impl<'a> Emit<'a> {
             kind: t::ExprKind::LogicOp { op, args },
         };
         if let t::ExprKind::Prim { op, args, .. } = &e.kind {
-            let cmp = match op {
-                P::Eq => Some(L::Eq),
-                P::Ne => Some(L::Ne),
-                P::Lt => Some(L::Lt),
-                P::Le => Some(L::Le),
-                P::Gt => Some(L::Gt),
-                P::Ge => Some(L::Ge),
-                _ => None,
-            };
+            let cmp = matches!(op, P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge);
+            let cmp = op.in_logic().filter(|_| cmp);
             if let (Some(cmp), [a, b]) = (cmp, &args[..])
                 && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
             {
@@ -5703,21 +5716,33 @@ impl<'a> Emit<'a> {
                 return Ok(logic(op, vec![a, b]));
             }
         }
-        // `matches!(s, p if g)` states itself over models (`logic.matches`)
+        // `matches!(s, p if g)` states itself over models (`logic.matches`),
+        // with what `g` states inside it, where `p`'s bindings are in scope
         if let t::ExprKind::Matches {
             scrutinee,
             pat,
             guard,
         } = &e.kind
         {
-            let m = self.model_of(scrutinee)?;
-            let shape = self.shape_matches(node, m, pat)?;
-            return Ok(match guard {
-                None => shape,
-                Some(g) => {
-                    let g = self.condition_prop(g)?;
-                    logic(L::And, vec![shape, g])
-                }
+            let scrutinee = Box::new(self.model_of(scrutinee)?);
+            let mut ties = vec![];
+            let pat = self.model_pattern(pat, &mut ties)?;
+            let outer = self.stated_bindings.len();
+            let bindings = ties
+                .iter()
+                .map(|&(logical, runtime, ..)| (runtime, logical));
+            self.stated_bindings.extend(bindings);
+            let guard = guard.as_ref().map(|g| self.condition_prop(g)).transpose();
+            self.stated_bindings.truncate(outer);
+            return Ok(t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Matches {
+                    scrutinee,
+                    pat,
+                    guard: guard?.map(Box::new),
+                },
             });
         }
         let truth = t::Expr {
@@ -5731,13 +5756,23 @@ impl<'a> Emit<'a> {
     }
 
     /// The model of a run-time operand of a condition: a literal as the
-    /// number it is, a place read as its `Model` (`logic.capture`).
+    /// number it is, a place read as its `Model` (`logic.capture`), a length,
+    /// and what an operator makes of such values, as logic writes it.
     fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        if let Some(binding) = self.stated_binding(e)? {
+            return Ok(binding);
+        }
         // a logical value, as logic reads it, is its own model
         if self.logic || e.role == t::Role::Term {
             return Ok(e.clone());
         }
-        let ty = self.model_tid(e.node, e.ty)?;
+        let not_read = || {
+            Err(Unsupported::new(
+                e.node.0,
+                "a named branch whose condition reads a value that is not a place",
+            ))
+        };
+        let mut ty = self.model_tid(e.node, e.ty)?;
         let kind = match &e.kind {
             t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
             t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
@@ -5747,12 +5782,33 @@ impl<'a> Emit<'a> {
             t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
                 t::ExprKind::Model(Box::new(e.clone()))
             }
-            _ => {
-                return Err(Unsupported::new(
-                    e.node.0,
-                    "a named branch whose condition reads a value that is not a place",
-                ));
+            t::ExprKind::Len { base } => t::ExprKind::Len { base: base.clone() },
+            t::ExprKind::Prim { op, args, .. } if self.number(ty) => {
+                let Some(op) = op.in_logic() else {
+                    return not_read();
+                };
+                let args = args
+                    .iter()
+                    .map(|a| self.model_of(a))
+                    .collect::<R<Vec<_>>>()?;
+                // `a - b` is an `Int` in logic, also of two `Nat`s, and so is
+                // what an operator makes of it
+                let shift = matches!(op, t::LogicOp::Shl | t::LogicOp::Shr);
+                let of = if shift { &args[..1] } else { &args[..] };
+                let int = |a: &t::Expr| self.tys[a.ty.0 as usize] == t::Ty::IntLogic;
+                if op == t::LogicOp::Sub || of.iter().any(int) {
+                    ty = self.intern(t::Ty::IntLogic);
+                }
+                t::ExprKind::LogicOp { op, args }
             }
+            // A cast keeps the number. Logic has no term for a `Nat` as an
+            // `Int`, or for the other way round.
+            t::ExprKind::Cast { value, .. }
+                if self.number(ty) && self.model_tid(value.node, value.ty)? == ty =>
+            {
+                return self.model_of(value);
+            }
+            _ => return not_read(),
         };
         Ok(t::Expr {
             node: e.node,
@@ -5760,6 +5816,11 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind,
         })
+    }
+
+    /// Whether `ty` is a number of logic.
+    fn number(&self, ty: t::TyId) -> bool {
+        matches!(self.tys[ty.0 as usize], t::Ty::Nat | t::Ty::IntLogic)
     }
 
     /// The model of a run-time type (`types.logical.model.structural`):
@@ -5803,6 +5864,39 @@ impl<'a> Emit<'a> {
             }
         };
         Ok(self.intern(model))
+    }
+
+    /// The place `e` in the guard of a run-time `matches!`, where it is one of
+    /// the pattern's bindings or a part of one, as the proposition of that
+    /// `matches!` names it.
+    fn stated_binding(&mut self, e: &t::Expr) -> R<Option<t::Expr>> {
+        let kind = match &e.kind {
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
+                return self.stated_binding(place);
+            }
+            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
+            t::ExprKind::Local(x) => {
+                let mut bindings = self.stated_bindings.iter();
+                let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {
+                    return Ok(None);
+                };
+                t::ExprKind::Local(logical)
+            }
+            t::ExprKind::Field { base, field } => match self.stated_binding(base)? {
+                Some(base) => t::ExprKind::Field {
+                    base: Box::new(base),
+                    field: field.clone(),
+                },
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(t::Expr {
+            node: e.node,
+            ty: self.model_tid(e.node, e.ty)?,
+            role: t::Role::Term,
+            kind,
+        }))
     }
 
     /// A place read as its model, for a named arm's proposition.
@@ -6656,7 +6750,7 @@ impl<'a> Emit<'a> {
             && f.kind() == K::PathExpr
             && let Some(Def::Variant(id, v)) = self.variant_def(f)
         {
-            let variant = &self.sigs.adts[&id].variants[v as usize];
+            let variant = self.enum_variant(n, id, v)?;
             let written: Vec<Node<'a>> = match n.child(K::Args) {
                 Some(list) => list.children().filter(|c| !c.is_token()).collect(),
                 None => Vec::new(),
