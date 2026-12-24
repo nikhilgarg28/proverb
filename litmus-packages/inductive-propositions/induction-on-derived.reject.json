@@ -1,0 +1,15 @@
+{
+  "question": "Is a recursive call on a proof computed from a part structural?",
+  "spec": [
+    "logic.fn.total.prop"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn same(a: Nat, b: Nat, r: @Reachable(a, b)) -> @Reachable(a, b) { r }\n\nlogic fn le(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a <= b) {\n    match ab {\n        Reachable::Same @ eq => _,\n        Reachable::Via(m) @ (s, rest) => { let h = le(m, b, same(m, b, rest)); _ }\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this recursive call is not on a smaller part of `ab`"
+  }
+}

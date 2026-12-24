@@ -21,6 +21,7 @@ mod rfc;
 mod runtime;
 mod stdgen;
 mod syntax_fmt;
+mod targets;
 mod term_store;
 mod unfolding;
 
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
         Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
+        Some("targets") => targets::write(&root),
         Some("pr-check") => {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(
@@ -159,6 +161,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
+         \x20 targets                   write the table of targets from what rustc says of them\n\
          \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
@@ -531,7 +534,7 @@ fn check(root: &Path) -> bool {
             let all = {
                 use proverb_testkit::litmus;
                 let mut errors: Vec<_> =
-                    if number >= 300 || matches!(number, 224 | 227 | 230 | 237 | 256 | 267) {
+                    if number >= 300 || matches!(number, 224 | 227 | 230 | 237 | 239 | 256 | 267) {
                         litmus::report(code).all().map(|e| e.code.clone()).collect()
                     } else {
                         litmus::front_end(code)

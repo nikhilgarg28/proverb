@@ -1,0 +1,42 @@
+//~ question: Does an inner block's exit take the permission of the block around it?
+//~ spec: ops.using.deed
+//~ rfc: 0109
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _seal: () }
+
+impl<k: Nat> Fungible for Pass<k> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+pub struct Gate { n: u32 }
+
+impl Scope for Gate {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = Pass<k>;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) gives(Pass<k>, @(x === self.n)) {
+        let p: Pass<3> = Pass { _seal: () };
+        (3, self.n) # (p, _)
+    }
+    fn exit<k: Nat>(&self) needs(p: Pass<k>) { let Pass { _seal } = p; }
+}
+
+fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go }
+
+fn bad(a: &Gate, b: &Gate) -> u32 {
+    using<j> a as x {
+        using<k> b as y {
+            let ended = end<k>(true);
+            y
+        } //~ error[P0316]: the inner block used its own permission up
+    }
+}
+
+fn main() {}

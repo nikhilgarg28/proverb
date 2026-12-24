@@ -72,6 +72,11 @@ fn own_index_name(decl: u32) -> String {
     format!("source own {decl}")
 }
 
+/// A numeral written as a logical argument, as a name no parameter has.
+fn numeral_name(n: u64) -> String {
+    format!("source numeral {n}")
+}
+
 /// The atom a logical type is to the trait solver: a logical value is
 /// copied and dropped freely, as a primitive is.
 fn logical_atom(kind: Kind) -> &'static str {
@@ -392,6 +397,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             {
                                 model::Term::Var(own_index_name(decl))
                             }
+                            // a logical argument that is no opaque key
+                            _ if binder.opaque_index.is_none() => {
+                                self.index_term(argument, trait_scope)?
+                            }
                             _ => return Err("unrepresented source logical index".into()),
                         });
                     } else {
@@ -400,7 +409,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 model::Ty::Apply(data_name(id), types, indices)
             }
-            Kind::Associated(id, member, l) => {
+            Kind::Associated(id, member, l, own) => {
                 let tr = self
                     .sigs
                     .traits
@@ -422,6 +431,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 let name = a.name.clone();
                 self.require(Dependency::Trait(id));
+                // its own index arguments are part of its identity
+                // (`gen.assoc`)
+                let indices = (0..self.store.read_len(own))
+                    .map(|i| self.own_index_term(self.store.read_at(own, i), trait_scope))
+                    .collect();
                 model::Ty::Assoc(
                     trait_name(id),
                     Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
@@ -430,7 +444,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .collect::<Result<_>>()?,
                     vec![],
                     name,
-                    vec![],
+                    indices,
                 )
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
@@ -504,14 +518,30 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices,
         })
     }
-    /// An opaque logical index (`k: Lifetime`): a parameter or a scope's key.
+    /// A logical argument by its name to the solver: a parameter, a scope's
+    /// key, a logical local or a numeral.
     fn index_term(&self, t: Ty, trait_scope: bool) -> Result<model::Term> {
         match self.store.read_kind(t) {
             Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
             Kind::LocalIndex(decl, _) => Ok(model::Term::Var(own_index_name(decl))),
+            Kind::ScopeKey(using) => Ok(model::Term::Var(scope_key_name(using))),
+            Kind::KeyPart(key, i) => Ok(model::Term::Part(
+                i as usize,
+                Box::new(self.index_term(key, trait_scope)?),
+            )),
+            Kind::LocalTerm(decl) => Ok(model::Term::Var(own_index_name(decl))),
+            Kind::Numeral(n) => Ok(model::Term::Var(numeral_name(n))),
             _ => Err("unrepresented source logical index".into()),
         }
+    }
+    /// An index argument of a projection: a term when it is one the solver
+    /// names, otherwise a name of its own, so that two projections at the
+    /// same index argument are the same and at different ones are not
+    /// (`gen.assoc`).
+    fn own_index_term(&self, t: Ty, trait_scope: bool) -> model::Term {
+        self.index_term(t, trait_scope)
+            .unwrap_or_else(|_| model::Term::Var(format!("source index argument {}", t.0)))
     }
     fn bounds(
         &mut self,
@@ -1262,9 +1292,28 @@ fn decode_index(
     trait_scope: bool,
 ) -> Result<Ty> {
     match term {
-        model::Term::Var(n) => decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope),
+        model::Term::Var(n) => {
+            let number = |prefix: &str| n.strip_prefix(prefix).and_then(|u| u.parse::<u64>().ok());
+            let node = |prefix: &str| number(prefix).and_then(|u| u32::try_from(u).ok());
+            if let Some(using) = node("source scope ") {
+                Ok(store.mk(Kind::ScopeKey(using)))
+            } else if let Some(decl) = node("source own ") {
+                Ok(store.mk(Kind::LocalTerm(decl)))
+            } else if let Some(n) = number("source numeral ") {
+                Ok(store.mk(Kind::Numeral(n)))
+            } else {
+                decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope)
+            }
+        }
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
-        model::Term::Part(..) => Err("unrepresented source logical index".into()),
+        model::Term::Part(i, key) => {
+            let key = decode_index(store, sigs, key, trait_scope)?;
+            let part = u32::try_from(*i).map_err(|_| "a tuple of too many scopes")?;
+            match store.read_kind(key) {
+                Kind::ScopeKey(_) | Kind::KeyPart(..) => Ok(store.mk(Kind::KeyPart(key, part))),
+                _ => Err("unrepresented source logical index".into()),
+            }
+        }
     }
 }
 
@@ -1391,8 +1440,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             }
             Kind::Adt(id, store.mk_list(&ts))
         }
-        // its own index terms are outside its identity (`gen.assoc`)
-        model::Ty::Assoc(n, receiver, args, indices, member, _) if indices.is_empty() => {
+        // its own index terms are part of its identity (`gen.assoc`)
+        model::Ty::Assoc(n, receiver, args, outer, member, indices) if outer.is_empty() => {
             let id = ItemId(
                 n.strip_prefix("source trait ")
                     .ok_or("unknown source trait")?
@@ -1409,7 +1458,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 .chain(args)
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
-            Kind::Associated(id, share, store.mk_list(&ts))
+            let own = indices
+                .iter()
+                .map(|t| decode_index(store, sigs, t, trait_scope))
+                .collect::<Result<Vec<_>>>()?;
+            let (l, own) = (store.mk_list(&ts), store.mk_list(&own));
+            Kind::Associated(id, share, l, own)
         }
         _ => return Err("unrepresented query result".into()),
     };
@@ -1427,12 +1481,12 @@ pub(crate) fn normalize(
 ) -> Result<Ty> {
     fn rejected(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         match store.kind(t) {
-            Kind::Associated(id, _, _)
+            Kind::Associated(id, ..)
                 if crate::record::derived(1, &sigs.invalid_associated_traits, &id) =>
             {
                 true
             }
-            Kind::Associated(_, _, l) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
             Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => rejected(sigs, store, t),
@@ -1610,7 +1664,7 @@ pub(crate) fn iteration_item(
 
 /// What a scope enters (`ops.using`): the receiver's `Key` and its
 /// `Inside` at the key of the block `using`, the statement with this node.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
@@ -1621,17 +1675,25 @@ pub struct ScopeEntry {
     /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
     /// (`ops.using.exclusive`)
     pub exclusive: bool,
+    /// what makes the receiver a scope; `None` when its arguments were not
+    /// found by matching
+    pub evidence: Option<crate::check::CallImpl>,
 }
 
 impl ScopeEntry {
-    /// The same entry, `f` applied to its types.
-    pub(crate) fn map(self, mut f: impl FnMut(Ty) -> Ty) -> Self {
-        Self {
-            key: f(self.key),
-            inside: f(self.inside),
-            held: f(self.held),
+    /// The same entry, `f` applied to its types; `None` if one does not
+    /// map.
+    pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        Some(Self {
+            key: f(self.key)?,
+            inside: f(self.inside)?,
+            held: f(self.held)?,
             exclusive: self.exclusive,
-        }
+            evidence: match &self.evidence {
+                Some(e) => Some(e.map_types(f)?),
+                None => None,
+            },
+        })
     }
 }
 
@@ -1690,10 +1752,12 @@ pub(crate) fn scope_entry(
         model::Ty::Apply(name, types, indices) if types.is_empty() && indices.is_empty() => name
             .strip_prefix("source data ")
             .and_then(|id| id.parse().ok())
-            .map(|id| scope_term(using, ItemId(id))),
+            .map(ItemId)
+            .filter(|&id| crate::items::opaque_type(reader, id))
+            .map(|id| scope_term(using, id)),
         _ => None,
     };
-    let own = vec![term.unwrap_or_else(|| model::Term::Var(format!("source scope {using}")))];
+    let own = vec![term.unwrap_or_else(|| model::Term::Var(scope_key_name(using)))];
     let inside = env.normalize(&context, &member("Inside", own.clone()))?;
     let held = env.normalize(&context, &member("Held", own))?;
     Ok(Some(ScopeEntry {
@@ -1701,7 +1765,14 @@ pub(crate) fn scope_entry(
         inside: decode(store, sigs, &inside, trait_scope)?,
         held: decode(store, sigs, &held, trait_scope)?,
         exclusive,
+        evidence: None,
     }))
+}
+
+/// The solver's name for the key of the `using` block at node `using`,
+/// when that key is of a logical type that is not opaque.
+fn scope_key_name(using: u32) -> String {
+    format!("source scope {using}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1863,7 +1934,8 @@ pub(crate) fn fungible_projection(
         .map(|i| store.mk(Kind::Param(i as u32)))
         .collect();
     let args = store.mk_list(&args);
-    let projection = store.mk(Kind::Associated(owner, member.token, args));
+    let none = store.mk_list(&[]);
+    let projection = store.mk(Kind::Associated(owner, member.token, args, none));
     let mut bounds = member.bounds.clone();
     bounds.extend_from_slice(&tr.bounds);
     close_bounds(sigs, &mut store, &mut bounds, CLOSURE_LIMIT).is_ok()
@@ -1924,8 +1996,13 @@ pub(crate) fn contract_classes(
     use crate::check::CallImpl;
     let mut pending = vec![root];
     while let Some(evidence) = pending.pop() {
-        let CallImpl::Impl { id, args, nested } = evidence else {
-            continue;
+        let (id, args, nested) = match evidence {
+            CallImpl::Bound(_) => continue,
+            CallImpl::Builtin { nested, .. } => {
+                pending.extend(nested);
+                continue;
+            }
+            CallImpl::Impl { id, args, nested } => (id, args, nested),
         };
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
@@ -2405,7 +2482,7 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<7>; }",
+            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<true>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition

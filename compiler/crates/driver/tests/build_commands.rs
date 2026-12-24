@@ -2205,6 +2205,111 @@ fn known_values() {}
     success(w.run(&args));
 }
 
+/// `cfg.predicate`: facts are the selected target's, never the host's. One
+/// workspace checks for one target after another, so no kept result of one
+/// may answer for the next.
+#[test]
+fn cfg_facts_are_those_of_the_target_named() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("arm/src")).unwrap();
+    w.write("arm/Proverb.toml", "[package]\nname = \"arm\"\n");
+    w.write("arm/src/lib.prvb", "pub fn word() -> u32 { 4u32 }");
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n\
+         [target.'cfg(target_arch = \"aarch64\")'.dependencies]\n\
+         arm = { path = \"../arm\" }\n",
+    );
+    let facts = |triple: &str| match triple {
+        "x86_64-unknown-linux-gnu" => {
+            r#"target_arch = "x86_64", target_os = "linux", target_vendor = "unknown",
+               target_env = "gnu", target_feature = "sse2", not(target_feature = "neon"), unix"#
+        }
+        "aarch64-apple-darwin" => {
+            r#"target_arch = "aarch64", target_os = "macos", target_vendor = "apple",
+               target_env = "", target_feature = "neon", not(target_feature = "sse2"), unix"#
+        }
+        _ => {
+            r#"target_arch = "x86", target_os = "windows", target_vendor = "pc",
+               target_env = "msvc", target_has_atomic = "64", not(unix), windows,
+               target_has_atomic = "ptr", target_pointer_width = "32""#
+        }
+    };
+    let triples = [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "i686-pc-windows-msvc",
+    ];
+    for expected in triples {
+        // the body holds for one target and is a type error for the others
+        w.write(
+            "app/src/lib.prvb",
+            format!(
+                "#[cfg(all({facts}))] pub fn word() -> u32 {{ 8u32 }}\n\
+                 #[cfg(not(all({facts})))] pub fn word() -> u32 {{ true }}\n\
+                 #[cfg(target_arch = \"aarch64\")] pub fn other() -> u32 {{ arm::word() }}\n",
+                facts = facts(expected)
+            ),
+        );
+        for triple in triples.iter().chain(&triples) {
+            let output = w.run(&["check", "--target", triple, "app"]);
+            if *triple == expected {
+                success(output);
+            } else {
+                assert!(!output.status.success(), "{expected} under {triple}");
+                assert!(text(&output).contains("P0200"), "{}", text(&output));
+            }
+        }
+    }
+    let unknown = w.run(&["check", "--target", "x86_64-unknown-plan9", "app"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(text(&unknown).contains("does not know the target `x86_64-unknown-plan9`"));
+}
+
+/// Facts of another target must never select the code of a program that is
+/// made for this machine.
+#[test]
+fn only_a_c_compiler_builds_for_another_target() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() -> u32 { 0u32 }");
+    // the same pointers, byte order and C types as x86-64 Linux
+    let other = if cfg!(target_vendor = "apple") {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "aarch64-apple-darwin"
+    };
+    let run = |args: &[&str], cc: Option<&str>| {
+        let mut command = w.command(args);
+        command.args(["--target", other, "main.prvb"]);
+        match cc {
+            Some(cc) => command.env("CC", cc),
+            None => command.env_remove("CC"),
+        };
+        command.output().unwrap()
+    };
+    for (args, reason) in [
+        (&["run"][..], "cannot run here"),
+        (
+            &["build", "--backend", "cranelift"],
+            "only for this machine",
+        ),
+        (&["build", "--backend", "llvm"], "only for this machine"),
+        (&["build", "--backend", "c"], "set CC to one"),
+        (
+            &["build", "--backend", "c", "--emit", "obj"],
+            "set CC to one",
+        ),
+    ] {
+        let output = run(args, None);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
+    success(run(&["check"], None));
+    success(run(&["build", "--emit", "c", "-o", "out.c"], None));
+    success(run(&["build", "--backend", "c"], Some("cc")));
+}
+
 #[test]
 fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let w = Workspace::new();
@@ -5614,11 +5719,15 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
          #[derive(Model, PartialEq)] struct Pair { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<Pair> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x && a.y == b.y }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); let e1 = <Nat as PartialEquiv>::symm(a.y, b.y, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); let e1 = <Nat as PartialEquiv>::trans(a.y, b.y, c.y, _, _); _ }
          }",
         "use std::logical::{ModelOf, PartialEquiv};
          #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<R> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); _ }
          }",
         "logic fn equiv(a: Nat, b: Nat) -> Prop { a === a && b === b }
          fn bad() { prove!(equiv(1,2)); }",
@@ -8205,6 +8314,152 @@ fn an_exclusive_scope_is_entered_once_at_a_time() {
     }
 }
 
+/// A generic function enters any scope, in a body shared between types (dev)
+/// and in a specialized one (release).
+#[test]
+fn a_generic_function_enters_any_scope_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scopes\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut, Scope, ScopeMut};
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn twice<S: Scope>(s: &S) -> u32 {
+    using s as _x { using s as _y { within(&s, 2u32) } }
+}
+fn main() -> u32 {
+    let mut x = 5u32;
+    let y = 7u64;
+    let a = { let l = &x.lend(); within(&l, 10u32) };
+    let b = { let l = &y.lend(); twice(&l) };
+    let c = { let l = &mut x.lend_mut(); within_mut(&mut l, 25u32) };
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(x)
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A package declares its own scopes, with its own key and permission, and
+/// another package enters them: directly, in a tuple, in generic functions,
+/// and in a block left early.
+#[test]
+fn a_package_enters_scopes_another_declares_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    fs::create_dir_all(w.0.join("gate/src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ngate = { path = \"gate\" }\n",
+    );
+    w.write("gate/Proverb.toml", "[package]\nname = \"gate\"\n");
+    w.write(
+        "gate/src/lib.prvb",
+        r#"
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+use std::marker::{Copy, Logical, Phantom};
+use std::perm::Fungible;
+
+/// Names one visit of a gate.
+#[derive(Logical, Copy)]
+pub struct Visit { pub n: Nat }
+
+/// Held while a gate is open.
+#[derive(Phantom, !Discard)]
+pub struct Pass<v: Visit> { _s: () }
+impl<v: Visit> Fungible for Pass<v> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+/// Counts its visitors.
+pub struct Gate { pub inside: u32, pub visits: u32 }
+impl ScopeMut for Gate {
+    type Key = Visit;
+    type Inside<v: Visit> = u32;
+    type Held<v: Visit> = Pass<v>;
+    logic fn entered<v: Visit>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.visits }
+    fn enter(&mut self) -> (v: Visit, x: u32) gives(Pass<v>, @(x === self.visits)) {
+        let was = self.visits;
+        self.inside = self.inside.wrapping_add(1u32);
+        self.visits = was.wrapping_add(1u32);
+        let v = Visit { n: 3 };
+        let pass: Pass<v> = Pass { _s: () };
+        (v, was) # (pass, _)
+    }
+    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>) {
+        let Pass { _s } = pass;
+        self.inside = self.inside.wrapping_sub(1u32);
+    }
+}
+/// Can be called only while a gate is open.
+pub fn admit<v: Visit>(n: u32) -> u32 needs(_pass: &Pass<v>) { n.wrapping_mul(10u32) }
+
+/// A value read inside a scope.
+pub struct Cell { pub v: u32 }
+impl Scope for Cell {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(h: ()) { }
+}
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+use gate::{admit, Cell, Gate};
+use std::lifetime::{Scope, ScopeMut};
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn both(t: &(Cell, Cell)) -> (r: u32) gives(@(r === t.1.v)) { using t as (_a, b) { b } }
+fn early(g: &mut Gate, stop: bool) -> u32 {
+    using g as x { if stop { return x; } }
+    100u32
+}
+fn main() -> u32 {
+    let mut g = Gate { inside: 0u32, visits: 0u32 };
+    let a = using<v> &mut g as x { admit<v>(x.wrapping_add(1u32)) };   // 10
+    let b = within_mut(&mut g, 5u32);                                  // 5
+    let c = early(&mut g, true);                                       // 2
+    let t = (Cell { v: 1u32 }, Cell { v: 7u32 });
+    let d = both(&t).wrapping_add(within(&t, 4u32));                   // 11
+    let e = using (&mut g, t.0) as (x, y) { x.wrapping_add(y) };       // 3 + 1
+    // every visit left again, and there were four
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e)
+        .wrapping_add(g.inside.wrapping_mul(50u32)).wrapping_add(g.visits)
+        .wrapping_add(6u32)
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Explicit entry still checks the handle method’s Copy bound.
 #[test]
 fn explicit_lending_requires_copy_for_get() {
@@ -8426,6 +8681,46 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
         ),
     );
     success(w.run(&["check", "example.prvb"]));
+}
+
+/// The arm's own equation `snap!(r) === Ok(i)` is one of snapshots. When each
+/// subgoal read it again, the work doubled at every level below the hole, and
+/// rejecting this false claim took ten times as long.
+#[test]
+fn equations_of_snapshots_are_read_once_in_a_search() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        "use std::logical::{Model, ModelOf};
+use std::result::Result;
+
+trait Order: Model {
+    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+}
+
+fn after<T: ?Discard + Order>(s: &[T], x: &T, r: Result<usize, usize>)
+    needs(
+        @(match r {
+            Ok(i) => i < s.len()
+                && (forall |k: Nat| i < k ==> k < s.len() ==> !T::le(s[k], x)),
+            Err(i) => i <= s.len()
+                && (forall |k: Nat| k < i ==> k < s.len() ==> !T::le(x, s[k]))
+                && (forall |k: Nat| i <= k ==> k < s.len() ==> !T::le(s[k], x)),
+        }),
+    )
+{
+    match r {
+        Ok(i) => {
+            prove!(forall |k: Nat| i < k ==> k < s.len() ==> T::le(x, s[k]));
+        },
+        Err(_) => {},
+    }
+}
+",
+    );
+    let out = w.run(&["check", "example.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
 }
 
 #[test]
@@ -8756,6 +9051,13 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
 #[test]
 fn proof_slot_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-slots", &[]), 42);
+}
+
+/// RFC 0104's examples: what a hole proves by itself, and what it leaves to
+/// an `if`, a `match` or a strategy.
+#[test]
+fn proof_hole_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
 /// RFC 0002's examples. The two over a `using` block wait for scopes of

@@ -1,0 +1,73 @@
+//~ exit 42
+// A block that uses its scope's permission up and holds one again wherever
+// it is left (`ops.using.deed`, RFC 0109). `Count` counts its exits.
+use std::lifetime::ScopeMut;
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _s: () }
+
+impl<k: Nat> Fungible for Pass<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+pub struct Count { v: u32, exits: u32 }
+
+impl ScopeMut for Count {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = Pass<k>;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&mut self) -> (k: Nat, x: u32) gives(Pass<k>, @(x === self.v)) {
+        let p: Pass<0> = Pass { _s: () };
+        (0, self.v) # (p, _)
+    }
+    fn exit<k: Nat>(&mut self) needs(p: Pass<k>) {
+        let Pass { _s } = p;
+        self.exits = self.exits.wrapping_add(1u32);
+    }
+}
+
+fn eat<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) { let Pass { _s } = p; n }
+fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _s: () }; () # (p) }
+fn relay<k: Nat>(n: u32) -> u32 needs(p: Pass<k>) gives(Pass<k>) { n.wrapping_sub(1u32) # (p) }
+
+fn again(c: &mut Count) -> u32 {
+    using<k> c as x {
+        let y = eat<k>(x);
+        issue<k>();
+        y
+    }
+}
+
+fn turns(c: &mut Count, n: u32) -> u32 {
+    let mut left = n;
+    let mut seen = 0u32;
+    using<k> c as x {
+        while left != 0u32 {
+            left = relay<k>(left);
+            seen = seen.wrapping_add(x);
+        }
+    }
+    seen
+}
+
+fn early(c: &mut Count, stop: bool) -> u32 {
+    using<k> c as x {
+        let y = eat<k>(x);
+        issue<k>();
+        if stop { return y; }
+        relay<k>(y)
+    }
+}
+
+fn main() -> u32 {
+    let mut c = Count { v: 5u32, exits: 0u32 };
+    let a = again(&mut c);
+    let b = turns(&mut c, 4u32);
+    let d = early(&mut c, true).wrapping_add(early(&mut c, false));
+    // 5 + 20 + 5 + 4, and two for each of the four exits
+    a.wrapping_add(b).wrapping_add(d).wrapping_add(c.exits.wrapping_mul(2u32))
+}

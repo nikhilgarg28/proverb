@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 825;
+const CORPUS_SIZE: usize = 869;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -71,6 +71,22 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     }
 
     assert_eq!(count, CORPUS_SIZE);
+}
+
+/// Whether the compiler's error is the model's. Where the model's detail is
+/// only that Lean's kernel rejected a declaration, the compiler's kernel
+/// says why in its own words; the declaration and the rule are the same.
+fn same_error(
+    model: Option<&super::error::CoreError>,
+    compiler: Option<&super::error::CoreError>,
+) -> bool {
+    const LEAN_REJECTS: &str = "Lean kernel rejected the declaration, term, or type";
+    match (model, compiler) {
+        (Some(m), Some(c)) if m.detail.ends_with(LEAN_REJECTS) => {
+            (&m.decl, m.rule, &m.path) == (&c.decl, c.rule, &c.path)
+        }
+        _ => model == compiler,
+    }
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -170,7 +186,7 @@ fn check_corpus(parallel: bool) {
             }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
-                Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
+                Err(e) => same_error(fixture.error.as_ref(), Some(e)) && want.is_empty(),
             };
             if !same {
                 disagreements.push(format!(
@@ -203,7 +219,7 @@ fn check_corpus(parallel: bool) {
                 fixture.name
             );
         }
-        if verdict.as_ref().err() != fixture.error.as_ref() {
+        if !same_error(fixture.error.as_ref(), verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
                 fixture.name, fixture.error, verdict
@@ -404,7 +420,7 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     p.definitions.push(Definition {
         name: "ok".into(),
         r#type: Term::Sort { level: 0 },
-        value: k("Bool.true"),
+        value: k("Bool.true").into(),
         opaque_body: false,
     });
     let e = super::check::check_program(&mut super::new_store(), &p).expect_err("not admitted");
@@ -565,6 +581,7 @@ fn models_of_struct_and_enum_values_reduce() {
                 ),
             },
         ],
+        after: None,
     });
     p.inductives.push(Inductive {
         name: "Pair.model".into(),
@@ -574,6 +591,7 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Pair.model.mk".into(),
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
+        after: None,
     });
     // `Grid.model` with `mk(List Pair.model)`, the model of a struct with
     // an array field.
@@ -585,6 +603,7 @@ fn models_of_struct_and_enum_values_reduce() {
             name: "Grid.model.mk".into(),
             r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
         }],
+        after: None,
     });
     let mut st = super::new_store();
     let k = Kernel::new(&mut st, &p);
@@ -1333,7 +1352,7 @@ fn abort_takes_one_lent_authority_and_returns_never() {
 /// `struct A<; i> { _seal: () }`, `begin(x: &bool) -> (key: Nat; (bool,
 /// A<; key>))` entering the scope whose exit is `end<; k>(x: &bool, a:
 /// A<; k>)`, and `fn g(x: bool) { hold held := &x; enter v :=
-/// begin(&held) -> (key) pin v.1; <between>; r := end[key](&held, move
+/// begin(&held) -> (key); unpack v; <between>; r := end[key](&held, move
 /// <exit>); release held; return () }`.
 fn scope_program(
     st: &mut Store,
@@ -1350,11 +1369,13 @@ fn scope_program(
     } else {
         serde_json::json!({"shr": {"p": {"loc": {"x": "held"}}}})
     };
+    // part `0` is a `bool`, which is copied
+    let exit_use = if exit == "0" { "copy" } else { "move" };
     let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
         "p": {"loc": {"x": "r"}},
         "r": {"call": {
             "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
-            "args": [exit_arg, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "args": [exit_arg, {"val": {"o": {(exit_use): {"p": part(exit)}}}}],
             "largs": [], "binds": [], "apart": []}},
         "rest": {"release": {"x": "held", "binds": [],
                              "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
@@ -1362,7 +1383,8 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
+            "x": "held", "key": "key", "facts": [],
+            "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
@@ -1414,7 +1436,7 @@ fn scope_program(
 }
 
 #[test]
-fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
+fn exit_takes_the_permission_enter_gave() {
     use super::error::Rule;
     let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
         let mut st = super::new_store();
@@ -1422,7 +1444,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
         super::check::check_program(&mut st, &p)
     };
     assert_eq!(check(|after| after, "1"), Ok(()));
-    // another part of the result is read while the pin is held
+    // another part of the result is read inside the scope
     let read = |after| {
         serde_json::json!({"var": {"x": "b", "ty": "bool", "rest": {"assign": {
             "p": {"loc": {"x": "b"}},
@@ -1430,7 +1452,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
             "rest": after}}}})
     };
     assert_eq!(check(read, "1"), Ok(()));
-    // the pinned place is moved before exit
+    // the permission is moved away before the exit
     let take = |after| {
         serde_json::json!({"var": {"x": "w", "ty": named_json("A", "key"), "rest": {"assign": {
             "p": {"loc": {"x": "w"}},
@@ -1438,10 +1460,10 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
             "rest": after}}}})
     };
     let e = check(take, "1").unwrap_err();
-    assert_eq!(e.rule, Rule::CheckHold, "{e:?}");
-    // exit moves another place than the pinned one
+    assert_eq!(e.rule, Rule::CheckMove, "{e:?}");
+    // exit is passed a value of another type
     let e = check(|after| after, "0").unwrap_err();
-    assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
+    assert_eq!(e.rule, Rule::CheckCall, "{e:?}");
 }
 
 #[test]
@@ -1773,6 +1795,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         copy_assocs: vec![],
         assoc_bounds: vec![],
         supers: vec![],
+        super_dicts: vec![],
         members: vec![],
         defaults: vec![],
     };
@@ -1814,7 +1837,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         else {
             panic!("missing dictionary type")
         };
-        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected));
+        assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
     }
 }
 
