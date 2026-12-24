@@ -5360,7 +5360,7 @@ impl Types<'_> {
             found.push((x, v));
         }
         let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
-        let result = ty.filter(|_| open).map(&at);
+        let result = ty.filter(|_| open).map(at);
         Ok((lowered.into_iter().map(at).collect(), result))
     }
 
