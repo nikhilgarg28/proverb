@@ -343,6 +343,20 @@ impl TestList {
         matching
     }
 
+    /// The positions of the tests that a command runs, or only builds.
+    pub(crate) fn wanted(&self, flags: &HarnessOptions) -> Arc<[usize]> {
+        if flags.list {
+            return Arc::default();
+        }
+        let matching = self.matching(&flags.selection);
+        let skipped = |i: &usize| flags.skip_ignored(&self[*i]);
+        if !matching.iter().any(skipped) {
+            return matching;
+        }
+        let wanted = matching.iter().copied().filter(|i| !skipped(i));
+        wanted.collect()
+    }
+
     /// Every function that `program` exports, but the report bridges of the
     /// tests that are not in `selected`.
     fn roots(
@@ -1126,7 +1140,11 @@ fn run_loaded(
 pub(crate) struct Bridges {
     tests: std::sync::Arc<TestList>,
     fns: proverb_core::chapter13::Signatures,
+    /// By test.
+    at: Vec<usize>,
     slots: std::collections::BTreeSet<usize>,
+    /// Those that the last command wanted.
+    roots: Option<(Arc<[usize]>, proverb_erase::chapter13::Roots)>,
 }
 
 impl Bridges {
@@ -1136,7 +1154,8 @@ impl Bridges {
         fns: &proverb_core::chapter13::Signatures,
         at: impl Fn(&str) -> Option<usize>,
     ) -> Result<Self> {
-        let slots = bridge_slots(tests, at, fns.names().map(String::as_str))?;
+        let all: Vec<_> = tests.iter().collect();
+        let slots = bridge_slots(&all, at, fns.names().map(String::as_str))?;
         for (test, &i) in tests.iter().zip(&slots) {
             proverb_codegen::validate_entry_roots(&fns[i].1, &format!("test `{}`", test.name))
                 .map_err(|message| Failure::new(904, message, ROOTS_HELP))?;
@@ -1144,8 +1163,25 @@ impl Bridges {
         Ok(Self {
             tests: tests.clone(),
             fns: fns.clone(),
-            slots: slots.into_iter().collect(),
+            slots: slots.iter().copied().collect(),
+            at: slots,
+            roots: None,
         })
+    }
+
+    /// Where the runner of these tests enters the program.
+    pub(crate) fn roots(
+        &mut self,
+        wanted: &Arc<[usize]>,
+        checked: &proverb_erase::chapter13::Checked13<'_>,
+    ) -> std::result::Result<proverb_erase::chapter13::Roots, proverb_erase::Error> {
+        if let Some((_, roots)) = self.roots.as_ref().filter(|(last, _)| last == wanted) {
+            return Ok(roots.clone());
+        }
+        let names = wanted.iter().map(|&i| self.fns[self.at[i]].0.as_str());
+        let roots = checked.roots(names)?;
+        self.roots = Some((wanted.clone(), roots.clone()));
+        Ok(roots)
     }
 
     /// Whether they are the ones of another revision too. A test gets a host
@@ -1179,12 +1215,12 @@ impl Bridges {
 /// report bridge where that takes no roots. A session says where it keeps the
 /// functions that it knows (`at`). Without that, look through all their names.
 pub(crate) fn bridge_slots<'a>(
-    tests: &[Test],
+    tests: &[&Test],
     at: impl Fn(&str) -> Option<usize>,
     names: impl Iterator<Item = &'a str>,
 ) -> Result<Vec<usize>> {
     let mut entry = String::new();
-    let mut slot = |t: &Test| {
+    let mut slot = |t: &&Test| {
         entry.clone_from(&t.path);
         entry.push_str(proverb_elab::entry::TEST_ENTRY);
         at(&entry).or_else(|| at(&t.path))
@@ -1195,7 +1231,7 @@ pub(crate) fn bridge_slots<'a>(
 
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
-fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
+fn bridge_indices<'a>(tests: &[&Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
     if tests.is_empty() {
         return Ok(Vec::new());
     }
@@ -1224,14 +1260,17 @@ fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> R
 
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
-fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb_codegen::Exports> {
+fn report_exports(
+    ir: &proverb_erase::Program,
+    tests: &[&Test],
+) -> Result<proverb_codegen::Exports> {
     let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
     report_exports_at(ir, tests, &indices)
 }
 
 pub(crate) fn report_exports_at(
     ir: &proverb_erase::Program,
-    tests: &[Test],
+    tests: &[&Test],
     indices: &[usize],
 ) -> Result<proverb_codegen::Exports> {
     use proverb_erase::Type;
@@ -1264,7 +1303,7 @@ pub(crate) fn report_exports_at(
     Ok(exports)
 }
 
-pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[&Test]) -> Result<()> {
     report_exports(ir, tests)?.apply(ir).map_err(backend_error)
 }
 
@@ -1327,7 +1366,8 @@ fn check(
     // validation before future requests can reuse disconnected components.
     if let Some((session, key)) = live {
         let state = session.target(key);
-        let (verified, closed) = state.check(input, loaded, options, timings, Some(flags), None)?;
+        let wanted = crate::session::Wanted::Tests(flags);
+        let (verified, closed) = state.check(input, loaded, options, timings, wanted)?;
         let id = loaded
             .cache
             .as_ref()
@@ -1335,7 +1375,7 @@ fn check(
         state.frontend.modules.published(id, options.test_build);
         return Ok(verified);
     }
-    let bridges = Bridges::new(&loaded.tests, &input.program.fns, |_| None)?;
+    let mut bridges = Bridges::new(&loaded.tests, &input.program.fns, |_| None)?;
     let checked = crate::build::check_chapter13(
         &input.source,
         loaded,
@@ -1350,10 +1390,19 @@ fn check(
         let kernel = input.source.library_kernel.as_ref()?;
         Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))
     });
-    let fresh =
-        |threads| proverb_erase::chapter13::erase_with(&checked, options.target, policy, threads);
+    let wanted = loaded.tests.wanted(flags);
+    let tests: Vec<_> = wanted.iter().map(|&i| &loaded.tests[i]).collect();
+    let fail = |e| crate::build::unsupported(e, &input.source, loaded, options.json);
+    let roots = bridges.roots(&wanted, &checked).map_err(fail)?;
+    let fresh = |threads| {
+        proverb_erase::chapter13::Erasure::new(&checked, options.target, policy)?
+            .collect_roots(&roots, threads)
+    };
     let erased = timings.measure("erase", || match library {
-        Some(cache) => cache.collect(&checked, options.target, policy, options.threads),
+        Some(cache) => {
+            let threads = options.threads;
+            cache.collect(&checked, Some(&roots), options.target, policy, threads)
+        }
         None => fresh(options.threads).map(|ir| (ir, 0)),
     });
     if options.verify_incremental && library.is_some() {
@@ -1362,12 +1411,11 @@ fn check(
             return Err(Failure::mismatch("runtime program"));
         }
     }
-    let (mut ir, hits) =
-        erased.map_err(|e| crate::build::unsupported(e, &input.source, loaded, options.json))?;
+    let (mut ir, hits) = erased.map_err(fail)?;
     timings.reuse("erased-instance", hits, ir.functions.len() - hits);
-    publish_reports(&mut ir, &loaded.tests)?;
+    publish_reports(&mut ir, &tests)?;
     if options.verify_incremental {
-        verify_projection(&checked, &ir, &loaded.tests, flags, options, timings)?;
+        verify_projection(&checked, &ir, &tests, &roots, options, timings)?;
     }
     timings
         .measure("verify-interface", || {

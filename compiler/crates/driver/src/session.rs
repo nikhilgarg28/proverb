@@ -1,6 +1,6 @@
 //! What a process keeps from one command to the next. The daemon serves all
 //! commands of a workspace with one session.
-use crate::build_options::Options;
+use crate::build_options::{Mode, Options};
 use crate::manifest::Selected;
 use crate::pipeline::{self, Chapter13, Chapter13Source, Metadata, ModuleParses, PackageInput};
 use crate::pipeline::{FrontendSession, Result};
@@ -9,7 +9,9 @@ use crate::timings::Timings;
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
 use proverb_elab::from_typed::ProofSearch;
-use proverb_erase::chapter13::{Checked13, LibraryInstances, LiveSession, Policy, Revision};
+use proverb_erase::chapter13::{
+    Checked13, Erasure, LibraryInstances, LiveSession, Policy, Revision,
+};
 use proverb_syntax::configuration::Configuration;
 use proverb_sysroot::{Library, Startup};
 use std::path::PathBuf;
@@ -234,6 +236,14 @@ pub(crate) struct Target {
     pub(crate) jitter: Arc<crate::jit::Resources>,
 }
 
+/// What a command wants to have of a program.
+pub(crate) enum Wanted<'a, 'b> {
+    /// These tests of it.
+    Tests(&'a HarnessOptions),
+    /// All of it, or what `main` reaches to run it.
+    Program(&'a mut Admit<'b>),
+}
+
 /// What a caller has to say to a checked program before it is erased. It can
 /// also erase it itself.
 pub(crate) type Admit<'a> = dyn FnMut(&Chapter13Source, &Checked13<'_>, &mut Timings) -> Result<Option<VerifiedProgram>>
@@ -255,6 +265,7 @@ struct Published {
 struct Reports {
     source: Weak<proverb_erase::Program>,
     tests: Arc<TestList>,
+    wanted: Arc<[usize]>,
     exports: Arc<Exports>,
     verified: VerifiedProgram,
 }
@@ -273,8 +284,7 @@ impl Target {
         loaded: &Metadata,
         options: &Options,
         timings: &mut Timings,
-        flags: Option<&HarnessOptions>,
-        admit: Option<&mut Admit<'_>>,
+        command: Wanted<'_, '_>,
     ) -> Result<(VerifiedProgram, bool)> {
         let (tests, fns) = (&loaded.tests, &input.program.fns);
         let mut bridges = self.bridges.take();
@@ -339,21 +349,30 @@ impl Target {
             &mut live.unused,
         )?;
         bridges.unchanged(admitted.checked().program())?;
-        if let Some(admit) = admit
-            && let Some(verified) = admit(source, admitted.checked(), timings)?
-        {
-            return Ok((verified, false));
-        }
+        let fail = |e| crate::build::unsupported(e, source, loaded, options.json);
+        let mut wanted = Arc::default();
+        // A check says what cannot be translated wherever it is.
+        let roots = match command {
+            Wanted::Tests(flags) => {
+                wanted = loaded.tests.wanted(flags);
+                Some(bridges.roots(&wanted, admitted.checked()))
+            }
+            Wanted::Program(admit) => {
+                if let Some(verified) = admit(source, admitted.checked(), timings)? {
+                    return Ok((verified, false));
+                }
+                let main = source.main.as_deref();
+                let main = main.filter(|_| options.mode == Mode::Run);
+                main.map(|main| admitted.checked().roots([main]))
+            }
+        };
+        let roots = roots.transpose().map_err(fail)?;
         // Compare the complete linked program before publication. The
         // reference independently discovers, lowers and links every instance.
         let reference = options.verify_incremental.then(|| {
             timings.measure("verify-erasure", || {
-                proverb_erase::chapter13::erase_with(
-                    admitted.checked(),
-                    options.target,
-                    options.erasure(),
-                    1,
-                )
+                Erasure::new(admitted.checked(), options.target, options.erasure())?
+                    .collect_from(roots.as_ref(), 1)
             })
         });
         let result = timings.measure("erase", || {
@@ -361,6 +380,10 @@ impl Target {
                 admitted.project_client()
             } else {
                 admitted
+            };
+            let admitted = match &roots {
+                Some(roots) => admitted.only(roots.clone()),
+                None => admitted,
             };
             admitted.erase_with_library(
                 options.target,
@@ -378,8 +401,7 @@ impl Target {
                 return Err(pipeline::Failure::mismatch("runtime program"));
             }
         }
-        let revision =
-            result.map_err(|e| crate::build::unsupported(e, source, loaded, options.json))?;
+        let revision = result.map_err(fail)?;
         timings.reuse(
             "erased-instance",
             revision.retained_instances,
@@ -399,7 +421,7 @@ impl Target {
                 &self.jitter,
                 &revision,
                 |name| live.session.position(revision.ir(), name),
-                &loaded.tests,
+                (&loaded.tests, &wanted),
                 threads,
             )
         })?;
@@ -432,8 +454,9 @@ impl Target {
         );
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
         if let Some(Ok(mut fresh)) = reference {
+            let tests: Vec<_> = wanted.iter().map(|&i| &loaded.tests[i]).collect();
             timings.measure("verify-publication", || {
-                crate::testing::publish_reports(&mut fresh, &loaded.tests)?;
+                crate::testing::publish_reports(&mut fresh, &tests)?;
                 if verified.interface().program().matches(&fresh).is_err()
                     || proverb_codegen::Interface::new(&fresh, 1).is_err()
                 {
@@ -441,14 +464,10 @@ impl Target {
                 }
                 Ok(())
             })?;
-            if let Some(flags) = flags {
+            if let Some(roots) = &roots {
+                let checked = revision.checked();
                 crate::testing::verify_projection(
-                    revision.checked(),
-                    &fresh,
-                    &loaded.tests,
-                    flags,
-                    options,
-                    timings,
+                    checked, &fresh, &tests, roots, options, timings,
                 )?;
             }
         }
@@ -461,10 +480,10 @@ fn publish(
     #[cfg(jit)] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
     at: impl Fn(&str) -> Option<usize>,
-    tests: &Arc<TestList>,
+    (tests, wanted): (&Arc<TestList>, &Arc<[usize]>),
     threads: usize,
 ) -> Result<(Publication, bool)> {
-    if tests.is_empty() {
+    if wanted.is_empty() {
         published.reports = None;
         #[cfg(jit)]
         resources.follow(revision);
@@ -477,7 +496,8 @@ fn publish(
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
-    let matching = (previous.as_ref()).filter(|old| old.tests.same(tests));
+    let same = |old: &&Reports| old.wanted == *wanted && old.tests.same(tests);
+    let matching = previous.as_ref().filter(same);
     if let Some(old) = matching.filter(|old| old.source.ptr_eq(&source)) {
         return Ok((
             Publication {
@@ -502,8 +522,9 @@ fn publish(
         None => {
             let ir = revision.ir();
             let names = ir.functions.iter().map(|f| f.name.as_str());
-            let indices = crate::testing::bridge_slots(tests, at, names)?;
-            Arc::new(crate::testing::report_exports_at(ir, tests, &indices)?)
+            let tests: Vec<_> = wanted.iter().map(|&i| &tests[i]).collect();
+            let indices = crate::testing::bridge_slots(&tests, at, names)?;
+            Arc::new(crate::testing::report_exports_at(ir, &tests, &indices)?)
         }
     };
     // A retained runner pins its published program. Release it before
@@ -522,6 +543,7 @@ fn publish(
     *previous = Some(Reports {
         source,
         tests: tests.clone(),
+        wanted: wanted.clone(),
         exports,
         verified: publication.verified.clone(),
     });

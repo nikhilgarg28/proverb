@@ -6929,9 +6929,10 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         let log = text(&out);
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
         let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
+        // No test is in the library as others use it, so it is only checked.
         assert_eq!(counts.len(), 2, "{log}");
-        assert_eq!(counts[0].0, 0);
-        assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
+        assert_eq!(counts[0], (0, 0));
+        assert!(counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
     let (log, lazy) = run(&["--jit", "--release", "--cache", "-j", "2"]);
@@ -7111,13 +7112,20 @@ fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
         ]),
         w.0.join("stderr"),
     );
-    for (i, ty) in ["u32", "[u32; 773]", "u32"].iter().enumerate() {
+    let types = [
+        ("u32", "0u32"),
+        ("[u32; 773]", "[0u32; 773]"),
+        ("u32", "0u32"),
+    ];
+    for (i, (ty, value)) in types.into_iter().enumerate() {
         w.write(
             "src/lib.prvb",
             format!(
-                "fn first(_a:{ty}) -> u32 {{ 1u32 }}
-             fn later(_a:[u32; 792]) -> u32 {{ 2u32 }}
-             #[test] fn report() -> Result<(),u32> {{ Err(42u32) }}"
+                "fn first(_a:&{ty}) -> u32 {{ 1u32 }}
+             fn later(_a:&[u32; 792]) -> u32 {{ 2u32 }}
+             fn lent() -> u32 {{ let x: {ty} = {value}; first(&x) }}
+             fn both() -> u32 {{ let x = [0u32; 792]; lent().wrapping_add(later(&x)) }}
+             #[test] fn report() -> Result<(),u32> {{ Err(both().wrapping_add(39u32)) }}"
             ),
         );
         let (events, done) = request();
@@ -7129,11 +7137,12 @@ fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
                 revision_counts(stages, "verified-type-table"),
                 [(1, 0), (1, 0)]
             );
-            // Only first changes. The new type comes before the one that
-            // later uses in a clean build, but it does not move that one.
+            // Only `first` and its caller change. The new type comes before
+            // the one that `later` uses in a clean build, but it does not
+            // move that one.
             for kind in ["erased-instance", "linked-instance"] {
-                let counts = revision_counts(stages, kind)[0];
-                assert!(counts.0 > 0 && counts.1 == 1, "{kind}: {counts:?}");
+                let counts = revision_counts(stages, kind)[1];
+                assert!(counts.0 > 0 && counts.1 == 2, "{kind}: {counts:?}");
             }
         }
     }
@@ -7160,9 +7169,10 @@ fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
     );
     for (needs, erased) in [
         ("n <= 100", None),
-        ("n <= 200", Some(1)),
-        ("n <= 200 && n != 150", Some(0)),
-        ("n <= 100", Some(1)),
+        ("n <= 200", Some(2)),
+        // Only the proof in the caller changes.
+        ("n <= 200 && n != 150", Some(1)),
+        ("n <= 100", Some(2)),
     ] {
         w.write(
             "src/lib.prvb",
@@ -7177,7 +7187,8 @@ fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
         assert_eq!(report["code"], 42);
         if let Some(erased) = erased {
             let stages = done["stages"].as_array().unwrap();
-            assert_eq!(revision_counts(stages, "erased-instance")[0].1, erased);
+            // the function and its caller
+            assert_eq!(revision_counts(stages, "erased-instance")[1].1, erased);
         }
     }
     drop(request);
@@ -7209,7 +7220,7 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
             format!(
                 "fn unrelated() -> u32 {{ 7u32 }}
              fn leaf(_x:{ty}) -> u32 {{ {code}u32 }}
-             #[test] fn report() -> Result<(),u32> {{ Err(leaf({arg})) }}"
+             #[test] fn report() -> Result<(),u32> {{ let _ = unrelated(); Err(leaf({arg})) }}"
             ),
         );
         let (events, done) = request();
@@ -7221,7 +7232,8 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
         if code != 10 {
             let linked = revision_counts(stages, "linked-instance");
             assert_eq!(linked, revision_counts(stages, "erased-instance"));
-            assert_eq!((linked[0].1, linked[1].1), (1, 2));
+            // No test reaches anything in the library as others use it.
+            assert_eq!((linked[0], linked[1].1), ((0, 0), 2));
             assert_eq!(
                 revision_counts(stages, "verified-type-table"),
                 [(1, 0), (1, 0)]
@@ -7230,9 +7242,8 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
                 revision_counts(stages, "verified-foreign"),
                 [(1, 0), (1, 0)]
             );
-            // The production target publishes directly. The test target
-            // additionally changes the caller and republishes its bridge.
-            assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
+            // The caller changes too, and its bridge is published again.
+            assert_eq!(checks[0], (0, 0));
             assert!(checks[1].0 > 0 && checks[1].1 >= 2, "{checks:?}");
         }
     }
@@ -7263,7 +7274,7 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
                     "fn identity<T>(x:T)->T {{ x }}
                 fn anchor()->u32 {{ identity(1u32) }}
                 fn leaf()->u32 {{ {expr} }}
-                #[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+                #[test] fn report() -> Result<(),u32> {{ let _ = anchor(); Err(leaf()) }}"
                 ),
             );
             let (events, done) = request();
@@ -7281,11 +7292,8 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
             if code > 10 {
                 for name in ["erased-instance", "linked-instance"] {
                     let counts = revision_counts(stages, name);
-                    assert_eq!(counts.len(), 2);
-                    assert!(
-                        counts.iter().all(|&(hits, work)| hits > 0 && work == 1),
-                        "{name} {counts:?}"
-                    );
+                    assert_eq!((counts.len(), counts[0]), (2, (0, 0)));
+                    assert!(counts[1].0 > 0 && counts[1].1 == 1, "{name} {counts:?}");
                 }
             }
         }
@@ -10166,9 +10174,8 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         assert_eq!(copies[0].1, 0);
         match i {
             0 => assert_eq!(copies[1].0, 0),
-            6 => assert!(copies[1].0 > 0 && copies[1].1 == 2, "{copies:?}"),
-            7 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
-            1 | 4 => assert_eq!(copies[1].1, 0),
+            6 => assert!(copies[1].0 > 0 && copies[1].1 == 1, "{copies:?}"),
+            1 | 4 | 7 => assert_eq!(copies[1].1, 0),
             2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
             _ => unreachable!(),
         }
@@ -10177,15 +10184,15 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
-        let bodies = counts("verified-ir-body");
-        assert_eq!(bodies.len(), 2);
-        for (hits, work) in bodies {
-            match i {
-                0 => assert!(hits == 0 && work > 0),
-                1 | 4 => assert!(hits > 0 && work == 0),
-                2 | 5 | 7 => assert!(hits > 0 && work == 1),
-                _ => {}
-            }
+        let [library, (hits, work)] = counts("verified-ir-body")[..] else {
+            panic!("two targets")
+        };
+        assert_eq!(library, (0, 0));
+        match i {
+            0 => assert!(hits == 0 && work > 0),
+            1 | 4 | 7 => assert!(hits > 0 && work == 0),
+            2 | 5 => assert!(hits > 0 && work == 1),
+            _ => {}
         }
         for name in [
             "checked-body",
@@ -10195,25 +10202,29 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         ] {
             let both = counts(name);
             assert_eq!(both.len(), 2, "{name} {both:?}");
-            for (expected, (hits, work)) in [1, 2].into_iter().zip(both) {
+            for (expected, (hits, work)) in [1, 2].into_iter().zip(both.clone()) {
+                let linked = matches!(name, "erased-instance" | "linked-instance");
+                // No test reaches anything in the library as others use it.
+                if expected == 1 && name != "checked-body" {
+                    let work = u64::from(!linked && i == 0);
+                    let hit = u64::from(!linked && i != 0);
+                    assert_eq!(both[0], (hit, work), "{i} {name}");
+                    continue;
+                }
                 match i {
-                    6 if matches!(name, "erased-instance" | "linked-instance") => {
-                        // The proof changed, but the ABI did not. Only the
-                        // caller and the test's report function changed code.
-                        assert!(hits > 0 && work == expected, "{i} {name} {hits} {work}");
+                    6 if linked => {
+                        // Only the test's report function changed code.
+                        // Nothing runs what has the edited contract.
+                        assert!(hits > 0 && work == 1, "{i} {name} {hits} {work}");
                     }
                     6 | 7 if name == "checked-body" => {
                         // The edited requirement invalidates its own body
                         // and its caller. The independent leaf still hits.
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
-                    7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
-                    0 if name == "erased-instance" && expected == 2 => {
-                        // The test target shares the same admitted library
-                        // as production. Its own roots still have to lower.
-                        assert!(hits > 0 && work > 0, "{i} {name} {hits} {work}");
-                    }
-                    0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    // The caller of the edited contract runs in no test.
+                    7 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
+                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
                 }
@@ -10230,7 +10241,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
-            let image_hit = matches!(i, 1 | 4);
+            let image_hit = matches!(i, 1 | 4 | 7);
             assert_eq!(
                 counts("jitter-runner"),
                 [(u64::from(image_hit), u64::from(!image_hit))],
@@ -10261,12 +10272,11 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             assert_eq!(units["digest_only"], plans[0].0, "revision {i}");
             match i {
                 0 => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
-                1 | 4 => assert_eq!(
+                1 | 4 | 7 => assert_eq!(
                     plans,
                     [(0, 0)],
                     "a retained image must avoid unit resolution"
                 ),
-                7 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
                 // Only the entry and the changed leaf are resolved. The other
                 // functions stand where the image before had them.
                 2 | 5 => assert_eq!(plans, [(1, 1)], "{i}"),
@@ -10284,7 +10294,9 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
                     objects = native[0].1;
                     assert!(objects >= 3);
                 }
-                1 | 4 => assert_eq!(native, [(0, 0)], "a retained image must avoid object reads"),
+                1 | 4 | 7 => {
+                    assert_eq!(native, [(0, 0)], "a retained image must avoid object reads");
+                }
                 2 => assert_eq!(native, [(0, 1)]),
                 // The return to an earlier leaf needs no object at all.
                 5 => assert_eq!(native, [(0, 0)]),
@@ -10293,7 +10305,7 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             let links = counts("jitter-link");
             match i {
                 0 => assert_eq!(links, [(0, objects)]),
-                1 | 4 => assert_eq!(links, [(0, 0)]),
+                1 | 4 | 7 => assert_eq!(links, [(0, 0)]),
                 2 => assert_eq!(links, [(objects - 1, 1)]),
                 5 => assert_eq!(links, [(objects, 0)]),
                 _ => {}
@@ -10378,7 +10390,8 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
         ] {
             let both = counts(stages, stage);
             assert_eq!(both.len(), 2);
-            assert!(both.iter().all(|&(_, n)| n == work), "{i} {stage} {both:?}");
+            let library = if stage == "elaborated-decl" { work } else { 0 };
+            assert_eq!((both[0].1, both[1].1), (library, work), "{i} {stage}");
         }
         let checked = counts(stages, "checked-body");
         // The library has three bodies, and its tests add two.
@@ -10437,22 +10450,18 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
             assert!(events.iter().any(|e| e["code"] == expected), "{events:?}");
         }
         if i == 0 {
-            // The client static is new to both targets. Neither target
-            // should lower unrelated frozen library roots again.
+            // Only what the test reaches is lowered.
             let both = counts(stages, "erased-instance");
-            assert_eq!(both.len(), 2);
-            assert!(
-                both.iter().all(|&(hits, work)| hits > 0 && work > 0),
-                "{both:?}"
-            );
+            assert_eq!((both.len(), both[0]), (2, (0, 0)));
+            assert!(both[1].1 > 0, "{both:?}");
             continue;
         }
         assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);
         let erased = counts(stages, "erased-instance");
-        assert_eq!(erased.len(), 2);
-        assert!(erased.iter().all(|&(hits, work)| hits > 0 && work == 0));
+        assert_eq!((erased.len(), erased[0]), (2, (0, 0)));
+        assert!(erased[1].0 > 0 && erased[1].1 == 0, "{erased:?}");
         assert_eq!(counts(stages, "linked-instance"), erased);
-        assert_eq!(counts(stages, "verified-interface"), [(0, 1), (0, 1)]);
+        assert_eq!(counts(stages, "verified-interface"), [(1, 0), (0, 1)]);
         if jitter {
             let native = counts(stages, "jitter-object");
             assert_eq!(native.len(), 1, "{stages:?}");

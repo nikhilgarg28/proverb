@@ -70,6 +70,29 @@ impl Instance {
     }
 }
 
+/// Concrete functions of a checked program to link it from, with what they
+/// reach. They serve its later revisions too, as long as these have the
+/// functions with the same signatures.
+#[derive(Clone, Default)]
+pub struct Roots(pub(super) std::sync::Arc<[Instance]>);
+
+impl Checked13<'_> {
+    pub fn roots<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Result<Roots> {
+        let root = |name: &'a str| {
+            let at = self.functions.positions(name).map(|(at, _)| at);
+            let root = at.and_then(|at| Instance::root(name, &self.program.fns[at].1));
+            root.ok_or_else(|| crate::Error {
+                kind: crate::ErrorKind::Rejected,
+                function: Some(name.into()),
+                message: "expected a concrete runtime function as an erasure root".into(),
+                path: vec![],
+            })
+        };
+        let roots = names.into_iter().map(root);
+        Ok(Roots(roots.collect::<Result<_>>()?))
+    }
+}
+
 impl<'p> Erasure<'p> {
     pub fn new(
         checked: &Checked13<'p>,
@@ -134,24 +157,19 @@ impl<'p> Erasure<'p> {
         })
     }
 
-    /// Link named concrete roots in first-request order and discover their
+    /// Link these roots in their order and discover their
     /// transitive imports together. Repeated roots share a slot. A projection
     /// cannot replace admission or validation of the complete target.
-    pub fn collect_roots(&self, names: &[&str], threads: usize) -> Result<Program> {
-        let roots = names
-            .iter()
-            .map(|name| {
-                self.root(name)
-                    .map(|r| r.instance)
-                    .ok_or_else(|| crate::Error {
-                        kind: crate::ErrorKind::Rejected,
-                        function: Some((*name).into()),
-                        message: "expected a concrete runtime function as an erasure root".into(),
-                        path: vec![],
-                    })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.project(&roots, threads)
+    pub fn collect_roots(&self, roots: &Roots, threads: usize) -> Result<Program> {
+        self.project(&roots.0, threads)
+    }
+
+    /// From these functions, or from all of them.
+    pub fn collect_from(&self, only: Option<&Roots>, threads: usize) -> Result<Program> {
+        match only {
+            Some(roots) => self.collect_roots(roots, threads),
+            None => self.collect(threads),
+        }
     }
 
     fn project(&self, roots: &[Instance], threads: usize) -> Result<Program> {

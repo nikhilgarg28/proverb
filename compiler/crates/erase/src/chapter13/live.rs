@@ -3,7 +3,7 @@
 use super::limits::limits;
 use super::mentions::Mentions;
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Policy,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Policy, Roots,
     body::{Data, LocalSlots, Lowered},
     c, link, rejected,
 };
@@ -12,7 +12,7 @@ use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 /// A sequence of checks against the same live store. Consumers can pin
 /// an earlier revision's IR while later edits are being checked.
@@ -33,7 +33,7 @@ pub struct LibraryInstances {
     library: Arc<c::kernel::LibraryKernel>,
     target: Target,
     policy: Policy,
-    instances: std::sync::OnceLock<Published>,
+    instances: Mutex<Option<Arc<Published>>>,
 }
 
 // Compare the complete extension, including declaration order. A shared
@@ -45,12 +45,11 @@ struct Published {
     closed: bool,
 }
 
-#[derive(Clone, Copy)]
 struct Extension<'a> {
     base: &'a c::Program,
     program: &'a c::Program,
     cache: &'a LibraryInstances,
-    prior: Option<&'a Published>,
+    prior: Option<Arc<Published>>,
 }
 
 impl Published {
@@ -100,16 +99,38 @@ impl Extension<'_> {
                     .all(|(_, ts)| ts.iter().all(store_independent))
         })
     }
-    fn publish(&self, entries: impl FnOnce() -> FxMap<Key, Arc<Unlinked>>) {
-        self.cache.instances.get_or_init(|| {
-            let entries = entries();
-            Published {
-                structs: self.structs().cloned().collect(),
-                enums: self.enums().cloned().collect(),
-                closed: Published::covers(self.base, &entries),
-                entries,
-            }
-        });
+    /// The instance that an earlier target lowered. Check the full input too:
+    /// the same runtime key may now carry different logical arguments.
+    fn known(&self, input: &Instance) -> Option<Arc<Unlinked>> {
+        let known = self.prior.as_ref()?.entries.get(&input.key)?;
+        (known.input == *input).then(|| known.clone())
+    }
+
+    /// Add what this target lowered, unless another one did so meanwhile.
+    /// Returns whether the library is closed, which only a target that has
+    /// all of its functions (`whole`) can find out.
+    fn publish(self, new: FxMap<Key, Arc<Unlinked>>, whole: bool) -> bool {
+        let closed = self.prior.as_ref().is_some_and(|old| old.closed);
+        if new.is_empty() && (closed || !whole) {
+            return closed;
+        }
+        let mut entries = new;
+        if let Some(old) = &self.prior {
+            let old = old.entries.iter();
+            entries.extend(old.map(|(key, entry)| (*key, entry.clone())));
+        }
+        let published = Published {
+            structs: self.structs().cloned().collect(),
+            enums: self.enums().cloned().collect(),
+            closed: closed || (whole && Published::covers(self.base, &entries)),
+            entries,
+        };
+        let closed = published.closed;
+        let mut last = self.cache.instances.lock().expect("library instances");
+        if last.as_ref().map(Arc::as_ptr) == self.prior.as_ref().map(Arc::as_ptr) {
+            *last = Some(Arc::new(published));
+        }
+        closed
     }
 }
 
@@ -183,7 +204,7 @@ impl LibraryInstances {
             base,
             program: p,
             cache: self,
-            prior: self.instances.get(),
+            prior: self.instances.lock().expect("library instances").clone(),
         };
         if p.traits.len() != base.traits.len()
             || p.impls.len() != base.impls.len()
@@ -200,7 +221,7 @@ impl LibraryInstances {
         let same = |old: &Published| {
             c::exactly(|| extension.structs().eq(&old.structs) && extension.enums().eq(&old.enums))
         };
-        (extension.prior.is_none_or(same)).then_some(extension)
+        (extension.prior.as_deref().is_none_or(same)).then_some(extension)
     }
 
     // The same eligibility test guards both batch and live publication.
@@ -226,44 +247,47 @@ impl LibraryInstances {
             && input.evidence.iter().all(evidence_independent)
     }
 
-    /// Collect a one-shot target. Share only closed library instances, keeping
+    /// Collect a one-shot target from these functions, or from all of them.
+    /// Share only closed library instances, keeping
     /// client functions and link state out of the cache. Return the number
     /// of local functions reused. All imports are linked in this target.
     pub fn collect(
         &self,
         checked: &Checked13<'_>,
+        only: Option<&Roots>,
         target: Target,
         policy: impl Into<Policy>,
         threads: usize,
     ) -> Result<(Program, usize)> {
         let policy = policy.into();
-        enum Source<'a> {
+        enum Source {
             Local(LocalSlots),
             Candidate(Arc<Unlinked>),
-            Hit(&'a LocalSlots),
+            Hit(Arc<Unlinked>),
         }
         let mut plan = Erasure::new(checked, target, policy)?;
         let Some(extension) = self.lookup(&plan.cx, policy) else {
-            return Ok((plan.collect(threads)?, 0));
+            return Ok((plan.collect_from(only, threads)?, 0));
         };
         let base = extension.base;
-        let instances = extension.prior.map(|old| &old.entries);
-        plan.cx.track_reads = instances.is_none();
+        plan.cx.track_reads = true;
         let cx = &plan.cx;
+        let roots = only.map_or(link::Roots::All(None), |Roots(only)| {
+            link::Roots::Selected(only)
+        });
         let mut pending = FxMap::default();
         let mut hits = 0;
         let (ir, _) = link::link_with(
             cx,
-            (link::Roots::All(None), policy.entries),
+            (roots, policy.entries),
             threads,
             |input| {
-                let old = instances?.get(&input.key)?;
-                (old.input == *input)
-                    .then(|| Ok((old.body.function.clone(), Source::Hit(&old.body.slots))))
+                let old = extension.known(input)?;
+                Some(Ok((old.body.function.clone(), Source::Hit(old))))
             },
             |input| {
                 let body = link::lower_one(cx, policy, &input)?;
-                if instances.is_none() && Self::exportable(cx, base, &input, &body) {
+                if Self::exportable(cx, base, &input, &body) {
                     Ok((
                         body.function.clone(),
                         Source::Candidate(Arc::new(Unlinked { input, body })),
@@ -274,8 +298,7 @@ impl LibraryInstances {
             },
             |source| match source {
                 Source::Local(slots) => slots,
-                Source::Candidate(entry) => &entry.body.slots,
-                Source::Hit(slots) => slots,
+                Source::Candidate(entry) | Source::Hit(entry) => &entry.body.slots,
             },
             |_, source| match source {
                 Source::Candidate(entry) => {
@@ -285,7 +308,7 @@ impl LibraryInstances {
                 Source::Local(_) => {}
             },
         )?;
-        extension.publish(|| pending);
+        extension.publish(pending, only.is_none());
         Ok((ir, hits))
     }
 }
@@ -394,6 +417,9 @@ impl Readers {
 }
 
 struct Snapshot {
+    /// Whether every function that can start a program is in it, or only
+    /// those that a revision asked for.
+    whole: bool,
     index: link::Index,
     target: Target,
     policy: Policy,
@@ -419,6 +445,13 @@ fn same_instances(name: &str, old: &c::FnSig, new: &c::FnSig) -> bool {
 }
 
 impl Snapshot {
+    /// Whether these functions are in the program, or every one that can
+    /// start it.
+    fn has(&self, wanted: Option<&[Instance]>) -> bool {
+        let there = |root: &Instance| self.index.function(&root.key).is_some();
+        wanted.map_or(self.whole, |wanted| wanted.iter().all(there))
+    }
+
     /// The functions whose lowering can give another result than before.
     fn affected(
         &self,
@@ -469,7 +502,9 @@ impl Snapshot {
     }
 
     /// Lower the affected functions again and link just these, with what
-    /// they newly refer to. A function that only the old bodies used stays
+    /// they newly refer to, and those of the `wanted` functions that are not
+    /// there yet. That is every function without such a list. A function that
+    /// only the old bodies used stays
     /// in the program until the next full link: nothing runs it.
     ///
     /// An error may come from such a function, so the caller has to link
@@ -477,7 +512,7 @@ impl Snapshot {
     fn patch(
         &mut self,
         cx: &Cx<'_>,
-        edits: &c::check::Changes,
+        (edits, wanted): (&c::check::Changes, Option<&[Instance]>),
         signatures: &Signatures,
         constraints: &HashSet<String>,
         threads: usize,
@@ -520,16 +555,28 @@ impl Snapshot {
         let before = Extent::of(&self.ir);
         let policy = self.policy;
         let mut linker = link::Linker::new(cx, policy.entries, &mut self.index, &mut self.ir);
+        let drawings = link::Drawings::for_workers(threads);
+        linker.drawings = drawings.as_ref();
         for slot in forgotten.tables {
             linker.vacate(slot);
         }
-        for (i, _) in &edits.previous_signatures {
-            if let Some((name, sig)) = cx.p.fns.get(*i)
-                && let Some(root) = Instance::root(name, sig)
-            {
-                jobs.extend(linker.job(&root));
+        let mut start = |(name, sig): &(String, c::FnSig)| {
+            let root = Instance::root(name, sig)?;
+            linker.job(&root)
+        };
+        if self.whole {
+            let signatures = edits.previous_signatures.iter();
+            let new = signatures.filter_map(|(i, _)| start(cx.p.fns.get(*i)?));
+            jobs.extend(new);
+        } else if wanted.is_none() {
+            jobs.extend(cx.p.fns.iter().filter_map(start));
+            for i in 0..cx.statics.len() {
+                linker.source(i);
             }
+            self.whole = true;
         }
+        let wanted = wanted.unwrap_or_default().iter();
+        jobs.extend(wanted.filter_map(|root| linker.job(root)));
         // An unchanged function that refers to one with another signature
         // is still part of the patch.
         let every = !edits.previous_signatures.is_empty();
@@ -541,6 +588,9 @@ impl Snapshot {
             threads,
             |(slot, input)| {
                 let body = link::lower_one(cx, policy, &input);
+                if let (Some(drawings), Ok(body)) = (&drawings, &body) {
+                    drawings.make(cx, &body.slots);
+                }
                 (slot, body.map(|body| (input, body)))
             },
             |_, (slot, lowered_body), pending| {
@@ -578,14 +628,14 @@ impl Snapshot {
         )?;
         for (i, _) in &edits.previous_statics {
             if let Some(decl) = cx.p.statics.get(*i) {
-                linker.redefine(&decl.name);
+                linker.redefine(&decl.name, self.whole);
             }
         }
         if let Some(reached) = &edits.retyped {
             let ids = reached.names.iter().filter_map(|n| cx.static_ids.get(&**n));
             let ids: std::collections::BTreeSet<_> = ids.copied().collect();
             for id in ids {
-                linker.redefine(&cx.statics[id].decl.name);
+                linker.redefine(&cx.statics[id].decl.name, self.whole);
             }
         }
         let statics = linker.define_data()?;
@@ -886,6 +936,7 @@ pub struct PendingRevision<'s, 'p> {
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
     projected: bool,
+    only: Option<Roots>,
 }
 
 /// Compare parameters separately. Elsewhere only logical term payloads
@@ -951,6 +1002,7 @@ impl LinkSession {
             last: self.last.take(),
             publish: &mut self.last,
             projected: false,
+            only: None,
         }
     }
 }
@@ -978,6 +1030,14 @@ impl<'p> PendingRevision<'_, 'p> {
         self
     }
 
+    /// Link only these concrete functions with what they reach. Others that
+    /// the session linked before can still be in the program. Nothing says
+    /// so if one that is not there cannot be translated.
+    pub fn only(mut self, roots: Roots) -> Self {
+        self.only = Some(roots);
+        self
+    }
+
     /// Offer the same immutable library instances to independent client targets.
     /// The normal collector still visits and relocates every reachable import.
     pub fn erase_with_library(
@@ -995,10 +1055,15 @@ impl<'p> PendingRevision<'_, 'p> {
             last,
             publish,
             projected,
+            only,
             ..
         } = self;
         let mut last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
+        let wanted = only.as_ref().map(|Roots(only)| &**only);
+        let whole = wanted.is_none();
+        // Chosen functions reach into the library only for what they call.
+        let projected = projected && whole;
         let mut signatures = Signatures::default();
         for (i, old) in edits.iter().flat_map(|delta| &delta.previous_signatures) {
             let new = checked.program.fns.get(*i);
@@ -1020,6 +1085,7 @@ impl<'p> PendingRevision<'_, 'p> {
         if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && delta.bodies.is_empty()
             && delta.previous_statics.is_empty()
+            && old.has(wanted)
         {
             let base = Arc::downgrade(&old.ir);
             let revision = Revision {
@@ -1047,7 +1113,8 @@ impl<'p> PendingRevision<'_, 'p> {
             let base = Arc::downgrade(&old.ir);
             // Discard an error. The collector will diagnose a failure if
             // the function is still reachable.
-            if let Ok((lowered, linked)) = old.patch(cx, delta, &signatures, &changed, threads) {
+            let edits = (delta, wanted);
+            if let Ok((lowered, linked)) = old.patch(cx, edits, &signatures, &changed, threads) {
                 let revision = Revision {
                     checked,
                     ir: old.ir.clone(),
@@ -1063,12 +1130,8 @@ impl<'p> PendingRevision<'_, 'p> {
                 return Ok(revision);
             }
         }
-        // In every case check the full input too: the same runtime key may
-        // now carry different logical arguments.
         let shared = library.and_then(|cache| cache.lookup(cx, policy));
-        let instances = shared.and_then(|ext| ext.prior).map(|old| &old.entries);
-        // Only the first target of a library lowers for the others too.
-        let exporting = shared.filter(|_| !projected && instances.is_none());
+        let exporting = shared.as_ref().filter(|_| !projected);
         enum Source {
             Local(Box<(Entry, LocalSlots)>),
             Library(Arc<Unlinked>, bool),
@@ -1080,8 +1143,9 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut readers = Readers::default();
         let mut mentions = Mentions::default();
         let mut retained_instances = 0;
-        let roots = match shared {
-            Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
+        let roots = match (wanted, &shared) {
+            (Some(wanted), _) => link::Roots::Selected(wanted),
+            (None, Some(ext)) if projected => link::Roots::Client(ext.base.fns.len()),
             _ => link::Roots::All(None),
         };
         let (ir, index) = link::link_with(
@@ -1089,13 +1153,8 @@ impl<'p> PendingRevision<'_, 'p> {
             (roots, policy.entries),
             threads,
             |input| {
-                let old = instances?.get(&input.key)?;
-                (old.input == *input).then(|| {
-                    Ok((
-                        old.body.function.clone(),
-                        Source::Library(old.clone(), true),
-                    ))
-                })
+                let old = shared.as_ref()?.known(input)?;
+                Some(Ok((old.body.function.clone(), Source::Library(old, true))))
             },
             |input| {
                 let body = link::lower_one(cx, policy, &input)?;
@@ -1133,13 +1192,13 @@ impl<'p> PendingRevision<'_, 'p> {
                 slots.push(Some(entry));
             },
         )?;
-        if let Some(extension) = exporting {
-            extension.publish(|| published);
-        }
+        let shared = shared.filter(|_| !projected);
+        let closed_library = shared.is_some_and(|ext| ext.publish(published, whole));
         let linked_instances = ir.functions.len();
         let ir = Arc::new(ir);
         let lowered_instances = slots.len() - retained_instances;
         *publish = (!projected).then(|| Snapshot {
+            whole,
             index,
             target,
             policy,
@@ -1157,8 +1216,7 @@ impl<'p> PendingRevision<'_, 'p> {
             retained_instances,
             lowered_instances,
             linked_instances,
-            closed_library: !projected
-                && shared.is_some_and(|ext| ext.cache.instances.get().is_some_and(|p| p.closed)),
+            closed_library,
             patch: None,
         })
     }

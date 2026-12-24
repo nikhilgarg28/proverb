@@ -443,8 +443,8 @@ fn build(
             .map_err(backend_error)
     };
     let verified = if let Some(target) = live.as_deref_mut() {
-        let (verified, closed) =
-            target.check(input, loaded, options, timings, None, Some(&mut admit))?;
+        let wanted = crate::session::Wanted::Program(&mut admit);
+        let (verified, closed) = target.check(input, loaded, options, timings, wanted)?;
         if options.mode == Mode::Check
             && let Some(cache) = &loaded.cache
         {

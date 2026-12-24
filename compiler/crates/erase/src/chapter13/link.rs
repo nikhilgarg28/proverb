@@ -285,13 +285,18 @@ impl Drawing {
 /// first worker that lowers such a body. The collector is a single thread,
 /// and all it has to do then is to give them slots.
 #[derive(Default)]
-struct Drawings(Mutex<FxMap<RTy, Vec<(Table, Slot)>>>);
+pub(super) struct Drawings(Mutex<FxMap<RTy, Vec<(Table, Slot)>>>);
 
 /// Locked until the table is made.
 type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
 
 impl Drawings {
-    fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
+    /// Only where the collector has other threads to help it.
+    pub fn for_workers(threads: usize) -> Option<Self> {
+        (proverb_work::workers(threads) > 1).then(Self::default)
+    }
+
+    pub fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
         for (at, rt) in l.tables.iter().zip(&l.receivers) {
             let (table, ..) = at;
             let slot = Slot::default();
@@ -335,10 +340,9 @@ pub(super) fn link_with<M: Send>(
         target: Some(cx.target),
         ..Program::default()
     });
-    let drawings = Drawings::default();
-    let alone = proverb_work::workers(threads) == 1;
+    let drawings = Drawings::for_workers(threads);
     let mut linker = Linker::new(cx, entries, &mut index, &mut program);
-    linker.drawings = Some(&drawings);
+    linker.drawings = drawings.as_ref();
     linker.scalars();
     let mut jobs = vec![];
     if let Roots::Selected(selected) = roots {
@@ -375,7 +379,7 @@ pub(super) fn link_with<M: Send>(
         |(_, inst)| replay(inst),
         |(_, inst)| {
             let (function, metadata) = produce(inst)?;
-            if !alone {
+            if let Some(drawings) = &drawings {
                 drawings.make(cx, slots_of(&metadata));
             }
             Ok((function, metadata))
@@ -425,7 +429,7 @@ pub(super) struct Linker<'a, 'p> {
     entries: Entries,
     index: &'a mut Index,
     program: &'a mut Arc<Program>,
-    drawings: Option<&'a Drawings>,
+    pub drawings: Option<&'a Drawings>,
     /// The types of data get their numbers after those of every function.
     data: Vec<(usize, Data)>,
     /// The data of the program as it was that got another value.
@@ -595,7 +599,8 @@ impl<'a, 'p> Linker<'a, 'p> {
         Ok(slot)
     }
 
-    fn source(&mut self, id: usize) -> usize {
+    /// The slot of a static, which it gets when something needs it.
+    pub fn source(&mut self, id: usize) -> usize {
         let name = &self.cx.statics[id].decl.name;
         if let Some(&slot) = self.index.sources.get(name) {
             return slot;
@@ -605,12 +610,16 @@ impl<'a, 'p> Linker<'a, 'p> {
         slot
     }
 
-    /// Write the value of a static again, or give a new one its slot. A
-    /// static that is gone keeps its slot, which nothing refers to.
-    pub fn redefine(&mut self, name: &str) {
+    /// Write the value of a static again. One without a slot gets it only if
+    /// all statics are in the program (`whole`). A static that is gone keeps
+    /// its slot, which nothing refers to.
+    pub fn redefine(&mut self, name: &str, whole: bool) {
         let Some(&id) = self.cx.static_ids.get(name) else {
             return;
         };
+        if !whole && !self.index.sources.contains_key(name) {
+            return;
+        }
         let slot = self.source(id);
         if slot < self.statics {
             self.data.push((slot, Data::Source(id)));

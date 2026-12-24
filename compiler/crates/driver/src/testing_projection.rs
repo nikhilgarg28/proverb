@@ -1,11 +1,11 @@
 //! Differential check for collecting only selected report bridges.
 //! Use fresh verification state on both sides. Comparing every body must
 //! not populate the live session's lazy plan or artifact caches.
-use super::{Failure, HarnessOptions, Options, Result, Test, Timings, publish_reports};
+use super::{Failure, Options, Result, Test, Timings, publish_reports};
 use proverb_codegen::{ImageDefinition, Prepared, Unit, UnitRequest, VerifiedProgram};
 use proverb_erase::{
     Program,
-    chapter13::{Checked13, Entries, Erasure, Policy},
+    chapter13::{Checked13, Entries, Erasure, Policy, Roots},
 };
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ enum Selection {
     },
 }
 
-fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
+fn selection(ir: Program, selected: &[&Test]) -> Result<Selection> {
     let verified = VerifiedProgram::new(ir, 1)
         .map_err(|_| Failure::mismatch("projected runtime interface"))?;
     let exports: BTreeMap<_, _> = verified
@@ -56,29 +56,16 @@ fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
 
 pub(crate) fn verify_projection(
     checked: &Checked13<'_>,
-    batch: &Program,
-    tests: &[Test],
-    flags: &HarnessOptions,
+    linked: &Program,
+    tests: &[&Test],
+    roots: &Roots,
     options: &Options,
     timings: &mut Timings,
 ) -> Result<()> {
-    if flags.list || tests.is_empty() {
+    if tests.is_empty() {
         return Ok(());
     }
-    let selected: Vec<_> = tests
-        .iter()
-        .filter(|t| flags.selection.matches(t) && !flags.skip_ignored(t))
-        .cloned()
-        .collect();
-    if selected.is_empty() {
-        return Ok(());
-    }
-    let fns = &checked.program().fns;
-    let roots: Vec<_> = super::bridge_indices(&selected, fns.names().map(String::as_str))?
-        .into_iter()
-        .map(|i| fns[i].0.as_str())
-        .collect();
-    let (instances, native) = timings.measure("verify-projection", || {
+    let sizes = timings.measure("verify-projection", || {
         // A member that only an unselected test calls has an entry in the
         // whole program's tables and none in the projection's. Compare the
         // two with every entry present.
@@ -87,26 +74,29 @@ pub(crate) fn verify_projection(
             ..options.erasure()
         };
         let plan = Erasure::new(checked, options.target, policy);
-        let (mut whole, mut projected) = plan
-            .and_then(|plan| {
-                Ok((
-                    plan.collect(options.threads)?,
-                    plan.collect_roots(&roots, 1)?,
-                ))
-            })
-            .map_err(|_| Failure::mismatch("projected erasure"))?;
-        let instances = projected.functions.len();
+        let projected = plan.and_then(|plan| Ok((plan.collect_roots(roots, 1)?, plan)));
+        let Ok((mut projected, plan)) = projected else {
+            return Err(Failure::mismatch("projected erasure"));
+        };
+        // A function that these tests do not reach may be one that cannot
+        // be translated.
+        let Ok(mut whole) = plan.collect(options.threads) else {
+            return Ok(None);
+        };
+        let batch = whole.functions.len();
         publish_reports(&mut whole, tests)?;
-        publish_reports(&mut projected, &selected)?;
-        let actual = selection(projected, &selected)?;
-        if actual != selection(whole, &selected)? {
+        publish_reports(&mut projected, tests)?;
+        let actual = selection(projected, tests)?;
+        if actual != selection(whole, tests)? {
             return Err(Failure::mismatch("selected runtime closure"));
         }
-        Ok((instances, matches!(actual, Selection::Native { .. })))
+        Ok(Some((batch, matches!(actual, Selection::Native { .. }))))
     })?;
-    timings.stages.push(serde_json::json!({
-        "stage": "projection-size", "ms": 0.0, "roots": roots.len(),
-        "projected": instances, "batch": batch.functions.len(), "native": native
-    }));
+    if let Some((batch, native)) = sizes {
+        timings.stages.push(serde_json::json!({
+            "stage": "projection-size", "ms": 0.0, "roots": tests.len(),
+            "projected": linked.functions.len(), "batch": batch, "native": native
+        }));
+    }
     Ok(())
 }

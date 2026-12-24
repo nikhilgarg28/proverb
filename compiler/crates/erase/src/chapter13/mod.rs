@@ -38,7 +38,7 @@ mod live;
 mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
-pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
+pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request, Roots};
 pub use ty::{RTy as RuntimeType, RTyKind as RuntimeTypeKind};
 mod ty;
 

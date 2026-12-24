@@ -1828,7 +1828,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
         let clean = erase_with(&checked, target, AlwaysSpecialize, 1).unwrap_err();
         assert_eq!(
             batch
-                .collect(&checked, target, AlwaysSpecialize, 2)
+                .collect(&checked, None, target, AlwaysSpecialize, 2)
                 .unwrap_err(),
             clean
         );
@@ -1836,7 +1836,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let collect = |library: &LibraryInstances, p: &Program, policy| {
         let mut st = Store::over_sealed(sealed.clone());
         let checked = Checked13::new(&mut st, p).unwrap();
-        let (ir, hits) = library.collect(&checked, target, policy, 2).unwrap();
+        let (ir, hits) = library.collect(&checked, None, target, policy, 2).unwrap();
         assert_eq!(ir, erase_with(&checked, target, policy, 1).unwrap());
         hits
     };
@@ -2147,7 +2147,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .iter()
             .filter(|(n, _)| plan.root(n).is_some())
             .count();
-        let (cold, hits) = cache.collect(&checked, target, policy, 2).unwrap();
+        let (cold, hits) = cache.collect(&checked, None, target, policy, 2).unwrap();
         assert_eq!(hits, 0);
         assert_eq!(cold, erase_with(&checked, target, policy, 1).unwrap());
         let mut sibling = Store::over_sealed(sealed.clone());
@@ -2164,7 +2164,9 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             "{policy:?} retained {} for {roots} roots",
             rev.retained_instances
         );
-        let (warm, hits) = cache.collect(rev.checked(), target, policy, 2).unwrap();
+        let (warm, hits) = cache
+            .collect(rev.checked(), None, target, policy, 2)
+            .unwrap();
         assert_eq!(warm, cold);
         assert_eq!(hits, rev.retained_instances);
         if policy == AlwaysShare {
@@ -2202,7 +2204,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap();
         let expected = Erasure::new(projected.checked(), target, policy)
             .unwrap()
-            .collect_roots(&["client"], 1)
+            .collect_roots(&projected.checked().roots(["client"]).unwrap(), 1)
             .unwrap();
         projected.ir().matches(&expected).unwrap();
         assert!(!projected.closed_library);
@@ -2246,19 +2248,115 @@ fn requested_roots_share_transitive_imports_in_first_request_order() {
     for policy in [AlwaysShare, AlwaysSpecialize] {
         let plan = Erasure::new(&checked, Target::LITTLE_64, policy).unwrap();
         let one = plan.root("main").unwrap().collect(1).unwrap();
-        let many = plan
-            .collect_roots(&["another", "main", "another"], 4)
-            .unwrap();
-        assert_eq!(many, plan.collect_roots(&["another", "main"], 1).unwrap());
+        let collect = |names: &[&str], threads| {
+            let roots = checked.roots(names.iter().copied())?;
+            plan.collect_roots(&roots, threads)
+        };
+        let many = collect(&["another", "main", "another"], 4).unwrap();
+        assert_eq!(many, collect(&["another", "main"], 1).unwrap());
         assert_eq!(many.functions[0].name, "another");
         assert_eq!(many.functions[1].name, "main");
         assert_eq!(many.functions.len(), one.functions.len() + 1);
         assert_eq!(many.statics.len(), one.statics.len());
         proverb_codegen::VerifiedProgram::new(many, 1).unwrap();
-        assert!(plan.collect_roots(&[], 1).unwrap().functions.is_empty());
+        assert!(collect(&[], 1).unwrap().functions.is_empty());
         for invalid in ["missing", "get_or"] {
-            let err = plan.collect_roots(&["main", invalid], 2).unwrap_err();
+            let err = collect(&["main", invalid], 2).unwrap_err();
             assert_eq!(err.function.as_deref(), Some(invalid));
         }
+    }
+}
+
+/// A session that was asked for one function links just what that reaches.
+/// What it is asked for later joins that, and an error elsewhere is found
+/// only by a request for the whole program.
+#[test]
+fn a_session_links_what_it_is_asked_for() {
+    use proverb_erase::chapter13::{Erasure, LiveSession, Specialization::*};
+    use proverb_target::Target;
+    let named = "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json";
+    let target = Target::LITTLE_64;
+    for policy in [AlwaysShare, AlwaysSpecialize] {
+        let mut st = c::new_store();
+        let fixture: Fixture = read(&mut st, &corpus().join(named));
+        let mut p = fixture.whole(&mut st, c::prelude());
+        let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+        let copy = |p: &mut Program, name: &str, of: &str| {
+            let body = p.bodies.iter().find(|(n, _)| n == of).unwrap().1.clone();
+            p.fns.push((name.into(), sig.clone()));
+            p.bodies.push((name.into(), body));
+        };
+        copy(&mut p, "another", "main");
+        let mut session = LiveSession::with_search(NoFacts, None);
+        // Returns which of the functions that can start are there, how many
+        // were lowered, and whether it was done with a patch.
+        let mut last = std::sync::Weak::new();
+        let mut link = |p: &Program, names: Option<&[&str]>| {
+            let mut p = p.clone();
+            let pending = session.check_and_fill(&mut st, &mut p, 2).unwrap();
+            let roots = names.map(|names| {
+                let roots = pending.checked().roots(names.iter().copied());
+                roots.unwrap()
+            });
+            let pending = match &roots {
+                Some(roots) => pending.only(roots.clone()),
+                None => pending,
+            };
+            let clean = Erasure::new(pending.checked(), target, policy).unwrap();
+            let clean = clean.collect_from(roots.as_ref(), 1);
+            let live = match pending.erase(target, policy, 2) {
+                Ok(live) => live,
+                Err(e) => {
+                    assert_eq!(e, clean.unwrap_err());
+                    return None;
+                }
+            };
+            live.ir().matches(&clean.unwrap()).unwrap();
+            let patched = live.patch_since(&last).is_some();
+            last = std::sync::Arc::downgrade(live.ir());
+            let functions = &live.ir().functions;
+            let starts = ["main", "another", "third", "std::lifetime::read"];
+            let there = |name: &&str| functions.iter().any(|f| f.name == *name);
+            let there: Vec<_> = starts.into_iter().filter(there).collect();
+            Some((there, live.lowered_instances, patched))
+        };
+        let (there, lowered, patched) = link(&p, Some(&["main"])).unwrap();
+        assert_eq!((there, patched), (vec!["main"], false));
+        // The same again, and another one that needs only itself.
+        let known = Some((vec!["main"], 0, true));
+        assert_eq!(link(&p, Some(&["main"])), known);
+        assert_eq!(link(&p, Some(&[])), known);
+        let both = |lowered| Some((vec!["main", "another"], lowered, true));
+        assert_eq!(link(&p, Some(&["another"])), both(1));
+        assert_eq!(link(&p, Some(&["main"])), both(0));
+        // A new function is linked once it is asked for.
+        copy(&mut p, "third", "main");
+        assert_eq!(link(&p, Some(&["main"])), both(0));
+        let zero = serde_json::json!({"ret": {
+            "o": {"const": {"c": {"int": {"signed": true, "width": 64, "value": "0"}}}},
+            "gives": [],
+        }});
+        let ret: c::Stmt = serde_json::from_value(zero).unwrap();
+        let edit = |p: &mut Program, name: &str| {
+            p.bodies.iter_mut().find(|(n, _)| n == name).unwrap().1 = ret.clone();
+        };
+        edit(&mut p, "third");
+        assert_eq!(link(&p, Some(&["main"])), both(0));
+        edit(&mut p, "another");
+        assert_eq!(link(&p, Some(&["main"])), both(1));
+        // From here on it has the whole program, new functions included.
+        let all = vec!["main", "another", "third"];
+        let (there, rest, patched) = link(&p, None).unwrap();
+        assert_eq!((&there, patched), (&all, true));
+        assert!(rest > lowered);
+        edit(&mut p, "main");
+        assert_eq!(link(&p, Some(&["third"])), Some((all.clone(), 1, true)));
+        assert_eq!(link(&p, None), Some((all, 0, true)));
+        // This one, which nothing calls, cannot be translated.
+        p.fns.push(("std::lifetime::read".into(), sig.clone()));
+        let (there, _, patched) = link(&p, Some(&["main"])).unwrap();
+        assert_eq!((there, patched), (vec!["main"], false));
+        assert_eq!(link(&p, None), None);
+        assert_eq!(link(&p, Some(&["main"])).unwrap().0, ["main"]);
     }
 }
