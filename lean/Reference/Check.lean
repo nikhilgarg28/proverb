@@ -3175,7 +3175,7 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
     -- Do not turn an unknown head or an unrepresented caller into
     -- a negative answer. Source evidence can only recover impl lookup.
     let sc ← scope
-    if sc.generics.any (·.kind != .type) ||
+    if sc.generics.any (!·.kind matches .type | .const) ||
         (cx.w.files[cx.fi]!.src.child cx.sig.node "WhereClause").isSome then
       return .error reason
     -- The source fallback can still decide an absent implementation
@@ -7406,6 +7406,16 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       match a.generics.find? (·.name == name) with
       | some g => logicalParamTy w sc g
       | none => (a.fields.find? (·.name == name)).map (·.ty)
+    -- `#[repr(align(n))]`: a power of two of at most 2^28, on a struct with
+    -- a field with bytes and without C's layout (`layout.repr.align`)
+    if let some n := f.declaredAlign a.node then
+      let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||
+        hasClass w a.file a.node "Logical" || hasClass w a.file a.node "Phantom" ||
+        match readCount w sc n with
+          | .ok (.number v) => v > 2 ^ 28 || v != 2 ^ v.log2
+          | _ => false
+      let codes := if wrong then #["P0296"] else (countError w a.file n (some sc)).map (·.1)
+      out := out.modify a.file fun r => { r with errors := r.errors ++ codes.map (·, f.line n) }
     let mut visited := []
     let declared := boundsOf w sc
     for (_, t) in namedFields f a.node do

@@ -228,6 +228,11 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
   | T@(.named n _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
+      -- one pointer or nothing: the pointer, null for nothing
+      if let ([a, b], [x, y]) := (vs, ls) then
+        if !(P.enums.any fun d => d.name == n && d.union) then
+          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
+            return (P.usize / 8, P.usize / 8)
       let size := ls.foldl (fun k l => max k l.1) 0
       let align := ls.foldl (fun k l => max k l.2) 1
       if P.enums.any (fun d => d.name == n && d.union) then
@@ -237,9 +242,24 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
       let al := max 4 align
       return (alignUp (start + size) al, al)
     match fieldsOf P T with
-    | some fs => bytesTuple P (fs.map (·.2))
+    | some fs =>
+      let (size, align) ← bytesTuple P (fs.map (·.2))
+      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
+      return (alignUp size align, align)
     | none => throw (.stuck s!"no layout for {n}")
   | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
+
+/-- Whether one of the types is a pointer, alone or in structs that are
+aligned to no more, and the others have no bytes. -/
+partial def isPointer (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop Bool := do
+  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
+  match sized with
+  | [.ptr _] => pure true
+  | [.tuple Ts ..] => isPointer P Ts
+  | [T] => match fieldsOf P T with
+    | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
+    | none => pure false
+  | _ => pure false
 
 end
 

@@ -179,6 +179,24 @@ impl Rule {
         self.make(align.ilog2(), u128::from(bits / 8 / align))
     }
 
+    /// `Layout.aligned`: a struct of the layout `l` declared with the
+    /// alignment `n` (`layout.repr.align`).
+    fn aligned(self, n: Len, l: Layout) -> Layout {
+        let n = match (&l, n) {
+            (Layout::Known { count: 0, .. }, _) => return l,
+            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
+                let raised = proverb_target::alignment(n).map_or(0, u64::ilog2);
+                return match raised <= *log {
+                    true => l,
+                    false => self.make(raised, units(count << log, raised)),
+                };
+            }
+            (_, Len::Lit { n }) => nat(u128::from(n)),
+            (_, Len::Param { name }) => var(&name),
+        };
+        Layout::Open(self.call("Layout.aligned", [n, self.term(l)]))
+    }
+
     /// A pointer or a `usize`.
     fn word(self) -> Layout {
         self.scalar(self.0, self.0 / 8)
@@ -344,7 +362,11 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             };
             if let Some(s) = d.r#struct(&name) {
                 let types = types(&s.type_params);
-                return fields(d, depth, s.fields.iter().map(|f| &f.1), Some(&types));
+                let l = fields(d, depth, s.fields.iter().map(|f| &f.1), Some(&types))?;
+                return Some(match &s.align {
+                    Some(n) => rule.aligned(n.subst(&types), l),
+                    None => l,
+                });
             }
             let e = d.r#enum(&name)?;
             // a Phantom enum has no tag (`erase.phantom`)

@@ -3876,6 +3876,7 @@ structure MachineCase where
   A : Ty
   op : MemOp
   n : Nat
+  structs : List StructDecl := []
   expect : String := "ok"
 
 /-- `struct After<T> { a: u8, b: T }`: `b` starts at `T`'s alignment. -/
@@ -3891,7 +3892,7 @@ def machineProgram (P : Program) (t : MachineCase) : Program :=
     traitProgram { P with pointerWidth? := some t.machine.word, scalarAlign := t.machine.align }
       -- `struct Word { a: u8, b: usize }`
       { name := t.name
-        structs := [afterDecl, { name := "Word", fields := [("a", .int 8 false false), ("b", usize)] }]
+        structs := [afterDecl, { name := "Word", fields := [("a", .int 8 false false), ("b", usize)] }] ++ t.structs
         enums := [{ slotDecl true with name := "Tagged", union := false }]
         fns := [("pair_get", pairGetSig), ("query", query)], sig := { params := [], ret := .owned usize, gives }
         body := .var "n" usize (.assign (loc "n") (.call { callee := .fn "query", types := [t.A] } [] [] [] [])
@@ -3944,6 +3945,65 @@ def machineCases : List MachineCase :=
    refused "an alignment is a power of two" { word := 32, align := { u64 := 6 } },
    refused "an alignment is not over the size" { word := 32, align := { u128 := 32 } },
    refused "an alignment is not 0" { word := 32, align := { f64 := 0 } }]
+
+/-- `#[repr(align(A))] struct At<T, const A: usize> { v: T }` and
+`#[repr(align(64))] struct Line { n: u32 }` (`layout.repr.align`). -/
+def atDecl : StructDecl :=
+  { name := "At", typeParams := [{ name := "T" }, { name := "A", const := true }], fields := [("v", .param "T")]
+    align := some (.param "A") }
+def lineDecl : StructDecl := { name := "Line", fields := [("n", .int 32 false false)], align := some (.lit 64) }
+
+/-- A declared alignment raises a struct's and rounds its size up, where it is
+a power of two over what its fields ask for and the struct has bytes. -/
+def alignCases : List MachineCase :=
+  let u8 : Ty := .int 8 false false
+  let ptr : Ty := .ptr u8
+  let bytes (n : Nat) : Ty := .array u8 (.lit n)
+  let at_ (T : Ty) (n : Nat) : Ty := .named "At" [T, .const (.lit n)] []
+  let line : Ty := .named "Line" [] []
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] []
+  let structs := [atDecl, lineDecl]
+  let i686 : Machine := { word := 32, align := { u64 := 4, f64 := 4 } }
+  let both (type : String) (A : Ty) (size align : Nat) (machine : Machine := { word := 64 }) : List MachineCase :=
+    [{ name := s!"the size of {type}", machine, A, op := .sizeOf, n := size, structs },
+     { name := s!"the alignment of {type}", machine, A, op := .alignOf, n := align, structs }]
+  let wrong (type : String) (A : Ty) (op : MemOp) (n : Nat) : MachineCase :=
+    { name := s!"{if op == .sizeOf then "the size" else "the alignment"} of {type} is not {n}"
+      machine := { word := 64 }, A, op, n, structs, expect := "core.check.join" }
+  both "a byte aligned to 16" (at_ u8 16) 16 16 ++
+  both "17 bytes aligned to 16" (at_ (bytes 17) 16) 32 16 ++
+  both "a u32 aligned to 64" line 64 64 ++
+  both "a pointer aligned to 4" (at_ ptr 4) 8 8 ++
+  both "a byte aligned to 3" (at_ u8 3) 1 1 ++
+  both "a byte aligned to 0" (at_ u8 0) 1 1 ++
+  both "a byte aligned to the most there is" (at_ u8 (2 ^ 28)) (2 ^ 28) (2 ^ 28) ++
+  both "a byte aligned to more than there is" (at_ u8 (2 ^ 29)) 1 1 ++
+  both "no bytes aligned to 16" (at_ (bytes 0) 16) 0 1 ++
+  both "an aligned struct after a byte" (.named "After" [at_ u8 16] []) 32 16 ++
+  both "three aligned structs" (.array line (.lit 3)) 192 64 ++
+  both "an aligned struct in one aligned to less" (at_ line 16) 64 64 ++
+  -- nothing is left of a pointer's bytes for null to be told by
+  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 128 64 ++
+  both "an enum with a pointer aligned to 8" (tagged (at_ ptr 8)) 8 8 ++
+  both "a u64 aligned to 8 on i686" (at_ (.int 64 false false) 8) 8 8 i686 ++
+  [wrong "a byte aligned to 16" (at_ u8 16) .sizeOf 1,
+   wrong "a byte aligned to 16" (at_ u8 16) .alignOf 1,
+   wrong "a byte aligned to 3" (at_ u8 3) .alignOf 3]
+
+/-- The same of `At<T, A>` in `fn main<T, const A: usize>`: its layout is a
+function of the two and nothing else is known of it. -/
+def openAlignCases : List TraitCase :=
+  let at_ (T : Ty) (A : Len) : Ty := .named "At" [T, .const A] []
+  let u8 : Ty := .int 8 false false
+  let case (name : String) (A B : Ty) (expect : String) (decl : StructDecl := atDecl) : TraitCase :=
+    let t := sizeCase name A B expect [{ name := "T" }, { name := "A", const := true }]
+    { t with structs := t.structs ++ [decl] }
+  [case "a struct aligned to a const parameter has one size" (at_ u8 (.param "A")) (at_ u8 (.param "A")) "ok",
+   case "one aligned to a const parameter has not the size of its field" (at_ u8 (.param "A")) u8 "core.check.call",
+   case "one at a type parameter has not the size of its field" (at_ (.param "T") (.lit 16)) (.param "T")
+     "core.check.call",
+   case "an alignment names no parameter" u8 u8 "core.check.const" { atDecl with align := some (.param "B") },
+   case "an alignment names a type parameter" u8 u8 "core.check.const" { atDecl with align := some (.param "T") }]
 
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
@@ -4016,6 +4076,8 @@ def programs (base : Program) : List (String × Program) :=
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
   machineCases.map (fun t => (s!"layout of a target, {t.name}", machineProgram P t)) ++
+  alignCases.map (fun t => (s!"declared alignment, {t.name}", machineProgram P t)) ++
+  openAlignCases.map (fun t => (s!"declared alignment, {t.name}", traitProgram P t)) ++
   extCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   propCases.map (fun t => (s!"declared propositions, {t.name}", traitProgram P t)) ++

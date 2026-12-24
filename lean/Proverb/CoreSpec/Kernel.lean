@@ -1245,6 +1245,10 @@ structure StructDecl where
   module that declares it. Code outside that module and its descendants
   neither builds it nor opens its fields (`perm.struct`). -/
   sealed : Option String := none
+  /-- Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
+  aligned to `n`, where `n` is a power of two up to `2^29` and they would be
+  aligned to less. A const parameter may stand for `n`. -/
+  align : Option Len := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -2207,7 +2211,13 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
       let σ (ps : List TyParam) := (ps.map (·.name)).zip args
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        struct (all (d.fields.map fun f => f.2.subst (σ d.typeParams) id id))
+        let σ := σ d.typeParams
+        let fields := struct (all (d.fields.map fun f => f.2.subst σ id id))
+        match d.align with
+        | some n => match (CTy.const n : Ty).subst σ id id with
+          | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]
+          | _ => unknown
+        | none => fields
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
@@ -4420,6 +4430,17 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let blocks := (P.statics.filter (·.init.isNone)).flatMap fun d => blockDefinitions P d.name d.ty
   return { P with definitions := P.definitions ++ defs ++ blocks }
 
+/-- The alignment in bytes that a struct type without parameters is declared
+with (`layout.repr.align`): none where it has no such declaration, or the
+number is not a power of two up to `2^29`. -/
+def Program.declaredAlign (P : Program) (T : Ty) : Option Nat := do
+  let .named n args _ := T | none
+  let d ← P.structs.find? (·.name == n)
+  let .const (.lit a) := (CTy.const (← d.align) : Ty).subst ((d.typeParams.map (·.name)).zip args) id id
+    | none
+  guard (a == 2 ^ Nat.log2 a && a ≤ 2 ^ 28)
+  return a
+
 /-- A const argument, and an array's length, is a number that fits `usize`
 or a const parameter of the declaration (`core.check.const`). -/
 def lenOk (P : Program) (scope : List TyParam) : Len → Bool
@@ -4460,7 +4481,7 @@ def Program.constsOk (P : Program) : Chk Unit := do
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
       bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
-  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2))
+  for d in P.structs do ok d.name d.typeParams (d.fields.map (·.2)) (d.align.map .const).toList
   for d in P.enums do ok d.name d.typeParams (d.variants.flatMap (·.2))
   for d in P.statics do ok d.name [] [d.ty]
   for t in P.traits do

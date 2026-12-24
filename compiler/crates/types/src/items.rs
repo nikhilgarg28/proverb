@@ -117,6 +117,9 @@ pub struct AdtSig {
     pub indices: Vec<LogicalIndex>,
     pub fields: Vec<FieldSig>,
     pub variants: Vec<VariantSig>,
+    /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
+    #[serde(default)]
+    pub align: Option<Ty>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -1897,6 +1900,47 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             Err(NoCount::Wrong(d)) => self.error(*d),
             Err(NoCount::Open) => self.unknown(),
         }
+    }
+
+    /// The alignment `n` that the struct `name` is declared with
+    /// (`layout.repr.align`). `foreign` is an `extern struct`, and `bytes`
+    /// says that some field has bytes, as far as its declaration tells.
+    fn declared_align(&mut self, name: &str, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
+        let wrong = |message: String, label: &str| {
+            Diagnostic::new(codes::REPR, message, n.span(), label)
+        };
+        if foreign {
+            return self.error(
+                wrong(
+                    format!("`{name}` is an `extern struct`, which has C's alignment"),
+                    "not the alignment that C gives it",
+                )
+                .help("remove the attribute, or declare the struct without `extern`"),
+            );
+        }
+        if !bytes {
+            return self.error(
+                wrong(
+                    format!("`{name}` has no field with bytes"),
+                    "a value without bytes is not aligned",
+                )
+                .help("remove the attribute"),
+            );
+        }
+        let align = self.const_argument(n);
+        if let Kind::Numeral(value) = self.interner.kind(align)
+            && proverb_target::alignment(value).is_none()
+        {
+            let label = match value.is_power_of_two() {
+                true => "over the largest alignment",
+                false => "not a power of two",
+            };
+            return self.error(
+                wrong(format!("a value cannot be aligned to {value}"), label)
+                    .note("an alignment is a power of two of at most 268435456, which is 2^28"),
+            );
+        }
+        align
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -4207,6 +4251,11 @@ fn collect_file(
                 }
             }
         }
+        let align = proverb_syntax::declared_align(decl).map(|n| {
+            let foreign = decl.child(K::Extern).is_some();
+            let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
+            lower.declared_align(&item.name, foreign, bytes, n)
+        });
         lower.equalities.clear();
         let bounds = lower.bounds(decl);
         let equalities = lower.equalities;
@@ -4225,6 +4274,7 @@ fn collect_file(
                 indices,
                 fields,
                 variants,
+                align,
                 copy,
                 not_discard,
                 logical,
@@ -4661,7 +4711,7 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
-                for t in adt.logical_tys.iter_mut().flatten() {
+                for t in adt.align.iter_mut().chain(adt.logical_tys.iter_mut().flatten()) {
                     *t = mv(*t);
                 }
                 for e in &mut adt.equalities {

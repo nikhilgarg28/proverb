@@ -270,6 +270,9 @@ pub(super) fn consts_ok(
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     for d in p.structs.iter().skip(after(|b| b.structs.len())) {
         consts.declaration(&d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
+        if (d.align.as_ref()).is_some_and(|n| !consts.arg(&d.type_params, n)) {
+            return Err(misplaced().in_decl(&d.name));
+        }
     }
     for d in p.enums.iter().skip(after(|b| b.enums.len())) {
         let payloads = d.variants.iter().flat_map(|v| &v.1);

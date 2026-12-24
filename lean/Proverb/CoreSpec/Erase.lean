@@ -359,6 +359,9 @@ structure IProgram where
   enums : List (String × List (String × List IType))
   /-- The enums that store no tag: the unions (`types.union`), by name. -/
   untagged : List String := []
+  /-- The structs declared with an alignment (`layout.repr.align`), by name:
+  a power of two, in bytes. -/
+  aligned : List (String × Nat) := []
   functions : List IFunction
 
 /-! ## One function -/
@@ -985,6 +988,8 @@ structure Reg where
   enums : List (String × List (String × List IType)) := []
   /-- The unions among `enums`. -/
   untagged : List String := []
+  /-- The declared alignments among `structs`. -/
+  aligned : List (String × Nat) := []
   /-- The width of the target's `usize`. -/
   word : Nat := 64
 
@@ -1091,6 +1096,8 @@ partial def itype : RTy → RM (Option IType)
     if P.structs.any (·.name == n) then
       if !((← get).structs.any (·.1 == name)) then
         modify fun r => { r with structs := r.structs ++ [(name, [])] }
+        if let some n := P.declaredAlign ty then
+          modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
         let fs ← liftM (structFields P ty)
         let mut fields := []
         for (f, ft) in fs do
@@ -1259,7 +1266,7 @@ partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
     | .ptr _ => pure (some (.bool true))
     | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
     | .named n _ _ =>
-      if P.structs.any (·.name == n) then do
+      if P.structs.any (·.name == n) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
         let fs ← liftM (structFields P t)
         solePointer (fs.map (·.2)) (Prod.fst <$> witness t)
       else pure none
@@ -1354,7 +1361,15 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
     | .named n _ _ =>
       if P.structs.any (·.name == n) then do
         let fs ← liftM (structFields P t)
-        tupleLayout (fs.map (·.2))
+        let l ← tupleLayout (fs.map (·.2))
+        match P.declaredAlign t with
+        | none => pure l
+        | some n => do
+          -- A struct without bytes is not aligned (`layout.repr.align`).
+          let empty ← temp .bool
+          entry (.assign ⟨empty, []⟩ (.prim .eq .checked l.size (← wordC 0)))
+          let align ← selectE (.read ⟨empty, []⟩) l.align (← maxE l.align (← wordC n)) (← wordR)
+          pure { l with size := ← alignUp l.size align, align }
       else if P.enums.any (·.name == n) then do
         let types := (← liftM (enumVariants P t)).map (·.2)
         let mut payloads := []
@@ -3985,7 +4000,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     statics := statics ++ [(name, ty, init, none)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
-         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList
+         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
 /-! ## The canonical JSON form -/
@@ -4098,6 +4113,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("enums", arr (p.enums.map fun (n, vs) =>
       arr [toJson n, arr (vs.map fun (v, ts) => arr [toJson v, arr (ts.map IType.json)])])),
     ("untagged", arr (p.untagged.map toJson)),
+    ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
       ("name", toJson f.name), ("cAbi", toJson f.cAbi),
       ("params", arr (f.params.map fun (l, m) => arr ([toJson l, toJson m.name] ++

@@ -17,6 +17,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -987,6 +988,7 @@ fn block_program() -> Program {
         copy: false,
         discard: false,
         has_erased_fields: true,
+        align: None,
         fields: vec![
             Field {
                 name: "bytes".into(),

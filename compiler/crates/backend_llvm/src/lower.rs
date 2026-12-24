@@ -62,7 +62,9 @@ impl Lower<'_> {
         format!("inttoptr (i64 {} to ptr)", at.cast_signed())
     }
     fn stack(&mut self, t: TypeId) -> String {
-        let size = self.layouts[t.0].size;
+        let Layout {
+            size, align: least, ..
+        } = self.layouts[t.0];
         if size == 0 {
             return self.no_bytes();
         }
@@ -70,8 +72,9 @@ impl Lower<'_> {
         // Hoist every temporary into the entry block, including loop-body
         // temporaries. Repeated execution must not grow the native stack.
         self.allocas.push_str(&format!(
-            "  {n} = alloca [{} x i8], align 8\n",
-            align(size, 8).unwrap()
+            "  {n} = alloca [{} x i8], align {}\n",
+            align(size, 8).unwrap(),
+            least.max(8)
         ));
         n
     }
@@ -410,20 +413,19 @@ impl Lower<'_> {
                 let size = self.operand(size).v;
                 let align = self.operand(align).v;
                 let top = self.expr("load i64, ptr @pv_slot_top, align 8");
+                // Aligned by its address, whatever the base is aligned to.
+                let base = "ptrtoint (ptr @pv_slot_base to i64)";
+                let top = self.expr(format!("add i64 {top}, {base}"));
                 let mask = self.expr(format!("sub i64 0, {align}"));
                 let bump = self.expr(format!("add i64 {top}, {align}"));
                 let bump = self.expr(format!("sub i64 {bump}, 1"));
                 let at = self.expr(format!("and i64 {bump}, {mask}"));
+                let at = self.expr(format!("sub i64 {at}, {base}"));
                 let bytes = proverb_erase::SLOT_STACK_BYTES;
-                let big = self.expr(format!(
-                    "icmp ugt i64 {align}, {}",
-                    proverb_erase::SLOT_ALIGN
-                ));
                 let past = self.expr(format!("icmp ugt i64 {at}, {bytes}"));
                 let room = self.expr(format!("sub i64 {bytes}, {at}"));
                 let over = self.expr(format!("icmp ugt i64 {size}, {room}"));
-                let bad = self.expr(format!("or i1 {big}, {past}"));
-                let bad = self.expr(format!("or i1 {bad}, {over}"));
+                let bad = self.expr(format!("or i1 {past}, {over}"));
                 let ok = self.expr(format!("xor i1 {bad}, true"));
                 self.require(&ok, 14);
                 let end = self.expr(format!("add i64 {at}, {size}"));

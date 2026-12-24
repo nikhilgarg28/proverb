@@ -1438,6 +1438,8 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
   | "StructItem" =>
     push
     generics n
+    -- `#[repr(align(e))]` is over the const parameters (`layout.repr.align`)
+    if let some align := f.declaredAlign n then visit align
     for c in f.nodes n do
       if skip.contains (f.kind c) then continue
       if f.kind c == "FieldList" then

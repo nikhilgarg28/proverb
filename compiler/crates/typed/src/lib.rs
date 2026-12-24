@@ -366,6 +366,9 @@ pub struct StructDecl {
     /// struct built, unpacked or taken apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
+    /// The number of `#[repr(align(n))]` (`layout.repr.align`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<LenKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

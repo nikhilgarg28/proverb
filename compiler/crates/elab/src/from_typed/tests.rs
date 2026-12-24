@@ -685,6 +685,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -1319,6 +1320,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -1528,6 +1530,7 @@ fn moving_a_struct_field_out_drops_the_others() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -3107,6 +3110,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 drop: None,
                 phantom: false,
                 sealed: None,
+                align: None,
             }),
         )
     };
@@ -3503,6 +3507,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -3953,6 +3958,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
+        align: None,
     };
     // Merely spelling a type Holding cannot opt in.
     assert!(env.semantic_record(&source).is_none());

@@ -893,6 +893,25 @@ def layoutEither : ProofKernel.Definition :=
       ifBytes R max b (nullable a)
         (casesBool R (isPointerOf max b) tagged (ifBytes R max a (marked max no b) tagged))
 
+/-- The exponent `k` of a power of two `n = 2^k` up to `2^28`, the largest
+alignment a program can ask for; 0 of any other number. -/
+def layoutExponent : ProofKernel.Definition :=
+  defn "Layout.exponent" (.pi "n" nat nat) <|
+    .lam "n" nat <| casesNat nat (.nat 28) (.nat 0) "k"
+      (casesBool nat (ap (.c "Nat.beq") [.v "n", npow (succ (.v "k"))]) (.v "less") (succ (.v "k"))) "less"
+
+/-- The layout `l` of a struct declared with the alignment `n`
+(`layout.repr.align`): aligned to `n` where it would be to less, its bytes
+rounded up to a multiple of that. One without bytes is as it was. -/
+def layoutAligned : ProofKernel.Definition :=
+  let (max, l) : N × N := (.v "max", .v "l")
+  let k := ap (.c "Layout.exponent") [.v "n"]
+  defn "Layout.aligned" (.pi "max" nat (.pi "n" nat (.pi "l" (layoutTy max) (layoutTy max)))) <|
+    .lam "max" nat <| .lam "n" nat <| .lam "l" (layoutTy max) <|
+      ifBytes (layoutTy max) max l l <|
+        casesBool (layoutTy max) (ap (.c "Nat.ble") [k, logOf max l])
+          (ap (.c "Layout.make") [max, k, units (ap (.c "Layout.size") [max, l]) k]) l
+
 /-- The layout of a trait value: its payload, of the layout `l`, and the
 member tables of its bounds, whose key is `K` (`Kernel.layoutTerm`).
 Nothing is known of it but that the two determine it. Its value is the
@@ -907,7 +926,7 @@ def layoutPackage : ProofKernel.Definition :=
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutFamily, layoutIsPointer, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
    layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField,
-   layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutPackage]
+   layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutExponent, layoutAligned, layoutPackage]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
 for a signed type its magnitude (`n` of `ofNat n` and `negSucc n`) at most

@@ -428,6 +428,7 @@ impl<'a, 'p> Types<'a, 'p> {
             discard: false,
             has_erased_fields: false,
             fields: vec![],
+            align: None,
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -540,6 +541,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -587,6 +589,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     discard: true,
                     has_erased_fields: false,
                     fields: vec![],
+                    align: None,
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -642,6 +645,7 @@ impl<'a, 'p> Types<'a, 'p> {
                         discard: decl.plain,
                         has_erased_fields: false,
                         fields: vec![],
+                        align: self.cx.declared_align(&ty),
                     });
                     let decl_fields = self.cx.struct_fields(&ty)?;
                     let mut fields = vec![];

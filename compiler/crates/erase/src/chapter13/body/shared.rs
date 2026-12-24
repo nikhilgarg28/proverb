@@ -437,8 +437,14 @@ impl Fx<'_, '_> {
             Ty::Ptr { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
-                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                self.sole_pointer(&fields, |fx| fx.size(t))?
+                let word = u64::from(self.cx.target.pointer_width.bits() / 8);
+                if self.cx.declared_align(t).is_some_and(|n| n > word) {
+                    None
+                } else {
+                    let fields = self.cx.struct_fields(t)?;
+                    let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
+                    self.sole_pointer(&fields, |fx| fx.size(t))?
+                }
             }
             _ => None,
         };
@@ -619,6 +625,28 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A struct's layout at its declared alignment `n`, which one without
+    /// bytes does not have (`layout.repr.align`).
+    fn raised(&mut self, l: Layout, n: u64) -> Layout {
+        let empty = self.temp(RTy::Bool);
+        self.entry(Stmt::Assign(
+            Place::local(empty),
+            Value::Prim(
+                Op::Eq,
+                Overflow::Checked,
+                l.size.clone(),
+                self.cx.usize_const(0),
+            ),
+        ));
+        let raised = self.max(l.align.clone(), self.cx.usize_const(n));
+        let align = self.select_word(&Operand::Read(Place::local(empty)), l.align, raised);
+        Layout {
+            size: self.align_up(l.size, align.clone()),
+            align,
+            ..l
+        }
+    }
+
     /// A union type (`types.union`): an enum that stores no tag.
     fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
@@ -645,7 +673,11 @@ impl Fx<'_, '_> {
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                self.tuple_layout(&fields)?
+                let l = self.tuple_layout(&fields)?;
+                match self.cx.declared_align(t) {
+                    Some(n) => self.raised(l, n),
+                    None => l,
+                }
             }
             Ty::Named { name, .. } if self.cx.enums.contains_key(name.as_str()) => {
                 let types: Vec<Vec<Ty>> =

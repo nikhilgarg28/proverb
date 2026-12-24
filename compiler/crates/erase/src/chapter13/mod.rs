@@ -239,6 +239,16 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = self.structs.get(name.as_str())?;
+        d.declared_align(&ty::bind(&d.type_params, args).ok()?)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,

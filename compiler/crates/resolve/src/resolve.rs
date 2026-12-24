@@ -3211,9 +3211,17 @@ impl<'w> R<'w> {
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
+        if let Some(generics) = n.child(Kind::Generics) {
+            self.generics(generics);
+        }
+        // `#[repr(align(e))]` is over the struct's const parameters
+        // (`layout.repr.align`)
+        if let Some(align) = proverb_syntax::declared_align(n) {
+            self.walk(align);
+        }
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {}
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();

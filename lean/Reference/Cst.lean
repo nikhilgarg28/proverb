@@ -71,6 +71,12 @@ def child (f : SFile) (i : Nat) (k : String) : Option Nat :=
 
 def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
 
+/-- The alignment that a declaration asks for with `#[repr(align(e))]`
+(`layout.repr.align`). -/
+def declaredAlign (f : SFile) (n : Nat) : Option Nat :=
+  ((f.nodes n).filter (f.kind · == "Attr")).findSome? fun a =>
+    (f.child a "ReprAlign").bind fun r => (f.nodes r)[0]?
+
 /-- A permission record, `perm Name(indices) { fields }`: a struct in the
 tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=

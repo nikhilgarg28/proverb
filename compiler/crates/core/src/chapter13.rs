@@ -1398,6 +1398,23 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
+    /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
+    /// aligned to less. A const parameter may stand for `n`.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub align: Option<Len>,
+}
+
+impl StructDecl {
+    /// The alignment in bytes that the struct is declared with, at the type
+    /// arguments `types`; none where it has no such declaration, it is no
+    /// [`proverb_target::alignment`], or it is not known.
+    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+        match self.align.as_ref()?.subst(types) {
+            Len::Lit { n } => proverb_target::alignment(n),
+            Len::Param { .. } => None,
+        }
+    }
 }
 
 /// A struct's own model: its model type, a term over the logical

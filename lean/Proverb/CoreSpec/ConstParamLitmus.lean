@@ -161,6 +161,22 @@ def add (r a b : String) (rest : S) : S :=
 def agree (x y : KTm) (proof : KTm) (rest : S) : S :=
   let_ "agreed" unit (.call { callee := .fn "agree", indices := [x, y] } [] [.term proof] [] []) rest
 
+/-- `struct At<T, const A: usize>`, aligned to `A`. -/
+def at_ (t a : Ty) : Ty := .named "At" [t, a] []
+def A : Ty := .const (.param "A")
+def maybe (t : Ty) : Ty := .named "Maybe" [t] []
+
+/-- `fn layout<T, const A: usize>() -> u8 { <query><<type>>() as u8 }`, called
+at `<t, a>`. -/
+def alignedCase (name query : String) (type t : Ty) (a : Nat) : TraitCase :=
+  case_ name (structs := [atDecl])
+    (let_ "r" u8 (call "layout" [t, lit a] []) <| .ret (.copy (loc "r")) [])
+    (more := [
+      ("layout", { typeParams := [{ name := "T" }, constParam "A"], params := [], ret := .owned u8 },
+        some <| let_ "n" usize (call query [type] []) <|
+          let_ "r" u8 (call "to_byte" [] [.val (.copy (loc "n"))]) <| .ret (.copy (loc "r")) []),
+      ("size_of", memSig .sizeOf, none), ("align_of", memSig .alignOf, none)])
+
 /-- Each case, and what its run returns if the core accepts it. -/
 def cases : List (TraitCase × Option Int) := [
   (case_ "a parameter's value at a call"
@@ -201,6 +217,17 @@ def cases : List (TraitCase × Option Int) := [
       StaticBlockLitmus.load "x" "a" <| StaticBlockLitmus.load "y" "b" <|
       StaticBlockLitmus.release "a" "FIRST" <| StaticBlockLitmus.release "b" "SECOND" <|
       add "r" "x" "y" <| .ret (.copy (loc "r")) []), some 12),
+  -- A struct's declared alignment, in a body that every type shares.
+  (alignedCase "a type parameter's struct aligned to a number" "size_of" (at_ T A) u8 64, some 64),
+  (alignedCase "a type parameter's struct aligned to less than it is" "align_of" (at_ T A) (.ptr u8) 4, some 8),
+  (alignedCase "a type parameter's struct aligned with no bytes" "align_of" (at_ T A) unit 64, some 1),
+  (alignedCase "a type parameter's struct aligned over a pointer, or nothing" "size_of" (maybe (at_ T A)) (.ptr u8) 64, some 128),
+  (alignedCase "a type parameter's struct aligned as a pointer, or nothing" "size_of" (maybe (at_ T A)) (.ptr u8) 8, some 8),
+  (case_ "a value in a type parameter's struct aligned to a number" (structs := [atDecl])
+    (let_ "r" u8 (call "aligned" [u8] [.val (int 9 8 false)]) <| .ret (.copy (loc "r")) [])
+    (more := [("aligned", { typeParams := [{ name := "T" }], params := [("x", .val, T)], ret := .owned T },
+      some <| let_ "a" (at_ T (lit 64)) (.struct (at_ T (lit 64)) [("v", .move (loc "x"))] []) <|
+        .unpack (loc "a") <| .ret (.move (.field (loc "a") "v")) [])]), some 9),
   -- In proofs a parameter is its argument's number.
   (case_ "an index named by a parameter is the argument"
     (let_ "t" (tag (.nat 4)) (call "tagged" [lit 4] []) <|

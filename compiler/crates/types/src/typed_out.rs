@@ -7265,8 +7265,13 @@ pub fn emit_adt(
             }
             let fields = out;
             let locals = std::mem::take(&mut e.locals);
+            let align = match (proverb_syntax::declared_align(decl), adt.align) {
+                (Some(at), Some(n)) => Some(e.length(at, n, None)?),
+                _ => None,
+            };
             t::DeclKind::Struct(t::StructDecl {
                 ambient: adt.ambient,
+                align,
                 c_abi: decl.child(K::Extern).is_some(),
                 type_params,
                 indices,

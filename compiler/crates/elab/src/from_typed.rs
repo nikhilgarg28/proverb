@@ -2757,6 +2757,7 @@ fn elaborate_with_reads(
                 drop: s.drop.map(|f| d.path_of(f).to_string()),
                 phantom: s.phantom,
                 sealed: s.sealed.clone(),
+                align: s.align.as_ref().map(logic::core_len),
             }))
         }
         t::DeclKind::Enum(e) => {

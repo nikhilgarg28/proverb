@@ -62,13 +62,20 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 declaration(p, f.ty, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
+            // The struct's own alignment, on its first field. C refuses one
+            // below the field's, so the field's stands beside it.
+            let mut align = d.align;
             for (i, f) in d
                 .fields
                 .iter()
                 .enumerate()
                 .filter(|(_, f)| !p.zero_sized(f.ty))
             {
-                writeln!(out, "  {} {};", c_type(f.ty), field_name(p, id, i)).unwrap();
+                let ty = c_type(f.ty);
+                if let Some(n) = align.take() {
+                    write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
+                }
+                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
             }
             out.push_str("};\n");
         }
@@ -1123,8 +1130,9 @@ fn slot_stack(out: &mut String) {
         "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
 static uint64_t pv_slot_top;
 static inline void *pv_slot(uint64_t size, uint64_t align) {{
-  uint64_t at = (pv_slot_top + align - 1) & ~(align - 1);
-  if (align > {align} || at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
+  uint64_t base = (uintptr_t)pv_slot_base;
+  uint64_t at = ((base + pv_slot_top + align - 1) & ~(align - 1)) - base;
+  if (at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
   pv_slot_top = at + size;
   return pv_slot_base + at;
 }}",
