@@ -190,18 +190,29 @@ pub(super) fn visit(st: &Store, t: Tm, f: &mut dyn FnMut(Tm, u32) -> bool) {
 
 /// Whether `t` has a part that is a term `f` accepts.
 pub(super) fn any(st: &Store, t: Tm, f: &mut dyn FnMut(Tm) -> bool) -> bool {
-    fn go(st: &Store, id: Id, seen: &mut FxMap<Id, ()>, f: &mut dyn FnMut(Tm) -> bool) -> bool {
-        if seen.insert(id, ()).is_some() {
-            return false;
+    any_part(st, t, &mut FxMap::default(), f)
+}
+
+/// [`any`] for one of several terms: `seen` keeps what `f` said of the parts
+/// of those asked about before, so that parts they share are read once.
+pub(super) fn any_part(
+    st: &Store,
+    t: Tm,
+    seen: &mut FxMap<Id, bool>,
+    f: &mut dyn FnMut(Tm) -> bool,
+) -> bool {
+    fn go(st: &Store, id: Id, seen: &mut FxMap<Id, bool>, f: &mut dyn FnMut(Tm) -> bool) -> bool {
+        if let Some(&found) = seen.get(&id) {
+            return found;
         }
-        if c::terms::is_tm(st, id) && f(Tm::from(id)) {
-            return true;
+        let mut found = c::terms::is_tm(st, id) && f(Tm::from(id));
+        if !found {
+            st.children(id, &mut |c| found = found || go(st, c, seen, f));
         }
-        let mut found = false;
-        st.children(id, &mut |c| found = found || go(st, c, seen, f));
+        seen.insert(id, found);
         found
     }
-    go(st, t.0, &mut FxMap::default(), f)
+    go(st, t.0, seen, f)
 }
 
 /// `t` rebuilt with each part `p` that is a term, `d` of `t`'s binders in,
@@ -530,6 +541,16 @@ pub(super) fn each(
     parts: fn(&Store, Tm) -> Vec<Tm>,
     f: &mut dyn FnMut(Tm) -> bool,
 ) {
+    each_of(st, &[t], parts, f);
+}
+
+/// [`each`] for the terms `ts`: a part they share is visited once.
+pub(super) fn each_of(
+    st: &Store,
+    ts: &[Tm],
+    parts: fn(&Store, Tm) -> Vec<Tm>,
+    f: &mut dyn FnMut(Tm) -> bool,
+) {
     fn go(
         st: &Store,
         t: Tm,
@@ -544,7 +565,10 @@ pub(super) fn each(
             go(st, p, parts, seen, f);
         }
     }
-    go(st, t, parts, &mut FxMap::default(), f);
+    let mut seen = FxMap::default();
+    for t in ts {
+        go(st, *t, parts, &mut seen, f);
+    }
 }
 
 /// The parts of an application, a function and a function type, for
@@ -606,6 +630,54 @@ mod tests {
         let expected = mk::let_e(st, f, two, inner);
         assert_eq!(lets(st, body, &defs), Some(expected));
         assert_eq!(lets(st, f, &defs), Some(f));
+    }
+
+    #[test]
+    fn a_definition_named_in_a_case_analysis_or_its_shape_is_used() {
+        use c::tree::{id, lam, var};
+        let st = &mut c::new_store();
+        let one = mk::nat(st, 1);
+        let defs = ["scrutinee", "shape", "arm"].map(|x| (x.to_string(), one, one));
+        let shape = c::ShapeTree::Enum {
+            name: "E".into(),
+            variants: vec![(
+                "E::A".into(),
+                c::ShapeTree::Scalar {
+                    r#type: Box::new(var("shape")),
+                },
+            )],
+        };
+        let t = c::TmTree::Cases {
+            s: shape,
+            t: Box::new(var("scrutinee")),
+            r: Box::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
+            u: 1,
+            arms: vec![var("arm")],
+        };
+        let t = id(st, &t);
+        assert_eq!(used(st, t, &defs), defs);
+    }
+
+    #[test]
+    fn a_part_that_terms_share_is_read_once() {
+        let st = &mut c::new_store();
+        let [f, x, y] = ["f", "x", "y"].map(|x| mk::var(st, x));
+        let shared = tm!(st, [f x]);
+        let ts = [tm!(st, [f shared]), tm!(st, [shared y])];
+        let mut visited = vec![];
+        each_of(st, &ts, plain_parts, &mut |t| {
+            visited.push(t);
+            false
+        });
+        assert_eq!(visited, [ts[0], f, shared, x, ts[1], y]);
+        let (mut seen, mut asked) = (FxMap::default(), 0);
+        let found = ts.map(|t| {
+            any_part(st, t, &mut seen, &mut |t| {
+                asked += 1;
+                t == y
+            })
+        });
+        assert_eq!((found, asked), ([false, true], visited.len()));
     }
 
     #[test]

@@ -1,0 +1,14 @@
+//~ question: Is growth seen where it passes through the `drop` of a type?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Loud<T> { v: Option<T>, left: u32 }
+
+impl<T> Drop for Loud<T> {
+    fn drop(&mut self) {
+        if self.left > 0 {
+            let v: Option<(T, T)> = None;
+            let _again = Loud { v, left: self.left.wrapping_sub(1) }; //~ error[P0237]: ending a Loud<T> ends a Loud<(T, T)>, and so on without end
+        }
+    }
+}

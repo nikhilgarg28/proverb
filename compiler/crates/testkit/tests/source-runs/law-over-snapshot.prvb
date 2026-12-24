@@ -1,0 +1,37 @@
+// A trait's logic fn can take the snapshot of the program's own struct or
+// enum, and a proof about one (`core.check.trait`).
+enum Kind { Data, Ack(u32) }
+
+struct Head { len: u32, kind: Kind }
+
+trait Bytes {
+    logic fn reads(b: Nat, x: Snap<Self>) -> Prop;
+}
+
+impl Bytes for Kind {
+    logic fn reads(b: Nat, x: Snap<Kind>) -> Prop { b === 3 }
+}
+
+trait Laws {
+    logic fn size(h: Snap<Head>) -> Nat;
+    logic fn same(b: Nat, x: Snap<Kind>, r: @(Kind::reads(b, x))) -> @(Kind::reads(b, x));
+}
+
+impl Laws for Kind {
+    logic fn size(h: Snap<Head>) -> Nat { 3 }
+    logic fn same(b: Nat, x: Snap<Kind>, r: @(Kind::reads(b, x))) -> @(Kind::reads(b, x)) { r }
+}
+
+fn ack<S: Laws>(n: Nat, v: Snap<Kind>, h: @(Kind::reads(n, v))) {
+    let _again: @(Kind::reads(n, v)) = S::same(n, v, h);
+}
+
+logic fn twice<S: Laws>(h: Snap<Head>) -> Nat { S::size(h) + S::size(h) }
+
+fn uses<S: Laws>() {}
+
+//~ exit 42
+fn main() -> u32 {
+    uses<Kind>();
+    42u32
+}
