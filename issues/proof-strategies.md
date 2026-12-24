@@ -152,6 +152,11 @@ where a variable was, as in `same(p).len`. Now the steps work on structs as the
 kernel has them, nested pairs and projections of any term, and what they leave
 to `check` and to the errors is written with the field names again.
 
+The model of a run-time struct or enum, `ModelOf<S>`, is written out in the
+same way. So `search` also proves a goal about an enum in a field from what is
+known of the field, such as `pen_grey(p) === 0` from
+`p.shade === Shade::Plain`.
+
 What stays open, all of it about finding a proof, so no program is wrongly
 accepted:
 
