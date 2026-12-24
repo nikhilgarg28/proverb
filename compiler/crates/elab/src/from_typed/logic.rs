@@ -2461,7 +2461,7 @@ impl Types<'_> {
 
     // Fields are checked in the scope of their enclosing declaration.
     // Dictionary selection and associated type substitution must agree.
-    fn scope_params(&self) -> &[t::TyParam] {
+    pub(super) fn scope_params(&self) -> &[t::TyParam] {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
@@ -4918,6 +4918,7 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
+                ..
             } if indices.is_empty() => {
                 let args = args
                     .iter()
@@ -7924,14 +7925,10 @@ impl Types<'_> {
             }
             O::Add | O::Mul => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::Add, Sort::Nat) => "Nat.add",
-                    (O::Mul, Sort::Nat) => "Nat.mul",
-                    (O::Add, Sort::Int) => "Int.add",
-                    (O::Mul, Sort::Int) => "Int.mul",
-                    _ => return unsupported(node, "arithmetic of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "arithmetic of this type"),
+                }
             }
             O::Sub => {
                 if result != Sort::Int {
@@ -7951,19 +7948,12 @@ impl Types<'_> {
                 }
                 t_::app(t_::c("Int.neg", &[]), at(s, 0, Sort::Int)?)
             }
-            // `Nat` division is the prelude's, total (`n / 0` is `0`); `Int`
-            // division rounds toward zero and the remainder has the
-            // dividend's sign (`ops.int.div`).
             O::Div | O::Rem => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::Div, Sort::Nat) => "Nat.div",
-                    (O::Rem, Sort::Nat) => "Nat.mod",
-                    (O::Div, Sort::Int) => "Int.tdiv",
-                    (O::Rem, Sort::Int) => "Int.tmod",
-                    _ => return unsupported(node, "arithmetic of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "arithmetic of this type"),
+                }
             }
             O::Lt | O::Le | O::Gt | O::Ge => {
                 let (a, b) = two(s, common)?;
@@ -8048,39 +8038,21 @@ impl Types<'_> {
                 let p_under = s.under(None, |s| at(s, 0, Sort::Prop))?;
                 t_::and_prop(pi(p, q_under), pi(q, p_under))
             }
-            // On `Nat` the kernel's own; on `Int` the prelude's, on the
-            // infinite two's complement bits (`ops.trait.logic`).
             O::BitAnd | O::BitOr | O::BitXor => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::BitAnd, Sort::Nat) => "Nat.land",
-                    (O::BitOr, Sort::Nat) => "Nat.lor",
-                    (O::BitXor, Sort::Nat) => "Nat.xor",
-                    (O::BitAnd, Sort::Int) => "Int.land",
-                    (O::BitOr, Sort::Int) => "Int.lor",
-                    (O::BitXor, Sort::Int) => "Int.xor",
-                    _ => return unsupported(node, "a bit operation of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "a bit operation of this type"),
+                }
             }
-            // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the
-            // floor of `a / 2^n` (`Int.fdivNat` on `Int`).
             O::Shl | O::Shr => {
                 if args.len() != 2 || sorts[1] != Sort::Nat {
                     return unsupported(node, "a shift with this count");
                 }
                 let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
-                // `2^n` by the prelude's `pow2`, as the core states a
-                // shift's result with it.
-                let p = t_::pow2_of(n);
-                match (op, result) {
-                    (O::Shl, Sort::Nat) => t_::nat_op("Nat.mul", a, p),
-                    (O::Shr, Sort::Nat) => t_::nat_op("Nat.div", a, p),
-                    (O::Shl, Sort::Int) => {
-                        t_::nat_op("Int.mul", a, t_::app(t_::c("Int.ofNat", &[]), p))
-                    }
-                    (O::Shr, Sort::Int) => t_::nat_op("Int.fdivNat", a, p),
-                    _ => return unsupported(node, "a shift of this type"),
+                match arithmetic(op, result, a, n) {
+                    Some(t) => t,
+                    None => return unsupported(node, "a shift of this type"),
                 }
             }
             O::Complement => {
@@ -8120,6 +8092,51 @@ fn ordered(sort: Sort, strict: bool, a: c::TmTree, b: c::TmTree) -> Option<c::Tm
         (Sort::Int, false) => t_::nat_op("Int.le", a, b),
         _ => return None,
     })
+}
+
+/// `a op b` on two `Nat`s or two `Int`s, `sort` theirs and the result's, or a
+/// shift of `a` by the `Nat` `b`. None for a `-` of `Nat`s, whose result is an
+/// `Int`, and where logic has no such operation.
+pub(super) fn arithmetic(
+    op: t::LogicOp,
+    sort: Sort,
+    a: c::TmTree,
+    b: c::TmTree,
+) -> Option<c::TmTree> {
+    use t::LogicOp as O;
+    // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the floor of
+    // `a / 2^n`, `2^n` by the prelude's `pow2`, as the core states a shift's
+    // result with it.
+    let b = match (op, sort) {
+        (O::Shl, Sort::Int) => t_::app(t_::c("Int.ofNat", &[]), t_::pow2_of(b)),
+        (O::Shl | O::Shr, _) => t_::pow2_of(b),
+        _ => b,
+    };
+    let name = match (op, sort) {
+        (O::Add, Sort::Nat) => "Nat.add",
+        (O::Add, Sort::Int) => "Int.add",
+        (O::Sub, Sort::Int) => "Int.sub",
+        (O::Mul | O::Shl, Sort::Nat) => "Nat.mul",
+        (O::Mul | O::Shl, Sort::Int) => "Int.mul",
+        // `Nat` division is the prelude's, total (`n / 0` is `0`); `Int`
+        // division rounds toward zero and the remainder has the dividend's
+        // sign (`ops.int.div`).
+        (O::Div | O::Shr, Sort::Nat) => "Nat.div",
+        (O::Rem, Sort::Nat) => "Nat.mod",
+        (O::Div, Sort::Int) => "Int.tdiv",
+        (O::Rem, Sort::Int) => "Int.tmod",
+        (O::Shr, Sort::Int) => "Int.fdivNat",
+        // On `Nat` the kernel's own; on `Int` the prelude's, on the infinite
+        // two's complement bits (`ops.trait.logic`).
+        (O::BitAnd, Sort::Nat) => "Nat.land",
+        (O::BitOr, Sort::Nat) => "Nat.lor",
+        (O::BitXor, Sort::Nat) => "Nat.xor",
+        (O::BitAnd, Sort::Int) => "Int.land",
+        (O::BitOr, Sort::Int) => "Int.lor",
+        (O::BitXor, Sort::Int) => "Int.xor",
+        _ => return None,
+    };
+    Some(t_::nat_op(name, a, b))
 }
 
 /// What the run-time comparison `op` of two numbers states of their models
