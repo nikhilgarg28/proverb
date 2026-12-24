@@ -47,6 +47,8 @@ struct Module {
     /// The last revision without errors. The next one is read as an edit
     /// of it.
     clean: Option<(SourceText, Parsed)>,
+    /// `ahead` parsed the text, and nobody has asked for the tree.
+    ahead: bool,
     /// Only the parts of the file that a restart needed.
     partial: bool,
     /// The current request has read the file, and keeps what it found.
@@ -60,6 +62,7 @@ impl Module {
             text,
             parsed: None,
             clean: None,
+            ahead: false,
             partial: false,
             used: true,
         }
@@ -71,6 +74,19 @@ impl Module {
             self.text = text;
         }
         (self.seen, self.used) = (seen, true);
+    }
+
+    fn read(file: &Path) -> io::Result<Self> {
+        let seen = Seen::now(file)?;
+        let text = std::fs::read_to_string(file)?;
+        Ok(Self::new(text.into(), Some(seen)))
+    }
+
+    fn parsed(&mut self, parsed: Parsed) {
+        if parsed.diags.is_empty() {
+            self.clean = Some((self.text.clone(), parsed.clone()));
+        }
+        self.parsed = Some(parsed);
     }
 }
 
@@ -156,6 +172,26 @@ impl ModuleParses {
         Some(())
     }
 
+    /// Read and parse the files that are new to the session, on up to
+    /// `threads` threads. Those that cannot be read are left out.
+    fn ahead(&self, files: &[PathBuf], threads: usize) {
+        let mut new: Vec<_> = files.iter().collect();
+        {
+            let state = self.0.lock().unwrap();
+            let edited = state.edit.as_ref().map(|(path, _)| path);
+            new.retain(|&file| !state.modules.contains_key(file) && edited != Some(file));
+        }
+        let read = proverb_resolve::in_parallel(new.len(), threads, |i| {
+            let mut module = Module::read(new[i]).ok()?;
+            module.parsed(proverb_syntax::parse_direct_captures(&module.text));
+            module.ahead = true;
+            Some(module)
+        });
+        let read = new.into_iter().cloned().zip(read);
+        let read = read.filter_map(|(file, module)| Some((file, module?)));
+        self.0.lock().unwrap().modules.extend(read);
+    }
+
     /// The text of a file, which stays the same for the whole request.
     pub(super) fn source(&self, file: &Path) -> io::Result<SourceText> {
         let state = &mut *self.0.lock().unwrap();
@@ -164,14 +200,11 @@ impl ModuleParses {
         let module = state.modules.get_mut(file);
         let module = module.filter(|m| !m.partial || m.used && edited.is_none());
         let Some(module) = module else {
-            let (text, seen) = match edited {
-                Some((_, text)) => (text.clone(), None),
-                None => {
-                    let seen = Seen::now(file)?;
-                    (std::fs::read_to_string(file)?.into(), Some(seen))
-                }
+            let module = match edited {
+                Some((_, text)) => Module::new(text.clone(), None),
+                None => Module::read(file)?,
             };
-            let module = Module::new(text.clone(), seen);
+            let text = module.text.clone();
             state.modules.insert(file.to_owned(), module);
             return Ok(text);
         };
@@ -199,7 +232,6 @@ impl ModuleParses {
     /// last one.
     pub(super) fn read(
         &self,
-        root: &Path,
         file: &Path,
         text: &SourceText,
         splices: &mut usize,
@@ -213,7 +245,7 @@ impl ModuleParses {
         if module.text.same(text)
             && let Some(parsed) = &module.parsed
         {
-            return (parsed.clone(), true);
+            return (parsed.clone(), !std::mem::take(&mut module.ahead));
         }
         let again = module.clean.as_ref().and_then(|(old, parsed)| {
             if old.same(text) {
@@ -225,11 +257,9 @@ impl ModuleParses {
             }
         });
         *splices += usize::from(again.as_ref().is_some_and(|(_, same)| !same));
-        let (parsed, hit) = again.unwrap_or_else(|| crate::cache::parse(root, file, text));
-        if parsed.diags.is_empty() {
-            module.clean = Some((text.clone(), parsed.clone()));
-        }
-        module.parsed = Some(parsed.clone());
+        let (parsed, hit) =
+            again.unwrap_or_else(|| (proverb_syntax::parse_direct_captures(text), false));
+        module.parsed(parsed.clone());
         (parsed, hit)
     }
 
@@ -279,6 +309,9 @@ impl<P: FnMut(&Path, &SourceText) -> Parsed> Sources for PackageFiles<'_, P> {
     }
     fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed {
         (self.parse)(file, text)
+    }
+    fn ahead(&mut self, files: &[PathBuf], threads: usize) {
+        self.files.ahead(files, threads);
     }
     fn answers(&mut self) -> Option<u64> {
         Some(self.files.0.lock().unwrap().paths.revision())

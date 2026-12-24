@@ -68,13 +68,13 @@ fn configuration_and_filesystem_remain_inputs_to_a_reused_root() {
         };
         fs::write(path.join(root), text.replace("10u32", value)).unwrap();
         let sources = &mut FileSystem::new(&mut parser);
-        let loaded = session.load(&path, root, &cfg, sources).unwrap();
+        let loaded = session.load(&path, root, &cfg, sources, 1).unwrap();
         assert_eq!(session.work().root, hit, "{enabled} {value}");
         assert_same(&loaded, read_crate(&path, root, "root", &cfg).unwrap());
     }
     fs::write(path.join("src/Proverb.toml"), "").unwrap();
     let sources = &mut FileSystem::new(&mut parser);
-    assert!(session.load(&path, root, &cfg, sources).is_err());
+    assert!(session.load(&path, root, &cfg, sources, 1).is_err());
     assert!(!session.work().root);
     fs::remove_dir_all(path).unwrap();
 }
@@ -119,7 +119,7 @@ fn external_projection_tracks_contents_configuration_and_module_context() {
             _ => {}
         }
         let sources = &mut FileSystem::new(&mut parser);
-        let loaded = session.load(&dir, root, &cfg, sources).unwrap();
+        let loaded = session.load(&dir, root, &cfg, sources, 1).unwrap();
         let work = session.work();
         let expected = (usize::from(hit), usize::from(!hit));
         assert_eq!((work.same, work.changed), expected, "step {step}");
@@ -139,7 +139,7 @@ fn external_projection_tracks_contents_configuration_and_module_context() {
     .unwrap();
     let mut load = || {
         let sources = &mut FileSystem::new(&mut parser);
-        session.load(&dir, root, &cfg, sources)
+        session.load(&dir, root, &cfg, sources, 1)
     };
     assert!(load().is_err());
     fs::write(dir.join(root), "mod helpers;").unwrap();
@@ -266,13 +266,82 @@ fn an_edit_replaces_only_the_modules_of_its_file() {
             continue;
         }
         sources.asked = 0;
-        let loaded = session.load(&dir, root, &cfg, &mut sources).unwrap();
+        let loaded = session.load(&dir, root, &cfg, &mut sources, 1).unwrap();
         assert_eq!(sources.asked > 0, asks, "{file}: {text}");
         let same = |row| (last.iter().flat_map(|last| &**last)).any(|old| Arc::ptr_eq(old, row));
         let new = loaded.iter().filter(|row| !same(row)).count();
         assert_eq!(new, replaced, "{file}: {text}");
         assert_same(&loaded, read_crate(&dir, root, "root", &cfg).unwrap());
         last = Some(loaded);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_load_that_looks_ahead_gives_the_same_modules_and_errors() {
+    let name = format!("proverb-ahead-{}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    fs::create_dir_all(dir.join("a/deep")).unwrap();
+    let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+    let lib = "mod a; mod b { mod c; #[path = \"d.prvb\"] mod d; } \
+               #[path = \"shared.prvb\"] mod one; #[path = \"shared.prvb\"] mod two; \
+               spec mod s; impl mod s { fn f() {} } fn main() {}";
+    write("lib.prvb", lib);
+    write("a.prvb", "mod deep; pub fn a() {}");
+    write("a/deep/mod.prvb", "mod last;");
+    write("a/deep/last.prvb", "fn last() {}");
+    fs::create_dir_all(dir.join("b")).unwrap();
+    write("b/c.prvb", "fn c() {}");
+    write("b/d.prvb", "fn d() {}");
+    write("shared.prvb", "fn shared() {}");
+    write("s.prvb", "fn f();");
+    let (cfg, root) = (Configuration::default(), Path::new("lib.prvb"));
+    let mut parsed: Vec<PathBuf> = vec![];
+    let mut load = |threads| {
+        parsed.clear();
+        let sources = &mut FileSystem::new(|file: &Path, text: &SourceText| {
+            parsed.push(file.to_owned());
+            parse_module(text)
+        });
+        let rows = CrateSession::default().load(&dir, root, &cfg, sources, threads);
+        (rows.map_err(|e| e.to_string()), parsed.clone())
+    };
+    let fresh = || read_crate(&dir, root, "root", &cfg);
+    let (rows, files) = load(4);
+    assert_same(&rows.unwrap(), fresh().unwrap());
+    // The file of two modules is selected for each of them.
+    let mut files = files;
+    files.sort();
+    let twice = files.windows(2).filter(|two| two[0] == two[1]);
+    assert_eq!(twice.count(), 1, "{files:?}");
+    assert_eq!(files.len(), 9);
+
+    // What is wrong is found in order, whatever a later file says.
+    for (file, text) in [
+        ("lib.prvb", lib.replace("mod a;", "mod a; mod gone;")),
+        ("lib.prvb", lib.replace("mod a;", "mod a; mod a;")),
+        ("a.prvb", "mod deep; mod gone;".into()),
+        (
+            "a/deep/last.prvb",
+            "#[path = \"../deep/mod.prvb\"] mod again;".into(),
+        ),
+        (
+            "a/deep/last.prvb",
+            "#[path = \"/x.prvb\"] mod again;".into(),
+        ),
+        (
+            "shared.prvb",
+            "#[path = \"../../outside.prvb\"] mod outside;".into(),
+        ),
+        ("s.prvb", "#[path = \"s.prvb\"] mod inner;".into()),
+    ] {
+        let before = fs::read_to_string(dir.join(file)).unwrap();
+        write(file, &text);
+        let expected = fresh().err().expect(&text).to_string();
+        for threads in [1, 4] {
+            assert_eq!(load(threads).0.err().as_ref(), Some(&expected), "{text}");
+        }
+        write(file, &before);
     }
     fs::remove_dir_all(dir).unwrap();
 }

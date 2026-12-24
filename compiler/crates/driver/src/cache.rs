@@ -3,7 +3,6 @@ use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::manifest::{Resolution, Selected};
 use proverb_resolve::CrateEdges;
-use proverb_syntax::{Parsed, parse_direct_captures};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -143,34 +142,6 @@ fn parallel_identity_matches_reader_and_detects_replacement() {
 
 pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
     serde_json::to_writer(hash, data).expect("cache input can be serialized");
-}
-
-pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
-    let Some(compiler) = compiler() else {
-        return (parse_direct_captures(source), false);
-    };
-    let mut key = blake3::Hasher::new();
-    key.update(&compiler);
-    key.update(file.as_os_str().as_encoded_bytes());
-    let path = root
-        .join("parsed-v1")
-        .join(key.finalize().to_hex().as_str());
-    let digest = blake3::hash(source.as_bytes());
-    if let Some(stored) = read(&path)
-        && let Some((key, tree)) = stored.split_at_checked(32)
-        && key == digest.as_bytes()
-        && let Some(parsed) = Parsed::decode_clean(source, tree)
-    {
-        return (parsed, true);
-    }
-    let parsed = parse_direct_captures(source);
-    if let Some(tree) = parsed.encode_clean() {
-        let mut bytes = Vec::with_capacity(32 + tree.len());
-        bytes.extend_from_slice(digest.as_bytes());
-        bytes.extend(tree);
-        write(&path, &bytes);
-    }
-    (parsed, false)
 }
 
 impl TargetCache {

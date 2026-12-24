@@ -242,8 +242,9 @@ Git and lock protocols, and host tasks remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
 
 Manifest commands keep local artifacts in `target/proverb-cache` at the
-workspace or standalone package root. Test invocations reuse successful
-parses, typed bodies and test registration when their inputs agree.
+workspace or standalone package root. Each process parses the files of the
+package, all of them at the same time. Test invocations reuse typed
+bodies and test registration when their inputs agree.
 Production and test contexts select separate declaration sets. A fresh
 test process checks both sets before consulting the runner cache. A live
 session can also reuse elaboration and proof results across requests.

@@ -595,6 +595,7 @@ fn read_manifest_sources(
                         &selected.root,
                         &selected.configuration,
                         &mut restored,
+                        1,
                     );
                     if let Ok(files) = loaded
                         && files.len() == slice.files.len()
@@ -610,16 +611,15 @@ fn read_manifest_sources(
                     return Err(std::io::Error::other("saved source revision unavailable or edit outside one supported body, start with a complete run"))
                 }
                 let parse = |file: &Path, text: &proverb_syntax::SourceText| {
-                    let root = &package.resolution.cache_root;
                     let (parsed, hit) = if let Some(raw) = &raw {
-                        let pair = raw.read(root, file, text, &mut splices);
+                        let pair = raw.read(file, text, &mut splices);
                         if options.verify_incremental && pair.0.diags.is_empty() {
                             mismatch |= pair.0.encode_clean()
                                 != proverb_syntax::parse_direct_captures(text).encode_clean();
                         }
                         pair
                     } else {
-                        crate::cache::parse(root, file, text)
+                        (proverb_syntax::parse_direct_captures(text), false)
                     };
                     if restart.is_some() {
                         builder
@@ -642,7 +642,7 @@ fn read_manifest_sources(
                 let mut fresh = CrateSession::default();
                 let mut load = |session: &mut CrateSession, sources: &mut dyn Sources| {
                     let (root, cfg) = (&selected.root, &selected.configuration);
-                    let files = session.load(dir, root, cfg, sources);
+                    let files = session.load(dir, root, cfg, sources, options.threads);
                     // The second load of a verifying session is not counted.
                     loaded.get_or_insert(session.work());
                     files

@@ -135,6 +135,9 @@ pub trait Sources {
     /// The tree of this text of this file. Two texts share nodes only
     /// through the functions of `proverb_syntax` that parse a text again.
     fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed;
+    /// The load asks for the texts and the trees of all of these files next,
+    /// so whoever can gets them ready on up to `threads` threads.
+    fn ahead(&mut self, _files: &[PathBuf], _threads: usize) {}
     /// A number that is another one once `canonical` or `exists` answers
     /// something else than before. None if nobody watches for that.
     fn answers(&mut self) -> Option<u64> {
@@ -548,6 +551,7 @@ impl CrateSession {
         root: &Path,
         cfg: &Configuration,
         sources: &mut dyn Sources,
+        threads: usize,
     ) -> io::Result<Rows> {
         self.work = Work::default();
         let package = package.canonicalize()?;
@@ -566,6 +570,7 @@ impl CrateSession {
         }
         let last = last.map(|last| &*last);
         let mut loader = Loader::new(sources, package, cfg, false, last);
+        loader.threads = threads;
         loader.root(root)?;
         let Loader {
             package,
@@ -634,12 +639,16 @@ struct Loader<'a> {
     /// A single-file package (`pkg.script.modules`): its root is the only
     /// file, and the only one that may carry an embedded manifest.
     single_file: bool,
+    threads: usize,
     /// The files of the last load by module, for those that are the same.
     last: BTreeMap<(&'a [String], Option<BlockKind>), &'a Loaded>,
     last_rows: &'a [Arc<FileInput>],
     files: Vec<Loaded>,
     rows: Vec<Arc<FileInput>>,
     work: Work,
+    /// The files that `look_ahead` came to, by their paths without links.
+    /// None for those that it could not read.
+    ahead: BTreeMap<PathBuf, Option<Ahead>>,
     ancestors: Vec<PathBuf>,
     /// the directories that were looked at for a nested package
     directories: BTreeSet<PathBuf>,
@@ -647,6 +656,23 @@ struct Loader<'a> {
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
+}
+
+/// A file that a declaration names, or the root.
+struct Named {
+    canonical: PathBuf,
+    path: PathBuf,
+    logical: Vec<String>,
+    /// Where the files of the modules that it declares are.
+    child_dir: PathBuf,
+}
+
+/// What `look_ahead` found in a file, under this path and module.
+struct Ahead {
+    path: PathBuf,
+    logical: Vec<String>,
+    raw: Tree,
+    selection: Selection,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -667,6 +693,7 @@ impl<'a> Loader<'a> {
             package,
             configuration,
             single_file,
+            threads: 1,
             last: (files.iter())
                 .map(|file| ((&file.logical[..], file.kind), file))
                 .collect(),
@@ -674,6 +701,7 @@ impl<'a> Loader<'a> {
             files: Vec::with_capacity(files.len()),
             rows: Vec::with_capacity(files.len()),
             work: Work::default(),
+            ahead: BTreeMap::new(),
             ancestors: vec![],
             directories: BTreeSet::new(),
             definitions: BTreeSet::new(),
@@ -687,6 +715,14 @@ impl<'a> Loader<'a> {
             .parent()
             .ok_or_else(|| invalid("crate root has no parent"))?;
         let canonical = self.canonical(&root)?;
+        if self.threads != 1 && self.last.is_empty() && !self.single_file {
+            self.look_ahead(Named {
+                canonical: canonical.clone(),
+                path: root.clone(),
+                logical: vec![],
+                child_dir: directory.to_owned(),
+            });
+        }
         let module = ModuleInput {
             logical_path: vec![],
             physical_path: root.clone(),
@@ -695,6 +731,73 @@ impl<'a> Loader<'a> {
             block: None,
         };
         self.file(canonical, directory, module)
+    }
+
+    /// Read this file and all that it leads to: at the same time those that
+    /// are as many declarations away from it. `file` still goes through them
+    /// in order, and reports what cannot be read.
+    fn look_ahead(&mut self, root: Named) {
+        self.ahead.insert(root.canonical.clone(), None);
+        let mut named = vec![root];
+        while !named.is_empty() {
+            let files: Vec<_> = named.iter().map(|file| file.canonical.clone()).collect();
+            self.sources.ahead(&files, self.threads);
+            let mut read = Vec::with_capacity(named.len());
+            for file in named.drain(..) {
+                if let Ok(text) = self.sources.read(&file.canonical) {
+                    let raw = self.sources.parse(&file.canonical, &text);
+                    read.push((file, text, raw));
+                }
+            }
+            let selections = proverb_work::map_items(read.len(), self.threads, |i| {
+                let (file, text, raw) = &read[i];
+                let cfg = self.configuration;
+                Selection::of(raw.clone(), text, cfg, &file.path, &file.logical)
+            });
+            for ((file, _, raw), selection) in read.into_iter().zip(selections) {
+                let (logical, child_dir) = (&file.logical, &file.child_dir);
+                self.named(&file, &selection.block, logical, child_dir, &mut named);
+                let ahead = Ahead {
+                    path: file.path,
+                    logical: file.logical,
+                    raw: raw.tree,
+                    selection,
+                };
+                self.ahead.insert(file.canonical, Some(ahead));
+            }
+        }
+    }
+
+    /// The files that a module of `file` declares which nobody declared
+    /// before, also in the modules written inside it.
+    fn named(
+        &mut self,
+        file: &Named,
+        block: &Block,
+        logical: &[String],
+        child_dir: &Path,
+        named: &mut Vec<Named>,
+    ) {
+        let top = file.logical == logical;
+        for declared in &block.declares {
+            let Ok((source, child_dir)) = self.source(&file.path, top, child_dir, declared) else {
+                continue;
+            };
+            let logical = child(logical, &declared.name);
+            if let Some(inline) = &declared.inline {
+                self.named(file, inline, &logical, &child_dir, named);
+            } else if let Some((canonical, path)) = source
+                && !self.ahead.contains_key(&canonical)
+            {
+                self.ahead.insert(canonical.clone(), None);
+                named.push(Named {
+                    canonical,
+                    path,
+                    logical,
+                    child_dir,
+                });
+            }
+        }
     }
 
     /// The file at a path without links, which must be inside this package.
@@ -749,17 +852,25 @@ impl<'a> Loader<'a> {
                 (next, false, followed)
             }
             None => {
-                let raw = self.sources.parse(&canonical, &text);
-                let tree = raw.tree.clone();
                 let logical = module.logical_path.clone();
-                let selection = Selection::of(raw, &text, self.configuration, &path, &logical);
+                let ahead = self.ahead.get_mut(&canonical).and_then(Option::take);
+                let ahead = ahead.filter(|ahead| ahead.path == path && ahead.logical == logical);
+                let (raw, selection) = match ahead {
+                    Some(ahead) => (ahead.raw, ahead.selection),
+                    None => {
+                        let raw = self.sources.parse(&canonical, &text);
+                        let cfg = self.configuration;
+                        let tree = raw.tree.clone();
+                        (tree, Selection::of(raw, &text, cfg, &path, &logical))
+                    }
+                };
                 let loaded = Loaded {
                     canonical: canonical.clone(),
                     path,
                     logical,
                     kind,
                     text,
-                    raw: tree,
+                    raw,
                     selection: Arc::new(selection),
                     rows: vec![],
                 };
@@ -854,38 +965,7 @@ impl<'a> Loader<'a> {
                     file.display()
                 )));
             }
-            // what `#[path]` is relative to
-            let base = match top {
-                true => file.parent().expect("module file has a parent"),
-                false => child_dir,
-            };
-            let (source, directory) = if let Some(path) = &declared.path {
-                let source = base.join(path);
-                match declared.inline {
-                    Some(_) => (None, source),
-                    None => {
-                        let missing = |error: io::Error| match error.kind() {
-                            ErrorKind::NotFound => {
-                                invalid(format!("module path does not exist: {}", source.display()))
-                            }
-                            _ => error,
-                        };
-                        let canonical = self.canonical(&source).map_err(missing)?;
-                        let directory = source.parent().expect("module file has a parent");
-                        (Some((canonical, source.clone())), directory.to_owned())
-                    }
-                }
-            } else {
-                let directory = child_dir.join(name);
-                let source = match declared.inline {
-                    Some(_) => None,
-                    None => {
-                        let source = self.beside(child_dir, &directory, name)?;
-                        Some((self.canonical(&source)?, source))
-                    }
-                };
-                (source, directory)
-            };
+            let (source, directory) = self.source(&file, top, child_dir, declared)?;
             let block = declared.kind.map(|kind| SpecBlock {
                 kind,
                 declared_in: entry,
@@ -919,6 +999,45 @@ impl<'a> Loader<'a> {
             Some(error) => Err(invalid(error)),
             None => Ok(()),
         }
+    }
+
+    /// The file that a declaration names, without links and as it is
+    /// written, unless the module is written there, and the directory of
+    /// the modules inside it. `top` for a declaration at the top of `file`.
+    fn source(
+        &mut self,
+        file: &Path,
+        top: bool,
+        child_dir: &Path,
+        declared: &Declared,
+    ) -> io::Result<(Option<(PathBuf, PathBuf)>, PathBuf)> {
+        let inline = declared.inline.is_some();
+        let Some(path) = &declared.path else {
+            let directory = child_dir.join(&declared.name);
+            if inline {
+                return Ok((None, directory));
+            }
+            let source = self.beside(child_dir, &directory, &declared.name)?;
+            return Ok((Some((self.canonical(&source)?, source)), directory));
+        };
+        let base = match top {
+            true => file.parent().expect("module file has a parent"),
+            false => child_dir,
+        };
+        let source = base.join(path);
+        if inline {
+            return Ok((None, source));
+        }
+        let missing = |error: io::Error| match error.kind() {
+            ErrorKind::NotFound => {
+                invalid(format!("module path does not exist: {}", source.display()))
+            }
+            _ => error,
+        };
+        let canonical = self.canonical(&source).map_err(missing)?;
+        let directory = source.parent().expect("module file has a parent");
+        let directory = directory.to_owned();
+        Ok((Some((canonical, source)), directory))
     }
 
     /// The one file that `mod name;` stands for.

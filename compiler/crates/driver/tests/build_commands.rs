@@ -2446,7 +2446,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     };
     let warm = w.run(&args);
     assert_eq!(warm.status.code(), Some(3), "{}", text(&warm));
-    assert_reuse(&warm, "parse-files", 2, 0);
+    assert_reuse(&warm, "parse-files", 0, 2);
     assert_reuse(&warm, "module-signatures", 2, 0);
     assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {

@@ -34,12 +34,13 @@ pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
     erase_attr, lang_attr,
 };
+/// Later stages share it.
+pub use proverb_work::map_items as in_parallel;
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
 use proverb_syntax::hash::FastSet;
 use proverb_syntax::{Diagnostic, Parsed, Span};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
@@ -113,42 +114,6 @@ impl Resolved {
             imports.resolved_leaves,
         )
     }
-}
-
-/// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
-/// as the machine has) and give the results in order. Later stages share
-/// it.
-pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let done: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
-    let run = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= n {
-                break;
-            }
-            *done[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(work(i));
-        }
-    };
-    let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
-        t => t,
-    }
-    .min(n)
-    .max(1);
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(run);
-        }
-        run();
-    });
-    done.into_iter()
-        .map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(|p| p.into_inner())
-                .expect("every index was taken")
-        })
-        .collect()
 }
 
 /// Parse every file of the packages, in the order of the sources. The

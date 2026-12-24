@@ -1338,6 +1338,7 @@ dependencies = [
  "proverb-std",
  "proverb-syntax",
  "proverb-target",
+ "proverb-work",
  "serde",
 ]
 
@@ -1347,6 +1348,7 @@ version = "0.0.0"
 dependencies = [
  "proverb-syntax",
  "proverb-target",
+ "proverb-work",
  "serde",
 ]
 
