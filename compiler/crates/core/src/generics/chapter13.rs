@@ -2,8 +2,8 @@
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
-use crate::chapter13::{Impl, Target, TraitDecl};
-use crate::intern::FxSet;
+use crate::chapter13::{Bodies, Impl, Signatures, Target, TraitDecl};
+use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
 use proverb_unify::flow::{Query, growing_edge, variable};
@@ -85,36 +85,94 @@ pub struct GrowthSession {
 
 #[derive(Clone)]
 struct Pages {
-    functions: crate::chapter13::Signatures,
-    bodies: crate::chapter13::Bodies,
+    functions: Signatures,
+    bodies: Bodies,
+    traits: LayeredVec<TraitDecl>,
+    impls: LayeredVec<Impl>,
 }
+
+/// The rows at these places of a revision, and of another one, that matter.
+struct Changed<'a, T>([Vec<&'a T>; 2]);
+
+impl<'a, T: PartialEq> Changed<'a, T> {
+    fn new(
+        places: &[usize],
+        old: impl Fn(usize) -> Option<&'a T>,
+        new: impl Fn(usize) -> Option<&'a T>,
+        matters: impl Fn(&T) -> bool,
+    ) -> Self {
+        let matters = |row: &&T| matters(row);
+        let old = places.iter().filter_map(|&i| old(i)).filter(matters);
+        let new = places.iter().filter_map(|&i| new(i)).filter(matters);
+        Self([old.collect(), new.collect()])
+    }
+
+    /// Whether the revisions have the same ones, wherever these stand.
+    fn same(&self, equal: impl Fn(&T, &T) -> bool) -> bool {
+        let [old, new] = &self.0;
+        old.len() == new.len() && new.iter().all(|a| old.iter().any(|b| equal(b, a)))
+    }
+}
+
 impl Pages {
-    /// Whether no generic function, nor the body of one, is new, gone or
-    /// another now.
-    fn preserves(&self, p: &Program, old: &Finite) -> bool {
-        let functions = |i: usize| self.functions.get(i).into_iter().chain(p.fns.get(i));
-        let bodies = |i: usize| {
-            let name = |bodies: &crate::chapter13::Bodies| {
-                (i < bodies.len()).then(|| old.names.contains(bodies.name(i)))
-            };
-            name(&self.bodies).into_iter().chain(name(&p.bodies))
-        };
-        (self.functions.client_changes(&p.fns)).is_some_and(|diff| {
-            diff.into_iter()
-                .flat_map(functions)
-                .all(|row| !generic(row))
-        }) && (self.bodies.client_changes(&p.bodies))
-            .is_some_and(|diff| !diff.into_iter().flat_map(bodies).any(|generic| generic))
+    fn of(p: &Program) -> Self {
+        Self {
+            functions: p.fns.clone(),
+            bodies: p.bodies.clone(),
+            traits: p.traits.clone(),
+            impls: p.impls.clone(),
+        }
+    }
+
+    /// Whether the graph of the program is that of these. None if not every
+    /// row that differs can be told.
+    fn preserves(&self, p: &Program, old: &Finite) -> Option<bool> {
+        let places = self.functions.client_changes(&p.fns)?;
+        let rows = |i| self.functions.get(i);
+        let functions = Changed::new(&places, rows, |i| p.fns.get(i), generic);
+        let places = self.bodies.client_changes(&p.bodies)?;
+        let named = |body: &(String, Stmt)| old.names.contains(&body.0);
+        let bodies = Changed::new(&places, |i| self.bodies.get(i), |i| p.bodies.get(i), named);
+        let places = self.traits.client_changes(&p.traits)?;
+        let rows = |i| self.traits.get(i);
+        let traits = Changed::new(&places, rows, |i| p.traits.get(i), |t| old.dispatches(t));
+        let places = self.impls.client_changes(&p.impls)?;
+        let rows = |i| self.impls.get(i);
+        let impls = Changed::new(&places, rows, |i| p.impls.get(i), |t| old.dispatches(t));
+        Some(
+            functions.same(PartialEq::eq)
+                && traits.same(PartialEq::eq)
+                && impls.same(PartialEq::eq)
+                && bodies.same(|a, b| a.0 == b.0)
+                && bodies.0[1].iter().all(|body| old.requests(body)),
+        )
     }
 }
 
 struct Finite {
     names: FxSet<String>,
-    functions: crate::chapter13::Signatures,
+    functions: Signatures,
     library: Arc<Vec<crate::chapter13::bodies::Row>>,
-    bodies: Vec<(String, Vec<SavedUse>)>,
+    /// What each generic function of the program asks for.
+    bodies: FxMap<String, Vec<SavedUse>>,
+    /// The members that can be one of these functions.
     traits: LayeredVec<TraitDecl>,
     impls: LayeredVec<Impl>,
+}
+
+/// A table of members that a call can choose.
+trait Dispatch {
+    fn functions(&self) -> impl Iterator<Item = &String>;
+}
+impl Dispatch for TraitDecl {
+    fn functions(&self) -> impl Iterator<Item = &String> {
+        self.defaults.iter().map(|(_, function)| function)
+    }
+}
+impl Dispatch for Impl {
+    fn functions(&self) -> impl Iterator<Item = &String> {
+        self.members.iter().map(|(_, function)| function)
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -140,56 +198,62 @@ impl Finite {
     fn capture(p: &Program) -> Arc<Self> {
         let names: FxSet<_> = p.fns.generic_names().cloned().collect();
         let (library, clients) = p.bodies.layers();
-        let mut bodies = Vec::new();
-        for (name, body) in clients {
-            if names.contains(name) {
-                let mut calls = vec![];
-                instance_uses(body, |request, _| calls.push(request.into()));
-                bodies.push((name.clone(), calls));
-            }
-        }
-        Arc::new(Finite {
+        let clients = clients.filter(|(name, _)| names.contains(name));
+        let bodies = clients.map(|(name, body)| {
+            let mut calls = vec![];
+            instance_uses(body, |request, _| calls.push(request.into()));
+            (name.clone(), calls)
+        });
+        let mut finite = Finite {
             functions: p.fns.select_clients(generic),
             library: library.clone(),
-            bodies,
+            bodies: bodies.collect(),
             names,
-            traits: p.traits.clone(),
-            impls: p.impls.clone(),
-        })
+            traits: LayeredVec::new(),
+            impls: LayeredVec::new(),
+        };
+        finite.traits = p.traits.select_clients(|t| finite.dispatches(t));
+        finite.impls = p.impls.select_clients(|i| finite.dispatches(i));
+        Arc::new(finite)
     }
 
-    fn matches_bodies(&self, p: &Program) -> bool {
-        let (library, clients) = p.bodies.layers();
-        if !Arc::ptr_eq(&self.library, library) {
+    /// Whether a call of a member can come to a generic function.
+    fn dispatches(&self, table: &impl Dispatch) -> bool {
+        table.functions().any(|name| self.names.contains(name))
+    }
+
+    /// Whether this body of a generic function asks for what it asked for.
+    fn requests(&self, (name, body): &(String, Stmt)) -> bool {
+        let Some(calls) = self.bodies.get(name) else {
             return false;
-        }
-        let mut saved = self.bodies.iter();
-        for (name, body) in clients {
-            if !self.names.contains(name) {
-                continue;
-            }
-            let Some((old, calls)) = saved.next() else {
-                return false;
+        };
+        let mut expected = calls.iter();
+        let mut same = true;
+        instance_uses(body, |request, _| {
+            same &= match (expected.next(), request) {
+                (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
+                (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => a == b && ts == us,
+                _ => false,
             };
-            if name != old {
-                return false;
-            }
-            let mut expected = calls.iter();
-            let mut same = true;
-            instance_uses(body, |request, _| {
-                same &= match (expected.next(), request) {
-                    (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
-                    (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => {
-                        a == b && ts == us
-                    }
-                    _ => false,
-                };
-            });
-            if !same || expected.next().is_some() {
-                return false;
-            }
-        }
-        saved.next().is_none()
+        });
+        same && expected.next().is_none()
+    }
+
+    /// Whether the graph of a program that shares no tables with this one's
+    /// is the same.
+    fn matches(&self, p: &Program) -> bool {
+        let (library, clients) = p.bodies.layers();
+        let mut clients = clients.filter(|(name, _)| self.names.contains(name));
+        let mut count = 0;
+        Arc::ptr_eq(&self.library, library)
+            && self.functions.matches_clients(&p.fns, generic)
+            && (self.traits).matches_clients(&p.traits, |t| self.dispatches(t))
+            && (self.impls).matches_clients(&p.impls, |i| self.dispatches(i))
+            && clients.all(|body| {
+                count += 1;
+                self.requests(body)
+            })
+            && count == self.bodies.len()
     }
 }
 
@@ -222,17 +286,13 @@ impl GrowthSession {
     ) -> (Option<Growth<'p>>, bool) {
         let matches = |session: &Self| {
             let old = session.finite.as_ref()?;
-            (old.traits == p.traits
-                && old.impls == p.impls
-                && (session
-                    .pages
-                    .as_ref()
-                    .is_some_and(|pages| pages.preserves(p, old))
-                    || (old.functions.matches_clients(&p.fns, generic) && old.matches_bodies(p))))
-            .then(|| old.clone())
+            let pages = session.pages.as_ref();
+            let same = pages.and_then(|pages| pages.preserves(p, old));
+            same.unwrap_or_else(|| old.matches(p)).then(|| old.clone())
         };
         let prior = matches(self).or_else(|| matches(sibling.as_deref()?));
         let reused = prior.is_some();
+        debug_assert!(!reused || growing_call(p).is_none());
         self.finite = Some(if let Some(old) = prior {
             old
         } else {
@@ -241,10 +301,8 @@ impl GrowthSession {
             }
             Finite::capture(p)
         });
-        self.pages = (p.fns.shared_clients() && p.bodies.shared_clients()).then(|| Pages {
-            functions: p.fns.clone(),
-            bodies: p.bodies.clone(),
-        });
+        let shared = p.fns.shared_clients() && p.bodies.shared_clients();
+        self.pages = shared.then(|| Pages::of(p));
         if let Some(peer) = sibling {
             peer.finite.clone_from(&self.finite);
             peer.pages.clone_from(&self.pages);
