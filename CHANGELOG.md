@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-24
 
+### A denied conclusion denies the premise (RFC 0119, accepted, being built)
+
+- From `p ==> q` and `!q`, a hole knows `!p` (`logic.hole.fact`). It reads the
+  negation of `||`, `&&`, `==>` and a comparison by form as well, so after
+  `if outside(i, lo, hi) { return; }` it knows `i < hi`. Before, each such step had
+  to be stated.
+
 ### A claim to heap memory cannot be let go (RFC 0116, accepted, being built)
 
 - `trait Corp` loses the law `books_drop`, that the books hold with a stake
