@@ -192,3 +192,28 @@ fn is_reached(n: u32) {
 }
 
 fn main() {}
+
+// The member of a type that has no name of its own, as `<Self as Tr>::f`.
+trait Alike: Logical {
+    logic fn alike(a: Self, b: Self) -> Prop;
+
+    logic fn turned(a: Self, b: Self, h: @(Self::alike(a, b))) -> @(Self::alike(b, a));
+}
+
+impl Alike for (Nat, Nat) {
+    logic fn alike(a: Self, b: Self) -> Prop {
+        a.0 === b.0
+    }
+
+    logic fn turned(a: Self, b: Self, h: @(<Self as Alike>::alike(a, b))) -> @(
+        <Self as Alike>::alike(b, a)
+    ) {
+        prove!(_) by |g: Goal| g.search(names!(<Self as Alike>::alike))
+    }
+}
+
+logic fn turned_pair(a: (Nat, Nat), b: (Nat, Nat)) -> @(
+    <(Nat, Nat) as Alike>::alike(a, b) ==> <(Nat, Nat) as Alike>::alike(b, a)
+) {
+    prove!(_) by |g: Goal| g.search(names!(<(Nat, Nat) as Alike>::turned))
+}

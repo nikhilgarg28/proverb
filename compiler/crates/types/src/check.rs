@@ -224,6 +224,17 @@ enum Origin {
     Match,
 }
 
+/// What `<T as Tr>::f` names.
+struct QualifiedMember<'r> {
+    name: Node<'r>,
+    /// The trait's own declaration of it.
+    declared: FnId,
+    /// `T` and the arguments of `Tr`.
+    actual: Vec<Ty>,
+    /// The implementation, where no bound says that there is one.
+    implementation: Option<ImplId>,
+}
+
 /// What a method's name finds.
 enum Method {
     Fn(FnId, Option<ImplId>),
@@ -8333,50 +8344,51 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
-        let types = callee
+        let Some(m) = self.qualified_member(callee) else {
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        self.call_trait_member(n, m.name, m.declared, args, &m.actual)
+    }
+
+    /// The trait's member that `<T as Tr>::f` names, where something says
+    /// that `T` implements `Tr`, or an error.
+    fn qualified_member(&mut self, path: Node<'r>) -> Option<QualifiedMember<'r>> {
+        let types = path
             .children()
             .filter(|c| is_type_node(c.kind()))
             .collect::<Vec<_>>();
         let [receiver, trait_path] = types.as_slice() else {
-            return self.error_ty();
+            return None;
         };
-        let Some(name) = callee.child(K::Ident) else {
-            return self.error_ty();
-        };
+        let name = path.child(K::Ident)?;
         let Some(Def::Item(interface)) =
             last_segment(*trait_path).and_then(|t| self.cx.reader.def(self.file, t.index()))
         else {
-            self.unchecked_args(args);
             self.report(Diagnostic::new(
                 codes::NO_MEMBER,
                 "this qualifier does not name a trait",
                 trait_path.span(),
                 "expected a trait declaration",
             ));
-            return self.error_ty();
+            return None;
         };
         if self.direct_scope_call(interface, name) {
-            return self.error_ty();
+            return None;
         }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
-            self.unchecked_args(args);
             self.report(Diagnostic::new(
                 codes::NO_MEMBER,
                 "this qualifier does not name a trait",
                 trait_path.span(),
                 "expected a trait declaration",
             ));
-            return self.error_ty();
+            return None;
         };
         let receiver_node = *receiver;
         let receiver = self.lower(*receiver);
         let receiver = self.projections_resolved(receiver);
-        let Some(arguments) =
-            self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
-        else {
-            self.unchecked_args(args);
-            return self.error_ty();
-        };
+        let arguments = self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)?;
         let explicit = self.f.bounds.iter().any(|b| {
             b.interface == interface && b.receiver == receiver && b.arguments == arguments
         });
@@ -8400,6 +8412,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
+        let mut only = None;
         for id in self
             .cx
             .sigs
@@ -8419,6 +8432,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let head = self.mk(Kind::Tuple(list));
             if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
                 candidates += 1;
+                only = (candidates == 1).then_some(*id);
             }
         }
         let member = tr
@@ -8463,8 +8477,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("implement the trait for the type, or call a member it implements"),
             );
-            self.unchecked_args(args);
-            return self.error_ty();
+            return None;
         }
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
@@ -8483,11 +8496,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("declare the required trait bound or provide its unique implementation"),
             );
-            self.unchecked_args(args);
-            return self.error_ty();
+            return None;
         }
-        let member = member.unwrap();
-        self.call_trait_member(n, name, member, args, &actual)
+        Some(QualifiedMember {
+            name,
+            declared: member?,
+            actual,
+            implementation: only.filter(|_| !explicit),
+        })
     }
 
     fn trait_arguments(

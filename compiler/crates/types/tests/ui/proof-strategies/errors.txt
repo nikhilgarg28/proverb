@@ -106,3 +106,18 @@ error[P0249]: the implementation takes the trait's default for `u32::same`
    |
    = `names!` names lemmas, and logic fns whose bodies the strategy may open
 
+error[P0225]: `u64` does not implement `Limit`
+  --> app/main.prvb:29:94
+   |
+29 | logic fn of_no_implementation() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<u64 as Limit>::at_zero)) }
+   |                                                                                              ^^^ `u64: Limit` is not satisfied
+help: implement the trait for the type, or call a member it implements
+
+error[P0249]: nothing here says which implementation's `<T as Limit>::at_zero` this is
+  --> app/main.prvb:30:93
+   |
+30 | logic fn of_its_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<T as Limit>::at_zero)) }
+   |                                                                                             ^^^^^^^^^^^^^^^^^^^^^ a member of a trait
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+

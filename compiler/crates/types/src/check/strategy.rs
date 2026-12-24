@@ -273,14 +273,24 @@ impl<'r> Fcx<'_, 'r> {
             );
             None
         };
-        if n.kind() != K::PathExpr {
-            return refuse(
-                self,
-                format!("`{shown}` is not a logic fn"),
-                "not a path to a logic fn",
-            );
-        }
-        let (fid, selected) = match self.named_fn(n) {
+        let named = match n.kind() {
+            K::PathExpr => self.named_fn(n),
+            K::QualifiedExpr => match self.qualified_member(n) {
+                None => Named::Reported,
+                Some(m) => match m.implementation {
+                    Some(_) => Named::Fn(m.declared, m.implementation),
+                    None => Named::Member,
+                },
+            },
+            _ => {
+                return refuse(
+                    self,
+                    format!("`{shown}` is not a logic fn"),
+                    "not a path to a logic fn",
+                );
+            }
+        };
+        let (fid, selected) = match named {
             Named::Fn(fid, selected) => (fid, selected),
             Named::Reported => return None,
             Named::Member => {

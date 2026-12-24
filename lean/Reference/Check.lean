@@ -273,6 +273,17 @@ inductive NamedFn where
   | other
   | reported
 
+/-- What `<T as Tr>::f` names. -/
+structure QualifiedMember where
+  /-- the trait's own declaration of it -/
+  declared : Nat
+  /-- the token of its name -/
+  tok : Nat
+  /-- `T` and the arguments of `Tr` -/
+  actual : Array Ty
+  /-- the implementation, where no bound says that there is one -/
+  selected : Option Nat
+
 /-- The member `name` of `Model`, the trait every type meets
 (`types.logical.model`): `T::model(s)` reads `T`'s model. -/
 def modelTraitMember (w : World) (name : String) : Option Nat := do
@@ -2900,19 +2911,23 @@ partial def strategyName (n : Nat) : B Unit := do
   let f ← file
   let cx ← read
   let w := cx.w
-  if f.kind n != "PathExpr" then
-    report "P0249" n
-    return
-  let toks := pathToks f n
-  let some last := toks.back? | return
   let known := fun (i : Option Nat) => match i with
     | some i => NamedFn.fn i none
     | none => .other
-  let named ← match ← nameOf last with
-    | .loc d _ => pure (known w.localFns[keyOf w.files[cx.fi]! d]?)
-    | .item key => pure (known w.fnOf[key]?)
-    | .member => namedMember toks
-    | .unresolved => return
+  let named ← match f.kind n with
+    | "PathExpr" => do
+      let toks := pathToks f n
+      let some last := toks.back? | return
+      match ← nameOf last with
+      | .loc d _ => pure (known w.localFns[keyOf w.files[cx.fi]! d]?)
+      | .item key => pure (known w.fnOf[key]?)
+      | .member => namedMember toks
+      | .unresolved => return
+      | _ => pure .other
+    | "QualifiedExpr" => do
+      match ← qualifiedMember n with
+      | some m => pure (if m.selected.isSome then .fn m.declared m.selected else .member)
+      | none => pure .reported
     | _ => pure .other
   let (i, selected) ← match named with
     | .fn i selected => pure (i, selected)
@@ -4317,6 +4332,53 @@ partial def constructed (n callee : Nat) (any : Option Ty) : B Ty := do
   modify fun st => { st with constructions := st.constructions.push (n, any, ws) }
   return any
 
+/-- The trait's member that `<T as Tr>::f` names, where something says that
+`T` implements `Tr`, or an error. -/
+partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
+  let f ← file
+  let w := (← read).w
+  let ts := (f.nodes n).filter (fun c => isType (f.kind c))
+  let some receiver := ts[0]? | return none
+  let some traitPath := ts[1]? | return none
+  let some last := (segments f traitPath).1.back? | return none
+  let tok := (f.child n "Ident").getD n
+  let .item key ← nameOf last | do
+    report "P0203" tok
+    return none
+  if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
+    report "P0229" tok
+    return none
+  let sc := (← scope)
+  for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
+  let receiver := readTy w sc receiver
+  let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | return none
+  let app : TraitApplication := {key,receiver,arguments}
+  let explicit := (← bounds).contains app
+  let parameters := traitGenerics w key
+  let ordinary (args : Array Ty) :=
+    (parameters.zip args).toList.filterMap fun (param, arg) =>
+      if param.kind == .logical then none else some arg
+  let candidates := (Array.range w.instances.size).filter fun j =>
+    let inst := w.instances[j]!
+    inst.application.key == key && receiverMayMatch w
+      (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
+      (.tuple (receiver :: ordinary arguments))
+  let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
+  let inherited := !explicit && candidates.size != 1 &&
+    (candidates.size > 1 || !(← bounds).isEmpty) &&
+    Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
+  -- a member of a trait the receiver, known exactly, does not implement:
+  -- the missing implementation is the error (as `check.rs` does)
+  if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&
+      knownExactly receiver then
+    report "P0225" ts[0]!
+    return none
+  if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
+    report (if candidates.size > 1 then "P0219" else "P0203") tok
+    return none
+  let selected := if explicit || candidates.size != 1 then none else candidates[0]?
+  return some {declared := members[0]!, tok, actual := #[receiver] ++ arguments, selected}
+
 partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let callee := (f.nodes n)[0]!
@@ -4328,52 +4390,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       expect n .prop exp
       return .prop
   if f.kind callee == "QualifiedExpr" then
-    let ts := (f.nodes callee).filter (fun c => isType (f.kind c))
-    let some receiver := ts[0]? | return .error
-    let some traitPath := ts[1]? | return .error
-    let some last := (segments f traitPath).1.back? | return .error
-    let tok := (f.child callee "Ident").getD callee
-    let .item key ← nameOf last | do
-      report "P0203" tok
+    let some m ← qualifiedMember callee | do
       unknownArgs n
       return .error
-    if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
-      report "P0229" tok
-      return .error
-    let sc := (← scope)
-    for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
-    let receiver := readTy w sc receiver
-    let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | do
-      unknownArgs n
-      return .error
-    let app : TraitApplication := {key,receiver,arguments}
-    let explicit := (← bounds).contains app
-    let parameters := traitGenerics w key
-    let ordinary (args : Array Ty) :=
-      (parameters.zip args).toList.filterMap fun (param, arg) =>
-        if param.kind == .logical then none else some arg
-    let candidates := w.instances.filter fun inst =>
-      inst.application.key == key && receiverMayMatch w
-        (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
-        (.tuple (receiver :: ordinary arguments))
-    let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    let inherited := !explicit && candidates.size != 1 &&
-      (candidates.size > 1 || !(← bounds).isEmpty) &&
-      Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
-    -- a member of a trait the receiver, known exactly, does not implement:
-    -- the missing implementation is the error (as `check.rs` does)
-    if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&
-        knownExactly receiver then
-      report "P0225" ts[0]!
-      unknownArgs n
-      return .error
-    if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
-      report (if candidates.size > 1 then "P0219" else "P0203") tok
-      unknownArgs n
-      return .error
-    let sig := w.fns[members[0]!]!
-    checkVisibility sig.vis sig.visFile tok
-    return ← callSig n sig true exp (#[receiver] ++ arguments)
+    let sig := w.fns[m.declared]!
+    checkVisibility sig.vis sig.visFile m.tok
+    return ← callSig n sig true exp m.actual
   if f.kind callee == "PathExpr" then
     let toks := pathToks f callee
     let some last := toks.back? | return .error

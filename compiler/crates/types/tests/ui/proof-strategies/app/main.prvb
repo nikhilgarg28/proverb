@@ -25,3 +25,6 @@ logic fn of_a_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(
 logic fn of_a_trait() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Limit::low)) }
 logic fn missing(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::lowest)) }
 logic fn of_a_default(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::same)) }
+logic fn of_an_implementation() -> @(u32::low(1)) { prove!(_) by |g: Goal| opened(g, names!(<u32 as Limit>::at_zero)) }
+logic fn of_no_implementation() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<u64 as Limit>::at_zero)) }
+logic fn of_its_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<T as Limit>::at_zero)) }
