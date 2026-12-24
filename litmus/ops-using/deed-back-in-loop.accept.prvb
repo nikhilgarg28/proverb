@@ -1,0 +1,16 @@
+//~ question: May each turn of a loop use the permission up and receive another?
+//~ spec: ops.using.deed
+//~ rfc: 0109
+
+use std::lifetime::{Alive, Lend, Lifetime};
+
+fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
+
+fn ok(n: &u32, stop: bool) -> u32 {
+    using<k> n.lend() as r {
+        while relay<k>(stop) {}
+        r.get()
+    }
+}
+
+fn main() {}

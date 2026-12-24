@@ -337,6 +337,9 @@ c ::= t                 whole: t is a term of type Snap T describing the value
 
 `G` also records each hold in force: its name, the place or the accessor
 arguments it holds, and the mode ([core.check.hold](#checking-statements)).
+For a hold a scope was entered through it records the `exit` function and
+its key, and whether that function has been called
+([core.check.enter.pinned](#checking-statements)).
 
 A place is *whole* when its content is a term.
 
@@ -706,14 +709,14 @@ retained remainder and establishes the parents' types and invariants as
 its yielded content; each mutable result supplies its final content.
 Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
-component cannot release the parent or establish its final facts. No
-permission pinned to `x` remains in `L`
+component cannot release the parent or establish its final facts. A hold
+that was entered has been exited
 ([core.check.enter.pinned](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
-[core.check.accessor.pass](#checking-statements) allows. The holds in force
-are part of the state that must agree across the jumps to one join point
+[core.check.accessor.pass](#checking-statements) allows. The holds in force,
+with everything `G` records of each, are part of the state that must agree across the jumps to one join point
 and the `continue`s of one loop ([core.check.join](#checking-statements)):
 a hold may span a merge or an iteration, and is released on every path.
 
@@ -764,29 +767,30 @@ on the component places of the hold `x`; `v` is the tuple of their results
 and `ys` the tuple of their keys, the tuple of what they hold, and the
 facts each component's `enter` gives, in order, which together are the
 tuple's `entered` ([gen.scope.tuple](07-generics.md)). Its `exit`
-is checked as each component's `exit`, in reverse order, with the
-component of what is held. What a tuple scope holds is pinned to `x` as one permission
-(`core.check.enter.pinned`). When types are known, elaboration may emit
+is checked as each component's `exit`, in reverse order, each with the
+component of the permission it is passed. When types are known, elaboration may emit
 the components' enters and exits directly, which this rule makes
 equivalent. A `using` head that mixes `Scope` and `ScopeMut` is no tuple
 scope, and is always emitted that way: one hold for each component, then
 one entry through each hold.
 
 r[core.check.enter.pinned]
-The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
-by `&` or `&mut`. It is passed by value, moved or, where its type is `Copy`, copied, only
-to the function the same implementation names for `exit`, called with `&x`, or `&mut x` where
-the entry was exclusive, and that is the only way a function implementing `exit` of `Scope`
-or `ScopeMut` is called. It is never an argument of
-a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
-place. `release x` requires that it has been passed to `exit`.
+An entry records in the hold `x` the function the same implementation names
+for `exit`, at the key that `enter` returned. A function implementing
+`exit` of `Scope` or `ScopeMut` is called only as `exit(&x, o)`, or
+`exit(&mut x, o)` where the entry was exclusive, for a hold `x` that was
+entered and has not been exited, and only when it is the function that `x`
+recorded, at the same key. `o` is passed by value, moved or, where its type
+is `Copy`, copied, so its type is the permission `Held` at that key
+([core.check.call](#checking-statements)). The call marks `x` as exited, and
+`release x` requires that.
 
-The rule is stricter than "the permission is back before the scope ends".
-A helper that takes it by value and gives it back is rejected; a helper
-that borrows it is accepted. That is deliberate: the checker never follows
-the permission through calls, fields or other values, and `exit` is the
-only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is `Alive(k)`
+The permission that `enter` gives is otherwise an ordinary value: it may be
+moved, stored, joined and passed to calls. The core does not require that
+`exit` is passed the very permission that `enter` gave. `Held` is
+`Fungible` for every scope ([ops.using](06-operations.md)), so no contract
+can tell two permissions of its type apart. The core does not know what the
+permission is; for a lending scope it is `Alive(k)`
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -1319,8 +1323,8 @@ contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the permission a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.pinned](#checking-statements)). Among
+`release` and that a scope's `exit` is passed a permission of the type its
+`enter` gave before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 

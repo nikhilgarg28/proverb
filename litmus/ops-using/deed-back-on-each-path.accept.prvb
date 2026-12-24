@@ -1,0 +1,16 @@
+//~ question: May one path use the permission up and receive another, while the other keeps the first?
+//~ spec: ops.using.deed
+//~ rfc: 0109
+
+use std::lifetime::{Alive, Lend, Lifetime};
+
+fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
+
+fn ok(n: &u32, again: bool) -> u32 {
+    using<k> n.lend() as r {
+        if again { let went = relay<k>(true); }
+        r.get()
+    }
+}
+
+fn main() {}
