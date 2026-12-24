@@ -48,12 +48,9 @@ fn a_read_through_an_accessor_is_held_and_released() {
 }
 
 #[test]
-fn a_place_an_accessor_yields_used_otherwise_is_refused() {
-    // borrowed into a call: the hold would span the call
-    let why = stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; take(&left(&p)) }");
-    assert!(
-        why.as_deref()
-            .is_some_and(|w| w.contains("used other than by a read")),
-        "{why:?}"
+fn a_place_an_accessor_yields_is_held_for_the_call_it_is_lent_to() {
+    assert_eq!(
+        stop("fn main() -> u32 { let p = Pair { a: 7, b: 9 }; take(&left(&p)) }"),
+        None
     );
 }
