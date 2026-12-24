@@ -111,7 +111,8 @@ fn u8_exit<; k: Nat>(x: &u8, p: Pin) -> (result: val ()) {
 
 fn within<T: Scope>(x: &T, n: u32) -> (result: val u32) {
     hold held = &x;
-    enter in := Scope<T>::enter(&held) -> (key) pin in.1;
+    enter in := Scope<T>::enter(&held) -> (key);
+    unpack in;
     var out: ();
     out := Scope<T>::exit<; key>(&held, move in.1);
     var u: ();
