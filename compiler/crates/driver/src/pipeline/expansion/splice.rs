@@ -16,7 +16,7 @@ pub(super) struct File<'a> {
 }
 
 impl<'a> File<'a> {
-    fn items(self) -> Vec<Node<'a>> {
+    pub(super) fn items(self) -> Vec<Node<'a>> {
         self.parsed.tree.root().children().collect()
     }
 
@@ -24,7 +24,7 @@ impl<'a> File<'a> {
         &self.text[span.start as usize..span.end as usize]
     }
 
-    fn text(self, node: Node<'_>) -> &'a str {
+    pub(super) fn text(self, node: Node<'_>) -> &'a str {
         self.read(node.span())
     }
 }
@@ -32,11 +32,7 @@ impl<'a> File<'a> {
 /// How the declarations of a new revision come from the old one.
 pub(super) struct Changes<'a> {
     items: Vec<(Node<'a>, Origin<'a>)>,
-    /// The names that stand for something else now, or for nothing. Whatever
-    /// expansion read without meeting one of them reads the same again.
-    pub(super) names: HashSet<&'a str>,
-    /// Where each function starts that was added or changed.
-    pub(super) written: HashSet<u32>,
+    /// Those with callbacks that are gone or written again.
     dropped: Vec<Kept<'a>>,
 }
 
@@ -76,15 +72,21 @@ struct Differ<'a> {
     trace: &'a Trace,
     old: File<'a>,
     new: File<'a>,
-    names: HashSet<&'a str>,
-    written: HashSet<u32>,
+    open: &'a HashSet<u32>,
     dropped: Vec<Kept<'a>>,
 }
 
 impl<'a> Changes<'a> {
-    /// None where an edit can change how other functions expand in a way
-    /// that the names of the changed declarations do not tell.
-    pub(super) fn between(trace: &'a Trace, old: File<'a>, new: File<'a>) -> Option<Self> {
+    /// Compare two revisions of a file. The declarations of the new one that
+    /// start at the places in `open` are written again even if they are the
+    /// same. None where an edit can reach how other functions expand in a
+    /// way that what they read does not tell.
+    pub(super) fn between(
+        trace: &'a Trace,
+        old: File<'a>,
+        new: File<'a>,
+        open: &'a HashSet<u32>,
+    ) -> Option<Self> {
         let clean = |f: File<'_>| f.parsed.diags.is_empty() && !callbacks::crowds(f.text);
         if !clean(old) || !clean(new) {
             return None;
@@ -93,37 +95,35 @@ impl<'a> Changes<'a> {
             trace,
             old,
             new,
-            names: HashSet::new(),
-            written: HashSet::new(),
+            open,
             dropped: Vec::new(),
         };
         let end = old.text.len() as u32;
-        let items = differ.list(&old.items(), &new.items(), end, None)?;
+        let items = differ.list(&old.items(), &new.items(), end)?;
         Some(Self {
             items,
-            names: differ.names,
-            written: differ.written,
             dropped: differ.dropped,
         })
     }
 }
 
 impl<'a> Differ<'a> {
-    /// Compare two lists of siblings, the old one ending before `end`. The
-    /// members of an implementation of a trait keep their signatures.
+    /// Compare two lists of siblings, the old one ending before `end`.
     fn list(
         &mut self,
         old: &[Node<'a>],
         new: &[Node<'a>],
         end: u32,
-        owner: Option<bool>,
     ) -> Option<Vec<(Node<'a>, Origin<'a>)>> {
         let texts = |file: File<'a>, nodes: &[Node<'a>]| {
             let texts = nodes.iter().map(|n| file.text(*n));
             texts.collect::<Vec<_>>()
         };
         let pairs = align(&texts(self.old, old), &texts(self.new, new));
-        let next = |i: usize| old.get(i + 1).map_or(end, |n| n.span().start);
+        let kept = |i: usize| Kept {
+            old: old[i],
+            next: old.get(i + 1).map_or(end, |n| n.span().start),
+        };
         let paired: HashSet<usize> = pairs.iter().flatten().copied().collect();
         // What is left of the old list, by what tells siblings apart.
         let mut gone: HashMap<_, Vec<usize>> = HashMap::new();
@@ -135,91 +135,62 @@ impl<'a> Differ<'a> {
         }
         let mut items = Vec::with_capacity(new.len());
         for (node, pair) in new.iter().zip(pairs) {
-            if let Some(i) = pair {
-                let next = next(i);
-                items.push((*node, Origin::Kept(Kept { old: old[i], next })));
-                continue;
-            }
-            let head = (node.kind(), identity::head(*node, self.new.text));
-            let before = gone.get_mut(&head).and_then(Vec::pop);
-            let origin = match (node.kind(), before) {
-                (Kind::ImplItem, Some(i)) if owner.is_none() => {
-                    let (from, to) = (members(old[i])?, members(*node)?);
-                    // Generated items can lead to any part of the head.
-                    let head = |file: File<'a>, item: Node<'_>, list: Node<'_>| {
-                        file.read(Span::new(item.span().start, list.span().start))
-                    };
-                    if head(self.old, old[i], from) != head(self.new, *node, to) {
-                        return None;
-                    }
-                    let nodes = |list: Node<'a>| list.children().collect::<Vec<_>>();
-                    let interface = node.child(Kind::For).is_some();
-                    let end = from.span().end;
-                    let members = self.list(&nodes(from), &nodes(to), end, Some(interface))?;
-                    Origin::Members(old[i], members)
+            let span = node.span();
+            let opens = |at: &u32| (span.start..span.end).contains(at);
+            let before = match pair {
+                Some(i) if !self.open.iter().any(opens) => {
+                    items.push((*node, Origin::Kept(kept(i))));
+                    continue;
                 }
-                (Kind::FnItem, before) => {
-                    self.function(before.map(|i| old[i]), *node, owner)?;
+                Some(i) => Some(i),
+                None => {
+                    let head = (node.kind(), identity::head(*node, self.new.text));
+                    gone.get_mut(&head).and_then(Vec::pop)
+                }
+            };
+            let origin = match before.and_then(|i| self.members(old[i], *node)) {
+                Some(lists) => {
+                    let [from, to] = lists.map(|list| list.children().collect::<Vec<_>>());
+                    let end = lists[0].span().end;
+                    Origin::Members(old[before?], self.list(&from, &to, end)?)
+                }
+                None => {
+                    self.apart(self.new, *node)?;
                     if let Some(i) = before {
-                        let (old, next) = (old[i], next(i));
-                        self.dropped.push(Kept { old, next });
+                        self.drop(kept(i))?;
                     }
-                    self.written.insert(node.span().start);
                     Origin::Written
                 }
-                (_, None) if owner.is_none() => {
-                    self.declared(self.new, *node)?;
-                    Origin::Written
-                }
-                _ => return None,
             };
             items.push((*node, origin));
         }
         for i in gone.into_values().flatten() {
-            if old[i].kind() == Kind::FnItem {
-                if owner == Some(true) {
-                    return None;
-                }
-                self.expandable(self.old, old[i])?;
-                self.name(self.old, old[i])?;
-                let (old, next) = (old[i], next(i));
-                self.dropped.push(Kept { old, next });
-            } else {
-                if owner.is_some() {
-                    return None;
-                }
-                self.declared(self.old, old[i])?;
-            }
+            self.drop(kept(i))?;
         }
         Some(items)
     }
 
-    fn function(
-        &mut self,
-        old: Option<Node<'a>>,
-        new: Node<'a>,
-        owner: Option<bool>,
-    ) -> Option<()> {
-        self.expandable(self.new, new)?;
-        let signature = |file: File<'a>, item: Node<'a>| {
-            let body = item.child(Kind::Block).map(Node::span);
-            let end = body.map_or(item.span().end, |body| body.start);
-            file.read(Span::new(item.span().start, end))
+    /// The members of an implementation, where only these differ.
+    fn members(&self, old: Node<'a>, new: Node<'a>) -> Option<[Node<'a>; 2]> {
+        let list = |item: Node<'a>| members(item).filter(|_| item.kind() == Kind::ImplItem);
+        let (from, to) = (list(old)?, list(new)?);
+        let head = |file: File<'a>, item: Node<'_>, list: Node<'_>| {
+            file.read(Span::new(item.span().start, list.span().start))
         };
-        if let Some(old) = old {
-            self.expandable(self.old, old)?;
-            if signature(self.old, old) == signature(self.new, new) {
-                return Some(());
-            }
-        }
-        if owner == Some(true) {
-            return None;
-        }
-        self.name(self.new, new)
+        (head(self.old, old, from) == head(self.new, new, to)).then_some([from, to])
     }
 
-    /// Whether only the function's own callbacks depend on its text.
-    fn expandable(&self, file: File<'_>, item: Node<'_>) -> Option<()> {
+    fn drop(&mut self, kept: Kept<'a>) -> Option<()> {
+        self.apart(self.old, kept.old)?;
+        if has_callbacks(kept.old) {
+            self.dropped.push(kept);
+        }
+        Some(())
+    }
+
+    /// Whether what else is rewritten does not depend on the declaration's
+    /// text, but for what is generated for it.
+    fn apart(&self, file: File<'_>, item: Node<'_>) -> Option<()> {
         let shared = item.subtree().any(|n| match n.kind() {
             Kind::ClosureType => true,
             Kind::Ident => self.trace.shares(file.text(n)),
@@ -227,49 +198,12 @@ impl<'a> Differ<'a> {
         });
         (!shared).then_some(())
     }
-
-    fn name(&mut self, file: File<'a>, item: Node<'a>) -> Option<()> {
-        self.names.insert(file.text(item.child(Kind::Ident)?));
-        Some(())
-    }
-
-    /// A declaration other than a function, which is there in only one of
-    /// the revisions. What it declares or imports can be reached by name.
-    fn declared(&mut self, file: File<'a>, item: Node<'a>) -> Option<()> {
-        self.expandable(file, item)?;
-        if item.subtree().any(|n| n.kind() == Kind::ClosureExpr) {
-            return None;
-        }
-        match item.kind() {
-            Kind::StructItem
-            | Kind::EnumItem
-            | Kind::TypeItem
-            | Kind::ConstItem
-            | Kind::StaticItem => self.name(file, item),
-            Kind::UseItem => {
-                self.names.extend(imported(file, item));
-                Some(())
-            }
-            _ => None,
-        }
-    }
 }
 
-/// The names that an import gives to something.
-pub(super) fn imported<'a>(file: File<'a>, item: Node<'a>) -> impl Iterator<Item = &'a str> {
-    let named = |n: &Node<'a>| n.kind() == Kind::Ident;
-    let trees = item.subtree().filter(|n| n.kind() == Kind::UseTree);
-    let given = trees.flat_map(move |tree| {
-        // `self` in a list is called what the path before the list ends in.
-        let list = tree.child(Kind::ImportList);
-        let lists_itself = list.is_some_and(|list| {
-            let mut trees = list.children().filter(|n| n.kind() == Kind::UseTree);
-            trees.any(|n| n.child(Kind::SelfLower).is_some())
-        });
-        let named = (list.is_none() || lists_itself).then(|| tree.children().filter(named).last());
-        named.flatten()
-    });
-    given.map(move |name| file.text(name))
+/// Whether a declaration writes a callback or the type of one.
+pub(super) fn has_callbacks(item: Node<'_>) -> bool {
+    let callback = |n: Node<'_>| matches!(n.kind(), Kind::ClosureExpr | Kind::ClosureType);
+    item.subtree().any(callback)
 }
 
 /// A declaration of the new source, and what was copied for it.
@@ -525,7 +459,7 @@ pub(super) fn splice(
 }
 
 /// The generated items of a file, by what they are called.
-struct Generated<'a> {
+pub(super) struct Generated<'a> {
     items: &'a [Node<'a>],
     texts: Vec<&'a str>,
     declared: HashMap<&'a str, usize>,
@@ -534,7 +468,7 @@ struct Generated<'a> {
 }
 
 impl<'a> Generated<'a> {
-    fn new(file: File<'a>, items: &'a [Node<'a>]) -> Self {
+    pub(super) fn new(file: File<'a>, items: &'a [Node<'a>]) -> Self {
         let mut declared = HashMap::new();
         for (i, item) in items.iter().enumerate() {
             if let Some(name) = item.child(Kind::Ident) {
@@ -577,6 +511,20 @@ impl<'a> Generated<'a> {
                 }
             }
         }
+    }
+
+    /// The item that is around a place.
+    pub(super) fn position(&self, at: u32) -> Option<usize> {
+        let next = self.items.partition_point(|item| item.span().start <= at);
+        let i = next.checked_sub(1)?;
+        (at < self.items[i].span().end).then_some(i)
+    }
+
+    /// Which of the items a text uses.
+    pub(super) fn used(&self, text: &'a str) -> Vec<bool> {
+        let mut used = vec![false; self.items.len()];
+        self.mark(&mut used, vec![text]);
+        used
     }
 
     /// The items without those that only `dropped` uses. A function whose

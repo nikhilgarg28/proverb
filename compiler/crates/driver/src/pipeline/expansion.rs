@@ -1,21 +1,29 @@
-//! Expand callback literals before a target is resolved. A session keeps the
-//! last expansion and follows edits that cannot change it.
+//! Expand callback literals before a target is checked. A session keeps the
+//! last expansion and expands again only the functions that an edit reaches,
+//! on what it keeps of name resolution and of type checking.
 use super::{Options, Timings, callbacks};
 use crate::pipeline::{Failure, Result};
 use crate::testing::FileWrappers;
-use proverb_resolve::Inputs;
 use proverb_resolve::organization::FileInput;
-use proverb_syntax::{Kind, Node, Parsed, SourceText, Span};
-use std::collections::{HashMap, HashSet};
+use proverb_resolve::{FileId, Inputs, ResolutionSession, Resolved};
+use proverb_syntax::{Diagnostic, Kind, Node, Parsed, SourceText, Span};
+use proverb_types::replay::ResidentBodies;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+mod live;
 mod splice;
+
+pub(super) use live::{Live, Outcome};
 
 pub(super) enum Expanded {
     /// No callback literal is left to expand. The inputs are not resolved.
     Ready(Inputs),
     /// A callback is invalid. The diagnostics are in this resolution.
-    Rejected(Box<proverb_resolve::Resolved>),
+    Rejected(Box<Resolved>),
+    /// The session came to one of these, and resolved it on the way.
+    Resolved(Outcome),
 }
 
 /// The last expansion of a session's target. Expansion resolves and checks
@@ -138,9 +146,11 @@ impl FileTrace<'_> {
     }
 }
 
-/// A file whose declarations changed.
+/// Where the declarations start that are to be expanded again, by file.
+type Open = BTreeMap<usize, HashSet<u32>>;
+
+/// A file with declarations that changed or are to be expanded again.
 struct Edited<'a> {
-    slot: usize,
     old: splice::File<'a>,
     new: splice::File<'a>,
     /// The old file expanded.
@@ -174,16 +184,18 @@ impl<'a> From<&'a Arc<FileInput>> for splice::File<'a> {
 
 impl Expansion {
     /// Follow edits to the inputs. A function that writes a callback comes
-    /// back as it is in the source, for another expansion of the result.
-    fn follow(&self, inputs: &Inputs, wrappers: &[FileWrappers]) -> Option<Step> {
+    /// back as it is in the source, for another expansion of the result, if
+    /// it changed or is in `open`.
+    fn follow(&self, inputs: &Inputs, wrappers: &[FileWrappers], open: &Open) -> Option<Step> {
         if !self.from.same_places(inputs) || self.from_wrappers.len() != wrappers.len() {
             return None;
         }
         let mut step = Step::default();
-        let mut changed = Vec::new();
+        let none = HashSet::new();
         for (slot, (old, new)) in self.from.files.iter().zip(&*inputs.files).enumerate() {
-            if Arc::ptr_eq(old, new) || old.text == new.text && same_parse(&old.parsed, &new.parsed)
-            {
+            let open = open.get(&slot);
+            let same = || old.text == new.text && same_parse(&old.parsed, &new.parsed);
+            if open.is_none() && (Arc::ptr_eq(old, new) || same()) {
                 if self.from_wrappers.get(slot) != wrappers.get(slot) {
                     return None;
                 }
@@ -191,40 +203,28 @@ impl Expansion {
             }
             let to = splice::File::from(&self.to.files[slot]);
             let (old, new) = (splice::File::from(old), splice::File::from(new));
-            if let Some(file) = self.edit(slot, old, new, to.text) {
+            if open.is_none()
+                && let Some(file) = self.edit(slot, old, new, to.text)
+            {
                 step.files.push((slot, file));
                 continue;
             }
-            changed.push(Edited {
-                slot,
+            let file = Edited {
                 old,
                 new,
                 to,
-                changes: splice::Changes::between(&self.trace, old, new)?,
-            });
-        }
-        if !changed.is_empty() && !self.unread(inputs, &changed)? {
-            return None;
-        }
-        for file in &changed {
-            let wrappers = wrappers.get(file.slot).map_or(&[][..], |file| file);
-            let places = self.trace.places.get(file.slot).and_then(Option::as_ref);
+                changes: splice::Changes::between(&self.trace, old, new, open.unwrap_or(&none))?,
+            };
+            let wrappers = wrappers.get(slot).map_or(&[][..], |file| file);
+            let places = self.trace.places.get(slot).and_then(Option::as_ref);
             let rewritten = match places {
-                Some(places) => Some(splice::splice(file, places, wrappers)?),
+                Some(places) => Some(splice::splice(&file, places, wrappers)?),
                 None => None,
             };
-            step.files.push((file.slot, rewritten));
-            step.declared.push(file.slot);
+            step.files.push((slot, rewritten));
+            step.declared.push(slot);
         }
         Some(step)
-    }
-
-    /// Whether a function that writes a callback is back.
-    fn is_open(&self, inputs: &Inputs, step: &Step) -> bool {
-        step.files.iter().any(|(slot, file)| match file {
-            Some(file) => file.parsed.tree.has_callbacks(),
-            None => inputs.files[*slot].parsed.tree.has_callbacks(),
-        })
     }
 
     fn take(&mut self, step: Step, inputs: &Inputs, wrappers: &Arc<Vec<FileWrappers>>) {
@@ -256,52 +256,6 @@ impl Expansion {
             self.trace.places[slot] = Some(file.places);
         }
         (self.from, self.from_wrappers) = (inputs.clone(), wrappers.clone());
-    }
-
-    /// Whether no function that expansion reads names anything that changed.
-    fn unread(&self, inputs: &Inputs, changed: &[Edited<'_>]) -> Option<bool> {
-        let mut names: HashSet<&str> = (changed.iter())
-            .flat_map(|file| file.changes.names.iter().copied())
-            .collect();
-        let mut left: Vec<&str> = names.iter().copied().collect();
-        let part = |c: char| c.is_alphanumeric() || c == '_';
-        while let Some(name) = left.pop() {
-            for (slot, file) in inputs.files.iter().enumerate() {
-                let (source, tree) = (&file.text, &file.parsed.tree);
-                let text: &str = source;
-                let written = changed.iter().find(|file| file.slot == slot);
-                for (at, _) in text.match_indices(name) {
-                    let (before, after) = (&text[..at], &text[at + name.len()..]);
-                    if before.ends_with(part) || after.starts_with(part) {
-                        continue;
-                    }
-                    let at = at as u32;
-                    let around = |n: &Node<'_>| n.span().start <= at && at < n.span().end;
-                    let item = match tree.function_at(at) {
-                        Some((item, _)) => item,
-                        // A comment, or a declaration of another target,
-                        // is not in the tree.
-                        None => match tree.root().children().find(around) {
-                            Some(item) => item,
-                            None => continue,
-                        },
-                    };
-                    // An import can give it another name.
-                    if item.kind() == Kind::UseItem {
-                        let given = splice::imported(file.into(), item);
-                        left.extend(given.filter(|name| names.insert(name)));
-                        continue;
-                    }
-                    let start = item.span().start;
-                    if !written.is_some_and(|file| file.changes.written.contains(&start))
-                        && !self.trace.ignores_item(item, source)?
-                    {
-                        return Some(false);
-                    }
-                }
-            }
-        }
-        Some(true)
     }
 
     /// Follow an edit that stays inside the body of one function that the
@@ -400,6 +354,7 @@ impl ExpansionSession {
         &mut self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
+        live: Option<Live<'_>>,
         inputs: Inputs,
         wrappers: &mut Arc<Vec<FileWrappers>>,
         timings: &mut Timings,
@@ -409,41 +364,11 @@ impl ExpansionSession {
             return Ok(Expanded::Ready(inputs));
         }
         if let Some(last) = &mut self.0
-            && let Some(step) = last.follow(&inputs, wrappers)
+            && let Some((expanded, open)) =
+                last.advance(options, prefix, live, &inputs, wrappers)?
         {
-            // Only the functions that changed have callbacks left. The rest
-            // is as a whole expansion of the new inputs would leave it.
-            let open = last.is_open(&inputs, &step);
             timings.reuse("callback-expansion", 1, usize::from(open));
-            if open {
-                let mut next = last.clone();
-                next.take(step, &inputs, wrappers);
-                let expanded = expand_callbacks(
-                    options,
-                    Some(prefix),
-                    next.to.clone(),
-                    Arc::make_mut(&mut next.to_wrappers).as_mut_slice(),
-                    &mut next.trace,
-                )?;
-                match expanded {
-                    Expanded::Ready(to) if !requires_expansion(&to.files) => next.to = to,
-                    // The callback is not valid yet. A later edit of it
-                    // follows the last expansion that was complete.
-                    expanded => {
-                        *wrappers = next.to_wrappers;
-                        return Ok(expanded);
-                    }
-                }
-                *last = next;
-            } else {
-                last.take(step, &inputs, wrappers);
-            }
-            // Debug builds repeat every expansion that they reuse.
-            if options.verify_incremental || cfg!(debug_assertions) {
-                last.verify(options, prefix, inputs, wrappers.to_vec())?;
-            }
-            wrappers.clone_from(&last.to_wrappers);
-            return Ok(Expanded::Ready(last.to.clone()));
+            return Ok(expanded);
         }
         timings.reuse("callback-expansion", 0, 1);
         let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
@@ -469,14 +394,19 @@ impl ExpansionSession {
 }
 
 impl Expansion {
+    /// Debug builds repeat every expansion that they reuse.
     fn verify(
         &self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        inputs: Inputs,
-        mut wrappers: Vec<FileWrappers>,
+        inputs: &Inputs,
+        wrappers: &[FileWrappers],
     ) -> Result<()> {
-        let trace = &mut Trace::default();
+        if !options.verify_incremental && !cfg!(debug_assertions) {
+            return Ok(());
+        }
+        let (trace, mut wrappers) = (&mut Trace::default(), wrappers.to_vec());
+        let inputs = inputs.clone();
         let fresh = expand_callbacks(options, Some(prefix), inputs, &mut wrappers, trace)?;
         // An error elsewhere stops a fresh expansion. It is reported later.
         let Expanded::Ready(fresh) = fresh else {
@@ -564,34 +494,63 @@ pub(super) fn expand_callbacks(
             break;
         }
         let start = provisional.world.files.len() - clients;
+        let files = start as u32..provisional.world.files.len() as u32;
+        let files: Vec<_> = files.map(FileId).collect();
         let checked = proverb_types::check_selected(
             prefix.map(|p| &p.types),
             &provisional,
             options.threads,
             options.target,
-            &|sigs| callbacks::readers(&provisional, sigs, start),
+            &|sigs| {
+                let scope = callbacks::Scope {
+                    files: &files,
+                    functions: &callbacks::functions(sigs, start),
+                    threads: options.threads,
+                };
+                callbacks::readers(&provisional, scope, sigs)
+            },
         );
-        let names = callbacks::Names::new(&provisional, &checked.sigs, start, options.threads);
-        let immediate = callbacks::diagnostics::validate(
-            &mut provisional,
-            &checked,
-            &names,
-            start,
-            options.threads,
-        );
-        if provisional.errors() != 0 {
-            return Ok(Expanded::Rejected(Box::new(provisional)));
-        }
-        let round = callbacks::Round {
-            resolved: &provisional,
-            checked: &checked,
-            names: &names,
+        let scope = callbacks::Scope {
+            files: &files,
+            functions: &callbacks::functions(&checked.sigs, start),
             threads: options.threads,
         };
-        let files = Arc::make_mut(&mut inputs.files).as_mut_slice();
-        if !callbacks::lower(round, &mut files[first..], wrappers, immediate, trace) {
-            break;
+        let files = &mut Arc::make_mut(&mut inputs.files).as_mut_slice()[first..];
+        match round(&provisional, &checked, scope, files, wrappers, trace) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(reports) => {
+                for (file, d) in reports {
+                    provisional.files[file.0 as usize].diags.push(d);
+                }
+                return Ok(Expanded::Rejected(Box::new(provisional)));
+            }
         }
     }
     Ok(Expanded::Ready(inputs))
+}
+
+/// Rewrite the callbacks of the package's files whose signatures are known
+/// by now, and report whether there was any. If one is invalid, nothing is
+/// rewritten, and the diagnostics say why.
+fn round(
+    resolved: &Resolved,
+    checked: &proverb_types::Selected,
+    scope: callbacks::Scope<'_>,
+    files: &mut [Arc<FileInput>],
+    wrappers: &mut [FileWrappers],
+    trace: &mut Trace,
+) -> std::result::Result<bool, Vec<(FileId, Diagnostic)>> {
+    let round = callbacks::Round {
+        scope,
+        resolved,
+        checked,
+        names: &callbacks::Names::new(resolved, scope, &checked.sigs),
+    };
+    let first = resolved.world.files.len() - files.len();
+    let (reports, immediate) = callbacks::diagnostics::validate(round, first);
+    if !reports.is_empty() {
+        return Err(reports);
+    }
+    Ok(callbacks::lower(round, files, wrappers, immediate, trace))
 }

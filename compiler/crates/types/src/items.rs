@@ -11,7 +11,9 @@ use crate::ty::{
     Ty,
 };
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
-use proverb_resolve::{Def, FileId, ItemId, ItemKind, LocalKind, Resolved, Vis};
+use proverb_resolve::{
+    Def, FileId, ItemId, ItemKind, LocalKind, ModuleId, PackageId, Resolved, Vis,
+};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -707,6 +709,13 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// The default of a type parameter that a declaration of `file` lists.
+    /// Only one that is written is a read of that declaration.
+    pub(crate) fn default_of(&self, file: FileId, parameter: &Generic) -> Option<Ty> {
+        parameter.default?;
+        self.defaults.get(&(file, parameter.decl)).copied()
+    }
+
     /// The implementations of a trait, in order.
     pub fn implementations(&self, of: ItemId) -> &[ImplId] {
         self.impls_of_trait.get(&of).map_or(&[], |all| all)
@@ -947,11 +956,28 @@ impl<'r> Reader<'r> {
         &self.resolved.world
     }
 
+    /// The module of a file. The organization of the packages fixes it: it
+    /// records nothing.
+    pub fn module(&self, file: FileId) -> ModuleId {
+        self.resolved.world.file(file).module
+    }
+
+    /// The package of a file, which its module fixes.
+    pub fn package(&self, file: FileId) -> PackageId {
+        self.resolved.world.module(self.module(file)).package
+    }
+
     /// Both the identity being tested (possibly a user declaration)
     /// and the standard library determine this answer.
     pub fn is_lang(&self, id: ItemId, name: &str) -> bool {
         crate::record::record(crate::record::Dep::Item(id));
         self.std().is_lang(id, name)
+    }
+
+    /// Whether an item is one of the logical comparison traits.
+    pub fn is_model_relation(&self, id: ItemId) -> bool {
+        crate::record::record(crate::record::Dep::Item(id));
+        self.std().is_model_relation(id)
     }
 
     /// A structural model or a derive fully represented by generated

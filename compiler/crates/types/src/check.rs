@@ -1256,7 +1256,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
 }
 
 pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId, Diagnostic)> {
-    let item = cx.reader.resolved().world.item(id);
+    let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
     let scope = item_scope(item, ty);
     let mut fcx = Fcx::new(cx, &scope);
@@ -1286,7 +1286,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     if adt.kind != AdtKind::Struct {
         return FnResult::default();
     }
-    let node = cx.reader.resolved().world.item(item).node;
+    let node = cx.reader.item(item).node;
     let decl = cx.reader.node(adt.file, node);
     if decl.kind() != K::StructItem {
         return FnResult::default();
@@ -1308,7 +1308,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         generics: adt.generics.clone(),
         bounds: adt.bounds.clone(),
         logic: true,
-        ..item_scope(cx.reader.resolved().world.item(item), ret)
+        ..item_scope(cx.reader.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
     // each field's type is an application its declarations admit, a later
@@ -7909,8 +7909,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if p.opaque_index.is_some() {
                 continue;
             }
-            let default = (self.cx.sigs.defaults.get(&(f.file, p.decl)))
-                .map(|&ty| self.tys.subst(ty, arguments));
+            let default =
+                (self.cx.sigs.default_of(f.file, p)).map(|ty| self.tys.subst(ty, arguments));
             if p.in_contract
                 && let Some(default) = default
                 && !self.contract_input(n, f, i as u32)
@@ -9965,14 +9965,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             many => {
                 // two own methods of one name are reported where the later
                 // is declared (`mod.method.clash`)
-                let world = &self.cx.reader.resolved().world;
-                let module = world.item(adt).module;
+                let reader = &self.cx.reader;
+                let module = reader.item(adt).module;
                 let own = |(f, owner): &(FnId, Option<ImplId>)| {
                     if owner.is_some() {
                         return false;
                     }
                     let sig = &sigs.fns[f.0 as usize];
-                    world.file(sig.file).module == module
+                    reader.module(sig.file) == module
                         && sig
                             .owner
                             .is_some_and(|o| sigs.impls[o.0 as usize].interface.is_none())
@@ -13585,7 +13585,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if allowed.contains(&id) {
                     continue;
                 }
-                let tr = self.cx.reader.resolved().world.item(id).name.clone();
+                let tr = self.cx.reader.item(id).name.clone();
                 self.report(
                     Diagnostic::new(
                         codes::GENERIC_REQUIREMENT,

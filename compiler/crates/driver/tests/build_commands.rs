@@ -7810,7 +7810,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 ("Point { x: 3 }", "Point { x: 4, y: true }"),
             ],
             Ok(18),
-            Some(5),
+            Some(4),
         ),
         (
             &[
@@ -7818,7 +7818,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 ("Shape::Dot => 1", "Shape::Dot | Shape::Wide => 1"),
             ],
             Ok(18),
-            Some(5),
+            Some(4),
         ),
         (&[("Shape::Line(4)", "Shape::Wide")], Ok(15), Some(1)),
         (
@@ -7830,14 +7830,14 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 ),
             ],
             Ok(15),
-            Some(3),
+            Some(2),
         ),
         (&[("wrapping_mul(2)", "wrapping_mul(3)")], Ok(19), Some(1)),
         // An implementation's own member takes the place of the default.
         (
             &[("{ self.x } }", "{ self.x } fn double(&self) -> u32 { 9 } }")],
             Ok(16),
-            Some(5),
+            Some(4),
         ),
         // Another implementation, then a call that finds it.
         (
@@ -7846,7 +7846,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
             )],
             Ok(16),
-            Some(4),
+            Some(3),
         ),
         (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
         // A proof that rests on a definition whose user has the same text.
@@ -7887,7 +7887,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 ("alone(n: bool)", "alone(n: u32)"),
             ],
             Ok(22),
-            Some(3),
+            Some(2),
         ),
         // What a function promises, which its caller needs.
         (
@@ -7896,7 +7896,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 "five() -> (n: u32)",
             )],
             Err("P0312"),
-            Some(3),
+            Some(2),
         ),
         (
             &[(
@@ -7904,7 +7904,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 "five() -> (n: u32) gives(@(n === 5u32)) {",
             )],
             Ok(22),
-            Some(3),
+            Some(2),
         ),
     ] {
         for (from, to) in edits {
@@ -8542,6 +8542,7 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
 /// Expansion writes new trees for a package with callback literals. Only a
 /// target whose own files changed may expand again: the others keep their
 /// trees, so resolution recognizes them.
+#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_expand_only_in_edited_targets() {
     let w = Workspace::new();
@@ -8563,7 +8564,9 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
         );
     };
     let args = ["test", "--session", "--verify-incremental", "--timings"];
-    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     target("first", "x.wrapping_add(k)", 41);
     let (kept, new, edited) = ((1, 0), (0, 1), (1, 1));
     let mut last = "";
@@ -8604,6 +8607,7 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
 /// that could change one expands again. A debug build repeats each expansion
 /// that was kept and compares it; `--verify-incremental` would keep none here,
 /// since it reads every file afresh.
+#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     let w = Workspace::new();
@@ -8624,7 +8628,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
         )
     };
     let args = ["test", "--session", "--timings"];
-    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let same = "n.wrapping_add(6u32)";
     w.write("src/lib.prvb", file("mod inner;", same));
@@ -8684,6 +8690,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
 /// Declarations come, go and move around functions with callbacks. Only a
 /// function that changed is expanded again, and only if it has a callback.
 /// A debug build repeats each expansion that was kept and compares it.
+#[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_callbacks_follow_edits_of_declarations() {
     let w = Workspace::new();
@@ -8746,7 +8753,9 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     };
     let base = 3 + 10 + 2 + 6 + 3 + 7;
     let args = ["test", "--session", "--timings", "total"];
-    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let mut command = w.command(&args);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     // of the library, and of its tests
     let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
     w.write("src/lib.prvb", file(&[]));
@@ -8851,16 +8860,18 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
         // another test, in front of the one that writes a callback
         (&[("head", "#[test] fn totally() {}")], base, kept),
         (&[], base, kept),
-        // Functions change places.
+        // Functions change places. The one that is in front now is as if
+        // written anew: `user`, which is expanded together with another
+        // function, then `plain`, which the test calls.
         (
             &[
                 ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
                 ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
             ],
             base,
-            kept,
+            new,
         ),
-        (&[], base, kept),
+        (&[], base, [(1, 0), (1, 1)]),
         // what every caller is expanded with, and a type
         (
             &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
@@ -8868,7 +8879,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             new,
         ),
         (&[], base, new),
-        (&[("struct", "#[derive(Copy)] struct Held { n: u32 }")], base, new),
+        (&[("struct", "#[derive(Copy)] struct Held { n: u32 }")], base, own),
     ];
     for (edits, code, expansions) in steps {
         w.write("src/lib.prvb", file(edits));

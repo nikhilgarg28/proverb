@@ -4,7 +4,7 @@
 use super::{Edit, K, Node, Round, Tokens};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::quote;
-use proverb_types::{Body, Checked, FnId, Kind, View};
+use proverb_types::{Body, FnId, Kind, Selected, View};
 use std::collections::{HashMap, HashSet};
 
 struct Loan {
@@ -31,10 +31,16 @@ fn closure_parameters<'a>(params: Node<'a>) -> impl Iterator<Item = (usize, Node
 }
 
 impl Scoped {
-    pub(super) fn new(resolved: &Resolved, checked: &Checked, start: usize) -> Self {
+    pub(super) fn new(
+        resolved: &Resolved,
+        scope: super::Scope<'_>,
+        checked: &Selected,
+        start: usize,
+    ) -> Self {
         let fns = &checked.sigs.fns;
-        let mut declaring = (fns.beside_image())
-            .filter(|(_, f)| f.file.0 as usize >= start && !f.logic && !f.erase)
+        let functions = scope.functions.iter();
+        let mut declaring = (functions.map(|&id| (id, &fns[id.0 as usize])))
+            .filter(|(_, f)| !f.logic && !f.erase)
             .filter(|(_, f)| {
                 let tree = &resolved.world.file(f.file).parsed.tree;
                 let params = tree.node(f.node).child(K::Params);
@@ -173,7 +179,7 @@ impl Scoped {
             let Some(c) = argument(caller, at).filter(|n| n.kind() == K::ClosureExpr) else {
                 continue;
             };
-            let body = checked.bodies[caller.0 as usize].as_ref()?;
+            let body = checked.body(caller)?;
             let caller = &sigs.fns[caller.0 as usize];
             let call = resolved.world.file(caller.file).parsed.tree.node(at);
             let site = Signature {
@@ -407,7 +413,7 @@ impl Signature<'_> {
         &self,
         name: Node<'_>,
         body: &Body,
-        checked: &Checked,
+        checked: &Selected,
     ) -> Option<(Tokens, Tokens)> {
         let uses = &self.resolved.files[self.site.0 as usize].uses;
         let own = uses.within(name.index()..name.end_index()).first()?;
@@ -448,7 +454,7 @@ impl Signature<'_> {
         call: Node<'_>,
         c: Node<'_>,
         body: &Body,
-        checked: &Checked,
+        checked: &Selected,
         implementation: bool,
     ) -> Option<(Edit, Tokens)> {
         let file = self.resolved.world.file(self.site);

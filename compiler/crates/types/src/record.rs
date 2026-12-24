@@ -399,13 +399,13 @@ impl MapKey for TraitImplsKey {
     }
 }
 
-/// The file a source position is in.
+/// The declaration that holds a node of a file.
 #[derive(Clone)]
 pub struct AtKey;
 impl MapKey for AtKey {
     type Key = (FileId, u32);
-    fn dep(&(file, _): &(FileId, u32)) -> Dep {
-        Dep::File(file)
+    fn dep(&(file, node): &(FileId, u32)) -> Dep {
+        Dep::At(file, node)
     }
 }
 

@@ -21,7 +21,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some(tr) = sigs.traits.get(interface) else {
             continue;
         };
-        let trait_name = &reader.resolved().world.item(*interface).name;
+        let trait_name = &reader.item(*interface).name;
         if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
             out.push((imp.file, d));
         }

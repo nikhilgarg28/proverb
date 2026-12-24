@@ -247,15 +247,14 @@ fn relation_shape(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Sha
     let [a, b] = f.params.as_slice() else {
         return None;
     };
-    let file = reader.resolved().world.file(f.file);
-    let block = file.parsed.tree.node(f.node).child(K::Block)?;
+    let block = reader.node(f.file, f.node).child(K::Block)?;
     let mut stmts = block.children().filter(|n| !n.is_token());
     let stmt = stmts.next()?;
     if stmts.next().is_some() || stmt.kind() != K::ExprStmt {
         return None;
     }
     let sides = Sides {
-        text: &file.text,
+        text: reader.text(f.file),
         a: &a.name,
         b: &b.name,
         payload: None,
@@ -456,7 +455,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // The structural model of S<P..> is a nominal logical type
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
-        let structural = reader.resolved().world.is_model_relation(*interface)
+        let structural = reader.is_model_relation(*interface)
             && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args, _)
             if Some(tr) == sigs.model_trait && store.len(args) == 1
             && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
@@ -512,7 +511,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved().world.item(*interface).name
+                        reader.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -746,7 +745,7 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
+        let name = |k: usize| reader.item(ids[k]).name.clone();
         let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
@@ -843,10 +842,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let Some(tr) = sigs.traits.get(&app.interface) else {
             continue;
         };
-        let world = &reader.resolved().world;
-        let file = world.file(imp.file);
-        if world.is_lang(app.interface, "logic.partial_equiv")
-            && !world.in_std(file.module)
+        if reader.is_lang(app.interface, "logic.partial_equiv")
+            && !reader.std().in_std(reader.module(imp.file))
             && !imp.methods.is_empty()
             && relation_shape(reader, sigs, imp).is_none()
         {
@@ -896,7 +893,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
@@ -912,12 +909,12 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
             ));
         }
-        if !world.in_std(file.module)
+        if !reader.std().in_std(reader.module(imp.file))
             && let Some(reason) = solver.comparison_law(reader, &mut store, &app)
         {
             out.push((imp.file, Diagnostic::new(
                 codes::GENERIC_REQUIREMENT,
-                format!("cannot establish `{}`", world.item(app.interface).name),
+                format!("cannot establish `{}`", reader.item(app.interface).name),
                 header(reader, imp.file, imp.node), reason,
             ).help("derive the relation and its laws together, or compare both whole values with `===`")));
         }
@@ -938,7 +935,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved().world.item(app.interface).name;
+            let trait_name = &reader.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
             let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
@@ -1007,12 +1004,11 @@ impl Solver<'_> {
         goal: &TraitApplication,
     ) -> Option<String> {
         use crate::check::CallImpl;
-        let w = &reader.resolved().world;
-        if !w.is_lang(goal.interface, "logic.equiv") {
+        if !reader.is_lang(goal.interface, "logic.equiv") {
             return None;
         }
         let partial = TraitApplication {
-            interface: w.lang_item("logic.partial_equiv")?,
+            interface: reader.std().lang_item("logic.partial_equiv")?,
             receiver: goal.receiver,
             arguments: vec![],
         };
@@ -1074,7 +1070,7 @@ impl Solver<'_> {
             if !self.holds(store, &required, 0) {
                 return Some(format!(
                     "every compared component needs `{}`",
-                    w.item(goal.interface).name
+                    reader.item(goal.interface).name
                 ));
             }
         }
@@ -1128,9 +1124,7 @@ impl Solver<'_> {
             return validate(store, evidence);
         }
         // Compiler-provided permissions have no source impl to select.
-        if !goal.arguments.is_empty()
-            || !reader.resolved().world.is_lang(goal.interface, "fungible")
-        {
+        if !goal.arguments.is_empty() || !reader.is_lang(goal.interface, "fungible") {
             return false;
         }
         let goal = self.normal(store, goal);

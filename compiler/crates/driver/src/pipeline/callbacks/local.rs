@@ -4,7 +4,7 @@
 use super::{Edit, K, Tokens, immediate::arity, input_type, item_path};
 use proverb_resolve::{Def, Resolved};
 use proverb_syntax::quote;
-use proverb_types::{Body, Checked, View};
+use proverb_types::{Body, Selected, View};
 use std::collections::HashSet;
 
 pub(super) struct Sites<'a> {
@@ -18,7 +18,7 @@ pub(super) struct Sites<'a> {
 // the held places alongside the callback. All other uses need a value.
 pub(super) fn sites<'a>(
     resolved: &'a Resolved,
-    checked: &Checked,
+    checked: &Selected,
     f: &proverb_types::FnSig,
     body: &Body,
     stmt: super::Node<'a>,
@@ -200,7 +200,7 @@ pub(super) fn lower(
             });
             return Some((block.index(), expanded, decl));
         }
-        let scope = super::Scope::of(f, resolved);
+        let scope = super::Binders::of(f, resolved);
         let prefix = names.fresh("ProverbLocal", f, c.index());
         let made = |part: &str| Tokens::invented(format!("{prefix}{part}"), c, src);
         let make = made("Make");

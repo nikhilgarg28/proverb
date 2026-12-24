@@ -1278,9 +1278,12 @@ impl Revisions {
     /// Whether the imports of a module bring the same traits into scope as
     /// when its functions were checked.
     pub(crate) fn same_module_traits(&self, resolved: &Resolved, module: ModuleId) -> bool {
-        let known = self.module_traits[module.0 as usize].get();
-        let now = resolved.module_traits(module);
-        known.copied() == now.map(|traits| self.traits(&resolved.world, traits))
+        let none = FastSet::default();
+        let traits = |traits| self.traits(&resolved.world, traits);
+        // A module without imports has no set, and then nothing is known.
+        let known = self.module_traits[module.0 as usize].get().copied();
+        let now = resolved.module_traits(module).unwrap_or(&none);
+        known.unwrap_or_else(|| traits(&none)) == traits(now)
     }
 
     /// Whether the body of a function held another declaration.

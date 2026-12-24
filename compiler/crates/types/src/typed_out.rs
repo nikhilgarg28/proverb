@@ -2157,8 +2157,8 @@ impl<'a> Emit<'a> {
             if g.kind != GenericKind::Type {
                 return unsupported(decl, "a declaration with a logical or const parameter");
             }
-            let default = match self.sigs.defaults.get(&(self.file, g.decl)) {
-                Some(&ty) => Some(self.ty(decl, ty)?),
+            let default = match self.sigs.default_of(self.file, g) {
+                Some(ty) => Some(self.ty(decl, ty)?),
                 None => None,
             };
             type_params.push(t::TyParam {

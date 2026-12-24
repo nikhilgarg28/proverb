@@ -232,26 +232,34 @@ impl TargetCache {
         None
     }
 
-    // Archive-backed builds track every read for eviction. Only bypass
-    // storage in the KV namespace, and never across a target change.
-    pub(crate) fn begin_session(
-        &mut self,
-        _state: &mut SessionBodies,
-        _resolved: &proverb_resolve::Resolved,
-    ) {
+    /// What a session keeps of type checking, if it can use any. Archive-backed
+    /// builds track every read for eviction. Only bypass storage in the KV
+    /// namespace, and never across a target change.
+    pub(crate) fn resident<'s>(
+        &self,
+        _state: &'s mut SessionBodies,
+    ) -> Option<&'s mut proverb_types::replay::ResidentBodies> {
         #[cfg(feature = "kv")]
         if self.db.is_some() {
-            let state = _state;
-            self.prior = Some(if state.context == self.item_context {
-                state.bodies.advance(_resolved);
-                std::mem::take(&mut state.bodies)
-            } else {
-                *state = SessionBodies {
+            if _state.context != self.item_context {
+                *_state = SessionBodies {
                     context: self.item_context,
                     ..Default::default()
                 };
-                Default::default()
-            });
+            }
+            return Some(&mut _state.bodies);
+        }
+        None
+    }
+
+    pub(crate) fn begin_session(
+        &mut self,
+        state: &mut SessionBodies,
+        resolved: &proverb_resolve::Resolved,
+    ) {
+        if let Some(bodies) = self.resident(state) {
+            bodies.advance(resolved);
+            self.prior = Some(std::mem::take(bodies));
         }
     }
 

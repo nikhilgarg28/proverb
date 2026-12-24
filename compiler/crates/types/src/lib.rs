@@ -32,6 +32,7 @@ pub mod record;
 mod recursive;
 pub mod replay;
 mod revise;
+mod select;
 mod specs;
 pub use specs::closure_restatement;
 pub mod ty;
@@ -43,6 +44,7 @@ pub use items::{
 };
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
+pub use select::{Selected, check_selected, provisional_body};
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
 use crate::ty::FastMap;
@@ -413,22 +415,6 @@ pub fn check_beside_prefix(
     .0
 }
 
-/// Check only the bodies that `wanted` lists from the signatures, for a
-/// source transformation that reads nothing else. The other bodies are
-/// absent, and no errors of them or of the declarations are reported. No
-/// body's check depends on another's, so each listed body is what a full
-/// check finds.
-pub fn check_selected(
-    prefix: Option<&TypesPrefix>,
-    resolved: &Resolved,
-    threads: usize,
-    target: proverb_target::Target,
-    wanted: &(dyn Fn(&Sigs) -> Vec<FnId> + Sync),
-) -> Checked {
-    let plan = Bodies::Selected(wanted);
-    run(resolved, threads, true, target, None, plan, prefix).0
-}
-
 /// `check_for_target` for a program resolved after `std`'s prefix: the
 /// library's bodies are checked too, for the stages that lower some of
 /// them from source; its identities and signatures are not found again.
@@ -584,14 +570,6 @@ pub struct SourceReuse {
     /// With verification: each file whose reused signatures differ from
     /// those collected afresh.
     pub signatures_differ: Vec<FileId>,
-}
-
-/// Recover a single body omitted by prefix checking for a provisional
-/// source transformation. The expanded program still requires a full check.
-pub fn provisional_body(resolved: &Resolved, checked: &Checked, id: FnId) -> Option<Body> {
-    let foreign = foreign::Values::new(&checked.sigs);
-    let cx = body_context(Reader::new(resolved), &checked.sigs, &foreign, true);
-    check::check_fn(&cx, id).body
 }
 
 fn body_context<'r>(
@@ -1308,16 +1286,8 @@ fn run(
         if !source.same(&base.source) {
             return None;
         }
-        let valid = |reader: &&advance::Reader| {
-            // Only what a check read is compared.
-            let Job::Function(i) = reader.job else {
-                return false;
-            };
-            let export = old.exports[i].as_ref().filter(|_| reader.checked);
-            let entry = export.map(|export| &export.entry);
-            entry.is_some_and(|e| current.list(&e.keys) == Some(e.revision))
-        };
-        let readers = unchecked.readers.iter().filter(|reader| !valid(reader));
+        let readers = unchecked.readers.iter();
+        let readers = readers.filter(|reader| !old.holds(current, reader));
         let left = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
         let index = |job: Job| {
             let at = match job {

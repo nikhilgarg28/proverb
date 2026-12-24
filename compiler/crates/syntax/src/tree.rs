@@ -1229,6 +1229,12 @@ impl<'t> Node<'t> {
         self.index + self.bias
     }
 
+    /// The index in the tree as it was parsed, before its declarations got
+    /// addresses. `Tree::address` is the inverse.
+    pub fn dense(self) -> u32 {
+        self.index
+    }
+
     /// Exclusive address bound. Functions have dense ranges even inside an impl.
     pub fn end_index(self) -> u32 {
         if self.index == 0

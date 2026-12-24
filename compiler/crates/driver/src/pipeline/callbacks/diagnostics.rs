@@ -6,37 +6,30 @@ use proverb_resolve::{
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, Checked, FnId, FnSig, codes};
+use proverb_types::{Body, FnId, FnSig, codes};
 
+/// What is wrong with the callbacks of the functions that a round is about,
+/// and how those with borrowed captures expand.
 pub(crate) fn validate(
-    resolved: &mut Resolved,
-    checked: &Checked,
-    names: &super::Names,
+    round: super::Round<'_>,
     first: usize,
-    threads: usize,
-) -> Vec<super::immediate::Expansion> {
-    let functions = (checked.sigs.fns.beside_image())
-        .filter(|(id, f)| {
-            f.file.0 as usize >= first
-                && (f.restates.is_some() || checked.bodies[id.0 as usize].is_some())
-        })
+) -> (Vec<(FileId, Diagnostic)>, Vec<super::immediate::Expansion>) {
+    let sigs = &round.checked.sigs;
+    let functions = round.scope.functions.iter();
+    let functions = functions.map(|&id| (id, &sigs.fns[id.0 as usize]));
+    let functions = functions
+        .filter(|(id, f)| f.restates.is_some() || round.checked.body(*id).is_some())
         .collect::<Vec<_>>();
-    let round = super::Round {
-        resolved,
-        checked,
-        names,
-        threads,
-    };
-    let found = proverb_resolve::in_parallel(functions.len(), threads, |i| {
+    let found = proverb_resolve::in_parallel(functions.len(), round.scope.threads, |i| {
         let (id, f) = functions[i];
         validate_function(round, id, f, first)
     });
-    let mut expansions = Vec::new();
+    let (mut reports, mut expansions) = (Vec::new(), Vec::new());
     for ((_, f), (diags, found)) in functions.iter().zip(found) {
-        resolved.files[f.file.0 as usize].diags.extend(diags);
+        reports.extend(diags.into_iter().map(|d| (f.file, d)));
         expansions.extend(found);
     }
-    expansions
+    (reports, expansions)
 }
 
 fn validate_function(
@@ -56,7 +49,7 @@ fn validate_function(
             id,
         ));
     }
-    if let Some(body) = &checked.bodies[id.0 as usize]
+    if let Some(body) = checked.body(id)
         && !f.logic
         && !f.erase
     {

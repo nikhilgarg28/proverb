@@ -134,9 +134,14 @@ impl ResidentBodies {
     /// told without checking any function. Drops the tables that cannot
     /// follow; what each function's check read is still there then.
     pub fn advance(&mut self, resolved: &Resolved) {
+        let source = resolved.body_revision();
+        let current = |base: &Snapshot| source.is_some_and(|source| source.same(&base.source));
+        if self.snapshot.as_ref().is_some_and(current) {
+            self.unchecked.get_or_insert_default();
+            return;
+        }
         let pending = self.unchecked.take().unwrap_or_default();
-        let (Some(source), Some(epoch)) = (resolved.body_revision(), resolved.declaration_epoch())
-        else {
+        let (Some(source), Some(epoch)) = (source, resolved.declaration_epoch()) else {
             return;
         };
         let (Some(saved), Some(base)) = (&self.declarations, &self.snapshot) else {

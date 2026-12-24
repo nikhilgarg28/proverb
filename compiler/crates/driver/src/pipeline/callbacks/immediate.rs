@@ -4,7 +4,7 @@
 use super::{Edit, K, Node, Tokens, item_path};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{expansion::Input, quote};
-use proverb_types::{Body, BodyCall, Checked, FnId, Kind, Mode};
+use proverb_types::{Body, BodyCall, FnId, Kind, Mode, Selected};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn has_loans(c: Node<'_>) -> bool {
@@ -22,7 +22,7 @@ pub(super) fn arity(n: Node<'_>) -> usize {
 /// Whether a closure takes the arguments that the function it is passed to
 /// calls it with. The type checker reports one that does not, and it stays
 /// as it is written.
-pub(super) fn fits(checked: &Checked, call: &BodyCall, pos: usize, literal: Node<'_>) -> bool {
+pub(super) fn fits(checked: &Selected, call: &BodyCall, pos: usize, literal: Node<'_>) -> bool {
     let sigs = &checked.sigs;
     let callee = &sigs.fns[call.function.0 as usize];
     let formal = callee.params[pos].ty;
@@ -95,7 +95,7 @@ pub(super) fn declared(r: &Resolved, f: &proverb_types::FnSig, pos: usize) -> bo
         .is_some_and(|p| p.child(K::ClosureType).is_some())
 }
 
-pub(super) fn immediate(checked: &Checked, f: &proverb_types::FnSig, pos: usize) -> bool {
+pub(super) fn immediate(checked: &Selected, f: &proverb_types::FnSig, pos: usize) -> bool {
     takes_callback(&checked.sigs, f, pos)
 }
 
@@ -121,7 +121,7 @@ pub(super) fn takes_callback(
 // A forwarding edge needs only the destination signature.
 pub(super) fn valid_body(
     r: &Resolved,
-    checked: &Checked,
+    checked: &Selected,
     f: &proverb_types::FnSig,
     body: &Body,
     pos: usize,
@@ -228,7 +228,7 @@ pub(super) fn written_args(node: Node<'_>) -> Option<Node<'_>> {
         .or_else(|| base.children().last()?.child(K::GenericArgs))
 }
 
-fn overrides(checked: &Checked, id: FnId) -> Vec<FnId> {
+fn overrides(checked: &Selected, id: FnId) -> Vec<FnId> {
     let sigs = &checked.sigs;
     let f = &sigs.fns[id.0 as usize];
     let mut overrides = Vec::new();
@@ -250,7 +250,7 @@ fn overrides(checked: &Checked, id: FnId) -> Vec<FnId> {
 // as a fieldless record alongside the receiver.
 fn receiver_types(
     r: &Resolved,
-    checked: &Checked,
+    checked: &Selected,
     body: &Body,
     caller: &proverb_types::FnSig,
     call: &BodyCall,
@@ -310,7 +310,7 @@ impl Chain<'_> {
         Tokens::invented(format!("{}{part}", self.prefix), self.literal, self.src)
     }
 
-    fn enqueue(&mut self, r: &Resolved, checked: &Checked, id: FnId, pos: usize) -> Tokens {
+    fn enqueue(&mut self, r: &Resolved, checked: &Selected, id: FnId, pos: usize) -> Tokens {
         let i = *self.names.entry((id, pos)).or_insert_with(|| {
             self.queue.push((id, pos));
             self.queue.len() - 1
@@ -327,7 +327,7 @@ impl Chain<'_> {
     fn redirects(
         &mut self,
         r: &Resolved,
-        checked: &Checked,
+        checked: &Selected,
         id: FnId,
         from: FileId,
         uses: &Uses,
@@ -344,10 +344,10 @@ impl Chain<'_> {
             // Prefix checking normally omits library bodies. Recover only
             // the forwarding body whose call identities we need.
             let recovered;
-            let typed = if let Some(b) = checked.bodies.get(id.0 as usize)?.as_ref() {
+            let typed = if let Some(b) = checked.body(id) {
                 b
             } else {
-                recovered = proverb_types::provisional_body(r, checked, id)?;
+                recovered = proverb_types::provisional_body(r, &checked.sigs, id)?;
                 &recovered
             };
             for &(at, arg_pos) in &uses.forwarded {
@@ -438,7 +438,7 @@ impl Chain<'_> {
     fn helper(
         &mut self,
         r: &Resolved,
-        checked: &Checked,
+        checked: &Selected,
         site: FileId,
         index: usize,
         body: &Body,

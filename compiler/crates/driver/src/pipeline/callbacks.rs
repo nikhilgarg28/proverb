@@ -9,7 +9,7 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    Body, BodyCall, Checked, FnId, FnSig, Generic, GenericKind, Kind, Mode, Sigs, View,
+    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, View,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -166,13 +166,13 @@ mod local;
 // its impl. The record expression carries an explicit type even when
 // the parameter occurs only in the body or signature.
 #[derive(Default)]
-struct Scope<'a> {
+struct Binders<'a> {
     params: &'a [Generic],
     declarations: Tokens,
     arguments: Tokens,
     formals: Tokens,
 }
-impl<'a> Scope<'a> {
+impl<'a> Binders<'a> {
     fn of(owner: &'a FnSig, r: &Resolved) -> Self {
         let file = r.world.file(owner.file);
         let item = file.parsed.tree.node(owner.node);
@@ -234,7 +234,7 @@ fn callback(
     } = round;
     let sigs = &checked.sigs;
     let file_id = owner.file;
-    let scope = Scope::of(owner, resolved);
+    let scope = Binders::of(owner, resolved);
     let view = View {
         global: &sigs.interner,
         local: &enclosing.local,
@@ -710,20 +710,30 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
         input_type(&view, result, &owner.generics, &path)?
     };
     let expr = Tokens::capture(c.children().last()?, src);
-    let scope = Scope::of(owner, r);
+    let scope = Binders::of(owner, r);
     let decl = quote!("fn" [name][scope.declarations] "(" [args] ") ->" [ty] "{" [expr] "}");
     // The expected pointer type instantiates generic function items.
     Some((c.index(), name, decl))
+}
+
+/// The part of the package that one round of expansion is about.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    /// Each file with a callback, and maybe others.
+    pub(super) files: &'a [FileId],
+    /// The functions of these files.
+    pub(super) functions: &'a [FnId],
+    pub(super) threads: usize,
 }
 
 /// What one round of expansion reads: a resolution of the package and a check
 /// of the bodies it needs.
 #[derive(Clone, Copy)]
 pub(super) struct Round<'a> {
+    pub(super) scope: Scope<'a>,
     pub(super) resolved: &'a Resolved,
-    pub(super) checked: &'a Checked,
+    pub(super) checked: &'a Selected,
     pub(super) names: &'a Names,
-    pub(super) threads: usize,
 }
 
 /// What every generated name begins with. The parameters and bindings of
@@ -765,11 +775,12 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub(super) fn new(resolved: &Resolved, sigs: &Sigs, first: usize, threads: usize) -> Self {
+    pub(super) fn new(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Self {
         let file = |id: FileId| resolved.world.file(id);
-        let mut functions = (sigs.fns.beside_image())
-            .filter(|(_, f)| f.file.0 as usize >= first && file(f.file).parsed.tree.has_callbacks())
-            .map(|(_, f)| (f.file.0, f.node, f))
+        let mut functions = (scope.functions.iter())
+            .map(|id| &sigs.fns[id.0 as usize])
+            .filter(|f| file(f.file).parsed.tree.has_callbacks())
+            .map(|f| (f.file.0, f.node, f))
             .collect::<Vec<_>>();
         functions.sort_unstable_by_key(|&(file, node, _)| (file, node));
         let mut heads: HashMap<(FileId, u32), String> = HashMap::new();
@@ -802,9 +813,8 @@ impl Names {
                 ((f.file, node), format!("{head}_{}", *next - 1))
             })
             .collect();
-        let files = &resolved.world.files[first..];
-        let words = proverb_resolve::in_parallel(files.len(), threads, |i| {
-            let words: HashSet<_> = Invented::words(&files[i].text).collect();
+        let words = proverb_resolve::in_parallel(scope.files.len(), scope.threads, |i| {
+            let words: HashSet<_> = Invented::words(&file(scope.files[i]).text).collect();
             words.into_iter().map(str::to_owned).collect::<Vec<_>>()
         });
         let mut taken = words.concat();
@@ -840,25 +850,28 @@ fn unused(words: &[String], mut name: String) -> String {
     name
 }
 
-/// Each checked body with its signature. A function without one is not
-/// looked up, which would decode the library's.
-fn bodies(checked: &Checked) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
-    let bodies = checked.bodies.iter().enumerate();
-    bodies.filter_map(|(i, body)| {
-        let body = body.as_ref()?;
-        Some((FnId(i as u32), &checked.sigs.fns[i], body))
-    })
+/// Each checked body with its signature.
+fn bodies(checked: &Selected) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
+    let bodies = checked.bodies();
+    bodies.map(|(id, body)| (id, &checked.sigs.fns[id.0 as usize], body))
+}
+
+/// The functions of the files from `first` on.
+pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
+    let functions = sigs.fns.beside_image();
+    let functions = functions.filter(|(_, f)| f.file.0 as usize >= first);
+    functions.map(|(id, _)| id).collect()
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
 /// that write a callback or its type, those that take a callback, and those
 /// that name a function declaring one. Every other body waits for the
 /// ordinary check of the expanded package.
-pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnId> {
+pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
     let functions = || {
-        sigs.fns
-            .beside_image()
-            .filter(|(_, f)| f.file.0 as usize >= first && !f.logic && !f.erase)
+        let functions = scope.functions.iter();
+        let functions = functions.map(|&id| (id, &sigs.fns[id.0 as usize]));
+        functions.filter(|(_, f)| !f.logic && !f.erase)
     };
     let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
     let declares: HashSet<(FileId, u32)> = functions()
@@ -875,28 +888,28 @@ pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnI
         .map(|(_, f)| (f.file, f.node))
         .collect();
     // where each file writes a callback or names such a function, in order
-    let sites: Vec<Vec<u32>> = (first..resolved.world.files.len())
-        .map(|i| {
-            let tree = tree(FileId(i as u32));
-            let mut sites = Vec::new();
-            if tree.has_callbacks() {
-                let callback = |n: &Node<'_>| matches!(n.kind(), K::ClosureExpr | K::ClosureType);
-                sites.extend(tree.all().filter(callback).map(|n| n.index()));
-            }
-            if !declares.is_empty() {
-                sites.extend(resolved.files[i].uses.iter().filter_map(|u| {
-                    let Def::Item(id) = u.def else { return None };
-                    let item = resolved.world.item(id);
-                    declares.contains(&(item.file, item.node)).then_some(u.at)
-                }));
-                sites.sort_unstable();
-            }
-            sites
-        })
-        .collect();
+    let sites = |&file: &FileId| {
+        let tree = tree(file);
+        let mut sites = Vec::new();
+        if tree.has_callbacks() {
+            let callback = |n: &Node<'_>| matches!(n.kind(), K::ClosureExpr | K::ClosureType);
+            sites.extend(tree.all().filter(callback).map(|n| n.index()));
+        }
+        if !declares.is_empty() {
+            let uses = &resolved.files[file.0 as usize].uses;
+            sites.extend(uses.iter().filter_map(|u| {
+                let Def::Item(id) = u.def else { return None };
+                let item = resolved.world.item(id);
+                declares.contains(&(item.file, item.node)).then_some(u.at)
+            }));
+            sites.sort_unstable();
+        }
+        (file, sites)
+    };
+    let sites: HashMap<FileId, Vec<u32>> = scope.files.iter().map(sites).collect();
     functions()
         .filter(|(_, f)| {
-            let sites = &sites[f.file.0 as usize - first];
+            let sites = &sites[&f.file];
             let next = sites.partition_point(|&at| at < f.node);
             (sites.get(next)).is_some_and(|&at| at < tree(f.file).node(f.node).end_index())
                 || (0..f.params.len()).any(|i| immediate::takes_callback(sigs, f, i))
@@ -919,9 +932,9 @@ pub(super) fn lower(
     trace: &mut super::expansion::Trace,
 ) -> bool {
     let Round {
+        scope,
         resolved,
         checked,
-        threads,
         ..
     } = round;
     let start = resolved.world.files.len() - files.len();
@@ -931,7 +944,7 @@ pub(super) fn lower(
         .collect::<Vec<_>>();
     // Each function finds its own edits, whatever the others do.
     let each = |step: &(dyn Fn(FnId, &FnSig, &Body) -> Vec<Edit> + Sync)| {
-        let found = proverb_resolve::in_parallel(readers.len(), threads, |i| {
+        let found = proverb_resolve::in_parallel(readers.len(), scope.threads, |i| {
             let (id, f, body) = readers[i];
             step(id, f, body)
         });
@@ -960,7 +973,7 @@ pub(super) fn lower(
     }
     // A closure-typed parameter changes together with the calls of its
     // function, so these wait until none of them has an earlier step left.
-    let scoped = scoped::Scoped::new(resolved, checked, start);
+    let scoped = scoped::Scoped::new(resolved, scope, checked, start);
     let mut held = scoped.involved();
     if !held.is_empty() && held.is_disjoint(&busy) {
         let count = |edits: &[Vec<Edit>]| edits.iter().map(Vec::len).sum::<usize>();
@@ -1029,19 +1042,27 @@ pub(super) fn lower(
     let mut wrappers = wrappers.iter_mut();
     let traces = trace.files(files.len());
     let rows = files.iter_mut().zip(edits).zip(traces);
-    // Files without callbacks keep their source revision.
+    // Files without callbacks keep their source revision. The declarations
+    // of the others can have other addresses in what was resolved.
     let rows = (rows.enumerate())
-        .map(|(slot, ((file, edits), trace))| Rewriting {
-            slot: (start + slot) as u32,
-            file,
-            edits,
-            trace,
-            wrappers: wrappers.next(),
+        .map(|(slot, ((file, mut edits), trace))| {
+            let id = FileId((start + slot) as u32);
+            let resolved = &resolved.world.file(id).parsed.tree;
+            for (at, ..) in &mut edits {
+                *at = file.parsed.tree.address(resolved.node(*at).dense());
+            }
+            Rewriting {
+                slot: id.0,
+                file,
+                edits,
+                trace,
+                wrappers: wrappers.next(),
+            }
         })
         .filter(|row| !row.edits.is_empty())
         .map(|row| Mutex::new(Some(row)))
         .collect::<Vec<_>>();
-    let changed = proverb_resolve::in_parallel(rows.len(), threads, |i| {
+    let changed = proverb_resolve::in_parallel(rows.len(), scope.threads, |i| {
         let row = rows[i].lock().unwrap().take();
         row.is_some_and(Rewriting::finish)
     });

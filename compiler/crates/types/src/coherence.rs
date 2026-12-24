@@ -172,24 +172,21 @@ pub(crate) fn may_implement(
 /// Manifest crates use normalized type heads so an alias cannot give an
 /// implementation ownership of a foreign declaration.
 fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
-    let world = &reader.resolved().world;
-    let module = world.file(imp.file).module;
-    let owning_crate = world.module(module).package;
-    let trait_item = world.item(trait_id);
-    if !world.organized_modules.contains_key(&module)
-        || owning_crate == world.module(trait_item.module).package
-    {
+    let owning_crate = reader.package(imp.file);
+    let trait_item = reader.item(trait_id);
+    let package = |id| reader.package(reader.item(id).file);
+    if !reader.organized(imp.file) || owning_crate == package(trait_id) {
         return None;
     }
 
     // The structural model of a local record belongs to its declaring
     // crate. A custom Model implementation can select a foreign type.
-    if world.is_model_relation(trait_id)
+    if reader.is_model_relation(trait_id)
         && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
-        && world.is_lang(model, "model")
+        && reader.is_lang(model, "model")
         && let [of] = sigs.interner.global_list(list)
         && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
-        && world.module(world.item(id).module).package == owning_crate
+        && package(id) == owning_crate
         && !sigs.impls_of_trait.get(&model).into_iter().flat_map(|all| all.iter()).any(|other| {
             let receiver = sigs.impls[other.0 as usize].self_ty;
             matches!(sigs.interner.global_kind(receiver), Kind::Adt(other_id, _) if other_id == id)
@@ -203,8 +200,8 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     let mut local = None;
     for ty in std::iter::once(imp.self_ty).chain(args.iter().copied()) {
         match sigs.interner.global_kind(ty) {
-            Kind::Adt(id, _) if world.module(world.item(id).module).package == owning_crate => {
-                local = Some(&world.item(id).name);
+            Kind::Adt(id, _) if package(id) == owning_crate => {
+                local = Some(&reader.item(id).name);
                 break;
             }
             Kind::Param(index) if uncovered.is_none() => {

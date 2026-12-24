@@ -8,7 +8,7 @@ mod selection;
 mod sources;
 use crate::{build_options::Options, timings::Timings};
 use crates::{BridgedCrate, LiveCrate};
-use expansion::{Expanded, ExpansionSession, Trace, expand_callbacks};
+use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks};
 pub(crate) use per_file::PerFile;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, package::File};
@@ -858,6 +858,7 @@ pub fn resolve_manifest(
                 inputs.resolve(prefix.as_deref().map(|p| &p.resolved), options.threads)
             }
             Expanded::Rejected(resolved) => *resolved,
+            Expanded::Resolved(_) => unreachable!("there is no session"),
         },
     )
 }
@@ -995,6 +996,8 @@ pub fn load_in(
     let mut frontend_key = None;
     let mut cacheable_sources = false;
     let mut independent = None;
+    // what is wrong with callbacks, beside the names
+    let mut rejected = Vec::new();
     // the shipped library resolved and its signatures, once per process,
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
@@ -1055,9 +1058,15 @@ pub fn load_in(
         let start = std::time::Instant::now();
         let ready = match (session.as_mut(), prefix.as_deref()) {
             (Some((_, state)), Some(std)) => {
-                state
-                    .expansion
-                    .expand(options, std, crates, &mut report_wrappers.files, timings)
+                let cache = cache.as_ref();
+                let bodies = cache.and_then(|cache| cache.resident(&mut state.bodies));
+                let live = bodies.map(|bodies| Live {
+                    resolution: &mut state.resolution,
+                    bodies,
+                    threads: pass_threads,
+                });
+                let wrappers = &mut report_wrappers.files;
+                (state.expansion).expand(options, std, live, crates, wrappers, timings)
             }
             (_, prefix) => expand_callbacks(
                 options,
@@ -1067,11 +1076,32 @@ pub fn load_in(
                 &mut Trace::default(),
             ),
         }?;
-        timings.add("expand-callbacks", start.elapsed().as_secs_f64() * 1000.0);
+        let spent = match &ready {
+            Expanded::Resolved(outcome) => outcome.spent,
+            _ => Default::default(),
+        };
+        let expanding = start.elapsed().saturating_sub(spent);
+        timings.add("expand-callbacks", expanding.as_secs_f64() * 1000.0);
         let resolved = match (ready, session.as_mut(), prefix.as_deref()) {
             // The rejected signatures were already resolved. The session
             // keeps the last clean revision for the next request.
             (Expanded::Rejected(resolved), ..) => std::sync::Arc::from(resolved),
+            (Expanded::Resolved(outcome), ..) => {
+                let Outcome {
+                    resolved,
+                    reports,
+                    reused,
+                    spent,
+                } = outcome;
+                timings.add("resolve", spent.as_secs_f64() * 1000.0);
+                timings.reuse(
+                    "resolved-environment",
+                    usize::from(reused),
+                    usize::from(!reused),
+                );
+                rejected = reports;
+                resolved
+            }
             (Expanded::Ready(inputs), Some((_, state)), Some(std)) => {
                 let again = options.verify_incremental.then(|| inputs.clone());
                 let (resolved, reused) = timings.measure("resolve", || {
@@ -1129,7 +1159,17 @@ pub fn load_in(
     };
     let kept = session.as_mut().filter(|_| !options.verify_incremental);
     let [names, _] = kept.map_or(&mut scratch, |(_, state)| &mut state.reports);
-    let mut warnings = report_files(names, &mut resolved.files.iter().map(|f| &f.diags[..]))?;
+    let of_names = || resolved.files.iter().map(|f| &f.diags[..]);
+    let mut warnings = if rejected.is_empty() {
+        report_files(names, &mut of_names())?
+    } else {
+        let mut files: Vec<_> = of_names().map(<[_]>::to_vec).collect();
+        for (file, d) in rejected.drain(..) {
+            files[file.0 as usize].push(d);
+        }
+        report_files(names, &mut files.iter().map(|ds| &ds[..]))?;
+        return Err(Failure::reported());
+    };
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
