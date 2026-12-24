@@ -40,9 +40,9 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    pub(crate) fn of<'a, T: Keyed + 'a>(rows: impl Iterator<Item = &'a T>) -> Self {
+    pub(crate) fn of<'a, T: Keyed + 'a>(rows: impl Iterator<Item = (u32, &'a T)>) -> Self {
         let mut keyed: Vec<(u64, u32)> = vec![];
-        for (row, i) in rows.zip(0..) {
+        for (i, row) in rows {
             keyed.push((row.key(), i));
             keyed.extend(row.other_keys().map(|key| (key, i)));
         }

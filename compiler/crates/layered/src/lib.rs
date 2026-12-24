@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// A map whose entries are a frozen, shared base and those added over it.
 #[derive(Clone)]
@@ -461,36 +461,6 @@ impl<T: Clone> DoubleEndedIterator for Clients<'_, T> {
 impl<T: Clone> ExactSizeIterator for Clients<'_, T> {}
 impl<T: Clone> std::iter::FusedIterator for Clients<'_, T> {}
 
-/// One layer of a list, with where its rows are by key ([`Keyed`]): worked
-/// out when first asked for, shared by clones, and gone when a row changes.
-#[derive(Clone)]
-struct Layer<R> {
-    rows: R,
-    index: Arc<OnceLock<Index>>,
-}
-
-impl<R> Layer<R> {
-    fn new(rows: R) -> Self {
-        Layer {
-            rows,
-            index: Arc::default(),
-        }
-    }
-    fn edit(&mut self) -> &mut R {
-        if self.index.get().is_some() || Arc::strong_count(&self.index) > 1 {
-            self.index = Arc::default();
-        }
-        &mut self.rows
-    }
-}
-
-impl<R> std::ops::Deref for Layer<R> {
-    type Target = R;
-    fn deref(&self) -> &R {
-        &self.rows
-    }
-}
-
 /// Move each row `i` to place `to[i]`; `to` holds every place once.
 pub fn place<T>(rows: &mut [T], mut to: Vec<usize>) {
     assert_eq!(rows.len(), to.len());
@@ -577,12 +547,8 @@ impl<T: Clone> LayeredVec<T> {
         }
         if self.base.is_empty() {
             // the rows keep their places, so their index stays
-            let Layer { rows, index } =
-                std::mem::replace(&mut self.own, Layer::new(Tail::Dense(Vec::new())));
-            self.base = Layer {
-                rows: Arc::new(rows.into_vec()),
-                index,
-            };
+            let own = std::mem::replace(&mut self.own, Layer::new(Tail::Dense(Vec::new())));
+            self.base = own.map(|rows| Arc::new(rows.into_vec()));
             return;
         }
         let all: Vec<T> = self.iter().cloned().collect();
@@ -693,7 +659,7 @@ impl<T: Clone> LayeredVec<T> {
         if let Some(i) = self.own.iter().position(&mut which)
             && !self.base.iter().any(&mut which)
         {
-            return Some(self.own.edit().at_mut(i));
+            return Some(self.own_at(i));
         }
         self.make_mut().iter_mut().find(|x| which(x))
     }
@@ -732,7 +698,14 @@ impl<T: Clone> LayeredVec<T> {
     }
 
     pub fn push(&mut self, item: T) {
-        self.own.edit().push(item)
+        let last = self.own.len();
+        self.own.edit_at([last], last).push(item)
+    }
+
+    /// One of the items added after the base, to change.
+    fn own_at(&mut self, i: usize) -> &mut T {
+        let len = self.own.len();
+        self.own.edit_at([i], len).at_mut(i)
     }
 
     pub fn set(&mut self, i: usize, item: T) {
@@ -742,8 +715,9 @@ impl<T: Clone> LayeredVec<T> {
     /// Take away an item added after the base. The last one stands in its
     /// place then.
     pub fn swap_remove(&mut self, i: usize) -> T {
-        let i = i.checked_sub(self.base.len());
-        self.own.edit().swap_remove(i.expect("an item of its own"))
+        let i = i.checked_sub(self.base.len()).expect("an item of its own");
+        let len = self.own.len();
+        self.own.edit_at([i, len - 1], len).swap_remove(i)
     }
 
     pub fn clear(&mut self) {
@@ -777,13 +751,10 @@ impl<T: Clone> LayeredVec<T> {
     where
         T: Keyed,
     {
-        fn rows<R>(layer: &Layer<R>, key: u64, index: impl FnOnce() -> Index) -> &[u32] {
-            layer.index.get_or_init(index).rows(key)
-        }
-        let base = rows(&self.base, key, || Index::of(self.base.iter()));
-        let own = rows(&self.own, key, || Index::of(self.own.iter()));
         let first = self.base.len();
-        (base.iter().map(|&i| i as usize)).chain(own.iter().map(move |&i| first + i as usize))
+        let base = (self.base).places(key, |rows| rows.iter(), |rows, i| rows.get(i));
+        let own = (self.own).places(key, |rows| rows.iter(), |rows, i| rows.get(i));
+        base.chain(own.map(move |i| first + i))
     }
 }
 
@@ -812,8 +783,11 @@ impl<T: Clone> std::ops::Index<usize> for LayeredVec<T> {
 impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
         match i.checked_sub(self.base.len()) {
-            None => &mut Arc::make_mut(self.base.edit())[i],
-            Some(j) => self.own.edit().at_mut(j),
+            None => {
+                let len = self.base.len();
+                &mut Arc::make_mut(self.base.edit_at([i], len))[i]
+            }
+            Some(j) => self.own_at(j),
         }
     }
 }
@@ -1094,6 +1068,48 @@ mod tests {
     }
 
     #[test]
+    fn point_edits_of_a_list_keep_its_index() {
+        fn check(l: &LayeredVec<Row>) {
+            for key in 0..8 {
+                let found: Vec<_> = l.positions_with_key(key).collect();
+                let expected: Vec<_> = (0..l.len()).filter(|&i| l[i].0 == key).collect();
+                assert_eq!(found, expected, "key {key} of {l:?}");
+            }
+        }
+        let mut l: LayeredVec<Row> = (0..40).map(|i| Row(i % 5, i as u32)).collect();
+        l.freeze();
+        l.extend((0..400).map(|i| Row(i % 7, i as u32)));
+        l.share_clients();
+        check(&l);
+        // a generator of the usual kind, so that the edits are the same ones
+        let mut state = 1u64;
+        let mut next = |n: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let mut earlier = vec![];
+        for step in 0..600 {
+            match next(8) {
+                0 => l.push(Row(next(8) as u64, step)),
+                1 if l.len() > 41 => {
+                    let last = l.swap_remove(40 + next(l.len() - 40));
+                    assert!(last.0 < 8);
+                }
+                2 => earlier.push(l.clone()),
+                3 => l[next(40)].0 = next(8) as u64,
+                _ => {
+                    let at = next(l.len());
+                    l[at].0 = next(8) as u64;
+                }
+            }
+            check(&l);
+        }
+        earlier.iter().for_each(check);
+    }
+
+    #[test]
     fn a_list_after_a_frozen_one_shares_it() {
         let mut first: LayeredVec<u32> = vec![1, 2].into();
         first.freeze();
@@ -1117,7 +1133,8 @@ mod tests {
 }
 
 mod index;
-use index::Index;
 pub use index::Keyed;
+mod layer;
+use layer::Layer;
 mod pages;
 pub use pages::Pages;
