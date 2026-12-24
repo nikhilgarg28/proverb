@@ -3123,6 +3123,41 @@ logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
     expect_source_error(&format!("{source}{reverse}"), "P0312");
 }
 
+/// A bound also gives the supertraits that take arguments, at the bound's
+/// own arguments, in a logic fn as in a run-time one (`gen.trait.super`).
+#[test]
+fn logic_fns_reach_supertraits_that_take_arguments() {
+    expect_accepted(
+        r#"
+use std::logical::ModelOf;
+use std::ops::IndexMut;
+trait Base<I> { type Out; logic fn ok(v: ModelOf<Self>, i: ModelOf<I>) -> Prop; }
+trait Mid<I, J>: Base<J> + Base<I> {}
+trait Top<K>: Mid<K, (K, K)> {}
+struct S {}
+impl Base<u32> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<u32>) -> Prop { i < 5 }
+}
+impl Base<(u32, u32)> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<(u32, u32)>) -> Prop { i.0 < 7 }
+}
+impl Mid<u32, (u32, u32)> for S {}
+impl Top<u32> for S {}
+logic fn one<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> Prop { <T as Base<I>>::ok(v, i) }
+logic fn two<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<(I, I)>) -> Prop {
+    <T as Base<(I, I)>>::ok(v, i)
+}
+logic fn both(v: ModelOf<S>) -> Prop { one<S, u32>(v, 3) && two<S, u32>(v, (3, 4)) }
+logic fn element<T: IndexMut<I>, I>(
+    v: ModelOf<T>, i: ModelOf<I>, h: @(T::in_bounds(v, i)),
+) -> ModelOf<T::Output> { T::index_value(v, i, h) }
+fn main() -> u32 { 42 }
+"#,
+    );
+}
+
 #[test]
 fn comparison_direction_distinguishes_strict_order_and_ties() {
     let source = include_str!("../../elab/tests/comparison-direction.prvb");
