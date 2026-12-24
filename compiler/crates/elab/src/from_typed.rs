@@ -11400,13 +11400,8 @@ impl<'a> Body<'a> {
         name: Option<t::LocalId>,
         dest: Dest,
     ) -> R<()> {
-        if let t::ExprKind::Matches {
-            scrutinee,
-            pat,
-            guard,
-        } = &cond.kind
-        {
-            return self.if_matches(scrutinee, pat, guard.as_deref(), then, els, name, dest);
+        if matches!(cond.kind, t::ExprKind::Matches { .. }) {
+            return self.if_matches(cond, then, els, name, dest);
         }
         self.if_test(cond, then, els, name, dest)
     }
@@ -13708,6 +13703,14 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// `t` over the current values of the places it reads, where it stands
+    /// again and they may have changed.
+    fn read_again(&mut self, t: c::Tm) -> c::Tm {
+        let t = c::tree::tree(self.st, t);
+        let here = self.renumber_now(&t, &mut BTreeMap::new());
+        self.id(&here)
+    }
+
     /// `t` with each current value `Now` given a fresh number, the same for
     /// the same number in `ids`.
     fn renumber_now(&mut self, t: &c::TmTree, ids: &mut BTreeMap<u32, u32>) -> c::TmTree {
@@ -14200,10 +14203,19 @@ struct ArmRef<'e> {
     pat: Option<&'e t::Pat>,
     guard: Option<&'e t::Expr>,
     code: ArmCode<'e>,
+    fact: Option<ArmFact>,
+}
+
+/// What an arm knows on each path to it, besides how the path tested the
+/// scrutinee.
+#[derive(Clone, Copy)]
+enum ArmFact {
     /// `h: p =>` (`ops.match.named`): the proof local of a named arm,
     /// and whether it proves its proposition (`false`: its negation, the
     /// `else` of `if h: matches!(..)`).
-    name: Option<(t::LocalId, bool)>,
+    Named(t::LocalId, bool),
+    /// What a `matches!` came to (`ops.matches`).
+    Came(c::Tm),
 }
 
 /// What a matched arm runs.
@@ -14268,16 +14280,17 @@ impl<'a> Body<'a> {
             self.end_with(c::Stmt::Absurd { t }, vec![]);
             return Ok(());
         }
-        let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
-        self.match_named(scrutinee, arms, &names, dest)
+        let named = |a: &t::Arm| a.name.map(|h| ArmFact::Named(h, true));
+        let facts: Vec<_> = arms.iter().map(named).collect();
+        self.match_knowing(scrutinee, arms, &facts, dest)
     }
 
-    /// A `match` whose arms carry the given names.
-    fn match_named(
+    /// A `match` whose arms know the given facts.
+    fn match_knowing(
         &mut self,
         scrutinee: &t::Expr,
         arms: &[t::Arm],
-        names: &[Option<(t::LocalId, bool)>],
+        facts: &[Option<ArmFact>],
         dest: Dest,
     ) -> R<()> {
         let held = self.holds.len();
@@ -14297,7 +14310,7 @@ impl<'a> Body<'a> {
         let level = self.level;
         self.alias_holds
             .extend(named.iter().map(|h| (level, h.clone())));
-        let r = self.match_held(place, by_value, scrutinee, arms, names, dest);
+        let r = self.match_held(place, by_value, scrutinee, arms, facts, dest);
         self.alias_holds.retain(|(_, h)| !named.contains(h));
         r?;
         if !self.ended() {
@@ -14310,14 +14323,14 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// [`Self::match_named`] once the scrutinee is a place.
+    /// [`Self::match_knowing`] once the scrutinee is a place.
     fn match_held(
         &mut self,
         place: c::Place,
         by_value: bool,
         scrutinee: &t::Expr,
         arms: &[t::Arm],
-        names: &[Option<(t::LocalId, bool)>],
+        facts: &[Option<ArmFact>],
         dest: Dest,
     ) -> R<()> {
         if self.ended() {
@@ -14367,8 +14380,8 @@ impl<'a> Body<'a> {
         let moves = arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
         let refs: Vec<ArmRef> = arms
             .iter()
-            .zip(names)
-            .map(|(a, name)| ArmRef {
+            .zip(facts)
+            .map(|(a, fact)| ArmRef {
                 commit: commit.clone().filter(|_| {
                     !pat_locals(&a.pat).is_empty()
                         || moves
@@ -14378,7 +14391,7 @@ impl<'a> Body<'a> {
                 pat: Some(&a.pat),
                 guard: a.guard.as_ref(),
                 code: ArmCode::Expr(&a.body),
-                name: *name,
+                fact: *fact,
             })
             .collect();
         let rows: Vec<Row> = arms
@@ -14404,12 +14417,9 @@ impl<'a> Body<'a> {
     /// `match` `match e { p if g => a, _ => b }`, so that each branch
     /// knows how `e` matched; `if h: matches!(..)` names the proposition
     /// in `a` and its negation in `b`.
-    #[allow(clippy::too_many_arguments)]
     fn if_matches(
         &mut self,
-        scrutinee: &t::Expr,
-        pat: &t::Pat,
-        guard: Option<&t::Expr>,
+        cond: &t::Expr,
         then: &t::Block,
         els: Option<&t::Expr>,
         name: Option<t::LocalId>,
@@ -14420,6 +14430,14 @@ impl<'a> Body<'a> {
             ty: b.ty,
             role: t::Role::Runtime,
             kind: t::ExprKind::Block(b.clone()),
+        };
+        let t::ExprKind::Matches {
+            scrutinee,
+            pat,
+            guard,
+        } = &cond.kind
+        else {
+            return unsupported(cond.node, "this test of a pattern");
         };
         let other = match els {
             Some(e) => e.clone(),
@@ -14433,7 +14451,7 @@ impl<'a> Body<'a> {
         let arms = [
             t::Arm {
                 pat: pat.clone(),
-                guard: guard.cloned(),
+                guard: guard.as_deref().cloned(),
                 body: block(then),
                 name: None,
             },
@@ -14448,8 +14466,11 @@ impl<'a> Body<'a> {
                 name: None,
             },
         ];
-        let names = [name.map(|h| (h, true)), name.map(|h| (h, false))];
-        self.match_named(scrutinee, &arms, &names, dest)
+        let facts = match name {
+            Some(h) => [true, false].map(|value| Some(ArmFact::Named(h, value))),
+            None => self.outcomes(cond).map(|p| p.map(ArmFact::Came)),
+        };
+        self.match_knowing(scrutinee, &arms, &facts, dest)
     }
 
     /// `matches!(e, p if g)` at run time (`ops.matches`): the `match`
@@ -14603,7 +14624,7 @@ impl<'a> Body<'a> {
             // path that reaches it, so each copy keeps that path's facts
             // (as `conditions` copies such a branch)
             let copied = a.guard.is_none()
-                && a.name.is_none()
+                && a.fact.is_none()
                 && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
             // Each arm with path holds has its own lexical roots. The
             // body must live inside those holds even for an or-pattern.
@@ -14644,7 +14665,16 @@ impl<'a> Body<'a> {
                     .filter(|(a, _)| a == j)
                     .map(|(_, f)| f.clone())
                     .collect();
-                let params = fx.named_params(arms[i].name, arms[i].node)?;
+                let params = match arms[i].fact {
+                    Some(ArmFact::Named(h, holds)) => {
+                        fx.named_params(Some((h, holds)), arms[i].node)?
+                    }
+                    Some(ArmFact::Came(prop)) => {
+                        let r#type = fx.read_again(prop);
+                        vec![(fx.fresh("came"), c::LogicalTy::Ty { r#type })]
+                    }
+                    None => vec![],
+                };
                 let j = j.clone();
                 let (joined, arm_written) =
                     fx.join_path(j, &inner.scope, &entries, &written, params, rest, |fx| {
@@ -14851,7 +14881,7 @@ impl<'a> Body<'a> {
                         pat: Some(pat),
                         guard: None,
                         code: ArmCode::Chain(rest, ce.clone()),
-                        name: None,
+                        fact: None,
                     },
                     ArmRef {
                         commit: None,
@@ -14859,7 +14889,7 @@ impl<'a> Body<'a> {
                         pat: None,
                         guard: None,
                         code: ArmCode::Fail(ce.clone()),
-                        name: None,
+                        fact: None,
                     },
                 ];
                 let rows = vec![
@@ -15026,7 +15056,7 @@ impl<'a> Body<'a> {
             pat: Some(pat),
             guard: None,
             code: ArmCode::Bound,
-            name: name.map(|h| (h, true)),
+            fact: name.map(|h| ArmFact::Named(h, true)),
         }];
         let mut rows = vec![Row {
             cols: vec![Col {
@@ -15047,7 +15077,7 @@ impl<'a> Body<'a> {
                 pat: None,
                 guard: None,
                 code: ArmCode::Diverge(b),
-                name: None,
+                fact: None,
             });
             rows.push(Row {
                 cols: vec![],
@@ -15855,16 +15885,12 @@ impl<'a> Body<'a> {
             matches!(exits[row.arm], ArmExit::Inline),
             arm.commit.is_some(),
         )?;
-        // Establish the named proposition on each successful path,
-        // after the guard when there is one. A shared arm receives
-        // that proof as a logical parameter, just like a named let.
-        if let Some((h, holds)) = arm.name
-            && arm.guard.is_none()
-        {
-            self.named_fact(h, arm.node, holds)?;
-        }
         self.at = at;
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
+            // Established on each path that matches, after the guard, where
+            // the match's facts still stand. A shared arm receives the proof
+            // as a logical parameter, just like a named let.
+            let fact = fx.arm_fact(arm)?;
             if let Some((p, name, args)) = &arm.commit {
                 let declare = matches!(exits[row.arm], ArmExit::Inline);
                 fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
@@ -15882,20 +15908,12 @@ impl<'a> Body<'a> {
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
-                        // the proof is found where the match's facts
-                        // still stand, before its temporaries end
-                        let args = match arm.name {
-                            Some((h, _)) => {
-                                let x = fx.local(h);
-                                vec![c::LArg::Term {
-                                    t: fx.id(&c::TmTree::Var { x }),
-                                }]
-                            }
-                            None => vec![],
-                        };
+                        let proof = fact.map(|x| c::LArg::Term {
+                            t: c::terms::mk::var(fx.st, &x),
+                        });
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
-                        let jump = fx.jump_with(j.clone(), args);
+                        let jump = fx.jump_with(j.clone(), proof.into_iter().collect());
                         fx.end_with(jump, vec![]);
                     }
                 }
@@ -15917,9 +15935,6 @@ impl<'a> Body<'a> {
         };
         let result = self.branches(guard, None, Knows::Outcome, &mut |fx, value| {
             if value {
-                if let Some((h, holds)) = arm.name {
-                    fx.named_fact(h, arm.node, holds)?;
-                }
                 return go(fx, arrivals);
             }
             let (holds, level) = (fx.alias_holds.clone(), fx.level);
@@ -15953,6 +15968,29 @@ impl<'a> Body<'a> {
                 r#type: self.id(&prop),
             },
         )])
+    }
+
+    /// The fact of `arm`, which the search proves on the path here, and its
+    /// name.
+    fn arm_fact(&mut self, arm: &ArmRef) -> R<Option<String>> {
+        let at = mem::replace(&mut self.at, arm.node);
+        let name = match arm.fact {
+            Some(ArmFact::Named(h, holds)) => {
+                self.named_fact(h, arm.node, holds)?;
+                Some(self.local(h))
+            }
+            Some(ArmFact::Came(prop)) => {
+                let prop = self.read_again(prop);
+                self.next_id += 1;
+                let proof = c::terms::mk::hole(self.st, self.next_id - 1);
+                let came = self.fresh("came");
+                self.let_known(came.clone(), prop, proof);
+                Some(came)
+            }
+            None => None,
+        };
+        self.at = at;
+        Ok(name)
     }
 
     /// A named arm's proof (`ops.match.named`): a fact `h` of the arm's
