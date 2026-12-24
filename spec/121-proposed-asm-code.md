@@ -196,8 +196,9 @@ round keeps a fact about them:
 let mut regs: @(cpu.rdi === Set(at) && cpu.rcx === Set(left)) = _;
 ```
 
-To a hole, `r === Set(e)`, for a register or a `Mem` `r`, is two propositions, as a fact and as a
-goal: `matches!(r, Set(_))` and `r.get() === e`. So `linear` reads the number in it.
+For a register or a `Mem` `r`, a fact `r === Set(e)` is a known value (`logic.hole.goal`), with
+which `r.get()` evaluates to `e`. A hole proves the goal `r === Set(e)` also by proving `matches!(r,
+Set(_))` and `r.get() === e`.
 
 ## Moves
 
@@ -797,10 +798,10 @@ Accepting the RFC changes these rules in their own chapters:
   permissions in the `needs` of an `asm fn`. They are found by type too, in the places that
   `asm.fn.needs` lists, and a list after `#` leaves them out.
 - `fn.pointer.from`: an `asm fn` has no address.
-- `logic.hole.fact`: `Has(F)` is known where the build's target has `F`, and `r === Set(e)` is two
-  facts (`asm.reg.facts`). `logic.hole.linear.facts`: the facts of addresses and offsets
-  (`asm.mem.address`), and its limits rise from 32 to 96 facts and 96 atoms.
-  `logic.hole.linear.method`: from 256 to 4096 inequalities.
+- `logic.hole.fact`: `Has(F)` is known where the build's target has `F`. `logic.hole.goal`: the
+  table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
+  `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), and its limits
+  rise from 32 to 96 facts and 96 atoms. `logic.hole.linear.method`: from 256 to 4096 inequalities.
 - `ops.no-reinterpret`: the reads of `asm.reg.read` and the loads and stores of `asm.mem.right`
   join what may.
 - `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: "In asm code
