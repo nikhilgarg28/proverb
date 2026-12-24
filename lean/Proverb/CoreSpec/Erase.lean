@@ -918,7 +918,7 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
   | some g =>
     -- the function takes the implementation's indices first; those that are
     -- its lengths are arguments of the instance too
-    let some sig := P.sigs.lookup g | throw (unsupported s!"no function {g}")
+    let some sig := runtimeSig P g | throw (unsupported s!"no function {g}")
     let lengths ← lengthKeys sig ((sig.generic.map Prod.fst).zip (idx.take i.indices.length))
     pure (g, ps.map (normTy P) ++ types ++ lengths, reqs ++ (← traitDecl P I).ownEv m evs)
   | none =>
