@@ -265,13 +265,13 @@ pub(super) fn recursive_equation(
             f.clone(),
             motive,
             identity,
-            def.value.clone(),
+            (*def.value).clone(),
             equation,
         ],
     );
     let refl = apps(
         c("Eq.refl", &[level]),
-        [result, apps(def.value.clone(), args)],
+        [result, apps((*def.value).clone(), args)],
     );
     Some(app(back, refl))
 }

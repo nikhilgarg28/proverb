@@ -175,18 +175,18 @@ gen-assoc/permission-head-associated-type.reject.prvb:66 P0200: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
 gen-equiv-laws/catch-all-guard.reject.prvb:8 P0312: not yet: a guard in logic
 gen-equiv-laws/catch-all-names-miss.reject.prvb:8 P0312: reported
-gen-equiv-laws/helper-cycle.reject.prvb:13 P0312: wrong: reports P0105
-gen-equiv-laws/order-not-symmetric.reject.prvb:13 P0312: stopped: P0105 on line 9
-gen-equiv-laws/self-proof.reject.prvb:10 P0312: wrong: reports P0105
+gen-equiv-laws/helper-cycle.reject.prvb:13 P0312: wrong: reports P0326
+gen-equiv-laws/order-not-symmetric.reject.prvb:13 P0312: reported
+gen-equiv-laws/self-proof.reject.prvb:10 P0312: reported
 gen-equiv-laws/symm-missing.reject.prvb:8 P0225: reported
 gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: reported
-gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: stopped: P0100 on line 6
-gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
-gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a pure logic function needs Copy evidence for this logical type parameter
-gen-exact-equiv/key-only.reject.prvb:28 P0312: stopped: P0105 on line 9
+gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
+gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
+gen-exact-equiv/key-only.reject.prvb:28 P0312: reported
 gen-exact-equiv/refl-missing.reject.prvb:22 P0225: reported
-gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: not yet: a pure logic function needs Copy evidence for this logical type parameter
+gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: reported
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
 gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/impl-cannot-change-contract-variant-2.reject.prvb:27 P0200: reported
@@ -337,7 +337,7 @@ logic-eq/equivalence-builtin-scalars-variant-8.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb:4 P0206: reported
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb:6 P0206: reported
-logic-eq/equivalence-selected-relation-variant-2.reject.prvb:11 P0312: stopped: P0225 on line 8
+logic-eq/equivalence-selected-relation-variant-2.reject.prvb:19 P0312: reported
 logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: wrong: reports P0312
 logic-eq/exact-disequality-variant-3.reject.prvb:10 P0312: reported
 logic-eq/exact-disequality-variant-4.reject.prvb:4 P0200: reported
@@ -576,6 +576,7 @@ machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/grant-write-half.reject.prvb:14 P0200: reported
+machine/heap-claim-for-nothing.reject.prvb:27 P0203: reported
 machine/offset-past-run.reject.prvb:24 P0312: reported
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0100 on line 5
@@ -701,8 +702,13 @@ ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
-ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
+ops-using/deed-gone-at-break.reject.prvb:37 P0316: stopped: P0200 on line 14
+ops-using/deed-gone-at-return.reject.prvb:36 P0316: stopped: P0200 on line 14
+ops-using/deed-gone-at-try.reject.prvb:37 P0316: stopped: P0200 on line 14
+ops-using/deed-gone-on-one-path.reject.prvb:35 P0311: stopped: P0200 on line 14
+ops-using/deed-hidden-in-struct.reject.prvb:17 P0316: reported
+ops-using/deed-of-outer-block.reject.prvb:38 P0316: stopped: P0200 on line 14
+ops-using/deed-same-type-outer.reject.prvb:41 P0316: stopped: P0200 on line 14
 ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
 ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
 ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
@@ -710,7 +716,7 @@ ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
 ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
-ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
+ops-using/using-deed-ended.reject.prvb:13 P0316: reported
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: this type
@@ -961,7 +967,7 @@ type-numeric/no-saturating-right.reject.prvb:5 P0203: reported
 type-numeric/no-saturating-shift.reject.prvb:5 P0203: reported
 type-numeric/optional-bound.reject.prvb:9 P0206: reported
 type-numeric/permission-field.reject.prvb:10 P0310: reported
-type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a value whose model the compiler does not compute
+type-numeric/pointer-identity.reject.prvb:8 P0312: not yet: a comparison of pointers' addresses in a proof
 type-numeric/pointer-order.reject.prvb:6 P0200: reported
 type-numeric/remainder-assignment.reject.prvb:7 P0312: reported
 type-numeric/remainder-min.reject.prvb:5 P0312: reported

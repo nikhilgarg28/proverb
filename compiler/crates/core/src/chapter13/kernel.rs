@@ -1461,7 +1461,7 @@ pub(super) fn block_definitions(p: &Program, d: &super::StaticDecl) -> Vec<Defin
     let field = |f: &str, r#type, value| Definition {
         name: block_field(&d.name, f),
         r#type,
-        value,
+        value: std::sync::Arc::new(value),
         opaque_body: true,
     };
     let address = |f: &str, a: &str| {
@@ -4628,6 +4628,7 @@ impl<'p> Kernel<'p> {
             if fuel > 0
                 && let Some(t) = k.program.traits.iter().find(|t| t.name == b.r#trait)
             {
+                // a super-dictionary is the trait's first slot
                 for n in &t.super_dicts {
                     if let Some(c) = slots.iter().position(|(_, c)| c.r#trait == n.r#trait) {
                         visit(k, slots, c, fuel - 1, out);

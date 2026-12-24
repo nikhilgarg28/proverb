@@ -1,0 +1,16 @@
+//~ question: May the block of an exclusive scope use its permission up and receive another?
+//~ spec: ops.using.deed, ops.using.exclusive
+//~ rfc: 0109
+
+use std::lifetime::{Alive, LendMut, Lifetime};
+
+fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
+
+fn ok(n: &mut u32) {
+    using<k> n.lend_mut() as mut r {
+        let went = relay<k>(true);
+        r.deref_mut() = 7u32;
+    }
+}
+
+fn main() {}

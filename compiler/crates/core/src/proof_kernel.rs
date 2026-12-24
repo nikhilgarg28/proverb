@@ -92,7 +92,8 @@ pub enum Term {
 pub struct Definition {
     pub name: String,
     pub r#type: Term,
-    pub value: Term,
+    /// Shared: a program, its checker and its library hold one copy.
+    pub value: Arc<Term>,
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
@@ -3372,7 +3373,8 @@ mod quotient_tests {
                 }),
                 body: Box::new(Term::Nat { value: "0".into() }),
             }),
-        };
+        }
+        .into();
         for d in &ds {
             k.admit(d).unwrap();
         }
@@ -3540,7 +3542,8 @@ mod let_tests {
                 value: Term::Lam {
                     domain: Box::new(c("Nat")),
                     body: Box::new(body),
-                },
+                }
+                .into(),
                 opaque_body,
             })
             .unwrap();
@@ -3590,7 +3593,7 @@ mod let_tests {
         k.admit(&Definition {
             name: "five".into(),
             r#type: c("Nat"),
-            value: Term::Nat { value: "5".into() },
+            value: Term::Nat { value: "5".into() }.into(),
             opaque_body: false,
         })
         .unwrap();
@@ -3817,7 +3820,7 @@ mod take_tests {
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
             r#type: Term::Sort { level: 0 },
-            value,
+            value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));

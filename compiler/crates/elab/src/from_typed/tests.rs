@@ -2781,7 +2781,7 @@ fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
@@ -2852,6 +2852,7 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
             )),
         })
         .unwrap()
+        .into()
     );
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let want = k::eq(
@@ -2878,7 +2879,9 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
         .expect("defined");
     assert_eq!(
         d.value,
-        c::tree::lower_closed(&c::tree::c("pow2", &[])).unwrap()
+        c::tree::lower_closed(&c::tree::c("pow2", &[]))
+            .unwrap()
+            .into()
     );
     let unknown = [logic_fn("app::mystery", Some("mystery"))];
     let e = elab_program(&env(&unknown), &unknown).unwrap_err();
@@ -3278,7 +3281,7 @@ fn a_logical_field_is_its_recursors_projection() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let made = k::app(k::c("app::Credits.mk", &[]), k::nat(4));
     let want = k::eq(
@@ -3363,7 +3366,7 @@ fn a_logic_match_is_the_recursor() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
@@ -3457,7 +3460,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
@@ -3671,7 +3674,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
 }
 
 /// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.
