@@ -1,0 +1,26 @@
+//~ exit 42
+// Each step names its result, which leaves an equation that `linear` solves
+// before it compares anything. The equations solved do not count toward its
+// limit on inequalities, so what a function can prove does not end after a
+// few steps.
+fn step(x: u32, y: u32) -> (r: u32) needs(@(x + y <= 100000)) gives(@(r === x + y)) { x + y }
+fn sums(a: u32, b: u32) -> (r: u32) needs(@(a <= 5), @(b <= 5)) gives(@(r <= 200)) {
+    let x1 = step(b, a);
+    let x2 = step(x1, b);
+    let x3 = step(x2, b);
+    let x4 = step(x3, a);
+    let x5 = step(x4, a);
+    let x6 = step(x5, b);
+    let x7 = step(x6, x1);
+    let x8 = step(x7, b);
+    let x9 = step(x8, a);
+    let x10 = step(x9, a);
+    let x11 = step(x10, a);
+    let x12 = step(x11, x10);
+    let x13 = step(x12, x10);
+    let x14 = step(x13, b);
+    let x15 = step(x14, a);
+    let x16 = step(x15, b);
+    x16
+}
+fn main() -> u32 { sums(1, 1).wrapping_add(2) }

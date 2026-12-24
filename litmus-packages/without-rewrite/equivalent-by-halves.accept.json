@@ -1,0 +1,12 @@
+{
+  "question": "Is `p` proved from `q` and `p <==> q`?",
+  "spec": [
+    "logic.eq.replace"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn moved(p: Prop, q: Prop, e: @(p <==> q), h: @q) -> @p { _ }\n"
+  }
+}

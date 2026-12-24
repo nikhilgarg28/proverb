@@ -1,139 +1,152 @@
 std/logical.prvb:
-  27:20 a: Nat
-  27:28 b: Nat
-  31:19 a: Nat
-  31:27 b: Nat
-  31:35 h: @(..)
+  29:20 a: Nat
+  29:28 b: Nat
+  33:19 a: Nat
+  33:27 b: Nat
+  33:35 h: @(..)
+  34:23 g: Goal
   37:20 a: Nat
   37:28 b: Nat
   37:36 c: Nat
   37:44 h1: @(..)
   37:59 h2: @(..)
-  46:20 a: Int
-  46:28 b: Int
-  50:19 a: Int
-  50:27 b: Int
-  50:35 h: @(..)
-  56:20 a: Int
-  56:28 b: Int
-  56:36 c: Int
-  56:44 h1: @(..)
-  56:59 h2: @(..)
+  38:23 g: Goal
+  43:20 a: Int
+  43:28 b: Int
+  47:19 a: Int
+  47:27 b: Int
+  47:35 h: @(..)
+  48:23 g: Goal
+  51:20 a: Int
+  51:28 b: Int
+  51:36 c: Int
+  51:44 h1: @(..)
+  51:59 h2: @(..)
+  52:23 g: Goal
+  57:20 a: bool
+  57:29 b: bool
+  61:19 a: bool
+  61:28 b: bool
+  61:37 h: @(..)
+  62:23 g: Goal
   65:20 a: bool
   65:29 b: bool
-  69:19 a: bool
-  69:28 b: bool
-  69:37 h: @(..)
-  75:20 a: bool
-  75:29 b: bool
-  75:38 c: bool
-  75:47 h1: @(..)
-  75:62 h2: @(..)
-  91:19 a: Nat
-  97:19 a: Int
-  103:19 a: bool
-  116:20 a: Nat
-  116:28 b: Nat
-  116:36 h: @(..)
-  122:20 a: Int
-  122:28 b: Int
-  122:36 h: @(..)
-  128:20 a: bool
-  128:29 b: bool
-  128:38 h: @(..)
-  135:47 h: @(..)
-  148:18 b: Nat
-  148:26 e: Nat
-  156:19 n: Nat
-  162:22 b: Int
-  162:30 e: Nat
-  172:21 x: Nat
-  172:29 y: Nat
-  172:37 m: Nat
-  180:26 x: Nat
-  180:34 y: Nat
-  180:42 m: Nat
-  180:50 none: @(..)
-  188:5 x: Nat
-  189:5 y: Nat
-  190:5 n: Nat
-  191:5 m: Nat
-  192:5 next: @(..)
-  193:5 before: @(..)
-  196:9 sum: @(..)
-  197:9 left: @(..)
-  198:9 right: @(..)
-  203:22 p: Nat
-  203:30 q: Nat
-  203:38 m: Nat
-  203:46 less: @(..)
-  207:25 p: Nat
-  207:33 q: Nat
-  207:41 d: Nat
-  207:49 m: Nat
-  207:57 by_d: @(..)
-  211:9 all: @(..)
-  212:9 rest: @(..)
-  213:9 one: @(..)
-  219:5 a: Nat
-  220:5 m: Nat
-  221:5 q: Nat
-  222:5 r: Nat
-  223:5 below: @(..)
-  224:5 sum: @(..)
-  226:9 parts: @(..)
-  227:9 less: @(..)
-  229:13 apart: @(..)
-  232:13 apart: @(..)
-  235:13 same: @(..)
-  236:13 times: @(..)
-  236:60 x: Nat
-  255:22 a: Nat
-  255:30 b: Nat
-  259:21 a: Nat
-  259:29 b: Nat
-  263:22 a: Nat
-  263:30 b: Nat
-  269:22 a: Nat
-  269:30 w: Nat
-  284:18 a: Nat
-  284:26 n: Nat
-  289:18 a: Nat
-  289:26 n: Nat
-  294:18 n: Nat
-  294:26 i: Nat
-  306:27 a: Int
-  306:35 w: Nat
-  429:59 a: A
-  434:20 a: Nat
-  440:20 a: Int
-  446:20 a: Nat
-  456:18 a: Nat
-  456:26 b: Nat
-  464:25 a: Nat
-  464:33 b: Nat
-  472:22 a: Nat
-  472:30 b: Nat
-  480:23 a: Nat
-  480:31 b: Nat
-  488:24 a: Nat
-  488:32 b: Nat
-  496:27 a: Nat
-  496:35 b: Nat
-  504:20 a: Nat
-  504:28 b: Nat
-  512:35 a: Nat
-  512:43 b: Nat
-  521:25 a: Nat
-  521:33 n: Nat
-  530:26 a: Nat
-  530:34 n: Nat
-  539:18 a: Int
-  539:26 b: Int
-  547:25 a: Int
-  547:33 b: Int
-  555:22 a: Int
-  555:30 b: Int
+  65:38 c: bool
+  65:47 h1: @(..)
+  65:62 h2: @(..)
+  66:23 g: Goal
+  78:19 a: Nat
+  84:19 a: Int
+  90:19 a: bool
+  103:20 a: Nat
+  103:28 b: Nat
+  103:36 h: @(..)
+  109:20 a: Int
+  109:28 b: Int
+  109:36 h: @(..)
+  115:20 a: bool
+  115:29 b: bool
+  115:38 h: @(..)
+  122:47 h: @(..)
+  135:18 b: Nat
+  135:26 e: Nat
+  143:19 n: Nat
+  149:22 b: Int
+  149:30 e: Nat
+  159:21 x: Nat
+  159:29 y: Nat
+  159:37 m: Nat
+  167:26 x: Nat
+  167:34 y: Nat
+  167:42 m: Nat
+  167:50 none: @(..)
+  170:19 g: Goal
+  174:5 x: Nat
+  175:5 y: Nat
+  176:5 n: Nat
+  177:5 m: Nat
+  178:5 next: @(..)
+  179:5 before: @(..)
+  181:9 sum: @(..)
+  182:9 left: @(..)
+  183:9 right: @(..)
+  184:19 g: Goal
+  188:22 p: Nat
+  188:30 q: Nat
+  188:38 m: Nat
+  188:46 less: @(..)
+  192:25 p: Nat
+  192:33 q: Nat
+  192:41 d: Nat
+  192:49 m: Nat
+  192:57 by_d: @(..)
+  195:9 all: @(..)
+  196:9 rest: @(..)
+  197:9 one: @(..)
+  198:19 g: Goal
+  203:5 a: Nat
+  204:5 m: Nat
+  205:5 q: Nat
+  206:5 r: Nat
+  207:5 below: @(..)
+  208:5 sum: @(..)
+  210:9 parts: @(..)
+  211:9 less: @(..)
+  213:13 apart: @(..)
+  216:13 apart: @(..)
+  219:13 same: @(..)
+  220:13 times: @(..)
+  220:60 x: Nat
+  239:22 a: Nat
+  239:30 b: Nat
+  243:21 a: Nat
+  243:29 b: Nat
+  247:22 a: Nat
+  247:30 b: Nat
+  253:22 a: Nat
+  253:30 w: Nat
+  268:18 a: Nat
+  268:26 n: Nat
+  273:18 a: Nat
+  273:26 n: Nat
+  278:18 n: Nat
+  278:26 i: Nat
+  290:27 a: Int
+  290:35 w: Nat
+  413:59 a: A
+  418:20 a: Nat
+  424:20 a: Int
+  430:20 a: Nat
+  440:18 a: Nat
+  440:26 b: Nat
+  448:25 a: Nat
+  448:33 b: Nat
+  456:22 a: Nat
+  456:30 b: Nat
+  464:23 a: Nat
+  464:31 b: Nat
+  472:24 a: Nat
+  472:32 b: Nat
+  480:27 a: Nat
+  480:35 b: Nat
+  488:20 a: Nat
+  488:28 b: Nat
+  496:35 a: Nat
+  496:43 b: Nat
+  505:25 a: Nat
+  505:33 n: Nat
+  514:26 a: Nat
+  514:34 n: Nat
+  523:18 a: Int
+  523:26 b: Int
+  531:25 a: Int
+  531:33 b: Int
+  539:22 a: Int
+  539:30 b: Int
+  547:23 a: Int
+  547:31 b: Int
+  555:24 a: Int
+  555:32 b: Int
   563:23 a: Int
   563:31 b: Int
   571:24 a: Int
@@ -6792,33 +6805,34 @@ std/iter/api.prvb:
   2513:9 w: @(..)
   2514:9 s: @(..)
 std/lifetime.prvb:
-  28:20 s: Snap<Ref<k, T>>
-  47:20 s: Snap<RefMut<k, T>>
-  63:19 a: Snap<Alive<k>>
-  63:34 b: Snap<Alive<k>>
-  72:16 self: Ref<k, T>
-  72:26 value: T
-  250:35 s: <Lending<T> as Model>::M
-  250:53 x: <Ref<k, T> as Model>::M
-  256:15 self: Lending<T>, held by `&`
-  256:25 k: Lifetime
-  256:38 x: Ref<a tuple component, T>
-  260:27 self: Lending<T>, held by `&`
-  260:39 alive: Alive<k>
-  273:35 s: <LendingMut<T> as Model>::M
-  273:53 x: <RefMut<k, T> as Model>::M
-  277:19 self: LendingMut<T>, held by `&mut`
-  277:29 k: Lifetime
-  277:42 x: RefMut<a tuple component, T>
-  281:31 self: LendingMut<T>, held by `&mut`
-  281:43 alive: Alive<k>
-  321:9 a: State
-  322:9 predicate: State -> Prop
-  323:9 empty: @(..)
-  324:9 live: @(..)
-  325:9 ended: @(..)
-  326:9 conflict: @(..)
-  329:13 arm: @(..)
+  29:20 s: Snap<Ref<k, T>>
+  48:20 s: Snap<RefMut<k, T>>
+  64:19 a: Snap<Alive<k>>
+  64:34 b: Snap<Alive<k>>
+  73:16 self: Ref<k, T>
+  73:26 value: T
+  251:35 s: <Lending<T> as Model>::M
+  251:53 x: <Ref<k, T> as Model>::M
+  257:15 self: Lending<T>, held by `&`
+  257:25 k: Lifetime
+  257:38 x: Ref<a tuple component, T>
+  261:27 self: Lending<T>, held by `&`
+  261:39 alive: Alive<k>
+  274:35 s: <LendingMut<T> as Model>::M
+  274:53 x: <RefMut<k, T> as Model>::M
+  278:19 self: LendingMut<T>, held by `&mut`
+  278:29 k: Lifetime
+  278:42 x: RefMut<a tuple component, T>
+  282:31 self: LendingMut<T>, held by `&mut`
+  282:43 alive: Alive<k>
+  322:9 a: State
+  323:9 predicate: State -> Prop
+  324:9 empty: @(..)
+  325:9 live: @(..)
+  326:9 ended: @(..)
+  327:9 conflict: @(..)
+  330:13 arm: @(..)
+  331:31 g: Goal
   333:13 arm: @(..)
   337:13 arm: @(..)
   341:13 arm: @(..)
