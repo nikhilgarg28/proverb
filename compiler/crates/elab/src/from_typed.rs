@@ -1008,7 +1008,13 @@ impl Env {
                     env.bound_traits
                         .insert(path.to_string(), bound_traits(&f.type_params));
                 }
-                t::DeclKind::Impl(i) if i.type_params.iter().any(|q| !q.bounds.is_empty()) => {
+                // An inherent implementation goes by its type's path, which
+                // names the type's own bounds; each member carries the
+                // implementation's.
+                t::DeclKind::Impl(i)
+                    if i.r#trait.is_some()
+                        && i.type_params.iter().any(|q| !q.bounds.is_empty()) =>
+                {
                     env.bound_traits
                         .insert(path.to_string(), bound_traits(&i.type_params));
                 }
