@@ -272,8 +272,6 @@ pub enum Cause {
     /// A hole left to search, identified within its body, that no proof
     /// was found for.
     Hole(u32),
-    /// The holes of one term, which search did not fill together.
-    Holes(Vec<u32>),
     IndexProof,
     RangeProof,
     ArithmeticProof {
@@ -303,11 +301,34 @@ pub struct CoreError {
     pub detail: String,
     #[serde(skip)]
     pub cause: Option<Cause>,
-    /// Why elaboration's search found no proof, in the program's words,
-    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
-    /// outside equality and the comparison with the model.
+    /// Why elaboration's search found no proof, for the diagnostic only.
+    /// Like `cause`, outside equality and the comparison with the model.
     #[serde(skip)]
-    pub why: Option<Box<String>>,
+    pub why: Option<Box<Why>>,
+}
+
+/// Why elaboration's search found no proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// In the program's words (`logic.hole.linear.fail`).
+    Note(Box<str>),
+    /// What a strategy was left with, or why it stopped.
+    Strategy(Box<Unfound>),
+    /// The compiler broke a rule of its own.
+    Broken(Box<str>),
+}
+
+/// The diagnostic of a strategy that found no proof
+/// (`logic.strategy.run`), placed at the strategy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfound {
+    /// The hole the strategy was to fill.
+    pub hole: u32,
+    pub code: u16,
+    pub message: String,
+    pub label: String,
+    pub notes: Vec<String>,
+    pub help: String,
 }
 
 // Equality is equality of the four model fields, including the exact
