@@ -14,7 +14,7 @@ fn cycle<S: Charter, K: Corp<Stake = S>, a: Loc, n: Nat, al: Nat, from: AllocId>
 ) -> Fresh<a, n, al, from>
     needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.addr().blk, x)))
 {
-    let (born, claim) = adopt<S, K>(a, n, al, from, x, f);
+    let (born, claim, _start) = adopt<S, K>(a, n, al, from, x, f);
     release(born, claim)
 }
 
