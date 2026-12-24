@@ -24,7 +24,7 @@ these choices.
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
 | T9 | Whether a call of `transmute` writes both types | Yes: `transmute<u32, f32>(n)` | open |
 | T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
-| T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | open |
+| T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
 
 ## What earlier decisions settle
 
@@ -149,3 +149,7 @@ What followed in the text:
   nothing. `InlineBlock::new`, its first user, asks for a proof of the alignment.
 - P0296 is the one code for a `repr` that does not fit its declaration, for `align`
   too. Tags have P0298, `offset_of!` has P0329, and the derives keep P0297.
+
+### 2026-12-24 05:56Z, the owner on T11
+A program with a struct such as `Block<4096, 100>` is not built. The other answer
+was to ignore the `align`, as PR 600 did first.

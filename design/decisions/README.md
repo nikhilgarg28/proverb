@@ -13,6 +13,7 @@ when it is out of date.
 | [`repr(align(N))` takes a `const` parameter as well as a number](align-takes-a-const-parameter.md) | 2026-12-24 03:43Z | `layout.repr.align` | — |
 | [`repr(align(N))` is in the language and `repr(packed)` is not](align-yes-packed-no.md) | 2026-12-23 16:42Z | `layout.repr.align` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
+| [A program with a struct whose `align` parameter is no power of two is not built](an-align-that-is-no-power-of-two-is-not-built.md) | 2026-12-24 05:56Z | `layout.repr.align` | — |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |

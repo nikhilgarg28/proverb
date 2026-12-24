@@ -21,7 +21,7 @@ owner chose on 2026-12-23 and which RFC 0112, now accepted, specifies.
 PR 600, a draft, builds its `align(..)` with `const` parameters, for a block of bytes
 with a size and an alignment. Nothing else in it has been built or run. Its choices are
 T1 to T11 in the issue. The text below takes the owner's answers, and the
-recommended ones to T9 and T11, which are open. The rules are in
+recommended one to T9, which is open. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -405,7 +405,7 @@ A const parameter can be given a number that is no alignment, as in
 `Block<4096, 100>`. A layout has to be defined there too, since a proof may name the
 type. A proof sees the struct as if it had no `align`, and a program that has
 such a type at run time is not built, as with a type over the size limit.
-(Choice T11, open.) So generic code cannot claim that a `Block<N, A>` is
+So generic code cannot claim that a `Block<N, A>` is
 aligned to `A` without a proof that `A` is a power of two. The derive of
 `IntoBytes` refuses a struct with a const parameter in `align`, since the bytes
 after the last field depend on it.
@@ -534,8 +534,7 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T9, whether a call writes both types, and T11, what an `align` does for a const
-parameter that is not a power of two, are open in
+T9, whether a call writes both types, is open in
 [the issue](../../issues/repr-and-transmute.md). The others are settled.
 The build, in order:
 
