@@ -1,0 +1,25 @@
+//~ question: Is what is known of a struct's field still known after a loop that writes only another field?
+//~ spec: logic.version, elab.join, core.check.join, core.check.loop
+//~ rfc: 0125
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn sweep(p: &mut Point, n: u32) needs(@(p.y === 1)) gives(@(final!(p).y === 1)) {
+    let mut i: u32 = 0;
+    while i < n {
+        prove!(p.y === 1);
+        p.x = i;
+        i = i + 1;
+    }
+}
+
+fn main() -> u32 {
+    let mut p = Point { x: 0, y: 1 };
+    sweep(&mut p, 4);
+    if p.y == 1 { p.x } else { 99 }
+}
+
+//~ run: main() => 3
