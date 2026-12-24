@@ -23,11 +23,12 @@ use super::super::linear::prove_id as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each, eq_at,
-    eq_parts, head, head_const, is_const, konst, lets, negation, occurs, pi, plain_parts, spine,
-    tm,
+    eq_parts, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine, tm,
 };
 use super::run::{Machine, R};
-use super::term::{Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced};
+use super::term::{
+    Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
+};
 use super::{Equation, Fact, Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
@@ -907,7 +908,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         let body = instantiate(self.st(), body, var);
         let h = self.quick(&inner, body)?;
         let st = self.st();
-        let h = lets(st, h, &inner.defs)?;
+        let h = within(st, h, &inner.defs)?;
         let h = bind_var(st, h, &x)?;
         Some(mk::lam(st, domain, h))
     }
@@ -1222,7 +1223,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let st = self.st();
             let p = bind_var(st, p, &x)?;
             let p = mk::lam(st, domain, p);
-            return lets(st, p, &defs);
+            return within(st, p, &defs);
         }
         if let Some([x, y]) = args_of(self.st(), goal, "And") {
             let hx = self.prove(b.clone(), x, depth)?;
@@ -1237,11 +1238,11 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             let back = self.substitute(&mut b, goal, &e)?;
             let p = self.prove(b, back.result, depth)?;
             let p = e.backward(self.st(), back, p);
-            return lets(self.st(), p, &outer);
+            return within(self.st(), p, &outer);
         }
         let proof = self.atomic(&mut b, goal, depth)?;
-        let proof = lets(self.st(), proof, &b.defs)?;
-        lets(self.st(), proof, &outer)
+        let proof = within(self.st(), proof, &b.defs)?;
+        within(self.st(), proof, &outer)
     }
 
     /// Where the sides of `goal` differ, and the types there, if both are

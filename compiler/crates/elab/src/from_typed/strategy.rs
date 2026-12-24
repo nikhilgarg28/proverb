@@ -36,12 +36,12 @@ use c::TmTree as Tree;
 use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
     Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const,
-    konst, lets, occurs, pi, spine, tm,
+    konst, occurs, pi, spine, tm,
 };
 use super::{holes, linear, trees};
 use opening::{Constructors, Defined};
 use run::{List, Machine, R, Stop, Thunk, Value};
-use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced};
+use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced, within};
 
 /// The names of the locals that steps add, `$s12`.
 const NEW: &str = "$s";
@@ -359,8 +359,9 @@ pub(super) fn prove(
         Some((mk::as_var(st, local)?.to_string(), name.to_string()))
     });
     let names = names.collect();
+    let l = Rc::new(l.to_vec());
     let mut host = Host {
-        logic: Logic::new(k, st),
+        logic: Logic::new(k, st, l.clone()),
         hole: id,
         search,
         within,
@@ -402,8 +403,7 @@ pub(super) fn prove(
 
 impl Host<'_, '_> {
     /// The goal that is due.
-    fn due(&mut self, l: &[(String, c::LogicalTy)], want: Tm) -> GoalId {
-        let l = Rc::new(l.to_vec());
+    fn due(&mut self, l: Rc<Context>, want: Tm) -> GoalId {
         for (_, ty) in l.iter() {
             if let Some(p) = prop_of(ty) {
                 self.weight += self.logic.size(p);
@@ -421,8 +421,14 @@ impl Host<'_, '_> {
     /// The proof that `strategy` finds of the goal `due`.
     fn found(&mut self, due: GoalId, strategy: Tm) -> Result<Tm, Option<Stop>> {
         let l = self.goals[due.0].l.clone();
-        let ty = self.logic.type_of(&l, strategy);
-        let Some((domain, _)) = ty.and_then(|(ty, _)| pi(self.logic.st, ty)) else {
+        let domain = match self.logic.st.tm_view(strategy) {
+            View::Lam { domain, .. } => Some(domain),
+            _ => {
+                let ty = self.logic.type_of(&l, strategy);
+                ty.and_then(|(ty, _)| Some(pi(self.logic.st, ty)?.0))
+            }
+        };
+        let Some(domain) = domain else {
             return Err(Some(Stop::Broken("a strategy that is no function")));
         };
         self.module = match mk::as_const(self.logic.st, domain) {
@@ -641,7 +647,7 @@ impl Host<'_, '_> {
                     goal = *of;
                 }
                 From::Known { of, facts } => {
-                    proof = lets(st, proof, facts).ok_or(Stop::Broken("a proof of this form"))?;
+                    proof = within(st, proof, facts).ok_or(Stop::Broken("a proof of this form"))?;
                     goal = *of;
                 }
             }
@@ -739,7 +745,6 @@ impl Host<'_, '_> {
         let broken = || Stop::Broken("a name that gives nothing");
         let given = *self.given.get(name).ok_or_else(broken)?;
         let (path, args) = mk::spine(self.logic.st, given);
-        let none = vec![];
         let gives = if let &[proof, arity, recursive] = args.as_slice() {
             let number = |t| match self.logic.st.tm_view(t) {
                 View::Nat { n } => self.logic.st.name(n).parse().ok(),
@@ -748,19 +753,20 @@ impl Host<'_, '_> {
             let numbers = number(arity).zip(number(recursive));
             let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
             let opens = if is_const(self.logic.st, proof, "Eq.refl") {
-                let name = mk::as_const(self.logic.st, path).ok_or_else(broken)?;
-                let value = self.value_of(&name.to_string()).ok_or_else(broken)?;
+                let name = mk::as_const(self.logic.st, path).map(str::to_string);
+                let value = self.value_of(&name.ok_or_else(broken)?);
+                let value = value.ok_or_else(broken)?;
                 let recursive = recursive != 0;
                 Some(Opening::Body { value, recursive })
             } else {
                 // a fn with a measure may be without its equation
-                let states = self.logic.type_of(&none, proof);
-                states.and_then(|(states, _)| self.states(path, arity, proof, states))
+                let states = self.logic.declared(proof);
+                states.and_then(|states| self.states(path, arity, proof, states))
             };
             Gives::Definition { path, arity, opens }
         } else {
-            let states = self.logic.type_of(&none, path);
-            Gives::Lemma(self.rule(path, states.ok_or_else(broken)?.0))
+            let states = self.logic.declared(path).ok_or_else(broken)?;
+            Gives::Lemma(self.rule(path, states))
         };
         let gives = Rc::new(gives);
         self.gives[name] = Some(gives.clone());
@@ -812,7 +818,7 @@ impl Host<'_, '_> {
         while let Some((ty, body)) = pi(self.logic.st, states) {
             let x = self.fresh();
             let var = mk::var(self.logic.st, &x);
-            let premise = self.logic.is_prop(&l, ty);
+            let premise = self.logic.is_prop_under(&l, ty);
             states = instantiate(self.logic.st, body, var);
             l.push((x, prop(ty)));
             binders.push(Binder { var, ty, premise });

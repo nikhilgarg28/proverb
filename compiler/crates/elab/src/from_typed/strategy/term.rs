@@ -9,10 +9,10 @@ use proverb_core::chapter13::terms::{Terms, View, instantiate, is_tm, map_free, 
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
 
-use super::super::search::{has_type, prop};
+use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
-    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, occurs,
-    spine, tm, under,
+    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, lets,
+    occurs, spine, tm, under,
 };
 use super::Equation;
 use super::opening::Constructors;
@@ -62,6 +62,9 @@ struct Params {
     /// Which have a type that one before them is: whether that is a
     /// proposition is for each call to say.
     any: Vec<bool>,
+    /// Whether the constant is a proposition at them all, where its type
+    /// says so.
+    makes_prop: Option<bool>,
 }
 
 /// The kernel's questions as a run asks them, and the answers that hold
@@ -69,6 +72,10 @@ struct Params {
 pub(super) struct Logic<'a, 'p> {
     pub k: &'a c::kernel::Kernel<'p>,
     pub st: &'a mut Store,
+    /// The context of the proof, which the others extend. What holds in any
+    /// context is asked in this one, since the kernel keeps what it read of
+    /// a context for as long as the next question is in a wider one.
+    base: Rc<Context>,
     params: FxMap<Sym, Rc<Params>>,
     /// Those of each type `T` asked for, by `T` or by `T.rec`.
     constructors: FxMap<Sym, Option<Rc<Constructors>>>,
@@ -97,6 +104,35 @@ pub(super) fn replaced(st: &mut Store, t: Tm, set: &[(Tm, Tm)]) -> Tm {
     };
     let set: Vec<(Sym, Tm)> = set.iter().filter_map(of).collect();
     subst(st, t, &set)
+}
+
+/// `proof` in the scope of those of `defs` that it needs, as [`lets`]. A
+/// strategy names all that it learns, and a proof uses little of it, while
+/// the kernel checks every definition around a proof.
+pub(super) fn within(st: &mut Store, proof: Tm, defs: &[(String, Tm, Tm)]) -> Option<Tm> {
+    fn read(st: &Store, t: Id, seen: &mut FxMap<Id, ()>, named: &mut FxMap<Sym, ()>) {
+        if !st.info(t).has_var() || seen.insert(t, ()).is_some() {
+            return;
+        }
+        if is_tm(st, t)
+            && let View::Var { x } = st.tm_view(t.into())
+        {
+            named.insert(x, ());
+        }
+        st.children(t, &mut |part| read(st, part, seen, named));
+    }
+    let (mut seen, mut named) = (FxMap::default(), FxMap::default());
+    read(st, proof.0, &mut seen, &mut named);
+    let mut needed = vec![];
+    for def in defs.iter().rev() {
+        if named.contains_key(&st.sym(&def.0)) {
+            read(st, def.1.0, &mut seen, &mut named);
+            read(st, def.2.0, &mut seen, &mut named);
+            needed.push(def.clone());
+        }
+    }
+    needed.reverse();
+    lets(st, proof, &needed)
 }
 
 /// How many arguments `t` is applied to.
@@ -132,10 +168,11 @@ pub(super) fn conditional(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
 }
 
 impl<'a, 'p> Logic<'a, 'p> {
-    pub fn new(k: &'a c::kernel::Kernel<'p>, st: &'a mut Store) -> Self {
+    pub fn new(k: &'a c::kernel::Kernel<'p>, st: &'a mut Store, base: Rc<Context>) -> Self {
         Self {
             k,
             st,
+            base,
             params: FxMap::default(),
             constructors: FxMap::default(),
             written: FxMap::default(),
@@ -179,19 +216,57 @@ impl<'a, 'p> Logic<'a, 'p> {
         has_type(self.k, self.st, l, t, &prop(ty))
     }
 
+    /// The type of `f`, which has no variables.
+    pub fn declared(&mut self, f: Tm) -> Option<Tm> {
+        let (ty, _) = self.k.type_of(self.st, &self.base, &f)?;
+        Some(ty)
+    }
+
+    /// Whether the type `p` is a proposition.
     pub fn is_prop(&mut self, l: &Context, p: Tm) -> bool {
+        self.reads_as_prop(l, p).unwrap_or_else(|| {
+            let sort = mk::sort(self.st, 0);
+            self.has_type(l, p, sort)
+        })
+    }
+
+    /// [`Self::is_prop`] of a type over the binders `own` alone.
+    pub fn is_prop_under(&mut self, own: &Context, p: Tm) -> bool {
+        self.reads_as_prop(own, p).unwrap_or_else(|| {
+            let l = self.base.iter().chain(own).cloned().collect();
+            let sort = mk::sort(self.st, 0);
+            self.has_type(&l, p, sort)
+        })
+    }
+
+    /// Whether `p` is a proposition, where the way it is written tells.
+    fn reads_as_prop(&mut self, l: &Context, p: Tm) -> Option<bool> {
         match self.st.tm_view(p) {
-            View::IsBool { .. } => return true,
-            View::Sort { .. } => return false,
+            View::IsBool { .. } => return Some(true),
+            View::Sort { .. } => return Some(false),
+            View::Pi { body, .. } => return self.reads_as_prop(l, body),
             _ => {}
         }
-        match head_const(self.st, p) {
-            Some("And" | "Or" | "Eq" | "False" | "True" | "Nat.le") => true,
-            Some("Nat" | "Bool" | "Int") => false,
-            _ => {
-                let sort = mk::sort(self.st, 0);
-                self.has_type(l, p, sort)
+        let f = head(self.st, p);
+        match self.st.tm_view(f) {
+            View::Const { name, levels } => {
+                // the type of one at several universes is that of each use
+                if !self.st.items(levels).is_empty() && self.st.name(name) != "Eq" {
+                    return None;
+                }
+                let params = self.params(f, name);
+                let whole = arity(self.st, p) == params.names.len();
+                params.makes_prop.filter(|_| whole)
             }
+            View::Var { x } if f == p => {
+                let x = self.st.name(x);
+                let (_, ty) = l.iter().rev().find(|(y, _)| y == x)?;
+                match self.st.tm_view(prop_of(ty)?) {
+                    View::Sort { u } => Some(u == 0),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -207,15 +282,16 @@ impl<'a, 'p> Logic<'a, 'p> {
             proofs: vec![],
             names: vec![],
             any: vec![],
+            makes_prop: None,
         };
-        let mut ty = self.type_of(&l, f).map(|(ty, _)| ty);
+        let mut ty = self.declared(f);
         while let Some(View::Pi { domain, body }) = ty.map(|ty| self.st.tm_view(ty)) {
             let witness = head_const(self.st, domain).is_some_and(|h| h.ends_with(".interface"));
             let of_types = matches!(self.st.tm_view(domain), View::Sort { u } if u > 0);
             if params.hidden == l.len() && (witness || of_types) {
                 params.hidden += 1;
             }
-            params.proofs.push(self.is_prop(&l, domain));
+            params.proofs.push(self.is_prop_under(&l, domain));
             let names = (0..vars.len()).filter(|i| occurs(self.st, vars[*i], domain));
             params.names.push(names.collect());
             let of = head(self.st, domain);
@@ -227,6 +303,9 @@ impl<'a, 'p> Logic<'a, 'p> {
             ty = Some(instantiate(self.st, body, var));
             l.push((x, prop(domain)));
             vars.push(var);
+        }
+        if let Some(View::Sort { u }) = ty.map(|ty| self.st.tm_view(ty)) {
+            params.makes_prop = Some(u == 0);
         }
         let params = Rc::new(params);
         self.params.insert(name, params.clone());
