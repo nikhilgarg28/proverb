@@ -129,3 +129,17 @@ review:
 | Values of run-time code in an error | A value that the program does not name there is shown as what it is defined as, or as `_`: `xs[_] < 10`. A fact that says nothing of a named value is left out. Naming the variable that holds the value (`xs[i] < 10`) is still to build |
 | A proof in a term, such as that `i` is in range in `xs[i]` | Which proof it is does not matter to any step. Where a step replaces `i`, the proof goes along |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
+
+### 2026-12-24, converting the compiler's test programs
+
+Still to build: a strategy as an argument of a proof. `logic.prove.due` lets
+`prove!(_) by f` stand wherever a hole may, but the type checker refuses it
+there with P0270, "no proof is due here":
+
+```proverb
+fn f(h: @(forall |i: Nat| i < 5 ==> i < 9)) {
+    let k: @(3 < 9) = h(3, prove!(_) by linear);
+}
+```
+
+`h(3, _)` works. Until this does, bind the premise with `let` first.
