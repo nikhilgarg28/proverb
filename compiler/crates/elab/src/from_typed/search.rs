@@ -2664,9 +2664,6 @@ fn moved_along(
     for _ in 0..eqs.len() {
         let mut again = false;
         for e in eqs {
-            if let Some((k, l)) = k {
-                t = respelled(k, st, l, t, e.t);
-            }
             let Some((at, body)) = moved_once(st, t, e) else {
                 continue;
             };
@@ -2762,8 +2759,7 @@ fn read_along(
     // the goal, moved along every equation it names
     let mut back = vec![];
     for e in eqs {
-        let g = respelled(k, st, l, goal, e.t);
-        if let Some((at, body)) = moved_once(st, g, e) {
+        if let Some((at, body)) = moved_once(st, goal, e) {
             back.push((*e, body));
             goal = at;
         }
@@ -2779,37 +2775,9 @@ fn read_along(
     })
 }
 
-/// `t` with the model `call` of a value written one way. A generic
-/// contract maps an enum's payloads with explicit cases, which at a
-/// concrete call are the caller's structural model by conversion.
-fn respelled(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    mut t: Tm,
-    call: Tm,
-) -> Tm {
-    let Some(value) = modeled(st, call) else {
-        return t;
-    };
-    let mut others: Vec<Tm> = vec![];
-    any(st, t, &mut |u| {
-        if modeled(st, u) == Some(value) && u != call && !has_loose(st, u) {
-            others.push(u);
-        }
-        false
-    });
-    for u in others {
-        if same(k, st, l, u, call) {
-            t = rewrite_term(st, t, u, call).unwrap_or(t);
-        }
-    }
-    t
-}
-
 /// The run-time value whose model `t` is: `v` of `M[v]`, written as a
 /// model or as the cases that map its payload.
-fn modeled(st: &Store, t: Tm) -> Option<Tm> {
+pub(super) fn modeled(st: &Store, t: Tm) -> Option<Tm> {
     match st.tm_view(t) {
         View::Model { t, .. } | View::Cases { t, .. } => Some(t),
         _ => None,

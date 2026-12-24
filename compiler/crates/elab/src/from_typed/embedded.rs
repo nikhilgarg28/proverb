@@ -1,5 +1,5 @@
-//! The large proofs inside the facts of a scope, set aside while a hole is
-//! searched for.
+//! The scope of a hole as the search for it reads it: its large proofs set
+//! aside, and the model of a value written one way.
 //!
 //! A value can have a proof as a part: the value of `xs[i]` is
 //! `List.get xs i h`, with the proof `h` that `i` is in range, and every
@@ -9,17 +9,26 @@
 //! and the kernel takes two proofs of one proposition as the same, so in the
 //! scope that is searched each such proof is a variable. The proof that is found then has
 //! the ones it uses as local definitions.
+//!
+//! The model of one value can also be written in more than one way. The
+//! contract of a generic function writes that of an `Option<R>` as cases,
+//! each with the model of `R` that its caller gives, and at `Option<u32>`
+//! only conversion tells that this is what the caller itself writes. The
+//! steps of the search look for a term as it is written, so each model
+//! stands in the searched scope as the scope writes it first.
 
+use super::search::{modeled, same};
 use super::term::{Tm, head_const, lets};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{self, ShapeView, Terms, View};
+use proverb_core::chapter13::terms::{self, ShapeView, Terms, TmId, View};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Id, Store, tag};
 
 /// A proof of no more than this many nodes stays where it is.
 const LARGE: usize = 64;
 
-/// A scope and a goal in which each large proof is a variable.
+/// A scope and a goal in which each large proof is a variable and each model
+/// is written one way.
 pub(super) struct SetAside {
     pub(super) scope: Vec<(String, c::LogicalTy)>,
     pub(super) goal: c::LogicalTy,
@@ -29,8 +38,8 @@ pub(super) struct SetAside {
 }
 
 impl SetAside {
-    /// The scope `l` and the goal `a` with their large proofs set aside;
-    /// `None` where there are none.
+    /// The scope `l` and the goal `a` with their large proofs set aside and
+    /// their models written one way; `None` where that changes nothing.
     pub(super) fn of(
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
@@ -41,9 +50,15 @@ impl SetAside {
             k,
             l,
             sizes: FxMap::default(),
+            models: FxMap::default(),
+            first: FxMap::default(),
             read: FxMap::default(),
             proofs: vec![],
         };
+        for a in l.iter().map(|(_, b)| b).chain([a]) {
+            walk.measure(st, a);
+        }
+        walk.compare_models(st);
         let mut scope = Vec::with_capacity(l.len());
         for (x, b) in l {
             let before = walk.proofs.len();
@@ -54,7 +69,7 @@ impl SetAside {
         let before = walk.proofs.len();
         let goal = walk.entry(st, a);
         walk.declare(st, before, &mut scope);
-        (!walk.proofs.is_empty()).then_some(SetAside {
+        (!walk.proofs.is_empty() || !walk.first.is_empty()).then_some(SetAside {
             scope,
             goal,
             proofs: walk.proofs,
@@ -72,7 +87,12 @@ struct Walk<'a, 'k> {
     l: &'a [(String, c::LogicalTy)],
     /// The nodes of a term as a tree.
     sizes: FxMap<Id, usize>,
-    /// A term with its proofs set aside.
+    /// Each value whose model the scope or the goal has, with the ways it is
+    /// written there, in order.
+    models: FxMap<Tm, Vec<Tm>>,
+    /// A model that is not as the scope writes it first, with that one.
+    first: FxMap<Tm, Tm>,
+    /// A term as it stands in the searched scope.
     read: FxMap<Tm, Tm>,
     proofs: Vec<(String, Tm, Tm)>,
 }
@@ -99,9 +119,47 @@ impl Walk<'_, '_> {
         }
     }
 
+    fn measure(&mut self, st: &Store, a: &c::LogicalTy) {
+        match a {
+            c::LogicalTy::Ty { r#type } => {
+                self.size(st, r#type.0);
+            }
+            c::LogicalTy::Defined { r#type, value } => {
+                self.measure(st, r#type);
+                self.size(st, value.0);
+            }
+            c::LogicalTy::Snap { .. } | c::LogicalTy::None => {}
+        }
+    }
+
+    /// Finds the models that are written in more than one way. Of all the
+    /// terms with cases on one value, only those with a type of one name are
+    /// compared: a test for a variant is a `Bool`, and no model of the enum.
+    fn compare_models(&mut self, st: &mut Store) {
+        for ways in std::mem::take(&mut self.models).into_values() {
+            for (i, &t) in ways.iter().enumerate().skip(1) {
+                let first = ways[..i].iter().copied().find(|&u| {
+                    !self.first.contains_key(&u)
+                        && model_type(st, u) == model_type(st, t)
+                        && same(self.k, st, self.l, u, t)
+                });
+                if let Some(first) = first {
+                    self.first.insert(t, first);
+                }
+            }
+        }
+    }
+
+    /// The nodes of `id`. The first time, its models are noted.
     fn size(&mut self, st: &Store, id: Id) -> usize {
         if let Some(n) = self.sizes.get(&id) {
             return *n;
+        }
+        if matches!(st.node(id).tag, tag::MODEL | tag::CASES)
+            && st.info(id).closed()
+            && let Some(value) = modeled(st, TmId(id))
+        {
+            self.models.entry(value).or_default().push(TmId(id));
         }
         let mut n = 1usize;
         st.children(id, &mut |x| n = n.saturating_add(self.size(st, x)));
@@ -109,13 +167,19 @@ impl Walk<'_, '_> {
         n
     }
 
-    /// `t` with its large proofs set aside.
+    /// `t` with its large proofs set aside and its models as they are
+    /// written first.
     fn term(&mut self, st: &mut Store, t: Tm) -> Tm {
-        if self.size(st, t.0) <= LARGE {
+        if self.size(st, t.0) <= LARGE && self.first.is_empty() {
             return t;
         }
         if let Some(u) = self.read.get(&t) {
             return *u;
+        }
+        if let Some(&first) = self.first.get(&t) {
+            let out = self.term(st, first);
+            self.read.insert(t, out);
+            return out;
         }
         let out = match st.tm_view(t) {
             View::App { f, a } => {
@@ -141,7 +205,7 @@ impl Walk<'_, '_> {
     /// match in logic by that argument.
     fn argument(&mut self, st: &mut Store, t: Tm) -> Tm {
         if self.size(st, t.0) <= LARGE {
-            return t;
+            return self.term(st, t);
         }
         if let Some(u) = self.read.get(&t) {
             return *u;
@@ -170,6 +234,19 @@ impl Walk<'_, '_> {
         self.read.insert(t, u);
         u
     }
+}
+
+/// The name of the type of a model, as the model gives it.
+fn model_type(st: &Store, t: Tm) -> Option<&str> {
+    let of = match st.tm_view(t) {
+        View::Model { r, .. } => r,
+        View::Cases { r, .. } => match st.tm_view(r) {
+            View::Lam { body, .. } => body,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    head_const(st, of)
 }
 
 #[cfg(test)]
