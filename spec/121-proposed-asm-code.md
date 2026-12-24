@@ -13,25 +13,23 @@ instruction.
 ## Syntax
 
 r[syntax.asm]
-`asm` is a keyword. It begins a block, and it stands before `fn`:
+`asm` is a keyword. After it stands the name of an architecture, and then a block, `if`, or `fn`:
 
 ```
-asm-block   = `asm` `{` statement* expr? part* `}`
+asm-block   = asm-arm (`else` asm-arm)* (`else` block)?
+asm-arm     = `asm` name (`if` condition)? `{` statement* expr? part* `}`
 part        = lifetime parameters? needs? block
             | lifetime `[` name `]` parameters? needs? `=` `[` target,* `]` `;`
 jump        = `jump` lifetime (`[` expr `]`)? args? hints? (`using` expr)? `;`
 target      = lifetime args? hints?
-function    = (`trusted` string)? (`logic` | `extern` | `asm`)? `fn` ..
+function    = (`trusted` string)? (`logic` | `extern` | `asm` name)? `fn` ..
 ```
 
 Here `parameters` and `args` are lists in parentheses, and `hints` is a list after `#`
 (`syntax.expr.call`). The body of an `asm fn` may have parts too. An `asm` block is an expression
-wherever a block is one, and needs no `;` as a statement. It runs, so it is an error in logical
+wherever an `if` is one, and needs no `;` as a statement. It runs, so it is an error in logical
 code. An `asm fn` is declared where a function is, but not in a trait or an `impl`. `jump` is a
 keyword in asm code only.
-
-Inside an `asm` block `cpu` is the registers (`asm.cpu`), whatever else has that
-name, and declaring it there is an error. Elsewhere it is an ordinary name.
 
 ## What asm code contains
 
@@ -65,50 +63,57 @@ value. `gives` and kept bindings of a loop mean what they do in ordinary code.
 ## The architecture
 
 r[asm.arch]
-`std::arch` has one module for each architecture: `std::arch::x86_64`, and
-`std::arch::aarch64` for little-endian targets. It declares the
-registers and their types, the instructions, and the logic fns that their
-contracts use. Its general registers are 8 bytes wide, as `usize` is. The module exists only in a
-build whose target has that architecture. In a build for any other target an `asm` block or
-an `asm fn` is an error.
+`std::arch` has one module for each architecture that asm code can name: `x86_64`, and `aarch64`
+for little-endian targets. It declares the registers and their types, the instructions, and the
+logic fns that their contracts use. Its general registers are 8 bytes wide, as `usize` is. The
+module exists only in a build for that architecture.
 
-In asm code and in the signature of an `asm fn`, a name that is not found otherwise
-(`mod.names.lookup`) is looked up in the module of the build's architecture, and after it in
-`std::arch`. So asm code needs no `use` for instructions and register types. There `Set` and `Unset`
-alone are the variants of the register or the `Mem` that is written or compared. A declaration of
-the program comes first, as always, so a new instruction in `std` never changes a program. A path
-names an instruction that such a declaration hides. Asm code cannot call an ordinary function that
-runs, so the name of a call there passes over one: a function `add` of the program hides nothing.
+In a build for one architecture the arms and the `asm fn`s of every other are left out, as by
+`#[cfg(target_arch = "..")]` (`cfg.placement`). What is left of an `asm` block means an `if` chain:
 
-Code for one architecture is selected with `#[cfg(target_arch = "..")]`, as other
-declarations and statements are. Without it, it is refused in other builds at the first name
-that they lack.
+```
+asm x86_64 if has_avx2() { A } else asm x86_64 { B } else asm aarch64 { C } else { D }
+if has_avx2() { A } else { B }                          // on x86-64
+{ C }                                                   // on aarch64
+{ D }                                                   // elsewhere
+```
+
+A condition is ordinary code, and gives its facts as that of an `if` does. If nothing is left, the
+program is refused, and the error names the block and the architecture that has no version. An arm
+after one of the same architecture without an `if` is an error. So is the name of an architecture
+that `std::arch` lacks.
+
+In asm code, in the condition of an arm and in the signature of an `asm fn`, a name that is not
+found otherwise (`mod.names.lookup`) is looked up in the module of the architecture named, and after
+it in `std::arch`. So they need no `use` for instructions and register types. A declaration of the
+program comes first, as always, so a new instruction in `std` never changes a program. A path names
+an instruction that such a declaration hides. Asm code cannot call an ordinary function that runs,
+so the name of a call there passes over one: a function `add` of the program hides nothing.
 
 r[asm.arch.has]
 `Has(F)`, in each architecture's module, is the proposition that the CPU which runs the program has
 the feature `F` and that the operating system supports it. It is the same during the whole run. An
-instruction that not every CPU of its architecture has lists `@Has(F)` in its `needs`. That covers
-the registers that not every CPU has, such as `xmm16` and `k1`: only an instruction that has it can
-write them. There are two ways to prove it:
+instruction that not every CPU of its architecture has lists `@Has(F)` in its `needs`. So does one
+that names a register which not every CPU has, such as `xmm16` or `k1`. There are two ways to prove
+it:
 
 - the functions `has_f()` of the module test it at run time:
   `fn has_avx2() -> (r: bool) gives(@(r ==> Has(Avx2)))`;
 - where `cfg(target_feature = "f")` holds, `Has(F)` is a known fact everywhere
-  (`logic.hole.fact`).
+  (`logic.hole.fact`), and `has_f()` is `true` without a test.
 
 With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes.
 
 ```
-use std::arch::x86_64::has_avx2;
 fn sum(xs: &[u32]) -> (r: u32) {
-    if has_avx2() { return sum_avx2(&xs); }    // `sum_avx2` needs(@Has(Avx2))
-    sum_plain(&xs)
+    asm x86_64 if has_avx2() { sum_avx2(..); rax.u32() }    // `sum_avx2` needs(@Has(Avx2))
+    else { sum_plain(&xs) }
 }
 ```
 
 ## Registers
 
-r[asm.cpu]
+r[asm.reg]
 Each architecture's module declares its registers as ordinary types:
 
 ```
@@ -117,37 +122,44 @@ Each architecture's module declares its registers as ordinary types:
 #[derive(Copy)] pub union Mask<R: Opmask> { Unset, Set(u64) }       // k0 to k7 of AVX-512
 #[derive(Copy)] pub union Flag<R: Status> { Unset, Set(bool) }
 pub struct Flags { pub carry: Flag<Carry>, pub zero: Flag<Zero>, .. }
-pub struct Cpu { pub rax: Gpr<Rax>, pub rcx: Gpr<Rcx>, .., pub xmm0: Vector<Xmm0>, .., pub flags: Flags }
 ```
 
 `Rax`, `Rcx` and so on are empty structs that name the registers, so each register has a type of its
-own. `General`, `Wide`, `Opmask` and `Status` are the traits of those names, with a constant
-`NUMBER`: the register's number in its machine code. The module's four unions, `Flags` and `Cpu` are
-its *register types*.
+own, as `Gpr<Rax>`. `General`, `Wide`, `Opmask` and `Status` are the traits of those names. The four
+unions and `Flags` are the *register types*.
 
 `Set(x)` says that the register holds the bits `x`, and `Unset` that the program may not count on
-what it holds. Neither exists at run time (`types.union`).
+what it holds. Neither exists at run time (`types.union`). In asm code and in the signature of an
+`asm fn`, `Set` and `Unset` alone are always the variants of a register or of a `Mem`
+(`asm.operand.memory`).
 
-`cpu` is a place of type `Cpu`. The ordinary rules for the fields of a struct hold for it. When an
-`asm` block starts nothing is known of what its registers hold, and when it ends `cpu` is gone.
+In an `asm` block each register is a place with its own name: `rax` of type `Gpr<Rax>`, `xmm0`,
+`x0`, and the flags as fields of one place, `flags.carry`. The ordinary rules for local variables
+hold for them. When a block starts each has a value of its type of which nothing is known, and when
+it ends they are gone. A register has one name, whatever part of it an instruction uses: `eax` and
+`al` are parts of `rax`, and `ymm0` is `xmm0`.
 
-A register that asm code may not use has no field: the stack pointer, the program
-counter, segment and control registers, and any register that the platform
-reserves, such as `x18` on aarch64. A register has one field, whatever part of it
-an instruction uses: `eax` and `al` are parts of `cpu.rax`, and `ymm0` is
-`cpu.xmm0`.
+In an `asm fn` a register is named only as the signature names it. The name of a register that the
+signature lacks is an error that says so.
 
-r[asm.cpu.only]
+In asm code the name of a register stands for nothing else. Where a variable, a parameter or an item
+in scope has the name too, a use of it is an error that asks to rename the other. Asm code declares
+such a name only for a parameter or an alias that is this register.
+
+A register that asm code may not use has no name: the stack pointer, the program counter, segment
+and control registers, and any register that the platform reserves, such as `x18` on aarch64.
+
+r[asm.reg.only]
 The compiler has to know at each point which register is meant. So a place of a register type that
-exists at run time is `cpu`, a part of it, a parameter of an `asm fn`, or an alias of one of these,
-and nothing else that exists at run time has a type that holds a register type, written or inferred.
-Nor does a type argument of a function that runs hold one. In logical code a register type is a type
-like any other.
+exists at run time is a register of an `asm` block, a part of `flags`, a parameter of an `asm fn`,
+or an alias of one of these. Nothing else that exists at run time has a type that holds a register
+type, and no type argument of a function that runs holds one, written or inferred, with associated
+types put in. In logical code a register type is a type like any other.
 
 ```
-let saved = cpu.rax;          // reject: this would need an instruction that nobody wrote
+let saved = rax;              // reject: this would need an instruction that nobody wrote
 let mut saved: u64;
-mov_mem(&mut saved, cpu.rax); // accept: a store to the stack
+mov_mem(&mut saved, rax);     // accept: a store to the stack
 ```
 
 r[asm.reg.read]
@@ -158,17 +170,18 @@ These read a register `r` and emit nothing:
 | `r.get()` | all that `r` holds: a `u64`, a `bool` for a flag, all bytes for a vector register |
 | `r.read<T>()` | the `T` in its lowest bytes, lowest first |
 | `r.u32()`, `r.i64()`, `r.f64()`, .. | `r.read<T>()` for the primitive type `T` of that name |
-| `r.ptr(p)` | the pointer `p`, a logical value of type `Snap<Ptr<T>>` |
+| `r.ptr(p)` | the pointer `p`, a logical value of type `Snap<Ptr<T>>` or `Snap<Option<Ptr<T>>>` |
 
 `T` is an integer, `bool` or `char` for a general or a mask register, and a float, or an array of
 integers or floats, for a vector register, of at most the register's size. A read that runs needs
-`r` to be `Set`, and one as a `bool` or a `char` a proof that the bytes are one. `r.ptr(p)` is for a
-general register and needs `r === Set(p.addr())`, so it gives back a pointer that the program can
-already name. Nothing else makes a pointer of a number.
+`r` to be `Set`. One as a `bool` needs `r.u8() <= 1`, and one as a `char` that `r.u32()` is one.
+`r.ptr(p)` is for a general register and needs `r === Set(p.addr())`, so it gives back a pointer
+that the program can already name. Nothing else makes a pointer of a number.
 
-The value is what `transmute` gives for the bytes (`transmute.value`). It evaluates, for an integer
-type of `b` bits and the number `x` that `r` holds, to `x % 2^b`, less `2^b` where the type is
-signed and that is at least `2^(b-1)`.
+The value is what `transmute` gives for the bytes (`transmute.value`). With `x` the number that `r`
+holds, `r.u64()` and `r.usize()` evaluate to `x`, another unsigned read of `b` bits to `x % 2^b`,
+and `r.bool()` to `decide!(r.u8() === 1)`. A read as a `T` of bytes that are those of a `T`
+evaluates to that `T`.
 
 The reads stand
 
@@ -178,27 +191,35 @@ The reads stand
   `char` that is none, is a value that nothing is known of.
 
 ```
-mov32(&mut cpu.rax, 7);             // the upper half is 0 now: cpu.rax === Set(7)
-add(&mut cpu.rcx, cpu.rax);         // accept: reads all 8 bytes
-mov32(&mut cpu.rdx, cpu.rcx);       // reject: nothing proves that this number fits in a u32
-mov32(&mut cpu.rdx, cpu.rcx.u32()); // accept: its low half
-add(&mut cpu.rcx, cpu.r9);          // reject: nothing proves that r9 is `Set`
+mov32(&mut rax, 7);           // the upper half is 0 now: rax === Set(7)
+add(&mut rcx, rax);           // accept: reads all 8 bytes
+mov32(&mut rdx, rcx);         // reject: nothing proves that this number fits in a u32
+mov32(&mut rdx, rcx.u32());   // accept: its low half
+add(&mut rcx, r9);            // reject: nothing proves that r9 is `Set`
 ```
 
 r[asm.reg.facts]
 What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules: a
-write is a new version of the place (`logic.version`), a fact about `cpu.rax` outlives a write to
-`cpu.rcx`, and a join, the top of a loop and its exits keep what `elab.join`,
-`logic.kept.loop` and `logic.facts.loop-exit` say. A loop that carries registers from round to
-round keeps a fact about them:
+write is a new version of the place (`logic.version`), a fact about `rax` outlives a write to `rcx`,
+and a join, the top of a loop and its exits keep what `elab.join`, `logic.kept.loop` and
+`logic.facts.loop-exit` say. A loop that carries registers from round to round keeps a fact about
+them:
 
 ```
-let mut regs: @(cpu.rdi === Set(at) && cpu.rcx === Set(left)) = _;
+let mut regs: @(rdi === Set(at) && rcx === Set(left)) = _;
 ```
 
-For a register or a `Mem` `r`, a fact `r === Set(e)` is a known value (`logic.hole.goal`), with
-which `r.get()` evaluates to `e`. A hole proves the goal `r === Set(e)` also by proving `matches!(r,
-Set(_))` and `r.get() === e`.
+`r === Set(e)`, for a register or a `Mem` `r` that holds a number and any number `e`, says that `r`
+is `Set` and that `r.get()` is `e`. It takes no proof that `e` is in range. As a fact it is a known
+value (`logic.hole.goal`), with which `r.get()` evaluates to `e`, and a hole proves it as a goal by
+proving `matches!(r, Set(_))` and `r.get() === e`.
+
+`linear` has these facts about reads:
+
+- `r.get()`, and `e` in a fact `r === Set(e)`, is less than 2 to the power of the register's bits;
+- a signed number `s` of `b` bits that `transmute` gives for an unsigned `x`, or the reverse, is in
+  the range of its type, and `x === s + h * 2^b` for some `h` that is 0 or 1. `r.i32()` is the `i32`
+  that `transmute` gives for `r.u32()`, and so for the other signed reads.
 
 ## Moves
 
@@ -207,13 +228,12 @@ A *frame place* is a local variable or a by-value parameter of the function that
 stack data (`asm.stack`), or a field, or an element at a constant index, of one of these. An `asm
 fn` has only its own stack data.
 
-`r = Set(e);` puts a number into a general register `r`, which is a field of `cpu`, a name of one,
-or a parameter. `e` is one of
+`r = Set(e);` puts a number into a general register `r`, by any of its names. `e` is one of
 
 - a constant expression of type `u64`;
 - `x`, `x as u64` or `x.transmute()` for a frame place `x` of at most 8 bytes, where the conversion
   is one that proves its own value or whose proof is given as elsewhere, and any chain of these;
-- `x.addr()` for a frame place `x` of type `Ptr<T>`, and `p.ptr().addr()`, the address of a place
+- `x.addr()` for a frame place `x` of a pointer type, and `p.ptr().addr()`, the address of a place
   `p` (`asm.mem.address`), whose indices are constant. It is `addr!(p)`;
 - `s.len() as u64` for a slice `s`.
 
@@ -222,27 +242,28 @@ run time.
 
 `v = Vector::of(x);` puts a frame place `x` of type `f32` or `f64`, or a constant of one of these
 types, into a vector register. Then `v` is `Set`, `v.read<T>()` is `x`, and nothing is known of the
-bytes above it.
+bytes above it. On x86-64 it needs `low16(operand!(v))`, or `Has(Avx512f)`.
 
 `x = e;` stores a read `e` of a general register, or one of at most 16 bytes of a vector register,
 in a frame place `x`, under the rules for any assignment.
 
 A move changes no other register and no flag. The compiler chooses the instructions that make it:
 usually one, none where the value is there already, and more for a large constant. No other
-assignment to a register is one: `cpu.rax = cpu.rcx;` is an error that names `mov`. A larger value,
+assignment to a register is one: `rax = rcx;` is an error that names `mov`. A larger value,
 and one behind a reference or an index that is not constant, goes in and out through a memory
 operand of an instruction.
 
 r[asm.stack]
 `let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow, declares stack data:
-room in the frame of the function that contains the asm code. It emits nothing. `let mut s: T = e;`
-also stores `e`, which is a read of a register, or a constant that the architecture stores without
-another register.
+room in the frame of the function that contains the asm code, aligned for `T`. It emits nothing.
+`let mut s: T = e;`, or without `mut`, also stores `e`, which is a read of a register, or a constant
+that the architecture stores without another register.
 
 Stack data is read only where it has been written, as any local. The fields of a struct, and the
 elements of an array at constant indices, count one by one, and a range with constant ends counts as
-its elements. An element at another index, and a range with other ends, may be written at any time,
-and read when every element of the array has been written so.
+its elements. An element at another index, and a range with other ends, may be written at any time.
+That does not count as writing the array, and they may be read where the whole array counts as
+written.
 
 ## Blocks
 
@@ -254,7 +275,7 @@ Asm code uses the surrounding function's locals and parameters under the
 ordinary rules for borrowing and assignment: plain frame places in moves and as operands,
 and any place, plain or not, lent as the right to memory (`asm.mem.right`).
 
-Control leaves a block only at its end. A `return` or `?` in it, and a
+Control leaves a block only with its value. A `return` or `?` in it, and a
 `break` or `continue` of a loop outside it, are errors.
 
 To the code around it, a block changes the registers and flags that it or the functions it
@@ -263,18 +284,19 @@ nothing else.
 
 r[asm.block.facts]
 What is known at a block's end about its value, and about things that the block does not change, is
-known outside, as for any block. Where such a fact names a register or a flag, it stands for what
-that held. A fact that names a variable or memory that the block changed ends with the block. A
-block passes such a fact on as a proof in its value, whose type may name variables that the block
-has set by its end:
+known outside, as for any block. With parts, a block may end in several places (`asm.label`), and
+what is known is what holds at each, about the value that each gives. Where such a fact names a
+register or a flag, it stands for what that held. A fact that names a variable or memory that the
+block changed ends with the block. A block passes such a fact on as a proof in its value, whose type
+may name variables that the block has set by its end:
 
 ```
 let low: u64;
 let high: u64;
-let h: @(low + high * 18446744073709551616 === a * b) = asm {
+let h: @(low + high * 18446744073709551616 === a * b) = asm x86_64 {
     ..
-    low = cpu.rax.get();
-    high = cpu.rdx.get();
+    low = rax.get();
+    high = rdx.get();
     _
 };
 ```
@@ -305,16 +327,17 @@ general register, chosen by each call. In the type of a parameter the name of a 
 alone, as in `&mut Gpr`, stands for this, with a type parameter of its own. An `asm fn` has no
 result, unless it is a condition (`asm.cond`).
 
-The body is asm code. It sees the registers of its signature under the names given there and no
-others, so `cpu` is there only as a parameter of type `&mut Cpu` or `&Cpu` with that name. It is
-checked once, against the signature. A module's spec may leave it out, as that of any function
-(`mod.spec.items`). In the body, two registers taken by parameters are different if one of the two
-is taken by `&mut`, and otherwise may be the same.
+A register or a `Mem` that a signature takes by `&` or by value, in parentheses or in `needs`, is
+`Set`: the call proves it and the body knows it. One taken by `&mut` may be `Unset`, so a function
+that reads it first asks for `matches!(d, Set(_))`.
+
+The body is asm code. It is checked once, against the signature. A module's spec may leave it out,
+as that of any function (`mod.spec.items`). In the body, two registers taken by parameters are
+different if one of the two is taken by `&mut`, and otherwise may be the same.
 
 ```
-asm fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)
-    needs(a: &Gpr<Rdx>, f: &mut Flags, @Has(Bmi2),
-          @matches!(acc, Set(_)), @matches!(a, Set(_)), @matches!(b, Set(_)))
+asm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)
+    needs(a: &Gpr<Rdx>, f: &mut Flags, @Has(Bmi2), @matches!(acc, Set(_)))
     gives(@matches!(final!(acc), Set(_)), @matches!(final!(hi), Set(_)))
 {
     mulx(&mut hi, &mut t, b);
@@ -331,8 +354,8 @@ that the call does not write out. It is found by its type, as every entry is (`f
 among
 
 - the aliases of registers in scope, where the last one that names the register is used;
-- the fields of `cpu` and of a `Flags`;
-- the parameters of the surrounding `asm fn`.
+- the registers of an `asm` block, or the parameters of an `asm fn`;
+- for a flag, the fields of a `Flags` among these.
 
 Register types need not be `Fungible` for this: there is one register of each, so a call cannot find
 a wrong one. If there is none, the error says which register the signature lacks. The register must
@@ -340,10 +363,10 @@ be free for the entry's mode, as if it were passed in parentheses. A list after 
 these entries.
 
 ```
-let a = &mut cpu.rax;
-mul(cpu.rcx);               // accept: reads and changes `a`, and changes rdx and the flags
-let d = &cpu.rdx;
-mul(cpu.rcx);               // reject: `mul` changes rdx, which `d` holds by `&`
+let a = &mut rax;
+mul(rcx);                   // accept: reads and changes `a`, and changes rdx and the flags
+let d = &rdx;
+mul(rcx);                   // reject: `mul` changes rdx, which `d` holds by `&`
 ```
 
 r[asm.fn.expand]
@@ -365,7 +388,7 @@ instruction.
 r[asm.operand]
 An input of type `T` of an instruction is written as one of
 
-- a read of a register, such as `cpu.rcx.u32()`;
+- a read of a register, such as `rcx.u32()`;
 - a register alone, by any of its names. For a vector register, and where `T` is an integer as large
   as the register, it stands for `.read<T>()`. For a smaller unsigned `T` it does too, and takes a
   proof that the register's number is less than 2 to the power of the bits of `T`. For any other `T`
@@ -389,21 +412,28 @@ registers are:
 
 The argument is `a.mem(&mut p)`, a frame place `&mut s[0]`, or a parameter of this type. It is
 `Set(v)` where the place has a value whose bytes are those of `v`, and nothing is known of it where
-the place, or a part, has no value. Only a frame place may be lent so without one. After the call
-the program has to prove that `final!(d)` is `Set(v)`, and the place has the value whose bytes are
-those of `v`, under the condition of `asm.mem.right` for a write. Without that proof a frame place
-has no value, and for any other place it is an error.
+the place, or a part of it, has no value. These may be lent without a value:
 
-For a place of type `Ptr<U>` the program names the pointer that it holds after the call, as for a
-register: `a.mem(&mut p).ptr(snap!(q))` is a `&mut Mem<u64>`, and `final!(d) === Set(q.addr())` is
-what has to be proved.
+- a frame place, and an element or a range of stack data;
+- the whole cell of a `Grant` at fraction 1 whose slot is `Uninit`, as `a.mem(&mut g)`.
 
-An `asm fn` with a body may also take a `&Mem<T>`, whose argument is `a.mem(&p)` or `&s[0]`.
+After the call the program has to prove `matches!(final!(d), Set(_))`. Then the place has the value
+whose bytes are those that `final!(d)` holds, under the condition of `asm.mem.right` for a write,
+and a slot is `Init` of it. Without that proof a frame place has no value, a slot that was `Uninit`
+stays so, and for any other place it is an error. A parameter that is passed on is `final!(d)` of
+the inner call then, whatever is known of it.
+
+A `&mut Mem<u64>` for a place of a pointer type names the pointer that the place holds after the
+call, as a read of a register does: `a.mem(&mut p).ptr(snap!(q))`, where `final!(d) ===
+Set(q.addr())` is what has to be proved. A frame place of such a type is written by a move.
+
+A `&Mem<T>` is a place that is only read, for an `asm fn` with a body or an instruction that reads
+more than a register holds. Its argument is `a.mem(&p)` or `&s[0]`.
 
 An instruction with a form for a register and one for memory is two functions, `add` and `add_mem`.
 
 r[asm.operand.form]
-`operand!(s)`, for an input or a `Mem` parameter `s`, in asm code and in the signature of an `asm
+`operand!(s)`, for a register, an input or a `Mem` `s`, in asm code and in the signature of an `asm
 fn`, says how it stands in the instruction. It is a logical value of the enum `std::arch::Operand`:
 
 | Value | For |
@@ -417,26 +447,24 @@ Where an instruction cannot encode every operand that its types allow, or faults
 
 - `imm32(operand!(s))`: a constant `s` is a 32-bit number after sign extension;
 - `no_constant(operand!(s))` and `no_memory(operand!(s))`;
+- `low16(operand!(d))`: a register `d` is one of the first 16, as the older vector encodings need;
+- `consecutive(operand!(a), operand!(b))`: `b` is the register after `a`;
 - `aligned(operand!(s), 16)`: in memory, the address of `s` is a multiple of 16.
-
-For a register of type `Gpr<D>` or `Vector<D>`, a proposition about `D::NUMBER` does the same:
-`@(D::NUMBER < 16)`, as the older vector encodings need, or `@(B::NUMBER === A::NUMBER + 1)` for two
-in a row.
 
 They are proved as any proposition, mostly by evaluating them.
 `operand!(s)` goes with the name `s`, as an address does (`asm.mem.address`), and is no function of
 the value: two operands with one value have forms of their own.
 
 ```
-add(&mut cpu.rax, 0x1_0000_0000);   // reject: `imm32` is false
+add(&mut rax, 0x1_0000_0000);       // reject: `imm32` is false
 ```
 
 r[asm.operand.order]
 An instruction computes its addresses and reads its inputs before it writes. A read of a `Copy`
 value ends with its expression (`values.exclusive.extent`), so an input, an address and a register
-taken by value may name a register that the instruction writes: `add(&mut cpu.rax, cpu.rax)` and
-`mov(&mut cpu.rdi, cpu.rdi.at(8).mem(&n))` are accepted. The base of an address that is written back
-(`asm.mem.address`) is taken by `&mut`.
+taken by value may name a register that the instruction writes: `add(&mut rax, rax)` and
+`mov(&mut rdi, rdi.at(8).mem(&n))` are accepted. The base of an address that is written back
+(`asm.mem.address`) is held by `&mut` for the whole instruction, so nothing else in it names it.
 
 An `asm fn` with a body takes registers by `&` and `&mut` only, since its body may read them at any
 point. Passing it one register both ways is an ordinary borrow error. The registers in the address
@@ -491,7 +519,9 @@ the goal or a reached fact:
   and `k % a === 0`, with `a` the alignment of the field's type.
 
 In these facts a slice or an array of `T` has its length times `size_of<T>()` bytes and, where
-`linear` proves that number above 0, the alignment of `T`. A `str` has its length in bytes.
+`linear` proves that number above 0, the alignment of `T`. A `str` has its length in bytes. A
+`Mem<T>` has the bytes of a `T` and no alignment: a function that needs one asks for
+`aligned(operand!(m), a)`.
 
 The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
@@ -499,8 +529,8 @@ The 4096 bytes at each end of memory let a pointer step past an end without wrap
 fn fold(xs: &[u8]) -> u64
     needs(@(addr!(xs) % 32 === 0), @(xs.len() === 32));     // the caller has an aligned buffer
 
-let at = asm { cpu.rax = Set(xs.ptr().addr()); cpu.rax.get() };
-if at % 32 == 0 && xs.len() == 32 { return fold(&xs); }     // one way to have one; `align` is another
+let at = asm x86_64 { rax = Set(xs.ptr().addr()); rax.get() };
+if at % 32 == 0 && xs.len() == 32 { return fold(&xs); }     // one way; `align` on a type is another
 ```
 
 An *address* is written as
@@ -510,25 +540,26 @@ An *address* is written as
   On x86-64 a static takes none;
 - then at most one `.at(n)`, which adds a constant `n`, which may be negative.
 
-A register in an address has to be `Set` and stands for its number. The sum is computed modulo 2^64.
-On aarch64, `.post(n)`, `.post(r)` and `.pre(n)` on a base also write the new address back into the
-base register, which is then `Set` to it. The access is at the old address for `.post`, and at the
-new one for `.pre`. Such an operand takes the base by `&mut`, and only an instruction may be given
-one.
+A register in an address has to be `Set` and stands for its number. The sum is computed modulo 2^64,
+and `.at(-n)` adds `2^64 - n`. On aarch64, `.post(n)`, `.post(r)` and `.pre(n)` on a base also write
+the new address back into the base register, which is then `Set` to it. The access is at the old
+address for `.post`, and at the new one for `.pre`. Only an instruction may be given such an
+operand.
 
 An address that the instruction cannot encode, such as a scale that the architecture lacks or a
 constant out of its range, is an error where it is written. In a call of an `asm fn` with a body
 on aarch64, where the ranges differ between instructions, an operand's address is a base alone.
 
 An instruction that uses an address without a right to the memory there, such as `lea`, takes it as
-a parameter of type `Address`. An address in a register is a number like any other. It becomes a
-`Ptr` again only by `r.ptr(p)` (`asm.reg.read`).
+a parameter of type `Address`, which is this sum in its contract. An address in a register is a
+number like any other. It becomes a pointer again only by `r.ptr(p)` (`asm.reg.read`).
 
 `p.ptr()`, for a place `p` with an address that is a slice or has bytes, is a `Ptr` to it, of the
-element type for a slice or an array, with no permission. `q.addr()`, for a value `q` of type
-`Ptr<T>`, is the number that the pointer is, as a `u64`. At run time both stand in asm code only
-(`asm.move`), and `p.ptr().addr()` is `addr!(p)`. Whether `p` has bytes is counted as in the facts
-above, and takes a proof where it depends on a parameter of the function.
+element type for a slice or an array, with no permission. The *pointer types* are `Ptr<T>` and
+`Option<Ptr<T>>`. `q.addr()`, for a value `q` of one, is its bits as a `u64`: the address, and 0 for
+`None`. At run time both stand in asm code only (`asm.move`), and `p.ptr().addr()` is `addr!(p)`.
+Whether `p` has bytes is counted as in the facts above, and takes a proof where it depends on a
+parameter of the function.
 
 r[asm.mem.right]
 `a.mem(&p)` and `a.mem(&mut p)` are the memory at the address `a`, which is the place `p`: behind a
@@ -544,11 +575,11 @@ A memory operand for a `T` needs two proofs, which `_` finds or `#` gives:
   then counts as an array.
 
 A read takes the bytes of `p` as a `T`. A write leaves in `p` the value that has the bytes of the
-`T`. A `Ptr` `q` is read as the `u64` `q.addr()`, and written as `asm.operand.memory` says. Where
-the types are the same, or both are integers, there is nothing to prove. Otherwise each is under the
-condition of `transmute.value`, and for a write the call's own `gives` may prove it. Every read
-needs `p` to have a value. `a.mem(&p)` is an input or a `&Mem<T>`, and `a.mem(&mut p)` a `&mut
-Mem<T>` (`asm.operand.memory`).
+`T`. A `q` of a pointer type is read as the `u64` `q.addr()`, and written as `asm.operand.memory`
+says. Where the types are the same, or both are integers, there is nothing to prove. Otherwise each
+is under the condition of `transmute.value`, and for a write the call's own `gives` may prove it.
+Every read needs `p` to have a value. `a.mem(&p)` is an input or a `&Mem<T>`, and `a.mem(&mut p)` a
+`&mut Mem<T>` (`asm.operand.memory`).
 
 A permission to memory stands for the place it leads to: for a `Grant<T, l, f>`, `a.mem(&g)` and
 `a.mem(&mut g)` are the cell that `g.get` and `g.get_mut` lend, under what these need
@@ -558,14 +589,14 @@ address `q.loc().addr()`, also as an argument of an `asm fn`.
 
 `l.addr()`, a logic fn of `foundation::mem`, is the address of the cell at a location `l`. It is a
 function of `l`, so equal locations have equal addresses. `l.elem<T>(i).addr()` evaluates to
-`l.addr() + i * size_of<T>()`, and `q.addr()` for a `Ptr` `q` is `q.loc().addr()`. The facts of
-`asm.mem.address` hold for the cell of a `Grant` in scope, at the type of the `Grant`, also where
-the location is written as the `q.loc()` of its `get`, and for no other location. An operand with
-neither a borrow nor a permission does not exist.
+`l.addr() + i * size_of<T>()`, and `q.addr()` for a `Ptr` `q` is `q.loc().addr()`, which is above 0.
+The facts of `asm.mem.address` hold for the cell of a `Grant` in scope, at the type of the `Grant`,
+also where the location is written as the `q.loc()` of its `get`, and for no other location. An
+operand with neither a borrow nor a permission does not exist.
 
 ```
-mov(&mut cpu.rax, cpu.rdi.index(cpu.rcx, 8).mem(&xs[i]));   // mov rax, [rdi+rcx*8]
-mov(&mut cpu.rax, cpu.rdi.mem());                           // reject: no right to that memory
+mov(&mut rax, rdi.index(rcx, 8).mem(&xs[i]));   // mov rax, [rdi+rcx*8]
+mov(&mut rax, rdi.mem());                       // reject: no right to that memory
 ```
 
 ## Conditions and control flow
@@ -577,8 +608,8 @@ stands only as the whole test of an `if` or a `while`, or there after one `!`. I
 `gives` is known, with `true` or `false` in place of `b`. `if h: c()` names that proof.
 
 ```
-cmp(cpu.rdi, cpu.rsi);
-if below() { mov(&mut cpu.rax, 1); }        // jae past the mov
+cmp(rdi, rsi);
+if below() { mov(&mut rax, 1); }            // jae past the mov
 ```
 
 r[asm.flow]
@@ -591,7 +622,7 @@ count, even one that emits nothing. Where several rows fit, the last one does:
 |---|---|
 | `if c { A }` | a jump past `A` if not `c`; `A` |
 | `if c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump past `B`; `B` |
-| `if c { break; }`, and the same with `continue`, a label, `return` or `jump` | a jump there if `c` |
+| `if c { break; }`, and the same with `continue`, a label, `return`, or a jump to one part | a jump there if `c` |
 | `loop { A }` | `A`; a jump to its top |
 | `'l: { A }` | `A`, in which `break 'l` is a jump to its end |
 | `while c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump to the top; `B` |
@@ -612,76 +643,81 @@ After its statements an `asm` block, and the body of an `asm fn`, may have *part
 label and a contract of its own:
 
 ```
-asm {
-    cpu.rax = Set(0);
-    cpu.rcx = Set(n);
+asm x86_64 {
+    rax = Set(0);
+    rcx = Set(n);
     jump 'test(0, n);
 
     'top(a: Nat, c: Nat)
-        needs(@(cpu.rax === Set(a)), @(cpu.rcx === Set(c)), @(0 < c), @(a + 2 * c + 2 === 2 * n))
+        needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c + 2 === 2 * n))
     {
-        add(&mut cpu.rax, 2);
+        add(&mut rax, 2);
         jump 'test(a + 2, c);
     }
 
     'test(a: Nat, c: Nat)
-        needs(@(cpu.rax === Set(a)), @(cpu.rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))
+        needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))
     {
-        dec(&mut cpu.rcx);
+        dec(&mut rcx);
         if not_equal() { jump 'top(a, c - 1); }
-        cpu.rax.get()
+        rax.get()
     }
 }
 ```
 
-The parameters of a part are logical, so they emit nothing. Its `needs` holds propositions. The
-labels of a block are distinct from each other and from those of its loops and blocks. They are in
-scope in the whole block and nowhere else. A part that no jump and no table names is an error.
+The parameters of a part are logical values and not permissions, so they emit nothing. Its `needs`
+holds propositions, and is a signature for `unfold!` (`logic.unfold.scope`). The labels of a block
+are distinct from each other and from those of its loops and blocks. They are in scope in the whole
+block and nowhere else. A part that no jump and no table names is an error.
 
 `jump 'l(e, ..);` goes to the part `'l`. It proves the `needs` of `'l` for these arguments, as a
 call does, with `_` or a list after `#`. No path goes on after it. It may stand in an `if`, a loop
-or a labelled block, which it leaves.
+or a labelled block, and leaves it: the aliases and loans made there end first, and what is known of
+an alias is known of its register.
 
-A block with parts ends its statements with a jump or with its value. So does the body of each part,
-and all values have one type. In an `asm fn`, `return;` or the end of the body stands for the value.
+In a block with parts, each path through the statements ends in a jump or in the block's value, and
+so does each path through a part. All values have one type. In an `asm fn`, `return;` or the end of
+the body stands for the value.
 
 r[asm.label.check]
-A part is checked once, on its own, whatever jumps to it. In scope are its parameters, the names in
-scope where the block starts, and the stack data that the block's statements declare outside braces.
-These are known at its start, and nothing else:
+The *opening* of a block with parts is its statements before the first that contains a `jump`. A
+part is checked once, on its own, whatever jumps to it. In scope are its parameters and the names
+that the opening declares outside braces: logical values, aliases and stack data. These are known at
+its start, and nothing else:
 
 - its `needs`;
-- what is known where the block starts about things that the block does not change.
+- what is known at the end of the opening about things that nothing after the opening changes, in
+  the rest of the statements or in any part.
 
-What the block changes counts all its statements and parts (`asm.block`), and the registers that
-jumps through a table change. In an `asm fn` the parameters are such names, and what is known where
-the block starts is the `needs` of the function.
+So a register that the opening sets and nothing changes later keeps its facts in every part, and an
+`asm fn` names what a parameter held at first by `let a0 = snap!(acc);`. A jump through a table
+changes its scratch register.
 
-A frame place, or a part of one, has a value at the start of a part if it has one at each jump
-there. Every alias and every loan made inside the block has ended.
+The state of each place at the start of a part is the join of its states at all jumps there, those
+through tables included (`values.open.join`).
 
 That a program ends is not proved, as for a loop.
 
 r[asm.label.code]
 The parts stand in the order written, after the code of the statements. A `jump` is one jump
-instruction, and none to the part that comes next. Where a statement list or a part ends with the
-block's value, the moves that take the value out stand there, and then a jump to the block's end,
-unless it is the last part.
+instruction. It is none where its part is the code that comes next. Where a path ends with the
+block's value, the moves that take the value out stand there, and then a jump to the block's end
+where that does not come next.
 
 r[asm.label.table]
 A part may be a *table* of parts that have code:
 
 ```
-'op[i](pc: Nat) needs(@(cpu.rsi === Set(pc)), ..) = ['add(pc), 'sub(pc), 'stop(pc)];
+'op[i](pc: Nat) needs(@(rsi === Set(pc)), ..) = ['add(pc), 'sub(pc), 'stop(pc)];
 ```
 
 `jump 'op[r](e, ..) using t;` goes to the part at the place in the table that the general register
-`r` holds. `t` is a general register that the jump changes. It is not `r`, nothing is known of what
-it holds afterwards, and it must be free. The jump proves that `r` is `Set`, that its number is less
-than the length of the table, and, after the change of `t`, the `needs` of the table for this number
-and these arguments.
+`r` holds. `t` is a general register other than `r`, which the jump takes by `&mut`. Nothing is
+known of what it holds afterwards. The jump proves that `r` is `Set`, that its number is less than
+the length of the table, and, after the change of `t`, the `needs` of the table for this number and
+these arguments.
 
-The table is checked once: for each place `k` the `needs` of the part there, for the arguments
+The table is checked once: for each place `k`, the `needs` of the part there, for the arguments
 written, are proved from what is known at the start of the table (`asm.label.check`) with `k` for
 `i`. A table stands for no code. A jump through it is these instructions, with the addresses of the
 parts in memory that the program cannot write:
@@ -690,8 +726,9 @@ parts in memory that the program cannot write:
 |---|---|
 | `lea t, [table]`; `jmp [t+r*8]` | `adrp t, table`; `add t, t, :lo12:table`; `ldr t, [t, r, lsl 3]`; `br t` |
 
-Where the target asks for it, a part in a table starts with a landing instruction, such as `endbr64`
-or `bti j`.
+`if c { jump 'op[r](..) using t; }` is a jump past these if not `c`, and then these. Where the
+target asks for it, a part in a table starts with a landing instruction, such as `endbr64` or `bti
+j`.
 
 r[asm.flow.align]
 `#[align(N)]` before a `loop` or a `while` in asm code makes the address of its top a multiple of
@@ -719,7 +756,7 @@ is refused and the error names the instruction.
 
 Before the first and after the last instruction the compiler places what the
 surrounding code needs: moves in and out, saved registers, the frame, and state that
-an instruction set asks to be reset, such as `vzeroupper`.
+an instruction set asks to be reset before other code runs, such as `vzeroupper`.
 
 Whenever execution reaches a block, the block runs, once, and in the order the
 program has among blocks, calls of foreign functions and aborts. This holds too
@@ -731,26 +768,34 @@ attribute, which gives its text for the assembler:
 
 ```
 #[instruction("adc {d}, {s}")]
-trusted "Intel SDM, ADC" asm fn adc(d: &mut Gpr, s: u64)
+trusted "Intel SDM, ADC" asm x86_64 fn adc(d: &mut Gpr, s: u64)
     needs(c: &mut Flag<Carry>, z: &mut Flag<Zero>, g: &mut Flag<Sign>, o: &mut Flag<Overflow>,
           p: &mut Flag<Parity>,
           @matches!(d, Set(_)), @matches!(c, Set(_)), @imm32(operand!(s)))
     gives(@matches!(final!(d), Set(_)), @matches!(final!(c), Set(_)), ..,
           @(final!(d).get() + num(final!(c).get()) * 18446744073709551616
-            === d.get() + s + num(c.get())));
+            === d.get() + s + num(c.get())),
+          @(final!(z).get() ==> final!(d).get() === 0),
+          @(!final!(z).get() ==> final!(d).get() !== 0), ..);
 ```
 
-(`num(b)`, of `std::arch`, is 1 for `true` and 0 for `false`.) Its signature names every register,
-flag and place in memory that the instruction reads, and every one that it writes and another
-declared instruction reads. It says of each what is known afterwards: of a flag that the manual
-calls undefined, nothing. It asks that each register, flag and `Mem` that it reads is `Set`. Its
-contract holds for every operand that the signature allows, one register as input and as destination
-included, on every CPU that has the features it needs, and rules out every fault. One function is
-one operation of one width: `mov` reads and writes 8 bytes, `mov32` 4 and sets the bytes above them
-to 0, `mov8` one and keeps those above, and `mov_mem` stores 8 bytes. A function's name is the
-manual's mnemonic, with a suffix where one mnemonic is several functions, and with `_` where the
+(`num(b)`, of `std::arch`, is 1 for `true` and 0 for `false`.)
+
+- The signature names every register, flag and place in memory that the instruction reads, and every
+  one that it writes and another declared instruction reads. It names each flag singly.
+- It asks that what the instruction reads is `Set`. Keeping some bytes of a register is no reading:
+  `mov8` takes any register, and says that the bytes above are kept where it was `Set`.
+- It says what is known afterwards. Of a flag that the manual calls undefined that is nothing. Of a
+  flag, or where the result depends on one, it says what follows from `true` and what from `false`.
+- It holds for every operand that the signature allows, one register as input and as destination
+  included, on every CPU that has the features it needs, and rules out every fault.
+
+One function is one operation of one width: `mov` reads and writes 8 bytes, `mov32` 4 and sets the
+bytes above them to 0, `mov8` one, and `mov_mem` stores 8. A load, store or move of a vector
+register has the type that it moves as a type parameter: `movdqu<[u32; 4]>`. A function's name is
+the manual's mnemonic, with a suffix where one mnemonic is several functions, and with `_` where the
 mnemonic is a Proverb word (`str_`). A condition, and an idiom such as `zero` for `xor r, r`, is
-named for what it does.
+named for what it does. The attribute of a condition gives two texts, the jump and its opposite.
 
 No instruction is declared that
 
@@ -758,7 +803,8 @@ No instruction is declared that
   rounding mode;
 - reads something that other instructions change and no register stands for, such as the adjust
   flag;
-- jumps other than as a condition, calls, returns, or enters the operating system;
+- jumps other than as a condition, calls, returns, or enters the operating system. A call stands
+  between two blocks;
 - uses thread or segment registers, or needs a privilege;
 - orders memory between threads, or stores outside that order, as non-temporal stores do.
 
@@ -768,8 +814,12 @@ No instruction is declared that
 
 Accepting the RFC changes these rules in their own chapters:
 
-- `syntax.lex.names`: `asm` joins the keywords, and `jump` in asm code. `syntax.fn`: the productions
-  of `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`.
+- `syntax.lex.names`: `asm` joins the keywords, and `jump` in asm code. `syntax.lex.contextual`:
+  `needs` is a word after a part's label and parameters too. `syntax.fn`: the productions of
+  `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a statement may be a
+  `jump`.
+- `cfg.placement`: an arm of an `asm` block and an `asm fn` are left out by the architecture that
+  they name (`asm.arch`).
 - `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
   stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
@@ -787,8 +837,10 @@ Accepting the RFC changes these rules in their own chapters:
 - `values.alias.exclusive`, `values.local` and `logic.capture`: `addr!(p)` and `p.ptr()` do not use
   `p`, which may be lent, moved out or without a value.
 - `values.local`, `values.open.borrowed` and `core.check.element`: a frame place without a value may
-  be lent to a `&mut Mem<T>` (`asm.operand.memory`). Stack data may be filled element by element
-  (`asm.stack`).
+  be lent to a `&mut Mem<T>` (`asm.operand.memory`). `heap.grant`: so may the cell of an `Uninit`
+  slot, which is then `Init`.
+- `values.open.join`: the paths that meet at a part are all jumps to it. Stack data may be filled
+  element by element (`asm.stack`).
 - `ops.union` and `values.drop.union`: "A value of a union type that is `Copy` drops as nothing, so
   assigning to a place of such a type needs nothing known of it."
 - `values.exclusive` and `values.exclusive.extent`: what a call of an `asm fn` holds, and for
@@ -800,8 +852,9 @@ Accepting the RFC changes these rules in their own chapters:
 - `fn.pointer.from`: an `asm fn` has no address.
 - `logic.hole.fact`: `Has(F)` is known where the build's target has `F`. `logic.hole.goal`: the
   table gains the goal `r === Set(e)` for a register or a `Mem` (`asm.reg.facts`).
-  `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), and its limits
-  rise from 32 to 96 facts and 96 atoms. `logic.hole.linear.method`: from 256 to 4096 inequalities.
+  `logic.hole.linear.facts`: the facts of addresses and offsets (`asm.mem.address`), those of reads
+  and signed numbers (`asm.reg.facts`), and its limits rise from 32 to 96 facts and 96 atoms.
+  `logic.hole.linear.method`: from 256 to 4096 inequalities.
 - `ops.no-reinterpret`: the reads of `asm.reg.read` and the loads and stores of `asm.mem.right`
   join what may.
 - `types.ptr`, `mem.model`, and `bytes.class` of chapter 111, on pointers and integers: "In asm code
