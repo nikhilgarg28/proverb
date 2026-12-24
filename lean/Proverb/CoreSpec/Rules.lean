@@ -341,11 +341,11 @@ inductive TupleComps (S S1 : State Tm LT) : Inst Tm LT → List (String × CTy T
   | nil {σ} : TupleComps S S1 σ [] [] [] []
   | logical {σ f U fs rt e ls vs A} :
       K.substTy σ U = .logical A → K.hasType S1.logic e A →
-      TupleComps S S1 (σ.bind f e) fs rt ls vs →
+      TupleComps S S1 (σ.bind (fieldName f) e) fs rt ls vs →
       TupleComps S S1 σ ((f, U) :: fs) rt (e :: ls) (e :: vs)
   | runtime {σ f U fs V e rt ls vs} :
       (K.substTy σ U).isLogical = false → K.convTy S.logic [] V (K.substTy σ U) →
-      TupleComps S S1 (σ.bind f e) fs rt ls vs →
+      TupleComps S S1 (σ.bind (fieldName f) e) fs rt ls vs →
       TupleComps S S1 σ ((f, U) :: fs) ((V, e) :: rt) ls (e :: vs)
 
 /-- The right-hand side of `p := r`: its type, its value, and the state it
@@ -380,29 +380,31 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
-  /-- `core.check.enter.pinned`: `exit` moves the pinned place, with `&x`
+  /-- `core.check.enter.pinned`: `exit` is passed the pinned place by value,
+  moved or, where its type is `Copy`, copied, with `&x`
   for the hold it is pinned to, or `&mut x` for an exclusive one, and only
   the function the same implementation names for `exit`. An exclusive exit
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
-  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f fs x q rq Tq cq h l R r w binds us σ σ1 σ' ws used} :
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x q rq Tq cq h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true →
       PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
       Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
       arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
+      o = .move q ∨ o = .copy q →
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, own := none, exited := true } else h' }
-        f [arg, .val (.move q)] [] us fs σ S2 ws used →
+        f [arg, .val o] [] us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [arg, .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
@@ -418,7 +420,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
-      σ = ({ terms := (rf.map Prod.fst).zip ts ++ lf } : Inst Tm LT) →
+      σ = (Inst.fields ((rf.map Prod.fst).zip ts ++ lf) : Inst Tm LT) →
       (∀ e ∈ (rf.map Prod.fst).zip Ts, ∀ U, fs.lookup e.1 = some U →
         K.convTy S.logic [] e.2 (K.substTy σ U)) →
       (∀ e ∈ lf, ∀ A, fs.lookup e.1 = some (.logical A) →
@@ -785,8 +787,10 @@ def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm
   for (x, _, c) in fs do
     match c with
     | .whole t => terms := (x, t) :: terms
-    | _ => if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
-  return K.substTy {terms := terms.reverse} U
+    | _ =>
+      let x := fieldName x
+      if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
+  return K.substTy (.fields terms.reverse) U
 
 /-- What `enter` pins (`core.check.enter.pinned`): the result `v` itself,
 leaving it as it is, or one of its fields, leaving `v` open one level so
@@ -877,7 +881,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
-        let expected := K.substTy { terms := (cs.map Prod.fst).zip ts } U
+        let expected := K.substTy (.fields ((cs.map Prod.fst).zip ts)) U
         K.convTy S.logic proofs c.2.1 expected) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →

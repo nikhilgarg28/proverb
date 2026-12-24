@@ -775,33 +775,46 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
+/// `a === c` through one middle value (`logic.hole.fact`), each equation
+/// read either way. The step does not chain: through two, only `linear`
+/// proves it, and only for numbers.
 #[test]
-fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+fn equality_goes_through_one_middle_value() {
+    let abstract_type = |source: &str| {
+        source
+            .replace("fn chain", "fn chain<A: Logical + Copy>")
+            .replace(": Nat", ": A")
+    };
     for second in ["b === c", "c === b"] {
-        let source = format!(
-            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        let one = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
         );
-        let report = litmus::report(&source);
-        let error = report.all().next().expect("inferred abstract transitivity");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        let arithmetic = source
-            .replace("<A: Logical + Copy>", "")
-            .replace(": A", ": Nat");
-        if let Some(error) = litmus::report(&arithmetic).all().next() {
-            panic!("{}", error.rendered);
+        let two = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
+        );
+        for source in [&one, &abstract_type(&one), &two] {
+            if let Some(error) = litmus::report(source).all().next() {
+                panic!("{}", error.rendered);
+            }
         }
+        let report = litmus::report(&abstract_type(&two));
+        let error = report.all().next().expect("a chain of three equations");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
+/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
+/// put in its place: each goal would then need one middle value and not two.
 #[test]
 fn an_opaque_application_is_not_a_match_pattern() {
-    for (left, right, goal) in [
-        ("a === opaque(b)", "opaque(b) === c", "a === c"),
-        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    for (facts, goal) in [
+        (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
+        (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
+        let [first, second, third] = facts;
         let source = format!(
             "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
         );
         let report = litmus::report(&source);
         let error = report
@@ -2933,6 +2946,66 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// `core.syntax.decls`: what a struct is given for its parameters is never
+/// read as one of its fields, however the caller spells it.
+#[test]
+fn an_argument_spelled_as_a_field_is_not_the_field() {
+    let program = |function: &str| {
+        format!("pub struct Fixed<n: Nat> {{ a: Nat, p: @(a === n), v: u32 }}\n{function}")
+    };
+    // `a` is the caller's, whatever the field `a` is given
+    for name in ["a", "c"] {
+        let write = |given: &str| {
+            program(&format!(
+                "fn write<{name}: Nat>(r: &mut Fixed<{name}>) {{ r = Fixed {{ a: {given}, p: _, v: 1u32 }}; }}"
+            ))
+        };
+        expect_source_error(&write("5"), "P0312");
+        expect_accepted(&write(name));
+        expect_accepted(&program(&format!(
+            "fn open<{name}: Nat>(r: Fixed<{name}>) -> u32 {{ let Fixed {{ a: b, p, v }} = r; prove(b === {name}); v }}"
+        )));
+    }
+}
+
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
 /// A logic function that leaves a proof to the search is admitted after
 /// every definition it names, wherever the name stands: here only inside
 /// the snapshot type of a type argument, as a struct's proof field, alone
@@ -2983,4 +3056,110 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
          }",
         "P0307",
     );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// Fields of one value are lent apart from each other, by `&` and by
+/// `&mut`, and each block still knows what its own field holds
+/// (`life.lend`).
+#[test]
+fn a_field_is_lent_while_another_is_lent_by_mut() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let n = pair.1;
+             let mut out = 0u32;
+             using pair.0.lend_mut() as mut left {
+                 using pair.1.lend() as right { out = right.get(); prove!(out === n); }
+             }
+             out
+         }",
+        "fn f() -> u32 {
+             let mut pair = (1u32, 42u32);
+             let mut out = 0u32;
+             using (pair.0.lend_mut(), pair.1.lend()) as (mut left, right) { out = right.get(); }
+             out
+         }",
+        "struct P<T> { a: T, b: T }
+         fn f<T>(p: &mut P<T>) {
+             using p.a.lend_mut() as mut x { using p.b.lend_mut() as mut y {} }
+         }",
+        "struct P { xs: [u32; 4], y: (u32, u32) }
+         fn f(p: &mut P) {
+             using p.xs[1].lend_mut() as mut x { using p.y.0.lend() as y {} }
+         }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    expect_source_error(
+        &format!(
+            "{uses} fn f() {{
+                 let mut pair = (1u32, 42u32);
+                 using pair.1.lend_mut() as mut x {{ using pair.1.lend() as y {{}} }}
+             }}"
+        ),
+        "P0307",
+    );
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
 }

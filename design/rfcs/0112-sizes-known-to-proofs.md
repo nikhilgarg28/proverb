@@ -1,6 +1,6 @@
 # RFC 0112: Proofs know the size of every concrete type
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/sizes-known-to-proofs.md
 - **Supersedes:** none
 

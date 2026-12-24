@@ -1,0 +1,10 @@
+//~ question: Is an enum's equality undecided when it does not derive `DecidableEq`?
+//~ spec: logic.decide.decider, logic.decide.forms
+//~ rfc: 0113
+
+#[derive(Logical, Copy)]
+enum Plain { A, B }
+
+logic fn is_a(p: Plain) -> bool { decide!(p === Plain::A) } //~ error[P0325]: `Plain` has no `DecidableEq`
+
+fn main() {}

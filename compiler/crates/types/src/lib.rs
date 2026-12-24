@@ -15,6 +15,7 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod growth;
 pub mod identity;
 pub mod items;
 pub mod keys;
@@ -548,6 +549,12 @@ fn run(
             .iter()
             .filter(|(_, s)| !skipped(s.file))
             .map(|(&id, _)| id)
+            .chain(
+                sigs.props
+                    .iter()
+                    .filter(|&(&id, p)| p.arms.is_some() && !skipped(resolved.world.item(id).file))
+                    .map(|(&id, _)| id),
+            )
             .collect();
         struct_items.sort_by_key(|id| id.0);
         jobs.extend(struct_items.into_iter().map(Job::Struct));
@@ -560,7 +567,7 @@ fn run(
             Job::Struct(id) => {
                 return identities
                     .item_identity(id)
-                    .unwrap_or_else(|| identities.file(sigs.adts[&id].file));
+                    .unwrap_or_else(|| identities.file(resolved.world.item(id).file));
             }
         };
         identities
@@ -660,6 +667,7 @@ fn run(
                 let mut associated = Vec::new();
                 match header {
                     typed_out::Header::Adt(id) => result = check::check_struct(&cx, id),
+                    typed_out::Header::Prop(id) => result = check::props::check_prop(&cx, id),
                     typed_out::Header::Impl(i) => {
                         for k in 0..sigs.impls[i].associated.len() {
                             let r = check::check_associated(&cx, ImplId(i as u32), k);
@@ -683,6 +691,16 @@ fn run(
             Job::Associated(i, k) => {
                 return (
                     check::check_associated(&cx, ImplId(i as u32), k),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            Job::Struct(id) if sigs.props.contains_key(&id) => {
+                return (
+                    check::props::check_prop(&cx, id),
                     None,
                     None,
                     None,
@@ -1219,6 +1237,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
+    let growing = growth::check(reader, sigs);
+    sigs.diags.extend(growing);
     let (mut finite, inline) = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner

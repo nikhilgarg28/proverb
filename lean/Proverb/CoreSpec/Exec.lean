@@ -1010,8 +1010,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let S ← if D.scopeExit f.callee then do
       -- `RValOk.exitCall`
       let (x, q) ← match as with
-        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)] => pure (x, q)
-        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
+        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)]
+        | [.shr (.loc x), .val (.copy q)] | [.mut (.loc x), .val (.copy q)] => pure (x, q)
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       let (rq, _, _) ← place K D O S q
       need (h.entered && h.pinned == some rq && h.exitFn == some f)
@@ -1056,7 +1057,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
       (err "core.syntax.statements" "the logical fields given are not the struct's")
     let (Ts, ts, S1) ← operands K D O S (rf.map Prod.snd)
-    let σ : Inst Tm LT := { terms := (rf.map Prod.fst).zip ts ++ lf }
+    let σ : Inst Tm LT := .fields ((rf.map Prod.fst).zip ts ++ lf)
     need (((rf.map Prod.fst).zip Ts).all fun e =>
         match fs.lookup e.1 with
         | some U => O.convTy S.logic [] e.2 (K.substTy σ U)
@@ -1125,7 +1126,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
           need (O.convTy S.logic [] V W)
             (err "types.tuple.dependent" s!"the component {f}'s operand has another type")
           pure e
-      σ := σ.bind f v
+      σ := σ.bind (fieldName f) v
       values := values ++ [v]
     need remaining.isEmpty (err "types.tuple.dependent" "the tuple lists an extra proof position")
     pure (T, K.tuple T values, S1)
@@ -1318,7 +1319,7 @@ def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
   | .field q f => do
     let (_, T, _) ← place K D O S q
     let mentioned := match D.fieldsOf T with
-      | some fs => fs.any fun (g, U) => g != f && mentionsName K U f
+      | some fs => fs.any fun (_, U) => mentionsName K U (fieldName f)
       | none => false
     if mentioned then pure true else depended S q
   | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
@@ -1509,7 +1510,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         match e.2.2 with
         | .whole t => pure t
         | _ => throw (err "core.check.pack" s!"the field {e.1} is not whole")
-      let σ : Inst Tm LT := { terms := (cs.map Prod.fst).zip ts }
+      let σ : Inst Tm LT := .fields ((cs.map Prod.fst).zip ts)
       need (cs.all fun e =>
           match fs.lookup e.1 with
           | some U =>

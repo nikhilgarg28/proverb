@@ -71,6 +71,8 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Snap", "logical"),
     ("Held", "logical"),
     ("Model", "logical"),
+    ("Or", "logical"),
+    ("Exists", "logical"),
     ("snap", "logical"),
     ("final", "logical"),
     ("Lifetime", "lifetime"),
