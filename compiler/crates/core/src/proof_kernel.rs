@@ -926,6 +926,12 @@ impl Kernel {
         args.reverse();
         (e, args)
     }
+    fn head(&self, mut e: Id) -> Id {
+        while let Node::App(f, _) = self.node(e) {
+            e = f;
+        }
+        e
+    }
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         // Under a `let`, a term that mentions a binder may reduce by
         // unfolding it.
@@ -1171,14 +1177,39 @@ impl Kernel {
         let n = self.mk_nat(n);
         self.apps(add, &[t, n])
     }
-    /// `e` is `Nat.add a n` where `a` does not reduce to a numeral.
-    fn sum_over_non_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+    /// `e` is a sum or a product that does not reduce to a numeral, read off
+    /// its operands. A sum is a numeral only when both operands are; a
+    /// product is one only when both are, or when the second is `0`.
+    fn sum_or_product_never_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
         let (head, args) = self.spine(e);
-        if args.len() != 2 || !matches!(self.node(head), Node::Constant(n, _) if n == "Nat.add") {
+        let (Node::Constant(name, _), [a, b]) = (self.node(head), args.as_slice()) else {
+            return Ok(false);
+        };
+        if !matches!(name.as_str(), "Nat.add" | "Nat.mul") {
             return Ok(false);
         }
-        let a = self.whnf(context, args[0])?;
-        Ok(!matches!(self.node(a), Node::Nat(_)))
+        let b = self.whnf(context, *b)?;
+        match self.node(b) {
+            Node::Nat(n) if n.is_zero() && name == "Nat.mul" => Ok(false),
+            Node::Nat(_) => {
+                let a = self.whnf(context, *a)?;
+                Ok(!matches!(self.node(a), Node::Nat(_)))
+            }
+            _ => Ok(true),
+        }
+    }
+    /// The operands of `x * k` are such that `x` does not reduce to a numeral
+    /// and `k` has a unit to take off, as written: a numeral other than `0`,
+    /// or `t + n`.
+    fn open_multiple(&mut self, context: &mut Context, operands: &[Id]) -> Result<bool> {
+        let &[x, k] = operands else {
+            return Ok(false);
+        };
+        if self.units(k).1.is_zero() {
+            return Ok(false);
+        }
+        let x = self.whnf(context, x)?;
+        Ok(!matches!(self.node(x), Node::Nat(_)))
     }
     /// `e` is `Nat.sub a n` where `a` reduces to neither a numeral nor a
     /// successor.
@@ -1198,10 +1229,13 @@ impl Kernel {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
-        // `x + n` with `x` not a numeral is never one (it is `n` units of
-        // `Nat.succ` over `x`), so it is not reduced to find out: that
-        // would take a frame per unit.
-        if name == "Nat.succ" && args.len() == 1 && !self.sum_over_non_numeral(context, args[0])? {
+        // Whether a sum or a product is one is read off its operands. It is
+        // not reduced to find out: that would take a frame per unit of `n`
+        // in `x + n` and in `(x + 1) * n`.
+        if name == "Nat.succ"
+            && args.len() == 1
+            && !self.sum_or_product_never_numeral(context, args[0])?
+        {
             let a = self.whnf(context, args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.mk_nat(&*n + BigUint::one())));
@@ -1252,15 +1286,26 @@ impl Kernel {
                 };
                 return Ok(Some(self.mk_nat(v)));
             }
-            // Subtraction recurses on its second argument. For an open
-            // suffix t + n, expose the n predecessors as one subtraction
-            // by a numeral. This is the defining reduction on both sides:
-            // a - (t + n) and (a - t) - n both reduce to pred^n (a - t).
-            if name == "Nat.sub" && !matches!(self.node(b), Node::Nat(_)) {
+            // All three recurse on their second argument. For an open suffix
+            // t + n, take its n units in one step. This is the defining
+            // reduction on both sides: a + (t + n) and (a + t) + n both
+            // reduce to succ^n (a + t), a - (t + n) and (a - t) - n to
+            // pred^n (a - t), and c * (t + n) and c * t + c * n for a
+            // numeral c to succ^(c * n) (c * t).
+            if !matches!(self.node(b), Node::Nat(_)) {
                 let (base, offset) = self.offset(b);
                 if offset > BigUint::one() {
                     let inner = self.apps(head, &[args[0], base]);
-                    return Ok(Some(self.sub_numeral(inner, offset)));
+                    if name == "Nat.add" {
+                        return Ok(Some(self.add_numeral(inner, offset)));
+                    }
+                    if name == "Nat.sub" {
+                        return Ok(Some(self.sub_numeral(inner, offset)));
+                    }
+                    let a = self.whnf(context, args[0])?;
+                    if let Node::Nat(c) = self.node(a) {
+                        return Ok(Some(self.add_numeral(inner, &*c * offset)));
+                    }
                 }
             }
             // Nat.sub (succ a) (succ b) reduces to Nat.sub a b.
@@ -1661,6 +1706,9 @@ impl Kernel {
             _ => Err("expected a logical type".into()),
         }
     }
+    fn is_recursor(&self, head: Id) -> bool {
+        matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
+    }
     /// Two transparent definitions can present the same operation under
     /// different names. Compare the functions on abstract inputs before
     /// forcing applications to large operands.
@@ -1777,6 +1825,17 @@ impl Kernel {
         // unfolding it (Lean's lazy delta reduction tries this first).
         let (fa, xs) = self.spine(a);
         let (fb, ys) = self.spine(b);
+        // `x * j` and `y * k` with units to take off `j` and `k`. The
+        // equation `x * (t + 1) = x * t + x` leaves `x` against `y` for each
+        // unit, and `x` is no numeral that would make the sum compute: the
+        // products are equal only when their operands are.
+        if fa == fb
+            && matches!(self.node(fa), Node::Constant(name, _) if name == "Nat.mul")
+            && self.open_multiple(context, &xs)?
+            && self.open_multiple(context, &ys)?
+        {
+            return Ok(self.equal(context, xs[0], ys[0])? && self.equal(context, xs[1], ys[1])?);
+        }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fa, a, b), (fb, b, a)] {
                 if matches!(self.node(head), Node::Constant(name, _) if name == "PSigma.fst") {
@@ -1793,7 +1852,10 @@ impl Kernel {
             && self.same_operation(context, fa, fb)?
         {
             let mut same = true;
-            for (x, y) in xs.iter().zip(&ys) {
+            let pairs = xs.iter().zip(&ys);
+            // what a recursor is stuck on first, as below
+            let stuck_on = pairs.clone().next_back().filter(|_| self.is_recursor(fa));
+            for (x, y) in stuck_on.into_iter().chain(pairs) {
                 if !self.equal(context, *x, *y)? {
                     same = false;
                     break;
@@ -1805,9 +1867,7 @@ impl Kernel {
         }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fb, b, a), (fa, a, b)] {
-                if matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
-                    && self.projected_body(context, term)? == Some(other)
-                {
+                if self.is_recursor(head) && self.projected_body(context, term)? == Some(other) {
                     return Ok(true);
                 }
             }
@@ -1826,8 +1886,16 @@ impl Kernel {
             (Node::Constant(n, us), Node::Constant(m, vs)) if n == m && us == vs => {
                 return Ok(true);
             }
+            // Two recursors that are stuck differ where what they are stuck
+            // on does. Their cases can hold a computation that only a
+            // numeral bounds (`n / x` takes `n` steps for an unknown `x`),
+            // so they come last.
             (Node::App(f, x), Node::App(g, y)) => {
-                if self.equal(context, *f, *g)? && self.equal(context, *x, *y)? {
+                let (mut first, mut last) = ((*f, *g), (*x, *y));
+                if self.is_recursor(self.head(a)) {
+                    std::mem::swap(&mut first, &mut last);
+                }
+                if self.equal(context, first.0, first.1)? && self.equal(context, last.0, last.1)? {
                     return Ok(true);
                 }
             }
@@ -3277,6 +3345,151 @@ mod quotient_tests {
             let got = k.whnf(&mut context, e).unwrap();
             let want = want.unwrap_or_else(|(a, b)| k.apps(head, &[a, b]));
             assert!(got == want, "{name}");
+        }
+    }
+
+    /// `x * n` and `(x + 1) * n` for a wide `n`: the kernel neither reduces
+    /// nor compares them one unit of `n` at a time.
+    #[test]
+    fn a_product_with_a_wide_numeral_stays_shallow() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let mul = k.constant("Nat.mul");
+        let wide = BigUint::one() << 64usize;
+        let n = k.mk_nat(wide.clone());
+        let three = k.mk_nat(3u32.into());
+        let next = k.add_numeral(x, BigUint::one());
+        let far = k.add_numeral(x, wide.clone());
+        let mut times = |a: Id, b: Id| k.apps(mul, &[a, b]);
+        let (xn, yn, next_n, far_n) = (times(x, n), times(y, n), times(next, n), times(far, n));
+        let (x_far, y_far, three_far) = (times(x, far), times(y, far), times(three, far));
+        let three_x = times(three, x);
+        let split = k.add_numeral(three_x, wide * 3u32);
+        assert!(k.equal(&mut context, three_far, split).unwrap());
+        for (a, b) in [
+            (xn, yn),
+            (next_n, xn),
+            (next_n, yn),
+            (far_n, next_n),
+            (x_far, y_far),
+            (three_far, x_far),
+        ] {
+            assert!(!k.equal(&mut context, a, b).unwrap());
+        }
+    }
+
+    /// The steps that take many units at once answer as the defining
+    /// equations do. Those are unfolded here into a normal form: units over
+    /// `0` or over a value stuck on `x` or `y`.
+    #[test]
+    fn open_sums_and_products_compare_as_their_defining_equations() {
+        #[derive(Clone, PartialEq, Debug)]
+        enum Stuck {
+            Var(u32),
+            Add(Box<Value>, Box<Stuck>),
+            Mul(Box<Value>, Box<Stuck>),
+        }
+        type Value = (u32, Option<Stuck>);
+        fn add(a: &Value, b: &Value) -> Value {
+            match &b.1 {
+                None => (a.0 + b.0, a.1.clone()),
+                Some(s) => (
+                    b.0,
+                    Some(Stuck::Add(Box::new(a.clone()), Box::new(s.clone()))),
+                ),
+            }
+        }
+        fn mul(a: &Value, b: &Value) -> Value {
+            let base = match &b.1 {
+                None => (0, None),
+                Some(s) => (
+                    0,
+                    Some(Stuck::Mul(Box::new(a.clone()), Box::new(s.clone()))),
+                ),
+            };
+            (0..b.0).fold(base, |sum, _| add(&sum, a))
+        }
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        // each term with its normal form and its value at one point
+        let mut leaves: Vec<(Id, Value, u64)> = vec![];
+        for (i, at) in [(0, 1009), (1, 2003)] {
+            let x = k.input(&Term::Bound { index: i }).unwrap();
+            leaves.push((x, (0, Some(Stuck::Var(i))), at));
+        }
+        for n in 0..4u32 {
+            leaves.push((k.mk_nat(n.into()), (n, None), n.into()));
+        }
+        let mut join = |a: &[(Id, Value, u64)], b: &[(Id, Value, u64)]| {
+            let mut out = vec![];
+            for (s, u, i) in a {
+                for (t, v, j) in b {
+                    let sum = k.constant("Nat.add");
+                    out.push((k.apps(sum, &[*s, *t]), add(u, v), i + j));
+                    let product = k.constant("Nat.mul");
+                    out.push((k.apps(product, &[*s, *t]), mul(u, v), i * j));
+                }
+            }
+            out
+        };
+        let mut terms = join(&leaves, &leaves);
+        terms.extend(leaves.clone());
+        let mut all = join(&terms, &leaves);
+        all.extend(join(&leaves, &terms));
+        // Terms with the same value are the ones that are hard to tell apart.
+        all.sort_by_key(|t| t.2);
+        let (mut same, mut different) = (0, 0);
+        for (i, (s, u, at)) in all.iter().enumerate() {
+            for (t, v, other) in all[i + 1..].iter().take(60) {
+                let got = k.equal(&mut context, *s, *t).unwrap();
+                assert_eq!(got, u == v, "{u:?} and {v:?}");
+                same += u32::from(got);
+                different += u32::from(!got && at == other);
+            }
+        }
+        assert!(same > 1000 && different > 1000, "{same} {different}");
+    }
+
+    /// A product or a quotient of an unknown value and a bound of a machine
+    /// integer is told from another without a step for each unit.
+    #[test]
+    fn open_products_and_quotients_with_a_large_bound_compare_shallowly() {
+        let mut k = Kernel::default();
+        for d in prelude::quotient_definitions() {
+            k.admit(&d).unwrap();
+        }
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let bound = k.mk_nat(BigUint::one() << 64usize);
+        let below = k.mk_nat((BigUint::one() << 64usize) - BigUint::one());
+        let [x1, y1] = [x, y].map(|t| k.add_numeral(t, 1u32.into()));
+        for name in ["Nat.mul", "Nat.div", "Nat.mod"] {
+            let f = k.constant(name);
+            for (a, b) in [
+                ([x, bound], [y, bound]),
+                ([x, bound], [x, below]),
+                ([x1, bound], [y1, bound]),
+                ([bound, x], [bound, y]),
+                ([bound, x], [below, x]),
+                ([bound, x1], [bound, y1]),
+            ] {
+                let a = k.apps(f, &a);
+                let b = k.apps(f, &b);
+                assert!(!k.equal(&mut context, a, b).unwrap(), "{name}");
+                assert!(k.equal(&mut context, a, a).unwrap(), "{name}");
+            }
         }
     }
 

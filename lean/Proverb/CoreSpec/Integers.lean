@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.BoolLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
 
@@ -481,6 +482,24 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
         [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
          ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
 
+/-- What a value of `Prop.classical` says of its proposition, from the two
+halves of its law (`logic.classical`), in the form every decider has:
+`.sound` and `.complete` are the halves, and `.refute` follows. -/
+def classicalLemmas : List ProofKernel.Definition :=
+  let p : N := .v "p"
+  let value := .app (.c "Prop.classical") p
+  let half (side : String) := ap (.c side)
+    [.pi "_" (isTrue value) p, .pi "_" p (isTrue value), .app (.c "Prop.classical.law") p]
+  let lemma (name : String) (premise result : N) (proof : N) :=
+    defn ("Prop.classical." ++ name) (.pi "p" prop (.pi "_" premise result))
+      (.lam "p" prop (.lam "h" premise proof))
+  [lemma "sound" (isTrue value) p (.app (half "And.left") (.v "h")),
+   lemma "complete" p (isTrue value) (.app (half "And.right") (.v "h")),
+   lemma "refute" (eqT bool value no) (notT p) <| .lam "x" p <|
+     falseNeTrue <| ap (.c "Eq.rec" [0, 1])
+       [bool, value, .lam "b" bool (.lam "_" (eqT bool value (.v "b")) (isTrue (.v "b"))),
+        .app (half "And.right") (.v "x"), no, .v "h"]]
+
 /-- `False` from `h : true = false`. -/
 def trueNeFalse (h : N) : N :=
   ap (.c "Eq.rec" [0, 1])
@@ -935,7 +954,8 @@ def definitions : List ProofKernel.Definition :=
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
-   Exported.merge NatLemmas.definitions LinLemmas.definitions
+  classicalLemmas ++
+   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions)
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=
