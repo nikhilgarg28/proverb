@@ -1,0 +1,36 @@
+//~ question: May a law name an associated type and a logic fn of a trait two levels above it?
+//~ spec: gen.trait.super, gen.trait.laws, gen.member.qualified
+
+use std::logical::{ModelOf, Nat};
+
+trait Store { type Key; }
+
+trait Owned: Store {
+    logic fn owns(k: ModelOf<<Self as Store>::Key>) -> Prop;
+}
+
+trait Best: Owned {
+    logic fn best() -> ModelOf<<Self as Store>::Key>;
+    logic fn is_best(k: ModelOf<<Self as Store>::Key>, e: @(Self::best() === k), h: @(Self::owns(k)))
+        -> @(Self::owns(Self::best()));
+}
+
+struct Table {}
+impl Store for Table { type Key = u32; }
+impl Owned for Table { logic fn owns(k: Nat) -> Prop { k === 9 } }
+impl Best for Table {
+    logic fn best() -> Nat { 9 }
+    logic fn is_best(k: Nat, e: @(Self::best() === k), h: @(Self::owns(k))) -> @(Self::owns(Self::best())) {
+        rewrite Self::best() => k by e;
+        h
+    }
+}
+
+fn found<S: Best>(k: &<S as Store>::Key)
+    needs(h: @(S::owns(k)), e: @(S::best() === k))
+    gives(@(S::owns(S::best())))
+{
+    S::is_best(k, e, h);
+}
+
+fn main() {}

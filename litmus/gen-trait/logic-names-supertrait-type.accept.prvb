@@ -1,0 +1,29 @@
+//~ question: May a trait's logic fns and laws name an associated type of a supertrait?
+//~ spec: gen.trait.super, gen.trait.laws, gen.member.qualified
+
+use std::logical::{ModelOf, Nat};
+
+trait Store { type Key; }
+
+trait Owned: Store {
+    logic fn owns(k: ModelOf<<Self as Store>::Key>) -> Prop;
+    logic fn all(k: ModelOf<<Self as Store>::Key>) -> @(Self::owns(k));
+}
+
+struct Table {}
+impl Store for Table { type Key = u32; }
+impl Owned for Table {
+    logic fn owns(k: Nat) -> Prop { k === k }
+    logic fn all(k: Nat) -> @(Self::owns(k)) {
+        rewrite Self::owns(k) => (k === k) by prove!(Self::owns(k) === unfold!(Self::owns(k)));
+        _
+    }
+}
+
+// at a type parameter it is that parameter's associated type
+fn claim<S: Owned>(k: &<S as Store>::Key) gives(@(S::owns(k))) { let _h = S::all(k); }
+
+// at a type it is the one its implementation gives
+fn at_table(k: u32) gives(@(<Table as Owned>::owns(k))) { claim<Table>(&k); }
+
+fn main() {}
