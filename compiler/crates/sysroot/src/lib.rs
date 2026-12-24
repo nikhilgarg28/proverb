@@ -493,10 +493,8 @@ mod tests {
             let (st, program, env) = made(target, threads).expect("the standard library is made");
             Library::kept(target, &st, program, env).write().unwrap()
         };
-        let (one, many) = std::thread::scope(|s| {
-            let one = s.spawn(|| bytes(1));
-            (bytes(8), one.join().unwrap())
-        });
+        // one after the other: making it takes several gigabytes
+        let (one, many) = (bytes(1), bytes(8));
         assert!(one == many, "the library differs on eight workers");
     }
 
