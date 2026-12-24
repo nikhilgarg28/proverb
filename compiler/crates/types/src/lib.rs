@@ -51,9 +51,9 @@ use crate::ty::FastMap;
 use items::Reader;
 use live::Snapshot;
 use proverb_layered::Pages;
-use proverb_resolve::{FileId, ItemId, Resolved};
+use proverb_resolve::{BodyRevision, DeclarationEpoch, FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
-use replay::BodyKeys;
+use replay::{BodyKeys, ResidentBodies};
 use revise::{ReportReads, Row};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -624,6 +624,90 @@ impl Found {
     }
 }
 
+/// Every signature of a revision.
+struct Collected {
+    sigs: Arc<Sigs>,
+    /// Every declaration's identity: what stored results are filed under
+    /// and what keeps the names of nested functions and implementations
+    /// apart (RFC 0056).
+    identities: Arc<identity::Identities>,
+    /// With a cache, or for a live session.
+    revisions: Option<Arc<replay::Revisions>>,
+    signatures: replay::Reuse,
+    /// Those of these files that are not what the cache said.
+    differ: Vec<FileId>,
+}
+
+impl Collected {
+    /// `kept` is what a live session keeps of this revision.
+    fn of(
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+        prefix: Option<&TypesPrefix>,
+        kept: Option<&mut ResidentBodies>,
+    ) -> Self {
+        let identities = Arc::new(match prefix {
+            Some(p) => {
+                let mut identities = (*p.identities).clone();
+                identities.extend(&resolved.world, threads);
+                identities
+            }
+            None => identity::Identities::new(&resolved.world, threads),
+        });
+        let live = kept.is_some();
+        let revisions = (cache.is_some() || live).then(|| {
+            let library = prefix.map(|p| &p.sources);
+            let ids = identities.clone();
+            let revisions = replay::Revisions::new(resolved, target, ids, library, threads);
+            Arc::new(revisions)
+        });
+        let (mut sigs, signatures, differ) = items::collect_with_cache(
+            resolved,
+            identities.clone(),
+            threads,
+            cache.map(|(cache, _)| cache).zip(revisions.as_deref()),
+            cache.is_some_and(|(_, verify)| verify),
+            prefix.map(|p| &p.merged),
+            kept,
+        );
+        sigs.target = target;
+        if live {
+            sigs.report_reads = ReportReads::kept();
+        }
+        derive(&Reader::new(resolved), &mut sigs);
+        Self {
+            sigs: Arc::new(sigs),
+            identities,
+            revisions,
+            signatures,
+            differ,
+        }
+    }
+
+    /// These for the next revisions of a session.
+    fn keep(
+        &self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        source: &BodyRevision,
+        epoch: &DeclarationEpoch,
+    ) -> Option<replay::Declarations> {
+        let (fns, impls) = (prefix.end.fns, prefix.end.impls);
+        let positions = revise::PositionIndex::new(&self.sigs, fns, impls, resolved);
+        Some(replay::Declarations {
+            positions: Arc::new(positions),
+            source: source.clone(),
+            epoch: epoch.clone(),
+            prefix: prefix.identities.clone(),
+            sigs: self.sigs.clone(),
+            revisions: self.revisions.clone()?,
+            files: self.signatures.reused + self.signatures.recomputed,
+        })
+    }
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -643,16 +727,14 @@ fn run(
     let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
-    // every declaration's identity: what stored results are filed under
-    // and what keeps the names of nested functions and implementations
-    // apart (RFC 0056)
     let prior = cache.and_then(|c| c.resident());
     let mut resident = prior.map(|_| replay::ResidentBodies::default());
     let scope = resolved
         .declaration_epoch()
         .zip(prefix)
+        .zip(resolved.body_revision())
         .filter(|_| export && prior.is_some());
-    let saved = scope.and_then(|(epoch, prefix)| {
+    let saved = scope.and_then(|((epoch, prefix), _)| {
         let saved = prior?.declarations.as_ref()?;
         (!verify
             && epoch.same(&saved.epoch)
@@ -660,75 +742,40 @@ fn run(
             && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
         .then_some(saved)
     });
-    let identities = match saved {
-        Some(saved) => saved.revisions.identities.clone(),
-        None => std::sync::Arc::new(match prefix {
-            Some(p) => {
-                let mut identities = (*p.identities).clone();
-                identities.extend(&resolved.world, threads);
-                identities
-            }
-            None => identity::Identities::new(&resolved.world, threads),
-        }),
-    };
-    let table = cache.map(|_| match saved {
-        Some(saved) => saved.revisions.clone(),
-        None => std::sync::Arc::new(replay::Revisions::new(
-            resolved,
-            target,
-            identities.clone(),
-            prefix.map(|p| &p.sources),
-            threads,
-        )),
-    });
-    let incremental = cache.zip(table.as_deref());
-    let reader = Reader::new(resolved);
-    let (sigs, signatures, signatures_differ) = if let Some(saved) = saved {
+    let found = if let Some(saved) = saved {
         let next = resident.as_mut().unwrap();
         next.signatures = prior.unwrap().signatures.clone();
         next.signature_hits = saved.files;
         next.declarations_reused = true;
-        (
-            saved.sigs.clone(),
-            replay::Reuse {
+        Collected {
+            sigs: saved.sigs.clone(),
+            identities: saved.revisions.identities.clone(),
+            revisions: Some(saved.revisions.clone()),
+            signatures: replay::Reuse {
                 reused: saved.files,
                 recomputed: 0,
             },
-            Vec::new(),
-        )
-    } else {
-        let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-            resolved,
-            identities.clone(),
-            threads,
-            incremental,
-            verify,
-            prefix.map(|p| &p.merged),
-            resident.as_mut(),
-        );
-        sigs.target = target;
-        if scope.is_some() {
-            sigs.report_reads = ReportReads::kept();
+            differ: Vec::new(),
         }
-        derive(&reader, &mut sigs);
-        (std::sync::Arc::new(sigs), signatures, signatures_differ)
+    } else {
+        let cache = cache.map(|cache| (cache, verify));
+        Collected::of(resolved, threads, target, cache, prefix, resident.as_mut())
     };
-    if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
-        next.declarations = Some(replay::Declarations {
-            positions: saved.map_or_else(
-                || {
-                    let (fns, impls) = (prefix.end.fns, prefix.end.impls);
-                    Arc::new(revise::PositionIndex::new(&sigs, fns, impls, resolved))
-                },
-                |d| d.positions.clone(),
-            ),
-            epoch: epoch.clone(),
-            prefix: prefix.identities.clone(),
-            sigs: sigs.clone(),
-            revisions: revisions.clone(),
-            files: signatures.reused + signatures.recomputed,
-        });
+    if let (Some(((epoch, prefix), source)), Some(next)) = (scope, &mut resident) {
+        next.declarations = match saved {
+            Some(saved) => Some(saved.clone()),
+            None => found.keep(prefix, resolved, source, epoch),
+        };
     }
+    let Collected {
+        sigs,
+        identities,
+        revisions: table,
+        signatures,
+        differ: signatures_differ,
+    } = found;
+    let incremental = cache.zip(table.as_deref());
+    let reader = Reader::new(resolved);
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
@@ -750,8 +797,9 @@ fn run(
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
-    // Export jobs are sorted by construction. The two remaining variants
-    // only occur in batch mode, which never does a reverse lookup.
+    // Export jobs are in the order of the source, also where a session has
+    // numbered the declarations otherwise. The two remaining variants only
+    // occur in batch mode, which never does a reverse lookup.
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
@@ -791,6 +839,19 @@ fn run(
                     .collect();
                 struct_items.sort_by_key(|id| id.0);
                 jobs.extend(struct_items.into_iter().map(Job::Struct));
+            }
+            if saved.is_some() {
+                let kind = |job: &Job| match job {
+                    Job::Header(header) => Some(std::mem::discriminant(header)),
+                    _ => None,
+                };
+                for alike in jobs.chunk_by_mut(|a, b| kind(a) == kind(b)) {
+                    alike.sort_by_cached_key(|job| match *job {
+                        Job::Header(header) => header.source(resolved, &sigs),
+                        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+                        _ => unreachable!("a job of an export"),
+                    });
+                }
             }
             Arc::new(jobs)
         },
@@ -1772,6 +1833,11 @@ fn run(
             contents: contents.into(),
         }),
     };
+    if cfg!(debug_assertions) && saved.is_some() && checked.errors() == 0 {
+        let plan = Bodies::Export(None);
+        let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
+        checked.assert_same(&fresh);
+    }
     if let Some(memo) = &mut resident {
         memo.visited = jobs.len();
         failed.sort_unstable();

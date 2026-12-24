@@ -725,6 +725,9 @@ pub(super) struct Scope<'a> {
     pub(super) functions: &'a [FnId],
     /// Where some of them have items that an expansion may write again.
     pub(super) left: &'a [(FileId, &'a [Span])],
+    /// The functions that no earlier round has seen as they are, where that
+    /// is known.
+    pub(super) written: Option<&'a HashSet<(FileId, u32)>>,
     pub(super) threads: usize,
 }
 
@@ -779,7 +782,7 @@ pub(super) struct Names<'a> {
     owners: HashMap<(FileId, u32), String>,
     /// The words of the package that a new name could repeat, sorted: those
     /// that a program or an earlier round wrote.
-    taken: Vec<String>,
+    taken: Vec<&'a str>,
 }
 
 impl<'a> Names<'a> {
@@ -829,8 +832,8 @@ impl<'a> Names<'a> {
             let starts = [0].into_iter().chain(left.iter().map(|s| s.end as usize));
             let ends = left.iter().map(|s| s.start as usize).chain([text.len()]);
             let parts = starts.zip(ends).map(|(start, end)| &text[start..end]);
-            let words: HashSet<_> = parts.flat_map(Invented::words).collect();
-            words.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            let words = parts.flat_map(Invented::words).filter(|w| is_generated(w));
+            words.collect::<Vec<_>>()
         });
         let mut taken = words.concat();
         taken.sort_unstable();
@@ -865,9 +868,9 @@ impl<'a> Names<'a> {
 }
 
 /// `name`, or one like it that none of the sorted words begins with.
-fn unused(words: &[String], mut name: String) -> String {
+fn unused(words: &[&str], mut name: String) -> String {
     let taken = |name: &str| {
-        let next = words.partition_point(|w| w.as_str() < name);
+        let next = words.partition_point(|w| *w < name);
         words.get(next).is_some_and(|w| w.starts_with(name))
     };
     while taken(&name) {
@@ -890,9 +893,9 @@ pub(super) fn functions(sigs: &Sigs, first: usize) -> Vec<FnId> {
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
-/// that write a callback or its type, those that take a callback, and those
-/// that name a function declaring one. Every other body waits for the
-/// ordinary check of the expanded package.
+/// that write a callback or its type, those that name a function declaring
+/// one, and those that take a callback, which `validate` reads once. Every
+/// other body waits for the ordinary check of the expanded package.
 pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec<FnId> {
     let mut functions: HashMap<FileId, Vec<(usize, FnId)>> = HashMap::new();
     for (at, &id) in scope.functions.iter().enumerate() {
@@ -941,8 +944,13 @@ pub(super) fn readers(resolved: &Resolved, scope: Scope<'_>, sigs: &Sigs) -> Vec
         }
         let reads = |f: &FnSig| {
             let next = sites.partition_point(|&at| at < f.node);
+            let is_written = || {
+                let written = scope.written;
+                written.is_none_or(|written| written.contains(&(f.file, f.node)))
+            };
             (sites.get(next)).is_some_and(|&at| at < tree.node(f.node).end_index())
                 || (0..f.params.len()).any(|i| immediate::takes_callback(sigs, f, i))
+                    && is_written()
         };
         let functions = functions(file).filter(|(_, _, f)| reads(f));
         functions.map(|(at, id, _)| (at, id)).collect::<Vec<_>>()
@@ -1155,7 +1163,6 @@ mod tests {
     #[test]
     fn generated_names_avoid_the_words_of_the_package() {
         let words = ["ProverbFn1", "ProverbFn2Call", "ProverbFn2_", "XProverbFn3"];
-        let words = words.map(str::to_owned);
         for (name, expected) in [
             ("ProverbFn0", "ProverbFn0"),
             ("ProverbFn1", "ProverbFn1_"),

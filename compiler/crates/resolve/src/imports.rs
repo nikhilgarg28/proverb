@@ -1130,13 +1130,19 @@ pub(crate) fn imported_names(world: &World, id: FileId) -> Vec<(u32, String, boo
 
 /// The names that a file's module-level imports bind through a path with
 /// this name in it.
-pub(crate) fn imported_through(world: &World, id: FileId, name: &str) -> Vec<String> {
+pub(crate) fn imported_through(
+    world: &World,
+    id: FileId,
+    passed_on: impl Fn(&str) -> Option<bool>,
+) -> Vec<(String, bool)> {
     let mut found = Vec::new();
     file_leaves(world, id, &mut found);
-    (found.iter())
-        .filter(|leaf| leaf.path.iter().any(|&part| leaf.text(world, part) == name))
-        .filter_map(|leaf| Some(leaf.bound_name(world)?.to_owned()))
-        .collect()
+    let through = found.iter().filter_map(|leaf| {
+        let parts = leaf.path.iter();
+        let on = parts.filter_map(|&part| passed_on(leaf.text(world, part)));
+        Some((leaf.bound_name(world)?.to_owned(), on.max()?))
+    });
+    through.collect()
 }
 
 /// What the imports of the files that an edit reaches bind now.

@@ -9,7 +9,7 @@ mod sources;
 use crate::{build_options::Options, timings::Timings};
 pub(crate) use callbacks::is_generated;
 use crates::{BridgedCrate, LiveCrate};
-use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks};
+use expansion::{Expanded, ExpansionSession, Live, Outcome, Trace, expand_callbacks, expand_once};
 pub(crate) use per_file::PerFile;
 use proverb_core::chapter13::lookup::declared;
 use proverb_elab::from_typed::FnOrigins;
@@ -1059,25 +1059,19 @@ pub fn load_in(
         }
         prefix = manifest_prefix(options, timings);
         let start = std::time::Instant::now();
-        let ready = match (session.as_mut(), prefix.as_deref()) {
-            (Some((_, state)), Some(std)) => {
-                let cache = cache.as_ref();
-                let bodies = cache.map(|cache| cache.resident(&mut state.bodies));
-                let live = bodies.map(|bodies| Live {
+        let wrappers = &mut report_wrappers.files;
+        let ready = match (session.as_mut(), prefix.as_deref(), cache.as_ref()) {
+            (Some((_, state)), Some(std), Some(cache)) => {
+                let live = Live {
                     resolution: &mut state.resolution,
-                    bodies,
+                    bodies: cache.resident(&mut state.bodies),
+                    cache: Some(cache),
+                    target: options.target,
                     threads: pass_threads,
-                });
-                let wrappers = &mut report_wrappers.files;
+                };
                 (state.expansion).expand(options, std, live, crates, wrappers, timings)
             }
-            (_, prefix) => expand_callbacks(
-                options,
-                prefix,
-                crates,
-                Arc::make_mut(&mut report_wrappers.files).as_mut_slice(),
-                &mut Trace::default(),
-            ),
+            (_, prefix, _) => expand_once(options, prefix, crates, wrappers),
         }?;
         let spent = match &ready {
             Expanded::Resolved(outcome) => outcome.spent,
@@ -1178,7 +1172,7 @@ pub fn load_in(
     }
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
         timings.measure("resident-signature-positions", || {
-            cache.begin_session(&mut state.bodies, &resolved);
+            cache.begin_session(&mut state.bodies, &resolved, pass_threads);
         });
     }
     let export = |prefix: &proverb_types::TypesPrefix, cache| {

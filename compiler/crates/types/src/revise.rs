@@ -181,7 +181,7 @@ pub(crate) struct Declared {
 pub(crate) struct Changes<'a> {
     pub movement: Option<&'a Displacement>,
     /// The files that have some of these declarations.
-    pub files: &'a [FileId],
+    pub files: Vec<FileId>,
     /// Those to collect again, or for the first time.
     pub collect: Vec<Declared>,
     pub gone: Vec<Declared>,
@@ -369,6 +369,7 @@ impl Sigs {
         positions: &mut PositionIndex,
         identities: Arc<crate::identity::Identities>,
         resolved: &Resolved,
+        threads: usize,
     ) -> Option<Revised> {
         let reader = Reader::new(resolved);
         let mut revised = Revised::default();
@@ -457,11 +458,11 @@ impl Sigs {
         let files = moved.chain(changes.files.iter().copied());
         let trees = files.map(|file| (file, resolved.world.file(file).parsed.tree.clone()));
         self.fns.advance(positions.anchors.clone(), trees);
-        for d in &changes.collect {
-            if d.kind == K::FnItem {
-                let id = revised.number(&old, (d.file, d.node))?;
-                self.fn_of_item.insert(d.item?, id);
-            }
+        let added: FastMap<_, _> = revised.added.iter().copied().collect();
+        for d in changes.collect.iter().filter(|d| d.kind == K::FnItem) {
+            let at = (d.file, d.node);
+            let id = old.fns.get(&at).or_else(|| added.get(&at))?;
+            self.fn_of_item.insert(d.item?, *id);
         }
         self.identities = identities;
         let impls: Vec<_> = pending.impls.clone();
@@ -511,13 +512,15 @@ impl Sigs {
             pending.order();
             self.pending = Some(pending);
         }
-        let found = self.examine(&reader, known_values);
+        // A few are done before another thread has started.
+        let threads = if changes.files.len() < 8 { 1 } else { threads };
+        let found = self.examine(&reader, known_values, threads);
         self.pending = None;
         found.then_some(revised)
     }
 
     /// Whether every pass goes through what is pending without a report.
-    fn examine(&self, reader: &Reader<'_>, known_values: usize) -> bool {
+    fn examine(&self, reader: &Reader<'_>, known_values: usize, threads: usize) -> bool {
         let founded = crate::founded::check(reader, self);
         self.diags.is_empty()
             && founded.diags.is_empty()
@@ -531,7 +534,7 @@ impl Sigs {
             )
             .is_empty()
             && crate::recursive::check(self).is_empty()
-            && crate::declaration_reports(reader, self, 1).is_empty()
+            && crate::declaration_reports(reader, self, threads).is_empty()
     }
 
     /// Take away the rows of a declaration that is gone, but for those with
@@ -639,8 +642,9 @@ impl Sigs {
                 self.impls[id.0 as usize] = imp;
             }
         }
+        let stay: FastSet<_> = revised.impls.iter().copied().collect();
         for (&at, &id) in &old.impls {
-            if !revised.impls.contains(&id) {
+            if !stay.contains(&id) {
                 self.impls[id.0 as usize] = ImplSig::tombstone();
                 revised.gone_impls.push((at, id));
             }
@@ -660,13 +664,5 @@ impl Sigs {
         pending.impls = impl_numbers.iter().map(|id| id.0 as usize).collect();
         pending.order();
         pending
-    }
-}
-
-impl Revised {
-    /// The number of the function declared at a place.
-    fn number(&self, old: &Rows, at: (FileId, u32)) -> Option<FnId> {
-        let added = || self.added.iter().find(|(a, _)| *a == at).map(|(_, id)| *id);
-        old.fns.get(&at).copied().or_else(added)
     }
 }

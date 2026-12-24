@@ -197,9 +197,10 @@ impl TargetCache {
         &mut self,
         state: &mut SessionBodies,
         resolved: &proverb_resolve::Resolved,
+        threads: usize,
     ) {
         let bodies = self.resident(state);
-        bodies.advance(resolved, crate::pipeline::is_generated);
+        bodies.advance(resolved, threads, crate::pipeline::is_generated);
         self.prior = Some(std::mem::take(bodies));
     }
 
