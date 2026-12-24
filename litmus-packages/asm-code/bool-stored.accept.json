@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn set(b: &mut bool)\n    gives(@(final!(b) === true))\n{\n    asm {\n        cpu.rdi = b.ptr();\n        mov8(cpu.rdi.mem(&mut b), 1);\n    }\n}\n"
+    "app/src/lib.prvb": "fn set(b: &mut bool)\n    gives(@(final!(b) === true))\n{\n    let set: @(b === true) = asm {\n        cpu.rdi = b.ptr();\n        mov8(cpu.rdi.mem(&mut b), 1);\n        _\n    };\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

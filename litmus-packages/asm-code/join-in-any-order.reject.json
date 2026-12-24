@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, does a register that holds a `u8`, a `u16` and one known byte on three paths hold nothing where they meet?",
+  "spec": [
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(c: u64, b: u8, w: u16) -> u8 {\n    asm {\n        cpu.rcx = c;\n        cpu.rdx = b;\n        cpu.rax = b;\n        'done: {\n            cmp(cpu.rcx, 1);\n            if equal() { break 'done; }\n            cpu.rax = w;\n            cmp(cpu.rcx, 2);\n            if equal() { break 'done; }\n            mov8(&mut cpu.rax, cpu.rdx);\n        }\n        cpu.rax.read<u8>()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`rax` holds nothing here: one path leaves a `u16`, and `mov8` leaves 1 byte known"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may an `asm fn` load the length of a slice that it was given only the right to?",
+  "spec": [
+    "asm.move",
+    "asm.fn"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn count(d: &mut Gpr, xs: &[u64])\n    gives(d: Gpr<usize>)\n{\n    d = xs.len();\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`xs` is a right to memory and has no length at run time: take the length as a register"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

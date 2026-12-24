@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a register be named as its lowest byte, for a shift that finds it, and still hold the whole number after?",
+  "spec": [
+    "asm.reg.read",
+    "asm.fn.needs",
+    "values.alias"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn shifted(x: u64, n: u32) -> (r: u64, m: u32)\n    gives(@(m === n))\n{\n    asm {\n        cpu.rax = x;\n        cpu.rcx = n;\n        {\n            let count = &cpu.rcx.read<u8>();\n            shl_cl(&mut cpu.rax);\n        }\n        (cpu.rax, cpu.rcx)\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

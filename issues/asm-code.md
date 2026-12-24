@@ -39,9 +39,11 @@ Some fast instructions crash unless the address is a multiple of 16, 32 or 64. T
 
 Recommended: (a). 30% of the scanned x86-64 functions need an aligned buffer and never test for it. It
 narrows the decision "no pointer-integer casts": asm code can read a pointer's address as a number.
-No number ever becomes a pointer, so an address still gives no right to memory. It adds one
-assumption: nothing lies within 4096 bytes of either end of memory, so that a loop may step past the
-end of a buffer. A form for alignment alone was looked at, and needs the same rules.
+No number ever becomes a pointer, so an address still gives no right to memory. It costs two things.
+The compiler has to pass a pointer wherever a signature speaks of an address, also where a copy would be
+faster. And the proofs then rely on what every backend does with places: aligned, never at address 0
+(today an empty slice is), and not within 4096 bytes of either end of memory, so that a loop may step
+past the end of a buffer. A form for alignment alone was looked at, and needs the same rules.
 
 ### A1. When an instruction uses only a part of a number, must the code say so?
 
@@ -50,26 +52,29 @@ end of a buffer. A form for alignment alone was looked at, and needs the same ru
 - **(a) Yes, unless a proof says that nothing is lost.** `cmp32(cpu.rdi.read<u32>(), 16)`
 - (b) No, as in assembly. `cmp32(cpu.rdi, 16)` compares 1 with 16.
 
-Recommended: (a), which is what `as` already does. About one in five of the scanned x86-64 functions
-needs it, half of them once or twice. Every other change of number type stays implicit. With no such
-changes at all, 24% of the x86-64 functions fit and not 77%. The type of a register is that of the last
-write. An enum of what it may hold was looked at: it adds a proof to each read and says nothing new.
+Recommended: (a), which is what `as` already does. About one in five of the x86-64 functions that
+fit the design needs it, half of them once or twice. A change that loses nothing, such as reading a
+`u32` as a `u64`, stays implicit. The type of a register is that of the last write. An enum of what it may
+hold was looked at: it adds a proof to each read and says nothing new.
 
 ### A11. How is a memory address written?
 
 - **(a) With methods.** `cpu.rdi.index(cpu.rcx, 8).at(16).mem(&xs[i])`
 - (b) With operators. `mem(cpu.rdi + cpu.rcx * 8 + 16, &xs[i])`
 
-Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. Every load and store has
-this form, so a later change would touch all asm code.
+In both, `&xs[i]` is the right to that element, and the proof is that the address is its address.
+
+Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. (b) is shorter and
+looks more like assembly. Every load and store has this form, so a later change would touch all asm code.
 
 ### A2. May asm code use instructions and registers without importing them?
 
 - **(a) Yes.** `adc(..)` works, as `cpu` does.
 - (b) No. Each file lists them: `use std::arch::x86_64::{adc, add, mov, ..};`
 
-Recommended: (a). A routine uses 10 to 30 of them. It is an exception to "no glob imports", whose
-reason was compile time, and this is one fixed table.
+Recommended: (a). The twelve routines that a reviewer wrote use 10 to 30 of them each. It is an exception
+to "no glob imports", whose reason was compile time, and this is one fixed table. The price is that a
+reader has to know that `add` in asm code is the instruction, unless the program has an `asm fn` of that name.
 
 ### A9. May ordinary code have a label on a plain block too?
 
@@ -79,16 +84,19 @@ functions need it in asm code.
 - **(a) Yes, one rule for all code.** RFC 0097 (loop labels, PR 443) then changes: it leaves this out today.
 - (b) Only in asm code.
 
-Recommended: (a). The RFC is written for (b), so that it does not wait for RFC 0097's choice.
+Recommended: (a). RFC 0097 leaves such labels out because nothing needed them, and says that they can
+be added. In ordinary code they would be a convenience, since an early `return` from a small function
+does the same. The reason for (a) is to have one rule and not two. This RFC is written for (b), so that
+it does not wait for RFC 0097.
 
 ## Defaults
 
 | # | Default | Why | Later |
 |---|---|---|---|
 | A3 | A test is one conditional jump, `if below() { .. }`, and not an expression over flags | It names one instruction, as everything in asm code does | Can be added |
-| A4 | The language fixes which jumps `if` and `loop` become | Follows from "emitted exactly as written". `while` is two jumps a round, and a `loop` with its test at the end is one | Hard to change |
+| A4 | The language fixes which jumps `if` and `loop` become | Follows from "emitted exactly as written". `while` is two jumps a round, and a `loop` with its test at the end is one | Hard to change, so say so if you disagree |
 | A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
-| A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. 148 of 247 x86-64 string functions of glibc read past the end, and need another form | The first thing to add, as a load of its own form |
+| A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
 | A8 | Left out: MMX and x87, scalable vectors, computed jumps, jumps into a loop, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions, and computed jumps 5% (11% on aarch64), mostly in LuaJIT | Fiber switches and atomics next, by need |
 | A10 | `_` keeps working as today where a register was copied from a variable | A routine that multiplies copies needs one more line of proof for each product. The first version of this page said that it could not be proved, which was wrong | Can be added for all functions at once |
 
@@ -105,3 +113,7 @@ The fourth, by three more, tried random programs on a CPU, attacked the rules fo
 argued against each recommendation. It led to addresses as numbers that go with a name (A7), to `.read` where a
 read drops bytes (A1, whose recommendation changed), to A11, and to A10 as it is now. The numbers for
 A1 and the reason for A3 are corrected.
+
+The fifth, by three more, repeated the random programs and found four serious problems at the edges:
+an address in the type of a result, a tuple of places, the length of a right to memory, and
+two rules that disagreed on a register that an instruction both reads and writes. All are fixed.
