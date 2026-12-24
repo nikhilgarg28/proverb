@@ -1,6 +1,6 @@
 # Slice projections under an existing key
 
-The following operations of [std::lifetime](../std/lifetime.prvb) use the
+The following operations of [std::lifetime](../std/lifetime/api.prvb) use the
 rules *Project* and *Split* ([`life.rules`](10-lifetimes.md#trusted-rules))
 on slices.
 The shared operations return None outside the slice. Otherwise the
