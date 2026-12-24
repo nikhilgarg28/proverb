@@ -1715,7 +1715,7 @@ fn inspect(x: u8) {
     }
 
     #[test]
-    fn tuple_result_index_binds_earlier_component_in_expressions() {
+    fn result_index_names_an_earlier_logical_result_in_expressions() {
         let source = r#"struct Packet<n: Nat> { value: u8 }
 logic fn next(x: Nat) -> Nat { x }
 fn pair() -> (a: Nat, b: Nat, p: Packet<{next(a)}>) {
@@ -1725,8 +1725,8 @@ fn receive() {
     let (first, second, packet) = pair();
 }"#;
         for (text, index) in [
-            (source.to_owned(), 1),
-            (source.replace("next(a)", "next(b)"), 0),
+            (source.to_owned(), 0),
+            (source.replace("next(a)", "next(b)"), 1),
         ] {
             let (mut st, p) = checked_example(&text).unwrap();
             let (_, sig) = p
@@ -1734,17 +1734,18 @@ fn receive() {
                 .iter()
                 .find(|(name, _)| name.ends_with("::pair"))
                 .unwrap();
+            // the logical results come first among the `gives`, and the
+            // result's type names them (`core.check.logical-results`)
+            assert_eq!(sig.results, 2);
             let c::FnResult::Owned {
-                ty: c::Ty::Tuple { elems, .. },
+                ty: c::Ty::Named { indices, .. },
             } = &sig.ret
             else {
                 panic!()
             };
-            let c::Ty::Named { indices, .. } = &elems[2] else {
-                panic!()
-            };
             let (_, args) = c::terms::mk::spine(&st, indices[0]);
-            assert_eq!(args, [c::terms::mk::bound(&mut st, index)]);
+            let named = c::terms::mk::var(&mut st, &sig.gives[index].0);
+            assert_eq!(args, [named]);
         }
     }
 
