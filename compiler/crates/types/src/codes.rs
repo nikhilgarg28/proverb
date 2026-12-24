@@ -66,6 +66,9 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 /// (`types.logical.recursive`, RFC 0031)
 pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `gen.recursion`: a declared type that uses itself at ever larger types;
+/// elaboration reports the calls that do
+pub const GROWING_RECURSION: Code = Code(237);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
@@ -173,6 +176,7 @@ pub const ALL: &[Code] = &[
     TRAIT_REQUIRES_ITSELF,
     RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
     SPEC_RESTATE,

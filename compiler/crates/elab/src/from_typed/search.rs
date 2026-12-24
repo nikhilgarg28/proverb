@@ -36,7 +36,7 @@ use super::term::{
     konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
     under, value_parts,
 };
-use super::{decisions, equations as steps};
+use super::{deciders, decisions, equations as steps};
 
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(t: Tm) -> c::LogicalTy {
@@ -754,7 +754,7 @@ fn fact(
             .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(st, l, b, a))?;
         return Some(mk::var(st, x));
     };
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     fact_from(k, st, l, goal, &known)
 }
 
@@ -802,8 +802,12 @@ pub(super) fn known_fact(
 }
 
 /// [`facts`], for the `linear` procedure.
-pub(super) fn facts_in_scope(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
-    facts(st, l)
+pub(super) fn facts_in_scope(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(Tm, Tm)> {
+    facts(k, st, l)
 }
 
 /// [`order`] at its usual depth, for the `linear` procedure.
@@ -814,7 +818,7 @@ pub(super) fn order_le(
     x: Tm,
     y: Tm,
 ) -> Option<Tm> {
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     order(k, st, l, x, y, ORDER_DEPTH, &known)
 }
 
@@ -829,18 +833,6 @@ fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
         return None;
     }
     Some((term, bool_value(st, value)?))
-}
-
-/// The comparison the decider `d` decides, at `x` and `y`.
-pub(super) fn comparison(st: &mut Store, d: &str, x: Tm, y: Tm) -> Option<Tm> {
-    Some(match d {
-        "Nat.ble" => tm!(st, ["Nat.le" x y]),
-        "Int.ble" => tm!(st, ["Int.le" x y]),
-        "Int.blt" => tm!(st, ["Int.lt" x y]),
-        "Nat.beq" => tm!(st, ["Eq" @[1] ["Nat"] x y]),
-        "Int.beq" => tm!(st, ["Eq" @[1] ["Int"] x y]),
-        _ => return None,
-    })
 }
 
 /// The model of the snapshot `v` of type `ty`, where `ty` tells which
@@ -1069,7 +1061,7 @@ fn snapshot_type(st: &Store, ty: Tm) -> bool {
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, at every depth (`logic.hole.fact`): `a && b && ..`
 /// nests one level per conjunct.
-fn split_fact(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
+fn split_fact(k: &c::kernel::Kernel<'_>, st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     // A fact under a `let` is its body at the value.
     let t = match st.tm_view(t) {
         View::LetE { value, body, .. } => instantiate(st, body, value),
@@ -1079,8 +1071,8 @@ fn split_fact(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     let t = beta_head(st, t);
     if let Some([a, b]) = args_of(st, t, "And") {
         let (left, right) = (tm!(st, ["And.left" a b p]), tm!(st, ["And.right" a b p]));
-        split_fact(st, left, a, out);
-        split_fact(st, right, b, out);
+        split_fact(k, st, left, a, out);
+        split_fact(k, st, right, b, out);
     }
     // `b` known `true` (or `false`) is also the equation `b === true`,
     // which it is in the kernel: so the halves of a `<==>` about `b`
@@ -1090,33 +1082,27 @@ fn split_fact(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     }
     // a connective of `bool`s, as the proposition it decides
     if let Some((d, value)) = decided(st, t) {
-        for (proof, u) in decisions::facts(st, d, value, p) {
-            split_fact(st, proof, u, out);
+        for (proof, u) in decisions::facts(k, st, d, value, p) {
+            split_fact(k, st, proof, u, out);
         }
     }
     // Reflect both forms of a decision through the same checked lemma.
     if let Some((d, value)) = decided(st, t)
-        && let Some((name, _, args)) = spine(st, d)
-        && let [x, y] = args[..]
+        && let Some((decider, prop)) = deciders::read(k, st, d)
     {
-        let name = name.to_owned();
-        if let Some(prop) = comparison(st, &name, x, y) {
-            let lemma = konst(
-                st,
-                &format!("{name}.{}", if value { "sound" } else { "refute" }),
-            );
-            let proof = tm!(st, [lemma x y p]);
-            if value {
-                out.push((proof, prop));
-            } else {
-                if name == "Nat.beq" && is_nat(st, y, "0") {
-                    let positive = tm!(st, ["Nat.pos_of_ne_zero'" x proof]);
-                    let one = mk::nat(st, 1);
-                    out.push((positive, tm!(st, ["Nat.le" one x])));
-                }
-                let not = tm!(st, [pi prop ["False"]]);
-                split_fact(st, proof, not, out);
+        if value {
+            out.push((decider.sound(st, p), prop));
+        } else {
+            let ne = decider.refute(st, p);
+            if let Some([x, y]) = args_of(st, d, "Nat.beq")
+                && is_nat(st, y, "0")
+            {
+                let positive = tm!(st, ["Nat.pos_of_ne_zero'" x ne]);
+                let one = mk::nat(st, 1);
+                out.push((positive, tm!(st, ["Nat.le" one x])));
             }
+            let not = tm!(st, [pi prop ["False"]]);
+            split_fact(k, st, ne, not, out);
         }
     }
     // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
@@ -1131,14 +1117,14 @@ fn split_fact(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
 
 /// [`split_fact`] of every fact in scope, newest first, each read through
 /// the definitions it names, and what the laws of `==` add to them.
-fn facts(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
+fn facts(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
         let x = mk::var(st, h);
         if let Some(t) = prop_of(b) {
             let t = t.subst(st, &defs);
-            split_fact(st, x, t, &mut out);
+            split_fact(k, st, x, t, &mut out);
         } else if let Some(shape) = b.shape()
             && let ShapeView::Scalar { r#type } = st.shape_view(shape)
             && r#type == c::tree::id(st, &c::tree::char_ty())
@@ -1149,7 +1135,7 @@ fn facts(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
             let model = tm!(st, ["PSigma.fst" @[1, 0] nat range x]);
             let valid = tm!(st, [range model]);
             let valid = beta_head(st, valid);
-            split_fact(st, proof, valid, &mut out);
+            split_fact(k, st, proof, valid, &mut out);
         }
     }
     // what the laws of `==` add to each (`logic.hole.laws`)
@@ -1331,7 +1317,7 @@ fn equation(
     goal: Tm,
 ) -> Option<Tm> {
     let [_, a, b] = eq_parts(st, goal)?;
-    equations(st, l)
+    equations(k, st, l)
         .into_iter()
         .find(|e| same(k, st, l, e.t, a) && same(k, st, l, e.v, b))
         .map(|e| e.h)
@@ -1514,7 +1500,7 @@ fn stored_comparison(
         let rec = mk::c(st, ORDERING_REC, &levels);
         let no = tm!(st, [pi both ["False"]]);
         let goal = tm!(st, [rec m no both no d]);
-        ordering_prefix(st, l, goal)?
+        ordering_prefix(k, st, l, goal)?
     } else {
         let ((test, p), (q, back)) = (pi(st, args[0])?, pi(st, args[1])?);
         if p != q || test != back {
@@ -1522,7 +1508,7 @@ fn stored_comparison(
         }
         let both = open(st, p)?;
         let goal = tm!(st, ["And" [pi test both] [pi both test]]);
-        comparison_iff(st, l, goal)?
+        comparison_iff(k, st, l, goal)?
     };
     has_type(k, st, l, proof, a).then_some(proof)
 }
@@ -1606,7 +1592,12 @@ fn comparison_field(st: &mut Store, t: Tm, mut index: usize) -> Option<(Tm, bool
 /// the ordering once with motive `component z -> tuple z`. On Equal we
 /// join the prefix proofs. On Less or Greater we project the last field
 /// from the assumed conjunction and use the component's refutation.
-fn ordering_prefix(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Option<Tm> {
+fn ordering_prefix(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
     let ordering = |st: &Store, t: Tm| -> Option<[Tm; 5]> {
         match spine(st, t) {
             Some((ORDERING_REC, levels, args)) if levels == [1] => args.try_into().ok(),
@@ -1617,7 +1608,7 @@ fn ordering_prefix(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Op
     if head_const(st, both) != Some("And") {
         return None;
     }
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     let mut prefix = vec![];
     for &(h, f) in known.iter().rev() {
         let Some([_, less, equal, greater, at]) = ordering(st, f) else {
@@ -1667,7 +1658,12 @@ fn ordering_prefix(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Op
 /// Combine component comparison contracts without searching the other
 /// fields again at every conjunction. A short circuit only needs the
 /// failed field, even if later fields have no comparison facts.
-fn comparison_iff(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Option<Tm> {
+fn comparison_iff(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
     /// `t` of `t = true` on `Bool`.
     fn tested(st: &Store, p: Tm) -> Option<Tm> {
         let [ty, t, v] = eq_parts(st, p)?;
@@ -1679,7 +1675,7 @@ fn comparison_iff(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Opt
         return None;
     }
     let result = tested(st, test)?;
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     let mut yes = vec![];
     let mut reverse = None;
     let mut forward = None;
@@ -1808,7 +1804,7 @@ fn solve_reporting(
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(st, stated) {
         // the known facts only: the full search comes after
-        let known = facts(st, l);
+        let known = facts(k, st, l);
         let mut equal =
             |_: &mut Store, eq: Tm| known.iter().find(|(_, t)| *t == eq).map(|(p, _)| *p);
         if let Some(p) = laws.goal(st, stated, &known, &mut equal) {
@@ -1828,7 +1824,7 @@ fn solve_reporting(
     let goal = record_fields(st, goal);
     let changed = goal != stated;
     let a = &prop(goal);
-    if let Some(p) = comparison_iff(st, l, goal).or_else(|| ordering_prefix(st, l, goal))
+    if let Some(p) = comparison_iff(k, st, l, goal).or_else(|| ordering_prefix(k, st, l, goal))
         && has_type(k, st, l, p, a)
     {
         return Some(p);
@@ -2068,7 +2064,7 @@ fn equality_step(
     if !same(k, st, l, ty, nat) && !same(k, st, l, ty, int) {
         return None;
     }
-    for (h, equation) in facts(st, l) {
+    for (h, equation) in facts(k, st, l) {
         let Some([at, x, y]) = eq_parts(st, equation) else {
             continue;
         };
@@ -3012,7 +3008,7 @@ fn forward_step(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     let added = forward_facts(k, st, l, &known);
     with_facts(st, l, FORWARD, added, |st, wider| derive(k, st, wider, a))
 }
@@ -3099,7 +3095,7 @@ fn models_step(
         return None;
     }
     let goal = prop_of(a)?;
-    let mut known = facts(st, l);
+    let mut known = facts(k, st, l);
     let read = forward_facts(k, st, l, &known);
     known.extend(read);
     let new: Vec<Tm> = l
@@ -3149,7 +3145,7 @@ fn derive_reporting(
     // An `==` goal by one law step (`logic.hole.laws`).
     let laws = super::laws::Laws::of(st, l);
     if laws.concerns(st, goal) {
-        let known = facts(st, l);
+        let known = facts(k, st, l);
         if let Some(p) = laws.goal(st, goal, &known, &mut |st, eq| derive_t(k, st, l, eq)) {
             return Some(p);
         }
@@ -3198,7 +3194,7 @@ fn derive_reporting(
     if let Some((name, _)) = l.iter().rev().find(|(_, ty)| prop_of(ty) == Some(goal)) {
         return Some(mk::var(st, name));
     }
-    let known = &facts(st, l);
+    let known = &facts(k, st, l);
     if let Some(t) = fact_from(k, st, l, goal, known)
         .or_else(|| direct_match(k, st, l, goal, known))
         .or_else(|| equation(k, st, l, goal))
@@ -3263,7 +3259,7 @@ fn derive_reporting(
             .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| linear(st))
-            .or_else(|| comparison_false(k, st, l, goal))
+            .or_else(|| decider_false(k, st, l, goal))
             .or_else(|| steps::reversed(k, st, l, goal, known))
             .or_else(|| steps::through(k, st, l, goal, known))
             .or_else(|| steps::arguments(k, st, l, goal)),
@@ -3459,11 +3455,8 @@ fn reflect(
         Some(p) => (true, p),
         None => (false, goal),
     };
-    let (d, x, y) = decider(st, comparison)?;
-    let decided = {
-        let d = konst(st, d);
-        tm!(st, [d x y])
-    };
+    let decider = deciders::of(st, comparison)?;
+    let decided = decider.term();
     // The decider's value, directly or through `Bool.not`.
     let is = bool_eq(st, decided, !negated);
     let h = match fact_from(k, st, l, is, known) {
@@ -3483,17 +3476,17 @@ fn reflect(
             tm!(st, [lemma decided h])
         }
     };
-    let lemma = konst(
-        st,
-        &format!("{d}.{}", if negated { "refute" } else { "sound" }),
-    );
-    Some(tm!(st, [lemma x y h]))
+    Some(if negated {
+        decider.refute(st, h)
+    } else {
+        decider.sound(st, h)
+    })
 }
 
-/// `D x y = true` from a proof of the comparison `D` decides, by the
+/// `D xs = true` from a proof of the proposition `D` decides, by the
 /// decider's `complete` lemma, and `d = v` for a connective `d` of `bool`s,
-/// from a proof of what it decides or of its negation. For a comparison at
-/// `false` see [`comparison_false`].
+/// from a proof of what it decides or of its negation. For a decider at
+/// `false` see [`decider_false`].
 fn complete(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3502,20 +3495,14 @@ fn complete(
 ) -> Option<Tm> {
     let (t, value) = decided_equation(st, goal)?;
     if decisions::is_connective(st, t) {
-        return decisions::goal(st, t, value, |st, p| derive_t(k, st, l, p));
+        return from_decision(k, st, l, t, value);
     }
     if !value {
         return None;
     }
-    let (d, _, ds) = spine(st, t)?;
-    let [x, y] = ds[..] else {
-        return None;
-    };
-    let d = d.to_owned();
-    let comparison = comparison(st, &d, x, y)?;
-    let p = derive_t(k, st, l, comparison)?;
-    let lemma = konst(st, &format!("{d}.complete"));
-    Some(tm!(st, [lemma x y p]))
+    let (decider, prop) = deciders::read(k, st, t)?;
+    let p = derive_t(k, st, l, prop)?;
+    Some(decider.complete(st, p))
 }
 
 /// `t` and `v` of an equation `t = v` between a `bool` and a constant.
@@ -3524,10 +3511,10 @@ fn decided_equation(st: &Store, goal: Tm) -> Option<(Tm, bool)> {
     Some((t, bool_value(st, v).filter(|_| is_const(st, ty, "Bool"))?))
 }
 
-/// `D x y = false` from a proof that the comparison `D` decides does not
+/// `D xs = false` from a proof that the proposition `D` decides does not
 /// hold. It searches for that proof, so it comes after the steps that only
 /// compute: a rewrite often leaves such a goal between two numerals.
-fn comparison_false(
+fn decider_false(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -3539,7 +3526,21 @@ fn comparison_false(
     if decisions::is_connective(st, t) {
         return None;
     }
-    decisions::goal(st, t, false, |st, p| derive_t(k, st, l, p))
+    from_decision(k, st, l, t, false)
+}
+
+/// `d = value` from a proof of what that says.
+fn from_decision(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    d: Tm,
+    value: bool,
+) -> Option<Tm> {
+    let decision = decisions::to_prove(k, st, d, value)?;
+    let said = decision.said(st, value);
+    let p = derive_t(k, st, l, said)?;
+    decision.goal(st, value, p)
 }
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
@@ -3933,25 +3934,24 @@ fn trivial(
 
 /// The facts `t = v` with `v` closed, each with its type and proof: an
 /// equation, or a `bool` place's test.
-fn equations(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
+fn equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<Along> {
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
         let Some(b) = prop_of(b) else { continue };
         let h = mk::var(st, h);
         if let View::IsBool { t, value } = st.tm_view(b) {
-            // A comparison's decider at `true` is also the equation it
-            // decides, by the decider's `sound` lemma.
-            if value {
-                for (d, ty) in [("Nat.beq", "Nat"), ("Int.beq", "Int")] {
-                    if let Some([x, y]) = args_of(st, t, d)
-                        && closed(st, y)
-                    {
-                        let ty = konst(st, ty);
-                        let sound = konst(st, &format!("{d}.sound"));
-                        let h = tm!(st, [sound x y h]);
-                        out.push(Along::new(ty, x, y, h));
-                    }
-                }
+            // The decider of an equation at `true` is also the equation,
+            // by the decider's `sound` lemma.
+            if value
+                && let Some((decider, prop)) = deciders::read(k, st, t)
+                && let Some([ty, x, y]) = eq_parts(st, prop)
+                && closed(st, y)
+            {
+                out.push(Along::new(ty, x, y, decider.sound(st, h)));
             }
             let (ty, value) = (konst(st, "Bool"), bool_const(st, value));
             out.push(Along::new(ty, t, value, h));
@@ -3980,7 +3980,7 @@ fn congruence(
     if !matches!(st.tm_view(head), View::Const { .. }) || parts.is_empty() {
         return None;
     }
-    let facts = equations(st, l);
+    let facts = equations(k, st, l);
     let mut state = parts.clone();
     let mut proof = tm!(st, ["Eq.refl" @[1] ty rhs]);
     let mut any = false;
@@ -4092,28 +4092,6 @@ pub(super) fn decided_as(st: &mut Store, b: bool) -> Tm {
     tm!(st, ["Eq.refl" @[1] ["Bool"] b])
 }
 
-/// The decider of a comparison `goal` and its two operands: `Nat.le`,
-/// `Int.le`, `Int.lt`, and `=` on `Nat` and `Int`.
-pub(super) fn decider(st: &Store, goal: Tm) -> Option<(&'static str, Tm, Tm)> {
-    if let Some([ty, x, y]) = eq_parts(st, goal) {
-        return match mk::as_const(st, ty)? {
-            "Nat" => Some(("Nat.beq", x, y)),
-            "Int" => Some(("Int.beq", x, y)),
-            _ => None,
-        };
-    }
-    let (head, _, args) = spine(st, goal)?;
-    let [x, y] = args[..] else {
-        return None;
-    };
-    match head {
-        "Nat.le" => Some(("Nat.ble", x, y)),
-        "Int.le" => Some(("Int.ble", x, y)),
-        "Int.lt" => Some(("Int.blt", x, y)),
-        _ => None,
-    }
-}
-
 /// `logic.prove.procedure`: the caller supplies the proposition after
 /// explicit rewrites. Computation uses no local facts or proof search.
 /// Core still checks the final proof after filling the current-value slots.
@@ -4188,20 +4166,18 @@ fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
 }
 
 /// A proof of the closed proposition `goal` by its deciders, when the
-/// prelude has one for its form: `True`, `And`, a comparison (`decider`),
-/// and the negation of a comparison, by the decider's `refute` lemma at
-/// `false`.
+/// prelude has one for its form: `True`, `And`, a comparison
+/// ([`deciders::of`]), and the negation of a comparison, by the decider's
+/// `refute` lemma at `false`.
 fn compute(st: &mut Store, goal: Tm) -> Option<Tm> {
-    let by = |st: &mut Store, lemma: String, x: Tm, y: Tm, b: bool| {
-        let (lemma, certificate) = (konst(st, &lemma), decided_as(st, b));
-        Some(tm!(st, [lemma x y certificate]))
-    };
     if let Some(p) = negation(st, goal) {
-        let (d, x, y) = decider(st, p)?;
-        return by(st, format!("{d}.refute"), x, y, false);
+        let decider = deciders::of(st, p)?;
+        let certificate = decided_as(st, false);
+        return Some(decider.refute(st, certificate));
     }
-    if let Some((d, x, y)) = decider(st, goal) {
-        return by(st, format!("{d}.sound"), x, y, true);
+    if let Some(decider) = deciders::of(st, goal) {
+        let certificate = decided_as(st, true);
+        return Some(decider.sound(st, certificate));
     }
     let (head, _, args) = spine(st, goal)?;
     match (head, &args[..]) {
@@ -4447,7 +4423,7 @@ fn split_needed(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     let split = known.iter().find(|&fact| {
         let one = std::slice::from_ref(fact);
         cases(k, st, l, goal, one, Use::EachSide).is_some()
@@ -4954,7 +4930,7 @@ fn known_case(
     if !matches!(st.tm_view(x), View::Var { .. }) {
         return None;
     }
-    for (e, b) in facts(st, l) {
+    for (e, b) in facts(k, st, l) {
         // a variant without fields: its case is the argument at its
         // position, as the recursor reduces
         let Some([ty, y, v]) = eq_parts(st, b) else {
@@ -5418,7 +5394,7 @@ fn refuted(
     known: &Facts,
 ) -> Option<Tm> {
     let falsity = prop(konst(st, "False"));
-    let compares = |st: &Store, t: Tm| closed(st, t) && decider(st, t).is_some();
+    let compares = |st: &mut Store, t: Tm| closed(st, t) && deciders::of(st, t).is_some();
     for &(h, u) in known {
         let (h, p) = if let Some((domain, q)) = implication(st, u) {
             if !compares(st, q) {
@@ -5564,7 +5540,7 @@ fn returned_match(
         View::Cases { t, .. } if bool_value(st, b) == Some(true) => Some(t),
         _ => None,
     });
-    let known = facts(st, l);
+    let known = facts(k, st, l);
     let wanted = prop(goal);
     for &(proof, fact) in props {
         let Some((rec, levels, args)) = spine(st, fact) else {
@@ -5809,7 +5785,7 @@ fn known_constructors(
     l: &[(String, c::LogicalTy)],
 ) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
-    for (h, b) in facts(st, l) {
+    for (h, b) in facts(k, st, l) {
         let Some([ty, x, y]) = eq_parts(st, b) else {
             continue;
         };
@@ -5887,7 +5863,7 @@ fn known_snapshots(
     plans: Option<&super::linear::Plans>,
 ) -> Option<Tm> {
     let is_field = |st: &Store, t: Tm| matches!(st.tm_view(t), View::Field { .. });
-    let mut known = facts(st, l);
+    let mut known = facts(k, st, l);
     known.retain(|(_, b)| {
         eq_parts(st, *b).is_some_and(|[_, at, v]| {
             matches!(st.tm_view(v), View::Variant { .. } | View::Record { .. })
@@ -5983,7 +5959,7 @@ fn direct_match(
             continue;
         };
         let mut parts = Vec::new();
-        split_fact(st, proof, arm, &mut parts);
+        split_fact(k, st, proof, arm, &mut parts);
         let props: Vec<Tm> = parts.iter().map(|(_, t)| *t).collect();
         if let Some(i) = first_same(k, st, l, goal, &props) {
             return Some(parts[i].0);
@@ -6233,14 +6209,14 @@ mod comparison_tests {
         let scope = vec![("h".into(), prop(st, &either)), ("read".into(), read)];
         let goal = apps(c::tree::c("Eq", &[1]), [konst("Bool"), var("read"), yes]);
         let goal = id(st, &goal);
-        let known = facts(st, &scope);
+        let known = facts(&k, st, &scope);
         let proof = or_cases(&k, st, &scope, goal, &known, Use::SideLeft)
             .flatten()
             .expect("read the definition in the side that is left");
         assert!(has_type(&k, st, &scope, proof, &super::prop(goal)));
         // the split fact is not offered again
         let rest = without_facts(st, &scope, |x| x == "h");
-        assert_eq!(facts(st, &rest).len(), 1);
+        assert_eq!(facts(&k, st, &rest).len(), 1);
     }
 
     #[test]
@@ -6284,14 +6260,14 @@ mod comparison_tests {
         let disjunction = apps(konst("Or"), [konst("False"), goal.clone()]);
         let goal = id(st, &goal);
         let mut scope = vec![("h".into(), prop(st, &disjunction))];
-        let known = facts(st, &scope);
+        let known = facts(&k, st, &scope);
         let proof = or_cases(&k, st, &scope, goal, &known, Use::SideLeft)
             .flatten()
             .expect("rule out the false side");
         assert!(has_type(&k, st, &scope, proof, &super::prop(goal)));
         for side in ["True", "False"] {
             scope.push(("known".into(), prop(st, &konst(side))));
-            let known = facts(st, &scope);
+            let known = facts(&k, st, &scope);
             assert!(
                 or_cases(&k, st, &scope, goal, &known, Use::SideLeft).is_none(),
                 "{side}"
@@ -6521,7 +6497,7 @@ mod comparison_tests {
         ];
         let goal = contract(and_prop(var("P"), var("Q")), var("y"));
         let goal = id(st, &goal);
-        let t = ordering_prefix(st, &locals, goal).expect("direct candidate");
+        let t = ordering_prefix(&k, st, &locals, goal).expect("direct candidate");
         let a = super::prop(goal);
         k.check(st, &locals, &t, &a).unwrap();
 
