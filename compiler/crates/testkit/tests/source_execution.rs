@@ -505,6 +505,29 @@ fn a_disequality_excludes_only_its_value() {
     }
 }
 
+/// The function that makes a descriptor returns it by value: its own slot
+/// has ended when the caller reads the place.
+#[test]
+fn a_returned_slice_outlives_the_function_that_cut_it() {
+    assert_source_returns_42(include_str!("source-runs/lent-slice.prvb"));
+}
+
+/// A copy of the descriptor would lose a write to the field beside it.
+#[test]
+fn a_returned_struct_holds_a_slice_and_nothing_else() {
+    let source = "struct Tail { FIELD xs: [u32] }
+        fn same(t: &Tail) -> (r: &Tail) { t }
+        fn main() -> u32 { 42 }";
+    let alone = proverb_testkit::litmus::erased(&source.replace("FIELD", ""));
+    if let Some(error) = alone.all().next() {
+        panic!("{}", error.rendered);
+    }
+    let beside = proverb_testkit::litmus::erased(&source.replace("FIELD", "n: u32,"));
+    let error = beside.all().next().expect("a slice next to another field");
+    assert_eq!(error.code, "P0300", "{}", error.rendered);
+    assert!(error.message.contains("a slice next to other fields"));
+}
+
 #[test]
 fn a_search_reads_no_more_than_the_slice_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/slice-search.prvb"));
