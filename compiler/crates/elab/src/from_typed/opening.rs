@@ -52,21 +52,21 @@ pub(super) fn one_layer(
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(t: c::TmTree) -> c::TmTree {
-    let mut t = t;
+fn beta_head(mut t: c::TmTree) -> c::TmTree {
+    // the arguments not taken yet, the first on top
+    let mut args = vec![];
     loop {
-        let c::TmTree::App { f, a } = &t else {
-            return t;
-        };
-        match beta_head((**f).clone()) {
-            c::TmTree::Lam { body, .. } => t = instantiate(&body, a),
-            f => {
-                return c::TmTree::App {
-                    f: Box::new(f),
-                    a: a.clone(),
-                };
+        t = match t {
+            c::TmTree::App { f, a } => {
+                args.push(*a);
+                *f
             }
-        }
+            c::TmTree::Lam { domain, body } => match args.pop() {
+                Some(a) => instantiate(&body, &a),
+                None => return c::TmTree::Lam { domain, body },
+            },
+            head => return apps(head, args.into_iter().rev()),
+        };
     }
 }
 

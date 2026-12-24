@@ -36,11 +36,17 @@ def structuralSource (w : World) (t : Ty) : Option Ty := do
   guard (!replacedModel w a && !hasClass w data.file data.node "Logical")
   return a
 
+/-- The constructor at the head of a type, with the patterns of its
+arguments. None for a type that may be equal to one with another head, as a
+projection may. -/
 partial def headPattern (w : World) : Ty → Option Pattern
   | .param n => some (.variable n)
   | .int n => some (.node n [])
   | .float n => some (.node s!"f{n}" [])
   | .bool => some (.node "bool" [])
+  | .nat => some (.node "nat" [])
+  | .logicInt => some (.node "logicInt" [])
+  | .prop => some (.node "prop" [])
   | .char => some (.node "char" [])
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
@@ -60,13 +66,9 @@ partial def headPattern (w : World) : Ty → Option Pattern
         if g.kind == .const then return ← none
         out := out ++ [← headPattern w t]
       return .node k out
-  | .nat => some (.node "Nat" [])
-  | .logicInt => some (.node "Int" [])
-  | .prop => some (.node "Prop" [])
   | .proof => some (.node "@" [])
   | .arrow a b => do return .node "arrow" [← headPattern w a, ← headPattern w b]
-  | t@(.assoc ..) => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
-  | _ => none
+  | t => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
 
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []

@@ -14,11 +14,11 @@
 
 use super::deciding::Bound;
 use super::decision::{After, Constructors, Decision, Into, Open, Recursor, not};
-use super::search::decided_as;
+use super::search::{decided, decided_as};
 use super::term::{Along, Tm, bool_const, bool_eq, bool_value, head_const, konst, spine, tm};
 use super::{deciders, equations};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, unshift};
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_store::terms::Store;
 
 /// A form of a `bool` that decides a proposition, as `decide!` and the
@@ -271,6 +271,62 @@ fn read(k: &Kernel<'_>, st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
         bool: d,
         ..decision
     })
+}
+
+/// `p` from `h : !!p`, where `p` is a comparison of numbers or says which
+/// value a `bool` has.
+pub(super) fn undenied(st: &mut Store, p: Tm, h: Tm) -> Option<Tm> {
+    let (d, value, by) = match decided(st, p) {
+        Some((d, value)) => (d, value, None),
+        None => {
+            let by = deciders::of(st, p)?;
+            (by.term(), true, Some(by))
+        }
+    };
+    Some(by_value(st, d, p, &mut |st, is, equation| {
+        let no = match (is == value, by) {
+            (true, None) => return equation,
+            (true, Some(by)) => return by.sound(st, equation),
+            (false, None) => not_value(st, d, value, equation),
+            (false, Some(by)) => by.refute(st, equation),
+        };
+        tm!(st, ["False.elim" @[0] p [h no]])
+    }))
+}
+
+/// `d === !value` from `no : !(d === value)`.
+pub(super) fn other_value(st: &mut Store, d: Tm, value: bool, no: Tm) -> Tm {
+    let goal = bool_eq(st, d, !value);
+    by_value(st, d, goal, &mut |st, is, equation| {
+        if is != value {
+            return equation;
+        }
+        tm!(st, ["False.elim" @[0] goal [no equation]])
+    })
+}
+
+/// `!(d === value)` from `other : d === !value`.
+pub(super) fn not_value(st: &mut Store, d: Tm, value: bool, other: Tm) -> Tm {
+    if value {
+        tm!(st, ["Bool.eq_false.ne" d other])
+    } else {
+        tm!(st, ["Bool.eq_true.ne" d other])
+    }
+}
+
+/// `goal` in each of the two values of the `bool` term `d`, from the proof
+/// that `d` has it.
+fn by_value(st: &mut Store, d: Tm, goal: Tm, at: &mut dyn FnMut(&mut Store, bool, Tm) -> Tm) -> Tm {
+    // `fun x: Bool => d === x -> goal`, at `d` and reflexivity
+    let motive = tm!(st, [fun ["Bool"] [pi ["Eq" @[1] ["Bool"] d {0}] goal]]);
+    let mut side = |value: bool| {
+        let ty = bool_eq(st, d, value);
+        let is = mk::bound(st, 0);
+        let body = at(st, value, is);
+        mk::lam(st, ty, body)
+    };
+    let (no, yes) = (side(false), side(true));
+    tm!(st, ["Bool.rec" @[0] motive no yes d ["Eq.refl" @[1] ["Bool"] d]])
 }
 
 struct Reader<'r, 'k> {

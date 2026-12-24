@@ -68,10 +68,10 @@ gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-member/qualified-unknown-trait-step.reject.prvb: P0203 P0203
 gen-param/field-of-parameter.reject.prvb: P0203
-gen-trait/bound-equality-contract-variant-2.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-gen-trait/bound-equality-contract-variant-3.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-gen-trait/bound-equality-contract.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-gen-trait/bounded-equality-dispatch.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bound-equality-contract-variant-2.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bound-equality-contract-variant-3.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bound-equality-contract.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+gen-trait/bounded-equality-dispatch.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 gen-trait/concrete-self-candidates-variant-2.reject.prvb: P0219
 gen-trait/qualified-call-keeps-indices.reject.prvb: P0201
 gen-trait/required-member-no-default.reject.prvb: P0225
@@ -157,8 +157,8 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
-machine/heap-cell-always-claimed.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
-machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/heap-cell-always-claimed.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -387,7 +387,7 @@ values-match/guarded-payload-identity.reject.prvb: P0243
 values-match/ignored-linear-payload-of-fresh-value.reject.prvb: P0245
 values-match/mut-arm-binding-guard-borrow.reject.prvb: P0243
 values-match/mutable-field-arms-access.reject.prvb: P0243 P0243
-values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200 P0200
+values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200
 values-match/nested-constructor-not-binding-variant-3.reject.prvb: P0241
 values-match/nested-constructor-not-binding-variant-4.reject.prvb: P0200
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241

@@ -230,11 +230,18 @@ impl Law {
     }
 }
 
-/// `rewrite (x == y) => unfold!(<Self as PartialEquiv>::equiv(x, y));`
-fn open(laws: &Laws<'_>, x: &str, y: &str) -> Tokens {
+/// What `x == y` says of the parts:
+/// `unfold!(<Self as PartialEquiv>::equiv(x, y))`.
+fn unfolded(laws: &Laws<'_>, x: &str, y: &str) -> Tokens {
     let (x, y) = (Tokens::ident(x), Tokens::ident(y));
     let pe = laws.partial_equiv;
-    quote!("rewrite (" [x] "==" [y] ") => unfold!(<Self as" [pe] ">::equiv(" [x] "," [y] "));")
+    quote!("unfold!(<Self as" [pe] ">::equiv(" [x] "," [y] "))")
+}
+
+/// An assumed relation, opened: `let _h: @(unfold!(..)) = h;`
+fn open(laws: &Laws<'_>, (x, y, h): Assumed) -> Tokens {
+    let (opened, h) = (Tokens::ident(format!("_{h}")), Tokens::ident(h));
+    quote!("let" [opened] ": @(" [unfolded(laws, x, y)] ") =" [h] ";")
 }
 
 /// The type at which a part's law is read: the part's own type, or for a
@@ -255,15 +262,17 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
     // `PartialEquiv`'s own laws are read through its path; `Equiv`'s
     // `refl` through `Equiv`'s
     let (assumed, proved) = l.relations();
-    let opened = |out: &mut Tokens| {
-        for (x, y, _) in assumed {
-            out.splice(&open(laws, x, y));
+    let opened = || {
+        let mut out = Tokens::default();
+        for a in assumed {
+            out.splice(&open(laws, *a));
         }
-        if let Some((x, y)) = proved
-            && !assumed.iter().any(|a| (a.0, a.1) == (x, y))
-        {
-            out.splice(&open(laws, x, y));
-        }
+        out
+    };
+    // the law from its parts' laws, all in scope
+    let close = match proved {
+        Some((x, y)) => quote!("prove!(" [unfolded(laws, x, y)] ")"),
+        None => quote!("_"),
     };
     if let Some(variants) = decl.child(K::VariantList) {
         let name = Tokens::capture(decl.child(K::Ident).unwrap(), text);
@@ -301,8 +310,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
         let mut body = Tokens::default();
         for (tag, types) in &variants {
             // the same variant on every side: each payload's law
-            let mut same = Tokens::default();
-            opened(&mut same);
+            let mut same = opened();
             same.splice(&prefixes(assumed, types.len(), |x, i| {
                 Tokens::ident(format!("{x}{i}"))
             }));
@@ -314,7 +322,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
                 let e = Tokens::ident(format!("_e{i}"));
                 same.splice(&quote!("let" [e] "=" [l.of_part(ty, path, &xs)] ";"));
             }
-            same.splice(&quote!("_"));
+            same.splice(&close);
             let mut arm = quote!("{" [same] "}");
             // inward from the last side: a `match` on each side after the
             // first, its other variants refuted by the relation before it
@@ -322,8 +330,7 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
                 let mut other = Tokens::default();
                 if several {
                     // the opened relation is a `false` the search refutes
-                    let (x, y, _) = assumed[k - 1];
-                    other.splice(&open(laws, x, y));
+                    other.splice(&open(laws, assumed[k - 1]));
                     other.splice(&quote!("let g: @(" [goal] ") = unreachable(_); g"));
                     other = quote!("_ => {" [other] "},");
                 }
@@ -368,15 +375,14 @@ fn law(decl: Node<'_>, text: &str, laws: &Laws<'_>, path: &Tokens, l: Law) -> To
             quote!([x] "." [key])
         }
     };
-    let mut out = Tokens::default();
-    opened(&mut out);
+    let mut out = opened();
     out.splice(&prefixes(assumed, fields.len(), part));
     for (i, (_, ty)) in fields.iter().enumerate() {
         let xs: Vec<Tokens> = l.sides().iter().map(|s| part(s, i)).collect();
         let e = Tokens::ident(format!("_e{i}"));
         out.splice(&quote!("let" [e] "=" [l.of_part(ty, path, &xs)] ";"));
     }
-    out.splice(&quote!("_"));
+    out.splice(&close);
     if !bound {
         return out;
     }

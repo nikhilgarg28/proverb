@@ -2,8 +2,9 @@
 //~ spec: gen.std.exact-equiv.helper
 //~ rfc: 0084
 
+use std::proof::Goal;
 use std::logical::{Equiv, exact};
 logic fn use_it<T: Copy + Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
-    rewrite a => b by exact(h); //~ error[P0225]: ExactEquiv
-    pa
+    let same = exact(h); //~ error[P0225]: ExactEquiv
+    prove!(_) by |g: Goal| g.search(names!())
 }

@@ -1157,6 +1157,8 @@ pub enum ExprKind {
     /// that evaluation finds.
     Classical(Box<Expr>),
     Model(Box<Expr>),
+    /// A `Nat` where run-time code takes an `Int`: that `Int`.
+    ToInt(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
