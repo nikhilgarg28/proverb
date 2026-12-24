@@ -34,7 +34,7 @@ using a handle must fit inside that block. No result carrying its fresh
 key may escape, even into a binding used only in the next statement.
 
 r[elab.receiver.exit]
-Apply ordinary scope cleanup on each exit. Consume the pinned capability
+Apply ordinary scope cleanup on each exit. Consume the scope's permission
 before releasing the hold. After exclusive lending the owner contains
 the final value. Facts about its original value cannot be reused without
 proof. An inner loop's `continue` or `break` leaves a surrounding scope
