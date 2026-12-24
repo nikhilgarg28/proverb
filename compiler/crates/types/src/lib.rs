@@ -17,6 +17,7 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod growth;
 pub mod identity;
 pub mod items;
 pub mod keys;
@@ -1275,6 +1276,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
+    let growing = growth::check(reader, sigs);
+    sigs.diags.extend(growing);
     let (mut finite, inline) = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner

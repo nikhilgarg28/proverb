@@ -9309,6 +9309,14 @@ impl Types<'_> {
                 }
             }
             O::Eq | O::StrictEq | O::Ne | O::StrictNe => {
+                // `==` of pointers compares their addresses, and pointers at
+                // one address can still belong to different allocations
+                // (`gen.std.pointer`): it must not be read as `===`
+                if matches!(op, O::Eq | O::Ne)
+                    && matches!(common, Sort::Other(ty) if matches!(self.d.ty(ty), t::Ty::Ptr(_)))
+                {
+                    return unsupported(node, "a comparison of pointers' addresses in a proof");
+                }
                 let (a, b) = two(s, common)?;
                 let ty = match common {
                     Sort::Other(ty) => self.logical_type(node, ty)?,

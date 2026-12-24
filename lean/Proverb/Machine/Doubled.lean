@@ -37,7 +37,6 @@ def lift (C : Corp Vs F t) : Corp Vs (family F) t where
   born a n al := both (C.born a n al)
   books_empty _ := C.books_empty
   books_valid v x h b := C.books_valid v (x b) (h b)
-  books_drop v x y h b := C.books_drop v (x b) (y b) (h b)
   born_ok v x i n al h e b := C.born_ok v (x b) i n al (h b) e
   retire_ok v x i n al h b := C.retire_ok v (x b) i n al (h b)
   born_live v x i n al h := C.born_live v (x false) i n al (h false)

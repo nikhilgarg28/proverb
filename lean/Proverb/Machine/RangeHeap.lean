@@ -148,7 +148,6 @@ noncomputable def corp (V : Values) (R : Nat → Type _) [∀ i, Charter (R i)] 
       rw [show (x : Stake V) i = empty from hi]
       exact valid_empty
     | some b => rw [e] at hi; exact hi.1
-  books_drop _ x y h i := sub (x := (x : Stake V) i) (y := (y : Stake V) i) (h i)
   born_ok v x i n a h hi := by
     intro j
     change Accept j (join ((x : Stake V) j) (single i (bytes n a) j)) _

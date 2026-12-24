@@ -1029,7 +1029,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Rc::clone(found);
         }
         let mut found = vec![];
-        for (h, p) in super::search::facts_in_scope(st, self.l) {
+        for (h, p) in super::search::facts_in_scope(self.k, st, self.l) {
             for f in comparisons(st, h, p) {
                 let f = self.normal_fact(st, f);
                 found.push((f, self.fact_atoms(st, f)));
@@ -1160,15 +1160,13 @@ impl<'a, 'k> Scope<'a, 'k> {
             // A field, a snapshot type and a function (a model function, as
             // a contract writes it) read as the kernel reads them
             // (`core.model`): the kernel computes each to that form, so
-            // atoms that differ only so are one atom. A model itself stays
-            // as written: the facts in scope state models so, and the
-            // kernel's form of one unfolds the fields under it.
-            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => {
-                match self.k.as_read(st, self.l, &t) {
-                    Some(r) if r != t => self.normal(st, r),
-                    _ => t,
-                }
-            }
+            // atoms that differ only so are one atom. So does a model that
+            // is a number, as a generic contract writes it: a goal states
+            // the number itself. Any other model stays as written: the
+            // facts in scope state models so, and the kernel's form of one
+            // unfolds the fields under it.
+            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
+            View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
             // name one atom.
@@ -1180,6 +1178,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         };
         self.normal.insert(t, r);
         r
+    }
+
+    /// [`Self::normal`] of `t` as the kernel reads it, or `t` when the
+    /// kernel reads it as it is.
+    fn read(&mut self, st: &mut Store, t: Tm) -> Tm {
+        match self.k.as_read(st, self.l, &t) {
+            Some(r) if r != t => self.normal(st, r),
+            _ => t,
+        }
     }
 
     /// The application `t` of normal parts, its own projection or public
@@ -1197,10 +1204,26 @@ impl<'a, 'k> Scope<'a, 'k> {
                 return value;
             }
         }
-        match projected(self.k, st, t) {
+        match projected(self.k, st, t).or_else(|| self.model_field(st, t)) {
             Some(u) => self.normal(st, u),
             None => t,
         }
+    }
+
+    /// A field of a value's model, `model(x).f` as a contract writes it, as
+    /// the kernel reads it: that field of `x` itself, which a goal can state
+    /// directly. `None` where the model of `x` is not written out there, as
+    /// for an enum.
+    fn model_field(&mut self, st: &mut Store, t: Tm) -> Option<Tm> {
+        let (f, a) = term::app(st, t)?;
+        if !matches!(st.tm_view(a), View::Model { .. })
+            || !term::head_const(st, f)?.ends_with(".rec")
+        {
+            return None;
+        }
+        let model = self.read(st, a);
+        let field = mk::app(st, f, model);
+        projected(self.k, st, field)
     }
 
     fn normal_fact(&mut self, st: &mut Store, f: Fact) -> Fact {
@@ -1620,15 +1643,18 @@ fn cases(
     compact: bool,
 ) -> Result<Tm, GaveUp> {
     // A `!=` fact splits first; then a subtraction not yet split.
-    if let Some((i, (s, t, h))) = facts.iter().enumerate().find_map(|(i, f)| match f {
-        Fact::Ne(s, t, h) => Some((i, (*s, *t, *h))),
+    if let Some((s, t, h)) = facts.iter().find_map(|f| match f {
+        Fact::Ne(s, t, h) => Some((*s, *t, *h)),
         Fact::Le(..) => None,
     }) {
         if splits >= SPLITS {
             return Err(GaveUp::Cap("splits", SPLITS));
         }
+        // Another `!=` of the same two terms says no more.
         let mut rest = facts;
-        rest.remove(i);
+        rest.retain(
+            |f| !matches!(f, Fact::Ne(a, b, _) if (*a, *b) == (s, t) || (*a, *b) == (t, s)),
+        );
         let mut branch = |st: &mut Store, s: Tm, t: Tm| -> Result<Tm, GaveUp> {
             let below = succ(st, s);
             *fresh += 1;

@@ -72,10 +72,6 @@ theorem adopt_ok (hw : Inv S w) (reserved : w.mem.blocks d.base = some (hidden S
   · simp only [e, ite_false, Holding.join_apply, stake, Holding.single_ne _ e, unit]
     exact hw.2 t
 
-/-- The extra condition on a releasing Corp. A live block alone is insufficient. -/
-def CleanOnReturn (S : Setting) (c i : Nat) (x : S.F.S c) : Prop :=
-  ∀ v rest, (S.C c).books v (join rest x) → ∀ b, v i = some b → b.recs = []
-
 theorem heap_clean_on_return {i n al : Nat} (v : View V) (rest : HStake V)
     (h : hbooks v (join rest (hborn ⟨i, 0⟩ n al))) (b : Block V) (e : v i = some b) :
     b.recs = [] := by

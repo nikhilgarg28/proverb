@@ -120,6 +120,49 @@ fn an_arena_ends_only_after_it_said_that_nothing_is_lent() {
     assert!(error.contains("elab.hole"), "{error}");
 }
 
+/// The Heap's books account for all live memory (`corp.trait`), so no proof
+/// exchanges the claim to a full cell for one to nothing, which would leak
+/// the cell and a linear value in it.
+#[test]
+fn a_claim_to_a_heap_cell_is_not_exchanged_for_nothing() {
+    let text = include_str!("source-runs/heap-exchange.prvb");
+    assert_source_returns_42(text);
+    let nothing = "<HeapStake as Charter>::empty()";
+    let edit = |text: &str, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    };
+    let lost = edit(
+        text,
+        "exchanges<Heap>(x, x)",
+        &format!("exchanges<Heap>(x, {nothing})"),
+    );
+    let lost = edit(
+        &lost,
+        "x,\n        x,\n",
+        &format!("x,\n        {nothing},\n"),
+    );
+    let check = |proof: &str| {
+        proverb_testkit::checked::with_program(
+            &edit(&lost, "        | h,", &format!("        | {proof},")),
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+    };
+    let error = check("_").unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+    // that books hold with a claim missing is no law of a Corp
+    let error = check("<Heap as Corp>::books_drop(v, rest, x, h)").unwrap_err();
+    assert!(error.contains("books_drop"), "{error}");
+}
+
+/// std proves that the Heap's books do not hold with the claim to a full cell
+/// missing, so no exchange gives nothing for one.
+#[test]
+fn the_heap_accounts_for_every_full_cell() {
+    assert_source_returns_42(include_str!("source-runs/heap-cell-always-claimed.prvb"));
+}
+
 #[test]
 fn an_implementation_names_the_indices_its_type_fixes() {
     let text = include_str!("../../elab/tests/implementation-indices.prvb");

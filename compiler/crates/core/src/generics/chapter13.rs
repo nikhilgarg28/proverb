@@ -1,12 +1,12 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use super::flow::{Query, growing_edge, variable};
 use crate::chapter13::{Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
 use crate::chapter13::{Impl, Target, TraitDecl};
 use crate::intern::FxSet;
 use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
+use proverb_unify::flow::{Query, growing_edge, variable};
 use std::collections::HashMap;
 use std::sync::Arc;
 

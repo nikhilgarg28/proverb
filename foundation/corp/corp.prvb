@@ -336,7 +336,9 @@ pub trait Corp: Typed where Self::Stake: Charter {
     // The stake a birth of `n` bytes aligned to `al` at `a` hands out.
     logic fn born(a: Addr, n: Nat, al: Nat) -> Self::Stake;
 
-    // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`).
+    // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`). None says
+    // that the books hold with a stake missing: a `Holding` is linear, and
+    // with such a law any claim could be exchanged for one to nothing.
 
     // A Corp with no blocks and no stakes out keeps its books.
     logic fn books_empty() -> @(Self::books(nothing(), <Self::Stake as Charter>::empty()));
@@ -345,14 +347,6 @@ pub trait Corp: Typed where Self::Stake: Charter {
     logic fn books_valid(v: View, x: Self::Stake, h: @(Self::books(v, x))) -> @(
         <Self::Stake as Charter>::valid(x)
     );
-
-    // A stake can be dropped (claims are affine).
-    logic fn books_drop(
-        v: View,
-        x: Self::Stake,
-        y: Self::Stake,
-        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
-    ) -> @(Self::books(v, x));
 
     // A birth into an unused index keeps the books, with the born stake out.
     logic fn born_ok(
@@ -385,7 +379,8 @@ pub trait Corp: Typed where Self::Stake: Charter {
         ),
     ) -> @(Self::books(drop_block(v, i), x));
 
-    // The born stake is of a live block, so a retire cannot fault.
+    // The born stake is of a live block. That nothing is left in it when it
+    // retires is `clean_on_return`.
     logic fn born_live(
         v: View,
         x: Self::Stake,
@@ -423,6 +418,24 @@ pub logic fn exchanges_by<K: Corp>(
     ),
 ) -> @(exchanges<K>(x, y)) {
     h
+}
+
+// What an exchange says of one memory and one rest.
+pub logic fn exchanges_at<K: Corp>(
+    x: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    e: @(exchanges<K>(x, y)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))) {
+    let all: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))
+    ) = e;
+    all(v)(rest)(h)
 }
 
 // A stake exchanges for one equal to it: the same claim, its stake written
