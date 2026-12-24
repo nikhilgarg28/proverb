@@ -292,7 +292,7 @@ pub fn std_library(
         &env,
         &std,
         c::prelude(),
-        threads.into(),
+        threads,
         Some(&checked.sigs.identities),
         None,
     )
@@ -335,7 +335,7 @@ pub fn chapter13_program_after(
         Some(&checked.sigs.identities),
         std_env,
         library,
-        1.into(),
+        1,
         None,
     )
 }
@@ -347,7 +347,7 @@ pub fn chapter13_program_parallel(
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
     library: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let (program, origins) = chapter13_revision(
@@ -356,7 +356,7 @@ pub fn chapter13_program_parallel(
         checked,
         std_env,
         library,
-        schedule,
+        threads,
         cache,
         &mut |_, _| Ok(None),
     )?;
@@ -374,17 +374,17 @@ pub fn chapter13_revision(
     checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
     library: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     mut cache: Option<&mut crate::from_typed::ElaborationCache>,
     host: &mut crate::entry::Host<'_>,
 ) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
     let checked = checked.into();
     if let Some(live) = cache.as_deref_mut()
-        && let Some(output) = live.replace(st, std_env, library, &checked, schedule.threads, host)
+        && let Some(output) = live.replace(st, std_env, library, &checked, threads, host)
     {
         if cfg!(debug_assertions) {
             assert_replaced(
-                st, resolved, checked, std_env, library, schedule, live, host, &output,
+                st, resolved, checked, std_env, library, threads, live, host, &output,
             );
         }
         return output.map_err(elaboration_stop);
@@ -399,7 +399,7 @@ pub fn chapter13_revision(
         Some(&identities),
         std_env,
         library,
-        schedule,
+        threads,
         replay,
     )?;
     let entries = crate::entry::add(&mut program, library.fns.len(), host).ok();
@@ -427,7 +427,7 @@ fn assert_replaced(
     checked: crate::from_typed::Exported,
     std_env: &Env,
     library: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     live: &mut crate::from_typed::ElaborationCache,
     host: &mut crate::entry::Host<'_>,
     output: &Revised,
@@ -438,7 +438,7 @@ fn assert_replaced(
         unreachable!("every declaration was exported");
     };
     let env = std_env.clone().source(&own).with_inputs(st, &own);
-    let whole = after_with_workers(st, &env, &own, library, schedule, Some(&identities), None);
+    let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
         (Ok((mut program, origins)), Ok(edited)) => {
             let _ = crate::entry::add(&mut program, library.fns.len(), host);
@@ -455,16 +455,16 @@ fn elaborate_client(
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
     library: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     if let Some(mut replay) = cache {
         let env = replay.environment(st, std_env, &own);
-        return after_with_workers(st, &env, &own, library, schedule, identities, Some(replay))
+        return after_with_workers(st, &env, &own, library, threads, identities, Some(replay))
             .map_err(elaboration_stop);
     }
     let env = std_env.clone().source(&own).with_inputs(st, &own);
-    after_with_workers(st, &env, &own, library, schedule, identities, cache)
+    after_with_workers(st, &env, &own, library, threads, identities, cache)
         .map_err(elaboration_stop)
 }
 
@@ -861,7 +861,7 @@ mod tests {
         use crate::from_typed::ElaborationCache;
         let mut cache = ElaborationCache::default();
         let mut st = c::new_store();
-        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses, pulled| {
+        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses| {
             let text = values
                 .iter()
                 .enumerate()
@@ -882,41 +882,35 @@ mod tests {
             let key = ids
                 .of(proverb_resolve::FileId(last.file), last.node.0)
                 .unwrap();
-            let requests = proverb_work::Requests::default();
-            let _ticket = requests.request(key, proverb_work::Priority::Blocking);
             let actual = after_with_workers(
                 st,
                 &env,
                 &own,
                 c::prelude(),
-                proverb_work::Schedule {
-                    threads: 3,
-                    requests: Some(&requests),
-                },
+                3,
                 Some(ids),
                 Some((&mut cache).into()),
             )
             .unwrap();
             assert_eq!(cache.counts(), (own.len() - misses, misses));
             assert_eq!(actual.1.last().unwrap().identity, Some(key));
-            assert_eq!(requests.dispatched(), pulled);
             if misses == 0 {
                 assert_eq!(st.lineage().len(), depth);
             }
-            // The single-threaded control has no requests and no cache,
-            // but must receive the same source identities and term arena.
+            // The single-threaded control has no cache, but must receive
+            // the same source identities and term arena.
             // Compare both the program and every published origin.
-            let clean = after_with_workers(st, &env, &own, c::prelude(), 1.into(), Some(ids), None)
-                .unwrap();
+            let clean =
+                after_with_workers(st, &env, &own, c::prelude(), 1, Some(ids), None).unwrap();
             assert_eq!(actual, clean);
         };
-        run(&mut st, [1; 5], false, 64, 5, 1);
-        run(&mut st, [1; 5], true, 64, 0, 0);
-        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3, 1);
-        run(&mut st, [2; 5], false, 64, 2, 0);
-        run(&mut st, [2; 5], false, 32, 5, 1);
-        run(&mut st, [2; 5], false, 32, 0, 0);
-        run(&mut c::new_store(), [2; 5], false, 32, 5, 1);
+        run(&mut st, [1; 5], false, 64, 5);
+        run(&mut st, [1; 5], true, 64, 0);
+        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3);
+        run(&mut st, [2; 5], false, 64, 2);
+        run(&mut st, [2; 5], false, 32, 5);
+        run(&mut st, [2; 5], false, 32, 0);
+        run(&mut c::new_store(), [2; 5], false, 32, 5);
     }
 
     #[test]
@@ -958,13 +952,12 @@ mod tests {
                 &env,
                 &own,
                 c::prelude(),
-                3.into(),
+                3,
                 ids,
                 Some((&mut cache).into()),
             )
             .unwrap();
-            let fresh =
-                after_with_workers(st, &env, &own, c::prelude(), 1.into(), ids, None).unwrap();
+            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
             assert_eq!(live, fresh);
             assert_eq!(cache.counts(), (4 - misses, misses), "{post}");
             let (mut program, mut control) = (live.0, fresh.0);
@@ -1035,13 +1028,12 @@ mod tests {
                 &env,
                 &own,
                 c::prelude(),
-                workers.into(),
+                workers,
                 ids,
                 Some((&mut cache).into()),
             )
             .unwrap();
-            let fresh =
-                after_with_workers(st, &env, &own, c::prelude(), 1.into(), ids, None).unwrap();
+            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
             assert_eq!(live, fresh);
             let (mut p, mut control) = (live.0, fresh.0);
             c::check::check_and_fill(st, &mut control, &FactSearch, None, 1).unwrap();
@@ -1617,46 +1609,6 @@ impl Test for S {
     fn read(&mut self) -> (n: ResultValue) gives(@(unfold!(Self::pred(n.value)))) { ResultValue { value: 7 } }
 }
  "#;
-
-    #[test]
-    fn pulling_a_method_schedules_its_contract_adapter_too() {
-        use crate::from_typed::FactSearch;
-        use proverb_work::{Priority, Requests, Schedule};
-        let resolved =
-            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(RESTATED));
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        let own = own_trees(&resolved, &checked).unwrap();
-        let mut st = c::new_store();
-        let env = Env::empty(64).source(&own).with(&mut st, &own);
-        let (mut p, origins) = after_with_workers(
-            &mut st,
-            &env,
-            &own,
-            c::prelude(),
-            1.into(),
-            Some(&checked.sigs.identities),
-            None,
-        )
-        .unwrap();
-        let method = origins.iter().find(|o| o.contract.is_some()).unwrap();
-        let origins = proverb_core::layered::LayeredVec::from(origins.clone());
-        let requests = Requests::default();
-        let _ticket = requests.request(method.identity.unwrap(), Priority::Blocking);
-        let plan = c::check::BodySchedule {
-            schedule: Schedule {
-                threads: 1,
-                requests: Some(&requests),
-            },
-            identity: &|name| FnOrigins::scheduled(&origins, name),
-        };
-        let mut control = p.clone();
-        c::check::check_and_fill(&mut st, &mut control, &FactSearch, None, 1).unwrap();
-        c::check::FillingSession::new(FactSearch, None)
-            .check_and_fill(&mut st, &mut p, plan)
-            .unwrap();
-        assert_eq!(requests.dispatched(), 2);
-        assert_eq!(p, control);
-    }
 
     #[test]
     fn restated_contracts_transport_proofs_only_at_the_interface() {

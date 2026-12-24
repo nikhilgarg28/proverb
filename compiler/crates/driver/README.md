@@ -472,41 +472,11 @@ resolve. An obsolete ID, missing required page or unsupported edit fails the req
 plain `run` to compile the current disk state. The ID names the last complete
 base, so further fresh processes can propose independent edits against it.
 
-A name filter such as `proverb test --session --timings parse` gives
-matching tests and their generated report bridges priority during typing, elaboration, Core
-checking and erasure. When a root finishes typing or replays a validated
-body, the driver also requests its direct client callees by current
-declaration identity before local elaboration starts. These requests can promote pending jobs in the same
-pass and carry into later passes. Calls to the library are excluded.
-Only the original roots trigger requests, so an early completion cannot
-turn a single pull into a transitive walk. The call sites are scheduling
-hints and play no role in cache validation.
-
-The `priority-dispatch` timing entry counts jobs dispatched
-with this priority across the four passes. Its `erasure` field counts
-the subset in erasure, including instances discovered while lowering.
-The `identity_index_built` flag records whether Core or erasure built
-the mapping from names to declaration identities on first use.
-`identity_index_retained` reports whether an earlier mapping was
-available under the current origin layout. Synthesizing a host entry
-that renames origins requires a local mapping. A reused proof or an
-unchanged linked image needs no dispatch. The filter
-cannot remove a checking obligation or change which diagnostic appears first.
-
-With priority requests enabled, elaboration and Core checking index
-pending work by declaration identity. Looking up a retained declaration
-then misses without visiting the pending queue. Building this temporary
-index costs linear time and space on a cold pass. Core records positions
-while removing checked bodies. Each bucket lists pending jobs in source
-order. Dispatch checks the full identity before selecting a job, including
-when several jobs share one declaration. Erasure discovers more
-instances as it publishes results. For up to four distinct interests
-the dispatcher keeps forward cursors over a shared queue of keys. The
-general index links jobs with the same identity in discovery order.
-When appending to the index, the dispatcher discards a consumed prefix
-once it covers at least half the old slots. Pending positions stay
-absolute, including jobs pulled ahead of their siblings. Ordinary
-passes without requests allocate neither index.
+A name filter such as `proverb test --session --timings parse` selects what
+runs. It cannot remove a checking obligation or change which diagnostic
+appears first, and it does not order the work: a test runs only after its
+whole target has been accepted, so checking its functions first would gain
+nothing.
 
 The session shares raw module parses across targets by path and exact
 text, before configuration or wrapper generation. A single edit inside
@@ -921,9 +891,7 @@ environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted
 after validating the environment. The separate `fresh` count measures
 changed runtime bodies elaborated on type workers and accepted by the
-ordered reducer. They count as elaboration misses. Live targets stream
-exports even without launch requests. Only launch requests activate
-priority scheduling.
+ordered reducer. They count as elaboration misses.
 
 Core indexes callable signatures once per check. It rejects duplicate
 names across ordinary and erased functions

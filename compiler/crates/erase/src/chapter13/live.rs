@@ -235,7 +235,7 @@ impl LibraryInstances {
         let (ir, _) = link::link_with(
             cx,
             (link::Roots::All(None), policy.entries),
-            threads.into(),
+            threads,
             |input| {
                 let old = instances?.get(&input.key)?;
                 (old.input == *input)
@@ -460,7 +460,7 @@ impl Snapshot {
         edits: &c::check::Changes,
         signatures: &Signatures,
         constraints: &HashSet<String>,
-        plan: c::check::BodySchedule<'_>,
+        threads: usize,
     ) -> Result<(usize, LinkedPatch)> {
         let mut written = BTreeMap::new();
         let mut removed = vec![];
@@ -516,10 +516,9 @@ impl Snapshot {
         let (slots, by_name) = (&mut self.slots, &mut self.by_name);
         let (readers, mentions) = (&mut self.readers, &mut self.mentions);
         let mut lowered = 0;
-        plan.schedule.discover(
+        proverb_work::discover(
             jobs.into_iter(),
-            |(_, input)| link::shard(input),
-            |(_, input)| input.key.scheduling_key(plan),
+            threads,
             |(slot, input)| {
                 let body = link::lower_one(cx, policy, &input);
                 (slot, body.map(|body| (input, body)))
@@ -831,13 +830,13 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 
     /// Preserve the checker's exact diagnostic. Clients can inspect the
     /// checked signatures and enforce warning policy before requesting IR.
-    pub fn check_and_fill<'s, 'p, 'a>(
+    pub fn check_and_fill<'s, 'p>(
         &'s mut self,
         st: &'p mut Store,
         program: &'p mut c::Program,
-        schedule: impl Into<c::check::BodySchedule<'a>>,
+        threads: usize,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, schedule)?;
+        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, threads)?;
         Ok(self.link.prepare(
             Checked13 {
                 st,
@@ -938,13 +937,13 @@ impl<'p> PendingRevision<'_, 'p> {
         &self.checked
     }
 
-    pub fn erase<'a>(
+    pub fn erase(
         self,
         target: Target,
         policy: impl Into<Policy>,
-        schedule: impl Into<c::check::BodySchedule<'a>>,
+        threads: usize,
     ) -> Result<Revision<'p>> {
-        self.erase_with_library(target, policy, schedule, None)
+        self.erase_with_library(target, policy, threads, None)
     }
 
     /// Collect every client root and its imports. Only for a body
@@ -958,14 +957,14 @@ impl<'p> PendingRevision<'_, 'p> {
 
     /// Offer the same immutable library instances to independent client targets.
     /// The normal collector still visits and relocates every reachable import.
-    pub fn erase_with_library<'a>(
+    pub fn erase_with_library(
         self,
         target: Target,
         policy: impl Into<Policy>,
-        schedule: impl Into<c::check::BodySchedule<'a>>,
+        threads: usize,
         library: Option<&LibraryInstances>,
     ) -> Result<Revision<'p>> {
-        let (policy, schedule) = (policy.into(), schedule.into());
+        let policy = policy.into();
         let Self {
             checked,
             retained_checks,
@@ -1026,7 +1025,7 @@ impl<'p> PendingRevision<'_, 'p> {
             let base = Arc::downgrade(&old.ir);
             // Discard an error. The collector will diagnose a failure if
             // the function is still reachable.
-            if let Ok((lowered, linked)) = old.patch(cx, delta, &signatures, &changed, schedule) {
+            if let Ok((lowered, linked)) = old.patch(cx, delta, &signatures, &changed, threads) {
                 let revision = Revision {
                     checked,
                     ir: old.ir.clone(),
@@ -1066,7 +1065,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let (ir, index) = link::link_with(
             cx,
             (roots, policy.entries),
-            schedule,
+            threads,
             |input| {
                 let old = instances?.get(&input.key)?;
                 (old.input == *input).then(|| {

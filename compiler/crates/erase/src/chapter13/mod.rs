@@ -534,15 +534,6 @@ impl InstanceKey {
             arguments: vec![],
         }
     }
-    /// Source bodies and their adapters follow declaration priorities.
-    /// Synthetic jobs have no declaration and use their portable symbol.
-    pub fn scheduling_key(&self, plan: c::check::BodySchedule<'_>) -> [u8; 32] {
-        match self {
-            Self::Function { name, .. } | Self::Shared(name) => plan.key(name),
-            _ => self.symbol(),
-        }
-    }
-
     /// The same identity before discovery, after linking and in packed IR.
     pub fn symbol(&self) -> [u8; 32] {
         if let Self::Function { name, arguments } = self

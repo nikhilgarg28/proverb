@@ -1,17 +1,10 @@
-//! Push work to a declaration's preferred lane. An idle worker can pull
-//! from another lane. Only the reducer observes completion order, and it
-//! publishes in input order, including the first error.
+//! Independent jobs on all cores. Only the reducer observes completion
+//! order. It publishes in input order, including the first error.
 pub mod graph;
 mod indexed;
 pub use indexed::{map_items, try_for_each_index};
-mod requests;
-pub use requests::{Positions, Priority, Requests, Schedule, Ticket};
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, mpsc};
-
-pub fn owner(identity: &[u8; 32]) -> u8 {
-    identity[0]
-}
 
 pub fn workers(threads: usize) -> usize {
     match threads {
@@ -25,27 +18,46 @@ pub fn workers(threads: usize) -> usize {
 /// all those after it, and once the window is full the other workers have
 /// nothing to do. The bound keeps a slow first item from accumulating a
 /// whole program's worth of private term stores behind it.
-///
-/// Nothing can overtake an item that is already in the window, so a pass
-/// that takes requests keeps it short.
 const AHEAD: usize = 64;
-const AHEAD_REQUESTED: usize = 4;
 
 /// One pool per pass, with at most [`AHEAD`] outstanding items per worker.
 pub fn ordered<T: Send, E>(
     count: usize,
     threads: usize,
-    key: impl Fn(usize) -> [u8; 32],
+    work: impl Fn(usize) -> T + Sync,
+    publish: impl FnMut(usize, T) -> Result<(), E>,
+) -> Result<(), E> {
+    ordered_with(count, threads, || || &work, publish)
+}
+
+/// As ordered, but fork a private state once per active worker. The
+/// coordinator creates the initializer. Only that initializer crosses the
+/// thread boundary, so the resulting worker can use thread-local state.
+pub fn ordered_with<T: Send, E, Init, Worker>(
+    count: usize,
+    threads: usize,
+    fork: impl FnMut() -> Init,
+    mut publish: impl FnMut(usize, T) -> Result<(), E>,
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(usize) -> T,
+{
+    let publish = |i, result, _: &mut Pending<_>| publish(i, result);
+    dispatch(0..count, threads, |_| None, fork, publish)
+}
+
+/// As ordered, but ask first whether the result is at hand. That runs on
+/// the coordinator, so it must be cheap, and never wait for a worker.
+pub fn ordered_with_replay<T: Send, E>(
+    count: usize,
+    threads: usize,
+    mut replay: impl FnMut(usize) -> Option<T>,
     work: impl Fn(usize) -> T + Sync,
     mut publish: impl FnMut(usize, T) -> Result<(), E>,
 ) -> Result<(), E> {
-    discover(
-        0..count,
-        threads,
-        |i| owner(&key(*i)),
-        work,
-        |i, r, _| publish(i, r),
-    )
+    let publish = |i, result, _: &mut Pending<_>| publish(i, result);
+    dispatch(0..count, threads, |&i| replay(i), || || &work, publish)
 }
 
 /// Only the ordered publisher can assign new indices. A reference can
@@ -68,150 +80,105 @@ impl<J> Pending<J> {
 pub fn discover<J: Send, T: Send, E>(
     roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
-    route: impl Fn(&J) -> u8,
     work: impl Fn(J) -> T + Sync,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E> {
-    dispatch(roots, threads, route, |_| None, || || &work, publish)
+    discover_with_replay(roots, threads, |_| None, work, publish)
 }
 
-/// As ordered, but fork a private state once per active worker. The
-/// coordinator creates the initializer. Only that initializer crosses the
-/// thread boundary, so the resulting worker can use thread-local state.
-pub fn ordered_with<T: Send, E, Init, Worker>(
-    count: usize,
+/// As discover, with results at hand as in [`ordered_with_replay`]. They
+/// can add jobs too.
+pub fn discover_with_replay<J: Send, T: Send, E>(
+    roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
-    key: impl Fn(usize) -> [u8; 32],
-    fork: impl FnMut() -> Init,
-    mut publish: impl FnMut(usize, T) -> Result<(), E>,
-) -> Result<(), E>
-where
-    Init: FnOnce() -> Worker + Send,
-    Worker: FnMut(usize) -> T,
-{
-    dispatch(
-        0..count,
-        threads,
-        |i| owner(&key(*i)),
-        |_| None,
-        fork,
-        |i, r, _| publish(i, r),
-    )
-}
-
-fn dispatch<J: Send, T: Send, E, Init, Worker>(
-    mut roots: impl ExactSizeIterator<Item = J>,
-    threads: usize,
-    route: impl Fn(&J) -> u8,
     replay: impl FnMut(&J) -> Option<T>,
-    fork: impl FnMut() -> Init,
+    work: impl Fn(J) -> T + Sync,
     publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
-) -> Result<(), E>
-where
-    Init: FnOnce() -> Worker + Send,
-    Worker: FnMut(J) -> T,
-{
-    drain(
-        roots.len(),
-        threads,
-        AHEAD,
-        |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
-        route,
-        replay,
-        fork,
-        publish,
-    )
+) -> Result<(), E> {
+    dispatch(roots, threads, replay, || || &work, publish)
 }
 
-// The coordinator can dispatch jobs in a different order from their
-// publication slots. Only the publisher can extend the input sequence.
-// The window bounds all queued, running and completed jobs.
-// Workers can claim another ready job without a round trip to the reducer.
-struct Lanes<J> {
-    queues: Mutex<Queues<J>>,
+/// The jobs that no worker has yet, the earliest first: it is the one that
+/// publication will wait for. Workers take one without a round trip to the
+/// reducer.
+struct Queue<J> {
+    state: Mutex<State<J>>,
     ready: Condvar,
 }
 
-struct Queues<J> {
-    /// Empty once the pass is over.
-    lanes: Vec<VecDeque<(usize, J)>>,
+struct State<J> {
+    jobs: VecDeque<(usize, J)>,
+    over: bool,
     /// The workers that wait for a job. Waking one is a system call, so
     /// nobody is woken when all are busy.
     idle: usize,
 }
 
-impl<J> Lanes<J> {
-    /// Queue jobs, each with its lane and its index.
-    fn push(&self, jobs: &mut Vec<(usize, usize, J)>) {
+impl<J> Queue<J> {
+    fn push(&self, jobs: &mut Vec<(usize, J)>) {
         let count = jobs.len();
         if count == 0 {
             return;
         }
         let idle = {
-            let mut queues = self.queues.lock().unwrap();
-            for (lane, index, job) in jobs.drain(..) {
-                queues.lanes[lane].push_back((index, job));
-            }
-            queues.idle
+            let mut state = self.state.lock().unwrap();
+            state.jobs.extend(jobs.drain(..));
+            state.idle
         };
         for _ in 0..idle.min(count) {
             self.ready.notify_one();
         }
     }
 
-    fn claim(&self, home: usize) -> Option<(usize, J)> {
-        let mut guard = self.queues.lock().unwrap();
-        while !guard.lanes.is_empty() {
-            let queues = &mut guard.lanes;
-            if let Some(job) = queues[home].pop_front() {
+    fn claim(&self) -> Option<(usize, J)> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.over {
+                return None;
+            }
+            if let Some(job) = state.jobs.pop_front() {
                 return Some(job);
             }
-            // Steal the earliest pending job to unblock ordered publication.
-            if let Some((_, lane)) = queues
-                .iter()
-                .enumerate()
-                .filter_map(|(i, q)| q.front().map(|(j, _)| (*j, i)))
-                .min()
-            {
-                return queues[lane].pop_front();
-            }
-            guard.idle += 1;
-            guard = self.ready.wait(guard).unwrap();
-            guard.idle -= 1;
+            state.idle += 1;
+            state = self.ready.wait(state).unwrap();
+            state.idle -= 1;
         }
-        None
     }
 }
 
 // Wake all sleepers before the scope joins, even if publication fails
 // or a worker panic is resumed. Drop abandoned jobs outside the lock.
-struct Close<'a, J>(&'a Lanes<J>);
+struct Close<'a, J>(&'a Queue<J>);
 
 impl<J> Drop for Close<'_, J> {
     fn drop(&mut self) {
-        let _abandoned = std::mem::take(&mut self.0.queues.lock().unwrap().lanes);
+        let _abandoned = {
+            let mut state = self.0.state.lock().unwrap();
+            state.over = true;
+            std::mem::take(&mut state.jobs)
+        };
         self.0.ready.notify_all();
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn drain<Input, J: Send, T: Send, E, Init, Worker>(
-    count: usize,
+fn dispatch<J: Send, T: Send, E, Init, Worker>(
+    mut roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
-    ahead: usize,
-    mut take: impl FnMut(&mut Pending<Input>) -> J,
-    route: impl Fn(&J) -> u8,
     mut replay: impl FnMut(&J) -> Option<T>,
     mut fork: impl FnMut() -> Init,
-    mut publish: impl FnMut(usize, T, &mut Pending<Input>) -> Result<(), E>,
+    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E>
 where
     Init: FnOnce() -> Worker + Send,
     Worker: FnMut(J) -> T,
 {
     let mut pending = Pending {
-        total: count,
+        total: roots.len(),
         added: VecDeque::new(),
+    };
+    let mut take = |pending: &mut Pending<J>| {
+        let job = roots.next().or_else(|| pending.added.pop_front());
+        job.expect("a job for each index")
     };
     // A single entry can discover a wide fan-out. Run a serial prefix
     // until there is parallel work, without starting threads for a chain.
@@ -231,26 +198,27 @@ where
     if n == 0 {
         return Ok(());
     }
-    let window = ahead * n;
+    let window = AHEAD * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
-    let lanes = Lanes {
-        queues: Mutex::new(Queues {
-            lanes: (0..n).map(|_| VecDeque::new()).collect(),
+    let queue = Queue {
+        state: Mutex::new(State {
+            jobs: VecDeque::new(),
+            over: false,
             idle: 0,
         }),
         ready: Condvar::new(),
     };
     std::thread::scope(|scope| {
-        let _close = Close(&lanes);
+        let _close = Close(&queue);
         let (finished, done) = mpsc::channel();
-        for home in 0..n {
+        for _ in 0..n {
             let finished = finished.clone();
             let init = fork();
-            let lanes = &lanes;
+            let queue = &queue;
             scope.spawn(move || {
                 let mut init = Some(init);
                 let mut worker = None;
-                while let Some((index, job)) = lanes.claim(home) {
+                while let Some((index, job)) = queue.claim() {
                     // Forward panics so the reducer never waits for a lost claim.
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let work = worker.get_or_insert_with(|| init.take().unwrap()());
@@ -272,15 +240,15 @@ where
                 if let Some(result) = replay(&job) {
                     ready[next % window] = Some(result);
                 } else {
-                    jobs.push((usize::from(route(&job)) % n, next, job));
+                    jobs.push((next, job));
                     // Start the workers before the whole window is filled.
                     if jobs.len() == n {
-                        lanes.push(&mut jobs);
+                        queue.push(&mut jobs);
                     }
                 }
                 next += 1;
             }
-            lanes.push(&mut jobs);
+            queue.push(&mut jobs);
             // The next slot may already be complete, including a full
             // window of hits with no workers producing messages.
             if ready[start % window].is_none() {
@@ -310,7 +278,6 @@ mod tests {
         ordered_with(
             30,
             2,
-            |i| [i as u8; 32],
             || {
                 forks += 1;
                 || {
@@ -335,7 +302,6 @@ mod tests {
             ordered_with(
                 10,
                 2,
-                |_| [0; 32],
                 || || -> fn(usize) { panic!("init") },
                 |_, _| Ok::<_, ()>(()),
             )
@@ -345,29 +311,26 @@ mod tests {
     }
 
     #[test]
-    fn skew_and_parallelism_preserve_order_and_exactly_once() {
+    fn each_job_runs_once_and_results_keep_their_order() {
         for n in [1, 2, 7, 16] {
-            for buckets in [1, 3, 256] {
-                let calls = AtomicUsize::new(0);
-                let mut outputs = vec![];
-                ordered(
-                    513,
-                    n,
-                    |i| [(i % buckets) as u8; 32],
-                    |i| {
-                        calls.fetch_add(1, Ordering::Relaxed);
-                        i
-                    },
-                    |i, value| {
-                        assert_eq!(i, outputs.len());
-                        outputs.push(value);
-                        Ok::<_, ()>(())
-                    },
-                )
-                .unwrap();
-                assert_eq!(outputs, (0..513).collect::<Vec<_>>());
-                assert_eq!(calls.into_inner(), 513);
-            }
+            let calls = AtomicUsize::new(0);
+            let mut outputs = vec![];
+            ordered(
+                513,
+                n,
+                |i| {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    i
+                },
+                |i, value| {
+                    assert_eq!(i, outputs.len());
+                    outputs.push(value);
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(outputs, (0..513).collect::<Vec<_>>());
+            assert_eq!(calls.into_inner(), 513);
         }
     }
 
@@ -377,7 +340,6 @@ mod tests {
         ordered(
             8,
             2,
-            |_| [0; 32],
             |i| tx.send(i).unwrap(),
             |i, ()| {
                 if i == 0 {
@@ -402,7 +364,6 @@ mod tests {
         ordered(
             AHEAD,
             2,
-            |_| [0; 32],
             |i| {
                 if i > 0 {
                     return tx.send(i).unwrap();
@@ -427,7 +388,6 @@ mod tests {
         let result = ordered(
             1024,
             2,
-            |_| [0; 32],
             |i| {
                 count.fetch_add(1, Ordering::Relaxed);
                 if i == 1 {
@@ -461,7 +421,6 @@ mod tests {
             discover(
                 0..roots,
                 2,
-                |i| *i as u8,
                 |i| {
                     if i == 1 {
                         rx.lock()
@@ -488,6 +447,62 @@ mod tests {
             )
             .unwrap();
             assert_eq!(order, [0, 1, 2]);
+        }
+    }
+
+    #[test]
+    fn results_at_hand_keep_their_place_and_take_no_worker() {
+        for threads in [1, 2, 4] {
+            let mut asked = vec![];
+            let mut results = vec![];
+            let calls = Mutex::new(vec![]);
+            ordered_with_replay(
+                97,
+                threads,
+                |i| {
+                    asked.push(i);
+                    (!matches!(i, 17 | 18 | 54)).then_some(i)
+                },
+                |i| {
+                    calls.lock().unwrap().push(i);
+                    i
+                },
+                |i, result| {
+                    assert_eq!(results.len(), i);
+                    results.push(result);
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(asked, (0..97).collect::<Vec<_>>());
+            assert_eq!(results, asked);
+            let mut calls = calls.into_inner().unwrap();
+            calls.sort_unstable();
+            assert_eq!(calls, [17, 18, 54]);
+        }
+    }
+
+    #[test]
+    fn a_pass_of_results_at_hand_stops_at_the_first_error() {
+        for threads in [1, 2] {
+            let mut asked = 0;
+            let mut published = vec![];
+            let result = ordered_with_replay(
+                10_000,
+                threads,
+                |i| {
+                    asked += 1;
+                    Some(i)
+                },
+                |_| panic!("no job needs a worker"),
+                |_, result| {
+                    published.push(result);
+                    if result == 1 { Err(result) } else { Ok(()) }
+                },
+            );
+            assert_eq!(result, Err(1));
+            assert_eq!(published, [0, 1]);
+            assert!(asked <= AHEAD * threads);
         }
     }
 }

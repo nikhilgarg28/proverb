@@ -806,114 +806,8 @@ fn private_items_keep_distinct_paths_across_file_and_worker_order() {
 }
 
 #[test]
-fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
-    use proverb_types::identity::Identities;
-    use proverb_work::{Priority, Requests};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut source = "fn first() -> u32 { last() }\n".to_owned();
-    for i in 0..100 {
-        source.push_str(&format!("fn unrelated{i}() -> u32 {{ 0u32 }}\n"));
-    }
-    source.push_str("fn last() -> u32 { 42u32 }");
-    let sources = PackageSource::from_example(&source);
-    let parsed = parse_all(&sources, 1);
-    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-    let target = proverb_target::Target::host();
-    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
-    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world, 1);
-    let key = |tree: &proverb_typed::TypedDecl| {
-        ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
-            .unwrap()
-    };
-    let last = key(expected.last().unwrap().1.as_ref().unwrap());
-    for workers in [1, 4] {
-        let requests = Requests::default();
-        let ticket = Mutex::new(None);
-        let observed = Mutex::new(Vec::new());
-        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
-            assert_eq!(key(tree), slot.key);
-            let path = tree.path_of(tree.path);
-            observed.lock().unwrap().push(path.to_owned());
-            if path == "example::first" {
-                let callees = slot.callees().collect::<Vec<_>>();
-                assert_eq!(callees, [last]);
-                *ticket.lock().unwrap() = Some(requests.request(callees[0], Priority::Blocking));
-            }
-        };
-        let stream = proverb_types::ExportRequests {
-            indexed: None,
-            priorities: Some(&requests),
-            ready: &ready,
-        };
-        let (checked, _) = stream.check(types, &resolved, workers, target, None);
-        let names = observed.into_inner().unwrap();
-        assert_eq!(names.len(), 102);
-        if workers == 1 {
-            assert_eq!(names[0], "example::first");
-            assert_eq!(names[1], "example::last");
-        }
-        assert_eq!(
-            proverb_types::typed_out::into_trees(&resolved, checked),
-            expected
-        );
-    }
-}
-
-#[test]
-fn direct_call_hints_follow_replay_and_retargeting() {
-    use proverb_types::{ExportRequests, identity::Identities};
-    use std::sync::Mutex;
-
-    let (std, types) = prefix();
-    let mut cache = Memory(Default::default(), Some(Default::default()));
-    for (name, resident_hits) in [("left", 0), ("left", 3), ("next", 2), ("left", 2)] {
-        let sources = PackageSource::from_example(&format!(
-            "fn left() -> u32 {{ 1u32 }}
-             fn next() -> u32 {{ 2u32 }}
-             fn root() -> u32 {{ {name}(); {name}() }}"
-        ));
-        let parsed = parse_all(&sources, 1);
-        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world, 1);
-        let target = Mutex::new(None);
-        let hints = Mutex::new(Vec::new());
-        let stream = ExportRequests {
-            indexed: None,
-            priorities: None,
-            ready: &|slot, tree| {
-                let path = tree.path_of(tree.path);
-                if path == format!("example::{name}") {
-                    *target.lock().unwrap() =
-                        ids.of(proverb_resolve::FileId(tree.file), tree.node.0);
-                } else if path == "example::root" {
-                    hints.lock().unwrap().extend(slot.callees());
-                }
-            },
-        };
-        let (checked, reuse) = stream.check(
-            types,
-            &resolved,
-            4,
-            proverb_target::Target::host(),
-            Some((&cache, false)),
-        );
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        assert_eq!(
-            hints.into_inner().unwrap(),
-            [target.into_inner().unwrap().unwrap(); 2]
-        );
-        cache.1 = reuse.resident;
-        assert_eq!(cache.1.as_ref().unwrap().hits, resident_hits);
-    }
-}
-
-#[test]
-fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
-    use proverb_types::{ExportRequests, typed_out};
-    use proverb_work::{Priority, Requests};
+fn every_client_declaration_is_handed_over_once() {
+    use proverb_types::typed_out;
     use std::sync::Mutex;
 
     let (std, types) = prefix();
@@ -949,31 +843,19 @@ fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
     let keys: Vec<_> = typed.iter().map(|t| identity(t)).collect();
     let memory = Memory::default();
     let cached = Some((&memory as &dyn SourceCache, true));
-    let cases = [(1, 4, None), (4, 4, cached)]
-        .into_iter()
-        .chain((0..keys.len()).map(|i| (1, i, cached)));
-    for (workers, requested, cache) in cases {
-        let requests = Requests::default();
+    for (workers, cache) in [(1, None), (4, cached), (1, cached)] {
         let observed = Mutex::new(Vec::new());
-        let _ticket = requests.request(keys[requested], Priority::Blocking);
-        let stream = ExportRequests {
-            priorities: Some(&requests),
-            indexed: None,
-            ready: &|slot, tree| {
-                assert_eq!(slot.key, identity(tree));
-                assert!(slot.index < slot.capacity);
-                let i = keys.iter().position(|k| *k == slot.key).unwrap();
-                assert_eq!(slot.index, i);
-                assert_eq!(typed[i], tree);
-                observed.lock().unwrap().push(i);
-            },
+        let ready = |slot: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(slot.key, identity(tree));
+            assert!(slot.index < slot.capacity);
+            let i = keys.iter().position(|k| *k == slot.key).unwrap();
+            assert_eq!(slot.index, i);
+            assert_eq!(typed[i], tree);
+            observed.lock().unwrap().push(i);
         };
-        let (checked, _) = stream.check(types, &resolved, workers, target, cache);
-        assert_eq!(requests.dispatched(), 1, "job {requested}");
+        let (checked, _) =
+            proverb_types::check_and_stream(types, &resolved, workers, target, cache, &ready);
         let mut ids = observed.into_inner().unwrap();
-        if workers == 1 {
-            assert_eq!(ids.first(), Some(&requested));
-        }
         ids.sort_unstable();
         assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
         assert_eq!(checked.exported_functions(), 4);
@@ -1018,19 +900,12 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let target = proverb_target::Target::host();
     let (reference, _) = proverb_types::check_for_export(types, &resolved, 1, target, None);
     assert!(reference.errors() > 0);
-    let requests = proverb_work::Requests::default();
     let names = std::sync::Mutex::new(Vec::new());
-    let stream = proverb_types::ExportRequests {
-        indexed: None,
-        priorities: Some(&requests),
-        ready: &|_, tree| {
-            names
-                .lock()
-                .unwrap()
-                .push(tree.path_of(tree.path).to_owned())
-        },
+    let ready = |_: proverb_types::ExportSlot, tree: &proverb_typed::TypedDecl| {
+        let path = tree.path_of(tree.path).to_owned();
+        names.lock().unwrap().push(path);
     };
-    let (checked, _) = stream.check(types, &resolved, 4, target, None);
+    let (checked, _) = proverb_types::check_and_stream(types, &resolved, 4, target, None, &ready);
     assert_eq!(names.into_inner().unwrap(), ["example::good"]);
     assert_eq!(checked.exported_functions(), 0);
     assert_eq!(checked.errors(), reference.errors());

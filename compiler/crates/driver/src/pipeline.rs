@@ -137,7 +137,6 @@ pub struct Chapter13Source {
     /// Each imported function's program path and C name.
     pub imports: Vec<(String, String)>,
     pub foreign: proverb_erase::chapter13::Foreign,
-    pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -880,7 +879,6 @@ pub struct FrontendSession {
     interface: Option<InterfaceRevision>,
     discovery: crate::testing::Tests,
     /// The tests that the filters select, and their bridges.
-    launched: crate::testing::Launched,
     /// Of name resolution and of type checking.
     reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
@@ -1178,12 +1176,6 @@ pub fn load_in(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let roots = session.as_mut().map_or_else(Vec::new, |(flags, state)| {
-        flags.map_or_else(Vec::new, |flags| {
-            flags.launch_roots(&report_wrappers, &resolved.world, &mut state.launched)
-        })
-    });
-    let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
         timings.measure("resident-signature-positions", || {
             cache.begin_session(&mut state.bodies, &resolved);
@@ -1201,44 +1193,9 @@ pub fn load_in(
             );
             return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
-        let launch = std::sync::OnceLock::new();
-        let stream = proverb_types::ExportRequests {
-            priorities: requests.as_ref(),
-            indexed: Some(&|ids| {
-                let Some(priorities) = &requests else { return };
-                let keys = launch.get_or_init(|| {
-                    roots
-                        .iter()
-                        .filter_map(|&(file, node)| ids.of(file, node))
-                        .collect::<std::collections::HashSet<_>>()
-                });
-                for &key in keys {
-                    priorities.add(key, proverb_work::Priority::Launch);
-                }
-            }),
-            ready: &|slot, _| {
-                let Some(priorities) = &requests else { return };
-                let keys = launch.get().expect("roots indexed before typing");
-                // Only follow one edge from the original roots. A pull must
-                // never depend on which worker happened to finish first.
-                if keys.contains(&slot.key) {
-                    let mut seen = std::collections::HashSet::new();
-                    for key in slot.callees() {
-                        if !keys.contains(&key) && seen.insert(key) {
-                            priorities.add(key, proverb_work::Priority::Launch);
-                        }
-                    }
-                }
-            },
-        };
-        state.elaboration.export(
-            stream,
-            prefix,
-            &resolved,
-            pass_threads,
-            options.target,
-            cache,
-        )
+        state
+            .elaboration
+            .export(prefix, &resolved, pass_threads, options.target, cache)
     };
     let checked = if let Some(cache) = cache.as_mut().filter(|_| cacheable_sources) {
         let (checked, reuse) = timings.measure("typecheck", || {
@@ -1514,10 +1471,7 @@ pub fn load_in(
             checked,
             &library.env,
             &library.program,
-            proverb_work::Schedule {
-                threads: pass_threads,
-                requests: requests.as_ref(),
-            },
+            pass_threads,
             replay.as_deref_mut(),
             &mut host,
         ),
@@ -1656,7 +1610,6 @@ pub fn load_in(
                 headers,
                 imports,
                 foreign,
-                requests,
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins: origins.clone(),
                 main,

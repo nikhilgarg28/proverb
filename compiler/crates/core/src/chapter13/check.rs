@@ -7124,43 +7124,16 @@ pub fn check_program_over(
     check_parallel(st, p, search, Some(library), 1)
 }
 
-/// Route a source body's proof obligations by its declaration identity.
-/// Elaborators can supply this mapping from their origins. Synthetic or
-/// hand-written Core without a source identity uses its canonical name.
-/// The identity only affects scheduling, never admission or proof reuse.
-#[derive(Clone, Copy)]
-pub struct BodySchedule<'a> {
-    pub schedule: proverb_work::Schedule<'a>,
-    pub identity: &'a dyn Fn(&str) -> Option<[u8; 32]>,
-}
-
-impl BodySchedule<'_> {
-    /// Route a declaration and its runtime instances together. This key
-    /// only schedules work. It never identifies an artifact for reuse.
-    pub fn key(&self, name: &str) -> [u8; 32] {
-        (self.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
-    }
-}
-
-impl From<usize> for BodySchedule<'_> {
-    fn from(threads: usize) -> Self {
-        Self {
-            schedule: threads.into(),
-            identity: &|_| None,
-        }
-    }
-}
-
 /// The same global admission and body obligations as check_program_over.
 /// Only the final independent function judgments may run concurrently.
-pub fn check_parallel<'a>(
+pub fn check_parallel(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
     library: Option<&super::kernel::LibraryKernel>,
-    schedule: impl Into<BodySchedule<'a>>,
+    threads: usize,
 ) -> Chk<super::Fills> {
-    let (fills, _) = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
+    let (fills, _) = check_program_bodies(st, p, search, library, threads, None, None)?;
     Ok(named(p, fills))
 }
 
@@ -7174,8 +7147,7 @@ pub fn check_indexed(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<FunctionPositions> {
-    check_program_bodies(st, p, None, library, threads.into(), None, None)
-        .map(|(_, directory)| directory)
+    check_program_bodies(st, p, None, library, threads, None, None).map(|(_, directory)| directory)
 }
 
 type Indexed = (Answers, FunctionPositions);
@@ -7215,7 +7187,7 @@ pub fn check_and_fill_indexed(
     threads: usize,
 ) -> Chk<FunctionPositions> {
     let (fills, directory) =
-        check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
+        check_program_bodies(st, p, Some(search), library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(directory)
 }
@@ -7232,15 +7204,8 @@ pub fn check_and_fill_library(
     threads: usize,
     mut logic: Option<CheckedLogicEnv>,
 ) -> Chk<CheckedLogicEnv> {
-    let (fills, _) = check_program_bodies(
-        st,
-        p,
-        Some(search),
-        None,
-        threads.into(),
-        None,
-        Some(&mut logic),
-    )?;
+    let (fills, _) =
+        check_program_bodies(st, p, Some(search), None, threads, None, Some(&mut logic))?;
     apply_fills(st, p, fills, threads);
     Ok(logic.expect("a checked program is admitted"))
 }
@@ -7502,30 +7467,28 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 
     /// Supply the unfilled revision each time. On success, write both
     /// retained and fresh solutions into this revision's own body slots.
-    pub fn check_and_fill<'a>(
+    pub fn check_and_fill(
         &mut self,
         st: &mut Store,
         p: &mut Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<usize> {
-        self.check_and_fill_indexed(st, p, schedule)
+        self.check_and_fill_indexed(st, p, threads)
             .map(|(count, _)| count)
     }
 
-    pub fn check_and_fill_indexed<'a>(
+    pub fn check_and_fill_indexed(
         &mut self,
         st: &mut Store,
         p: &mut Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
-        let plan = schedule.into();
-        let threads = plan.schedule.threads;
         let (fills, directory) = check_program_bodies(
             st,
             p,
             Some(&self.search),
             self.library,
-            plan,
+            threads,
             Some(&mut self.session),
             None,
         )?;
@@ -7592,23 +7555,17 @@ impl Session {
     /// Recheck the namespace and validate the inputs to retained judgments
     /// on every revision. Only a successful check replaces the snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
-    pub fn check<'a>(
-        &mut self,
-        st: &mut Store,
-        p: &Program,
-        schedule: impl Into<BodySchedule<'a>>,
-    ) -> Chk<usize> {
-        self.check_indexed(st, p, schedule).map(|(count, _)| count)
+    pub fn check(&mut self, st: &mut Store, p: &Program, threads: usize) -> Chk<usize> {
+        self.check_indexed(st, p, threads).map(|(count, _)| count)
     }
 
-    pub fn check_indexed<'a>(
+    pub fn check_indexed(
         &mut self,
         st: &mut Store,
         p: &Program,
-        schedule: impl Into<BodySchedule<'a>>,
+        threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
-        let (_, directory) =
-            check_program_bodies(st, p, None, None, schedule.into(), Some(self), None)?;
+        let (_, directory) = check_program_bodies(st, p, None, None, threads, Some(self), None)?;
         Ok((self.reused, directory))
     }
 }
@@ -8208,11 +8165,11 @@ impl Session {
         p: &Program,
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
-        plan: BodySchedule<'_>,
+        threads: usize,
     ) -> Option<Chk<Indexed>> {
         // It is about the last revision until the edit is accepted.
         let mut naming = self.runtime.as_mut()?.naming.take();
-        let result = self.replace_rows(st, p, search, library, plan, &mut naming);
+        let result = self.replace_rows(st, p, search, library, threads, &mut naming);
         self.runtime.as_mut()?.naming = naming;
         result
     }
@@ -8223,7 +8180,7 @@ impl Session {
         p: &Program,
         search: Option<&dyn Search>,
         library: Option<&super::kernel::LibraryKernel>,
-        plan: BodySchedule<'_>,
+        threads: usize,
         naming: &mut Option<Naming>,
     ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
@@ -8531,7 +8488,7 @@ impl Session {
 
         let mut reads = Dependencies::default();
         let count = jobs.len();
-        let fills = match check_local(st, k, &impls, jobs, search, plan, Some(&mut reads)) {
+        let fills = match check_local(st, k, &impls, jobs, search, threads, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -8635,7 +8592,7 @@ impl Session {
         library: Option<&super::kernel::LibraryKernel>,
         result: &Chk<Indexed>,
     ) {
-        let whole = check_program_bodies(st, p, search, library, 1.into(), None, None);
+        let whole = check_program_bodies(st, p, search, library, 1, None, None);
         let (fills, directory, revised) = match (whole, result) {
             (Ok((fills, whole)), Ok((_, revised))) => (fills, whole, revised),
             (whole, result) => {
@@ -8667,7 +8624,7 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     library: Option<&super::kernel::LibraryKernel>,
-    plan: BodySchedule<'_>,
+    threads: usize,
     mut session: Option<&mut Session>,
     // Going in, logic to start from. Coming out, the program's.
     kept_logic: Option<&mut Option<CheckedLogicEnv>>,
@@ -8682,7 +8639,7 @@ fn check_program_bodies(
         })?),
     };
     if let Some(live) = session.as_deref_mut()
-        && let Some(result) = live.replace_runtime(st, p, search, library, plan)
+        && let Some(result) = live.replace_runtime(st, p, search, library, threads)
     {
         #[cfg(debug_assertions)]
         live.assert_replaced(st, p, search, library, &result);
@@ -8692,7 +8649,6 @@ fn check_program_bodies(
         functions,
         jobs: mut bodies,
     } = function_bodies(p, base)?;
-    let threads = plan.schedule.threads;
     names::none_reserved(&functions, p, base, threads)?;
     let given = p;
     let p = &*super::any::prepare_types(
@@ -8828,7 +8784,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, &impls, bodies, search, plan, Some(&mut reads))?;
+        let mut fills = check_local(st, k, &impls, bodies, search, threads, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -8932,7 +8888,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok((fills, directory));
     }
-    check_local(st, k, &impls, bodies, search, plan, None).map(|fills| (fills, directory))
+    check_local(st, k, &impls, bodies, search, threads, None).map(|fills| (fills, directory))
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -8961,7 +8917,7 @@ fn check_local(
     impls: &[&super::Impl],
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
-    plan: BodySchedule<'_>,
+    threads: usize,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
@@ -8973,43 +8929,21 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    let schedule = plan.schedule;
-    let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
     let first = impls.len();
-    if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
+    if proverb_work::workers(threads) > 1
+        && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1
+    {
         use super::ids::{Ids, Moved};
         let parent = std::mem::take(st).seal();
         *st = Store::over_sealed(parent.clone());
         let mut jobs = bodies;
-        // Record dense pending positions during compaction. Library and
-        // replayed judgments own no work. A declaration may own multiple
-        // pending bodies, including generated ones.
-        let mut positions = crate::intern::JobPositions::default();
-        let mut keys = Vec::new();
-        jobs.retain(|b| {
-            if b.checked {
-                return false;
-            }
-            if schedule.requests.is_some() {
-                let key = plan.key(b.name);
-                positions.insert(key, first + keys.len());
-                keys.push(key);
-            }
-            true
-        });
-        let locate = |key: &[u8; 32], offset| positions.get(key, offset);
+        // Library and replayed judgments own no work.
+        jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &parent;
-        let result = schedule.ordered_with_index(
+        let result = proverb_work::ordered_with(
             first + jobs.len(),
-            |i| match i.checked_sub(first) {
-                None => plan.key(impl_owner(impls[i])),
-                Some(i) => keys
-                    .get(i)
-                    .copied()
-                    .unwrap_or_else(|| plan.key(jobs[i].name)),
-            },
-            Some(&locate),
+            threads,
             || {
                 // Fork the admitted logic once per worker. Its cached
                 // judgments and telescope never leave its own term store.

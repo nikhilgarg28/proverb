@@ -5,7 +5,7 @@
 
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxMap, FxSet, Name, hash_of};
+use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_work::Pending;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -20,10 +20,6 @@ use super::{
 };
 use crate::Result;
 use crate::ir::*;
-
-pub(super) fn shard(inst: &Instance) -> u8 {
-    (hash_of(&inst.key) >> 56) as u8
-}
 
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
@@ -57,7 +53,7 @@ pub(crate) fn link(
     threads: usize,
     foreign: Option<&super::Foreign>,
 ) -> Result<Program> {
-    link_roots(cx, Roots::All(foreign), policy, threads.into())
+    link_roots(cx, Roots::All(foreign), policy, threads)
 }
 
 /// A program linked once. Nothing extends it later.
@@ -65,12 +61,12 @@ pub(super) fn link_roots(
     cx: &Cx<'_>,
     roots: Roots<'_>,
     policy: Policy,
-    plan: c::check::BodySchedule<'_>,
+    threads: usize,
 ) -> Result<Program> {
     link_with(
         cx,
         (roots, policy.entries),
-        plan,
+        threads,
         |_| None,
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
@@ -326,7 +322,7 @@ impl Drawings {
 pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
     (roots, entries): (Roots<'_>, Entries),
-    plan: c::check::BodySchedule<'_>,
+    threads: usize,
     mut replay: impl FnMut(&Instance) -> Option<Result<(Function, M)>>,
     produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots + Sync,
@@ -338,7 +334,7 @@ pub(super) fn link_with<M: Send>(
         ..Program::default()
     });
     let drawings = Drawings::default();
-    let alone = proverb_work::workers(plan.schedule.threads) == 1;
+    let alone = proverb_work::workers(threads) == 1;
     let mut linker = Linker::new(cx, entries, &mut index, &mut program);
     linker.drawings = Some(&drawings);
     linker.scalars();
@@ -371,10 +367,9 @@ pub(super) fn link_with<M: Send>(
     // Preserve diagnostic precedence. Discovery failures precede any
     // relocation failure, even as we overlap the two.
     let mut link_error = None;
-    plan.schedule.discover_with_replay(
+    proverb_work::discover_with_replay(
         jobs.into_iter(),
-        |(_, inst)| shard(inst),
-        |(_, inst)| inst.key.scheduling_key(plan),
+        threads,
         |(_, inst)| replay(inst),
         |(_, inst)| {
             let (function, metadata) = produce(inst)?;

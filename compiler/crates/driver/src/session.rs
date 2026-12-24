@@ -8,7 +8,7 @@ use crate::testing::{Bridges, HarnessOptions, TestList};
 use crate::timings::Timings;
 use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
 use proverb_core::chapter13::check::FillingSession;
-use proverb_elab::from_typed::{FnOrigins, ProofSearch};
+use proverb_elab::from_typed::ProofSearch;
 use proverb_erase::chapter13::{Checked13, LibraryInstances, LiveSession, Policy, Revision};
 use proverb_syntax::configuration::Configuration;
 use proverb_sysroot::{Library, Startup};
@@ -292,17 +292,6 @@ impl Target {
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();
         let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
-        let schedule = proverb_work::Schedule {
-            threads,
-            requests: source.requests.as_ref(),
-        };
-        let plan = proverb_core::chapter13::check::BodySchedule {
-            schedule,
-            identity: &|name| {
-                schedule.requests?;
-                FnOrigins::scheduled(&source.origins, name)
-            },
-        };
         let reference = crate::build::proof_reference(source, options, timings, st, program);
         // The first load supplies this target's cache context. A live
         // target retains one search policy for the lifetime of its fills.
@@ -315,7 +304,7 @@ impl Target {
             }
         });
         let result = timings.measure("chapter13-check", || {
-            live.session.check_and_fill(st, program, plan)
+            live.session.check_and_fill(st, program, threads)
         });
         timings.proof_plans(&live.search);
         crate::build::compare_proofs(
@@ -367,7 +356,6 @@ impl Target {
                 )
             })
         });
-        let before = source.requests.as_ref().map(|r| r.dispatched());
         let result = timings.measure("erase", || {
             let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
                 admitted.project_client()
@@ -377,16 +365,10 @@ impl Target {
             admitted.erase_with_library(
                 options.target,
                 options.erasure(),
-                plan,
+                threads,
                 self.instances.as_deref(),
             )
         });
-        if let Some((requests, before)) = source.requests.as_ref().zip(before) {
-            let jobs = requests.dispatched();
-            timings.stages.push(serde_json::json!({
-                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
-            }));
-        }
         if let Some(expected) = &reference {
             let same = match (&result, expected) {
                 (Ok(live), Ok(clean)) => live.ir().matches(clean).is_ok(),

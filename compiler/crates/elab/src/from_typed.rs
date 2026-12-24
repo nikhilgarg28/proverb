@@ -2832,18 +2832,6 @@ impl Named for FnOrigins {
 }
 
 impl FnOrigins {
-    /// The declaration that a function of the program is scheduled as. A pull
-    /// on a method also requests its generated contract adapter. The two
-    /// bodies share scheduling priority, never artifact identity.
-    pub fn scheduled(
-        rows: &LayeredVec<Self>,
-        name: &str,
-    ) -> Option<proverb_types::identity::Identity> {
-        let adapts = |o: &Self| o.contract.as_ref().is_some_and(|c| c.name == name);
-        let mut rows = rows.with_key(name_key(name));
-        rows.find(|o| o.name == name || adapts(o))?.identity
-    }
-
     /// Where the statements of a run-time function's result come from.
     fn of_function(
         identity: Option<proverb_types::identity::Identity>,
@@ -2968,7 +2956,7 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(st, env, decls, c::prelude(), 1.into(), None, None)
+    elaborate_program_over(st, env, decls, c::prelude(), 1, None, None)
         .map(|(p, origins, _)| (p, origins))
 }
 
@@ -2983,7 +2971,7 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    after_with_workers(st, env, decls, library, 1.into(), None, None)
+    after_with_workers(st, env, decls, library, 1, None, None)
 }
 
 pub(crate) fn after_with_workers(
@@ -2991,11 +2979,11 @@ pub(crate) fn after_with_workers(
     env: &Env,
     decls: &[impl Tree],
     library: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
+    let (p, origins, _) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -3004,7 +2992,7 @@ pub(crate) fn elaborate_program_over(
     env: &Env,
     decls: &[impl Tree],
     base: &c::Program,
-    schedule: proverb_work::Schedule<'_>,
+    threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
@@ -3025,7 +3013,7 @@ pub(crate) fn elaborate_program_over(
     // Where each ready definition was declared, for errors found when
     // they are admitted together.
     let mut sites: BTreeMap<String, (u32, t::NodeId)> = BTreeMap::new();
-    live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
+    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
         let d = decls[i].borrow();
         let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
         let defines = matches!(elaborated, Elaborated::Definitions(..));

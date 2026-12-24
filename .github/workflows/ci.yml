@@ -177,6 +177,7 @@ jobs:
           proverb test --manifest-path website/content/maximum/Proverb.toml
       - name: Run an example package's tests, compiled into memory and to an executable
         run: |
+          export PATH="$PWD/compiler/target/debug:$PATH"
           proverb test --jit --manifest-path examples/iterators/Proverb.toml
           proverb test --aot --manifest-path examples/iterators/Proverb.toml
 

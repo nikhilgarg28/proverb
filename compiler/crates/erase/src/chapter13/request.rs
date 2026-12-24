@@ -136,11 +136,7 @@ impl<'p> Erasure<'p> {
     /// Link named concrete roots in first-request order and discover their
     /// transitive imports together. Repeated roots share a slot. A projection
     /// cannot replace admission or validation of the complete target.
-    pub fn collect_roots<'a>(
-        &self,
-        names: &[&str],
-        schedule: impl Into<c::check::BodySchedule<'a>>,
-    ) -> Result<Program> {
+    pub fn collect_roots(&self, names: &[&str], threads: usize) -> Result<Program> {
         let roots = names
             .iter()
             .map(|name| {
@@ -154,16 +150,11 @@ impl<'p> Erasure<'p> {
                     })
             })
             .collect::<Result<Vec<_>>>()?;
-        self.project(&roots, schedule.into())
+        self.project(&roots, threads)
     }
 
-    fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
-        link::link_roots(
-            &self.cx,
-            link::Roots::Selected(roots),
-            self.policy,
-            schedule,
-        )
+    fn project(&self, roots: &[Instance], threads: usize) -> Result<Program> {
+        link::link_roots(&self.cx, link::Roots::Selected(roots), self.policy, threads)
     }
 
     /// The batch consumer. This is also the full erasure validation path.
@@ -186,9 +177,9 @@ impl<'e, 'p> Request<'e, 'p> {
     /// Link this instance at slot zero with just its transitive imports.
     /// This is a projection of a checked revision, not the batch erasure
     /// validation gate. Consumers must still verify the resulting IR.
-    pub fn collect<'a>(&self, schedule: impl Into<c::check::BodySchedule<'a>>) -> Result<Program> {
+    pub fn collect(&self, threads: usize) -> Result<Program> {
         self.plan
-            .project(std::slice::from_ref(&self.instance), schedule.into())
+            .project(std::slice::from_ref(&self.instance), threads)
     }
 
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
@@ -365,26 +356,6 @@ mod tests {
             assert_eq!(key(true, 9261), expected);
             assert!(c::terms::as_ids());
         });
-    }
-
-    #[test]
-    fn generated_priorities_do_not_depend_on_display_names() {
-        let plan = c::check::BodySchedule {
-            schedule: 1.into(),
-            identity: &|name| {
-                assert_eq!(name, "f");
-                Some([1; 32])
-            },
-        };
-        assert_eq!(InstanceKey::root("f").scheduling_key(plan), [1; 32]);
-        assert_eq!(
-            InstanceKey::Shared("f".into()).scheduling_key(plan),
-            [1; 32]
-        );
-        let tuple = InstanceKey::SharedTupleGlue(3);
-        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
-        assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
-        assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
 
     #[test]

@@ -10089,28 +10089,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
         // reverting it rebuilds one raw declaration there and none in tests.
-        let dispatch = done["stages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["stage"] == "priority-dispatch");
-        if persistent && i != 3 {
-            // The report and bridge start with priority. Resolving
-            // report adds caller, but does not transitively add leaf.
-            let stage = dispatch.unwrap();
-            let jobs = stage["jobs"].as_u64().unwrap();
-            assert!(jobs >= 2);
-            if i == 0 {
-                assert_eq!(stage["erasure"], 3);
-                // Caller can already be typing when report resolves.
-                // All three subsequent passes see its request.
-                assert!((11..=12).contains(&jobs), "{stage}");
-            } else if i == 1 {
-                assert_eq!(stage["erasure"], 0);
-            }
-        } else {
-            assert!(dispatch.is_none());
-        }
         let raw = counts("elaborated-decl");
         // Both targets stream declarations independent of scheduling.
         // A rejected production edit never reaches the test target.

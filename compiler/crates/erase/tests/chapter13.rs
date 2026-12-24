@@ -799,59 +799,6 @@ fn live_threshold_crossings_match_clean_erasure() {
 }
 
 #[test]
-fn prioritize_discovered_adapter_and_shared_body_without_reordering_ir() {
-    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysShare, erase_with};
-    use proverb_target::Target;
-    use proverb_work::{Priority, Requests, Schedule};
-
-    for threads in [1, 4] {
-        let mut st = c::new_store();
-        let fixture: Fixture = read(
-            &mut st,
-            &corpus()
-                .join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
-        );
-        let mut p = fixture.whole(&mut st, c::prelude());
-        let generic = p
-            .bodies
-            .iter()
-            .position(|(name, _)| name == "get_or")
-            .unwrap();
-        let mut session = LiveSession::with_search(NoFacts, None);
-        let queue = Requests::default();
-        let plan = c::check::BodySchedule {
-            schedule: Schedule {
-                threads,
-                requests: Some(&queue),
-            },
-            identity: &|name| (name == "get_or").then_some([55; 32]),
-        };
-        let _interest = queue.request([55; 32], Priority::Blocking);
-        // A persistent pull should reach both generated instances, but
-        // leave an unchanged revision alone. Isolate erasure from checking.
-        for (edit, expected) in [(false, 2), (false, 2), (true, 4)] {
-            if edit {
-                let c::Stmt::Case { h, .. } = &mut p.bodies[generic].1 else {
-                    panic!("expected the generic case")
-                };
-                *h = "new_fact".into();
-            }
-            let admission = session.check_and_fill(&mut st, &mut p, threads).unwrap();
-            let revision = admission
-                .erase(Target::LITTLE_64, AlwaysShare, plan)
-                .unwrap();
-            assert_eq!(queue.dispatched(), expected);
-            revision
-                .ir()
-                .matches(
-                    &erase_with(revision.checked(), Target::LITTLE_64, AlwaysShare, 1).unwrap(),
-                )
-                .unwrap();
-        }
-    }
-}
-
-#[test]
 fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
     use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
     use proverb_target::Target;

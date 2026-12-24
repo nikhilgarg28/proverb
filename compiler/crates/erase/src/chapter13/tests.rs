@@ -261,24 +261,6 @@ fn data_imports_can_be_requested_before_linking() {
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
     let projected = plan.root("main").unwrap().collect(3).unwrap();
-    // Pull a specific generated thunk by symbol before discovering its
-    // table. The sibling bound of the same trait must stay independent.
-    let queue = proverb_work::Requests::default();
-    let schedule = c::check::BodySchedule {
-        schedule: proverb_work::Schedule {
-            threads: 1,
-            requests: Some(&queue),
-        },
-        identity: &|_| None,
-    };
-    let mut thunks: Vec<_> = thunks.into_iter().map(|t| t.symbol()).collect();
-    thunks.sort_unstable();
-    let _ticket = queue.request(thunks[0], proverb_work::Priority::Blocking);
-    assert_eq!(
-        projected,
-        plan.root("main").unwrap().collect(schedule).unwrap()
-    );
-    assert_eq!(queue.dispatched(), 1);
     for (name, offset, target, symbol) in targets {
         let slot = projected
             .statics

@@ -88,23 +88,8 @@ client declarations together. An implementation checks and exports its
 associated type values together. Each method has its own job. An aggregate
 checks its fields before exporting their logical evidence. Statics, traits,
 propositions and opaque permissions can proceed from sealed signatures.
-`ExportRequests::check` lets a consumer receive each provisional tree. The
-`indexed` callback sees the revision's declaration identities before
-dispatch. A consumer can request a declaration by its RFC 0056 identity
-and pass the same `proverb_work::Requests` to elaboration and Core
-checking. The elaborator carries source identities in `FnOrigins` for
-the mapping required by `BodySchedule`. A request raises
-the priority of an existing job. Dropping the last ticket at that priority
-withdraws the hint. Jobs already dispatched run to completion.
-
-With a source cache, a pull uses the existing identity and replay indices
-to locate the declaration. Portable replay, dependency queries and pulls
-share one lazily built location table per declaration kind within the
-typing pass. An ambiguous location cannot supply a cached reference.
-A binary search of the sorted export jobs finds
-its pending slot, even when the prefix or a filter excluded earlier jobs.
-The scheduler checks the slot's identity before dispatch. Without a source
-cache the scheduler searches pending jobs on demand.
+`check_and_stream` hands each provisional tree to a consumer on the worker
+that made it, so its elaboration can begin before the next one is checked.
 
 A nested function or implementation can share its written name with
 another declaration. Its exported path includes the full 32-byte identity
@@ -112,14 +97,12 @@ as hexadecimal. This path is used for linking and cache keys. A module
 declaration keeps its path across moves between files when its head is
 unique in the module.
 
-After priority selection, the dispatcher can fill a publication slot
+The dispatcher can fill a publication slot
 directly from a live export. This requires an unchanged numbered
 namespace, matching declaration content and a valid read set. A hit
 still delivers the provisional tree and all summaries for diagnostics.
 A miss goes to the worker, as do portable decoding, storage access and
-differential checking. Hits count against the same speculation limit as
-worker results. The reducer can drain a full window of hits without
-waiting for a worker message.
+differential checking. A run of hits needs no worker message.
 
 The namespace already covers each client file's selected tree shape,
 spans, resolved bindings and trait imports. For the same declaration
@@ -131,8 +114,8 @@ recorded dependency against the current target. A miss takes the full
 portable path. Differential checking recomputes the content fingerprint
 and checks it against the candidate as well as comparing the trees.
 
-Callbacks can enqueue more work. Waiting for that work inside a callback
-could block the only worker. The ordered collector still checks the whole
+A consumer must not wait for another tree, which could block the only
+worker. The ordered collector still checks the whole
 target and reports errors in source order. The collector publishes trees in
 batch order and clears the entire export on a typing error, including one
 found after dispatch. A provisional tree carries no proof of acceptance.

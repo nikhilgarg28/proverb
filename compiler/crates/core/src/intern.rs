@@ -66,9 +66,6 @@ pub fn hash_of(value: &(impl Hash + ?Sized)) -> u64 {
 pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 pub type FxSet<K> = std::collections::HashSet<K, BuildHasherDefault<FxHasher>>;
 
-/// Dense pending job numbers for live priority requests.
-pub type JobPositions = proverb_work::Positions<BuildHasherDefault<FxHasher>>;
-
 /// The one copy of each value that was asked for, for all threads.
 ///
 /// Nothing is ever taken out. So this is for values of which a program has

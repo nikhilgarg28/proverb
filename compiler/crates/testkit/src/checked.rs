@@ -111,7 +111,7 @@ pub(crate) fn verify<R>(
         typed,
         &lib.env,
         &lib.program,
-        workers.into(),
+        workers,
         None,
     )
     .map_err(|e| Rejection::Elaboration(Box::new(e)))?;

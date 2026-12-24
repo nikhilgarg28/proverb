@@ -76,9 +76,6 @@ shared bodies, thunks and cleanup routines even if their display names
 coincide. A specialized function and its adapter implement one symbol.
 Thunks use trait and method names, the runtime receiver and the exact
 type arguments used in dispatch, even if an argument itself erases. A key alone gives no assurance that the defining inputs match.
-For priority requests, `InstanceKey::scheduling_key` groups specializations
-and adapters with the originating declaration. Thunks and cleanup routines
-use their generated symbols directly.
 
 The local function's types, constructor indices, calls and static operands
 address its own tables. A data slot describes a named static, member table

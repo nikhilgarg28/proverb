@@ -725,7 +725,7 @@ fn measured_elab(
         checked,
         &proverb_elab::from_typed::Env::empty(64),
         c::prelude(),
-        threads.into(),
+        threads,
         None,
     )
     .map(|(p, _)| (st, p))

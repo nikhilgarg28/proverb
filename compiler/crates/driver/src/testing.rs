@@ -518,71 +518,9 @@ impl Selection {
     }
 }
 
-/// The declarations of each file that a selection launches.
-#[derive(Default)]
-pub(crate) struct Launched {
-    selection: Selection,
-    files: pipeline::PerFile<Vec<u32>>,
-}
-
 impl HarnessOptions {
     fn skip_ignored(&self, test: &Test) -> bool {
         test.ignored && !self.selection.ignored && !self.include_ignored && !self.no_run
-    }
-
-    /// A filter can request bodies before discovery validates the test
-    /// registrations. It cannot remove any declarations from admission.
-    pub(crate) fn launch_roots(
-        &self,
-        wrappers: &ReportWrappers,
-        world: &proverb_resolve::World,
-        known: &mut Launched,
-    ) -> Vec<(proverb_resolve::FileId, u32)> {
-        if self.selection.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
-            return vec![];
-        }
-        let wrappers = wrappers.by_file(world);
-        if known.selection != self.selection {
-            *known = Launched {
-                selection: self.selection.clone(),
-                ..Launched::default()
-            };
-        }
-        let updated = known.files.update(world, |i, file| {
-            let module = world.module(file.module);
-            let file_id = proverb_resolve::FileId(i as u32);
-            let mut roots = Vec::new();
-            let mut name = String::new();
-            for wrapper in wrappers(i).unwrap_or_default() {
-                name.clear();
-                for part in &module.path[1..] {
-                    name.push_str(part);
-                    name.push_str("::");
-                }
-                name.push_str(&wrapper.test_name);
-                if !self.selection.matches_name(&name) {
-                    continue;
-                }
-                roots.push(file.parsed.tree.address(wrapper.declaration));
-                // Execution enters through the generated report function.
-                // Give it its own ticket under its actual declaration key.
-                if let Some(bridge) = module.names.get(&wrapper.name).and_then(|ids| {
-                    ids.iter()
-                        .map(|id| world.item(*id))
-                        .find(|item| item.file == file_id)
-                }) {
-                    roots.push(bridge.node);
-                }
-            }
-            Ok::<_, std::convert::Infallible>(roots)
-        });
-        let Ok(_) = updated;
-        let mut roots = Vec::new();
-        for (i, nodes) in known.files.values().enumerate() {
-            let file = proverb_resolve::FileId(i as u32);
-            roots.extend(nodes.iter().map(|&node| (file, node)));
-        }
-        roots
     }
 
     fn summary(&self, target: &Options, passed: usize, failed: usize, ignored: usize) {

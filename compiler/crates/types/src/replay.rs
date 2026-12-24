@@ -271,7 +271,8 @@ impl BodyKeys {
     }
 }
 
-/// A scheduling hint for the consumer of a typed body. This excludes
+/// A hint to the consumer of a typed body that it may be the one of the
+/// revision before, so that lowering it early would be wasted. This excludes
 /// the body's own text and says nothing about elaboration-only reads.
 /// A dropped revision must not keep its serialized trees alive.
 #[derive(Clone)]
@@ -2353,7 +2354,7 @@ fn signature_payload_borrows_the_existing_postcard_encoding() {
 }
 
 #[test]
-fn scheduling_matches_questions_and_answers_only_while_resident() {
+fn hints_match_questions_and_answers_only_while_resident() {
     use std::sync::Arc;
     let candidate = |content, key, answer| {
         Arc::new(Candidate {
