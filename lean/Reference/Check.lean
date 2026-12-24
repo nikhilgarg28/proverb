@@ -5606,18 +5606,22 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
 /-- Resolve a projection from declared bounds or the unique applicable
 implementation. Keep the head substitution when reading the definition. -/
 def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
-    (available : Array TraitApplication) (key member : String) (receiver : Ty) : Option Ty := do
+    (available : Array TraitApplication) (key member : String) (receiver : Ty)
+    (arguments : List Ty := []) : Option Ty := do
   let mut roots := available
   if let .assoc owner name args := receiver then
     roots := roots ++ (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
   let assumed := assume w tb s roots.toList #[]
-  if assumed.contains {key, receiver} then return .assoc key member [receiver]
+  if assumed.contains {key, receiver, arguments := arguments.toArray} then
+    return .assoc key member (receiver :: arguments)
   let classes := Queries.instanceClasses w sc available
   let mut found := none
   for ix in tb.byTrait.getD key #[] do
     let inst := w.instances[ix]!
-    if !inst.application.arguments.isEmpty then continue
-    let some sub := matchTy inst.application.receiver receiver (Array.replicate inst.generics.size none) | continue
+    if inst.application.arguments.size != arguments.length then continue
+    let head := (inst.application.receiver, receiver) :: inst.application.arguments.toList.zip arguments
+    let some sub := head.foldlM (fun sub (p, a) => matchTy p a sub)
+      (Array.replicate inst.generics.size none) | continue
     let some args := sub.mapM id | continue
     if !classes inst args || !tb.bounds[ix]!.all (fun b =>
         holdsWith classes w tb s assumed (substApp args b) 257) then continue
@@ -5967,7 +5971,9 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let _ ← exprR b (some s.ret) true
     finishChecks w tb s sc
     if runtime.isSome then unusedLocals
-  let ((), st) := (run { w, fi := s.file, sig := s, sc, project := Founded.project w tb sc s }).run {}
+  let project := fun available key member receiver =>
+    Founded.project w tb sc s available key member receiver
+  let ((), st) := (run { w, fi := s.file, sig := s, sc, project }).run {}
   match st.unsupported with
   | some why => some (.error why)
   | none =>
@@ -6964,8 +6970,9 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
       let rec project : Ty → Ty
         | .adt key ts => .adt key (ts.map project)
         | .tuple ts => .tuple (ts.map project)
-        | .assoc key name [receiver] =>
-          (Founded.project w tb sc own own.bounds key name receiver).getD (.assoc key name [receiver])
+        | .assoc key name (receiver :: arguments) =>
+          (Founded.project w tb sc own own.bounds key name receiver arguments).getD
+            (.assoc key name (receiver :: arguments))
         | t => t
       let same (a b : Ty) : Bool :=
         let a := directProjection w own 65 a
