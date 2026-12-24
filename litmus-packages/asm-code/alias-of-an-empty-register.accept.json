@@ -2,7 +2,8 @@
   "question": "On x86-64, may an alias by `&mut` name a register that holds nothing, before and after its use?",
   "spec": [
     "asm.cpu",
-    "values.alias.whole"
+    "values.alias.whole",
+    "values.open.borrowed"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

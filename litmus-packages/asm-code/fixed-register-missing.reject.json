@@ -3,7 +3,8 @@
   "spec": [
     "asm.fn.needs",
     "fn.contract.entries",
-    "fn.contract.only"
+    "fn.contract.only",
+    "fn.contract.find"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

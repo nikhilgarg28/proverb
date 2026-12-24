@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a load take a `Ptr` out of memory that holds one?",
+  "spec": [
+    "asm.mem.right",
+    "asm.reg.read",
+    "types.ptr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn first(ps: &[Ptr<u8>]) -> (r: Ptr<u8>)\n    needs(@(0 < ps.len()))\n    gives(@(r === ps[0]))\n{\n    asm {\n        cpu.rdi = ps.ptr();\n        mov(&mut cpu.rax, cpu.rdi.mem(&ps[0]));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

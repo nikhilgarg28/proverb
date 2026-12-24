@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may `continue` name a labeled block?",
+  "spec": [
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        'done: {\n            add(&mut cpu.rax, 1);\n            if equal() { continue 'done; }\n        }\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`'done` names a block, and only a loop has a next round"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

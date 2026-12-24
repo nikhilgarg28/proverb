@@ -1,7 +1,9 @@
 {
   "question": "On x86-64, may `let () # (h) = ..` name what an instruction proves?",
   "spec": [
-    "asm.code"
+    "asm.code",
+    "fn.contract.explicit",
+    "fn.contract.explicit.named"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

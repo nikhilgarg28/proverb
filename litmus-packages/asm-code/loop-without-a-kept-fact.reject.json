@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is a bound on a register forgotten at the top of a loop that changes it, where no kept binding carries it?",
+  "spec": [
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64\n    needs(@(x <= 5))\n{\n    asm {\n        cpu.rcx = x;\n        loop {\n            prove!(cpu.rcx <= 5);\n            cmp(cpu.rcx, 0);\n            if equal() { break; }\n            sub(&mut cpu.rcx, 1);\n        }\n        cpu.rcx\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove `cpu.rcx <= 5`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

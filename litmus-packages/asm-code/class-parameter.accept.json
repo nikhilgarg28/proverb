@@ -3,7 +3,8 @@
   "spec": [
     "asm.reg.type",
     "asm.fn",
-    "syntax.fn"
+    "syntax.fn",
+    "asm.operand.order"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

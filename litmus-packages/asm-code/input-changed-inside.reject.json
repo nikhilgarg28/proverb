@@ -1,7 +1,9 @@
 {
   "question": "On x86-64, may a register that an `asm fn` with a body reads be one that it changes?",
   "spec": [
-    "asm.operand.order"
+    "asm.operand.order",
+    "values.exclusive",
+    "values.exclusive.extent"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

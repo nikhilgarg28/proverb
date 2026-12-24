@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[hint(inline = \"never\")]\nasm fn nothing() {}\n"
+    "app/src/lib.prvb": "#[hint(inline(never))]\nasm fn nothing() {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -4,7 +4,8 @@
     "asm.fn.needs",
     "asm.instr",
     "mod.std.trusted",
-    "trust.base"
+    "trust.base",
+    "fn.contract.find"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

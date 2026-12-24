@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, for the baseline CPU, may an instruction be used whose feature nothing proves?",
   "spec": [
-    "asm.arch.has"
+    "asm.arch.has",
+    "logic.hole.fact"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

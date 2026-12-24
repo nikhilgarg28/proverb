@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, may a store leave the byte 5 in a `bool`?",
   "spec": [
-    "asm.mem.right"
+    "asm.mem.right",
+    "ops.no-reinterpret"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

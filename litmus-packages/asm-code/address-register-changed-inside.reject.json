@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may an `asm fn` with a body change a register that the address of its memory operand uses?",
+  "spec": [
+    "asm.operand.order"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn clear_and_add(d: &mut Place<u64>, t: &mut Gpr)\n    needs(f: &mut Flags)\n    gives(d: Place<u64>)\n{\n    zero(&mut t);\n    add(&mut d, 1);\n}\nfn f(y: &mut u64) {\n    asm {\n        cpu.rdi = y.ptr();\n        clear_and_add(cpu.rdi.mem(&mut y), &mut cpu.rdi);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`rdi` is part of the address of `d`, and `clear_and_add` changes it as `t`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

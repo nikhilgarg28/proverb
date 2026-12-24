@@ -1,7 +1,9 @@
 {
   "question": "On x86-64, may asm code read an element of stack data that it has not written?",
   "spec": [
-    "asm.stack"
+    "asm.stack",
+    "values.local",
+    "core.check.element"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

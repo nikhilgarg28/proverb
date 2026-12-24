@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an `asm fn` that takes each flag by name call an instruction that takes them all?",
+  "spec": [
+    "asm.fn.needs",
+    "fn.contract.find"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn plus_one(d: &mut Gpr<u64>)\n    needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow, p: &mut Parity)\n    gives(z: Zero<bool>)\n{\n    add(&mut d, 1);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

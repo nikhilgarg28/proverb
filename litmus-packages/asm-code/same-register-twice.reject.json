@@ -2,7 +2,8 @@
   "question": "On x86-64, may one register be both results of `mulx`?",
   "spec": [
     "asm.operand.order",
-    "asm.fn"
+    "asm.fn",
+    "values.exclusive"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

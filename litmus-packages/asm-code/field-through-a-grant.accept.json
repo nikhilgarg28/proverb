@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may a load read one field of the cell that a `Grant` is for?",
+  "spec": [
+    "asm.mem.right",
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::mem::{Frac, Loc};\nuse std::heap::{Grant, Slot};\n#[repr(C)]\nstruct Pair { x: u64, y: u64 }\nfn load<l: Loc, f: Frac>(p: Ptr<Pair>, g: &Grant<Pair, l, f>, v: Pair) -> (r: u64)\n    needs(@(p.loc() === l), @(g.slot() === Slot::Init(v)))\n    gives(@(r === v.y))\n{\n    asm {\n        cpu.rdi = p;\n        mov(&mut cpu.rax, cpu.rdi.at(8).mem(&g.get(p).y));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

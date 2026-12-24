@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, may a load read 8 bytes of a `[u8]` as a `u64`?",
   "spec": [
-    "asm.mem.right"
+    "asm.mem.right",
+    "ops.no-reinterpret"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
