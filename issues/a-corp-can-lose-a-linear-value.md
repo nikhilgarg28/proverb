@@ -3,7 +3,7 @@
 - **Kind:** soundness
 - **Status:** open
 - **Blocks:** nothing
-- **Rules:** `corp.trait`, `core.sound.statement`
+- **Rules:** `corp.trait`, `corp.owns`, `core.sound.statement`
 
 ## What is accepted
 
@@ -99,8 +99,10 @@ have a claim out, the one that lies inside the block.
 
 ## Directions
 
-- **A Corp says who owns each stored value** (the agent recommends it). `Corp`
-  gets one more member and three laws, and a store one more condition:
+- **A Corp says who owns each stored value** (the owner chose this;
+  [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) has the
+  final form). `Corp` gets one more member and three laws, and a store one more
+  condition. As first proposed:
 
   ```proverb-loose
   // Does the claim `x` own what is stored at `l`?
@@ -135,3 +137,13 @@ version that drops the value instead is refused with P0311.
 ### 2026-12-24, project thread "Build arenas in std"
 Added the shortened program, the step that a rule has to refuse, and what the
 first direction would add to `Corp`. None of the three is built or proved.
+
+### 2026-12-24, project thread "Build arenas in std"
+The owner chose the first direction (card, 05:31Z). Its third law is false for
+the Heap, which lends a cell in two halves, so two claims can own a part of
+the same place. RFC 0118 has laws that hold: a claim to nothing owns nothing,
+a joined claim owns what its parts own, and a value that may not be lost is
+owned by a claim that is out. A store then asks that no other claim owns a part
+of the place. The Lean model proves that this is enough, for any number of
+Corps, and the Heap proves the laws in a prototype of std. The program above is
+refused there: `Sink` has no proof of the last law.
