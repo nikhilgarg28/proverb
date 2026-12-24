@@ -3,12 +3,11 @@
 //! does not name is `_`.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 
-use c::TmTree as Tm;
-
-use super::super::holes::instantiate;
-use super::super::search::{prop, spine};
-use super::term::{Context, Form, Logic, boolean, closed};
+use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
+use super::facts::prop;
+use super::term::{Context, Form, Logic, closed};
 
 /// How tightly the operators of a term bind, the loosest first.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -68,39 +67,37 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         }
     }
 
-    pub fn goal(&mut self, t: &Tm) -> String {
+    pub fn goal(&mut self, t: Tm) -> String {
         (self.parts, self.named, self.cut) = (PARTS, false, false);
         self.term(t)
     }
 
     /// `t`, unless it would tell nothing: something in it is not written,
     /// and nothing in it is a value that the program names.
-    pub fn fact(&mut self, t: &Tm) -> Option<String> {
+    pub fn fact(&mut self, t: Tm) -> Option<String> {
         let text = self.goal(t);
         (self.named || !self.cut).then_some(text)
     }
 
-    fn term(&mut self, t: &Tm) -> String {
+    fn term(&mut self, t: Tm) -> String {
         self.at(t, Tight::Quantifier)
     }
 
     /// `t`, or what it stands for where it is a value that the program does
     /// not name.
-    fn meant(&mut self, t: &Tm) -> Tm {
-        let mut t = t.clone();
-        while let Tm::Var { x } = &t
+    fn meant(&mut self, mut t: Tm) -> Tm {
+        while let Some(x) = mk::as_var(self.logic.st, t)
             && local_name(self.names, x).is_none()
             && let Some((_, c::LogicalTy::Defined { value, .. })) =
                 self.l.iter().rev().find(|(y, _)| y == x)
         {
-            let value = c::tree::tree(self.logic.st, *value);
-            t = self.logic.settle(&value);
+            t = self.logic.settle(*value);
         }
         t
     }
 
     /// `t` as an operand of an operator that binds as tightly as `least`.
-    fn at(&mut self, t: &Tm, least: Tight) -> String {
+    fn at(&mut self, t: Tm, least: Tight) -> String {
         let (text, tight) = self.written(t);
         if tight < least {
             format!("({text})")
@@ -110,13 +107,13 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     }
 
     /// `a op b`, whose operands bind at least as tightly as these.
-    fn infix(&mut self, (a, left): (&Tm, Tight), op: &str, (b, right): (&Tm, Tight)) -> String {
+    fn infix(&mut self, (a, left): (Tm, Tight), op: &str, (b, right): (Tm, Tight)) -> String {
         let (a, b) = (self.at(a, left), self.at(b, right));
         format!("{a} {op} {b}")
     }
 
     /// `a op b op c` is `(a op b) op c`.
-    fn chain(&mut self, a: &Tm, op: &str, b: &Tm, tight: Tight) -> (String, Tight) {
+    fn chain(&mut self, a: Tm, op: &str, b: Tm, tight: Tight) -> (String, Tight) {
         let next = match tight {
             Tight::Or | Tight::And => tight,
             Tight::Sum => Tight::Product,
@@ -125,12 +122,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         (self.infix((a, tight), op, (b, next)), tight)
     }
 
-    fn compare(&mut self, a: &Tm, op: &str, b: &Tm) -> (String, Tight) {
+    fn compare(&mut self, a: Tm, op: &str, b: Tm) -> (String, Tight) {
         let text = self.infix((a, Tight::Sum), op, (b, Tight::Sum));
         (text, Tight::Compare)
     }
 
-    fn not(&mut self, p: &Tm) -> (String, Tight) {
+    fn not(&mut self, p: Tm) -> (String, Tight) {
         (format!("!{}", self.at(p, Tight::Whole)), Tight::Not)
     }
 
@@ -140,44 +137,45 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         ("..".into(), Tight::Whole)
     }
 
-    fn written(&mut self, t: &Tm) -> (String, Tight) {
+    fn written(&mut self, t: Tm) -> (String, Tight) {
         let whole = |text: String| (text, Tight::Whole);
         let Some(parts) = self.parts.checked_sub(1) else {
             return self.unwritten();
         };
         self.parts = parts;
-        let t = &self.meant(t);
+        let t = self.meant(t);
         match self.logic.form(t) {
-            Form::Local(x) => whole(self.local(&x)),
+            Form::Local(x) => {
+                let x = self.logic.st.name(x).to_string();
+                whole(self.local(&x))
+            }
             Form::Bound(_) => whole("_".into()),
-            Form::Number(n) => whole(n),
-            Form::Name(t) => match spine(&t) {
-                Some(("Bool.true", ..)) => whole("true".into()),
-                Some(("Bool.false", ..)) => whole("false".into()),
-                Some((name, _, _)) => whole(source_name(name)),
-                None => self.unwritten(),
+            Form::Number(n) => whole(self.logic.st.name(n).to_string()),
+            Form::Name(t) => match (bool_value(self.logic.st, t), spine(self.logic.st, t)) {
+                (Some(value), _) => whole(value.to_string()),
+                (_, Some((name, _, _))) => whole(source_name(name)),
+                _ => self.unwritten(),
             },
             // a condition that holds is what it decides
             Form::Same(a, b) => {
-                let (a, b) = (self.meant(&a), self.meant(&b));
-                match self.decided(&a) {
-                    None if b == boolean(true) && (a == b || a == boolean(false)) => {
-                        self.written(&a)
-                    }
-                    Some(said) if b == boolean(true) => said,
-                    Some(_) if b == boolean(false) => self.not(&a),
-                    _ => self.compare(&a, "===", &b),
+                let (a, b) = (self.meant(a), self.meant(b));
+                let [left, right] = [a, b].map(|t| bool_value(self.logic.st, t));
+                match (self.decided(a), right) {
+                    (None, Some(true)) if left.is_some() => self.written(a),
+                    (Some(said), Some(true)) => said,
+                    (Some(_), Some(false)) => self.not(a),
+                    _ => self.compare(a, "===", b),
                 }
             }
             Form::If(c, a, b) => {
-                let (c, a, b) = (self.term(&c), self.term(&a), self.term(&b));
+                let (c, a, b) = (self.term(c), self.term(a), self.term(b));
                 (
                     format!("if {c} {{ {a} }} else {{ {b} }}"),
                     Tight::Quantifier,
                 )
             }
-            Form::Both(p, q) => self.chain(&p, "&&", &q, Tight::And),
-            Form::Forall(a, p) => self.forall(&a, &p),
+            Form::Both(p, q) => self.chain(p, "&&", q, Tight::And),
+            Form::Forall(a, p) => self.forall(a, p),
             Form::Call(..) => self.call(t),
             Form::Unlisted => self.unlisted(t),
         }
@@ -196,26 +194,27 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         }
     }
 
-    fn forall(&mut self, a: &Tm, p: &Tm) -> (String, Tight) {
-        if *p == super::term::konst("False") {
+    fn forall(&mut self, a: Tm, p: Tm) -> (String, Tight) {
+        if is_const(self.logic.st, p, "False") {
             return self.not(a);
         }
         let x = format!("x{}", self.l.len());
-        let body = instantiate(p, &c::tree::var(&x));
-        if closed(a) && self.logic.is_prop(&self.l, a) {
-            let text = self.infix((a, Tight::Or), "==>", (&body, Tight::Implies));
+        let var = mk::var(self.logic.st, &x);
+        let body = instantiate(self.logic.st, p, var);
+        if closed(self.logic.st, a) && self.logic.is_prop(&self.l, a) {
+            let text = self.infix((a, Tight::Or), "==>", (body, Tight::Implies));
             return (text, Tight::Implies);
         }
         let of = self.term(a);
-        self.l.push((x.clone(), prop(self.logic.st, a)));
-        let body = self.term(&body);
+        self.l.push((x.clone(), prop(a)));
+        let body = self.term(body);
         self.l.pop();
         (format!("forall |{x}: {of}| {body}"), Tight::Quantifier)
     }
 
     /// What a condition says: that the comparison it decides holds.
-    fn decided(&mut self, t: &Tm) -> Option<(String, Tight)> {
-        let (name, _, args) = spine(t)?;
+    fn decided(&mut self, t: Tm) -> Option<(String, Tight)> {
+        let (name, _, args) = spine(self.logic.st, t)?;
         Some(match (name, args.as_slice()) {
             ("Nat.ble" | "Int.ble", &[a, b]) => self.at_most(a, b),
             ("Int.blt", &[a, b]) => self.compare(a, "<", b),
@@ -228,20 +227,18 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     }
 
     /// `a <= b`, or `n < b` where `a` is `n + 1`.
-    fn at_most(&mut self, a: &Tm, b: &Tm) -> (String, Tight) {
-        if let Some(("Nat.succ", _, args)) = spine(a)
-            && let &[n] = args.as_slice()
-        {
+    fn at_most(&mut self, a: Tm, b: Tm) -> (String, Tight) {
+        if let Some([n]) = args_of(self.logic.st, a, "Nat.succ") {
             return self.compare(n, "<", b);
         }
         self.compare(a, "<=", b)
     }
 
-    fn call(&mut self, t: &Tm) -> (String, Tight) {
+    fn call(&mut self, t: Tm) -> (String, Tight) {
         if let Some(said) = self.decided(t) {
             return said;
         }
-        if let Some((name, _, args)) = spine(t) {
+        if let Some((name, _, args)) = spine(self.logic.st, t) {
             match (name, args.as_slice()) {
                 ("Nat.le" | "Int.le", &[a, b]) => return self.at_most(a, b),
                 ("Int.lt" | "Nat.lt", &[a, b]) => return self.compare(a, "<", b),
@@ -262,7 +259,8 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                     return self.chain(a, "%", b, Tight::Product);
                 }
                 ("Nat.succ", &[n]) => {
-                    return self.chain(n, "+", &c::tree::nat(1), Tight::Sum);
+                    let one = mk::nat(self.logic.st, 1);
+                    return self.chain(n, "+", one, Tight::Sum);
                 }
                 ("Int.ofNat", &[n]) => return self.written(n),
                 ("List.get", &[_, list, i, _]) => {
@@ -272,48 +270,51 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 _ => {}
             }
         }
-        let (mut args, mut f) = (vec![], t.clone());
-        while let Form::Call(g, a) = self.logic.form(&f) {
+        let (mut args, mut f) = (vec![], t);
+        while let Form::Call(g, a) = self.logic.form(f) {
             // which proof it is does not matter
-            args.push(match self.logic.holds_proof(&f) {
+            args.push(match self.logic.holds_proof(f) {
                 true => "_".into(),
-                false => self.term(&a),
+                false => self.term(a),
             });
             f = g;
         }
         args.reverse();
-        let f = self.at(&f, Tight::Whole);
+        let f = self.at(f, Tight::Whole);
         (format!("{f}({})", args.join(", ")), Tight::Whole)
     }
 
-    fn unlisted(&mut self, t: &Tm) -> (String, Tight) {
-        match t {
-            Tm::Field { t, f } => {
-                return (format!("{}.{f}", self.at(t, Tight::Whole)), Tight::Whole);
+    fn unlisted(&mut self, t: Tm) -> (String, Tight) {
+        match self.logic.st.tm_view(t) {
+            View::Field { t, f } => {
+                let t = self.at(t, Tight::Whole);
+                let text = format!("{t}.{}", self.logic.st.name(f));
+                return (text, Tight::Whole);
             }
-            Tm::Model { t, .. } => return self.written(t),
+            View::Model { t, .. } => return self.written(t),
             _ => {}
         }
-        if let Some((name, _, args)) = spine(t) {
-            match (name, args.as_slice()) {
-                // a number of the machine is its value and that it fits
-                ("PSigma.fst", &[_, _, x]) | ("PSigma.mk", &[_, _, x, _]) => {
-                    return self.written(x);
-                }
-                _ => {}
+        // a number of the machine is its value and that it fits
+        let st = &*self.logic.st;
+        let value = args_of::<3>(st, t, "PSigma.fst").map(|[.., x]| x);
+        let made = args_of::<4>(st, t, "PSigma.mk").map(|[_, _, x, _]| x);
+        if let Some(x) = value.or(made) {
+            return self.written(x);
+        }
+        let (of, args) = mk::spine(st, t);
+        if app(st, t).is_some()
+            && let View::Const { name, .. } = st.tm_view(of)
+            && st.name(name).ends_with(".rec")
+            && let Some(of) = self.logic.constructors(name)
+            && let Some([on, to @ ..]) = args.get(of.params + 1 + of.each.len()..)
+        {
+            let text = format!("match {} {{ .. }}", self.term(*on));
+            self.cut = true;
+            if to.is_empty() {
+                return (text, Tight::Quantifier);
             }
-            if let Some(ty) = name.strip_suffix(".rec")
-                && let Some(of) = self.logic.constructors(ty)
-                && let Some([on, to @ ..]) = args.get(of.params + 1 + of.each.len()..)
-            {
-                let text = format!("match {} {{ .. }}", self.term(on));
-                self.cut = true;
-                if to.is_empty() {
-                    return (text, Tight::Quantifier);
-                }
-                let to: Vec<String> = to.iter().map(|a| self.term(a)).collect();
-                return (format!("({text})({})", to.join(", ")), Tight::Whole);
-            }
+            let to: Vec<String> = to.iter().map(|a| self.term(*a)).collect();
+            return (format!("({text})({})", to.join(", ")), Tight::Whole);
         }
         self.unwritten()
     }

@@ -12,26 +12,22 @@
 //!
 //! Each of these is bounded, and the whole by a count of work.
 
-use std::collections::{BTreeMap, HashSet};
-use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::tree::{app, apps, eq, lam, not_prop, pi, var};
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, unshift};
+use proverb_store::fx::FxMap;
+use proverb_store::terms::Store;
 
-use proverb_syntax::hash::{FastHasher, FastMap};
-
-use c::TmTree as Tm;
-
-use super::super::holes::{instantiate, shift};
-use super::super::search::{
-    abstract_term, beta_head, constructors_differ, forward, injections_of, occurs, prop, prop_of,
-    spine,
+use super::super::term::{
+    Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_const, bool_eq, bool_value,
+    each, eq_at, eq_parts, has_loose, head, head_const, is_const, konst, lets, negation, occurs, pi,
+    plain_parts, spine, tm,
 };
-use super::super::{binding, linear};
+use super::facts::{constructors_differ, injections_of, linear, prop, prop_of};
 use super::run::{Machine, R};
-use super::term::{Context, Logic, boolean, closed, conditional, head, is, konst};
-use super::{Equation, Gives, GoalId, Host, condition};
+use super::term::{Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced};
+use super::{Equation, Fact, Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
 const ROUNDS: usize = 12;
@@ -53,11 +49,9 @@ const STEP: u64 = 200;
 
 /// A quantified fact, its binders opened: `proof xs : premises -> concl` for
 /// each choice of the variables `xs`.
-#[derive(Clone)]
 struct Rule {
     proof: Tm,
-    /// Every binder in order, and whether it is a premise.
-    binders: Vec<(String, Tm, bool)>,
+    binders: Vec<Binder>,
     concl: Tm,
     /// The patterns whose match gives every variable a value, together.
     triggers: Vec<Vec<Tm>>,
@@ -65,26 +59,12 @@ struct Rule {
 
 /// An instance with premises not proved yet, each a variable of `proof` and
 /// `concl` until it is.
-#[derive(Clone)]
 struct Pending {
     proof: Tm,
-    premises: Vec<(String, Tm)>,
+    premises: Vec<(Tm, Tm)>,
     concl: Tm,
     /// How many instances with open premises led to this one.
     age: usize,
-}
-
-impl Pending {
-    /// The instance with its premises proved by `prove`, each stated with
-    /// the proofs of those before it.
-    fn with(&self, mut prove: impl FnMut(&Tm) -> Option<Tm>) -> Option<(Tm, Tm)> {
-        let mut set: Vec<(String, Tm)> = vec![];
-        for (x, p) in &self.premises {
-            let h = prove(&p.subst(&set))?;
-            set.push((x.clone(), h));
-        }
-        Some((self.proof.subst(&set), self.concl.subst(&set)))
-    }
 }
 
 /// What a branch does once.
@@ -93,18 +73,18 @@ enum Made {
     /// Opening this call.
     Open(Tm),
     /// This rule at these values.
-    Instance(usize, Vec<(String, Tm)>),
-    /// In this call, replacing the left side of this equation by its right.
-    Rewrite(Tm, Tm),
+    Instance(usize, Vec<(Tm, Tm)>),
+    /// In this term, replacing the left side by the right.
+    Rewrite { of: Tm, left: Tm, right: Tm },
     /// Proving these premises in their own right.
     Premises(Vec<Tm>),
 }
 
 impl Made {
-    /// Replacing, in `t`, the left side of `e` by its right.
-    fn rewrite(t: &Tm, e: &Equation) -> Self {
-        let states = eq(e.ty.clone(), e.left.clone(), e.right.clone());
-        Self::Rewrite(t.clone(), states)
+    /// Replacing, in `of`, the left side of `e` by its right.
+    fn rewrite(of: Tm, e: &Equation) -> Self {
+        let (left, right) = (e.left, e.right);
+        Self::Rewrite { of, left, right }
     }
 }
 
@@ -112,20 +92,21 @@ impl Made {
 /// instances with open premises led to it. One in a fact has age 0.
 #[derive(Clone, Default)]
 struct Calls {
-    all: Vec<(Rc<Tm>, usize)>,
-    at: FastMap<Rc<Tm>, usize>,
+    all: Vec<(Tm, usize)>,
+    at: FxMap<Tm, usize>,
 }
 
 impl Calls {
-    fn add(&mut self, logic: &mut Logic<'_, '_>, t: &Tm, age: usize) {
-        calls(logic, t, false, &mut |call| match self.at.get(call) {
-            Some(&i) => self.all[i].1 = self.all[i].1.min(age),
-            None => {
-                let call = Rc::new(call.clone());
-                self.at.insert(call.clone(), self.all.len());
-                self.all.push((call, age));
+    fn add(&mut self, calls: &[Tm], age: usize) {
+        for call in calls {
+            match self.at.get(call) {
+                Some(&i) => self.all[i].1 = self.all[i].1.min(age),
+                None => {
+                    self.at.insert(*call, self.all.len());
+                    self.all.push((*call, age));
+                }
             }
-        });
+        }
     }
 }
 
@@ -142,26 +123,25 @@ enum Sort {
 #[derive(Clone, Default)]
 struct Branch {
     l: Context,
-    rules: Vec<Rule>,
-    pending: Vec<Pending>,
-    /// Ground facts and their proofs, the newest last.
-    facts: Vec<(Tm, Tm)>,
+    rules: Vec<Rc<Rule>>,
+    pending: Vec<Rc<Pending>>,
+    /// Ground facts, the newest last, and each as [`Logic::written`].
+    facts: Vec<Fact>,
+    written: Vec<Tm>,
     /// The ground calls in the facts, and in the instances with open
     /// premises.
     calls: Calls,
     /// What was tried and needs no second try.
-    made: HashSet<Made, BuildHasherDefault<FastHasher>>,
+    made: FxMap<Made, ()>,
     /// The facts derived in this branch since its last split, for the
     /// `let`s around its proof.
     defs: Vec<(String, Tm, Tm)>,
-    /// One spelling of each call that holds a proof: two mentions of
-    /// `xs[i]` hold different proofs that `i` is in range, and `linear`
-    /// would read them as two numbers.
-    spellings: Vec<Tm>,
-    /// The conditions that the program named, by what they decide.
-    conditions: BTreeMap<String, Tm>,
+    /// One spelling of each call that holds a proof, by how it is written:
+    /// two mentions of `xs[i]` hold different proofs that `i` is in range,
+    /// and `linear` would read them as two numbers.
+    spellings: FxMap<Tm, Tm>,
     /// Pairs of terms found not equal from this many comparisons.
-    unequal: FastMap<(Tm, Tm), usize>,
+    unequal: FxMap<(Tm, Tm), usize>,
     /// Comparisons among the facts.
     comparisons: usize,
     /// Whether this is the proof of a premise.
@@ -173,7 +153,7 @@ struct Branch {
     /// How many times equations were used in them.
     replaced: usize,
     /// Premises tried at this many facts.
-    tried: FastMap<Vec<Tm>, usize>,
+    tried: FxMap<Vec<Tm>, usize>,
 }
 
 impl Branch {
@@ -190,8 +170,14 @@ struct Broad<'h, 'a, 'p> {
     host: &'h mut Host<'a, 'p>,
     /// The definitions it may open.
     opens: Vec<usize>,
+    /// The conditions that the program named, by what they decide.
+    conditions: FxMap<Tm, Tm>,
+    /// Whether [`Self::spelled`] may change a term.
+    spells: FxMap<Tm, bool>,
+    /// [`Self::calls`] of each term asked for.
+    calls: FxMap<Tm, Rc<[Tm]>>,
     /// What each call compared by [`Self::congruences`] is.
-    sorts: FastMap<Rc<Tm>, Sort>,
+    sorts: FxMap<Tm, Sort>,
     steps: usize,
 }
 
@@ -204,73 +190,86 @@ impl Host<'_, '_> {
         names: &[usize],
     ) -> R<Option<Tm>> {
         let l = (*self.goals[goal.0].l).clone();
-        let want = self.goals[goal.0].want.clone();
+        let want = self.goals[goal.0].want;
         let mut opens = vec![];
         let mut values = vec![];
         let mut lemmas = vec![];
         for n in names {
             match &*self.gives(*n)? {
                 // a value, `fn empty() -> T`, is opened wherever it stands
-                Gives::Definition { path, arity: 0, .. } => values.push((*n, konst(path))),
+                Gives::Definition { path, arity: 0, .. } => values.push((*n, *path)),
                 Gives::Definition { .. } => opens.push(*n),
-                Gives::Lemma(rule) => lemmas.push((rule.says.clone(), konst(&rule.path))),
+                Gives::Lemma(rule) => lemmas.push((rule.says, rule.lemma)),
             }
         }
         let mut broad = Broad {
             host: self,
             opens,
-            sorts: FastMap::default(),
+            conditions: FxMap::default(),
+            spells: FxMap::default(),
+            calls: FxMap::default(),
+            sorts: FxMap::default(),
             steps: 0,
         };
         let mut b = broad.branch(l, goal);
-        for (states, proof) in lemmas {
-            broad.learn(&mut b, proof, states);
+        for (says, lemma) in lemmas {
+            broad.learn(&mut b, lemma, says);
         }
         for (name, value) in values {
-            broad.open_call(&mut b, name, &value);
+            broad.open_call(&mut b, name, value);
         }
-        let proof = broad.prove(b, &want, DEPTH);
+        let proof = broad.prove(b, want, DEPTH);
         let steps = broad.steps as u64;
         m.charge(steps * STEP)?;
         Ok(proof)
     }
 }
 
-impl Broad<'_, '_, '_> {
-    fn name(&mut self) -> String {
-        self.host.fresh()
+impl<'a, 'p> Broad<'_, 'a, 'p> {
+    fn logic(&mut self) -> &mut Logic<'a, 'p> {
+        &mut self.host.logic
     }
 
-    fn is_prop(&mut self, b: &Branch, p: &Tm) -> bool {
+    fn st(&mut self) -> &mut Store {
+        self.host.logic.st
+    }
+
+    /// A new local.
+    fn local(&mut self) -> (String, Tm) {
+        let x = self.host.fresh();
+        let var = mk::var(self.st(), &x);
+        (x, var)
+    }
+
+    fn is_prop(&mut self, b: &Branch, p: Tm) -> bool {
         self.host.logic.is_prop(&b.l, p)
     }
 
     /// The branch that knows the facts of `goal`.
     fn branch(&mut self, l: Context, goal: GoalId) -> Branch {
-        let mut b = Branch {
-            l: l.clone(),
-            ..Branch::default()
-        };
-        let st = &mut *self.host.logic.st;
         for (x, a) in &l {
-            if let c::LogicalTy::Defined { value, .. } = a {
-                let value = c::tree::tree(st, *value);
-                if compared(&value).is_some() {
-                    b.conditions.insert(x.clone(), value);
-                }
+            if let c::LogicalTy::Defined { value, .. } = a
+                && compares(self.st(), *value)
+            {
+                let x = mk::var(self.st(), x);
+                self.conditions.insert(x, *value);
             }
         }
+        let mut b = Branch {
+            l,
+            ..Branch::default()
+        };
         for fact in self.host.facts_of(goal) {
             self.learn(&mut b, fact.proof, fact.says);
         }
         // what `linear` reads, in one spelling
         for i in 0..b.l.len() {
-            let (x, ty) = b.l[i].clone();
-            if let Some(p) = prop_of(self.host.logic.st, &ty)
-                && b.facts.iter().any(|(h, _)| *h == var(&x))
+            let x = mk::var(self.st(), &b.l[i].0);
+            if let Some(p) = prop_of(&b.l[i].1)
+                && b.facts.iter().any(|f| f.proof == x)
             {
-                let p = self.spelled(&mut b, &p);
-                b.l[i].1 = prop(self.host.logic.st, &p);
+                let p = self.spelled(&mut b, p);
+                b.l[i].1 = prop(p);
             }
         }
         b
@@ -279,152 +278,226 @@ impl Broad<'_, '_, '_> {
     /// `t` with each call that holds a proof, and each condition the program
     /// named, spelled as the branch first did. The spellings convert, by
     /// proof irrelevance and by definition.
-    fn spelled(&mut self, b: &mut Branch, t: &Tm) -> Tm {
-        let go = |s: &mut Self, b: &mut Branch, t: &Tm| Box::new(s.spelled(b, t));
-        match t {
-            Tm::Var { x } => match b.conditions.get(x).cloned() {
-                Some(d) => self.spelled(b, &d),
-                None => t.clone(),
+    fn spelled(&mut self, b: &mut Branch, t: Tm) -> Tm {
+        self.spelled_in(&mut b.spellings, t, &mut FxMap::default())
+    }
+
+    fn spelled_in(
+        &mut self,
+        spellings: &mut FxMap<Tm, Tm>,
+        t: Tm,
+        done: &mut FxMap<Tm, Tm>,
+    ) -> Tm {
+        if !self.spells(t) {
+            return t;
+        }
+        if let Some(u) = done.get(&t) {
+            return *u;
+        }
+        let mut go = |s: &mut Self, t| s.spelled_in(spellings, t, done);
+        let u = match self.st().tm_view(t) {
+            View::Var { .. } => match self.conditions.get(&t) {
+                Some(&d) => go(self, d),
+                None => t,
             },
-            Tm::App { f, a } => {
-                let t = Tm::App {
-                    f: go(self, b, f),
-                    a: if self.host.logic.holds_proof(t) {
-                        a.clone()
-                    } else {
-                        go(self, b, a)
-                    },
-                };
-                if !self.host.logic.holds_proof(&t) || !closed(&t) {
-                    return t;
+            View::App { f, a } => {
+                let proof = self.logic().holds_proof(t);
+                let f = go(self, f);
+                let a = if proof { a } else { go(self, a) };
+                let u = mk::app(self.st(), f, a);
+                if self.logic().holds_proof(u) && closed(self.st(), u) {
+                    let written = self.logic().written(u);
+                    *spellings.entry(written).or_insert(u)
+                } else {
+                    u
                 }
-                let mut spellings = b.spellings.iter();
-                if let Some(first) = spellings.find(|u| self.host.logic.alike(u, &t)) {
-                    return first.clone();
-                }
-                b.spellings.push(t.clone());
-                t
             }
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: go(self, b, t),
-                value: *value,
-            },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: go(self, b, domain),
-                body: go(self, b, body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: go(self, b, domain),
-                body: go(self, b, body),
-            },
-            _ => t.clone(),
+            View::IsBool { t, value } => {
+                let t = go(self, t);
+                mk::is_bool(self.st(), t, value)
+            }
+            View::Lam { domain, body } => {
+                let (domain, body) = (go(self, domain), go(self, body));
+                mk::lam(self.st(), domain, body)
+            }
+            View::Pi { domain, body } => {
+                let (domain, body) = (go(self, domain), go(self, body));
+                mk::pi(self.st(), domain, body)
+            }
+            _ => t,
+        };
+        done.insert(t, u);
+        u
+    }
+
+    /// Whether `t` has a call that holds a proof, or a condition that the
+    /// program named.
+    fn spells(&mut self, t: Tm) -> bool {
+        if let Some(known) = self.spells.get(&t) {
+            return *known;
+        }
+        let found = match self.st().tm_view(t) {
+            View::Var { .. } => self.conditions.contains_key(&t),
+            View::App { f, a } => {
+                self.logic().holds_proof(t) || self.spells(f) || self.spells(a)
+            }
+            View::IsBool { t, .. } => self.spells(t),
+            View::Lam { domain, body } | View::Pi { domain, body } => {
+                self.spells(domain) || self.spells(body)
+            }
+            _ => false,
+        };
+        self.spells.insert(t, found);
+        found
+    }
+
+    /// The calls in `t` that name no binder of `t`, each once, outermost
+    /// first. The proofs in it are not looked into: which they are does not
+    /// matter.
+    fn calls(&mut self, t: Tm) -> Rc<[Tm]> {
+        if let Some(known) = self.calls.get(&t) {
+            return known.clone();
+        }
+        let mut out = vec![];
+        self.calls_in(t, &mut FxMap::default(), &mut out);
+        let out: Rc<[Tm]> = out.into();
+        self.calls.insert(t, out.clone());
+        out
+    }
+
+    fn calls_in(&mut self, t: Tm, seen: &mut FxMap<Tm, ()>, out: &mut Vec<Tm>) {
+        if seen.insert(t, ()).is_some() {
+            return;
+        }
+        if is_call(self.st(), t) && closed(self.st(), t) {
+            out.push(t);
+        }
+        match self.st().tm_view(t) {
+            View::App { .. } => {
+                let (of, args) = mk::spine(self.st(), t);
+                self.calls_in(of, seen, out);
+                for (i, a) in args.into_iter().enumerate() {
+                    if !self.logic().is_proof(of, i) {
+                        self.calls_in(a, seen, out);
+                    }
+                }
+            }
+            View::Lam { domain, body } | View::Pi { domain, body } => {
+                self.calls_in(domain, seen, out);
+                self.calls_in(body, seen, out);
+            }
+            View::IsBool { t, .. } => self.calls_in(t, seen, out),
+            _ => {}
         }
     }
 
     // ---- facts ----
 
-    fn know(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
-        b.calls.add(&mut self.host.logic, &p, 0);
-        b.facts.push((proof, p));
+    fn know(&mut self, b: &mut Branch, proof: Tm, says: Tm) {
+        b.calls.add(&self.calls(says), 0);
+        b.facts.push(Fact { says, proof });
+        b.written.push(self.logic().written(says));
     }
 
-    fn wait(&mut self, b: &mut Branch, p: Pending) {
-        let logic = &mut self.host.logic;
+    fn wait(&mut self, b: &mut Branch, p: Rc<Pending>) {
         for (_, q) in &p.premises {
-            b.calls.add(logic, q, p.age);
+            b.calls.add(&self.calls(*q), p.age);
         }
-        b.calls.add(logic, &p.concl, p.age);
+        b.calls.add(&self.calls(p.concl), p.age);
         b.pending.push(p);
     }
 
     /// The ground calls in the goal, and then in what the branch knows.
-    fn ground(&mut self, b: &Branch, goal: &Tm) -> Vec<(Rc<Tm>, usize)> {
-        let mut out = Calls::default();
-        out.add(&mut self.host.logic, goal, 0);
-        let known = b.calls.all.iter();
-        let known = known.filter(|(t, _)| !out.at.contains_key(t)).cloned();
-        let known: Vec<_> = known.collect();
-        out.all.extend(known);
-        out.all
+    fn ground(&mut self, b: &Branch, goal: Tm) -> Vec<(Tm, usize)> {
+        let mut out: Vec<(Tm, usize)> = self.calls(goal).iter().map(|t| (*t, 0)).collect();
+        let in_goal = out.len();
+        for (t, age) in &b.calls.all {
+            if !out[..in_goal].iter().any(|(u, _)| u == t) {
+                out.push((*t, *age));
+            }
+        }
+        out
     }
 
-    fn known(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
-        let mut facts = b.facts.iter().rev();
-        let found = facts.find(|(_, q)| self.host.logic.alike(q, p));
-        found.map(|(h, _)| h.clone())
+    fn known(&mut self, b: &Branch, p: Tm) -> Option<Tm> {
+        let p = self.logic().written(p);
+        let i = b.written.iter().rposition(|q| *q == p)?;
+        Some(b.facts[i].proof)
+    }
+
+    /// Whether `t = value` is known.
+    fn known_is(&mut self, b: &Branch, t: Tm, value: bool) -> Option<Tm> {
+        let p = bool_eq(self.st(), t, value);
+        self.known(b, p)
     }
 
     /// Add the fact `proof : p` and what it says at once.
     fn learn(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
         // an induction hypothesis is stated by its motive
-        let p = self.host.logic.settle(&p);
-        let p = self.spelled(b, &p);
-        if b.facts.len() > FACTS || self.steps > STEPS || self.known(b, &p).is_some() {
+        let p = self.logic().settle(p);
+        let p = self.spelled(b, p);
+        if b.facts.len() > FACTS || self.steps > STEPS || self.known(b, p).is_some() {
             return;
         }
         self.steps += 1;
-        b.comparisons += usize::from(arithmetic(&p));
-        match &p {
-            Tm::IsBool { t, value } => {
-                let p = is(t, *value);
+        b.comparisons += usize::from(arithmetic(self.st(), p));
+        match self.st().tm_view(p) {
+            View::IsBool { t, value } => {
+                let p = bool_eq(self.st(), t, value);
                 return self.learn(b, proof, p);
             }
-            Tm::Pi { domain, body } => {
-                self.know(b, proof.clone(), p.clone());
+            View::Pi { domain, body } => {
+                self.know(b, proof, p);
                 // a negated comparison is a fact for `linear`
-                if **body == konst("False") && arithmetic(domain) {
+                if is_const(self.st(), body, "False") && arithmetic(self.st(), domain) {
                     return;
                 }
                 if !self.is_prop(b, domain) {
-                    return self.quantified(b, proof, &p);
+                    return self.quantified(b, proof, p);
                 }
-                let x = self.name();
-                self.wait(
-                    b,
-                    Pending {
-                        proof: app(proof, var(&x)),
-                        concl: instantiate(body, &var(&x)),
-                        premises: vec![(x, (**domain).clone())],
-                        age: 0,
-                    },
-                );
-                return;
+                let (_, x) = self.local();
+                let st = self.st();
+                let p = Pending {
+                    proof: mk::app(st, proof, x),
+                    concl: instantiate(st, body, x),
+                    premises: vec![(x, domain)],
+                    age: 0,
+                };
+                return self.wait(b, Rc::new(p));
             }
             _ => {}
         }
-        if let Some(("And", _, args)) = spine(&p)
-            && let &[x, y] = args.as_slice()
-        {
+        if let Some([x, y]) = args_of(self.st(), p, "And") {
             for (side, q) in [("And.left", x), ("And.right", y)] {
-                let half = apps(konst(side), [x.clone(), y.clone(), proof.clone()]);
-                self.learn(b, half, q.clone());
+                let half = konst(self.st(), side);
+                let half = apps(self.st(), half, &[x, y, proof]);
+                self.learn(b, half, q);
             }
-            self.know(b, proof, p);
-            return;
+            return self.know(b, proof, p);
         }
         // a decided comparison is the comparison
-        if let Some((d, value)) = decided(&p)
-            && let Some((name, x, y, q)) = compared(d)
+        if let Some((d, value)) = decided(self.st(), p)
+            && let Some((name, x, y, q)) = compared(self.st(), d)
         {
             let lemma = if value { "sound" } else { "refute" };
-            let h = apps(
-                konst(&format!("{name}.{lemma}")),
-                [x.clone(), y.clone(), proof.clone()],
-            );
-            self.know(b, proof, p.clone());
-            let q = if value { q } else { not_prop(q) };
+            let h = konst(self.st(), &format!("{name}.{lemma}"));
+            let h = apps(self.st(), h, &[x, y, proof]);
+            self.know(b, proof, p);
+            let q = if value { q } else { not(self.st(), q) };
             return self.learn(b, h, q);
         }
-        self.know(b, proof.clone(), p.clone());
-        if let Some((d, value)) = decided(&p) {
+        self.know(b, proof, p);
+        if let Some((d, value)) = decided(self.st(), p) {
             // the other value, by a fact or by what `d` is
-            let other = is(d, !value);
-            if let Some(h) = self.quick(b, &other) {
-                let ne = konst(["Bool.eq_true.ne", "Bool.eq_false.ne"][usize::from(value)]);
-                return self.learn(b, apps(ne, [d.clone(), h, proof]), konst("False"));
+            let other = bool_eq(self.st(), d, !value);
+            if let Some(h) = self.quick(b, other) {
+                let ne = ["Bool.eq_true.ne", "Bool.eq_false.ne"][usize::from(value)];
+                let ne = konst(self.st(), ne);
+                let (absurd, no) = (apps(self.st(), ne, &[d, h, proof]), falsehood(self.st()));
+                return self.learn(b, absurd, no);
             }
         }
-        self.values(b, &proof, &p);
+        self.values(b, proof, p);
     }
 
     /// What the equation `proof : p` between data says at once: of the
@@ -433,48 +506,53 @@ impl Broad<'_, '_, '_> {
     /// its left side equals. `x === f(x)`, which can't replace `x`, is read
     /// from right to left, and `x === S { a: x.a + 1, .. }` as the equations
     /// of its fields.
-    fn values(&mut self, b: &mut Branch, proof: &Tm, p: &Tm) {
-        let Some((ty, x, y)) = data_equation(p) else {
+    fn values(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
+        let Some([ty, x, y]) = data_equation(self.st(), p) else {
             return;
         };
         if self.own_fields(b, proof, p) {
             return;
         }
-        if occurs(x, y) {
-            let turned = eq(ty.clone(), y.clone(), x.clone());
-            return self.learn(b, symm(ty, x, y, proof), turned);
+        let along = Along::new(ty, x, y, proof);
+        if occurs(self.st(), x, y) {
+            let (turned, says) = (along.back(self.st()).h, eq(self.st(), ty, y, x));
+            return self.learn(b, turned, says);
         }
-        let mut said = vec![(proof.clone(), p.clone())];
-        for (h, q) in &b.facts {
-            if let Some((_, u, z)) = data_equation(q)
+        let mut said = vec![(proof, p)];
+        for Fact { says, proof } in &b.facts {
+            let st = &mut *self.host.logic.st;
+            if let Some([_, u, z]) = data_equation(st, *says)
                 && u == x
                 && z != y
             {
                 // `y === z` from `x === y` and `x === z`
-                let body = eq(shift(ty, 2), Tm::Bound { i: 1 }, shift(z, 2));
-                let h = forward(ty, x, y, proof, body, h.clone());
-                said.push((h, eq(ty.clone(), y.clone(), z.clone())));
+                let body = tm!(st, ["Eq" @[1] ty {1} z]);
+                said.push((along.forward(st, body, *proof), eq(st, ty, y, z)));
             }
         }
-        if *ty == c::tree::bool_ty() {
+        if is_const(self.st(), ty, "Bool") {
             // what a call opens to has the value of the call
             for (h, q) in said.into_iter().skip(1) {
-                match data_equation(&q) {
-                    Some((_, y, z)) if is_boolean(y) => {
-                        self.bind(b, symm(ty, y, z, &h), eq(ty.clone(), z.clone(), y.clone()));
-                    }
-                    Some((_, _, z)) if is_boolean(z) => self.bind(b, h, q),
-                    _ => {}
+                let st = self.st();
+                let Some([_, y, z]) = data_equation(st, q) else {
+                    continue;
+                };
+                if bool_value(st, y).is_some() {
+                    let turned = Along::new(ty, y, z, h).back(st).h;
+                    let says = eq(st, ty, z, y);
+                    self.bind(b, turned, says);
+                } else if bool_value(st, z).is_some() {
+                    self.bind(b, h, q);
                 }
             }
             return;
         }
         for (h, q) in said.iter().skip(1) {
-            self.own_fields(b, h, q);
+            self.own_fields(b, *h, *q);
         }
         let logic = &mut self.host.logic;
-        let absurd = konst("False");
-        if let Some(h) = constructors_differ(logic.k, logic.st, &b.l, &absurd, &said) {
+        let absurd = falsehood(logic.st);
+        if let Some(h) = constructors_differ(logic.k, logic.st, &b.l, absurd, &said) {
             return self.learn(b, h, absurd);
         }
         // bound, so that `linear` reads those between numbers
@@ -485,103 +563,97 @@ impl Broad<'_, '_, '_> {
 
     /// Learn `x === S { a: x.a + 1, .. }`, proved by `proof`, with `x` as
     /// the literal of its fields: is `p` such an equation?
-    fn own_fields(&mut self, b: &mut Branch, proof: &Tm, p: &Tm) -> bool {
-        let own = data_equation(p).is_some_and(|(_, x, y)| occurs(x, y) || occurs(y, x));
-        let Some(e) = own.then(|| self.literal(b, p)).flatten() else {
+    fn own_fields(&mut self, b: &mut Branch, proof: Tm, p: Tm) -> bool {
+        let Some([_, x, y]) = data_equation(self.st(), p) else {
             return false;
         };
-        self.learn(b, e.ahead(proof.clone()), e.states);
+        if !occurs(self.st(), x, y) && !occurs(self.st(), y, x) {
+            return false;
+        }
+        let Some(e) = self.literal(b, p) else {
+            return false;
+        };
+        let proof = e.ahead(self.st(), proof);
+        self.learn(b, proof, e.states);
         true
     }
 
     /// Bind `proof : p` to a name first, for a proof used many times and for
     /// `linear`, which reads what is bound.
     fn bind(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
-        let p = self.spelled(b, &p);
-        if self.known(b, &p).is_some() {
+        let p = self.spelled(b, p);
+        if self.known(b, p).is_some() {
             return;
         }
-        let x = self.name();
-        b.l.push((x.clone(), prop(self.host.logic.st, &p)));
-        b.defs.push((x.clone(), p.clone(), proof));
-        self.learn(b, var(&x), p);
+        let (x, var) = self.local();
+        b.l.push((x.clone(), prop(p)));
+        b.defs.push((x, p, proof));
+        self.learn(b, var, p);
     }
 
     /// Open the binders of a quantified fact and choose its triggers.
-    fn quantified(&mut self, b: &mut Branch, proof: Tm, p: &Tm) {
+    fn quantified(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
         let n = b.l.len();
         let mut binders = vec![];
-        let mut rest = p.clone();
-        while let Tm::Pi { domain, body } = &rest {
-            let premise = self.is_prop(b, domain);
-            let x = self.name();
-            b.l.push((x.clone(), prop(self.host.logic.st, domain)));
-            binders.push((x.clone(), (**domain).clone(), premise));
-            rest = instantiate(body, &var(&x));
+        let mut concl = p;
+        while let Some((ty, body)) = pi(self.st(), concl) {
+            let premise = self.is_prop(b, ty);
+            let (x, var) = self.local();
+            b.l.push((x, prop(ty)));
+            binders.push(Binder { var, ty, premise });
+            concl = instantiate(self.st(), body, var);
         }
         b.l.truncate(n);
-        let vars: Vec<&str> = binders
-            .iter()
-            .filter(|(_, _, premise)| !premise)
-            .map(|(x, _, _)| x.as_str())
-            .collect();
-        let covers = |t: &Tm| vars.iter().all(|x| t.any_var(&|y| y == *x));
+        let values = binders.iter().filter(|b| !b.premise);
+        let vars: Vec<Tm> = values.map(|b| b.var).collect();
+        let covers = |st: &Store, t| vars.iter().all(|x| occurs(st, *x, t));
         // a call of a function the fact is about in general matches any call
-        let general = |t: &Tm| matches!(head(t).0, Tm::Var { x } if vars.contains(&x.as_str()));
-        let is_pattern = |t: &Tm| is_call(t) && !general(t);
+        let general = |st: &Store, t| vars.contains(&head(st, t));
         let mut triggers = vec![];
         // an equation rewrites its left side
-        if let Some(("Eq", _, args)) = spine(&rest)
-            && let Some(lhs) = args.get(1)
-            && is_pattern(lhs)
-            && covers(lhs)
-        {
-            triggers.push(vec![(*lhs).clone()]);
+        let st = &*self.host.logic.st;
+        let left = eq_at(st, concl).map(|(_, [_, left, _])| left);
+        let left = left.filter(|t| is_call(st, *t) && !general(st, *t) && covers(st, *t));
+        if let Some(left) = left {
+            triggers.push(vec![left]);
         } else {
-            let mut all = vec![];
-            let logic = &mut self.host.logic;
-            let mut add = |t: &Tm| {
-                calls(logic, t, false, &mut |call| {
-                    if !general(call) {
-                        all.push(call.clone());
-                    }
-                })
-            };
-            add(&rest);
-            for (_, ty, _) in binders.iter().filter(|(_, _, premise)| *premise) {
-                add(ty);
+            let mut all: Vec<Tm> = self.calls(concl).to_vec();
+            for b in binders.iter().filter(|b| b.premise) {
+                all.extend(self.calls(b.ty).iter());
             }
-            let whole: Vec<&Tm> = all.iter().filter(|t| covers(t)).collect();
-            for t in &whole {
-                let one = vec![(*t).clone()];
-                if !whole.iter().any(|u| u != t && occurs(u, t)) && !triggers.contains(&one) {
+            let st = &*self.host.logic.st;
+            all.retain(|t| !general(st, *t));
+            let whole: Vec<Tm> = all.iter().copied().filter(|t| covers(st, *t)).collect();
+            for &t in &whole {
+                let one = vec![t];
+                if !whole.iter().any(|u| *u != t && occurs(st, *u, t)) && !triggers.contains(&one) {
                     triggers.push(one);
                 }
             }
             // no call has every variable: a few that have them together
             if triggers.is_empty() {
-                triggers = together(&vars, &all);
+                triggers = together(st, &vars, &all);
             }
         }
-        b.rules.push(Rule {
+        b.rules.push(Rc::new(Rule {
             proof,
             binders,
-            concl: rest,
+            concl,
             triggers,
-        });
+        }));
     }
 
     // ---- saturation ----
 
     /// Open each call of a definition that it may open: did one?
-    fn open_calls(&mut self, b: &mut Branch, ground: &[(Rc<Tm>, usize)]) -> bool {
+    fn open_calls(&mut self, b: &mut Branch, ground: &[(Tm, usize)]) -> bool {
         let mut any = false;
         for (call, age) in ground {
             if *age >= AGE || self.steps > STEPS {
                 continue;
             }
-            for name in self.opens.clone() {
-                any |= self.open_call(b, name, call);
+            for i in 0..self.opens.len() {
+                any |= self.open_call(b, self.opens[i], *call);
             }
         }
         any
@@ -589,36 +661,37 @@ impl Broad<'_, '_, '_> {
 
     /// Learn what `call` opens to by the definition `name`: is it a call of
     /// that, and new?
-    fn open_call(&mut self, b: &mut Branch, name: usize, call: &Tm) -> bool {
+    fn open_call(&mut self, b: &mut Branch, name: usize, mut call: Tm) -> bool {
         let Ok(gives) = self.host.gives(name) else {
             return false;
         };
         let Gives::Definition {
             path,
-            arity,
+            arity: takes,
             opens: Some(opens),
         } = &*gives
         else {
             return false;
         };
-        // a call that gives a function may be applied at once
-        let mut call = call;
-        for _ in *arity..head(call).1 {
-            let Tm::App { f, .. } = call else {
-                return false;
-            };
-            call = f;
+        let st = &*self.host.logic.st;
+        if head(st, call) != *path {
+            return false;
         }
-        let calls =
-            matches!(head(call), (Tm::Const { name, .. }, n) if name == path && n == *arity);
-        if !calls || !b.made.insert(Made::Open(call.clone())) {
+        // a call that gives a function may be applied at once
+        for _ in *takes..arity(st, call) {
+            if let Some((f, _)) = app(st, call) {
+                call = f;
+            }
+        }
+        if arity(st, call) != *takes || b.made.insert(Made::Open(call), ()).is_some() {
             return false;
         }
         self.steps += 1;
-        let Some(e) = self.host.opened(&b.l, path, *arity, opens, call) else {
+        let Some(e) = self.host.opened(&b.l, *path, *takes, *opens, call) else {
             return false;
         };
-        self.fact_at_ifs(b, e.proof, eq(e.ty, e.left, e.right));
+        let says = e.states(self.st());
+        self.fact_at_ifs(b, e.proof, says);
         true
     }
 
@@ -626,77 +699,105 @@ impl Broad<'_, '_, '_> {
     /// the values for a fact's variables from a call that differs in an
     /// argument the fact fixes: `below(q + 1, a, b)` from `below(q, x, y)`.
     /// Any instance is true; this one is a guess.
-    fn instances(&mut self, b: &mut Branch, goal: &Tm, loose: bool) -> bool {
+    fn instances(&mut self, b: &mut Branch, goal: Tm, loose: bool) -> bool {
         let ground = self.ground(b, goal);
         let mut any = !loose && self.open_calls(b, &ground);
         let mut found = vec![];
-        for (i, rule) in b.rules.iter().enumerate() {
+        for i in 0..b.rules.len() {
+            let rule = b.rules[i].clone();
             for trigger in &rule.triggers {
-                let mut sets: Vec<(Vec<(String, Tm)>, usize)> = vec![(vec![], 0)];
+                let mut sets: Vec<(Vec<(Tm, Tm)>, usize)> = vec![(vec![], 0)];
                 for pattern in trigger {
-                    let mut next: Vec<(Vec<(String, Tm)>, usize)> = vec![];
-                    for ((set, age), (t, old)) in
-                        sets.iter().flat_map(|s| ground.iter().map(move |t| (s, t)))
-                    {
-                        let mut set = set.clone();
-                        let logic = &mut self.host.logic;
-                        if logic.matches(pattern, t, &rule.binders, loose, &mut set)
-                            && !next.iter().any(|(s, _)| *s == set)
-                        {
-                            next.push((set, *age.max(old)));
+                    let mut next: Vec<(Vec<(Tm, Tm)>, usize)> = vec![];
+                    for (set, age) in &sets {
+                        for (t, old) in &ground {
+                            let mut set = set.clone();
+                            let logic = &mut self.host.logic;
+                            if logic.matches(*pattern, *t, &rule.binders, loose, &mut set)
+                                && !next.iter().any(|(s, _)| *s == set)
+                            {
+                                next.push((set, *age.max(old)));
+                            }
                         }
                     }
                     sets = next;
                 }
                 for (mut set, age) in sets {
                     // a call of another type may have given a guess
-                    let typed = |(x, ty, _): &(String, Tm, bool)| {
-                        let value = set.iter().find(|(y, _)| x == y);
-                        let logic = &mut self.host.logic;
-                        value.is_none_or(|(_, v)| logic.has_type(&b.l, v, &ty.subst(&set)))
-                    };
-                    if loose && !rule.binders.iter().all(typed) {
+                    if loose && !self.typed(b, &rule.binders, &set) {
                         continue;
                     }
-                    set.sort_by(|(x, _), (y, _)| x.cmp(y));
-                    if age < AGE && b.made.insert(Made::Instance(i, set.clone())) {
+                    set.sort_unstable();
+                    if age < AGE && b.made.insert(Made::Instance(i, set.clone()), ()).is_none() {
                         found.push((i, set, age + 1));
                     }
                 }
             }
         }
         any |= !found.is_empty();
-        for (i, mut set, age) in found {
+        for (i, set, age) in found {
             let rule = b.rules[i].clone();
-            let mut premises = vec![];
-            let mut proof = rule.proof.clone();
-            for (x, ty, premise) in &rule.binders {
-                if *premise {
-                    let y = self.name();
-                    premises.push((y.clone(), ty.subst(&set)));
-                    set.push((x.clone(), var(&y)));
-                }
-                proof = app(proof, var(x).subst(&set));
-            }
-            let concl = rule.concl.subst(&set);
-            if premises.iter().any(|(_, p)| never(p)) {
-                continue;
-            }
-            if premises.is_empty() {
-                self.fact_at_ifs(b, proof, concl);
-            } else {
-                self.wait(
-                    b,
-                    Pending {
-                        proof,
-                        premises,
-                        concl,
-                        age,
-                    },
-                );
-            }
+            self.instance(b, &rule, set, age);
         }
         any
+    }
+
+    /// Whether the values of `set` have the types of the variables that they
+    /// are for.
+    fn typed(&mut self, b: &Branch, binders: &[Binder], set: &[(Tm, Tm)]) -> bool {
+        binders.iter().all(|x| {
+            let Some((_, value)) = set.iter().find(|(y, _)| x.var == *y) else {
+                return true;
+            };
+            let ty = replaced(self.st(), x.ty, set);
+            self.host.logic.has_type(&b.l, *value, ty)
+        })
+    }
+
+    /// `rule` at the values of `set`, as a fact or for when its premises
+    /// hold.
+    fn instance(&mut self, b: &mut Branch, rule: &Rule, mut set: Vec<(Tm, Tm)>, age: usize) {
+        let mut premises = vec![];
+        let mut proof = rule.proof;
+        for x in &rule.binders {
+            if x.premise {
+                let (_, y) = self.local();
+                premises.push((y, replaced(self.st(), x.ty, &set)));
+                set.push((x.var, y));
+            }
+            let value = replaced(self.st(), x.var, &set);
+            proof = mk::app(self.st(), proof, value);
+        }
+        let concl = replaced(self.st(), rule.concl, &set);
+        if premises.iter().any(|(_, p)| never(self.st(), *p)) {
+            return;
+        }
+        if premises.is_empty() {
+            return self.fact_at_ifs(b, proof, concl);
+        }
+        let p = Pending {
+            proof,
+            premises,
+            concl,
+            age,
+        };
+        self.wait(b, Rc::new(p));
+    }
+
+    /// `p` with its premises proved by `prove`, each stated with the proofs
+    /// of those before it: its proof and its conclusion.
+    fn with_premises(
+        &mut self,
+        p: &Pending,
+        prove: &mut dyn FnMut(&mut Self, Tm) -> Option<Tm>,
+    ) -> Option<(Tm, Tm)> {
+        let mut set: Vec<(Tm, Tm)> = vec![];
+        for (x, premise) in &p.premises {
+            let premise = replaced(self.st(), *premise, &set);
+            set.push((*x, prove(self, premise)?));
+        }
+        let st = self.st();
+        Some((replaced(st, p.proof, &set), replaced(st, p.concl, &set)))
     }
 
     /// Bind a fact with each `if` whose condition is known decided.
@@ -706,141 +807,130 @@ impl Broad<'_, '_, '_> {
     }
 
     fn decide_ifs(&mut self, b: &Branch, mut proof: Tm, mut p: Tm) -> (Tm, Tm) {
-        let mut conditions = vec![];
-        ifs(&p, &mut conditions);
-        for d in conditions {
-            if !occurs(&d, &p) {
+        for d in ifs(self.st(), p) {
+            if !occurs(self.st(), d, p) {
                 continue;
             }
-            let Some((value, h)) = self.condition(b, &d) else {
+            let Some((value, h)) = self.condition(b, d) else {
                 continue;
             };
-            let known = condition(&d, value, h);
-            if let Some(r) = self.host.logic.decide(&b.l, &p, &known) {
-                p = r.result.clone();
-                proof = r.forward(&known, proof);
+            let known = condition(self.st(), d, value, h);
+            if let Some(r) = self.host.logic.decide(&b.l, p, &known) {
+                p = r.result;
+                proof = r.forward(self.st(), &known, proof);
             }
         }
         (proof, p)
     }
 
     /// The first `if` of `p` whose condition is known, its value and why.
-    fn decided_if(&mut self, b: &Branch, p: &Tm) -> Option<(Tm, bool, Tm)> {
-        let mut conditions = vec![];
-        ifs(p, &mut conditions);
-        conditions.into_iter().find_map(|d| {
-            let (value, h) = self.condition(b, &d)?;
+    fn decided_if(&mut self, b: &Branch, p: Tm) -> Option<(Tm, bool, Tm)> {
+        ifs(self.st(), p).into_iter().find_map(|d| {
+            let (value, h) = self.condition(b, d)?;
             Some((d, value, h))
         })
     }
 
     /// The value of the condition `d` and the proof of `d = value`.
-    fn condition(&mut self, b: &Branch, d: &Tm) -> Option<(bool, Tm)> {
+    fn condition(&mut self, b: &Branch, d: Tm) -> Option<(bool, Tm)> {
         for value in [true, false] {
-            if let Some(h) = self.known(b, &is(d, value)) {
+            if let Some(h) = self.known_is(b, d, value) {
                 return Some((value, h));
             }
         }
-        let (name, x, y, q) = compared(d)?;
-        if let Some(p) = self.arithmetic(b, &q) {
-            let complete = konst(&format!("{name}.complete"));
-            return Some((true, apps(complete, [x.clone(), y.clone(), p])));
+        let (name, x, y, q) = compared(self.st(), d)?;
+        if let Some(p) = self.arithmetic(b, q) {
+            let complete = konst(self.st(), &format!("{name}.complete"));
+            return Some((true, apps(self.st(), complete, &[x, y, p])));
         }
-        let p = self.arithmetic(b, &not_prop(q))?;
+        let q = not(self.st(), q);
+        let p = self.arithmetic(b, q)?;
         // `d = false`: at `d = true` the comparison would hold
-        let absurd = app(
-            p,
-            apps(
-                konst(&format!("{name}.sound")),
-                [x.clone(), y.clone(), Tm::Bound { i: 0 }],
-            ),
-        );
-        let no = lam(is(d, false), Tm::Bound { i: 0 });
-        let elim = c::tree::c("False.elim", &[0]);
-        let yes = lam(is(d, true), apps(elim, [shift(&is(d, false), 1), absurd]));
-        Some((false, by_value(d, &is(d, false), no, yes)))
+        let st = self.st();
+        let sound = konst(st, &format!("{name}.sound"));
+        let [holds, fails] = [true, false].map(|value| bool_eq(st, d, value));
+        let no = tm!(st, [fun fails {0}]);
+        let yes = tm!(st, [fun holds ["False.elim" @[0] fails [p [sound x y {0}]]]]);
+        Some((false, by_value(st, d, fails, no, yes)))
     }
 
     /// `linear` at a proposition it takes.
-    fn arithmetic(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
+    fn arithmetic(&mut self, b: &Branch, p: Tm) -> Option<Tm> {
         self.steps += 1;
         if self.steps > STEPS {
             return None;
         }
         let logic = &mut self.host.logic;
-        linear::prove(logic.k, logic.st, &b.l, p).ok()
+        linear(logic.k, logic.st, &b.l, p, None).ok()
     }
 
     /// A proof of `p` that takes no search of its own.
-    fn quick(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
+    fn quick(&mut self, b: &Branch, p: Tm) -> Option<Tm> {
         if let Some(h) = self.known(b, p) {
             return Some(h);
         }
-        if let Some(("And", _, args)) = spine(p)
-            && let &[x, y] = args.as_slice()
-        {
+        if let Some([x, y]) = args_of(self.st(), p, "And") {
             let (hx, hy) = (self.quick(b, x)?, self.quick(b, y)?);
-            return Some(apps(konst("And.intro"), [x.clone(), y.clone(), hx, hy]));
+            return Some(tm!(self.st(), ["And.intro" x y hx hy]));
         }
-        if let Some(("Or", _, args)) = spine(p)
-            && let &[x, y] = args.as_slice()
-        {
+        if let Some([x, y]) = args_of(self.st(), p, "Or") {
             for (side, q) in [("Or.inl", x), ("Or.inr", y)] {
                 if let Some(h) = self.quick(b, q) {
-                    return Some(apps(konst(side), [x.clone(), y.clone(), h]));
+                    let side = konst(self.st(), side);
+                    return Some(apps(self.st(), side, &[x, y, h]));
                 }
             }
             return None;
         }
-        if let Some(("Eq", levels, args)) = spine(p)
-            && let &[ty, x, y] = args.as_slice()
-        {
-            if self.host.logic.alike(x, y) {
-                return Some(apps(c::tree::c("Eq.refl", levels), [ty.clone(), x.clone()]));
+        if let Some((level, [ty, x, y])) = eq_at(self.st(), p) {
+            if self.logic().alike(x, y) {
+                return Some(tm!(self.st(), ["Eq.refl" @[level] ty x]));
             }
-            if data_equation(p).is_some() {
-                return chained(b, ty, x, y);
+            if data_equation(self.st(), p).is_some() {
+                return chained(self.st(), b, ty, x, y);
             }
         }
-        if arithmetic(p) {
+        if arithmetic(self.st(), p) {
             return self.arithmetic(b, p);
         }
         // a comparison under conditions
-        if let Tm::Pi { domain, body } = p
-            && self.is_prop(b, domain)
-        {
-            let mut inner = b.inner();
-            let x = self.name();
-            inner.l.push((x.clone(), prop(self.host.logic.st, domain)));
-            self.learn(&mut inner, var(&x), (**domain).clone());
-            // what the condition gives at once
-            for p in std::mem::take(&mut inner.pending) {
-                if p.premises.iter().all(|(_, q)| arithmetic(q))
-                    && let Some((h, q)) = p.with(|q| self.quick(&inner, q))
-                {
-                    self.bind(&mut inner, h, q);
-                }
-            }
-            let h = self.quick(&inner, &instantiate(body, &var(&x)))?;
-            let h = binding::lets(h, inner.defs)?;
-            return Some(lam((**domain).clone(), binding::var(h, &x)?));
+        let (domain, body) = pi(self.st(), p)?;
+        if !self.is_prop(b, domain) {
+            return None;
         }
-        None
+        let mut inner = b.inner();
+        let (x, var) = self.local();
+        inner.l.push((x.clone(), prop(domain)));
+        self.learn(&mut inner, var, domain);
+        // what the condition gives at once
+        for p in std::mem::take(&mut inner.pending) {
+            if p.premises.iter().all(|(_, q)| arithmetic(self.st(), *q))
+                && let Some((h, q)) = self.with_premises(&p, &mut |s, q| s.quick(&inner, q))
+            {
+                self.bind(&mut inner, h, q);
+            }
+        }
+        let body = instantiate(self.st(), body, var);
+        let h = self.quick(&inner, body)?;
+        let st = self.st();
+        let h = lets(st, h, &inner.defs)?;
+        let h = bind_var(st, h, &x)?;
+        Some(mk::lam(st, domain, h))
     }
 
     /// Apply the implications whose premises hold: did one?
     fn apply(&mut self, b: &mut Branch) -> bool {
         let mut any = false;
         for p in std::mem::take(&mut b.pending) {
-            if self.known(b, &p.concl).is_some() {
+            if self.known(b, p.concl).is_some() {
                 continue;
             }
-            let premises: Vec<Tm> = p.premises.iter().map(|(_, q)| q.clone()).collect();
+            let premises: Vec<Tm> = p.premises.iter().map(|(_, q)| *q).collect();
             if b.tried.get(&premises) == Some(&b.facts.len()) {
                 b.pending.push(p);
                 continue;
             }
-            match p.with(|q| self.quick(b, q)) {
+            match self.with_premises(&p, &mut |s, q| s.quick(b, q)) {
                 Some((h, q)) => {
                     any = true;
                     self.fact_at_ifs(b, h, q);
@@ -858,28 +948,22 @@ impl Broad<'_, '_, '_> {
     /// decide the `if`s that can be decided now.
     fn open_facts(&mut self, b: &mut Branch) -> bool {
         let n = b.facts.len();
-        let equations = prop_equations(b);
+        let equations = prop_equations(self.st(), b);
         for i in 0..n {
-            for (call, body, e) in &equations {
-                let (h, p) = &b.facts[i];
-                if p == call {
-                    let h = along(h, call, body, e);
-                    self.bind(b, h, body.clone());
-                }
+            let Fact { says, proof } = b.facts[i];
+            for e in equations.iter().filter(|e| e.left == says) {
+                let proof = whole(self.st(), *e, proof);
+                self.bind(b, proof, e.right);
             }
-            let mut conditions = vec![];
-            ifs(&b.facts[i].1, &mut conditions);
-            if !conditions.is_empty() {
-                let (h, p) = b.facts[i].clone();
-                let (h, q) = self.decide_ifs(b, h, p);
-                if q != b.facts[i].1 {
-                    self.bind(b, h, q);
-                }
+            let (h, q) = self.decide_ifs(b, proof, says);
+            if q != says {
+                self.bind(b, h, q);
             }
-            if let Some(d) = opens_to(&b.facts[i].1).cloned()
-                && let Some((value, h)) = self.condition(b, &d)
+            if let Some(d) = opens_to(self.st(), says)
+                && let Some((value, h)) = self.condition(b, d)
             {
-                self.bind(b, h, is(&d, value));
+                let says = bool_eq(self.st(), d, value);
+                self.bind(b, h, says);
             }
         }
         b.facts.len() > n
@@ -887,47 +971,39 @@ impl Broad<'_, '_, '_> {
 
     /// Equalities between calls of one function whose arguments are equal
     /// numbers: `f x = f y`, or `P y` from `P x` for propositions.
-    fn congruences(&mut self, b: &mut Branch, goal: &Tm) -> bool {
+    fn congruences(&mut self, b: &mut Branch, goal: Tm) -> bool {
         let n = b.facts.len();
         let mut ground = vec![];
         for (call, _) in self.ground(b, goal) {
-            let sort = self.sort(b, &call);
-            ground.push((call, sort));
+            ground.push((call, self.sort(b, call)));
         }
         // a literal counts where a call reads it
-        let literal = |t: &Tm| {
-            let sort = self.sorts.get(t);
-            sort == Some(&Sort::Literal)
-        };
-        let mut read = HashSet::<&Tm, BuildHasherDefault<FastHasher>>::default();
-        let mut next: Vec<&Tm> = vec![];
+        let mut read = FxMap::<Tm, ()>::default();
+        let mut next: Vec<Tm> = vec![];
         for (call, sort) in &ground {
             if *sort != Sort::Literal {
-                next.extend(arguments(call));
+                next.extend(arguments(self.st(), *call));
             }
         }
         while let Some(t) = next.pop() {
-            if literal(t) && read.insert(t) {
-                next.extend(arguments(t));
+            if self.sorts.get(&t) == Some(&Sort::Literal) && read.insert(t, ()).is_none() {
+                next.extend(arguments(self.st(), t));
             }
         }
-        let keep: Vec<bool> = ground
+        ground.retain(|(t, sort)| *sort != Sort::Literal || read.contains_key(t));
+        let calls: Vec<(Tm, Vec<Tm>)> = ground
             .iter()
-            .map(|(t, sort)| *sort != Sort::Literal || read.contains(&**t))
+            .map(|(t, _)| mk::spine(self.st(), *t))
             .collect();
-        let mut keep = keep.into_iter();
-        ground.retain(|_| keep.next() == Some(true));
         for i in 0..ground.len() {
             for j in i + 1..ground.len() {
-                let ((x, sort), (y, _)) = (&ground[i], &ground[j]);
-                if head(x) != head(y) {
+                let ((f, xs), (g, ys)) = (&calls[i], &calls[j]);
+                if f != g || xs.len() != ys.len() {
                     continue;
                 }
-                let (xs, ys) = (arguments(x), arguments(y));
-                let (logic, f) = (&mut self.host.logic, head(x).0);
-                let named = matches!(f, Tm::Const { .. });
+                let logic = &mut self.host.logic;
                 let differ: Vec<usize> = (0..xs.len())
-                    .filter(|&i| !logic.alike(xs[i], ys[i]) && !(named && logic.is_proof(f, i)))
+                    .filter(|&i| !logic.alike(xs[i], ys[i]) && !logic.is_proof(*f, i))
                     .collect();
                 let mut equal = vec![];
                 for &i in &differ {
@@ -937,7 +1013,8 @@ impl Broad<'_, '_, '_> {
                     }
                 }
                 if !equal.is_empty() && equal.len() == differ.len() {
-                    self.congruent(b, *sort, x, y, &equal);
+                    let ((x, sort), (y, _)) = (ground[i], ground[j]);
+                    self.congruent(b, sort, x, y, &equal);
                 }
             }
         }
@@ -948,12 +1025,13 @@ impl Broad<'_, '_, '_> {
     /// `f(g(x)) = f(y)` from `g(x) = y`, and `f(g(x).a) = f(b)` from
     /// `g(x) = S { a: b }`. Not for numbers, which [`Self::congruences`]
     /// compares by `linear`.
-    fn rewrites(&mut self, b: &mut Branch, goal: &Tm, equations: &[Equation]) -> bool {
+    fn rewrites(&mut self, b: &mut Branch, goal: Tm, equations: &[Equation]) -> bool {
         let n = b.facts.len();
         for (call, _) in self.ground(b, goal) {
-            let call = &*call;
             for e in equations {
-                if !in_parts(call, &e.left) || !b.made.insert(Made::rewrite(call, e)) {
+                if !in_parts(self.st(), call, e.left)
+                    || b.made.insert(Made::rewrite(call, e), ()).is_some()
+                {
                     continue;
                 }
                 let Some((ty, 1)) = self.host.logic.type_of(&b.l, call) else {
@@ -962,10 +1040,12 @@ impl Broad<'_, '_, '_> {
                 let Some(r) = self.host.logic.rewrite(&b.l, call, e) else {
                     continue;
                 };
-                let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), call.clone()]);
-                let p = eq(ty.clone(), call.clone(), r.result.clone());
-                let r = r.map(|t| eq(shift(&ty, 2), shift(call, 2), t));
-                self.bind(b, r.forward(e, refl), p);
+                let st = self.st();
+                let refl = tm!(st, ["Eq.refl" @[1] ty call]);
+                let p = eq(st, ty, call, r.result);
+                let r = r.map(|t| eq(st, ty, call, t));
+                let proof = r.forward(st, e, refl);
+                self.bind(b, proof, p);
             }
         }
         b.facts.len() > n
@@ -976,19 +1056,17 @@ impl Broad<'_, '_, '_> {
     fn matches_read(&mut self, b: &mut Branch, equations: &[Equation]) -> bool {
         let n = b.facts.len();
         for i in 0..n {
-            let mut on = vec![];
-            matched(&b.facts[i].1, &mut on);
-            let on: Vec<Tm> = on.into_iter().cloned().collect();
+            let on = matched(self.st(), b.facts[i].says);
             for e in equations.iter().filter(|e| on.contains(&e.left)) {
-                let (proof, p) = b.facts[i].clone();
-                if !b.made.insert(Made::rewrite(&p, e)) {
+                let Fact { says, proof } = b.facts[i];
+                if b.made.insert(Made::rewrite(says, e), ()).is_some() {
                     continue;
                 }
-                let Some(r) = self.host.logic.rewrite(&b.l, &p, e) else {
+                let Some(r) = self.host.logic.rewrite(&b.l, says, e) else {
                     continue;
                 };
-                let p = r.result.clone();
-                self.bind(b, r.forward(e, proof), p);
+                let proof = r.forward(self.st(), e, proof);
+                self.bind(b, proof, r.result);
             }
         }
         b.facts.len() > n
@@ -997,20 +1075,22 @@ impl Broad<'_, '_, '_> {
     /// A proof of `goal` at what every equation between data makes of it,
     /// each used from left to right. None if they change nothing, or go on
     /// too long to end.
-    fn rewritten(&mut self, b: &Branch, goal: &Tm, depth: u32) -> Option<Option<Tm>> {
-        let equations = data_equations(b);
-        let mut at = goal.clone();
+    fn rewritten(&mut self, b: &Branch, goal: Tm, depth: u32) -> Option<Option<Tm>> {
+        let equations = data_equations(self.st(), b);
+        let mut at = goal;
         let mut steps = vec![];
         let logic = &mut self.host.logic;
-        let mut next = |t: &Tm| {
-            let mut all = equations.iter().filter(|e| occurs(&e.left, t));
-            all.find_map(|e| Some((e, logic.rewrite(&b.l, t, e)?)))
+        let mut next = |t: Tm| {
+            equations.iter().find_map(|e| {
+                let found = occurs(logic.st, e.left, t);
+                Some((e, found.then(|| logic.rewrite(&b.l, t, e))??))
+            })
         };
-        while let Some((e, r)) = next(&at) {
+        while let Some((e, r)) = next(at) {
             if b.replaced + steps.len() == ROUNDS {
                 return None;
             }
-            at = r.result.clone();
+            at = r.result;
             steps.push((e, r));
         }
         if steps.is_empty() {
@@ -1018,69 +1098,68 @@ impl Broad<'_, '_, '_> {
         }
         let mut inner = b.inner();
         inner.replaced += steps.len();
-        let back = |mut proof: Tm| {
-            for (e, r) in steps.into_iter().rev() {
-                proof = r.back(e, proof);
-            }
-            proof
-        };
-        Some(self.prove(inner, &at, depth).map(back))
+        let proof = self.prove(inner, at, depth);
+        let st = self.st();
+        let back = |proof, (e, r): (&Equation, super::term::Rewrite)| r.back(st, e, proof);
+        Some(proof.map(|proof| steps.into_iter().rev().fold(proof, back)))
     }
 
     /// A proof that the numbers `x` and `y` are equal.
-    fn equal(&mut self, b: &mut Branch, x: &Tm, y: &Tm) -> Option<Tm> {
-        if matches!((x, y), (Tm::Nat { .. }, Tm::Nat { .. })) {
+    fn equal(&mut self, b: &mut Branch, x: Tm, y: Tm) -> Option<Tm> {
+        let numeral = |st: &Store, t| matches!(st.tm_view(t), View::Nat { .. });
+        if numeral(self.st(), x) && numeral(self.st(), y) {
             return None;
         }
         // `known` does not compare types
-        let p = eq(konst("Nat"), x.clone(), y.clone());
-        if let Some(h) = self.known(b, &p)
+        let p = tm!(self.st(), ["Eq" @[1] ["Nat"] x y]);
+        if let Some(h) = self.known(b, p)
             && self.number(b, x)
         {
             return Some(h);
         }
-        let key = (x.clone(), y.clone());
-        if b.unequal.get(&key) == Some(&b.comparisons) {
+        if b.unequal.get(&(x, y)) == Some(&b.comparisons) {
             return None;
         }
         if self.number(b, x)
             && self.number(b, y)
-            && let Some(h) = self.arithmetic(b, &p)
+            && let Some(h) = self.arithmetic(b, p)
         {
             return Some(h);
         }
-        b.unequal.insert(key, b.comparisons);
+        b.unequal.insert((x, y), b.comparisons);
         None
     }
 
-    fn sort(&mut self, b: &Branch, x: &Rc<Tm>) -> Sort {
-        if let Some(sort) = self.sorts.get(x) {
+    fn sort(&mut self, b: &Branch, x: Tm) -> Sort {
+        if let Some(sort) = self.sorts.get(&x) {
             return *sort;
         }
-        let made = |name: &str| {
-            let of = name.rsplit_once('.').filter(|(_, member)| *member != "rec");
-            of.is_some_and(|(ty, _)| self.host.logic.k.inductive(ty).is_some())
-        };
-        let sort = if matches!(head(x), (Tm::Const { name, .. }, _) if made(name)) {
+        let logic = &mut self.host.logic;
+        let made = head_const(logic.st, x)
+            .and_then(|name| name.rsplit_once('.'))
+            .filter(|(_, member)| *member != "rec")
+            .is_some_and(|(ty, _)| logic.k.inductive(ty).is_some());
+        let sort = if made {
             Sort::Literal
-        } else if self.is_prop(b, x) {
+        } else if logic.is_prop(&b.l, x) {
             Sort::Prop
         } else {
             Sort::Value
         };
-        self.sorts.insert(x.clone(), sort);
+        self.sorts.insert(x, sort);
         sort
     }
 
-    fn number(&mut self, b: &Branch, x: &Tm) -> bool {
-        matches!(x, Tm::Nat { .. }) || self.host.logic.has_type(&b.l, x, &konst("Nat"))
+    fn number(&mut self, b: &Branch, x: Tm) -> bool {
+        let nat = konst(self.st(), "Nat");
+        matches!(self.st().tm_view(x), View::Nat { .. }) || self.logic().has_type(&b.l, x, nat)
     }
 
     /// `x = y`, or `y` from `x`, for two calls whose arguments differ where
     /// `equal` has proofs that they are equal numbers.
-    fn congruent(&mut self, b: &mut Branch, sort: Sort, x: &Tm, y: &Tm, equal: &[(usize, Tm)]) {
-        let nat = konst("Nat");
-        let (xs, ys) = (arguments(x), arguments(y));
+    fn congruent(&mut self, b: &mut Branch, sort: Sort, x: Tm, y: Tm, equal: &[(usize, Tm)]) {
+        let nat = konst(self.st(), "Nat");
+        let (xs, ys) = (arguments(self.st(), x), arguments(self.st(), y));
         // what is stated of `y`, and the motive's start: `P x` itself, or
         // `f x = f x`
         let (ty, mut proof) = if sort == Sort::Prop {
@@ -1088,7 +1167,10 @@ impl Broad<'_, '_, '_> {
                 (Some(h), None) => (None, h),
                 (None, Some(_)) => {
                     // the other way round
-                    let flip = |(i, h): &(usize, Tm)| (*i, symm(&nat, xs[*i], ys[*i], h));
+                    let st = self.st();
+                    let flip = |(i, h): &(usize, Tm)| {
+                        (*i, Along::new(nat, xs[*i], ys[*i], *h).back(st).h)
+                    };
                     let equal: Vec<_> = equal.iter().map(flip).collect();
                     return self.congruent(b, sort, y, x, &equal);
                 }
@@ -1098,57 +1180,61 @@ impl Broad<'_, '_, '_> {
             let Some((ty, 1)) = self.host.logic.type_of(&b.l, x) else {
                 return;
             };
-            let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
-            (Some(ty), refl)
+            (Some(ty), tm!(self.st(), ["Eq.refl" @[1] ty x]))
         };
-        let states = |t: Tm, by: u32| match &ty {
-            Some(ty) => eq(shift(ty, by), shift(x, by), t),
+        let states = |st: &mut Store, t: Tm| match ty {
+            Some(ty) => eq(st, ty, x, t),
             None => t,
         };
-        let (f, mut at) = (head(x).0, x.clone());
+        let (f, mut at) = (head(self.st(), x), xs.clone());
         for (i, h) in equal {
             let e = Equation {
-                ty: nat.clone(),
-                left: xs[*i].clone(),
-                right: ys[*i].clone(),
-                proof: h.clone(),
+                ty: nat,
+                left: xs[*i],
+                right: ys[*i],
+                proof: *h,
             };
-            let call = (f, &*arguments(&at));
-            let Some(r) = self.host.logic.rewrite_argument(&b.l, call, *i, &e) else {
+            let logic = &mut self.host.logic;
+            let Some(r) = logic.rewrite_argument(&b.l, (f, &at), *i, &e) else {
                 return;
             };
-            at = r.result.clone();
-            proof = r.map(|t| states(t, 2)).forward(&e, proof);
+            at = arguments(logic.st, r.result);
+            let r = r.map(|t| states(logic.st, t));
+            proof = r.forward(logic.st, &e, proof);
         }
-        self.bind(b, proof, states(y.clone(), 0));
+        let says = states(self.st(), y);
+        self.bind(b, proof, says);
     }
 
     // ---- the goal ----
 
     /// A proof of `goal` in the branch, closed under what it derives.
-    fn prove(&mut self, mut b: Branch, goal: &Tm, depth: u32) -> Option<Tm> {
+    fn prove(&mut self, mut b: Branch, goal: Tm, depth: u32) -> Option<Tm> {
         b.goals += 1;
         if self.steps > STEPS || b.goals > GOALS {
             return None;
         }
-        let goal = self.host.logic.settle(&beta_head(goal.clone()));
-        let goal = &self.spelled(&mut b, &goal);
-        if let Tm::Pi { domain, body } = goal {
+        let goal = beta_head(self.st(), goal);
+        let goal = self.logic().settle(goal);
+        let goal = self.spelled(&mut b, goal);
+        if let Some((domain, body)) = pi(self.st(), goal) {
             let defs = std::mem::take(&mut b.defs);
-            let x = self.name();
-            b.l.push((x.clone(), prop(self.host.logic.st, domain)));
+            let (x, var) = self.local();
+            b.l.push((x.clone(), prop(domain)));
             if self.is_prop(&b, domain) {
-                self.learn(&mut b, var(&x), (**domain).clone());
+                self.learn(&mut b, var, domain);
             }
-            let p = self.prove(b, &instantiate(body, &var(&x)), depth)?;
-            return binding::lets(lam((**domain).clone(), binding::var(p, &x)?), defs);
+            let body = instantiate(self.st(), body, var);
+            let p = self.prove(b, body, depth)?;
+            let st = self.st();
+            let p = bind_var(st, p, &x)?;
+            let p = mk::lam(st, domain, p);
+            return lets(st, p, &defs);
         }
-        if let Some(("And", _, args)) = spine(goal)
-            && let &[x, y] = args.as_slice()
-        {
+        if let Some([x, y]) = args_of(self.st(), goal, "And") {
             let hx = self.prove(b.clone(), x, depth)?;
             let hy = self.prove(b, y, depth)?;
-            return Some(apps(konst("And.intro"), [x.clone(), y.clone(), hx, hy]));
+            return Some(tm!(self.st(), ["And.intro" x y hx hy]));
         }
         if let Some(fields) = self.fields(&b, goal) {
             return self.by_fields(&b, goal, fields, depth);
@@ -1156,35 +1242,37 @@ impl Broad<'_, '_, '_> {
         let outer = std::mem::take(&mut b.defs);
         if let Some(e) = self.replaces(&b, goal) {
             let back = self.substitute(&mut b, goal, &e)?;
-            let p = self.prove(b, &back.result, depth)?;
-            return binding::lets(e.backward(back, p), outer);
+            let p = self.prove(b, back.result, depth)?;
+            let p = e.backward(self.st(), back, p);
+            return lets(self.st(), p, &outer);
         }
         let proof = self.atomic(&mut b, goal, depth)?;
-        let proof = binding::lets(proof, std::mem::take(&mut b.defs))?;
-        binding::lets(proof, outer)
+        let proof = lets(self.st(), proof, &b.defs)?;
+        lets(self.st(), proof, &outer)
     }
 
     /// Where the sides of `goal` differ, and the types there, if both are
     /// values of one constructor.
-    fn fields(&mut self, b: &Branch, goal: &Tm) -> Option<Vec<(usize, Tm)>> {
-        let (ty, x, y) = data_equation(goal)?;
-        let ((ctor, of), (Tm::Const { name: ty, .. }, _)) = (head(x), head(ty)) else {
+    fn fields(&mut self, b: &Branch, goal: Tm) -> Option<Vec<(usize, Tm)>> {
+        let logic = &mut self.host.logic;
+        let [ty, x, y] = data_equation(logic.st, goal)?;
+        let View::Const { name: ty, .. } = logic.st.tm_view(head(logic.st, ty)) else {
             return None;
         };
-        let logic = &mut self.host.logic;
-        let ctors = logic.constructors(ty)?.each;
-        let made = |c: &str| matches!(ctor, Tm::Const { name, .. } if name == c);
-        if (ctor, of) != head(y) || !ctors.iter().any(|(c, _)| made(c)) {
+        let of = logic.constructors(ty)?;
+        let ((ctor, xs), (other, ys)) = (mk::spine(logic.st, x), mk::spine(logic.st, y));
+        let made = mk::as_const(logic.st, ctor)?;
+        if ctor != other || xs.len() != ys.len() || !of.each.iter().any(|(c, _)| made == c) {
             return None;
         }
         let mut out = vec![];
-        for (i, (x, y)) in arguments(x).into_iter().zip(arguments(y)).enumerate() {
+        for (i, (x, y)) in xs.into_iter().zip(ys).enumerate() {
             if logic.alike(x, y) {
                 continue;
             }
             let (ty, level) = logic.type_of(&b.l, x)?;
-            let ty = beta_head(ty);
-            if level != 1 || !logic.has_type(&b.l, y, &ty) {
+            let ty = beta_head(logic.st, ty);
+            if level != 1 || !logic.has_type(&b.l, y, ty) {
                 return None;
             }
             out.push((i, ty));
@@ -1196,173 +1284,175 @@ impl Broad<'_, '_, '_> {
     fn by_fields(
         &mut self,
         b: &Branch,
-        goal: &Tm,
+        goal: Tm,
         fields: Vec<(usize, Tm)>,
         depth: u32,
     ) -> Option<Tm> {
-        let (ty, x, y) = data_equation(goal)?;
-        let mut xs: Vec<Tm> = arguments(x).into_iter().cloned().collect();
-        let ys = arguments(y);
-        let mut proof = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+        let [ty, x, y] = data_equation(self.st(), goal)?;
+        let ((ctor, mut xs), ys) = (mk::spine(self.st(), x), arguments(self.st(), y));
+        let mut proof = tm!(self.st(), ["Eq.refl" @[1] ty x]);
         for (i, of) in fields {
-            let h = self.prove(
-                b.clone(),
-                &eq(of.clone(), xs[i].clone(), ys[i].clone()),
-                depth,
-            )?;
-            let mut at: Vec<Tm> = xs.iter().map(|x| shift(x, 2)).collect();
-            at[i] = Tm::Bound { i: 1 };
-            let body = eq(shift(ty, 2), shift(x, 2), apps(head(x).0.clone(), at));
-            proof = forward(&of, &xs[i], ys[i], &h, body, proof);
-            xs[i] = ys[i].clone();
+            let states = eq(self.st(), of, xs[i], ys[i]);
+            let h = self.prove(b.clone(), states, depth)?;
+            let st = self.st();
+            let along = Along::new(of, xs[i], ys[i], h);
+            xs[i] = mk::bound(st, 1);
+            let at = apps(st, ctor, &xs);
+            let body = eq(st, ty, x, at);
+            proof = along.forward(st, body, proof);
+            xs[i] = ys[i];
         }
         Some(proof)
     }
 
     /// The equation `p` between a struct literal and another value, with
     /// that value as the literal of its fields.
-    fn literal(&mut self, b: &Branch, p: &Tm) -> Option<Literal> {
-        let (ty, x, y) = data_equation(p)?;
-        let (Tm::Const { name, .. }, _) = head(ty) else {
+    fn literal(&mut self, b: &Branch, p: Tm) -> Option<Literal> {
+        let logic = &mut self.host.logic;
+        let [ty, x, y] = data_equation(logic.st, p)?;
+        let (of, params) = mk::spine(logic.st, ty);
+        let View::Const { name, .. } = logic.st.tm_view(of) else {
             return None;
         };
-        let ctors = self.host.logic.constructors(name)?.each;
-        let [(ctor, _)] = ctors.as_slice() else {
+        let of = logic.constructors(name)?;
+        let [(ctor, _)] = of.each.as_slice() else {
             return None;
         };
-        let made = |t: &Tm| matches!(head(t).0, Tm::Const { name, .. } if name == ctor);
+        let made = |t| head_const(logic.st, t) == Some(ctor);
         let left = match (made(x), made(y)) {
             (false, true) => true,
             (true, false) => false,
             _ => return None,
         };
-        let of: Vec<Tm> = arguments(ty).into_iter().cloned().collect();
-        let make = apps(konst(ctor), of.clone());
+        let make = konst(logic.st, ctor);
+        let make = apps(logic.st, make, &params);
         // the types of the fields, none a proof or named by another's type
         let mut fields = vec![];
-        let mut rest = self.host.logic.type_of(&b.l, &make)?.0;
-        while let Tm::Pi { domain, body } = rest {
-            if !closed(&domain) || self.is_prop(b, &domain) {
+        let mut rest = logic.type_of(&b.l, make)?.0;
+        while let Some((domain, body)) = pi(logic.st, rest) {
+            if !closed(logic.st, domain) || logic.is_prop(&b.l, domain) {
                 return None;
             }
-            fields.push(*domain);
-            rest = *body;
+            fields.push(domain);
+            rest = body;
         }
-        let under = |body: Tm| fields.iter().rev().fold(body, |t, ty| lam(ty.clone(), t));
-        let read = |level: u32, motive: Tm, arm: Tm, t: Tm| {
-            let rec = c::tree::c(&format!("{name}.rec"), &[level]);
-            apps(rec, of.iter().cloned().chain([motive, under(arm), t]))
+        let st = &mut *logic.st;
+        let rec = format!("{}.rec", st.name(name));
+        let read = |st: &mut Store, level: u32, motive: Tm, arm: Tm, t: Tm| {
+            let rec = mk::c(st, &rec, &[level]);
+            let rec = apps(st, rec, &params);
+            let arm = fields.iter().rfold(arm, |arm, ty| mk::lam(st, *ty, arm));
+            tm!(st, [rec motive arm t])
         };
         let count = fields.len() as u32;
-        let literal = |t: &Tm| {
-            let field = |(i, of): (usize, &Tm)| {
-                let arm = Tm::Bound {
-                    i: count - 1 - i as u32,
-                };
-                read(1, lam(ty.clone(), of.clone()), arm, t.clone())
-            };
-            apps(make.clone(), fields.iter().enumerate().map(field))
+        let literal = |st: &mut Store, t: Tm| {
+            fields.iter().zip(0..).fold(make, |made, (of, i)| {
+                let arm = mk::bound(st, count - 1 - i);
+                let motive = mk::lam(st, ty, *of);
+                let field = read(st, 1, motive, arm, t);
+                mk::app(st, made, field)
+            })
         };
         let side = if left { x } else { y };
-        let at = Tm::Bound { i: 0 };
-        let same = eq(ty.clone(), literal(&at), at);
-        let own = apps(make.clone(), (0..count).rev().map(|i| Tm::Bound { i }));
-        let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), own]);
-        let same = read(0, lam(ty.clone(), same), refl, side.clone());
-        let written = literal(side);
-        let with = |t: Tm, x: Tm, y: Tm| match left {
-            true => eq(ty.clone(), t, y),
-            false => eq(ty.clone(), x, t),
+        let at = mk::bound(st, 0);
+        let same = literal(st, at);
+        let same = eq(st, ty, same, at);
+        let motive = mk::lam(st, ty, same);
+        let own = (0..count).rev().fold(make, |made, i| {
+            let field = mk::bound(st, i);
+            mk::app(st, made, field)
+        });
+        let refl = tm!(st, ["Eq.refl" @[1] ty own]);
+        let same = read(st, 0, motive, refl, side);
+        let written = literal(st, side);
+        let with = |st: &mut Store, t: Tm| match left {
+            true => eq(st, ty, t, y),
+            false => eq(st, ty, x, t),
         };
+        let value = mk::bound(st, 1);
         Some(Literal {
-            states: with(written.clone(), x.clone(), y.clone()),
-            body: with(Tm::Bound { i: 1 }, x.clone(), y.clone()),
-            ty: ty.clone(),
-            value: side.clone(),
-            written,
-            same,
+            states: with(st, written),
+            body: with(st, value),
+            same: Along::new(ty, written, side, same),
         })
     }
 
     /// An equation `x === t` of a variable that `goal` or another fact
     /// still mentions.
-    fn replaces(&mut self, b: &Branch, goal: &Tm) -> Option<Variable> {
-        let st = &*self.host.logic.st;
-        b.facts.iter().find_map(|(h, p)| {
-            let e = Variable::of(h, p)?;
-            let mentions = |t: &Tm| t.any_var(&|y| y == e.x);
-            let others = b.facts.iter().any(|(_, q)| q != p && mentions(q));
-            if !others && !mentions(goal) {
-                return None;
+    fn replaces(&mut self, b: &Branch, goal: Tm) -> Option<Variable> {
+        for fact in &b.facts {
+            let Some(e) = Variable::of(self.st(), *fact) else {
+                continue;
+            };
+            let st = &*self.host.logic.st;
+            let mentions = |t| occurs(st, e.is.t, t);
+            let mut others = b.facts.iter().filter(|f| f.says != fact.says);
+            if !others.any(|f| mentions(f.says)) && !mentions(goal) {
+                continue;
             }
             // a proof about `x`, or a value of a type that names it, stays
             // where it is used
-            let typed = |a: &c::LogicalTy| prop_of(st, a).is_some_and(|a| mentions(&a));
-            let bound: Vec<&str> =
-                b.l.iter()
-                    .filter(|(_, a)| typed(a))
-                    .map(|(y, _)| &**y)
-                    .collect();
-            let fixed = |t: &Tm| t.any_var(&|y| bound.contains(&y));
-            let fixed = fixed(goal) || b.facts.iter().any(|(_, q)| fixed(q));
-            (!fixed).then_some(e)
-        })
+            let typed = |a: &c::LogicalTy| prop_of(a).is_some_and(mentions);
+            let bound = b.l.iter().filter(|(_, a)| typed(a));
+            let bound: Vec<&str> = bound.map(|(y, _)| &**y).collect();
+            let fixed = |t| any_var(st, t, &|y| bound.contains(&y));
+            if bound.is_empty() || !fixed(goal) && !b.facts.iter().any(|f| fixed(f.says)) {
+                return Some(e);
+            }
+        }
+        None
     }
 
     /// Replace the variable of `e` in every other fact of the branch and in
     /// `goal`. What was found of it before is found again.
-    fn substitute(&mut self, b: &mut Branch, goal: &Tm, e: &Variable) -> Option<Replaced> {
-        let mentions = |t: &Tm| t.any_var(&|y| y == e.x);
-        let back = e.replace(goal)?;
+    fn substitute(&mut self, b: &mut Branch, goal: Tm, e: &Variable) -> Option<Replaced> {
+        let mentions = |st: &Store, t| occurs(st, e.is.t, t);
+        let back = e.replace(self.st(), goal)?;
         let facts = std::mem::take(&mut b.facts);
+        b.written.clear();
         b.calls = Calls::default();
         b.made.clear();
         b.tried.clear();
         b.unequal.clear();
+        let st = self.st();
         b.rules.retain(|rule| {
-            let parts = rule.binders.iter().map(|(_, ty, _)| ty);
-            !parts.chain([&rule.concl]).any(mentions)
+            let mut binders = rule.binders.iter();
+            !binders.any(|b| mentions(st, b.ty)) && !mentions(st, rule.concl)
         });
-        let pending = std::mem::take(&mut b.pending);
-        for p in pending {
-            if !p
-                .premises
-                .iter()
-                .map(|(_, q)| q)
-                .chain([&p.concl])
-                .any(mentions)
-            {
+        for p in std::mem::take(&mut b.pending) {
+            let st = self.st();
+            if !p.premises.iter().any(|(_, q)| mentions(st, *q)) && !mentions(st, p.concl) {
                 self.wait(b, p);
             }
         }
+        let st = self.st();
         let (same, changed): (Vec<_>, Vec<_>) = facts
             .into_iter()
-            .partition(|(_, p)| *p == e.states || !mentions(p));
-        for (h, p) in same {
-            self.know(b, h, p);
+            .partition(|f| f.says == e.states || !mentions(st, f.says));
+        for f in same {
+            self.know(b, f.proof, f.says);
         }
         // each of these is new to all the others
-        for (h, p) in changed {
-            let q = e.replace(&p)?;
-            if !self.says_nothing(&q.result) {
-                self.bind(b, e.forward(&q, h), q.result);
+        for f in changed {
+            let q = e.replace(self.st(), f.says)?;
+            if !self.says_nothing(q.result) {
+                let proof = e.forward(self.st(), &q, f.proof);
+                self.bind(b, proof, q.result);
             }
         }
         Some(back)
     }
 
     /// `a === a`, or `p || q` where one side is.
-    fn says_nothing(&mut self, p: &Tm) -> bool {
-        match spine(p) {
-            Some(("Eq", _, args)) if let &[_, x, y] = args.as_slice() => {
-                self.host.logic.alike(x, y)
-            }
-            Some(("Or", _, args)) => args.iter().any(|q| self.says_nothing(q)),
-            _ => false,
+    fn says_nothing(&mut self, p: Tm) -> bool {
+        if let Some((_, [_, x, y])) = eq_at(self.st(), p) {
+            return self.logic().alike(x, y);
         }
+        let sides = args_of::<2>(self.st(), p, "Or");
+        sides.is_some_and(|sides| sides.into_iter().any(|q| self.says_nothing(q)))
     }
 
-    fn atomic(&mut self, b: &mut Branch, goal: &Tm, depth: u32) -> Option<Tm> {
+    fn atomic(&mut self, b: &mut Branch, goal: Tm, depth: u32) -> Option<Tm> {
         for _ in 0..ROUNDS {
             if let Some(h) = self.close(b, goal) {
                 return Some(h);
@@ -1370,21 +1460,23 @@ impl Broad<'_, '_, '_> {
             let mut any = self.instances(b, goal, false);
             // a goal with a decided `if` is proved at its arm
             if let Some((d, value, h)) = self.decided_if(b, goal) {
-                let known = condition(&d, value, h);
+                let known = condition(self.st(), d, value, h);
                 let r = self.host.logic.decide(&b.l, goal, &known)?;
-                let p = self.prove(b.inner(), &r.result, depth)?;
-                return Some(r.back(&known, p));
+                let p = self.prove(b.inner(), r.result, depth)?;
+                return Some(r.back(self.st(), &known, p));
             }
             // a goal that opens is proved open, as far as is known; one that
             // opens to a `match` on a value not known yet waits for it
-            let opens = |(c, body, _): &(Tm, Tm, Tm)| c == goal && !waits(body);
-            if let Some((_, body, e)) = prop_equations(b).into_iter().rfind(opens) {
-                let p = self.prove(b.inner(), &body, depth)?;
-                return Some(back_along(goal, &body, &e, p));
+            let st = self.st();
+            let opened = prop_equations(st, b);
+            let opens = |e: &Equation| e.left == goal && !waits(st, e.right);
+            if let Some(e) = opened.into_iter().rfind(opens) {
+                let p = self.prove(b.inner(), e.right, depth)?;
+                return Some(whole_back(self.st(), e, p));
             }
             any |= self.open_facts(b);
             any |= self.apply(b);
-            let equations = data_equations(b);
+            let equations = data_equations(self.st(), b);
             if !equations.is_empty() {
                 any |= self.rewrites(b, goal, &equations);
                 any |= self.matches_read(b, &equations);
@@ -1396,13 +1488,14 @@ impl Broad<'_, '_, '_> {
         if let Some(h) = self.close(b, goal) {
             return Some(h);
         }
-        if arithmetic(goal)
+        if arithmetic(self.st(), goal)
             && let Some(h) = self.arithmetic(b, goal)
         {
             return Some(h);
         }
-        if let Some(h) = self.arithmetic(b, &konst("False")) {
-            return Some(ex_falso(goal, h));
+        let absurd = falsehood(self.st());
+        if let Some(h) = self.arithmetic(b, absurd) {
+            return Some(ex_falso(self.st(), goal, h));
         }
         // an equation of a variable found on the way
         if self.replaces(b, goal).is_some() {
@@ -1412,8 +1505,8 @@ impl Broad<'_, '_, '_> {
             return proof;
         }
         if let Some(e) = self.literal(b, goal) {
-            let p = self.prove(b.inner(), &e.states, depth)?;
-            return Some(e.back(p));
+            let p = self.prove(b.inner(), e.states, depth)?;
+            return Some(e.back(self.st(), p));
         }
         if depth == 0 {
             return None;
@@ -1425,37 +1518,37 @@ impl Broad<'_, '_, '_> {
             return Some(h);
         }
         // one side of `||`, without a case split
-        if let Some(("Or", _, args)) = spine(goal)
-            && let &[x, y] = args.as_slice()
-        {
+        if let Some([x, y]) = args_of(self.st(), goal, "Or") {
             for (side, q) in [("Or.inl", x), ("Or.inr", y)] {
                 if let Some(h) = self.prove(b.inner(), q, 0) {
-                    return Some(apps(konst(side), [x.clone(), y.clone(), h]));
+                    let side = konst(self.st(), side);
+                    return Some(apps(self.st(), side, &[x, y, h]));
                 }
             }
         }
         if let Some((h, x, y)) = self.open_or(b) {
-            return self.either(b, goal, &h, &x, &y, depth - 1);
+            return self.either(b, goal, (h, x, y), depth - 1);
         }
         let d = self.undecided(b, goal)?;
-        self.split(b, goal, &d, depth - 1)
+        self.split(b, goal, d, depth - 1)
     }
 
-    fn close(&mut self, b: &Branch, goal: &Tm) -> Option<Tm> {
+    fn close(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
         if let Some(h) = self.known(b, goal) {
             return Some(h);
         }
-        if let Some(h) = self.known(b, &konst("False")) {
-            return Some(ex_falso(goal, h));
+        let absurd = falsehood(self.st());
+        if let Some(h) = self.known(b, absurd) {
+            return Some(ex_falso(self.st(), goal, h));
         }
-        if arithmetic(goal) {
+        if arithmetic(self.st(), goal) {
             return None;
         }
-        for (call, body, e) in prop_equations(b) {
-            if call == *goal
-                && let Some(h) = self.known(b, &body)
+        for e in prop_equations(self.st(), b) {
+            if e.left == goal
+                && let Some(h) = self.known(b, e.right)
             {
-                return Some(back_along(goal, &body, &e, h));
+                return Some(whole_back(self.st(), e, h));
             }
         }
         self.quick(b, goal)
@@ -1464,37 +1557,36 @@ impl Broad<'_, '_, '_> {
     /// An implication whose premise is a definition to open or a `forall`:
     /// prove the premise in its own right, once, and go on with the conclusion. Those
     /// with the fewest premises to prove go first.
-    fn by_premise(&mut self, b: &mut Branch, goal: &Tm, depth: u32) -> Option<Tm> {
+    fn by_premise(&mut self, b: &mut Branch, goal: Tm, depth: u32) -> Option<Tm> {
         if b.nested {
             return None;
         }
         let mut order: Vec<(usize, usize)> = vec![];
         for (i, p) in b.pending.iter().enumerate() {
-            let open = p
-                .premises
-                .iter()
-                .filter(|(_, q)| self.quick(b, q).is_none());
+            let premises = p.premises.iter();
+            let open = premises.filter(|(_, q)| self.quick(b, *q).is_none());
             order.push((open.count(), i));
         }
         order.sort_unstable();
         for (_, i) in order {
             let p = b.pending[i].clone();
-            let opens = |q: &Tm| matches!(q, Tm::Pi { .. }) && !arithmetic(q) || is_call(q);
-            if !p.premises.iter().any(|(_, q)| opens(q)) {
+            let st = self.st();
+            let opens = |q| pi(st, q).is_some() && !arithmetic(st, q) || is_call(st, q);
+            if !p.premises.iter().any(|(_, q)| opens(*q)) {
                 continue;
             }
-            let premises = p.premises.iter().map(|(_, q)| q.clone()).collect();
-            if !b.made.insert(Made::Premises(premises)) {
+            let premises = p.premises.iter().map(|(_, q)| *q).collect();
+            if b.made.insert(Made::Premises(premises), ()).is_some() {
                 continue;
             }
-            let proved = p.with(|q| match self.quick(b, q) {
-                Some(h) => Some(h),
-                None => {
-                    let mut inner = b.inner();
-                    inner.pending.remove(i);
-                    inner.nested = true;
-                    self.prove(inner, q, depth - 1)
+            let proved = self.with_premises(&p, &mut |s, q| {
+                if let Some(h) = s.quick(b, q) {
+                    return Some(h);
                 }
+                let mut inner = b.inner();
+                inner.pending.remove(i);
+                inner.nested = true;
+                s.prove(inner, q, depth - 1)
             });
             if let Some((h, q)) = proved {
                 b.pending.remove(i);
@@ -1505,77 +1597,66 @@ impl Broad<'_, '_, '_> {
         None
     }
 
-    /// A known `x || y` of which neither side is known.
+    /// A known `x || y` of which neither side is known, with its proof.
     fn open_or(&mut self, b: &Branch) -> Option<(Tm, Tm, Tm)> {
-        b.facts.iter().find_map(|(h, p)| {
-            let ("Or", _, args) = spine(p)? else {
-                return None;
-            };
-            let &[x, y] = args.as_slice() else {
-                return None;
-            };
+        b.facts.iter().find_map(|f| {
+            let [x, y] = args_of(self.st(), f.says, "Or")?;
             let open = self.known(b, x).is_none() && self.known(b, y).is_none();
-            open.then(|| (h.clone(), x.clone(), y.clone()))
+            open.then_some((f.proof, x, y))
         })
     }
 
     /// The condition to split on: an `if`'s, what a call opens to, or a
     /// comparison that an implication waits for.
-    fn undecided(&mut self, b: &Branch, goal: &Tm) -> Option<Tm> {
-        let mut all = vec![];
-        ifs(goal, &mut all);
-        for (_, p) in &b.facts {
-            ifs(p, &mut all);
-            all.extend(opens_to(p).cloned());
+    fn undecided(&mut self, b: &Branch, goal: Tm) -> Option<Tm> {
+        let st = self.st();
+        let mut all = ifs(st, goal);
+        for f in &b.facts {
+            all.extend(ifs(st, f.says));
+            all.extend(opens_to(st, f.says));
         }
         for p in &b.pending {
             for (_, q) in &p.premises {
-                comparisons(q, &mut all);
+                comparisons(st, *q, &mut all);
             }
         }
         all.into_iter().find(|d| {
             let mut values = [true, false].into_iter();
-            !values.any(|v| self.known(b, &is(d, v)).is_some())
+            !values.any(|v| self.known_is(b, *d, v).is_some())
         })
     }
 
     /// `goal` where `p` holds as well, as a function of the proof of `p`.
-    fn case(&mut self, b: &Branch, goal: &Tm, p: Tm, depth: u32) -> Option<Tm> {
-        let x = self.name();
+    fn case(&mut self, b: &Branch, goal: Tm, p: Tm, depth: u32) -> Option<Tm> {
+        let (x, var) = self.local();
         let mut inner = b.inner();
-        inner.l.push((x.clone(), prop(self.host.logic.st, &p)));
-        self.learn(&mut inner, var(&x), p.clone());
+        inner.l.push((x.clone(), prop(p)));
+        self.learn(&mut inner, var, p);
         let proof = self.prove(inner, goal, depth)?;
-        Some(lam(p, binding::var(proof, &x)?))
+        let proof = bind_var(self.st(), proof, &x)?;
+        Some(mk::lam(self.st(), p, proof))
     }
 
     /// `goal` from `h : x || y`, by cases.
-    fn either(&mut self, b: &Branch, goal: &Tm, h: &Tm, x: &Tm, y: &Tm, depth: u32) -> Option<Tm> {
-        let left = self.case(b, goal, x.clone(), depth)?;
-        let right = self.case(b, goal, y.clone(), depth)?;
-        let parts = [x, y, goal, h].map(Tm::clone);
-        Some(apps(
-            konst("Or.elim"),
-            parts.into_iter().chain([left, right]),
-        ))
+    fn either(&mut self, b: &Branch, goal: Tm, (h, x, y): (Tm, Tm, Tm), depth: u32) -> Option<Tm> {
+        let left = self.case(b, goal, x, depth)?;
+        let right = self.case(b, goal, y, depth)?;
+        Some(tm!(self.st(), ["Or.elim" x y goal h left right]))
     }
 
     /// `goal` by cases on the condition `d`.
-    fn split(&mut self, b: &Branch, goal: &Tm, d: &Tm, depth: u32) -> Option<Tm> {
-        let no = self.case(b, goal, is(d, false), depth)?;
-        let yes = self.case(b, goal, is(d, true), depth)?;
-        Some(by_value(d, goal, no, yes))
+    fn split(&mut self, b: &Branch, goal: Tm, d: Tm, depth: u32) -> Option<Tm> {
+        let [holds, fails] = [true, false].map(|value| bool_eq(self.st(), d, value));
+        let no = self.case(b, goal, fails, depth)?;
+        let yes = self.case(b, goal, holds, depth)?;
+        Some(by_value(self.st(), d, goal, no, yes))
     }
 }
 
 /// `x === t` for a variable `x`. A number or a `bool` only where `t` is a
 /// variable too: `linear` and the facts about conditions use the others.
 struct Variable {
-    x: String,
-    t: Tm,
-    ty: Tm,
-    /// Of `x === t`.
-    proof: Tm,
+    is: Along,
     /// The fact that says so, which may be `t === x`.
     states: Tm,
 }
@@ -1583,7 +1664,7 @@ struct Variable {
 /// A proposition with the variable replaced.
 struct Replaced {
     result: Tm,
-    /// The proposition as a function of the variable, for `forward`.
+    /// The proposition as a function of the variable, for a motive.
     body: Tm,
 }
 
@@ -1593,79 +1674,58 @@ struct Literal {
     states: Tm,
     /// The equation as a function of that side.
     body: Tm,
-    ty: Tm,
-    value: Tm,
-    written: Tm,
-    /// `written === value`
-    same: Tm,
+    /// The literal is the value.
+    same: Along,
 }
 
 impl Literal {
-    fn back(self, p: Tm) -> Tm {
-        forward(
-            &self.ty,
-            &self.written,
-            &self.value,
-            &self.same,
-            self.body,
-            p,
-        )
+    fn back(self, st: &mut Store, p: Tm) -> Tm {
+        self.same.forward(st, self.body, p)
     }
 
-    fn ahead(&self, p: Tm) -> Tm {
-        let same = symm(&self.ty, &self.written, &self.value, &self.same);
-        let body = self.body.clone();
-        forward(&self.ty, &self.value, &self.written, &same, body, p)
+    fn ahead(&self, st: &mut Store, p: Tm) -> Tm {
+        self.same.transport(st, self.body, p)
     }
 }
 
 impl Variable {
-    /// What `proof : p` says of a variable.
-    fn of(proof: &Tm, p: &Tm) -> Option<Self> {
-        let ("Eq", [1], args) = spine(p)? else {
-            return None;
-        };
-        let &[ty, a, b] = args.as_slice() else {
-            return None;
-        };
-        let named = matches!((a, b), (Tm::Var { .. }, Tm::Var { .. }));
-        let number = arithmetic(p) || *ty == c::tree::bool_ty();
-        if *ty == (Tm::Sort { u: 0 }) || number && !named {
+    /// What `fact` says of a variable.
+    fn of(st: &mut Store, fact: Fact) -> Option<Self> {
+        let [ty, a, b] = eq_parts(st, fact.says)?;
+        let is_var = |st: &Store, t| matches!(st.tm_view(t), View::Var { .. });
+        let named = is_var(st, a) && is_var(st, b);
+        let number = arithmetic(st, fact.says) || is_const(st, ty, "Bool");
+        if ty == mk::sort(st, 0) || number && !named {
             return None;
         }
-        let (x, t, proof) = match (a, b) {
-            (Tm::Var { x }, t) if !occurs(a, t) => (x, t, proof.clone()),
-            (t, Tm::Var { x }) if !occurs(b, t) => (x, t, symm(ty, a, b, proof)),
-            _ => return None,
+        let is = Along::new(ty, a, b, fact.proof);
+        let is = if is_var(st, a) && !occurs(st, a, b) {
+            is
+        } else if !is_var(st, a) && is_var(st, b) && !occurs(st, b, a) {
+            is.back(st)
+        } else {
+            return None;
         };
-        Some(Self {
-            x: x.clone(),
-            t: t.clone(),
-            ty: ty.clone(),
-            proof,
-            states: p.clone(),
-        })
+        let states = fact.says;
+        Some(Self { is, states })
     }
 
-    fn replace(&self, p: &Tm) -> Option<Replaced> {
-        let x = var(&self.x);
+    fn replace(&self, st: &mut Store, p: Tm) -> Option<Replaced> {
+        let open = abstract_term(st, p, self.is.t, 0)?;
         Some(Replaced {
-            result: instantiate(&abstract_term(p, &x, 0)?, &self.t),
-            body: abstract_term(p, &x, 1)?,
+            result: instantiate(st, open, self.is.v),
+            body: abstract_term(st, p, self.is.t, 1)?,
         })
     }
 
     /// `result` from a proof of what it was made of.
-    fn forward(&self, to: &Replaced, proof: Tm) -> Tm {
-        let body = to.body.clone();
-        forward(&self.ty, &var(&self.x), &self.t, &self.proof, body, proof)
+    fn forward(&self, st: &mut Store, to: &Replaced, proof: Tm) -> Tm {
+        self.is.forward(st, to.body, proof)
     }
 
     /// What `from` was made of, from a proof of its `result`.
-    fn backward(&self, from: Replaced, proof: Tm) -> Tm {
-        let x = var(&self.x);
-        let back = symm(&self.ty, &x, &self.t, &self.proof);
-        forward(&self.ty, &self.t, &x, &back, from.body, proof)
+    fn backward(&self, st: &mut Store, from: Replaced, proof: Tm) -> Tm {
+        self.is.transport(st, from.body, proof)
     }
 }
 
@@ -1674,31 +1734,34 @@ impl Variable {
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
 /// or enum literal. A call that opens to a `match` on a value not known yet
 /// stays as it is, and only the first of `x === y` and `y === x` counts.
-fn data_equations(b: &Branch) -> Vec<Equation> {
-    let is_var = |t: &Tm| matches!(t, Tm::Var { .. });
-    let known_as = |t: &Tm| is_var(t) || is_value(t) || is_field(t) || is_call(t);
+fn data_equations(st: &mut Store, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
-    for (h, p) in &b.facts {
-        let Some((ty, mut x, mut y)) = data_equation(p) else {
+    for f in &b.facts {
+        let Some([ty, x, y]) = data_equation(st, f.says) else {
             continue;
         };
-        let known_as = |t: &Tm| known_as(t) && !is_literal(t, ty);
-        let mut h = h.clone();
-        if is_var(y) && !is_var(x) && !occurs(y, x) || known_as(y) && !known_as(x) {
-            h = symm(ty, x, y, &h);
-            (x, y) = (y, x);
+        if is_const(st, ty, "Bool") {
+            continue;
         }
-        if *ty != c::tree::bool_ty()
-            && known_as(x)
-            && !occurs(x, y)
-            && !waits(y)
-            && !out.iter().any(|e| e.left == *y && e.right == *x)
+        let is_var = |t| matches!(st.tm_view(t), View::Var { .. });
+        let known_as = |t| {
+            (is_var(t) || is_value(st, t) || is_field(st, t) || is_call(st, t))
+                && !is_literal(st, t, ty)
+        };
+        let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known_as(y) && !known_as(x);
+        let (left, right) = if turned { (y, x) } else { (x, y) };
+        if known_as(left)
+            && !occurs(st, left, right)
+            && !waits(st, right)
+            && !out.iter().any(|e| e.left == right && e.right == left)
         {
+            let along = Along::new(ty, x, y, f.proof);
+            let proof = if turned { along.back(st).h } else { f.proof };
             out.push(Equation {
-                ty: ty.clone(),
-                left: x.clone(),
-                right: y.clone(),
-                proof: h,
+                ty,
+                left,
+                right,
+                proof,
             });
         }
     }
@@ -1707,44 +1770,34 @@ fn data_equations(b: &Branch) -> Vec<Equation> {
 
 /// The type and the sides of an equation between values that are not
 /// numbers.
-fn data_equation(p: &Tm) -> Option<(&Tm, &Tm, &Tm)> {
-    let ("Eq", [1], args) = spine(p)? else {
-        return None;
-    };
-    let &[ty, x, y] = args.as_slice() else {
-        return None;
-    };
-    let data = !arithmetic(p) && *ty != Tm::Sort { u: 0 };
-    data.then_some((ty, x, y))
+fn data_equation(st: &Store, p: Tm) -> Option<[Tm; 3]> {
+    let parts @ [ty, ..] = eq_parts(st, p)?;
+    let sort = matches!(st.tm_view(ty), View::Sort { u: 0 });
+    (!sort && !is_number(st, ty)).then_some(parts)
 }
 
 /// `x === y` from a few equations in the facts, each used either way.
-fn chained(b: &Branch, ty: &Tm, x: &Tm, y: &Tm) -> Option<Tm> {
-    let equations = b.facts.iter().filter_map(|(h, p)| {
-        let (_, u, v) = data_equation(p).filter(|(of, _, _)| *of == ty)?;
-        Some((h, u, v))
+fn chained(st: &mut Store, b: &Branch, ty: Tm, x: Tm, y: Tm) -> Option<Tm> {
+    let equations = b.facts.iter().filter_map(|f| {
+        let [_, u, v] = data_equation(st, f.says).filter(|[of, ..]| *of == ty)?;
+        Some(Along::new(ty, u, v, f.proof))
     });
-    let equations: Vec<_> = equations.collect();
+    let equations: Vec<Along> = equations.collect();
     // what equals `x`, and the proofs
-    let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+    let refl = tm!(st, ["Eq.refl" @[1] ty x]);
     let mut found = vec![(x, refl)];
     let mut next = 0;
     while next < found.len() && found.len() < CHAIN {
-        let (t, proof) = found[next].clone();
+        let (t, proof) = found[next];
         next += 1;
-        for (h, u, v) in &equations {
-            let (to, h) = if *u == t {
-                (*v, (*h).clone())
-            } else if *v == t {
-                (*u, symm(ty, u, v, h))
-            } else {
-                continue;
-            };
-            if found.iter().any(|(t, _)| *t == to) {
+        for e in &equations {
+            let to = if e.t == t { e.v } else { e.t };
+            if e.t != t && e.v != t || found.iter().any(|(t, _)| *t == to) {
                 continue;
             }
-            let body = eq(shift(ty, 2), shift(x, 2), Tm::Bound { i: 1 });
-            let proof = forward(ty, t, to, &h, body, proof.clone());
+            let e = if e.t == t { *e } else { e.back(st) };
+            let body = tm!(st, ["Eq" @[1] ty x {1}]);
+            let proof = e.forward(st, body, proof);
             if to == y {
                 return Some(proof);
             }
@@ -1754,15 +1807,20 @@ fn chained(b: &Branch, ty: &Tm, x: &Tm, y: &Tm) -> Option<Tm> {
     None
 }
 
-/// The equations between propositions in the facts: a call, its body and the
-/// proof.
-fn prop_equations(b: &Branch) -> Vec<(Tm, Tm, Tm)> {
+/// The equations between propositions in the facts, as of a call and its
+/// body.
+fn prop_equations(st: &Store, b: &Branch) -> Vec<Equation> {
     let mut out = vec![];
-    for (h, p) in &b.facts {
-        if let Some(("Eq", _, args)) = spine(p)
-            && let &[Tm::Sort { u: 0 }, call, body] = args.as_slice()
+    for f in &b.facts {
+        if let Some((_, [ty, left, right])) = eq_at(st, f.says)
+            && let View::Sort { u: 0 } = st.tm_view(ty)
         {
-            out.push((call.clone(), body.clone(), h.clone()));
+            out.push(Equation {
+                ty,
+                left,
+                right,
+                proof: f.proof,
+            });
         }
     }
     out
@@ -1773,26 +1831,31 @@ fn prop_equations(b: &Branch) -> Vec<(Tm, Tm, Tm)> {
 /// Whether `t` is a call the search matches on: of a function of the
 /// program, or of one that a variable or a field holds. Not of one of the
 /// logic or of arithmetic.
-fn is_call(t: &Tm) -> bool {
-    match head(t) {
-        (Tm::Const { name, .. }, 1..) if name.ends_with(".rec") => of_field(t),
-        (Tm::Const { .. }, 1..) => is_value(head(t).0),
-        (Tm::Var { .. }, 1..) => true,
+fn is_call(st: &Store, t: Tm) -> bool {
+    if app(st, t).is_none() {
+        return false;
+    }
+    let of = head(st, t);
+    match st.tm_view(of) {
+        View::Const { name, .. } if st.name(name).ends_with(".rec") => of_field(st, t),
+        View::Const { .. } => is_value(st, of),
+        View::Var { .. } => true,
         _ => false,
     }
 }
 
 /// Whether `t` is a name of the program, such as `fn empty() -> T`.
-fn is_value(t: &Tm) -> bool {
-    matches!(t, Tm::Const { name, .. }
-        if name.contains("::") && !name.ends_with(".rec") && !name.starts_with('$'))
+fn is_value(st: &Store, t: Tm) -> bool {
+    mk::as_const(st, t).is_some_and(|name| {
+        name.contains("::") && !name.ends_with(".rec") && !name.starts_with('$')
+    })
 }
 
 /// Whether `t` calls what a field holds, as in `(s.f)(x)`.
-fn of_field(mut t: &Tm) -> bool {
-    while let Tm::App { f, .. } = t {
+fn of_field(st: &Store, mut t: Tm) -> bool {
+    while let Some((f, _)) = app(st, t) {
         t = f;
-        if is_field(t) {
+        if is_field(st, t) {
             return true;
         }
     }
@@ -1800,90 +1863,51 @@ fn of_field(mut t: &Tm) -> bool {
 }
 
 /// Whether `t` is written as a constructor of its type `ty`.
-fn is_literal(t: &Tm, ty: &Tm) -> bool {
-    let ((Tm::Const { name, .. }, _), (Tm::Const { name: ty, .. }, _)) = (head(t), head(ty)) else {
+fn is_literal(st: &Store, t: Tm, ty: Tm) -> bool {
+    let (Some(name), Some(ty)) = (head_const(st, t), head_const(st, ty)) else {
         return false;
     };
-    let member = name.strip_prefix(ty.as_str());
+    let member = name.strip_prefix(ty);
     member.is_some_and(|m| m.starts_with('.') && m != ".rec")
 }
 
 /// Whether `t` reads a field, `s.f`: `S.rec(motive, |.., f, ..| f, s)`.
-fn is_field(t: &Tm) -> bool {
-    let Tm::App { f, .. } = t else {
+fn is_field(st: &Store, t: Tm) -> bool {
+    let of = app(st, t).and_then(|(f, _)| app(st, f));
+    let Some((f, mut arm)) = of else {
         return false;
     };
-    let Tm::App { f, a: arm } = &**f else {
-        return false;
-    };
-    let mut arm = &**arm;
     let mut fields = 0;
-    while let Tm::Lam { body, .. } = arm {
+    while let View::Lam { body, .. } = st.tm_view(arm) {
         arm = body;
         fields += 1;
     }
-    matches!(arm, Tm::Bound { i } if *i < fields)
-        && matches!(head(f), (Tm::Const { name, .. }, 1..) if name.ends_with(".rec"))
-}
-
-/// The calls in `t` that name no binder of `t`, outermost first. `t` itself
-/// may be known to be `closed`. The proofs in it are not looked into: which
-/// they are does not matter.
-fn calls(logic: &mut Logic<'_, '_>, t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
-    let call = is_call(t);
-    let closed = closed || (call && super::term::closed(t));
-    if call && closed {
-        f(t);
-    }
-    match t {
-        Tm::App { .. } => {
-            let (of, args) = (head(t).0, arguments(t));
-            if !matches!(of, Tm::Const { .. }) {
-                calls(logic, of, closed, f);
-            }
-            for (i, a) in args.into_iter().enumerate() {
-                if !matches!(of, Tm::Const { .. }) || !logic.is_proof(of, i) {
-                    calls(logic, a, closed, f);
-                }
-            }
-        }
-        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            calls(logic, domain, closed, f);
-            calls(logic, body, false, f);
-        }
-        Tm::IsBool { t, .. } => calls(logic, t, closed, f),
-        _ => {}
-    }
-}
-
-fn arguments(mut t: &Tm) -> Vec<&Tm> {
-    let mut out = vec![];
-    while let Tm::App { f, a } = t {
-        out.push(&**a);
-        t = f;
-    }
-    out.reverse();
-    out
+    matches!(st.tm_view(arm), View::Bound { i } if i < fields)
+        && app(st, f).is_some()
+        && head_const(st, f).is_some_and(|name| name.ends_with(".rec"))
 }
 
 /// Whether `x` stands in `t` outside the arguments of another call.
-fn shows(t: &Tm, x: &Tm) -> bool {
-    t == x || !is_call(t) && in_parts(t, x)
+fn shows(st: &Store, t: Tm, x: Tm) -> bool {
+    t == x || !is_call(st, t) && in_parts(st, t, x)
 }
 
 /// Whether `x` is what `t` applies, or stands in an argument outside those
 /// of another call.
-fn in_parts(t: &Tm, x: &Tm) -> bool {
-    match t {
-        Tm::App { f, a } => **f == *x || shows(a, x) || in_parts(f, x),
-        _ => false,
-    }
+fn in_parts(st: &Store, t: Tm, x: Tm) -> bool {
+    app(st, t).is_some_and(|(f, a)| f == x || shows(st, a, x) || in_parts(st, f, x))
 }
 
 /// The choices of calls among `all` that together name each of `vars`: at
 /// every step one of those with the most variables still missing.
-fn together(vars: &[&str], all: &[Tm]) -> Vec<Vec<Tm>> {
-    fn choose(missing: &[&str], all: &[Tm], chosen: &mut Vec<Tm>, out: &mut Vec<Vec<Tm>>) {
+fn together(st: &Store, vars: &[Tm], all: &[Tm]) -> Vec<Vec<Tm>> {
+    fn choose(
+        st: &Store,
+        missing: &[Tm],
+        all: &[Tm],
+        chosen: &mut Vec<Tm>,
+        out: &mut Vec<Vec<Tm>>,
+    ) {
         if missing.is_empty() {
             let same = |other: &Vec<Tm>| chosen.iter().all(|t| other.contains(t));
             if !out.iter().any(same) {
@@ -1891,185 +1915,171 @@ fn together(vars: &[&str], all: &[Tm]) -> Vec<Vec<Tm>> {
             }
             return;
         }
-        let names = |t: &Tm| missing.iter().filter(|x| t.any_var(&|y| y == **x)).count();
-        let most = all.iter().map(names).max().unwrap_or(0);
-        for t in all.iter().filter(|t| most > 0 && names(t) == most) {
+        let names = |t: Tm| missing.iter().filter(|x| occurs(st, **x, t)).count();
+        let most = all.iter().map(|t| names(*t)).max().unwrap_or(0);
+        for &t in all.iter().filter(|t| most > 0 && names(**t) == most) {
             if out.len() == CHOICES {
                 return;
             }
-            let rest = missing.iter().filter(|x| !t.any_var(&|y| y == **x));
-            chosen.push(t.clone());
-            choose(&rest.copied().collect::<Vec<_>>(), all, chosen, out);
+            let rest = missing.iter().filter(|x| !occurs(st, **x, t));
+            chosen.push(t);
+            choose(st, &rest.copied().collect::<Vec<_>>(), all, chosen, out);
             chosen.pop();
         }
     }
     let mut out = vec![];
-    choose(vars, all, &mut vec![], &mut out);
+    choose(st, vars, all, &mut vec![], &mut out);
     out
 }
 
 /// What the `match`es of `t` that no arm is taken of yet are applied to.
-fn matched<'t>(t: &'t Tm, out: &mut Vec<&'t Tm>) {
-    if waits(t) {
-        out.extend(arguments(t));
-    }
-    match t {
-        Tm::App { f, a } => {
-            matched(f, out);
-            matched(a, out);
+fn matched(st: &Store, t: Tm) -> Vec<Tm> {
+    let mut out = vec![];
+    let parts = |st: &Store, t| match st.tm_view(t) {
+        View::IsBool { t, .. } => vec![t],
+        _ => plain_parts(st, t),
+    };
+    each(st, t, parts, &mut |t| {
+        if waits(st, t) {
+            out.extend(arguments(st, t));
         }
-        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            matched(domain, out);
-            matched(body, out);
-        }
-        Tm::IsBool { t, .. } => matched(t, out),
-        _ => {}
-    }
+        false
+    });
+    out
 }
 
 /// Whether `t` is a `match` that no arm is taken of yet.
-fn waits(t: &Tm) -> bool {
-    spine(t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-        && conditional(t).is_none()
-        && !is_field(t)
-        && !of_field(t)
-}
-
-fn is_boolean(t: &Tm) -> bool {
-    *t == boolean(true) || *t == boolean(false)
+fn waits(st: &Store, t: Tm) -> bool {
+    head_const(st, t).is_some_and(|name| name.ends_with(".rec"))
+        && conditional(st, t).is_none()
+        && !is_field(st, t)
+        && !of_field(st, t)
 }
 
 /// The comparison that a call opens to, by an equation `call === a < b`.
-fn opens_to(p: &Tm) -> Option<&Tm> {
-    let (_, _, d) = data_equation(p)?;
-    compared(d).is_some().then_some(d)
+fn opens_to(st: &Store, p: Tm) -> Option<Tm> {
+    let [_, _, d] = data_equation(st, p)?;
+    compares(st, d).then_some(d)
 }
 
 /// Whether `p` says that something is not itself.
-fn never(p: &Tm) -> bool {
-    let Tm::Pi { domain, body } = p else {
-        return false;
-    };
-    **body == konst("False")
-        && matches!(spine(domain), Some(("Eq", _, args)) if args.len() == 3 && args[1] == args[2])
+fn never(st: &Store, p: Tm) -> bool {
+    let same = negation(st, p).and_then(|p| eq_at(st, p));
+    same.is_some_and(|(_, [_, x, y])| x == y)
 }
 
-/// The conditions of the `if`s of `t` that name no binder of it.
-fn ifs(t: &Tm, out: &mut Vec<Tm>) {
-    if let Some((d, _, _)) = conditional(t)
-        && !matches!(d, Tm::Const { .. })
-        && closed(d)
-        && !out.contains(d)
-    {
-        out.push(d.clone());
-    }
-    match t {
-        Tm::App { f, a } => {
-            ifs(f, out);
-            ifs(a, out);
+/// The conditions of the `if`s of `t` that name no binder of it, each once.
+fn ifs(st: &Store, t: Tm) -> Vec<Tm> {
+    let mut out = vec![];
+    each(st, t, plain_parts, &mut |t| {
+        if let Some((d, _, _)) = conditional(st, t)
+            && !matches!(st.tm_view(d), View::Const { .. })
+            && closed(st, d)
+            && !out.contains(&d)
+        {
+            out.push(d);
         }
-        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            ifs(domain, out);
-            ifs(body, out);
-        }
-        _ => {}
-    }
+        false
+    });
+    out
+}
+
+fn is_number(st: &Store, ty: Tm) -> bool {
+    is_const(st, ty, "Nat") || is_const(st, ty, "Int")
 }
 
 /// A proposition `linear` takes.
-fn arithmetic(p: &Tm) -> bool {
-    if let Tm::Pi { domain, body } = p {
-        return **body == konst("False") && arithmetic(domain);
+fn arithmetic(st: &Store, p: Tm) -> bool {
+    if let Some((domain, body)) = pi(st, p) {
+        return is_const(st, body, "False") && arithmetic(st, domain);
     }
-    match spine(p) {
-        Some(("Nat.le" | "Int.le" | "Int.lt" | "False", _, _)) => true,
-        Some(("Eq", _, args)) => {
-            matches!(args.first(), Some(t) if **t == konst("Nat") || **t == konst("Int"))
-        }
+    match head_const(st, p) {
+        Some("Nat.le" | "Int.le" | "Int.lt" | "False") => true,
+        Some("Eq") => eq_at(st, p).is_some_and(|(_, [ty, ..])| is_number(st, ty)),
         _ => false,
     }
 }
 
 /// The conditions that decide the comparisons in a premise.
-fn comparisons(p: &Tm, out: &mut Vec<Tm>) {
-    if let Tm::Pi { domain, body } = p
-        && **body == konst("False")
-    {
-        return comparisons(domain, out);
+fn comparisons(st: &mut Store, p: Tm, out: &mut Vec<Tm>) {
+    if let Some(p) = negation(st, p) {
+        return comparisons(st, p, out);
     }
-    match spine(p) {
-        Some(("And" | "Or", _, args)) => args.iter().for_each(|a| comparisons(a, out)),
-        Some(("Nat.le", _, args)) if args.len() == 2 => {
-            out.push(apps(konst("Nat.ble"), [args[0].clone(), args[1].clone()]))
-        }
-        Some(("Eq", _, args)) if args.len() == 3 && *args[0] == konst("Nat") => {
-            out.push(apps(konst("Nat.beq"), [args[1].clone(), args[2].clone()]))
-        }
+    let Some((name, _, args)) = spine(st, p) else {
+        return;
+    };
+    match (name, args.as_slice()) {
+        ("And" | "Or", _) => args.iter().for_each(|a| comparisons(st, *a, out)),
+        ("Nat.le", &[x, y]) => out.push(tm!(st, ["Nat.ble" x y])),
+        ("Eq", &[ty, x, y]) if is_const(st, ty, "Nat") => out.push(tm!(st, ["Nat.beq" x y])),
         _ => {}
     }
 }
 
 /// `d = true` or `d = false`.
-fn decided(p: &Tm) -> Option<(&Tm, bool)> {
-    let ("Eq", _, args) = spine(p)? else {
-        return None;
-    };
-    match args.as_slice() {
-        [_, d, Tm::Const { name, .. }] if name == "Bool.true" => Some((d, true)),
-        [_, d, Tm::Const { name, .. }] if name == "Bool.false" => Some((d, false)),
-        _ => None,
-    }
+fn decided(st: &Store, p: Tm) -> Option<(Tm, bool)> {
+    let (_, [_, d, value]) = eq_at(st, p)?;
+    Some((d, bool_value(st, value)?))
+}
+
+/// The deciders whose lemmas [`compared`] uses.
+const DECIDERS: [&str; 2] = ["Nat.ble", "Nat.beq"];
+
+/// Whether the condition `d` is a comparison that [`compared`] reads.
+fn compares(st: &Store, d: Tm) -> bool {
+    head_const(st, d).is_some_and(|name| DECIDERS.contains(&name)) && arity(st, d) == 2
 }
 
 /// The comparison that the condition `d` decides, by the lemmas of its
 /// decider: the decider, its operands and the proposition.
-fn compared(d: &Tm) -> Option<(&str, &Tm, &Tm, Tm)> {
-    let (name, _, args) = spine(d)?;
+fn compared(st: &mut Store, d: Tm) -> Option<(&'static str, Tm, Tm, Tm)> {
+    let (name, _, args) = spine(st, d)?;
+    let name = DECIDERS.into_iter().find(|decider| *decider == name)?;
     let &[x, y] = args.as_slice() else {
         return None;
     };
     let q = match name {
-        "Nat.ble" => c::tree::nat_le(x.clone(), y.clone()),
-        "Nat.beq" => eq(konst("Nat"), x.clone(), y.clone()),
-        _ => return None,
+        "Nat.ble" => tm!(st, ["Nat.le" x y]),
+        _ => tm!(st, ["Eq" @[1] ["Nat"] x y]),
     };
     Some((name, x, y, q))
 }
 
 // ---- proofs ----
 
-fn ex_falso(goal: &Tm, h: Tm) -> Tm {
-    apps(c::tree::c("False.elim", &[0]), [goal.clone(), h])
+fn eq(st: &mut Store, ty: Tm, x: Tm, y: Tm) -> Tm {
+    tm!(st, ["Eq" @[1] ty x y])
+}
+
+fn falsehood(st: &mut Store) -> Tm {
+    konst(st, "False")
+}
+
+/// `!p`, which is `p -> False`.
+fn not(st: &mut Store, p: Tm) -> Tm {
+    tm!(st, [pi p ["False"]])
+}
+
+fn ex_falso(st: &mut Store, goal: Tm, h: Tm) -> Tm {
+    tm!(st, ["False.elim" @[0] goal h])
 }
 
 /// `goal` by the value of the condition `d`, from a proof where it is false
 /// and one where it is true.
-pub(super) fn by_value(d: &Tm, goal: &Tm, no: Tm, yes: Tm) -> Tm {
-    let bool_ty = c::tree::bool_ty;
-    let same = eq(bool_ty(), shift(d, 1), Tm::Bound { i: 0 });
-    let motive = lam(bool_ty(), pi(same, shift(goal, 2)));
-    let refl = apps(c::tree::c("Eq.refl", &[1]), [bool_ty(), d.clone()]);
-    apps(
-        c::tree::c("Bool.rec", &[0]),
-        [motive, no, yes, d.clone(), refl],
-    )
+pub(super) fn by_value(st: &mut Store, d: Tm, goal: Tm, no: Tm, yes: Tm) -> Tm {
+    let motive = tm!(st, [fun ["Bool"] [pi ["Eq" @[1] ["Bool"] d {0}] goal]]);
+    tm!(st, ["Bool.rec" @[0] motive no yes d ["Eq.refl" @[1] ["Bool"] d]])
 }
 
-/// `y = x` from `h : x = y`.
-fn symm(ty: &Tm, x: &Tm, y: &Tm, h: &Tm) -> Tm {
-    let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
-    let body = eq(shift(ty, 2), Tm::Bound { i: 1 }, shift(x, 2));
-    forward(ty, x, y, h, body, refl)
+/// The right side of `e`, an equation between propositions, from `proof` of
+/// its left side.
+fn whole(st: &mut Store, e: Equation, proof: Tm) -> Tm {
+    let body = mk::bound(st, 1);
+    e.along().forward(st, body, proof)
 }
 
-/// `body` from `h : call` and `e : call = body`.
-fn along(h: &Tm, call: &Tm, body: &Tm, e: &Tm) -> Tm {
-    let sort = Tm::Sort { u: 0 };
-    forward(&sort, call, body, e, Tm::Bound { i: 1 }, h.clone())
-}
-
-/// `call` from `p : body` and `e : call = body`.
-fn back_along(call: &Tm, body: &Tm, e: &Tm, p: Tm) -> Tm {
-    let sort = Tm::Sort { u: 0 };
-    along(&p, body, call, &symm(&sort, call, body, e))
+/// The left side of `e`, from `proof` of its right side.
+fn whole_back(st: &mut Store, e: Equation, proof: Tm) -> Tm {
+    let body = mk::bound(st, 1);
+    e.along().transport(st, body, proof)
 }

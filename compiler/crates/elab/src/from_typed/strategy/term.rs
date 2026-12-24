@@ -5,17 +5,17 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::tree::{apps, eq, lam, pi, var};
-use proverb_store::terms::Store;
-use proverb_syntax::hash::FastMap;
+use proverb_core::chapter13::terms::{Terms, View, instantiate, map_free, mk, shift, subst};
+use proverb_store::fx::FxMap;
+use proverb_store::terms::{Store, Sym};
 
-use c::TmTree as Tm;
-
-use super::super::binding;
-use super::super::holes::{instantiate, map_free, shift};
-use super::super::opening::{self, Constructors};
-use super::super::search::{beta_head, forward, has_type, prop, spine, transport};
+use super::super::opening::Constructors;
+use super::super::term::{
+    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, occurs,
+    spine, tm, under,
+};
 use super::Equation;
+use super::facts::{has_type, prop};
 
 pub(super) type Context = Vec<(String, c::LogicalTy)>;
 
@@ -25,10 +25,11 @@ pub(super) type Context = Vec<(String, c::LogicalTy)>;
 const HELD: &str = "$held";
 
 /// How a term is written.
+#[derive(Clone, Copy)]
 pub(super) enum Form {
-    Local(String),
+    Local(Sym),
     Bound(u32),
-    Number(String),
+    Number(Sym),
     /// A constant at its type arguments, which are not written.
     Name(Tm),
     Call(Tm, Tm),
@@ -37,6 +38,16 @@ pub(super) enum Form {
     Both(Tm, Tm),
     Forall(Tm, Tm),
     Unlisted,
+}
+
+/// A parameter of a lemma or a quantified fact, as the variable that stands
+/// for it.
+#[derive(Clone, Copy)]
+pub(super) struct Binder {
+    pub var: Tm,
+    pub ty: Tm,
+    /// It is a proof.
+    pub premise: bool,
 }
 
 /// What the parameters of a constant are.
@@ -53,68 +64,69 @@ struct Params {
     any: Vec<bool>,
 }
 
-/// The kernel's questions as a run asks them.
+/// The kernel's questions as a run asks them, and the answers that hold
+/// wherever they are asked.
 pub(super) struct Logic<'a, 'p> {
     pub k: &'a c::kernel::Kernel<'p>,
     pub st: &'a mut Store,
-    params: FastMap<String, Rc<Params>>,
-}
-
-pub(super) fn konst(name: &str) -> Tm {
-    c::tree::c(name, &[])
-}
-
-pub(super) fn boolean(b: bool) -> Tm {
-    konst(if b { "Bool.true" } else { "Bool.false" })
-}
-
-/// `t = value`, for a condition `t`.
-pub(super) fn is(t: &Tm, value: bool) -> Tm {
-    eq(c::tree::bool_ty(), t.clone(), boolean(value))
+    params: FxMap<Sym, Rc<Params>>,
+    /// Those of each type `T` asked for, by `T` or by `T.rec`.
+    constructors: FxMap<Sym, Option<Rc<Constructors>>>,
+    /// [`Self::written`] of the terms asked for.
+    written: FxMap<Tm, Tm>,
+    settled: FxMap<Tm, Tm>,
+    sizes: FxMap<Tm, u64>,
 }
 
 /// No binder around `t` is mentioned in it.
-pub(super) fn closed(t: &Tm) -> bool {
-    let mut mentions = false;
-    let seen = binding::visit(t, 0, &mut |u, depth| {
-        mentions |= matches!(u, Tm::Bound { i } if *i >= depth);
-        mentions
-    });
-    seen.is_some() && !mentions
+pub(super) fn closed(st: &Store, t: Tm) -> bool {
+    let info = st.info(t.0);
+    info.closed() && !info.has_now()
 }
 
-/// How many nodes `t` has.
-pub(super) fn size(t: &Tm) -> u64 {
-    let mut n = 0;
-    let _ = binding::visit(t, 0, &mut |_, _| {
-        n += 1;
-        false
-    });
-    n
+/// `t` applied to `args`.
+pub(super) fn apps(st: &mut Store, t: Tm, args: &[Tm]) -> Tm {
+    mk::apps(st, t, args.iter().copied())
 }
 
-/// What is called in `t`, and with how many arguments.
-pub(super) fn head(mut t: &Tm) -> (&Tm, usize) {
+/// `t` with each variable of `set` replaced by its value there.
+pub(super) fn replaced(st: &mut Store, t: Tm, set: &[(Tm, Tm)]) -> Tm {
+    let of = |(x, v): &(Tm, Tm)| match st.tm_view(*x) {
+        View::Var { x } => Some((x, *v)),
+        _ => None,
+    };
+    let set: Vec<(Sym, Tm)> = set.iter().filter_map(of).collect();
+    subst(st, t, &set)
+}
+
+/// How many arguments `t` is applied to.
+pub(super) fn arity(st: &Store, mut t: Tm) -> usize {
     let mut n = 0;
-    while let Tm::App { f, .. } = t {
+    while let Some((f, _)) = app(st, t) {
         t = f;
         n += 1;
     }
-    (t, n)
+    n
+}
+
+pub(super) fn arguments(st: &Store, t: Tm) -> Vec<Tm> {
+    mk::spine(st, t).1
 }
 
 /// `if c { yes } else { no }` as `logic.if` writes it, by its parts: the
 /// condition, and the branches under what the condition is there.
-pub(super) fn conditional(t: &Tm) -> Option<(&Tm, &Tm, &Tm)> {
-    if !matches!(head(t), (Tm::Const { name, .. }, 5) if name == "Bool.rec") {
+pub(super) fn conditional(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
+    // `Bool.rec motive no yes c same`
+    let (t, _) = app(st, t)?;
+    let (t, c) = app(st, t)?;
+    let (t, yes) = app(st, t)?;
+    let (t, no) = app(st, t)?;
+    let (rec, _) = app(st, t)?;
+    if mk::as_const(st, rec)? != "Bool.rec" {
         return None;
     }
-    let (_, _, args) = spine(t)?;
-    let &[_, no, yes, c, _] = args.as_slice() else {
-        return None;
-    };
-    match (yes, no) {
-        (Tm::Lam { body: yes, .. }, Tm::Lam { body: no, .. }) => Some((c, yes, no)),
+    match (st.tm_view(yes), st.tm_view(no)) {
+        (View::Lam { body: yes, .. }, View::Lam { body: no, .. }) => Some((c, yes, no)),
         _ => None,
     }
 }
@@ -124,141 +136,169 @@ impl<'a, 'p> Logic<'a, 'p> {
         Self {
             k,
             st,
-            params: FastMap::default(),
+            params: FxMap::default(),
+            constructors: FxMap::default(),
+            written: FxMap::default(),
+            settled: FxMap::default(),
+            sizes: FxMap::default(),
         }
     }
 
-    pub fn constructors(&self, ty: &str) -> Option<Constructors> {
-        self.k.inductive(ty).map(Constructors::of_inductive)
+    /// The constructors of the type `T`, where `name` is `T` or `T.rec`.
+    pub fn constructors(&mut self, name: Sym) -> Option<Rc<Constructors>> {
+        if let Some(known) = self.constructors.get(&name) {
+            return known.clone();
+        }
+        let ty = self.st.name(name);
+        let of = self.k.inductive(ty.strip_suffix(".rec").unwrap_or(ty));
+        let of = of.map(|of| Rc::new(Constructors::of_inductive(of)));
+        self.constructors.insert(name, of.clone());
+        of
+    }
+
+    /// How many parts `t` has, each counted once.
+    pub fn size(&mut self, t: Tm) -> u64 {
+        if let Some(n) = self.sizes.get(&t) {
+            return *n;
+        }
+        let mut n = 0;
+        any(self.st, t, &mut |_| {
+            n += 1;
+            false
+        });
+        self.sizes.insert(t, n);
+        n
     }
 
     /// The type of `t`, and the universe that is in.
-    pub fn type_of(&mut self, l: &Context, t: &Tm) -> Option<(Tm, u32)> {
-        let t = c::tree::id(self.st, t);
-        let (ty, level) = self.k.type_of(self.st, l, &t)?;
-        Some((c::tree::tree(self.st, ty), level))
+    pub fn type_of(&mut self, l: &Context, t: Tm) -> Option<(Tm, u32)> {
+        self.k.type_of(self.st, l, &t)
     }
 
-    pub fn has_type(&mut self, l: &Context, t: &Tm, ty: &Tm) -> bool {
-        let ty = prop(self.st, ty);
-        has_type(self.k, self.st, l, t, &ty)
+    pub fn has_type(&mut self, l: &Context, t: Tm, ty: Tm) -> bool {
+        has_type(self.k, self.st, l, t, &prop(ty))
     }
 
-    pub fn is_prop(&mut self, l: &Context, p: &Tm) -> bool {
-        match p {
-            Tm::IsBool { .. } => return true,
-            Tm::Sort { .. } => return false,
+    pub fn is_prop(&mut self, l: &Context, p: Tm) -> bool {
+        match self.st.tm_view(p) {
+            View::IsBool { .. } => return true,
+            View::Sort { .. } => return false,
             _ => {}
         }
-        match spine(p) {
-            Some(("And" | "Or" | "Eq" | "False" | "True" | "Nat.le", _, _)) => true,
-            Some(("Nat" | "Bool" | "Int", _, _)) => false,
-            _ => self.has_type(l, p, &Tm::Sort { u: 0 }),
+        match head_const(self.st, p) {
+            Some("And" | "Or" | "Eq" | "False" | "True" | "Nat.le") => true,
+            Some("Nat" | "Bool" | "Int") => false,
+            _ => {
+                let sort = mk::sort(self.st, 0);
+                self.has_type(l, p, sort)
+            }
         }
     }
 
-    fn params(&mut self, constant: &Tm) -> Rc<Params> {
-        let Tm::Const { name, .. } = constant else {
-            unreachable!("the head of a call of a constant")
-        };
-        if let Some(p) = self.params.get(name) {
+    /// The parameters of `f`, a constant called `name`.
+    fn params(&mut self, f: Tm, name: Sym) -> Rc<Params> {
+        if let Some(p) = self.params.get(&name) {
             return p.clone();
         }
         let mut l = vec![];
+        let mut vars: Vec<Tm> = vec![];
         let mut params = Params {
             hidden: 0,
             proofs: vec![],
             names: vec![],
             any: vec![],
         };
-        let mut ty = self.type_of(&l, constant).map(|(ty, _)| ty);
-        while let Some(Tm::Pi { domain, body }) = ty {
-            let witness = spine(&domain).is_some_and(|(h, _, _)| h.ends_with(".interface"));
-            let of_types = matches!(*domain, Tm::Sort { u } if u > 0);
+        let mut ty = self.type_of(&l, f).map(|(ty, _)| ty);
+        while let Some(View::Pi { domain, body }) = ty.map(|ty| self.st.tm_view(ty)) {
+            let witness = head_const(self.st, domain).is_some_and(|h| h.ends_with(".interface"));
+            let of_types = matches!(self.st.tm_view(domain), View::Sort { u } if u > 0);
             if params.hidden == l.len() && (witness || of_types) {
                 params.hidden += 1;
             }
-            params.proofs.push(self.is_prop(&l, &domain));
-            let names = (0..l.len()).filter(|i| domain.any_var(&|x| x == l[*i].0));
+            params.proofs.push(self.is_prop(&l, domain));
+            let names = (0..vars.len()).filter(|i| occurs(self.st, vars[*i], domain));
             params.names.push(names.collect());
-            params.any.push(matches!(head(&domain).0, Tm::Var { .. }));
+            let of = head(self.st, domain);
+            params
+                .any
+                .push(matches!(self.st.tm_view(of), View::Var { .. }));
             let x = format!("$param{}", l.len());
-            ty = Some(instantiate(&body, &var(&x)));
-            l.push((x, prop(self.st, &domain)));
+            let var = mk::var(self.st, &x);
+            ty = Some(instantiate(self.st, body, var));
+            l.push((x, prop(domain)));
+            vars.push(var);
         }
         let params = Rc::new(params);
-        self.params.insert(name.clone(), params.clone());
+        self.params.insert(name, params.clone());
         params
     }
 
-    pub fn form(&mut self, t: &Tm) -> Form {
-        let branch = |b: &Tm| instantiate(b, &var(HELD));
-        match t {
-            Tm::Var { x } => return Form::Local(x.clone()),
-            Tm::Bound { i } => return Form::Bound(*i),
-            Tm::Nat { n } => return Form::Number(n.clone()),
-            Tm::Const { .. } => return Form::Name(t.clone()),
-            Tm::Pi { domain, body } => return Form::Forall((**domain).clone(), (**body).clone()),
-            Tm::IsBool { t, value } => return Form::Same((**t).clone(), boolean(*value)),
+    pub fn form(&mut self, t: Tm) -> Form {
+        match self.st.tm_view(t) {
+            View::Var { x } => return Form::Local(x),
+            View::Bound { i } => return Form::Bound(i),
+            View::Nat { n } => return Form::Number(n),
+            View::Const { .. } => return Form::Name(t),
+            View::Pi { domain, body } => return Form::Forall(domain, body),
+            View::IsBool { t, value } => return Form::Same(t, bool_const(self.st, value)),
             _ => {}
         }
-        if let Some((c, yes, no)) = conditional(t) {
-            return Form::If(c.clone(), branch(yes), branch(no));
+        if let Some((c, yes, no)) = conditional(self.st, t) {
+            let held = mk::var(self.st, HELD);
+            let [yes, no] = [yes, no].map(|b| instantiate(self.st, b, held));
+            return Form::If(c, yes, no);
         }
-        let Tm::App { f, a } = t else {
+        let Some((f, a)) = app(self.st, t) else {
             return Form::Unlisted;
         };
-        let Some((name, levels, args)) = spine(t) else {
-            let mut head = &**f;
-            while let Tm::App { f, .. } = head {
-                head = f;
-            }
-            return match head {
-                Tm::Var { .. } | Tm::Bound { .. } => Form::Call((**f).clone(), (**a).clone()),
-                _ => Form::Unlisted,
-            };
+        let (of, args) = mk::spine(self.st, t);
+        let name = match self.st.tm_view(of) {
+            View::Const { name, .. } => name,
+            View::Var { .. } | View::Bound { .. } => return Form::Call(f, a),
+            _ => return Form::Unlisted,
         };
-        match (name, args.as_slice()) {
-            ("Eq", &[_, a, b]) => return Form::Same(a.clone(), b.clone()),
-            ("And", &[p, q]) => return Form::Both(p.clone(), q.clone()),
-            _ if name.ends_with(".rec") || name.starts_with("PSigma") => return Form::Unlisted,
+        match (self.st.name(name), args.as_slice()) {
+            ("Eq", &[_, a, b]) => return Form::Same(a, b),
+            ("And", &[p, q]) => return Form::Both(p, q),
+            (name, _) if name.ends_with(".rec") || name.starts_with("PSigma") => {
+                return Form::Unlisted;
+            }
             _ => {}
         }
-        if args.len() <= self.params(&c::tree::c(name, levels)).hidden {
-            return Form::Name(t.clone());
+        if args.len() <= self.params(of, name).hidden {
+            return Form::Name(t);
         }
-        Form::Call((**f).clone(), (**a).clone())
+        Form::Call(f, a)
     }
 
     /// The term written in this form; none where its parts have no type
     /// that the form needs.
     pub fn build(&mut self, l: &Context, form: Form) -> Option<Tm> {
         Some(match form {
-            Form::Local(x) => var(&x),
-            Form::Bound(i) => Tm::Bound { i },
-            Form::Number(n) => Tm::Nat { n },
+            Form::Local(x) => self.st.tm(View::Var { x }),
+            Form::Bound(i) => mk::bound(self.st, i),
+            Form::Number(n) => self.st.tm(View::Nat { n }),
             Form::Name(t) => t,
-            Form::Call(f, a) => c::tree::app(f, a),
+            Form::Call(f, a) => mk::app(self.st, f, a),
             Form::Same(a, b) => {
-                let (ty, level) = self.type_of(l, &a)?;
-                apps(c::tree::c("Eq", &[level]), [ty, a, b])
+                let (ty, level) = self.type_of(l, a)?;
+                tm!(self.st, ["Eq" @[level] ty a b])
             }
-            Form::Both(p, q) => apps(konst("And"), [p, q]),
-            Form::Forall(a, p) => pi(a, p),
+            Form::Both(p, q) => tm!(self.st, ["And" p q]),
+            Form::Forall(a, p) => mk::pi(self.st, a, p),
             Form::If(c, yes, no) => {
-                let (ty, level) = self.type_of(l, &yes)?;
-                let branch = |holds, body: &Tm| {
-                    let fact = Tm::IsBool {
-                        t: Box::new(c.clone()),
-                        value: holds,
-                    };
-                    Some(lam(fact, binding::var(shift(body, 1), HELD)?))
+                let (ty, level) = self.type_of(l, yes)?;
+                let st = &mut *self.st;
+                let mut branch = |holds, body: Tm| {
+                    let fact = mk::is_bool(st, c, holds);
+                    let body = shift(st, body, 1);
+                    let body = bind_var(st, body, HELD)?;
+                    Some(mk::lam(st, fact, body))
                 };
-                let same = eq(c::tree::bool_ty(), shift(&c, 1), Tm::Bound { i: 0 });
-                let motive = lam(c::tree::bool_ty(), pi(same, shift(&ty, 2)));
-                let refl = apps(c::tree::c("Eq.refl", &[1]), [c::tree::bool_ty(), c.clone()]);
-                let (no, yes) = (branch(false, &no)?, branch(true, &yes)?);
-                apps(c::tree::c("Bool.rec", &[level]), [motive, no, yes, c, refl])
+                let (no, yes) = (branch(false, no)?, branch(true, yes)?);
+                let (known, ty) = (shift(st, c, 1), shift(st, ty, 2));
+                let motive = tm!(st, [fun ["Bool"] [pi ["Eq" @[1] ["Bool"] known {0}] ty]]);
+                tm!(st, ["Bool.rec" @[level] motive no yes c ["Eq.refl" @[1] ["Bool"] c]])
             }
             Form::Unlisted => return None,
         })
@@ -266,59 +306,84 @@ impl<'a, 'p> Logic<'a, 'p> {
 
     /// Whether `t` and `u` are written alike. The proofs in them are not
     /// compared: any two of one proposition are the same (`logic.prop`).
-    pub fn alike(&mut self, t: &Tm, u: &Tm) -> bool {
-        let ((f, n), (g, m)) = (head(t), head(u));
-        if let (Tm::Const { name, .. }, Tm::Const { name: other, .. }) = (f, g) {
-            return n == m && name == other && (t == u || self.arguments_alike(f, n, t, u));
-        }
-        match (t, u) {
-            (Tm::App { f, a }, Tm::App { f: g, a: b }) => self.alike(f, g) && self.alike(a, b),
-            (Tm::Lam { domain, body }, Tm::Lam { domain: d, body: b })
-            | (Tm::Pi { domain, body }, Tm::Pi { domain: d, body: b }) => {
-                self.alike(domain, d) && self.alike(body, b)
-            }
-            (Tm::IsBool { .. }, _) | (_, Tm::IsBool { .. }) => {
-                let (t, u) = (plain(t), plain(u));
-                match (&t, &u) {
-                    (Tm::IsBool { .. }, _) | (_, Tm::IsBool { .. }) => false,
-                    _ => self.alike(&t, &u),
-                }
-            }
-            _ => t == u,
-        }
+    pub fn alike(&mut self, t: Tm, u: Tm) -> bool {
+        t == u || self.written(t) == self.written(u)
     }
 
-    /// Whether the calls `t` and `u` of the constant `f` have their `n`
-    /// arguments alike.
-    fn arguments_alike(&mut self, f: &Tm, n: usize, mut t: &Tm, mut u: &Tm) -> bool {
-        // the types that `===` and `if` are at follow from their parts
-        if let (Some((c, a, b)), Some((d, x, y))) = (conditional(t), conditional(u)) {
-            return self.alike(c, d) && self.alike(a, x) && self.alike(b, y);
+    /// `t` without what terms written alike may differ in, so that two of
+    /// them are one term here: the proofs in it, universe levels, and what
+    /// follows from its other parts, as the type an `===` or an `if` is at.
+    pub fn written(&mut self, t: Tm) -> Tm {
+        let view = self.st.tm_view(t);
+        match view {
+            View::App { .. } | View::Const { .. } => {}
+            View::Lam { .. } | View::Pi { .. } | View::IsBool { .. } => {}
+            _ => return t,
         }
-        let from = usize::from(matches!(f, Tm::Const { name, .. } if name == "Eq"));
-        for i in (from..n).rev() {
-            let (Tm::App { f: g, a }, Tm::App { f: h, a: b }) = (t, u) else {
-                unreachable!("calls with {n} arguments");
+        if let Some(u) = self.written.get(&t) {
+            return *u;
+        }
+        let u = match view {
+            View::App { .. } => self.written_call(t),
+            View::Const { name, .. } => {
+                let levels = self.st.list(&[]);
+                self.st.tm(View::Const { name, levels })
+            }
+            View::Lam { domain, body } => {
+                let (domain, body) = (self.written(domain), self.written(body));
+                mk::lam(self.st, domain, body)
+            }
+            View::Pi { domain, body } => {
+                let (domain, body) = (self.written(domain), self.written(body));
+                mk::pi(self.st, domain, body)
+            }
+            View::IsBool { t, value } => {
+                let p = bool_eq(self.st, t, value);
+                self.written(p)
+            }
+            _ => unreachable!("the forms above"),
+        };
+        self.written.insert(t, u);
+        u
+    }
+
+    fn written_call(&mut self, t: Tm) -> Tm {
+        if let Some((c, yes, no)) = conditional(self.st, t) {
+            let [c, yes, no] = [c, yes, no].map(|t| self.written(t));
+            return tm!(self.st, ["$if" c yes no]);
+        }
+        let (f, args) = mk::spine(self.st, t);
+        let mut params = None;
+        if let View::Const { name, .. } = self.st.tm_view(f) {
+            params = Some((self.params(f, name), self.st.name(name) == "Eq"));
+        }
+        let mut out = self.written(f);
+        for (i, a) in args.into_iter().enumerate() {
+            let left_out = params.as_ref().is_some_and(|(params, same)| {
+                params.proofs.get(i).is_some_and(|proof| *proof) || *same && i == 0
+            });
+            let a = match left_out {
+                true => konst(self.st, "$any"),
+                false => self.written(a),
             };
-            if !self.alike(a, b) && !self.is_proof(f, i) {
-                return false;
-            }
-            (t, u) = (g, h);
+            out = mk::app(self.st, out, a);
         }
-        true
+        out
     }
 
-    /// Whether the argument `i` of a call of the constant `f` is a proof.
-    pub fn is_proof(&mut self, f: &Tm, i: usize) -> bool {
-        self.params(f).proofs.get(i).is_some_and(|p| *p)
+    /// Whether the argument `i` of a call of `f` is a proof. Only a
+    /// constant's parameters are known.
+    pub fn is_proof(&mut self, f: Tm, i: usize) -> bool {
+        let View::Const { name, .. } = self.st.tm_view(f) else {
+            return false;
+        };
+        self.params(f, name).proofs.get(i).is_some_and(|p| *p)
     }
 
     /// Whether the last argument of the call `t` is a proof.
-    pub fn holds_proof(&mut self, t: &Tm) -> bool {
-        match head(t) {
-            (f @ Tm::Const { .. }, n @ 1..) => self.is_proof(f, n - 1),
-            _ => false,
-        }
+    pub fn holds_proof(&mut self, t: Tm) -> bool {
+        let n = arity(self.st, t);
+        n > 0 && self.is_proof(head(self.st, t), n - 1)
     }
 
     /// Whether `t` is `pattern` at values for the variables among `binders`
@@ -326,107 +391,109 @@ impl<'a, 'p> Logic<'a, 'p> {
     /// a term that differs in arguments that `pattern` fixes.
     pub fn matches(
         &mut self,
-        pattern: &Tm,
-        t: &Tm,
-        binders: &[(String, Tm, bool)],
+        pattern: Tm,
+        t: Tm,
+        binders: &[Binder],
         loose: bool,
-        set: &mut Vec<(String, Tm)>,
+        set: &mut Vec<(Tm, Tm)>,
     ) -> bool {
-        let variable = |x: &str| binders.iter().any(|(y, _, proof)| x == y && !proof);
-        if let Tm::Var { x } = pattern
-            && variable(x)
-        {
-            return match set.iter().find(|(y, _)| x == y) {
-                Some((_, v)) => {
-                    let v = v.clone();
-                    self.alike(&v, t)
-                }
+        if binders.iter().any(|b| b.var == pattern && !b.premise) {
+            return match set.iter().find(|(x, _)| *x == pattern) {
+                Some(&(_, v)) => self.alike(v, t),
                 None => {
-                    set.push((x.clone(), t.clone()));
+                    set.push((pattern, t));
                     true
                 }
             };
         }
-        match (pattern, t) {
-            (Tm::App { f, a }, Tm::App { f: g, a: b }) => {
-                if !self.matches(f, g, binders, loose, set) {
-                    return false;
-                }
-                // two proofs of one proposition are the same
-                if self.holds_proof(pattern) || self.matches(a, b, binders, loose, set) {
-                    return true;
-                }
-                let found = |x: &str| set.iter().any(|(y, _)| x == y);
-                loose && !a.any_var(&|x| variable(x) && !found(x))
-            }
-            _ => self.alike(pattern, t),
+        let (Some((f, a)), Some((g, b))) = (app(self.st, pattern), app(self.st, t)) else {
+            return self.alike(pattern, t);
+        };
+        if !self.matches(f, g, binders, loose, set) {
+            return false;
         }
+        // two proofs of one proposition are the same
+        if self.holds_proof(pattern) || self.matches(a, b, binders, loose, set) {
+            return true;
+        }
+        let found = |x: Tm| set.iter().any(|(y, _)| x == *y);
+        let missing = |b: &Binder| !b.premise && !found(b.var) && occurs(self.st, b.var, a);
+        loose && !binders.iter().any(missing)
     }
 
     /// The first part of `t`, outermost and then leftmost, that `f` gives
-    /// something for.
+    /// something for. It is asked once for each.
     pub fn first<T>(
         &mut self,
-        t: &Tm,
-        f: &mut dyn FnMut(&mut Self, &Tm) -> Option<T>,
+        t: Tm,
+        f: &mut dyn FnMut(&mut Self, Tm) -> Option<T>,
     ) -> Option<T> {
+        self.first_in(t, &mut FxMap::default(), f)
+    }
+
+    fn first_in<T>(
+        &mut self,
+        t: Tm,
+        seen: &mut FxMap<Tm, ()>,
+        f: &mut dyn FnMut(&mut Self, Tm) -> Option<T>,
+    ) -> Option<T> {
+        if seen.insert(t, ()).is_some() {
+            return None;
+        }
         if let Some(found) = f(self, t) {
             return Some(found);
         }
-        if let Some((c, yes, no)) = conditional(t) {
-            return self
-                .first(c, f)
-                .or_else(|| self.first(yes, f))
-                .or_else(|| self.first(no, f));
+        let parts = self.parts(t);
+        parts.into_iter().find_map(|t| self.first_in(t, seen, f))
+    }
+
+    /// The parts of `t` that are read, in order.
+    fn parts(&mut self, t: Tm) -> Vec<Tm> {
+        if let Some((c, yes, no)) = conditional(self.st, t) {
+            return vec![c, yes, no];
         }
-        if let Some((name, _, args)) = spine(t)
-            && let Some(ty) = name.strip_suffix(".rec")
-            && let Some(of) = self.constructors(ty)
+        if let (of, args) = mk::spine(self.st, t)
+            && let View::Const { name, .. } = self.st.tm_view(of)
+            && self.st.name(name).ends_with(".rec")
+            && let Some(of) = self.constructors(name)
         {
             // a `match`: what it is on, then its arms
             let arms = of.params + 1;
             let on = arms + of.each.len();
-            let parts = args.get(on..).into_iter().flatten();
-            let parts = parts.chain(args.get(arms..on).into_iter().flatten());
-            return parts.copied().find_map(|t| self.first(t, f));
+            let mut parts = args.get(on..).unwrap_or_default().to_vec();
+            parts.extend(args.get(arms..on).unwrap_or_default());
+            return parts;
         }
-        match t {
-            Tm::App { f: g, a } => {
-                // the calls in `g(a, b)` are `g(a, b)` and `g(a)`, and then
-                // those of the arguments
-                self.first(g, f).or_else(|| self.first(a, f))
-            }
-            Tm::Pi { domain, body } | Tm::Lam { domain, body } => {
-                self.first(domain, f).or_else(|| self.first(body, f))
-            }
-            Tm::IsBool { t, .. } | Tm::Field { t, .. } => self.first(t, f),
-            _ => None,
+        match self.st.tm_view(t) {
+            // the calls in `g(a, b)` are `g(a, b)` and `g(a)`, and then
+            // those of the arguments
+            View::App { f, a } => vec![f, a],
+            View::Pi { domain, body } | View::Lam { domain, body } => vec![domain, body],
+            View::IsBool { t, .. } | View::Field { t, .. } => vec![t],
+            _ => vec![],
         }
     }
 
     /// `t`, a term in `l`, with each `left` of `e` replaced by its `right`,
     /// or none where there is no `left` in it.
-    pub fn rewrite(&mut self, l: &Context, t: &Tm, e: &Equation) -> Option<Rewrite> {
+    pub fn rewrite(&mut self, l: &Context, t: Tm, e: &Equation) -> Option<Rewrite> {
         self.replaced(l, t, e, false)
     }
 
     /// `t` with each `if` on the condition of `known`, which says what it
     /// is, replaced by the branch it takes. Elsewhere the condition stays:
     /// a branch may hold a proof from what it knows.
-    pub fn decide(&mut self, l: &Context, t: &Tm, known: &Equation) -> Option<Rewrite> {
+    pub fn decide(&mut self, l: &Context, t: Tm, known: &Equation) -> Option<Rewrite> {
         self.replaced(l, t, known, true)
     }
 
-    fn replaced(&mut self, l: &Context, t: &Tm, e: &Equation, ifs: bool) -> Option<Rewrite> {
-        let mut l = Cow::Borrowed(l);
-        let mut replacing = Replacing {
-            logic: self,
-            e,
-            ifs,
-        };
-        let r = Rewrite::of(replacing.term(&mut l, t).ok()??, e)?;
+    fn replaced(&mut self, l: &Context, t: Tm, e: &Equation, ifs: bool) -> Option<Rewrite> {
+        let open = Replacing::new(self, e, ifs)
+            .term(&mut Cow::Borrowed(l), t)
+            .ok()??;
+        let r = Rewrite::of(self.st, open, e)?;
         Some(Rewrite {
-            result: self.settle(&r.result),
+            result: self.settle(r.result),
             ..r
         })
     }
@@ -436,77 +503,84 @@ impl<'a, 'p> Logic<'a, 'p> {
     pub fn rewrite_argument(
         &mut self,
         l: &Context,
-        (f, args): (&Tm, &[&Tm]),
+        (f, args): (Tm, &[Tm]),
         i: usize,
         e: &Equation,
     ) -> Option<Rewrite> {
-        let mut l = Cow::Borrowed(l);
-        let params = matches!(f, Tm::Const { .. }).then(|| self.params(f));
-        let mut replacing = Replacing {
-            logic: self,
-            e,
-            ifs: false,
-        };
-        let open = replacing.arguments(&mut l, (f, params), None, args, Some(i));
-        Rewrite::of(open.ok()??, e)
+        let params = self.params_of(f);
+        let open = Replacing::new(self, e, false)
+            .arguments(&mut Cow::Borrowed(l), (f, params), None, args, Some(i))
+            .ok()??;
+        Rewrite::of(self.st, open, e)
+    }
+
+    fn params_of(&mut self, f: Tm) -> Option<Rc<Params>> {
+        match self.st.tm_view(f) {
+            View::Const { name, .. } => Some(self.params(f, name)),
+            _ => None,
+        }
     }
 
     /// `t` with each `if` and `match` on a known constructor taken, and
     /// what a `let` or a parameter stands for put in its place: how it is
     /// written after evaluation.
-    pub fn settle(&mut self, t: &Tm) -> Tm {
-        let go = |s: &mut Self, t: &Tm| Box::new(s.settle(t));
-        match t {
-            Tm::LetE { value, body, .. } => self.settle(&instantiate(body, value)),
-            Tm::App { .. } => {
-                let t = beta_head(t.clone());
-                if matches!(t, Tm::LetE { .. }) {
-                    return self.settle(&t);
-                }
-                if let Some(("Bool.rec", _, args)) = spine(&t)
-                    && args.len() > 3
-                    && let Tm::Const { name, .. } = args[3]
-                {
-                    let arm = if name == "Bool.true" {
-                        args[2]
-                    } else {
-                        args[1]
-                    };
-                    let arm = apps(arm.clone(), args[4..].iter().map(|a| (*a).clone()));
-                    return self.settle(&arm);
-                }
-                let (k, taken) = (self.k, &t);
-                let arm = opening::iota(
-                    &mut |ty| k.inductive(ty).map(Constructors::of_inductive),
-                    taken,
-                );
-                match (arm, t) {
-                    (Some(arm), _) => self.settle(&arm),
-                    (None, Tm::App { f, a }) => Tm::App {
-                        f: go(self, &f),
-                        a: go(self, &a),
-                    },
-                    (None, t) => self.settle(&t),
-                }
-            }
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: go(self, domain),
-                body: go(self, body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: go(self, domain),
-                body: go(self, body),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: go(self, t),
-                value: *value,
-            },
-            _ => t.clone(),
+    pub fn settle(&mut self, t: Tm) -> Tm {
+        let view = self.st.tm_view(t);
+        match view {
+            View::LetE { .. } | View::App { .. } => {}
+            View::Lam { .. } | View::Pi { .. } | View::IsBool { .. } => {}
+            _ => return t,
         }
+        if let Some(u) = self.settled.get(&t) {
+            return *u;
+        }
+        let u = match view {
+            View::LetE { value, body, .. } => {
+                let t = instantiate(self.st, body, value);
+                self.settle(t)
+            }
+            View::App { .. } => self.settled_call(t),
+            View::Lam { domain, body } => {
+                let (domain, body) = (self.settle(domain), self.settle(body));
+                mk::lam(self.st, domain, body)
+            }
+            View::Pi { domain, body } => {
+                let (domain, body) = (self.settle(domain), self.settle(body));
+                mk::pi(self.st, domain, body)
+            }
+            View::IsBool { t, value } => {
+                let t = self.settle(t);
+                mk::is_bool(self.st, t, value)
+            }
+            _ => unreachable!("the forms above"),
+        };
+        self.settled.insert(t, u);
+        u
+    }
+
+    fn settled_call(&mut self, t: Tm) -> Tm {
+        let t = beta_head(self.st, t);
+        let Some((f, a)) = app(self.st, t) else {
+            return self.settle(t);
+        };
+        if let Some(("Bool.rec", _, args)) = spine(self.st, t)
+            && let [_, no, yes, value, rest @ ..] = args.as_slice()
+            && let Some(value) = mk::as_const(self.st, *value)
+        {
+            let arm = if value == "Bool.true" { *yes } else { *no };
+            let arm = apps(self.st, arm, rest);
+            return self.settle(arm);
+        }
+        if let Some(arm) = self.iota(t) {
+            return self.settle(arm);
+        }
+        let (f, a) = (self.settle(f), self.settle(a));
+        mk::app(self.st, f, a)
     }
 }
 
 /// A term with `left` of an equation `left = right` replaced by `right`.
+#[derive(Clone, Copy)]
 pub(super) struct Rewrite {
     pub result: Tm,
     /// The term as a function of what stands for `left`, a `b` (index 1),
@@ -516,14 +590,11 @@ pub(super) struct Rewrite {
 
 impl Rewrite {
     /// The rewrite by `e` to `open`, a term over [`VALUE`] and [`EQUAL`].
-    fn of(open: Tm, e: &Equation) -> Option<Self> {
-        let sides = [
-            (VALUE.to_string(), e.right.clone()),
-            (EQUAL.to_string(), e.proof.clone()),
-        ];
+    fn of(st: &mut Store, open: Tm, e: &Equation) -> Option<Self> {
+        let sides = [(st.sym(VALUE), e.right), (st.sym(EQUAL), e.proof)];
         Some(Self {
-            result: open.subst(&sides),
-            motive: motive(open)?,
+            result: subst(st, open, &sides),
+            motive: motive(st, open)?,
         })
     }
 
@@ -537,28 +608,29 @@ impl Rewrite {
     }
 
     /// A proof of the result from `proof`, one of the term.
-    pub fn forward(self, e: &Equation, proof: Tm) -> Tm {
-        forward(&e.ty, &e.left, &e.right, &e.proof, self.motive, proof)
+    pub fn forward(self, st: &mut Store, e: &Equation, proof: Tm) -> Tm {
+        e.along().forward(st, self.motive, proof)
     }
 
     /// A proof of the term from `proof`, one of the result.
-    pub fn back(&self, e: &Equation, proof: Tm) -> Tm {
-        back(&self.motive, e, proof)
+    pub fn back(self, st: &mut Store, e: &Equation, proof: Tm) -> Tm {
+        back(st, self.motive, e, proof)
     }
 }
 
 /// A proof of `motive` at the left side of `e` from `proof`, one of it at
 /// the right side.
-fn back(motive: &Tm, e: &Equation, proof: Tm) -> Tm {
+fn back(st: &mut Store, motive: Tm, e: &Equation, proof: Tm) -> Tm {
     // along `right = b`, from which `left = b`
-    let (b, h) = (Tm::Bound { i: 1 }, Tm::Bound { i: 0 });
-    let same = eq(e.ty.clone(), e.left.clone(), Tm::Bound { i: 1 });
-    let same = forward(&e.ty, &e.right, &b, &h, same, e.proof.clone());
-    let motive = map_free(motive, 0, &|i, depth| match i {
-        0 => shift(&same, depth),
-        i => Tm::Bound { i: i + depth },
+    let (ty, left) = (e.ty, e.left);
+    let states = tm!(st, ["Eq" @[1] ty left {1}]);
+    let along = Along::new(ty, e.right, mk::bound(st, 1), mk::bound(st, 0));
+    let same = along.forward(st, states, e.proof);
+    let motive = map_free(st, motive, 0, &mut |st, i, depth| match i {
+        0 => shift(st, same, depth),
+        i => mk::bound(st, i + depth),
     });
-    transport(&e.ty, &e.left, &e.right, &e.proof, motive, proof)
+    e.along().transport(st, motive, proof)
 }
 
 /// The locals that stand for what `left` becomes, and for the proof of
@@ -567,8 +639,8 @@ const VALUE: &str = "$value";
 const EQUAL: &str = "$equal";
 
 /// `t` as a function of [`VALUE`] and [`EQUAL`].
-fn motive(t: Tm) -> Option<Tm> {
-    binding::under(t, &[VALUE.to_string(), EQUAL.to_string()])
+fn motive(st: &mut Store, t: Tm) -> Option<Tm> {
+    under(st, t, &[VALUE.to_string(), EQUAL.to_string()])
 }
 
 /// A term cannot be rewritten: a value in it has a type that would change.
@@ -585,99 +657,124 @@ struct Replacing<'s, 'a, 'p> {
     e: &'s Equation,
     /// Only the conditions of `if`s are replaced.
     ifs: bool,
+    /// `left` as [`Logic::written`].
+    left: Tm,
+    value: Tm,
+    equal: Tm,
+    /// [`Self::mentioned`] of the terms asked for.
+    mentions: FxMap<Tm, bool>,
 }
 
-impl Replacing<'_, '_, '_> {
+impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
+    fn new(logic: &'s mut Logic<'a, 'p>, e: &'s Equation, ifs: bool) -> Self {
+        Self {
+            left: logic.written(e.left),
+            value: mk::var(logic.st, VALUE),
+            equal: mk::var(logic.st, EQUAL),
+            logic,
+            e,
+            ifs,
+            mentions: FxMap::default(),
+        }
+    }
+
+    fn is_left(&mut self, t: Tm) -> bool {
+        self.logic.written(t) == self.left
+    }
+
+    /// Whether `t` itself is replaced, or the condition of the `if` it is.
+    fn found(&mut self, t: Tm) -> bool {
+        match self.ifs {
+            false => self.is_left(t),
+            true => conditional(self.logic.st, t).is_some_and(|(c, _, _)| self.is_left(c)),
+        }
+    }
+
+    /// Whether something in `t` would be replaced.
+    fn mentioned(&mut self, t: Tm) -> bool {
+        if let Some(known) = self.mentions.get(&t) {
+            return *known;
+        }
+        let mut mentions = self.found(t);
+        let mut parts = vec![];
+        self.logic.st.children(t.0, &mut |part| parts.push(part));
+        for part in parts {
+            mentions = mentions || self.mentioned(part.into());
+        }
+        self.mentions.insert(t, mentions);
+        mentions
+    }
+
     /// `t` with the replacements in it; none where there are none.
-    fn term(&mut self, l: &mut Cow<'_, Context>, t: &Tm) -> Result<Option<Tm>, Fixed> {
+    fn term(&mut self, l: &mut Cow<'_, Context>, t: Tm) -> Result<Option<Tm>, Fixed> {
+        if !self.mentioned(t) {
+            return Ok(None);
+        }
         if let Some(new) = self.whole(l, t)? {
             return Ok(Some(new));
         }
-        match t {
-            Tm::App { .. } => self.call(l, t),
-            Tm::Lam { domain, body } => Ok(self
-                .binder(l, domain, body)?
-                .map(|(domain, body)| lam(domain, body))),
-            Tm::Pi { domain, body } => Ok(self
-                .binder(l, domain, body)?
-                .map(|(domain, body)| pi(domain, body))),
-            Tm::IsBool { t, value } => Ok(self.term(l, t)?.map(|t| Tm::IsBool {
-                t: Box::new(t),
-                value: *value,
-            })),
-            Tm::Field { t, f } => Ok(self.term(l, t)?.map(|t| Tm::Field {
-                t: Box::new(t),
-                f: f.clone(),
-            })),
-            Tm::Model { t, r } => Ok(self.term(l, t)?.map(|t| Tm::Model {
-                t: Box::new(t),
-                r: r.clone(),
-            })),
-            _ if self.mentioned(t) => Err(Fixed),
-            _ => Ok(None),
+        match self.logic.st.tm_view(t) {
+            View::App { .. } => self.call(l, t),
+            View::Lam { domain, body } => {
+                let new = self.binder(l, domain, body)?;
+                Ok(new.map(|(domain, body)| mk::lam(self.logic.st, domain, body)))
+            }
+            View::Pi { domain, body } => {
+                let new = self.binder(l, domain, body)?;
+                Ok(new.map(|(domain, body)| mk::pi(self.logic.st, domain, body)))
+            }
+            View::IsBool { t, value } => {
+                let new = self.term(l, t)?;
+                Ok(new.map(|t| mk::is_bool(self.logic.st, t, value)))
+            }
+            View::Field { t, f } => {
+                let new = self.term(l, t)?;
+                Ok(new.map(|t| self.logic.st.tm(View::Field { t, f })))
+            }
+            View::Model { t, r } => {
+                let new = self.term(l, t)?;
+                Ok(new.map(|t| mk::model(self.logic.st, t, r)))
+            }
+            _ => Err(Fixed),
         }
     }
 
     /// What replaces `t` itself, if anything does.
-    fn whole(&mut self, l: &mut Cow<'_, Context>, t: &Tm) -> Result<Option<Tm>, Fixed> {
-        if !self.ifs {
-            return Ok(self.logic.alike(t, &self.e.left).then(|| var(VALUE)));
+    fn whole(&mut self, l: &mut Cow<'_, Context>, t: Tm) -> Result<Option<Tm>, Fixed> {
+        if !self.found(t) {
+            return Ok(None);
         }
-        let Some((c, _, _)) = conditional(t) else {
-            return Ok(None);
-        };
-        if !self.logic.alike(c, &self.e.left) {
-            return Ok(None);
+        if !self.ifs {
+            return Ok(Some(self.value));
         }
         // the branches, given the condition and what it is
-        let mut f = t;
-        for _ in 0..2 {
-            let Tm::App { f: g, .. } = f else {
-                unreachable!("an `if` is given its condition and what it is")
-            };
-            f = g;
-        }
-        let f = self.term(l, f)?.unwrap_or_else(|| f.clone());
-        Ok(Some(apps(f, [var(VALUE), var(EQUAL)])))
-    }
-
-    /// Whether something in `t` would be replaced.
-    fn mentioned(&mut self, t: &Tm) -> bool {
-        let mut found = false;
-        let seen = binding::visit(t, 0, &mut |u, _| {
-            found = found
-                || match self.ifs {
-                    false => self.logic.alike(u, &self.e.left),
-                    true => {
-                        conditional(u).is_some_and(|(c, _, _)| self.logic.alike(c, &self.e.left))
-                    }
-                };
-            found
-        });
-        found || seen.is_none()
+        let st = &*self.logic.st;
+        let given = app(st, t).and_then(|(f, _)| app(st, f));
+        let (f, _) = given.expect("an `if` is given its condition and what it is");
+        let f = self.term(l, f)?.unwrap_or(f);
+        Ok(Some(apps(self.logic.st, f, &[self.value, self.equal])))
     }
 
     /// The replacements in a call that is not itself replaced.
-    fn call(&mut self, l: &mut Cow<'_, Context>, t: &Tm) -> Result<Option<Tm>, Fixed> {
+    fn call(&mut self, l: &mut Cow<'_, Context>, t: Tm) -> Result<Option<Tm>, Fixed> {
         let mut args = vec![];
         let (mut f, mut new) = (t, None);
         while new.is_none()
-            && let Tm::App { f: g, a } = f
+            && let Some((g, a)) = app(self.logic.st, f)
         {
             // `g(a)` may be replaced in `g(a, b)`
             new = self.whole(l, g)?;
-            args.push(&**a);
+            args.push(a);
             f = g;
         }
         args.reverse();
-        let params = match (&new, f) {
-            (None, Tm::Const { .. }) => Some(self.logic.params(f)),
-            (None, _) => {
+        let mut params = None;
+        if new.is_none() {
+            params = self.logic.params_of(f);
+            if params.is_none() {
                 new = self.term(l, f)?;
-                None
             }
-            _ => None,
-        };
+        }
         self.arguments(l, (f, params), new, &args, None)
     }
 
@@ -686,13 +783,13 @@ impl Replacing<'_, '_, '_> {
     fn arguments(
         &mut self,
         l: &mut Cow<'_, Context>,
-        (f, params): (&Tm, Option<Rc<Params>>),
+        (f, params): (Tm, Option<Rc<Params>>),
         new: Option<Tm>,
-        args: &[&Tm],
+        args: &[Tm],
         only: Option<usize>,
     ) -> Result<Option<Tm>, Fixed> {
         let mut any = new.is_some();
-        let mut call = new.unwrap_or_else(|| f.clone());
+        let mut call = new.unwrap_or(f);
         let mut replaced = vec![];
         for (i, &a) in args.iter().enumerate() {
             let known = params.as_ref().filter(|params| i < params.proofs.len());
@@ -702,9 +799,9 @@ impl Replacing<'_, '_, '_> {
                 None => (any, true),
             };
             let new = if only == Some(i) {
-                Some(var(VALUE))
+                Some(self.value)
             } else if moves || open && only.is_none() && self.mentioned(a) {
-                self.typed(l, &call, a, only.is_none())?
+                self.typed(l, call, a, only.is_none())?
             } else if only.is_some() || open || known.is_some_and(|params| params.proofs[i]) {
                 None
             } else {
@@ -712,9 +809,15 @@ impl Replacing<'_, '_, '_> {
             };
             any |= new.is_some();
             replaced.push(new.is_some());
-            call = c::tree::app(call, new.unwrap_or_else(|| a.clone()));
+            call = mk::app(self.logic.st, call, new.unwrap_or(a));
         }
         Ok(any.then_some(call))
+    }
+
+    /// Whether `t` names what stands for `left` now.
+    fn moved(&self, t: Tm) -> bool {
+        let st = &*self.logic.st;
+        occurs(st, self.value, t) || occurs(st, self.equal, t)
     }
 
     /// The argument `a` of `f`, a term with replacements that may need it of
@@ -722,37 +825,39 @@ impl Replacing<'_, '_, '_> {
     fn typed(
         &mut self,
         l: &mut Cow<'_, Context>,
-        f: &Tm,
-        a: &Tm,
+        f: Tm,
+        a: Tm,
         inside: bool,
     ) -> Result<Option<Tm>, Fixed> {
-        let (e, b, h) = (self.e, var(VALUE), var(EQUAL));
-        let states = eq(e.ty.clone(), e.left.clone(), b.clone());
-        let st = &mut *self.logic.st;
-        let known = [(VALUE, prop(st, &e.ty)), (EQUAL, prop(st, &states))];
+        let e = self.e.along();
+        let (ty, left, value) = (e.ty, e.t, self.value);
+        let states = tm!(self.logic.st, ["Eq" @[1] ty left value]);
+        let known = [(VALUE, prop(ty)), (EQUAL, prop(states))];
         l.to_mut().extend(known.map(|(x, ty)| (x.to_string(), ty)));
-        let ty = self.logic.type_of(l, f).map(|(ty, _)| beta_head(ty));
-        let needed = match ty {
-            Some(Tm::Pi { domain, .. }) => {
-                let is_prop = self.logic.is_prop(l, &domain);
-                Some((*domain, is_prop))
-            }
+        let of = self.logic.type_of(l, f);
+        let of = of.map(|(ty, _)| beta_head(self.logic.st, ty));
+        let needed = match of.map(|ty| self.logic.st.tm_view(ty)) {
+            Some(View::Pi { domain, .. }) => Some((domain, self.logic.is_prop(l, domain))),
             _ => None,
         };
         let before = l.len() - 2;
         l.to_mut().truncate(before);
         let (needed, is_prop) = needed.ok_or(Fixed)?;
-        let moved = needed.any_var(&|x| x == VALUE || x == EQUAL);
+        let moved = self.moved(needed);
         if is_prop {
-            let needed = moved.then(|| motive(needed).ok_or(Fixed)).transpose()?;
-            return Ok(needed.map(|p| forward(&e.ty, &e.left, &b, &h, p, a.clone())));
+            if !moved {
+                return Ok(None);
+            }
+            let body = motive(self.logic.st, needed).ok_or(Fixed)?;
+            let at = Along::new(ty, left, value, self.equal);
+            return Ok(Some(at.forward(self.logic.st, body, a)));
         }
         let new = match inside {
             true => self.term(l, a)?,
             false => None,
         };
-        let same = new.is_none() && (!inside || matches!(a, Tm::Var { .. }));
-        if moved && same {
+        let is_var = matches!(self.logic.st.tm_view(a), View::Var { .. });
+        if moved && new.is_none() && (!inside || is_var) {
             return Err(Fixed);
         }
         Ok(new)
@@ -762,44 +867,40 @@ impl Replacing<'_, '_, '_> {
     fn binder(
         &mut self,
         l: &mut Cow<'_, Context>,
-        domain: &Tm,
-        body: &Tm,
+        domain: Tm,
+        body: Tm,
     ) -> Result<Option<(Tm, Tm)>, Fixed> {
         let new = self.term(l, domain)?;
         if new.is_none() && !self.mentioned(body) {
             return Ok(None);
         }
         let x = format!("$under{}", l.len());
-        let open = instantiate(body, &var(&x));
-        l.to_mut().push((x.clone(), prop(self.logic.st, domain)));
-        let inside = self.term(l, &open);
+        let var = mk::var(self.logic.st, &x);
+        let open = instantiate(self.logic.st, body, var);
+        l.to_mut().push((x.clone(), prop(domain)));
+        let inside = self.term(l, open);
         let is_prop = new.is_some() && self.logic.is_prop(l, domain);
         l.to_mut().pop();
         let mut inside = inside?.unwrap_or(open);
-        if let Some(new) = &new
-            && inside.any_var(&|y| y == x)
+        let st = &mut *self.logic.st;
+        if let Some(new) = new
+            && occurs(st, var, inside)
         {
             // the proofs in the body are from what the binder gave
             if !is_prop {
                 return Err(Fixed);
             }
             let e = Equation {
-                right: var(VALUE),
-                proof: var(EQUAL),
-                ..self.e.clone()
+                right: self.value,
+                proof: self.equal,
+                ..*self.e
             };
-            let given = back(&motive(new.clone()).ok_or(Fixed)?, &e, var(&x));
-            inside = inside.subst(&[(x.clone(), given)]);
+            let new = motive(st, new).ok_or(Fixed)?;
+            let given = back(st, new, &e, var);
+            let x = st.sym(&x);
+            inside = subst(st, inside, &[(x, given)]);
         }
-        let body = binding::var(inside, &x).ok_or(Fixed)?;
-        Ok(Some((new.unwrap_or_else(|| domain.clone()), body)))
-    }
-}
-
-/// `t = value` where `t` is known to be `value`, for any other `t` itself.
-fn plain(t: &Tm) -> Tm {
-    match t {
-        Tm::IsBool { t, value } => is(t, *value),
-        _ => t.clone(),
+        let body = bind_var(st, inside, &x).ok_or(Fixed)?;
+        Ok(Some((new.unwrap_or(domain), body)))
     }
 }

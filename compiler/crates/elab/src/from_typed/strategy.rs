@@ -17,6 +17,8 @@
 //! the one that is due, or a part of one that a step takes apart.
 
 mod broad;
+mod facts;
+mod opening;
 mod run;
 mod show;
 mod term;
@@ -25,18 +27,24 @@ use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
-use proverb_core::chapter13::tree::{app, apps, lam, nat, var};
+use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk, subst};
+use proverb_core::chapter13::tree::{app as applied, apps as applied_to, nat};
 use proverb_core::proof_kernel::Term;
 use proverb_store::terms::Store;
 
-use c::TmTree as Tm;
+use c::TmTree as Tree;
 
-use super::holes::{self, instantiate};
-use super::opening::{self, Constructors, Defined};
-use super::search::{self as facts, ProofSearch, has_type, prop, prop_of, spine};
-use super::{binding, linear};
+use super::holes;
+use super::opening::Constructors;
+use super::search::{self, ProofSearch};
+use super::term::{
+    Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const, konst,
+    lets, occurs, pi, spine, tm,
+};
+use facts::{has_type, prop, prop_of};
+use opening::Defined;
 use run::{List, Machine, R, Stop, Thunk, Value};
-use term::{Context, Form, Logic, boolean, closed, conditional, is, konst, size};
+use term::{Binder, Context, Form, Logic, apps, arguments, closed, conditional, replaced};
 
 /// The names of the locals that steps add, `$s12`.
 const NEW: &str = "$s";
@@ -74,21 +82,23 @@ pub(super) const STEPS: &[(&str, &str, usize)] = &[
 /// says that its type has a value: `None`, `false` or the argument of that
 /// type. It is opaque, so nothing is proved from what it returns
 /// (`logic.strategy.steps`).
-pub(super) fn declared(item: &str, path: &str, domains: &[Tm], result: &Tm) -> Option<Tm> {
+pub(super) fn declared(item: &str, path: &str, domains: &[Tree], result: &Tree) -> Option<Tree> {
     let (_, name, arity) = STEPS.iter().find(|(i, _, _)| *i == item)?;
     if !path.ends_with(&format!("::{name}")) || domains.len() != *arity {
         return None;
     }
-    let value = match spine(result)? {
-        ("std::option::Option.model", _, of) => apps(konst(NONE), of.into_iter().cloned()),
-        ("Bool", _, _) => boolean(false),
+    let value = match search::spine(result)? {
+        ("std::option::Option.model", _, of) => {
+            applied_to(c::tree::c(NONE, &[]), of.into_iter().cloned())
+        }
+        ("Bool", _, _) => c::tree::c("Bool.false", &[]),
         _ => {
             let own = domains.iter().rev().position(|d| d == result)?;
-            Tm::Bound { i: own as u32 }
+            Tree::Bound { i: own as u32 }
         }
     };
     let binders = domains.iter().rev();
-    Some(binders.fold(value, |value, d| lam(d.clone(), value)))
+    Some(binders.fold(value, |value, d| c::tree::lam(d.clone(), value)))
 }
 
 // ---- what is asked ----
@@ -105,14 +115,15 @@ pub(super) struct Opens {
 
 /// What `path` gives a strategy, in a request: a lemma its statement, and a
 /// definition its opening.
-pub(super) fn name(path: &str, opens: Option<Opens>) -> Tm {
+pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
+    let named = |name: &str| c::tree::c(name, &[]);
     let Some(opens) = opens else {
-        return konst(path);
+        return named(path);
     };
     let equation = opens.equation.as_deref().unwrap_or("Eq.refl");
     let arity = nat(opens.arity as u128);
     let recursive = nat(u128::from(opens.recursive));
-    apps(konst(path), [konst(equation), arity, recursive])
+    applied_to(named(path), [named(equation), arity, recursive])
 }
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
@@ -125,16 +136,18 @@ pub(super) const LINEAR: &str = "$linear";
 /// the program's own.
 pub(super) fn request(
     id: u32,
-    strategy: Tm,
+    strategy: Tree,
     within: &str,
-    locals: impl IntoIterator<Item = (String, Tm)>,
-    names: Vec<Tm>,
-) -> Tm {
-    let within = konst(&format!("{WITHIN}{within}"));
+    locals: impl IntoIterator<Item = (String, Tree)>,
+    names: Vec<Tree>,
+) -> Tree {
+    let within = c::tree::c(&format!("{WITHIN}{within}"), &[]);
     let place = locals.into_iter().fold(within, |all, (name, local)| {
-        apps(all, [konst(&format!("{NAMED}{name}")), local])
+        let name = c::tree::c(&format!("{NAMED}{name}"), &[]);
+        applied(applied(all, name), local)
     });
-    apps(Tm::Hole { id }, [strategy, place].into_iter().chain(names))
+    let parts = [strategy, place].into_iter().chain(names);
+    applied_to(Tree::Hole { id }, parts)
 }
 
 /// Before the name of the crate, in a request.
@@ -147,16 +160,6 @@ pub(super) fn crate_of(path: &str) -> &str {
     path.split_once("::").map_or(path, |(first, _)| first)
 }
 
-fn arguments(mut t: &Tm) -> (&Tm, Vec<&Tm>) {
-    let mut args = vec![];
-    while let Tm::App { f, a } = t {
-        args.push(&**a);
-        t = f;
-    }
-    args.reverse();
-    (t, args)
-}
-
 // ---- what a run knows ----
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,7 +169,7 @@ struct Goal {
     l: Rc<Context>,
     /// The facts that steps added to those of the context of the proof, the
     /// oldest first.
-    added: Vec<(Tm, Tm)>,
+    added: Vec<Fact>,
     want: Tm,
     from: From,
 }
@@ -178,7 +181,7 @@ enum From {
     /// The goal `of`, which this one is after a rewrite by the equation.
     Rewritten {
         of: GoalId,
-        step: Box<(term::Rewrite, Equation)>,
+        step: (term::Rewrite, Equation),
     },
     /// The goal `of`, with these facts.
     Known {
@@ -204,7 +207,7 @@ enum PartKind {
 }
 
 /// `proof : left = right`, at the type `ty`.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Equation {
     ty: Tm,
     left: Tm,
@@ -212,7 +215,13 @@ struct Equation {
     proof: Tm,
 }
 
-#[derive(Clone)]
+impl Equation {
+    fn along(&self) -> Along {
+        Along::new(self.ty, self.left, self.right, self.proof)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Fact {
     says: Tm,
     proof: Tm,
@@ -221,37 +230,38 @@ struct Fact {
 /// What a name of `names!` gives.
 enum Gives {
     Definition {
-        path: String,
+        path: Tm,
         arity: usize,
         /// None where the compiler could not prove the equation.
-        opens: Option<Box<Opening>>,
+        opens: Option<Opening>,
     },
-    Lemma(Box<Rule>),
+    Lemma(Rule),
 }
 
+#[derive(Clone, Copy)]
 enum Opening {
     /// The kernel sees the body.
     Body { value: Tm, recursive: bool },
-    /// This constant is a proof of `forall xs, f xs = body`, its type.
-    Call { proof: String, states: Tm },
-    /// This constant is a proof of `f = value`, at `ty`.
-    Fn {
-        proof: String,
-        ty: Tm,
-        value: Tm,
-        level: u32,
+    /// `proof` is of `forall xs, f xs = right`, which is `states`. The body
+    /// of a fn with a measure is a definition of its own that `right` calls,
+    /// with this value.
+    Call {
+        proof: Tm,
+        states: Tm,
+        body: Option<(Tm, Tm)>,
     },
+    /// The whole fn is its recursion.
+    Fn(Defined),
 }
 
 /// A lemma, its binders opened.
 struct Rule {
-    path: String,
+    lemma: Tm,
     /// What it says, with its binders.
     says: Tm,
-    /// The parameters in order, and which are proofs.
-    binders: Vec<(String, Tm, bool)>,
+    binders: Vec<Binder>,
     /// Its type and sides, where it states an equation in whose left side
-    /// every other parameter occurs.
+    /// every parameter that is no proof occurs.
     states: Option<(Tm, Tm, Tm)>,
 }
 
@@ -296,44 +306,41 @@ pub(super) fn prove(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    hole: &Tm,
+    hole: Tm,
     want: &c::LogicalTy,
-) -> Result<c::Tm, Why> {
-    let (id, args) = arguments(hole);
-    let (Tm::Hole { id }, [strategy, place, given @ ..]) = (id, args.as_slice()) else {
+) -> Result<Tm, Why> {
+    let (id, args) = mk::spine(st, hole);
+    let (View::Hole { id }, [strategy, place, given @ ..]) = (st.tm_view(id), args.as_slice())
+    else {
         return Err(Why::Broken(
             "a proof left to find without a strategy".into(),
         ));
     };
-    let Some(want) = prop_of(st, want) else {
+    let Some(want) = prop_of(want) else {
         return Err(Why::Broken("a strategy for a value".into()));
     };
-    let direct = match strategy {
-        Tm::Const { name, .. } if name == LINEAR => {
-            match linear::prove_id(k, st, l, &want, search.plans()) {
-                Ok(proof) => return Ok(proof),
-                Err(why) => Some(("linear", Some(why.reason()))),
-            }
-        }
-        Tm::Const { name, .. } if name == COMPUTE => {
-            // an answer about the program's own definitions is a guess of
-            // `by_compute`, for the kernel to judge
-            let ty = prop(st, &want);
-            match facts::by_compute(&want).filter(|p| has_type(k, st, l, p, &ty)) {
-                Some(proof) => return Ok(c::tree::id(st, &proof)),
+    let mut strategy = *strategy;
+    let direct = match mk::as_const(st, strategy) {
+        Some(LINEAR) => match facts::linear(k, st, l, want, search.plans()) {
+            Ok(proof) => return Ok(proof),
+            Err(why) => Some(("linear", Some(why.reason()))),
+        },
+        // an answer about the program's own definitions is a guess of
+        // `by_compute`, for the kernel to judge
+        Some(COMPUTE) => {
+            match facts::by_compute(st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
+                Some(proof) => return Ok(proof),
                 None => Some(("compute", None)),
             }
         }
         _ => None,
     };
-    let filled;
-    let strategy = if strategy.holes().is_empty() {
-        *strategy
-    } else {
-        filled = holes::fill_with(search, k, st, l, strategy).map_err(|e| match e {
+    if st.info(strategy.0).has_hole() || st.info(strategy.0).has_now() {
+        let open = c::tree::tree(st, strategy);
+        let filled = holes::fill_with(search, k, st, l, &open).map_err(|e| match e {
             holes::Unfilled::Unproved { why: Some(why), .. } => why,
             _ => Why::Strategy(Box::new(Unfound {
-                hole: *id,
+                hole: id,
                 code: crate::codes::PROOF_NOT_FOUND.0,
                 message: super::Unproved::MESSAGE.into(),
                 label: "a proof in this strategy is left to find".into(),
@@ -341,28 +348,25 @@ pub(super) fn prove(
                 help: "Establish the fact before the strategy, or write its proof.".into(),
             })),
         })?;
-        &filled
-    };
-    let (within, locals) = arguments(place);
-    let within = match within {
-        Tm::Const { name, .. } => name.strip_prefix(WITHIN),
-        _ => None,
-    };
-    let names = locals.chunks(2).filter_map(|pair| match pair {
-        [Tm::Const { name, .. }, Tm::Var { x }] => {
-            Some((x.clone(), name.strip_prefix(NAMED)?.to_string()))
-        }
-        _ => None,
+        strategy = c::tree::id(st, &filled);
+    }
+    let (within, locals) = mk::spine(st, *place);
+    let within = mk::as_const(st, within).and_then(|name| name.strip_prefix(WITHIN));
+    let within = within.unwrap_or_default().to_string();
+    let names = locals.chunks(2).filter_map(|pair| {
+        let &[name, local] = pair else { return None };
+        let name = mk::as_const(st, name)?.strip_prefix(NAMED)?;
+        Some((mk::as_var(st, local)?.to_string(), name.to_string()))
     });
     let names = names.collect();
     let mut host = Host {
         logic: Logic::new(k, st),
-        hole: *id,
+        hole: id,
         search,
-        within: within.unwrap_or_default().to_string(),
+        within,
         module: String::new(),
         names,
-        given: given.iter().map(|t| (*t).clone()).collect(),
+        given: given.to_vec(),
         gives: given.iter().map(|_| None).collect(),
         known: None,
         weight: 0,
@@ -375,7 +379,7 @@ pub(super) fn prove(
         fresh: l.len(),
         tried: None,
     };
-    let due = host.due(l, &want);
+    let due = host.due(l, want);
     if let Some((step, reason)) = direct {
         host.tried = Some((step, due));
         let (want, mut e) = host.left(due);
@@ -386,10 +390,11 @@ pub(super) fn prove(
     match host.found(due, strategy) {
         Ok(proof) => {
             debug_assert!(
-                host.proves(due, &proof),
-                "a step made a proof of something else: {proof:?}"
+                host.proves(due, proof),
+                "a step made a proof of something else: {:?}",
+                c::tree::tree(host.logic.st, proof)
             );
-            Ok(c::tree::id(host.logic.st, &proof))
+            Ok(proof)
         }
         Err(stop) => Err(host.why(stop, due)),
     }
@@ -397,11 +402,11 @@ pub(super) fn prove(
 
 impl Host<'_, '_> {
     /// The goal that is due.
-    fn due(&mut self, l: &[(String, c::LogicalTy)], want: &Tm) -> GoalId {
+    fn due(&mut self, l: &[(String, c::LogicalTy)], want: Tm) -> GoalId {
         let l = Rc::new(l.to_vec());
         for (_, ty) in l.iter() {
-            if let Some(p) = prop_of(self.logic.st, ty) {
-                self.weight += size(&p);
+            if let Some(p) = prop_of(ty) {
+                self.weight += self.logic.size(p);
             }
         }
         let want = self.logic.settle(want);
@@ -414,14 +419,14 @@ impl Host<'_, '_> {
     }
 
     /// The proof that `strategy` finds of the goal `due`.
-    fn found(&mut self, due: GoalId, strategy: &Tm) -> Result<Tm, Option<Stop>> {
+    fn found(&mut self, due: GoalId, strategy: Tm) -> Result<Tm, Option<Stop>> {
         let l = self.goals[due.0].l.clone();
-        let ty = self.logic.type_of(&l, strategy).map(|(ty, _)| ty);
-        let Some(Tm::Pi { domain, .. }) = ty else {
+        let ty = self.logic.type_of(&l, strategy);
+        let Some((domain, _)) = ty.and_then(|(ty, _)| pi(self.logic.st, ty)) else {
             return Err(Some(Stop::Broken("a strategy that is no function")));
         };
-        self.module = match &*domain {
-            Tm::Const { name, .. } => name.strip_suffix("Goal").unwrap_or_default().to_string(),
+        self.module = match mk::as_const(self.logic.st, domain) {
+            Some(name) => name.strip_suffix("Goal").unwrap_or_default().to_string(),
             _ => return Err(Some(Stop::Broken("a strategy that takes no goal"))),
         };
         let mut m = Machine::default();
@@ -432,7 +437,7 @@ impl Host<'_, '_> {
         let Some(&proof) = fields.first() else {
             return Err(None);
         };
-        let (goal, proof) = self.proofs[self.id(&m, proof)?].clone();
+        let (goal, proof) = self.proofs[self.id(&m, proof)?];
         if goal != due {
             return Err(Some(Stop::Elsewhere));
         }
@@ -440,8 +445,7 @@ impl Host<'_, '_> {
     }
 
     /// `t` in the context `l`, as the kernel writes it.
-    fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: &Tm) -> R<Term> {
-        let t = c::tree::id(self.logic.st, t);
+    fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: Tm) -> R<Term> {
         let lowered = self.logic.k.lowered_in(self.logic.st, l, t);
         lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
@@ -518,11 +522,11 @@ impl Host<'_, '_> {
             None => (None, due),
         };
         let l = Context::clone(&self.goals[goal.0].l);
-        let want = self.goals[goal.0].want.clone();
+        let want = self.goals[goal.0].want;
         let facts = self.facts_of(goal);
         let mut show = show::Show::new(&mut self.logic, l, &self.names);
-        let want = show.goal(&want);
-        let known = facts.iter().filter_map(|f| show.fact(&f.says));
+        let want = show.goal(want);
+        let known = facts.iter().filter_map(|f| show.fact(f.says));
         let known: Vec<String> = known.collect();
         let mut notes = vec![];
         if !known.is_empty() {
@@ -565,11 +569,8 @@ impl Host<'_, '_> {
         let goal = Goal {
             l: goal.l.clone(),
             added: goal.added.clone(),
-            want: r.result.clone(),
-            from: From::Rewritten {
-                of,
-                step: Box::new((r, by)),
-            },
+            want: r.result,
+            from: From::Rewritten { of, step: (r, by) },
         };
         self.goal(goal)
     }
@@ -584,11 +585,14 @@ impl Host<'_, '_> {
         let mut named = vec![];
         for f in facts {
             let x = self.fresh();
-            l.push((x.clone(), prop(self.logic.st, &f.says)));
-            added.push((var(&x), f.says.clone()));
+            l.push((x.clone(), prop(f.says)));
+            added.push(Fact {
+                says: f.says,
+                proof: mk::var(self.logic.st, &x),
+            });
             named.push((x, f.says, f.proof));
         }
-        let want = self.goals[of.0].want.clone();
+        let want = self.goals[of.0].want;
         self.goal(Goal {
             l: Rc::new(l),
             added,
@@ -603,9 +607,12 @@ impl Host<'_, '_> {
         let (mut l, mut added) = (goal.l.clone(), goal.added.clone());
         if let Some((x, ty)) = x {
             let mut wider = (*l).clone();
-            wider.push((x.clone(), prop(self.logic.st, &ty)));
-            if self.logic.is_prop(&l, &ty) {
-                added.push((var(&x), self.logic.settle(&ty)));
+            wider.push((x.clone(), prop(ty)));
+            if self.logic.is_prop(&l, ty) {
+                added.push(Fact {
+                    says: self.logic.settle(ty),
+                    proof: mk::var(self.logic.st, &x),
+                });
             }
             l = Rc::new(wider);
         }
@@ -617,24 +624,24 @@ impl Host<'_, '_> {
         })
     }
 
-    fn proves(&mut self, goal: GoalId, proof: &Tm) -> bool {
+    fn proves(&mut self, goal: GoalId, proof: Tm) -> bool {
         let goal = &self.goals[goal.0];
-        self.logic.has_type(&goal.l, proof, &goal.want)
+        self.logic.has_type(&goal.l, proof, goal.want)
     }
 
     /// The goal that a proof of `goal` proves in the end, and its proof.
-    fn finish(&self, mut goal: GoalId, mut proof: Tm) -> R<(GoalId, Tm)> {
+    fn finish(&mut self, mut goal: GoalId, mut proof: Tm) -> R<(GoalId, Tm)> {
+        let st = &mut *self.logic.st;
         loop {
             match &self.goals[goal.0].from {
                 From::Itself(_) => return Ok((goal, proof)),
                 From::Rewritten { of, step } => {
-                    let (rewrite, by) = &**step;
-                    proof = rewrite.back(by, proof);
+                    let (rewrite, by) = step;
+                    proof = rewrite.back(st, by, proof);
                     goal = *of;
                 }
                 From::Known { of, facts } => {
-                    proof = binding::lets(proof, facts.clone())
-                        .ok_or(Stop::Broken("a proof of this form"))?;
+                    proof = lets(st, proof, facts).ok_or(Stop::Broken("a proof of this form"))?;
                     goal = *of;
                 }
             }
@@ -644,11 +651,7 @@ impl Host<'_, '_> {
     /// The facts of `goal`, the oldest first.
     fn facts_of(&mut self, goal: GoalId) -> Vec<Fact> {
         let mut all = (*self.known()).clone();
-        let added = self.goals[goal.0].added.iter();
-        all.extend(added.map(|(proof, says)| Fact {
-            says: says.clone(),
-            proof: proof.clone(),
-        }));
+        all.extend(&self.goals[goal.0].added);
         all
     }
 
@@ -661,19 +664,19 @@ impl Host<'_, '_> {
         let mut known = vec![];
         for (x, ty) in l.iter() {
             // what elaboration notes for itself
-            if [facts::END_FACT, facts::WRITTEN_FACT, "$rewrite"]
+            if [search::END_FACT, search::WRITTEN_FACT, "$rewrite"]
                 .iter()
                 .any(|p| x.starts_with(p))
             {
                 continue;
             }
-            if let Some(p) = prop_of(self.logic.st, ty)
-                && p != konst("True")
-                && self.logic.is_prop(&l, &p)
+            if let Some(p) = prop_of(ty)
+                && !is_const(self.logic.st, p, "True")
+                && self.logic.is_prop(&l, p)
             {
                 known.push(Fact {
-                    says: self.logic.settle(&p),
-                    proof: var(x),
+                    says: self.logic.settle(p),
+                    proof: mk::var(self.logic.st, x),
                 });
             }
         }
@@ -683,42 +686,46 @@ impl Host<'_, '_> {
     }
 
     /// Whether every variable of `t` is one of `goal`.
-    fn in_scope(&self, goal: GoalId, t: &Tm) -> bool {
-        covers(&self.goals[goal.0].l, t)
+    fn in_scope(&self, goal: GoalId, t: Tm) -> bool {
+        covers(self.logic.st, &self.goals[goal.0].l, t)
     }
 
     // ---- finding ----
 
     /// What the search for a hole costs, by the terms it reads.
-    fn charge_search(&self, m: &mut Machine, goal: GoalId) -> R<()> {
+    fn charge_search(&mut self, m: &mut Machine, goal: GoalId) -> R<()> {
         let goal = &self.goals[goal.0];
-        let added: u64 = goal.added.iter().map(|(_, says)| size(says)).sum();
-        m.charge(1000 + 10 * (self.weight + added + size(&goal.want)))
+        let mut read = self.weight + self.logic.size(goal.want);
+        for fact in &goal.added {
+            read += self.logic.size(fact.says);
+        }
+        m.charge(1000 + 10 * read)
     }
 
     /// A proof of `want` as `_` finds it where `goal` stands.
-    fn check(&mut self, l: &Context, want: &Tm) -> Option<Tm> {
-        let want = prop(self.logic.st, want);
-        self.search.check(self.logic.k, self.logic.st, l, &want)
+    fn check(&mut self, l: &Context, want: Tm) -> Option<Tm> {
+        let (k, st) = (self.logic.k, &mut *self.logic.st);
+        facts::check(self.search, k, st, l, &prop(want))
     }
 
     /// The value of the condition `t`, and the proof of `t = value`.
-    fn decided(&mut self, m: &mut Machine, goal: GoalId, t: &Tm) -> R<Option<(bool, Tm)>> {
-        if !closed(t) || !self.in_scope(goal, t) {
+    fn decided(&mut self, m: &mut Machine, goal: GoalId, t: Tm) -> R<Option<(bool, Tm)>> {
+        if !closed(self.logic.st, t) || !self.in_scope(goal, t) {
             return Ok(None);
         }
-        for fact in self.facts_of(goal).iter().rev() {
-            let Some(e) = equation(fact) else { continue };
-            if (e.right == boolean(true) || e.right == boolean(false))
-                && self.logic.alike(&e.left, t)
+        for fact in self.facts_of(goal).into_iter().rev() {
+            if let Some(e) = equation(self.logic.st, fact)
+                && let Some(value) = bool_value(self.logic.st, e.right)
+                && self.logic.alike(e.left, t)
             {
-                return Ok(Some((e.right == boolean(true), fact.proof.clone())));
+                return Ok(Some((value, fact.proof)));
             }
         }
         let l = self.goals[goal.0].l.clone();
         for value in [true, false] {
             self.charge_search(m, goal)?;
-            if let Some(proof) = self.check(&l, &is(t, value)) {
+            let want = bool_eq(self.logic.st, t, value);
+            if let Some(proof) = self.check(&l, want) {
                 return Ok(Some((value, proof)));
             }
         }
@@ -730,86 +737,98 @@ impl Host<'_, '_> {
             return Ok(gives);
         }
         let broken = || Stop::Broken("a name that gives nothing");
-        let given = self.given.get(name).ok_or_else(broken)?.clone();
-        let (path, args) = arguments(&given);
-        let Tm::Const { name: path, .. } = path else {
-            return Err(broken());
-        };
+        let given = *self.given.get(name).ok_or_else(broken)?;
+        let (path, args) = mk::spine(self.logic.st, given);
         let none = vec![];
-        let states = |host: &mut Self, name: &str| {
-            let ty = host.logic.type_of(&none, &konst(name));
-            ty.map(|(ty, _)| ty)
-        };
-        let gives = match args.as_slice() {
-            [
-                Tm::Const { name: proof, .. },
-                Tm::Nat { n },
-                Tm::Nat { n: recursive },
-            ] => {
-                let arity = n.parse().map_err(|_| broken())?;
-                let opens = if proof == "Eq.refl" {
-                    let body = self.logic.k.body_of(self.logic.st, path);
-                    Some(Opening::Body {
-                        value: c::tree::embed(&body.ok_or_else(broken)?),
-                        recursive: recursive != "0",
-                    })
-                } else {
-                    // a fn with a measure may be without its equation; one
-                    // that recurses has parameters
-                    states(self, proof).map(|states| match spine(&states) {
-                        Some(("Eq", &[level], args)) if arity > 0 && args.len() == 3 => {
-                            Opening::Fn {
-                                proof: proof.clone(),
-                                ty: args[0].clone(),
-                                value: args[2].clone(),
-                                level,
-                            }
-                        }
-                        _ => Opening::Call {
-                            proof: proof.clone(),
-                            states,
-                        },
-                    })
-                };
-                Gives::Definition {
-                    path: path.clone(),
-                    arity,
-                    opens: opens.map(Box::new),
-                }
-            }
-            _ => {
-                let states = states(self, path).ok_or_else(broken)?;
-                Gives::Lemma(Box::new(self.rule(path, states)))
-            }
+        let gives = if let &[proof, arity, recursive] = args.as_slice() {
+            let number = |t| match self.logic.st.tm_view(t) {
+                View::Nat { n } => self.logic.st.name(n).parse().ok(),
+                _ => None,
+            };
+            let numbers = number(arity).zip(number(recursive));
+            let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
+            let opens = if is_const(self.logic.st, proof, "Eq.refl") {
+                let name = mk::as_const(self.logic.st, path).ok_or_else(broken)?;
+                let value = self.value_of(&name.to_string()).ok_or_else(broken)?;
+                let recursive = recursive != 0;
+                Some(Opening::Body { value, recursive })
+            } else {
+                // a fn with a measure may be without its equation
+                let states = self.logic.type_of(&none, proof);
+                states.and_then(|(states, _)| self.states(path, arity, proof, states))
+            };
+            Gives::Definition { path, arity, opens }
+        } else {
+            let states = self.logic.type_of(&none, path);
+            Gives::Lemma(self.rule(path, states.ok_or_else(broken)?.0))
         };
         let gives = Rc::new(gives);
         self.gives[name] = Some(gives.clone());
         Ok(gives)
     }
 
-    fn rule(&mut self, path: &str, mut states: Tm) -> Rule {
-        let says = states.clone();
-        let mut l = vec![];
-        let mut binders: Vec<(String, Tm, bool)> = vec![];
-        while let Tm::Pi { domain, body } = states {
-            let x = self.fresh();
-            let proof = self.logic.is_prop(&l, &domain);
-            states = instantiate(&body, &var(&x));
-            l.push((x.clone(), prop(self.logic.st, &domain)));
-            binders.push((x, *domain, proof));
+    /// The value of the definition `name`.
+    fn value_of(&mut self, name: &str) -> Option<Tm> {
+        let body = self.logic.k.body_of(self.logic.st, name)?;
+        Some(c::tree::id(self.logic.st, &c::tree::embed(&body)))
+    }
+
+    /// How `proof`, of the proposition `states`, opens a call of the
+    /// definition `path`.
+    fn states(&mut self, path: Tm, arity: usize, proof: Tm, states: Tm) -> Option<Opening> {
+        // one that recurses has parameters
+        if let Some(("Eq", levels, args)) = spine(self.logic.st, states)
+            && let (&[level], &[ty, _, value]) = (levels.as_slice(), args.as_slice())
+            && arity > 0
+        {
+            return Some(Opening::Fn(Defined {
+                proof,
+                ty,
+                value,
+                level,
+            }));
         }
-        let states = equation(&Fact {
-            says: self.logic.settle(&states),
-            proof: konst(path),
-        });
-        let states = states
+        let mut equation = states;
+        while let Some((_, inner)) = pi(self.logic.st, equation) {
+            equation = inner;
+        }
+        let [_, _, right] = eq_parts(self.logic.st, equation)?;
+        let name = super::fuel::body_name(mk::as_const(self.logic.st, path)?);
+        let mut body = None;
+        if head_const(self.logic.st, right) == Some(&name) {
+            body = Some((konst(self.logic.st, &name), self.value_of(&name)?));
+        }
+        Some(Opening::Call {
+            proof,
+            states,
+            body,
+        })
+    }
+
+    fn rule(&mut self, lemma: Tm, says: Tm) -> Rule {
+        let mut l = vec![];
+        let mut binders: Vec<Binder> = vec![];
+        let mut states = says;
+        while let Some((ty, body)) = pi(self.logic.st, states) {
+            let x = self.fresh();
+            let var = mk::var(self.logic.st, &x);
+            let premise = self.logic.is_prop(&l, ty);
+            states = instantiate(self.logic.st, body, var);
+            l.push((x, prop(ty)));
+            binders.push(Binder { var, ty, premise });
+        }
+        let states = Fact {
+            says: self.logic.settle(states),
+            proof: lemma,
+        };
+        let states = equation(self.logic.st, states)
             .map(|e| (e.ty, e.left, e.right))
             .filter(|(_, left, _)| {
-                let mut values = binders.iter().filter(|(_, _, proof)| !proof);
-                values.all(|(x, _, _)| left.any_var(&|y| x == y))
+                let mut values = binders.iter().filter(|b| !b.premise);
+                values.all(|b| occurs(self.logic.st, b.var, *left))
             });
         Rule {
-            path: path.to_string(),
+            lemma,
             says,
             binders,
             states,
@@ -822,13 +841,12 @@ impl Host<'_, '_> {
         m: &mut Machine,
         goal: GoalId,
         name: usize,
-        t: &Tm,
+        t: Tm,
     ) -> R<Option<Equation>> {
         match &*self.gives(name)? {
             Gives::Definition { path, arity, opens } => {
                 let l = self.goals[goal.0].l.clone();
-                let opens = opens.as_deref();
-                Ok(opens.and_then(|opens| self.opened(&l, path, *arity, opens, t)))
+                Ok(opens.and_then(|opens| self.opened(&l, *path, *arity, opens, t)))
             }
             Gives::Lemma(rule) => self.applied(m, goal, rule, t),
         }
@@ -838,77 +856,61 @@ impl Host<'_, '_> {
     fn opened(
         &mut self,
         l: &Context,
-        path: &str,
+        path: Tm,
         arity: usize,
-        opens: &Opening,
-        t: &Tm,
+        opens: Opening,
+        t: Tm,
     ) -> Option<Equation> {
-        let (name, _, args) = spine(t)?;
-        if name != path || args.len() != arity || !closed(t) || !covers(l, t) {
+        let (f, args) = mk::spine(self.logic.st, t);
+        if f != path
+            || args.len() != arity
+            || !closed(self.logic.st, t)
+            || !covers(self.logic.st, l, t)
+        {
             return None;
         }
-        let args: Vec<Tm> = args.into_iter().cloned().collect();
         let (ty, _) = self.logic.type_of(l, t)?;
-        let head = konst(path);
-        let k = self.logic.k;
-        let layer = |f: &Tm, value: &Tm, args| {
-            let of = &mut |ty: &str| k.inductive(ty).map(Constructors::of_inductive);
-            opening::layer(of, f, value, args)
-        };
         let (right, proof) = match opens {
             Opening::Body { value, recursive } => {
-                let layer = layer(&head, value, args);
-                if *recursive && !layer.taken {
+                let layer = self.logic.layer(path, value, &args);
+                if recursive && !layer.taken {
                     return None;
                 }
-                let refl = c::tree::c("Eq.refl", &[1]);
-                (layer.body, apps(refl, [ty.clone(), t.clone()]))
+                (layer.body, tm!(self.logic.st, ["Eq.refl" @[1] ty t]))
             }
-            Opening::Fn {
-                proof,
-                ty: of,
-                value,
-                level,
-            } => {
-                let layer = layer(&opening::recursion(), value, args.clone());
+            Opening::Fn(def) => {
+                let recursion = opening::recursion(self.logic.st);
+                let layer = self.logic.layer(recursion, def.value, &args);
                 if !layer.taken {
                     return None;
                 }
-                let def = Defined {
-                    ty: of,
-                    value,
-                    level: *level,
-                };
-                let (ty, arm) = (ty.clone(), &layer.body);
-                opening::recursive_equation(def, konst(proof), &head, args, ty, arm)?
+                opening::recursive_equation(self.logic.st, def, path, &args, ty, layer.body)?
             }
-            Opening::Call { proof, states } => {
-                let mut states = states.clone();
+            Opening::Call {
+                proof,
+                states,
+                body,
+            } => {
+                let mut states = states;
                 for a in &args {
-                    let Tm::Pi { body, .. } = states else {
-                        return None;
-                    };
-                    states = instantiate(&body, a);
+                    let (_, body) = pi(self.logic.st, states)?;
+                    states = instantiate(self.logic.st, body, *a);
                 }
-                let (_, _, sides) = spine(&states)?;
-                let right = (*sides.get(2)?).clone();
-                // the body of a fn with a measure is a definition of its own
-                let body = super::fuel::body_name(path);
-                let right = match spine(&right) {
-                    Some((name, _, args)) if name == body => {
-                        let value = k.body_of(self.logic.st, &body)?;
-                        let args = args.into_iter().cloned().collect();
-                        layer(&konst(&body), &c::tree::embed(&value), args).body
+                let [_, _, right] = eq_parts(self.logic.st, states)?;
+                let layer = match body {
+                    Some((name, value)) => {
+                        let args = arguments(self.logic.st, right);
+                        self.logic.layer(name, value, &args)
                     }
-                    _ => layer(&head, &right, vec![]).body,
+                    None => self.logic.layer(path, right, &[]),
                 };
-                (right, apps(konst(proof), args))
+                (layer.body, apps(self.logic.st, proof, &args))
             }
         };
         Some(Equation {
             ty,
-            left: t.clone(),
-            right: self.logic.settle(&right),
+            left: t,
+            right: self.logic.settle(right),
             proof,
         })
     }
@@ -920,41 +922,43 @@ impl Host<'_, '_> {
         m: &mut Machine,
         goal: GoalId,
         rule: &Rule,
-        t: &Tm,
+        t: Tm,
     ) -> R<Option<Equation>> {
-        let Some((ty, left, right)) = &rule.states else {
+        let Some((ty, left, right)) = rule.states else {
             return Ok(None);
         };
         let mut values = vec![];
         if !self
             .logic
             .matches(left, t, &rule.binders, false, &mut values)
-            || !closed(t)
+            || !closed(self.logic.st, t)
             || !self.in_scope(goal, t)
         {
             return Ok(None);
         }
         let l = self.goals[goal.0].l.clone();
-        let mut set: Vec<(String, Tm)> = vec![];
-        for (x, domain, proof) in &rule.binders {
-            let value = if *proof {
+        let mut set: Vec<(Tm, Tm)> = vec![];
+        for b in &rule.binders {
+            let value = if b.premise {
                 self.charge_search(m, goal)?;
-                let needs = self.logic.settle(&domain.subst(&set));
-                self.check(&l, &needs)
+                let needs = replaced(self.logic.st, b.ty, &set);
+                let needs = self.logic.settle(needs);
+                self.check(&l, needs)
             } else {
-                values.iter().find(|(y, _)| x == y).map(|(_, v)| v.clone())
+                values.iter().find(|(x, _)| *x == b.var).map(|(_, v)| *v)
             };
             let Some(value) = value else {
                 return Ok(None);
             };
-            set.push((x.clone(), value));
+            set.push((b.var, value));
         }
-        let right = self.logic.settle(&right.subst(&set));
+        let right = replaced(self.logic.st, right, &set);
+        let args: Vec<Tm> = set.iter().map(|(_, v)| *v).collect();
         Ok(Some(Equation {
-            ty: ty.subst(&set),
-            left: t.clone(),
-            right,
-            proof: apps(konst(&rule.path), set.into_iter().map(|(_, v)| v)),
+            ty: replaced(self.logic.st, ty, &set),
+            left: t,
+            right: self.logic.settle(right),
+            proof: apps(self.logic.st, rule.lemma, &args),
         }))
     }
 
@@ -966,9 +970,9 @@ impl Host<'_, '_> {
         goal: GoalId,
         names: &[usize],
         undecided: Option<&mut Vec<Tm>>,
-        t: &Tm,
+        t: Tm,
     ) -> R<Option<(Equation, term::Rewrite)>> {
-        m.charge(size(t))?;
+        m.charge(self.logic.size(t))?;
         // every part that could be rewritten, in order: whether it can is
         // for the search to say, which needs all of `self`
         let l = self.goals[goal.0].l.clone();
@@ -977,20 +981,21 @@ impl Host<'_, '_> {
         let mut parts: Vec<(Tm, Option<usize>)> = vec![];
         let ifs = undecided.is_some();
         self.logic.first(t, &mut |logic, t| {
-            if ifs && let Some((c, _, _)) = conditional(t) {
-                parts.push((c.clone(), None));
+            if ifs && let Some((c, _, _)) = conditional(logic.st, t) {
+                parts.push((c, None));
             }
             for (n, gives) in &gives {
                 let may = match &**gives {
                     Gives::Definition { path, arity, .. } => {
-                        spine(t).is_some_and(|(name, _, args)| name == path && args.len() == *arity)
+                        let (f, args) = mk::spine(logic.st, t);
+                        f == *path && args.len() == *arity
                     }
-                    Gives::Lemma(rule) => rule.states.as_ref().is_some_and(|(_, left, _)| {
+                    Gives::Lemma(rule) => rule.states.is_some_and(|(_, left, _)| {
                         logic.matches(left, t, &rule.binders, false, &mut vec![])
                     }),
                 };
                 if may {
-                    parts.push((t.clone(), Some(*n)));
+                    parts.push((t, Some(*n)));
                 }
             }
             None::<()>
@@ -999,7 +1004,7 @@ impl Host<'_, '_> {
         let undecided = undecided.unwrap_or(&mut none);
         for (part, name) in parts {
             if let Some(name) = name {
-                if let Some(e) = self.equation(m, goal, name, &part)?
+                if let Some(e) = self.equation(m, goal, name, part)?
                     && let Some(r) = self.logic.rewrite(&l, t, &e)
                 {
                     return Ok(Some((e, r)));
@@ -1009,9 +1014,9 @@ impl Host<'_, '_> {
             if undecided.contains(&part) {
                 continue;
             }
-            match self.decided(m, goal, &part)? {
+            match self.decided(m, goal, part)? {
                 Some((value, proof)) => {
-                    let known = condition(&part, value, proof);
+                    let known = condition(self.logic.st, part, value, proof);
                     if let Some(r) = self.logic.decide(&l, t, &known) {
                         return Ok(Some((known, r)));
                     }
@@ -1024,14 +1029,11 @@ impl Host<'_, '_> {
 
     /// `goal` rewritten by `e`, where it can be.
     fn swap(&mut self, goal: GoalId, e: Equation) -> GoalId {
-        if !self.in_scope(goal, &e.proof) || !self.in_scope(goal, &e.right) {
+        if !self.in_scope(goal, e.proof) || !self.in_scope(goal, e.right) {
             return goal;
         }
-        let (l, want) = (
-            self.goals[goal.0].l.clone(),
-            self.goals[goal.0].want.clone(),
-        );
-        match self.logic.rewrite(&l, &want, &e) {
+        let (l, want) = (self.goals[goal.0].l.clone(), self.goals[goal.0].want);
+        match self.logic.rewrite(&l, want, &e) {
             Some(r) => self.rewritten(goal, e, r),
             None => goal,
         }
@@ -1039,8 +1041,8 @@ impl Host<'_, '_> {
 
     fn open(&mut self, m: &mut Machine, mut goal: GoalId, names: &[usize]) -> R<GoalId> {
         for name in names {
-            let want = self.goals[goal.0].want.clone();
-            if let Some((e, r)) = self.first(m, goal, &[*name], None, &want)? {
+            let want = self.goals[goal.0].want;
+            if let Some((e, r)) = self.first(m, goal, &[*name], None, want)? {
                 goal = self.rewritten(goal, e, r);
             }
         }
@@ -1050,8 +1052,8 @@ impl Host<'_, '_> {
     fn simplify(&mut self, m: &mut Machine, mut goal: GoalId, names: &[usize]) -> R<GoalId> {
         let mut undecided = vec![];
         for _ in 0..SIMPLIFY {
-            let want = self.goals[goal.0].want.clone();
-            let Some((e, r)) = self.first(m, goal, names, Some(&mut undecided), &want)? else {
+            let want = self.goals[goal.0].want;
+            let Some((e, r)) = self.first(m, goal, names, Some(&mut undecided), want)? else {
                 break;
             };
             goal = self.rewritten(goal, e, r);
@@ -1066,14 +1068,14 @@ impl Host<'_, '_> {
             let mut changed = false;
             for _ in 0..LEARN {
                 // a fact does not decide its own condition
-                let says = fact.says.clone();
-                let Some((e, r)) = self.first(m, goal, names, Some(&mut undecided), &says)? else {
+                let says = fact.says;
+                let Some((e, r)) = self.first(m, goal, names, Some(&mut undecided), says)? else {
                     break;
                 };
-                fact = moved(fact, &e, r);
+                fact = moved(self.logic.st, fact, &e, r);
                 changed = true;
             }
-            if changed && fact.says != konst("True") {
+            if changed && !is_const(self.logic.st, fact.says, "True") {
                 learnt.push(fact);
             }
         }
@@ -1081,48 +1083,51 @@ impl Host<'_, '_> {
     }
 
     fn substitute(&mut self, mut goal: GoalId) -> GoalId {
-        for fact in self.facts_of(goal).iter().rev() {
-            if let Some(e) = equation(fact) {
+        for fact in self.facts_of(goal).into_iter().rev() {
+            if let Some(e) = equation(self.logic.st, fact) {
                 goal = self.swap(goal, e);
             }
         }
         goal
     }
 
-    fn case(&mut self, goal: GoalId, c: &Tm, holds: bool) -> Option<GoalId> {
+    fn case(&mut self, goal: GoalId, c: Tm, holds: bool) -> Option<GoalId> {
         let l = self.goals[goal.0].l.clone();
-        if !closed(c) || !self.in_scope(goal, c) || !self.logic.has_type(&l, c, &c::tree::bool_ty())
+        let of = konst(self.logic.st, "Bool");
+        if !closed(self.logic.st, c)
+            || !self.in_scope(goal, c)
+            || !self.logic.has_type(&l, c, of)
         {
             return None;
         }
         let x = self.fresh();
-        let want = self.goals[goal.0].want.clone();
-        let kind = PartKind::Case(c.clone(), holds, x.clone());
-        let part = self.part(goal, kind, want.clone(), Some((x.clone(), is(c, holds))));
-        let known = condition(c, holds, var(&x));
-        Some(match self.logic.decide(&l, &want, &known) {
+        let st = &mut *self.logic.st;
+        let (says, proof) = (bool_eq(st, c, holds), mk::var(st, &x));
+        let known = condition(st, c, holds, proof);
+        let want = self.goals[goal.0].want;
+        let kind = PartKind::Case(c, holds, x.clone());
+        let part = self.part(goal, kind, want, Some((x, says)));
+        Some(match self.logic.decide(&l, want, &known) {
             Some(r) => self.rewritten(part, known, r),
             None => part,
         })
     }
 
     fn half(&mut self, goal: GoalId, first: bool) -> Option<GoalId> {
-        let want = self.goals[goal.0].want.clone();
-        let Some(("And", _, args)) = spine(&want) else {
+        let Some(("And", _, args)) = spine(self.logic.st, self.goals[goal.0].want) else {
             return None;
         };
-        let want = args[usize::from(!first)].clone();
+        let want = args[usize::from(!first)];
         Some(self.part(goal, PartKind::Half(first), want, None))
     }
 
     fn rest(&mut self, goal: GoalId) -> Option<GoalId> {
-        let Tm::Pi { domain, body } = self.goals[goal.0].want.clone() else {
-            return None;
-        };
+        let (domain, body) = pi(self.logic.st, self.goals[goal.0].want)?;
         let x = self.fresh();
-        let want = instantiate(&body, &var(&x));
-        let kind = PartKind::Rest(x.clone(), (*domain).clone());
-        Some(self.part(goal, kind, want, Some((x, *domain))))
+        let var = mk::var(self.logic.st, &x);
+        let want = instantiate(self.logic.st, body, var);
+        let kind = PartKind::Rest(x.clone(), domain);
+        Some(self.part(goal, kind, want, Some((x, domain))))
     }
 
     /// The proof of `goal` from those of all its parts.
@@ -1131,35 +1136,34 @@ impl Host<'_, '_> {
         for (part, proof) in parts {
             match &self.goals[part.0].from {
                 From::Itself(Some(Part { of, is })) if *of == goal => {
-                    kinds.push((is.clone(), proof.clone()));
+                    kinds.push((is.clone(), *proof));
                 }
                 _ => return Err(Stop::Elsewhere),
             }
         }
-        let want = self.goals[goal.0].want.clone();
-        let under = |x: &str, ty: Tm, proof: Tm| {
-            let body = binding::var(proof, x).ok_or(Stop::Broken("a proof of this form"))?;
-            Ok(lam(ty, body))
+        let want = self.goals[goal.0].want;
+        let st = &mut *self.logic.st;
+        let under = |st: &mut Store, x: &str, ty: Tm, proof: Tm| {
+            let body = bind_var(st, proof, x).ok_or(Stop::Broken("a proof of this form"))?;
+            Ok(mk::lam(st, ty, body))
         };
         match kinds.as_slice() {
             [
                 (PartKind::Case(c, true, x), yes),
                 (PartKind::Case(d, false, y), no),
             ] if c == d => {
-                let yes = under(x, is(c, true), yes.clone())?;
-                let no = under(y, is(c, false), no.clone())?;
-                Ok(broad::by_value(c, &want, no, yes))
+                let [holds, fails] = [true, false].map(|value| bool_eq(st, *c, value));
+                let (yes, no) = (under(st, x, holds, *yes)?, under(st, y, fails, *no)?);
+                Ok(broad::by_value(st, *c, want, no, yes))
             }
             [
                 (PartKind::Half(true), first),
                 (PartKind::Half(false), second),
             ] => {
-                let (_, _, halves) = spine(&want).ok_or(Stop::Elsewhere)?;
-                let halves = halves.into_iter().cloned();
-                let proofs = [first.clone(), second.clone()];
-                Ok(apps(konst("And.intro"), halves.chain(proofs)))
+                let [p, q] = args_of(st, want, "And").ok_or(Stop::Elsewhere)?;
+                Ok(tm!(st, ["And.intro" p q (*first) (*second)]))
             }
-            [(PartKind::Rest(x, ty), rest)] => under(x, ty.clone(), rest.clone()),
+            [(PartKind::Rest(x, ty), rest)] => under(st, x, *ty, *rest),
             _ => Err(Stop::Elsewhere),
         }
     }
@@ -1183,7 +1187,7 @@ impl Host<'_, '_> {
     }
 
     fn goal_value(&mut self, m: &mut Machine, id: GoalId) -> Value {
-        let want = self.goals[id.0].want.clone();
+        let want = self.goals[id.0].want;
         let fields = vec![
             self.later(m, Later::Term(want)),
             self.later(m, Later::Facts(id)),
@@ -1192,7 +1196,7 @@ impl Host<'_, '_> {
     }
 
     fn fact_value(&mut self, m: &mut Machine, fact: Fact) -> Value {
-        let says = self.later(m, Later::Term(fact.says.clone()));
+        let says = self.later(m, Later::Term(fact.says));
         self.facts.push(fact);
         self.made(m, "Fact.mk", vec![says], self.facts.len() - 1)
     }
@@ -1235,7 +1239,7 @@ impl Host<'_, '_> {
         let (constructor, fields, host) = m.read_data(t)?;
         if let Some(id) = host {
             return match &self.later[id as usize] {
-                Later::Term(t) => Ok(Some(t.clone())),
+                Later::Term(t) => Ok(Some(*t)),
                 Later::Facts(_) => Err(Stop::Broken("a list that is no term")),
             };
         }
@@ -1244,17 +1248,20 @@ impl Host<'_, '_> {
         let form = match constructor.rsplit('.').next().unwrap_or_default() {
             "Local" => index(0)?
                 .and_then(|i| self.goals.iter().find_map(|g| g.l.get(i)))
-                .map(|(x, _)| Form::Local(x.clone())),
+                .map(|(x, _)| Form::Local(self.logic.st.sym(x))),
             "Bound" => index(0)?
                 .and_then(|i| u32::try_from(i).ok())
                 .map(Form::Bound),
-            "Number" => Some(Form::Number(m.read_number(fields[0])?.to_string())),
+            "Number" => {
+                let n = m.read_number(fields[0])?.to_string();
+                Some(Form::Number(self.logic.st.sym(&n)))
+            }
             "Name" => {
                 let id = self.id(m, fields[0])?;
-                Some(Form::Name(self.symbols[id].clone()))
+                Some(Form::Name(self.symbols[id]))
             }
             "Unlisted" => match index(0)?.and_then(|i| self.later.get(i)) {
-                Some(Later::Term(t)) => return Ok(Some(t.clone())),
+                Some(Later::Term(t)) => return Ok(Some(*t)),
                 _ => None,
             },
             other => {
@@ -1282,7 +1289,7 @@ impl Host<'_, '_> {
     }
 
     /// `t` as a value, one layer of it.
-    fn term_value(&mut self, m: &mut Machine, id: u32, t: &Tm) -> Value {
+    fn term_value(&mut self, m: &mut Machine, id: u32, t: Tm) -> Value {
         let number = |m: &mut Machine, n: usize| {
             let n = m.number(n.into());
             vec![m.done(n)]
@@ -1290,15 +1297,17 @@ impl Host<'_, '_> {
         let mut parts = vec![];
         let (name, fields) = match self.logic.form(t) {
             Form::Local(x) => {
+                let x = self.logic.st.name(x);
                 let mut goals = self.goals.iter().rev();
-                match goals.find_map(|g| g.l.iter().position(|(y, _)| x == *y)) {
+                match goals.find_map(|g| g.l.iter().position(|(y, _)| x == y)) {
                     Some(i) => ("Local", number(m, i)),
                     None => ("Unlisted", number(m, id as usize)),
                 }
             }
             Form::Bound(i) => ("Bound", number(m, i as usize)),
             Form::Number(n) => {
-                let n = m.number(n.parse().unwrap_or_default());
+                let n = self.logic.st.name(n).parse().unwrap_or_default();
+                let n = m.number(n);
                 ("Number", vec![m.done(n)])
             }
             Form::Name(t) => {
@@ -1339,45 +1348,40 @@ impl Host<'_, '_> {
 }
 
 /// Whether every variable of `t` is in `l`.
-fn covers(l: &Context, t: &Tm) -> bool {
-    !t.any_var(&|x| !l.iter().any(|(y, _)| x == y))
+fn covers(st: &Store, l: &Context, t: Tm) -> bool {
+    !any_var(st, t, &|x| !l.iter().any(|(y, _)| x == y))
 }
 
 /// The equation that `fact` states, where it states one.
-fn equation(fact: &Fact) -> Option<Equation> {
-    if let Tm::IsBool { t, value } = &fact.says {
-        return Some(condition(t, *value, fact.proof.clone()));
+fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
+    if let View::IsBool { t, value } = st.tm_view(fact.says) {
+        return Some(condition(st, t, value, fact.proof));
     }
     // a rewrite is at a type of the program, or at `Prop`
-    let ("Eq", [1], args) = spine(&fact.says)? else {
-        return None;
-    };
-    let &[ty, left, right] = args.as_slice() else {
-        return None;
-    };
+    let [ty, left, right] = eq_parts(st, fact.says)?;
     Some(Equation {
-        ty: ty.clone(),
-        left: left.clone(),
-        right: right.clone(),
-        proof: fact.proof.clone(),
+        ty,
+        left,
+        right,
+        proof: fact.proof,
     })
 }
 
 /// `c = value`, by `proof`.
-fn condition(c: &Tm, value: bool, proof: Tm) -> Equation {
+fn condition(st: &mut Store, c: Tm, value: bool, proof: Tm) -> Equation {
     Equation {
-        ty: c::tree::bool_ty(),
-        left: c.clone(),
-        right: boolean(value),
+        ty: konst(st, "Bool"),
+        left: c,
+        right: bool_const(st, value),
         proof,
     }
 }
 
 /// `fact` after the rewrite `r` of what it says by `e`.
-fn moved(fact: Fact, e: &Equation, r: term::Rewrite) -> Fact {
+fn moved(st: &mut Store, fact: Fact, e: &Equation, r: term::Rewrite) -> Fact {
     Fact {
-        says: r.result.clone(),
-        proof: r.forward(e, fact.proof),
+        says: r.result,
+        proof: r.forward(st, e, fact.proof),
     }
 }
 
@@ -1418,41 +1422,40 @@ impl run::Host for Host<'_, '_> {
                 let (a, b) = (self.term(m, &last, a)?, self.term(m, &last, b)?);
                 let same = match (a, b) {
                     (Some(a), Some(b)) => {
-                        m.charge(size(&a) + size(&b))?;
-                        self.logic.alike(&a, &b)
+                        m.charge(self.logic.size(a) + self.logic.size(b))?;
+                        self.logic.alike(a, b)
                     }
                     _ => false,
                 };
                 Ok(m.boolean(same))
             }
             ("Fact::equation", _) => {
-                let e = equation(&self.facts[about]);
+                let e = equation(self.logic.st, self.facts[about]);
                 let e = e.map(|e| self.equation_value(m, e));
                 Ok(option(m, e))
             }
             ("Fact::with", &[_, e]) => {
-                let e = self.equations[self.id(m, e)?].clone();
-                let fact = self.facts[about].clone();
-                m.charge(size(&fact.says))?;
-                let fact = match self.logic.rewrite(&last, &fact.says, &e) {
-                    Some(r) => moved(fact, &e, r),
-                    None => fact,
-                };
+                let e = self.equations[self.id(m, e)?];
+                let mut fact = self.facts[about];
+                m.charge(self.logic.size(fact.says))?;
+                if let Some(r) = self.logic.rewrite(&last, fact.says, &e) {
+                    fact = moved(self.logic.st, fact, &e, r);
+                }
                 Ok(self.fact_value(m, fact))
             }
             ("Fact::specialize", &[_, t]) => {
-                let fact = self.facts[about].clone();
-                let fact = self.term(m, &last, t)?.and_then(|t| {
-                    let Tm::Pi { domain, body } = &fact.says else {
-                        return None;
-                    };
-                    if self.logic.is_prop(&last, domain) || !self.logic.has_type(&last, &t, domain)
+                let fact = self.facts[about];
+                let t = self.term(m, &last, t)?;
+                let fact = t.and_then(|t| {
+                    let (domain, body) = pi(self.logic.st, fact.says)?;
+                    if self.logic.is_prop(&last, domain) || !self.logic.has_type(&last, t, domain)
                     {
                         return None;
                     }
+                    let says = instantiate(self.logic.st, body, t);
                     Some(Fact {
-                        says: self.logic.settle(&instantiate(body, &t)),
-                        proof: app(fact.proof, t),
+                        says: self.logic.settle(says),
+                        proof: mk::app(self.logic.st, fact.proof, t),
                     })
                 });
                 let fact = fact.map(|f| self.fact_value(m, f));
@@ -1465,8 +1468,8 @@ impl run::Host for Host<'_, '_> {
     fn value(&mut self, m: &mut Machine, id: u32) -> R<Value> {
         match &self.later[id as usize] {
             Later::Term(t) => {
-                let t = t.clone();
-                Ok(self.term_value(m, id, &t))
+                let t = *t;
+                Ok(self.term_value(m, id, t))
             }
             Later::Facts(goal) => {
                 let mut list = m.data("List.Nil", &[], None);
@@ -1485,8 +1488,7 @@ impl run::Host for Host<'_, '_> {
         let l = self.goals[0].l.clone();
         let (x, ty) = &l[id as usize];
         if let c::LogicalTy::Defined { value, .. } = ty {
-            let value = c::tree::tree(self.logic.st, *value);
-            return self.lowered(&l[..id as usize], &value);
+            return self.lowered(&l[..id as usize], *value);
         }
         Err(Stop::Unknown(x.clone()))
     }
@@ -1529,17 +1531,17 @@ impl Host<'_, '_> {
                 self.learn(m, goal, &names)?
             }
             ("substitute", _) => {
-                m.charge(self.weight + size(&self.goals[goal.0].want))?;
+                m.charge(self.weight + self.logic.size(self.goals[goal.0].want))?;
                 self.substitute(goal)
             }
             ("swap", &[e]) => {
-                m.charge(size(&self.goals[goal.0].want))?;
-                let e = self.equations[self.id(m, e)?].clone();
+                m.charge(self.logic.size(self.goals[goal.0].want))?;
+                let e = self.equations[self.id(m, e)?];
                 self.swap(goal, e)
             }
             ("have", &[f]) => {
-                let fact = self.facts[self.id(m, f)?].clone();
-                if self.in_scope(goal, &fact.proof) && self.in_scope(goal, &fact.says) {
+                let fact = self.facts[self.id(m, f)?];
+                if self.in_scope(goal, fact.proof) && self.in_scope(goal, fact.says) {
                     self.with_facts(goal, vec![fact])
                 } else {
                     goal
@@ -1548,17 +1550,19 @@ impl Host<'_, '_> {
             ("equation", &[name, t]) => {
                 let name = self.name(m, name)?;
                 let e = match self.term(m, &l, t)? {
-                    Some(t) => self.equation(m, goal, name, &t)?,
+                    Some(t) => self.equation(m, goal, name, t)?,
                     None => None,
                 };
                 let e = e.map(|e| self.equation_value(m, e));
                 return Ok(option(m, e));
             }
             ("decided", &[c]) => {
+                let bool_ty = konst(self.logic.st, "Bool");
                 let e = match self.term(m, &l, c)? {
-                    Some(c) if self.logic.has_type(&l, &c, &c::tree::bool_ty()) => {
-                        let decided = self.decided(m, goal, &c)?;
-                        decided.map(|(value, proof)| condition(&c, value, proof))
+                    Some(c) if self.logic.has_type(&l, c, bool_ty) => {
+                        let decided = self.decided(m, goal, c)?;
+                        let st = &mut *self.logic.st;
+                        decided.map(|(value, proof)| condition(st, c, value, proof))
                     }
                     _ => None,
                 };
@@ -1570,7 +1574,7 @@ impl Host<'_, '_> {
                     ("case", &[c, holds]) => {
                         let holds = m.read_data(holds)?.0 == "Bool.true";
                         let c = self.term(m, &l, c)?;
-                        c.and_then(|c| self.case(goal, &c, holds))
+                        c.and_then(|c| self.case(goal, c, holds))
                     }
                     ("half", &[first]) => {
                         let first = m.read_data(first)?.0 == "Bool.true";
@@ -1578,7 +1582,7 @@ impl Host<'_, '_> {
                     }
                     _ => self.rest(goal),
                 };
-                m.charge(size(&self.goals[goal.0].want))?;
+                m.charge(self.logic.size(self.goals[goal.0].want))?;
                 let part = part.map(|part| self.goal_value(m, part));
                 return Ok(option(m, part));
             }
@@ -1589,7 +1593,7 @@ impl Host<'_, '_> {
                 }
                 let parts = parts
                     .into_iter()
-                    .map(|p| Ok(self.proofs[self.id(m, p)?].clone()));
+                    .map(|p| Ok(self.proofs[self.id(m, p)?]));
                 let parts: Vec<_> = parts.collect::<R<_>>()?;
                 let proof = self.whole(goal, &parts)?;
                 let proof = self.proof_value(m, goal, proof)?;
@@ -1610,19 +1614,20 @@ impl Host<'_, '_> {
     ) -> R<Option<Tm>> {
         self.charge_search(m, goal)?;
         let l = self.goals[goal.0].l.clone();
-        let want = self.goals[goal.0].want.clone();
+        let want = self.goals[goal.0].want;
         let (step, proof) = match step {
-            "check" => ("check", self.check(&l, &want)),
+            "check" => ("check", self.check(&l, want)),
             // an answer about the program's own definitions is a guess of
             // `by_compute`, for the kernel to judge
-            "compute" => (
-                "compute",
-                facts::by_compute(&want).filter(|p| self.logic.has_type(&l, p, &want)),
-            ),
+            "compute" => {
+                let proof = facts::by_compute(self.logic.st, want);
+                let proof = proof.filter(|p| self.logic.has_type(&l, *p, want));
+                ("compute", proof)
+            }
             "linear" => {
-                let plans = self.search.plans();
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
-                ("linear", linear::prove_with(k, st, &l, &want, plans).ok())
+                let proof = facts::linear(k, st, &l, want, self.search.plans());
+                ("linear", proof.ok())
             }
             _ => {
                 let names = self.names(m, args[0])?;
@@ -1631,8 +1636,9 @@ impl Host<'_, '_> {
         };
         self.tried = Some((step, goal));
         debug_assert!(
-            proof.as_ref().is_none_or(|p| self.proves(goal, p)),
-            "`{step}` proved something else: {proof:?}"
+            proof.is_none_or(|p| self.proves(goal, p)),
+            "`{step}` proved something else: {:?}",
+            proof.map(|p| c::tree::tree(self.logic.st, p))
         );
         Ok(proof)
     }
