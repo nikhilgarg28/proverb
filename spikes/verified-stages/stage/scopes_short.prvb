@@ -1,0 +1,184 @@
+use std::logical::List;
+use std::proof::Goal;
+
+// ---- the program ----
+
+// 1 if `t` is a `w` token, otherwise 0
+logic fn is(w: Nat, t: Nat) -> Nat {
+    if decide!(w === t) { 1 } else { 0 }
+}
+// the token at `n`, where `ts` starts at position `p`; 0 past the end
+logic fn nth(ts: List<Nat>, p: Nat, n: Nat) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { t } else { nth(rest, p + 1, n) },
+    }
+}
+// how many `w` tokens there are before position `n`
+logic fn count(w: Nat, ts: List<Nat>, p: Nat, n: Nat) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { 0 } else { is(w, t) + count(w, rest, p + 1, n) },
+    }
+}
+
+// ---- the specification ----
+
+// A program is two lists of the same length. `ks` says what each token is:
+// 1 opens a block, 2 closes one, 3 declares a name, 4 uses one. `ns` holds
+// the name. This part is what a person has to read and agree with.
+
+// `a - b` blocks were open at some point, and never fewer from `p` to `i`
+logic fn below(ks: List<Nat>, p: Nat, i: Nat, a: Nat, b: Nat) -> Prop {
+    forall |k: Nat| p <= k && k <= i ==> a + count(2, ks, 0, k) <= count(1, ks, 0, k) + b
+}
+// position `j` declares `name`, and its block is still open at `i`
+logic fn visible(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, j: Nat) -> Prop {
+    j < i && nth(ks, 0, j) === 3 && nth(ns, 0, j) === name
+        && below(ks, j, i, count(1, ks, 0, j), count(2, ks, 0, j))
+}
+// nothing from `p` up to `i` is visible
+logic fn none_from(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, p: Nat) -> Prop {
+    forall |k: Nat| p <= k && k < i ==> !visible(ks, ns, name, i, k)
+}
+// a correct answer: the nearest visible declaration, or none at all
+logic fn valid(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, r: Option<Nat>) -> Prop {
+    match r {
+        None => none_from(ks, ns, name, i, 0),
+        Some(j) => visible(ks, ns, name, i, j) && none_from(ks, ns, name, i, j + 1),
+    }
+}
+
+// ---- lemmas ----
+
+// nothing comes before the first position
+logic fn count_start(w: Nat, ts: List<Nat>, p: Nat, n: Nat, e: @(p === n)) -> @(count(w, ts, p, n) === 0) {
+    match ts {
+        List::Nil => prove!(_) by |g: Goal| g.search(names!(count)),
+        List::Cons(_t, _r) => prove!(_) by |g: Goal| g.search(names!(count)),
+    }
+}
+// going one token further counts that token
+logic fn count_next(w: Nat, ts: List<Nat>, p: Nat, q: Nat, hw: @(w !== 0), h: @(p <= q),
+) -> @(count(w, ts, p, q + 1) === count(w, ts, p, q) + is(w, nth(ts, p, q))) {
+    match ts {
+        List::Nil => prove!(_) by |g: Goal| g.search(names!(count, nth, is)),
+        List::Cons(_t, r) => if decide!(p === q) {
+            prove!(_) by |g: Goal| g.search(names!(count, nth, count_start))
+        } else {
+            let ih = count_next(w, r, p + 1, q, hw, _);
+            prove!(_) by |g: Goal| g.search(names!(count, nth))
+        },
+    }
+}
+
+// At position `p` the walk is `skip` closed blocks deep: the nesting at `p`
+// is exactly `skip` above the lowest nesting from `p` to `i`.
+logic fn floor(ks: List<Nat>, i: Nat, p: Nat, skip: Nat) -> Prop {
+    below(ks, p, i, count(1, ks, 0, p), count(2, ks, 0, p) + skip)
+        && forall |a: Nat, b: Nat| below(ks, p, i, a, b) ==> a + count(2, ks, 0, p) + skip <= count(1, ks, 0, p) + b
+}
+// the walk starts at `i` with nothing skipped
+logic fn floor_start(ks: List<Nat>, i: Nat) -> @(floor(ks, i, i, 0)) {
+    prove!(_) by |g: Goal| g.search(names!(floor, below))
+}
+// the walk moves from `q + 1` down to `q`
+logic fn floor_step(ks: List<Nat>, i: Nat, q: Nat, s: Nat, r: Nat,
+    f: @(floor(ks, i, q + 1, s)), hq: @(q < i),
+    x: @(s + is(2, nth(ks, 0, q)) <= r + is(1, nth(ks, 0, q))),
+    y: @(r > 0 ==> r + is(1, nth(ks, 0, q)) <= s + is(2, nth(ks, 0, q)))) -> @(floor(ks, i, q, r)) {
+    prove!(_) by |g: Goal| g.search(names!(floor, below, count_next))
+}
+// a declaration reached with nothing skipped is the answer
+logic fn found(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, q: Nat, hq: @(q < i),
+    f: @(floor(ks, i, q, 0)), k: @(nth(ks, 0, q) === 3), n: @(nth(ns, 0, q) === name),
+    rest: @(none_from(ks, ns, name, i, q + 1))) -> @(valid(ks, ns, name, i, Some(q))) {
+    prove!(_) by |g: Goal| g.search(names!(valid, visible, floor))
+}
+// anything else the walk passes is not visible
+logic fn hidden(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, q: Nat, s: Nat, f: @(floor(ks, i, q, s)),
+    why: @(nth(ks, 0, q) === 3 && nth(ns, 0, q) === name ==> s > 0)) -> @(!visible(ks, ns, name, i, q)) {
+    prove!(_) by |g: Goal| g.search(names!(visible, floor))
+}
+logic fn none_step(ks: List<Nat>, ns: List<Nat>, name: Nat, i: Nat, q: Nat, h: @(none_from(ks, ns, name, i, q + 1)),
+    here: @(!visible(ks, ns, name, i, q))) -> @(none_from(ks, ns, name, i, q)) {
+    prove!(_) by |g: Goal| g.search(names!(none_from))
+}
+
+// ---- the resolver itself ----
+
+// how many closed blocks the walk is inside of, after passing a token
+fn passed(kind: u32, skip: usize, room: usize) -> (r: usize)
+    needs(@(skip < room))
+    gives(
+        @(r <= skip + 1),
+        @(skip + is(2, kind) <= r + is(1, kind)),
+        @(r > 0 ==> r + is(1, kind) <= skip + is(2, kind)),
+    )
+{
+    if kind == 1 {
+        let t = prove!(is(1, kind) === 1 && is(2, kind) === 0) by |g: Goal| g.search(names!(is));
+        if skip == 0 { 0 } else { skip - 1 }
+    } else if kind == 2 {
+        let t = prove!(is(1, kind) === 0 && is(2, kind) === 1) by |g: Goal| g.search(names!(is));
+        skip + 1
+    } else {
+        let t = prove!(is(1, kind) === 0 && is(2, kind) === 0) by |g: Goal| g.search(names!(is));
+        skip
+    }
+}
+
+// is this token the declaration the walk is looking for?
+fn hit(kind: u32, n: u32, name: u32, skip: usize) -> (r: bool)
+    gives(
+        @(r === true ==> kind === 3 && n === name && skip === 0),
+        @(r === false ==> !(kind === 3 && n === name && skip === 0)),
+    )
+{
+    if kind != 3 { false } else if n != name { false } else { skip == 0 }
+}
+
+// Resolves the use of `name` at position `i`: walks backwards to the nearest
+// `let` of that name whose block is still open.
+//
+// `ks` and `ns` are the program as logical lists; they are erased. The third
+// and fourth facts say that the slices hold it.
+fn resolve(kinds: &[u32], names: &[u32], i: usize, name: u32, ks: List<Nat>, ns: List<Nat>) -> (r: Option<usize>)
+    needs(
+        @(i <= kinds.len()),
+        @(kinds.len() === names.len()),
+        hk: @(forall |k: Nat| k < kinds.len() ==> kinds[k] === nth(ks, 0, k)),
+        hn: @(forall |k: Nat| k < names.len() ==> names[k] === nth(ns, 0, k)),
+    )
+    gives(@(valid(ks, ns, name, i, r)))
+{
+    let mut p = i;
+    let mut skip = 0usize;
+    let mut room: @(p <= i && skip + p <= i) = _;
+    let mut f: @(floor(ks, i, p, skip)) = floor_start(ks, i);
+    let mut none: @(none_from(ks, ns, name, i, p)) = prove!(_) by |g: Goal| g.search(names!(none_from));
+    while p > 0 {
+        let q = p - 1;
+        let kind = kinds[q];
+        let found_name = names[q];
+        let kq: @(kinds[q] === nth(ks, 0, q)) = hk(q, _);
+        let nq: @(names[q] === nth(ns, 0, q)) = hn(q, _);
+        let now = passed(kind, skip, i);
+        let f1: @(floor(ks, i, q, now)) = prove!(_) by |g: Goal| g.search(names!(floor_step));
+        if hit(kind, found_name, name, now) {
+            let f2: @(floor(ks, i, q, 0)) = prove!(_) by |g: Goal| g.search(names!());
+            let n2: @(none_from(ks, ns, name, i, q + 1)) = prove!(_) by |g: Goal| g.search(names!());
+            let done = found(ks, ns, name, i, q, _, f2, _, _, n2);
+            return Some(q);
+        }
+        let h: @(!visible(ks, ns, name, i, q)) = prove!(_) by |g: Goal| g.search(names!(hidden));
+        p = q;
+        skip = now;
+        room = _;
+        f = f1;
+        none = prove!(_) by |g: Goal| g.search(names!(none_step));
+    }
+    let done: @(valid(ks, ns, name, i, None)) = prove!(_) by |g: Goal| g.search(names!(valid));
+    None
+}
+

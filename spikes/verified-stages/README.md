@@ -88,6 +88,54 @@ proof.
    where the arms of a `match` meet; `Some(q) # (proof)` is refused; a proof
    argument of the wrong type is the internal error P0907.
 
+### A again, with proof strategies
+
+Written on December 24, on main at `5f21ca89e2`, which has proof strategies
+(RFC 0101). [stage/scopes_short.prvb](stage/scopes_short.prvb) is the same
+resolver: the code that runs, its contracts and what they mean are unchanged,
+and only the proof is written again.
+
+| | First version | With strategies | Lean, by hand |
+|---|---|---|---|
+| Lines of proof, with the invariant's definitions | 295 | 61 | 67 |
+| Lemmas | 43 | 7 | |
+| Uses of `rewrite` | 25 | 0 | |
+
+Nearly every proof is now one line of this form, which names the definitions
+and lemmas it may use:
+
+```rust
+logic fn floor_step(..) -> @(floor(ks, i, q, r)) {
+    prove!(_) by |g: Goal| g.search(names!(floor, below, count_next))
+}
+```
+
+- Checking either version takes under a second. The first took 21.3 s when
+  it was written, and nearly all the difference is the faster proof search
+  that is on main since.
+- The seven broken versions are rejected here too
+  (`stage/broken.py <proverb> scopes_short.prvb`).
+- Lean accepts the exported proof without axioms, in 5 s. So what a strategy
+  finds needs no trust in the strategy, and none in Proverb's kernel.
+  Exporting needed two small changes, to state a definition with an `if` in
+  the arm of a `match`, and to give Lean the classical `decide!` that Core has
+  had since.
+
+What a person still had to find: the invariant (`floor`), how the walk moves
+(`floor_step`, `none_step`), and the induction in `count_next`. What went is
+opening definitions, taking an `if` apart, and moving facts along equations.
+
+**What a stage needs that is missing**, checked again on the same day:
+
+- `exists` works, and so do the `Int` example of `linear` and a fact from a
+  negated `&&` after an early return.
+- A `Vec` and facts about a slice after it is written are being built, and are
+  not on main. Until then no stage can fill an output.
+- Reading a slice of enums (`match ts[q]`) still gives no fact about `ts[q]`.
+- `Some(q)` with a `usize` where a proposition wants an `Option<Nat>` is
+  refused (P0300), so `found` takes `q` as a `Nat` argument.
+- `Some(q) # (proof)` is still refused (P0300).
+
 ### B. Lean checks the model and the code
 
 `proverb elab --core` already contains what Lean needs: every proof is a

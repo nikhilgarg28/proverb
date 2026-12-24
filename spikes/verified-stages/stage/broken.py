@@ -1,6 +1,6 @@
 """Break the resolver in seven ways and confirm the compiler rejects each.
 
-    python3 broken.py <proverb>
+    python3 broken.py <proverb> [scopes_short.prvb]
 """
 import os
 import subprocess
@@ -8,10 +8,10 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-WHOLE = open(f"{os.path.dirname(os.path.abspath(__file__))}/scopes.prvb").read()
+FILE = sys.argv[2] if len(sys.argv) > 2 else "scopes.prvb"
+WHOLE = open(f"{os.path.dirname(os.path.abspath(__file__))}/{FILE}").read()
 HIT = "if kind != 3 { false } else if n != name { false } else { skip == 0 }"
-FOUND = """            let done = valid_some(ks, ns, name, i, q, v, n0);
-            return Some(q);"""
+FOUND = "            return Some(q);"
 VERSIONS = {
     "accepts a declaration in a closed block": (HIT, HIT.replace("skip == 0", "true")),
     "looks for uses, not declarations": (HIT, HIT.replace("kind != 3", "kind != 4")),
