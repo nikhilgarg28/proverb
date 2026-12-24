@@ -1,22 +1,28 @@
 //! `cargo xtask targets`: `crates/target_config/src/targets.txt`, one line
 //! for each target that rustc knows, with the facts `rustc --print cfg`
-//! gives it. Run it again to take the targets of a newer rustc.
+//! gives it, and `processors.txt` beside it, the features of the processors
+//! `--target-cpu` names. Run it again to take the targets of a newer rustc.
 
-use proverb_target::{COLUMNS, EVERY, PointerWidth, values_in};
+use proverb_target::{COLUMNS, EVERY, PointerWidth, X86_FEATURES, values_in};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-const PATH: &str = "compiler/crates/target_config/src/targets.txt";
+const TARGETS: &str = "compiler/crates/target_config/src/targets.txt";
+const PROCESSORS: &str = "compiler/crates/target_config/src/processors.txt";
 
 pub fn write(root: &Path) -> bool {
-    let made = table();
-    match made.and_then(|text| {
-        std::fs::write(root.join(PATH), &text).map_err(|e| format!("{PATH}: {e}"))?;
-        Ok(text.lines().filter(|l| !l.starts_with('#')).count())
+    let write = |path: &str, text: &str| {
+        std::fs::write(root.join(path), text).map_err(|e| format!("{path}: {e}"))
+    };
+    match processors().and_then(|(processors, features)| {
+        let targets = targets(features)?;
+        write(PROCESSORS, &processors)?;
+        write(TARGETS, &targets)?;
+        Ok(targets.lines().filter(|l| !l.starts_with('#')).count())
     }) {
         Ok(targets) => {
-            println!("wrote {PATH}: {targets} targets");
+            println!("wrote {TARGETS} ({targets} targets) and {PROCESSORS}");
             true
         }
         Err(e) => {
@@ -26,7 +32,33 @@ pub fn write(root: &Path) -> bool {
     }
 }
 
-fn table() -> Result<String, String> {
+/// The table of processors, and every feature `cfg` may name for one.
+fn processors() -> Result<(String, BTreeSet<String>), String> {
+    let mut out = String::new();
+    let mut every: BTreeSet<String> = X86_FEATURES.iter().map(ToString::to_string).collect();
+    for name in ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+        let cpu = format!("target-cpu={name}");
+        let triple = "x86_64-unknown-linux-gnu";
+        let facts = rustc(&["--print", "cfg", "--target", triple, "-C", &cpu])?;
+        let features = values(&facts, "target_feature");
+        every.extend(features.iter().map(ToString::to_string));
+        out.push_str(&format!("{name}\tx86_64\t{}\n", features.join(",")));
+    }
+    Ok((out, every))
+}
+
+/// The values of a key in what `rustc --print cfg` prints.
+fn values<'a>(facts: &'a str, key: &str) -> Vec<&'a str> {
+    facts
+        .lines()
+        .filter_map(|fact| fact.strip_prefix(key)?.strip_prefix("=\""))
+        .filter_map(|value| value.strip_suffix('"'))
+        // repeats one of the widths, and follows the pointer width
+        .filter(|&value| (key, value) != ("target_has_atomic", "ptr"))
+        .collect()
+}
+
+fn targets(features: BTreeSet<String>) -> Result<String, String> {
     let version = rustc(&["--version"])?;
     let list = rustc(&["--print", "target-list"])?;
     let triples: Vec<&str> = list.lines().collect();
@@ -48,7 +80,10 @@ fn table() -> Result<String, String> {
     let mut every: Vec<String> = (0..COLUMNS.len())
         .map(|at| {
             let cells = rows.iter().flat_map(|row| values_in(COLUMNS[at], &row[at]));
-            let values: BTreeSet<&str> = cells.collect();
+            let mut values: BTreeSet<&str> = cells.collect();
+            if COLUMNS[at] == "target_feature" {
+                values.extend(features.iter().map(String::as_str));
+            }
             values.into_iter().collect::<Vec<_>>().join(",")
         })
         .collect();
@@ -74,14 +109,7 @@ fn row(triple: &str) -> Result<Option<Vec<String>>, String> {
             if column == "triple" {
                 return triple.to_string();
             }
-            // `ptr` repeats one of the widths and follows the pointer width.
-            facts
-                .lines()
-                .filter_map(|fact| fact.strip_prefix(column)?.strip_prefix("=\""))
-                .filter_map(|value| value.strip_suffix('"'))
-                .filter(|&value| (column, value) != ("target_has_atomic", "ptr"))
-                .collect::<Vec<_>>()
-                .join(",")
+            values(&facts, column).join(",")
         })
         .collect();
     let width = COLUMNS.iter().position(|&c| c == "target_pointer_width");
