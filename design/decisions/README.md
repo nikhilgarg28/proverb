@@ -16,6 +16,7 @@ when it is out of date.
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
 | [Asm code has labels with contracts and jump tables, and keeps `if` and loops](asm-labels-and-loops.md) | 2026-12-24 18:18Z | `asm.label`, `asm.label.table`, `asm.flow` (proposed) | — |
+| [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |
 | [Asm code says so where an instruction uses only a part of a number, unless a proof shows that nothing is lost](asm-partial-reads-are-written.md) | 2026-12-24 16:32Z | `asm.reg.read`, `asm.operand` (proposed) | — |

@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(a: &u64, b: &mut u64)\n    needs(@(a === b))\n{\n    asm x86_64 {\n        rsi.set(a.ptr().addr());\n        mov_mem(rsi.mem(&mut b), 7);\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::mov_mem;\nfn f(a: &u64, b: &mut u64)\n    needs(@(a === b))\n{\n    asm x86_64 {\n        rsi.set(a.ptr().addr());\n        mov_mem(rsi.mem(&mut b), 7);\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

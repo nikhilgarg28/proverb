@@ -1,8 +1,8 @@
 {
-  "question": "On x86-64, may asm code call a logic fn of the module whose name is also an instruction?",
+  "question": "On x86-64, may asm code call a logic fn of the module whose name is also that of an instruction?",
   "spec": [
     "asm.arch",
-    "mod.names.lookup"
+    "asm.code"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

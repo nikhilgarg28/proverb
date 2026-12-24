@@ -14,7 +14,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn twice_less_two(n: u64) -> (r: u64)\n    needs(@(0 < n), @(n < 1000000))\n    gives(@(r + 2 === 2 * n))\n{\n    asm x86_64 {\n        rax.set(0);\n        rcx.set(n);\n        jump 'test(0, n);\n\n        'top(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c + 2 === 2 * n))\n        {\n            add(&mut rax, 2);\n            jump 'test(a + 2, c);\n        }\n\n        'test(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))\n        {\n            dec(&mut rcx);\n            if not_equal() { jump 'top(a, c - 1); }\n            rax.get()\n        }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, not_equal};\nfn twice_less_two(n: u64) -> (r: u64)\n    needs(@(0 < n), @(n < 1000000))\n    gives(@(r + 2 === 2 * n))\n{\n    asm x86_64 {\n        rax.set(0);\n        rcx.set(n);\n        jump 'test(0, n);\n\n        'top(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c + 2 === 2 * n))\n        {\n            add(&mut rax, 2);\n            jump 'test(a + 2, c);\n        }\n\n        'test(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))\n        {\n            dec(&mut rcx);\n            if not_equal() { jump 'top(a, c - 1); }\n            rax.get()\n        }\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

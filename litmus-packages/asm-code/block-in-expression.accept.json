@@ -19,7 +19,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn double(x: u64) -> (r: u64)\n    gives(@(r === 2 * x % 18446744073709551616))\n{\n    let twice = asm x86_64 {\n        rax.set(x);\n        add(&mut rax, rax);\n        rax.get()\n    };\n    twice\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::add;\nfn double(x: u64) -> (r: u64)\n    gives(@(r === 2 * x % 18446744073709551616))\n{\n    let twice = asm x86_64 {\n        rax.set(x);\n        add(&mut rax, rax);\n        rax.get()\n    };\n    twice\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

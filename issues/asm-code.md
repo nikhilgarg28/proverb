@@ -18,7 +18,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - `asm` is a keyword and needs no permission;
 - each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods that
   set it and that read it as a signed number, a pointer and so on;
-- in asm code a register is a place with its bare name, `rax`;
+- in asm code a register is a place with its bare name, `rax`. Instructions and register types are
+  imported as any other item (choice A2);
 - `cfg` selects the code for an architecture. `asm x86_64` names it for the reader, and is an error
   in a build for another;
 - in all code, `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is an error in a
@@ -31,9 +32,10 @@ How does a program say exactly which instructions run, and still prove what it d
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
-  arguments (choice A9). A guaranteed tail call, [call-qualifiers](call-qualifiers.md), is for a later RFC.
+  arguments (choice A9). A guaranteed tail call is for a later RFC, with
+  [call-qualifiers](call-qualifiers.md).
 
-Three choices are open. They are in order of how hard they are to change later. Six more follow from
+Two choices are open. They are in order of how hard they are to change later. Six more follow from
 what the owner has said, or are easy to change later, and hold unless the owner objects.
 
 ## To decide
@@ -73,16 +75,6 @@ In both, `&xs[i]` is the right to that element, and the proof is that the addres
 Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. (b) is shorter and
 looks more like assembly. Every load and store has this form, so a later change would touch all asm
 code.
-
-### A2. May asm code use instructions without importing them?
-
-- **(a) Yes.** `adc(..)` works, as `rax` does.
-- (b) No. Each file lists them: `use std::arch::x86_64::{adc, add, mov, ..};`
-
-Recommended: (a). A shipped routine uses 10 to 30 of them. It is an
-exception to "no glob imports", whose reason was compile time, and this is one fixed table. The
-price is that a reader has to know that `add` in asm code is the instruction, unless the program has
-an `asm fn` or a logic fn of that name.
 
 ## Defaults
 
@@ -175,3 +167,6 @@ unused names.
 The owner then asked whether jumps with arguments are of use outside asm code, and agreed to the
 answer: they are functions there. Ordinary code gets labels on plain blocks too, which decides A9 as
 (a), and tail calls are for a later RFC.
+
+The owner decided A2 as (b): instructions and register types are imported. The rule that looked up
+their names in the architecture's module is gone.

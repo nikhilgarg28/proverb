@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn powers(x: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        mov(&mut rax, 1);\n        let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n        loop {\n            cmp(rcx, 0);\n            if equal() { break; }\n            add(&mut rax, rax);\n            sub(&mut rcx, 1);\n            regs = _;\n        }\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, cmp, equal, mov, sub};\nfn powers(x: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        mov(&mut rax, 1);\n        let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n        loop {\n            cmp(rcx, 0);\n            if equal() { break; }\n            add(&mut rax, rax);\n            sub(&mut rcx, 1);\n            regs = _;\n        }\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

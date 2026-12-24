@@ -69,11 +69,11 @@ The module exists only in a build for that architecture whose `usize` has 8 byte
 
 The name after `asm` is that of one of these modules, and says which architecture the code is for.
 It selects nothing. In a build for another architecture the code is an error, reported at the name,
-unless `cfg` leaves it out as it does any other code: `#[cfg(target_arch = "x86_64")]` on an
-`asm fn`, a module or a block, or an `if` whose test is `cfg!(..)`, which leaves out the branch that
-is not selected (`cfg.helpers`). Code after such an `if` is not left out, so the versions for
-several architectures stand in its branches. A build for one of these architectures whose `usize`
-has 4 bytes has no such module, and the error says that.
+and nothing in it is checked further. `cfg` leaves such code out as it does any other:
+`#[cfg(target_arch = "x86_64")]` on an `asm fn`, a module or a block, or an `if` whose test is
+`cfg!(..)`, which leaves out the branch that is not selected (`cfg.helpers`). Code after such an
+`if` is not left out, so the versions for several architectures stand in its branches. A build for
+one of these architectures whose `usize` has 4 bytes has no such module, and the error says that.
 
 ```
 if cfg!(target_arch = "x86_64") {
@@ -85,13 +85,20 @@ if cfg!(target_arch = "x86_64") {
 }
 ```
 
-In asm code and in the signature of an `asm fn`, a name that is not found otherwise
-(`mod.names.lookup`) is looked up in the module of the named architecture, and after it in
-`std::arch`. So they need no `use` for instructions and register types. The error for a name that
-only another architecture's module has says so. A declaration of the program comes first, as always,
-so a new instruction in `std` never changes a program. A path names an instruction that such a
-declaration hides. Asm code cannot call an ordinary function that runs, so the name of a call there
-passes over one: a function `add` of the program hides nothing.
+The items of such a module are imported as any others, by a `use` or with a path, and so are the
+register types: `use std::arch::x86_64::{Gpr, add, mov};`. A file with code for several
+architectures has a `use` for each, under its `#[cfg]`. What does not depend on the architecture,
+`Mem`, `Address`, `Operand` with the logic fns over it, and `num`, is declared in `std::arch`, and
+each of the modules re-exports it. Only the registers, and `Set` and `Unset`, need no import in asm
+code (`asm.reg`). The error for a name that is not in scope there says which module has it.
+
+```
+fn f(x: u64) -> u64 {
+    asm x86_64 { rax.set(x); add(&mut rax, 1); rax.get() }  // reject: `add` is not in scope
+}
+```
+
+The other examples of this chapter leave out their `use`.
 
 r[asm.arch.has]
 `Has(F)`, in each architecture's module, is the proposition that the CPU which runs the program has
@@ -919,9 +926,8 @@ Accepting the RFC changes these rules in their own chapters:
 - `builtin.syntax` and `syntax.expr.builtin`: `addr!`, of one place, and `operand!`,
   of one register or operand, join the forms. `operand!` stands only in asm code and in the
   signature of an `asm fn`.
-- `mod.names.lookup`, `mod.prelude` and `mod.use.glob`: in asm code and in the signature of an
-  `asm fn`, the names of `std::arch` come after the prelude, and the name of a call in asm code
-  passes over ordinary functions that run (`asm.arch`).
+- `mod.names.lookup`: in asm code the names of the registers, and there and in the signature of an
+  `asm fn` `Set` and `Unset`, mean what `asm.reg` says.
 - `values.modes.call-site`: a memory operand takes no mark (`asm.mem.right`).
 - `values.modes.meaning`: "Whether a pointer or a copy is passed is not observable, except where the
   signature speaks of the parameter's address: a place with a name is then passed by a pointer

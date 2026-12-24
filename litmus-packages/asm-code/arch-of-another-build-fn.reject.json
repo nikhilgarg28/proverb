@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm aarch64 fn next(d: &mut Gpr, s: &Gpr) { add(&mut d, s, 1); }\n"
+    "app/src/lib.prvb": "asm aarch64 fn nothing() {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

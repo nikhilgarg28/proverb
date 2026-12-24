@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn low(x: u64) -> u32 {\n    asm x86_64 {\n        rcx.set(x);\n        mov32(&mut rax, rcx);\n        rax.u32()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::mov32;\nfn low(x: u64) -> u32 {\n    asm x86_64 {\n        rcx.set(x);\n        mov32(&mut rax, rcx);\n        rax.u32()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

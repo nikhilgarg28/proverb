@@ -11,7 +11,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[instruction(\"rdtsc\")]\ntrusted \"Intel SDM, RDTSC\" asm x86_64 fn rdtsc()\n    needs(a: &mut Rax, d: &mut Rdx)\n    gives(@(matches!(final!(a), Set(_))), @(matches!(final!(d), Set(_))));\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Rax, Rdx};\n#[instruction(\"rdtsc\")]\ntrusted \"Intel SDM, RDTSC\" asm x86_64 fn rdtsc()\n    needs(a: &mut Rax, d: &mut Rdx)\n    gives(@(matches!(final!(a), Set(_))), @(matches!(final!(d), Set(_))));\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
