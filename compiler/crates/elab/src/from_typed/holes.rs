@@ -437,11 +437,11 @@ impl<'a, 'p> Walk<'a, 'p> {
             .solution(id, self.k, st, &l, &goal)
             .and_then(|proof| term::lets(st, proof, &facts))
             .ok_or_else(|| {
-                let split = self.search.split_needed(id, self.k, st, &l, &goal);
+                let why = self.search.why(id, self.k, st, &l, &goal, &self.written);
                 Unfilled::Unproved {
                     id,
                     l: std::mem::take(&mut self.l),
-                    why: split.map(|h| search::split_advice(st, h, &self.written)),
+                    why,
                 }
             })
     }

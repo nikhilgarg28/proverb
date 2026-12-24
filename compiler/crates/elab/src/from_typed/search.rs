@@ -223,6 +223,25 @@ impl ProofSearch {
         split_needed(k, st, l, prop_of(a)?)
     }
 
+    /// Why there is no [`Self::solution`], where the program can do something
+    /// about it: a fact with two sides to write a case of, or a step for
+    /// arithmetic that is too large or not linear.
+    pub(super) fn why(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+        names: &[(String, String)],
+    ) -> Option<String> {
+        if let Some(fact) = self.split_needed(id, k, st, l, a) {
+            return Some(split_advice(st, fact, names));
+        }
+        let why = stopped(id, k, st, l, a)?;
+        why.by_its_size_or_form().then(|| why.reason())
+    }
+
     pub(super) fn solution(
         &self,
         id: u32,
@@ -396,6 +415,33 @@ fn found_id(
     }
 }
 
+/// Why arithmetic does not prove the goal of the hole `id`, where the
+/// search did not say. Computation or a transformed goal may have failed
+/// without running it on the proposition that the program has.
+fn stopped(
+    id: u32,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<super::linear::GaveUp> {
+    if super::holes::is_written(id) {
+        return None;
+    }
+    let aside = SetAside::of(k, st, l, a);
+    let (l, a) = aside.as_ref().map_or((l, a), |s| (&s.scope, &s.goal));
+    let goal = prop_of(a)?;
+    let arithmetic = negation(st, goal).is_some()
+        || matches!(
+            head_const(st, goal),
+            Some("Eq" | "False" | "Int.le" | "Int.lt" | "Nat.le" | "Nat.lt")
+        );
+    if !arithmetic {
+        return None;
+    }
+    super::linear::prove(k, st, l, goal).err()
+}
+
 impl c::check::Search for ProofSearch {
     fn solve(
         &self,
@@ -434,29 +480,8 @@ impl c::check::Search for ProofSearch {
         if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
             return Err(Some(split_advice(st, fact, &[])));
         }
-        if let Some(why) = why {
-            return Err(Some(why.reason()));
-        }
-        if super::holes::is_written(id) {
-            return Err(None);
-        }
-        let aside = SetAside::of(kernel, st, &l, a);
-        let (l, a) = aside.as_ref().map_or((&*l, a), |s| (&s.scope, &s.goal));
-        // Computation or a transformed goal may have failed without
-        // running arithmetic on the proposition the user wrote.
-        let goal = prop_of(a).ok_or(None)?;
-        let arithmetic = negation(st, goal).is_some()
-            || matches!(
-                head_const(st, goal),
-                Some("Eq" | "False" | "Int.le" | "Int.lt" | "Nat.le" | "Nat.lt")
-            );
-        if !arithmetic {
-            return Err(None);
-        }
-        match super::linear::prove(kernel, st, l, goal) {
-            Ok(_) => Err(None),
-            Err(why) => Err(Some(why.reason())),
-        }
+        let why = why.or_else(|| stopped(id, kernel, st, &l, a));
+        Err(why.map(|why| why.reason()))
     }
 
     fn complete(
@@ -466,7 +491,7 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         t: &c::Tm,
         a: &c::LogicalTy,
-    ) -> Option<Vec<(u32, c::Tm)>> {
+    ) -> Result<Vec<(u32, c::Tm)>, Option<String>> {
         let l = visible(l);
         // The outermost proof hole has no preceding substitutions and
         // no binders to cross. Keep the same use-site check as proofs().
@@ -477,13 +502,15 @@ impl c::check::Search for ProofSearch {
             )
             && !has_holes(st, ty)
         {
-            let proof = super::linear::prove_id(context.kernel, st, &l, ty, self.plans()).ok()?;
+            let proof = super::linear::prove_id(context.kernel, st, &l, ty, self.plans())
+                .map_err(|why| Some(why.reason()))?;
             return context
                 .kernel
                 .has_type(st, &l, &proof, &prop(ty))
-                .then_some(vec![(id, proof)]);
+                .then_some(vec![(id, proof)])
+                .ok_or(None);
         }
-        complete_holes(self, context.kernel, st, &l, *t, a)
+        complete_holes(self, context.kernel, st, &l, *t, a).ok_or(None)
     }
 
     fn stated(
