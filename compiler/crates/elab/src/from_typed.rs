@@ -2672,9 +2672,12 @@ fn elaborate_with_reads(
             // the evidence that its type meets each supertrait, in the
             // trait's order (`core.check.evidence`)
             let carrier = tys.impl_carrier(st, d.node, i.self_ty, tr.r#trait)?;
+            // Those the trait declares come first in `super_impls`, in the
+            // same order, and it may name one trait at several arguments.
+            let mut met = i.super_impls.iter();
             let mut supers = vec![];
             for s in env.supertraits.get(path).into_iter().flatten() {
-                let Some((_, r)) = i.super_impls.iter().find(|(p, _)| d.path_of(*p) == s) else {
+                let Some((_, r)) = met.find(|(p, _)| d.path_of(*p) == s) else {
                     return unsupported(
                         d.node,
                         "an implementation not known to meet its trait's supertraits",

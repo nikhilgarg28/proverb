@@ -1928,7 +1928,7 @@ impl Fx<'_, '_> {
         self.emit(Stmt::Assign(Place::local(tmp), v));
         self.flush(start, out);
         let bind = match components.as_slice() {
-            [(_, t @ Ty::Slice { .. })] => Bind::Place(Place::local(tmp), t.clone()),
+            [(_, t)] if self.cx.descriptor(t)? => Bind::Place(Place::local(tmp), t.clone()),
             [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
             _ => {
                 let mut parts = vec![];
@@ -1936,7 +1936,7 @@ impl Fx<'_, '_> {
                 for (_, t) in components {
                     if self.rty(t)?.is_runtime() {
                         let field = Place::local(tmp).field(i);
-                        parts.push(Some(if matches!(t, Ty::Slice { .. }) {
+                        parts.push(Some(if self.cx.descriptor(t)? {
                             field
                         } else {
                             field.deref()
@@ -1966,9 +1966,7 @@ impl Fx<'_, '_> {
                     if !rt.is_runtime() {
                         continue;
                     }
-                    // A range descriptor lives in this frame. Return its data
-                    // pointer and length together, never the address of the slot.
-                    let (ty, value) = if matches!(rt, RTy::Slice(_)) {
+                    let (ty, value) = if self.cx.descriptor(&t)? {
                         (rt, Value::Use(Operand::Read(path)))
                     } else {
                         (RTy::Ptr(Box::new(rt)), Value::Address(path))
@@ -2344,7 +2342,7 @@ pub(crate) fn close_sig_ev_over(
 }
 
 /// The runtime result of a function: its value, or a pointer per yielded
-/// place. Each slice is its own (data, length) descriptor.
+/// place, or the place's descriptor if it has one (`Cx::descriptor`).
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => match cx.rty(ty)? {
@@ -2356,7 +2354,7 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
-                    ptrs.push(if matches!(rt, RTy::Slice(_)) {
+                    ptrs.push(if cx.descriptor(t)? {
                         rt
                     } else {
                         RTy::Ptr(Box::new(rt))
@@ -2616,18 +2614,22 @@ impl Fx<'_, '_> {
                 return Err(unsupported("a lent place with no run-time value"));
             };
             let start = self.stmts.len();
-            let pointer = RTy::Ptr(Box::new(self.rty(&sig.params[0].1.1)?));
-            let ptr = Place::local(self.temp(pointer));
-            self.emit(Stmt::Assign(
-                ptr.clone(),
-                Value::Address(Place::local(param.local)),
-            ));
-            // the same address, as a pointer to the view
+            let held = &sig.params[0].1.1;
             let view = Place::local(self.temp(self.types[result.0].clone()));
-            self.emit(Stmt::Assign(
-                view.clone(),
-                Value::PointerCast(Operand::Read(ptr), result),
-            ));
+            let value = if self.cx.descriptor(held)? {
+                // the same descriptor, inside the view
+                Value::Struct(result.0, vec![Operand::Read(Place::local(param.local))])
+            } else {
+                let pointer = RTy::Ptr(Box::new(self.rty(held)?));
+                let ptr = Place::local(self.temp(pointer));
+                self.emit(Stmt::Assign(
+                    ptr.clone(),
+                    Value::Address(Place::local(param.local)),
+                ));
+                // the same address, as a pointer to the view
+                Value::PointerCast(Operand::Read(ptr), result)
+            };
+            self.emit(Stmt::Assign(view.clone(), value));
             self.emit(Stmt::Return(Operand::Read(view)));
             return Ok(Some(self.emit(Stmt::Block(
                 (start..self.stmts.len()).map(StmtId).collect(),
@@ -2718,8 +2720,8 @@ impl Fx<'_, '_> {
         {
             return Err(invalid());
         }
-        let slice = matches!(pointee, Ty::Slice { .. });
-        let pointer = if slice {
+        let descriptor = self.cx.descriptor(pointee)?;
+        let pointer = if descriptor {
             self.rty(pointee)?
         } else {
             RTy::Ptr(Box::new(self.rty(pointee)?))
@@ -2750,7 +2752,7 @@ impl Fx<'_, '_> {
             Operand::Read(arg.field(0))
         } else if entered {
             // `(Ref { pointer }, Alive)`: the pair keeps the reference alone.
-            let address = if slice {
+            let address = if descriptor {
                 Value::Use(Operand::Read(arg))
             } else {
                 Value::Address(arg)

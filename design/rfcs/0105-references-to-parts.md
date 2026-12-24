@@ -1,6 +1,6 @@
 # RFC 0105: References to parts
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/shared-ref-projection-api.md
 - **Supersedes:** none
 
@@ -16,6 +16,7 @@ as the whole is.
 The owner decided this design on 2026-12-23, with two limits
 ([decision](../decisions/three-trusted-projections.md)): the exception is
 for these three functions and no others, and a shared part may be a static.
+The owner accepted this text on 2026-12-24.
 
 ## Motivation
 
@@ -55,9 +56,9 @@ The core requires that an accessor's result comes from what it was given by
 results of which one is exclusive are apart (`core.check.accessor-def`). So
 a selector, which any package may write, cannot yield a dangling or
 overlapping place. This design relies on that rule. The review of this RFC
-found that the checker and the Lean model apply it too weakly: with
-`let x = &mut p.a`, they accept `(x, p.a)` as two places. The defect is on
-main and needs no lifetimes. `split_mut` is sound only once it is fixed.
+found that the checker and the Lean model applied it too weakly: with
+`let x = &mut p.a`, they accepted `(x, p.a)` as two places. That is fixed
+on main, and `split_mut` is sound only with the fix.
 
 What the core cannot see is
 the lifetime: inside `project_ref` the whole is held for the length of a
@@ -118,7 +119,7 @@ list in `fn.accessor.origin` now names it.
 | Modules, compilation and caching | The functions are ordinary dependencies. The elaborator no longer reads std's bodies to recognise a projection. |
 | C interoperability | None. |
 | Diagnostics | Building a reference by hand outside std is P0204, inside it P0115. A selector that yields a local is P0315, overlapping parts P0307, writing to a static P0228. |
-| Trust model and Lean model | *Project* and *Split* stay two of the eleven lifetime rules, and their contracts are proved rather than assumed. One new trusted component, `trusted.reference-check`. The Lean model does not change for this RFC; the accessor defect above is fixed there first. |
+| Trust model and Lean model | *Project* and *Split* stay two of the eleven lifetime rules, and their contracts are proved rather than assumed. One new trusted component, `trusted.reference-check`. The Lean model does not change for this RFC; the accessor defect above was fixed there first. |
 
 ## Alternatives
 
@@ -144,8 +145,6 @@ step that is trusted here.
 
 ## Unresolved questions
 
-- The rules are marked proposed until the owner accepts them. The owner asked
-  for the implementation along with the text, so a build pull request exists.
 - A `Split` for a struct with no type parameters is refused today as not yet
   supported (P0300). It is a gap in the elaborator and not in the rule
   ([issue](../../issues/shared-ref-projection-api.md)).

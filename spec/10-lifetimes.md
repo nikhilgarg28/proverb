@@ -94,8 +94,6 @@ The rules are stated over any permission, not only memory.
 
 ### Selecting a part
 
-*Proposed by [RFC 0105](../design/rfcs/0105-references-to-parts.md).*
-
 A program says which part it wants with a *selector*, a small copyable
 value whose type implements one of three traits of `std::lifetime`. An
 accessor of the selector yields the place, so the core checks where the

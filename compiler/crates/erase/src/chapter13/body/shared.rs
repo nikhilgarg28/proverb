@@ -2941,11 +2941,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     }) {
         return Some(Requirement::Concrete);
     }
-    // A shared adapter expects pointers, not by-value slice descriptors.
+    // A shared adapter expects pointers, not descriptors by value.
     if let FnResult::Places { components } = &sig.ret
         && components
             .iter()
-            .any(|(_, t)| matches!(t, Ty::Slice { .. }))
+            .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
     {
         return Some(Requirement::Concrete);
     }
