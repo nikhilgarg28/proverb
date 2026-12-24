@@ -7449,19 +7449,13 @@ impl Types<'_> {
         Ok(renamed)
     }
 
-    fn specialized_lambda<'b>(
-        mut ty: c::TmTree,
-        mut value: c::TmTree,
-        args: impl IntoIterator<Item = &'b c::TmTree>,
+    fn specialized_lambda(
+        ty: &c::TmTree,
+        value: &c::TmTree,
+        args: &[&c::TmTree],
     ) -> Option<c::TmTree> {
         use c::TmTree as T;
-        for arg in args {
-            let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
-                return None;
-            };
-            ty = super::holes::instantiate(&cod, arg);
-            value = super::holes::instantiate(&body, arg);
-        }
+        let (ty, value) = super::holes::instantiate_prefix(ty, value, args)?;
         Some(T::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
@@ -7562,16 +7556,16 @@ impl Types<'_> {
                     // Opening a wrapper can expose another helper whose
                     // generic carrier was small at its definition. Rebind
                     // its proof requests in the same caller as the wrapper.
-                    let (ty, value) = if !def.holes.is_empty()
+                    let f = if !def.holes.is_empty()
                         && let Some((node, scope)) = site
                     {
                         let fresh = Self::fresh_proof_slots(*node, scope, &def.holes)?;
-                        (def.ty.renumber(&fresh), def.value.renumber(&fresh))
+                        let (ty, value) = (def.ty.renumber(&fresh), def.value.renumber(&fresh));
+                        Self::specialized_lambda(&ty, &value, &args[..n])
                     } else {
-                        (def.ty.clone(), (*def.value).clone())
+                        Self::specialized_lambda(&def.ty, &def.value, &args[..n])
                     };
-                    let Some(f) = Self::specialized_lambda(ty, value, args[..n].iter().copied())
-                    else {
+                    let Some(f) = f else {
                         return Ok(());
                     };
                     *term = t_::apps(f, args[n..].iter().copied().cloned());
@@ -7807,10 +7801,11 @@ impl Types<'_> {
                         return unsupported(e.node, "an incomplete semantic generic prefix");
                     }
                     let renamed = Self::fresh_proof_slots(e.node, s, &def.holes)?;
+                    let prefix: Vec<_> = args[..n].iter().collect();
                     let Some(lambda) = Self::specialized_lambda(
-                        def.ty.renumber(&renamed),
-                        def.value.renumber(&renamed),
-                        &args[..n],
+                        &def.ty.renumber(&renamed),
+                        &def.value.renumber(&renamed),
+                        &prefix,
                     ) else {
                         return unsupported(
                             e.node,
@@ -11288,14 +11283,14 @@ mod specialization_tests {
         let value = lam(var("type"), lam(bound(0), hole.clone()));
         let arg = var("stake");
         assert_eq!(
-            Types::specialized_lambda(ty.clone(), value.clone(), [&arg]),
+            Types::specialized_lambda(&ty, &value, &[&arg]),
             Some(c::TmTree::LetE {
                 ty: Box::new(pi(arg.clone(), arg.clone())),
                 value: Box::new(lam(arg.clone(), hole)),
                 body: Box::new(bound(0)),
             })
         );
-        assert!(Types::specialized_lambda(ty, value, [&arg, &arg, &arg]).is_none());
+        assert!(Types::specialized_lambda(&ty, &value, &[&arg, &arg, &arg]).is_none());
     }
 }
 
