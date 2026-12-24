@@ -51,8 +51,10 @@ logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
 machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
+machine/claim-own-wrapper.accept.prvb P0312
 machine/grant-read-write.accept.prvb P0100
 machine/halves-read.accept.prvb P0100
+machine/heap-cell-always-claimed.accept.prvb P0312
 machine/heap-cycle.accept.prvb P0100
 machine/nested-grant-halves.accept.prvb P0100
 machine/struct-roundtrip.accept.prvb P0100
@@ -143,6 +145,7 @@ perm-record/shared-record-owned-fields.accept.prvb P0224
 perm-record/whole-record-transfers.accept.prvb P0200
 perm-struct/entry-fungible.accept.prvb P0100
 perm-struct/entry-runtime-fungible.accept.prvb P0100
+perm-struct/logic-typed-receiver.accept.prvb P0312
 perm-struct/remains-discardable.accept.prvb P0100
 range-loops/within-kept.accept.prvb P0312
 static-class/static-literal-struct.accept.prvb P0100
