@@ -2,6 +2,7 @@
 //! for them. Names and declaration order are always available for admission.
 //! The ordinary program format is still a sequence of full definitions.
 use super::Definition;
+use crate::chapter13::lookup::name_key;
 use crate::layered::LayeredVec;
 use proverb_store::Bytes;
 use serde::{Deserialize, Serialize};
@@ -127,6 +128,11 @@ impl Definitions {
     }
     pub fn name(&self, i: usize) -> &str {
         self.0[i].name()
+    }
+    /// Where the definition of this name stands.
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        let mut places = self.0.positions_with_key(name_key(name));
+        places.find(|&i| self.name(i) == name)
     }
     /// Put a definition at a place of its own or after all others.
     pub fn set(&mut self, i: usize, d: Definition) {

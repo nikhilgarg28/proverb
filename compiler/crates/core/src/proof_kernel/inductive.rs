@@ -462,7 +462,7 @@ impl Kernel {
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
         self.types_reach = self.types_reach.max(ty.reach());
-        Arc::make_mut(&mut self.inductive_types).insert(i.name.clone(), ty);
+        self.inductive_types.insert(i.name.clone(), ty);
         let checked =
             self.admit_block(i, &param_types, prop.as_deref())
                 .and_then(|(ctors, aux)| {
@@ -475,15 +475,15 @@ impl Kernel {
                     Ok((ctors, aux))
                 });
         let (ctors, aux) = checked.inspect_err(|_| {
-            Arc::make_mut(&mut self.inductive_types).remove(&i.name);
+            self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
             self.inferred.clear();
             self.compared.clear();
         })?;
         for (k, c) in ctors.iter().enumerate() {
-            Arc::make_mut(&mut self.ctor_of).insert(c.name.clone(), (i.name.clone(), k));
+            self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
         }
-        Arc::make_mut(&mut self.inductives).insert(
+        self.inductives.insert(
             i.name.clone(),
             Arc::new(Admitted {
                 params: i.params,
@@ -499,10 +499,10 @@ impl Kernel {
     /// Take an admitted type away. Nothing that stays may name it, and no
     /// table may hold anything worked out while it was there.
     pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
-        Arc::make_mut(&mut self.inductive_types).remove(&i.name);
-        Arc::make_mut(&mut self.inductives).remove(&i.name);
+        self.inductive_types.remove(&i.name);
+        self.inductives.remove(&i.name);
         for c in &i.ctors {
-            Arc::make_mut(&mut self.ctor_of).remove(&c.name);
+            self.ctor_of.remove(&c.name);
         }
     }
 
@@ -511,10 +511,11 @@ impl Kernel {
     pub(super) fn restore_inductive(&mut self, from: &Kernel, i: &Inductive) {
         let (admitted, ty) = (&from.inductives[&i.name], from.inductive_types[&i.name]);
         self.types_reach = self.types_reach.max(ty.reach());
-        Arc::make_mut(&mut self.inductive_types).insert(i.name.clone(), ty);
-        Arc::make_mut(&mut self.inductives).insert(i.name.clone(), admitted.clone());
+        self.inductive_types.insert(i.name.clone(), ty);
+        self.inductives.insert(i.name.clone(), admitted.clone());
         for c in &i.ctors {
-            Arc::make_mut(&mut self.ctor_of).insert(c.name.clone(), from.ctor_of[&c.name].clone());
+            self.ctor_of
+                .insert(c.name.clone(), from.ctor_of[&c.name].clone());
         }
     }
 

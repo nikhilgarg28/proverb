@@ -30,7 +30,7 @@ use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
 };
-use crate::proof_kernel::CheckedLogicEnv;
+use crate::proof_kernel::{CheckedLogicEnv, LogicRows};
 
 use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
@@ -8058,28 +8058,81 @@ impl RuntimeBase {
 
 /// The functions that a declaration names. The checks of that declaration
 /// read their signatures.
+#[derive(Default, Debug, PartialEq)]
 struct NamedFunctions {
     /// The implementations with this function for a member.
     impls: crate::intern::FxMap<String, Vec<usize>>,
-    /// Those of a type's `drop` and of a trait's default members.
-    others: crate::intern::FxSet<String>,
+    /// Those of a type's `drop` and of a trait's default members, with how
+    /// many name each.
+    others: crate::intern::FxMap<String, usize>,
 }
 
 impl NamedFunctions {
     fn of(p: &Program) -> Self {
-        let mut impls = crate::intern::FxMap::<String, Vec<usize>>::default();
-        for (i, d) in p.impls.iter().enumerate() {
-            for (_, function) in &d.members {
-                impls.entry(function.clone()).or_default().push(i);
+        let mut named = Self::default();
+        for (table, len) in [
+            (Table::Impl, p.impls.len()),
+            (Table::Struct, p.structs.len()),
+            (Table::Enum, p.enums.len()),
+            (Table::Trait, p.traits.len()),
+        ] {
+            (0..len).for_each(|i| named.add(p, (table, i)));
+        }
+        named
+    }
+
+    /// The functions that a row names, one that has them.
+    fn in_row(p: &Program, (table, i): Row) -> Option<Vec<&String>> {
+        Some(match table {
+            Table::Impl => p.impls.get(i)?.members.iter().map(|(_, f)| f).collect(),
+            Table::Struct => p.structs.get(i)?.drop.iter().collect(),
+            Table::Enum => p.enums.get(i)?.drop.iter().collect(),
+            Table::Trait => p.traits.get(i)?.defaults.iter().map(|(_, f)| f).collect(),
+            _ => return None,
+        })
+    }
+
+    fn add(&mut self, p: &Program, row: Row) {
+        for function in Self::in_row(p, row).into_iter().flatten() {
+            if row.0 == Table::Impl {
+                let impls = self.impls.entry(function.clone()).or_default();
+                if let Err(at) = impls.binary_search(&row.1) {
+                    impls.insert(at, row.1);
+                }
+            } else {
+                *self.others.entry(function.clone()).or_default() += 1;
             }
         }
-        let drops = p.structs.iter().filter_map(|d| d.drop.as_ref());
-        let drops = drops.chain(p.enums.iter().filter_map(|d| d.drop.as_ref()));
-        let defaults = p.traits.iter().flat_map(|t| &t.defaults).map(|(_, f)| f);
-        Self {
-            impls,
-            others: drops.chain(defaults).cloned().collect(),
+    }
+
+    fn remove(&mut self, p: &Program, row: Row) {
+        for function in Self::in_row(p, row).into_iter().flatten() {
+            if row.0 == Table::Impl {
+                let impls = self.impls.get_mut(function).into_iter();
+                impls.for_each(|impls| impls.retain(|&i| i != row.1));
+                if self
+                    .impls
+                    .get(function)
+                    .is_some_and(|impls| impls.is_empty())
+                {
+                    self.impls.remove(function);
+                }
+            } else if let Some(count) = self.others.get_mut(function) {
+                *count -= 1;
+                if *count == 0 {
+                    self.others.remove(function);
+                }
+            }
         }
+    }
+
+    /// Go on to the next revision, in which another row stands at each of
+    /// these places.
+    fn follow(&mut self, last: &Program, now: &Program, places: &[Row]) {
+        places.iter().for_each(|&row| self.remove(last, row));
+        places.iter().for_each(|&row| self.add(now, row));
+        #[cfg(debug_assertions)]
+        assert_eq!(*self, Self::of(now));
     }
 }
 
@@ -8290,7 +8343,7 @@ impl Session {
         {
             let members = named.impls.get(name).into_iter().flatten();
             rows.extend(members.map(|&i| (Table::Impl, i)));
-            if named.others.contains(name) {
+            if named.others.contains_key(name) {
                 rows.extend(naming.as_ref()?.holding(name).filter(|(table, _)| {
                     matches!(table, Table::Struct | Table::Enum | Table::Trait)
                 }));
@@ -8324,11 +8377,40 @@ impl Session {
                 .collect();
             erase::erased_acyclic(&p.traits, &p.impls, &all).ok()?;
         }
-        let logic = [Table::Inductive, Table::Definition];
+        let (types, terms) = (&p.inductives, &p.definitions);
+        let mut replaced = LogicRows::default();
+        for &(table, i) in &reached {
+            match table {
+                Table::Inductive => replaced.inductives.push(i),
+                Table::Definition => replaced.definitions.push(i),
+                _ => {}
+            }
+        }
+        replaced.inductives.sort_unstable();
+        replaced.definitions.sort_unstable();
         let differs = |name: &str| names.contains(name);
-        let admission = if rows.iter().any(|(table, _)| logic.contains(table)) {
-            let (types, terms) = (&p.inductives, &p.definitions);
-            Some(old.admission.exchange(st, types, terms, &differs)?)
+        let mut logic = LogicRows::default();
+        for &(table, i) in &rows {
+            match table {
+                Table::Inductive if types.get(i).is_some_and(|d| differs(&d.name)) => {
+                    logic.inductives.push(i);
+                }
+                Table::Definition if i < terms.len() && differs(terms.name(i)) => {
+                    logic.definitions.push(i);
+                }
+                _ => {}
+            }
+        }
+        #[cfg(debug_assertions)]
+        {
+            let (last_types, last_terms) = (&base.program.inductives, &base.definitions);
+            assert_eq!(replaced, LogicRows::named(last_types, last_terms, &differs));
+            assert_eq!(logic, LogicRows::named(types, terms, &differs));
+        }
+        let differ = logic.definitions.len();
+        let admission = if replaced != LogicRows::default() || logic != LogicRows::default() {
+            let exchange = (old.admission).exchange(st, types, terms, &replaced, &logic);
+            Some(exchange?)
         } else {
             None
         };
@@ -8391,7 +8473,7 @@ impl Session {
             let fresh = |&&(table, _): &&Row| table == Table::Impl;
             let fresh = retyped.fresh.iter().filter(fresh);
             super::founded::check_impls(fresh.map(|&(_, i)| &p.impls[i])).ok()?;
-            super::founded::finite_ok(p).ok()?;
+            super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         let mut impls = vec![];
         for &(table, i) in &rows {
@@ -8465,11 +8547,6 @@ impl Session {
                 naming.update(st, known, row, now, &old.solutions);
             }
         }
-        let differ = if names.is_empty() {
-            0
-        } else {
-            definitions.names().filter(|name| differs(name)).count()
-        };
         if let Some(admission) = admission {
             old.admission = admission;
         }
@@ -8503,11 +8580,11 @@ impl Session {
                 ..p.clone()
             };
         }
-        let types = !retyped.is_empty();
+        let places = retyped.places.clone();
         let next = now.program.clone();
         let base = self.runtime.as_mut().expect("the base of this revision");
-        if types {
-            base.named = Default::default();
+        if let Some(named) = base.named.get_mut() {
+            named.follow(&base.program, &next, &places);
         }
         base.program = next;
         base.definitions = definitions;

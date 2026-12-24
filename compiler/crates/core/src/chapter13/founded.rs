@@ -6,7 +6,10 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
-use crate::chapter13::{Program, Ty};
+use super::lookup::declared;
+use super::naming::{Row, Table};
+use crate::chapter13::{EnumDecl, Impl, Program, StructDecl, Ty};
+use crate::intern::FxSet;
 
 type Chk<T> = Result<T, CoreError>;
 
@@ -121,7 +124,7 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
 
 // The only input to this judgment is the implementation itself. In
 // particular it cannot resolve associated types against later impls.
-pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a super::Impl>) -> Chk<()> {
+pub(super) fn check_impls<'a>(impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
     for i in impls {
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
@@ -273,24 +276,116 @@ pub(super) fn inline_params(held: &Held, t: &Ty) -> Vec<String> {
 /// A declaration's name, type parameters and the types it holds.
 type InlineDecl<'p> = (&'p str, Vec<&'p str>, Vec<&'p Ty>);
 
+fn inline_struct(d: &StructDecl) -> InlineDecl<'_> {
+    (
+        &d.name,
+        d.type_params.iter().map(|q| q.name.as_str()).collect(),
+        d.fields.iter().map(|f| &f.1).collect(),
+    )
+}
+
+fn inline_enum(d: &EnumDecl) -> InlineDecl<'_> {
+    (
+        &d.name,
+        d.type_params.iter().map(|q| q.name.as_str()).collect(),
+        d.variants.iter().flat_map(|v| v.1.iter()).collect(),
+    )
+}
+
 fn inline_decls(p: &Program) -> Vec<InlineDecl<'_>> {
-    p.structs
-        .iter()
-        .map(|d| {
-            (
-                d.name.as_str(),
-                d.type_params.iter().map(|q| q.name.as_str()).collect(),
-                d.fields.iter().map(|f| &f.1).collect(),
-            )
-        })
-        .chain(p.enums.iter().map(|d| {
-            (
-                d.name.as_str(),
-                d.type_params.iter().map(|q| q.name.as_str()).collect(),
-                d.variants.iter().flat_map(|v| v.1.iter()).collect(),
-            )
-        }))
-        .collect()
+    let structs = p.structs.iter().map(inline_struct);
+    structs.chain(p.enums.iter().map(inline_enum)).collect()
+}
+
+/// The definitions of each associated type, by `I|N`.
+type InlineDefs<'p> = HashMap<String, Vec<&'p Ty>>;
+
+fn defined<'p>(i: &'p Impl, defs: &mut InlineDefs<'p>) {
+    for (m, t) in &i.assoc_tys {
+        let name = format!("{}|{m}", i.r#trait);
+        defs.entry(name).or_default().push(t);
+    }
+}
+
+/// The declarations and the associated types that some types can hold
+/// inline, directly or through others: those of a program that the finite
+/// types of some of its declarations depend on.
+struct Inline<'p> {
+    program: &'p Program,
+    decls: Vec<InlineDecl<'p>>,
+    defs: InlineDefs<'p>,
+    seen: FxSet<&'p str>,
+    traits: FxSet<&'p str>,
+    open: Vec<&'p Ty>,
+}
+
+impl<'p> Inline<'p> {
+    fn decl(&mut self, d: InlineDecl<'p>) {
+        if self.seen.insert(d.0) {
+            self.open.extend(&d.2);
+            self.decls.push(d);
+        }
+    }
+
+    fn definitions(&mut self, of: &'p str) {
+        if self.traits.insert(of) {
+            for i in self.program.implementations_of(of) {
+                self.open.extend(i.assoc_tys.iter().map(|(_, t)| t));
+                defined(i, &mut self.defs);
+            }
+        }
+    }
+
+    fn follow(&mut self) {
+        while let Some(t) = self.open.pop() {
+            match t {
+                Ty::Tuple { elems, .. } => self.open.extend(elems),
+                Ty::Array { elem, .. } | Ty::Slice { elem } => self.open.push(elem),
+                Ty::Any { body, .. } => self.open.push(body),
+                Ty::Named { name, args, .. } => {
+                    self.open.extend(args);
+                    if let Some(d) = declared(&self.program.structs, name) {
+                        self.decl(inline_struct(d));
+                    } else if let Some(d) = declared(&self.program.enums, name) {
+                        self.decl(inline_enum(d));
+                    }
+                }
+                Ty::Assoc { r#trait, args, .. } => {
+                    self.open.extend(args);
+                    self.definitions(r#trait);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// [`finite_ok`] of a program in which only declarations that lead to one of
+/// these rows can hold themselves inline, or hold a parameter that they did
+/// not: every other one was fine before.
+pub(super) fn finite_from(p: &Program, rows: impl Iterator<Item = Row>) -> Chk<()> {
+    let mut inline = Inline {
+        program: p,
+        decls: vec![],
+        defs: HashMap::new(),
+        seen: FxSet::default(),
+        traits: FxSet::default(),
+        open: vec![],
+    };
+    for (table, i) in rows {
+        match table {
+            Table::Struct => inline.decl(inline_struct(&p.structs[i])),
+            Table::Enum => inline.decl(inline_enum(&p.enums[i])),
+            Table::Impl if !p.impls[i].assoc_tys.is_empty() => {
+                inline.definitions(&p.impls[i].r#trait);
+            }
+            _ => {}
+        }
+    }
+    inline.follow();
+    let result = finite(&inline.decls, &inline.defs);
+    debug_assert_eq!(result.is_ok(), finite_ok(p).is_ok());
+    result
 }
 
 /// For each struct and enum, which of its parameters it holds inline
@@ -329,17 +424,13 @@ fn held_of(decls: &[InlineDecl<'_>]) -> Held {
 /// inline, also through the associated types implementations give. The
 /// graph is built once and its cycles found in one pass.
 pub fn finite_ok(p: &Program) -> Chk<()> {
-    let decls = inline_decls(p);
-    let held = held_of(&decls);
-    // the definitions of each associated type, by `I|N`
-    let mut defs: HashMap<String, Vec<&Ty>> = HashMap::new();
-    for i in &p.impls {
-        for (m, t) in &i.assoc_tys {
-            defs.entry(format!("{}|{m}", i.r#trait))
-                .or_default()
-                .push(t);
-        }
-    }
+    let mut defs = InlineDefs::new();
+    p.impls.iter().for_each(|i| defined(i, &mut defs));
+    finite(&inline_decls(p), &defs)
+}
+
+fn finite(decls: &[InlineDecl<'_>], defs: &InlineDefs<'_>) -> Chk<()> {
+    let held = held_of(decls);
     // nodes: the declarations first, then each associated type met
     let mut names: Vec<String> = decls.iter().map(|d| d.0.to_string()).collect();
     let mut index: HashMap<String, usize> = names

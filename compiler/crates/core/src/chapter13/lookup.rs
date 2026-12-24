@@ -4,7 +4,7 @@
 use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
 use crate::intern::FxHasher;
 use crate::layered::{Keyed, LayeredVec};
-use crate::proof_kernel::Inductive;
+use crate::proof_kernel::{DefinitionRef, Inductive};
 use std::hash::{Hash, Hasher};
 
 fn key(parts: impl Hash) -> u64 {
@@ -12,6 +12,11 @@ fn key(parts: impl Hash) -> u64 {
     parts.hash(&mut hasher);
     // its high bits are the well mixed ones
     hasher.finish().rotate_left(26)
+}
+
+/// The key of a row that is found by this name.
+pub(crate) fn name_key(name: &str) -> u64 {
+    key(name)
 }
 
 /// A declaration that programs refer to by name.
@@ -41,6 +46,11 @@ impl Keyed for Inductive {
     }
     fn other_keys(&self) -> impl Iterator<Item = u64> {
         self.ctors.iter().map(|ctor| key(ctor.name.as_str()))
+    }
+}
+impl Keyed for DefinitionRef {
+    fn key(&self) -> u64 {
+        key(self.name())
     }
 }
 impl Named for Inductive {
@@ -77,6 +87,9 @@ impl Keyed for Impl {
     fn key(&self) -> u64 {
         key((self.r#trait.as_str(), nominal(&self.ty)))
     }
+    fn other_keys(&self) -> impl Iterator<Item = u64> {
+        std::iter::once(key(self.r#trait.as_str()))
+    }
 }
 
 impl Program {
@@ -105,6 +118,14 @@ impl Program {
             .chain(others)
             .filter(move |m| m.r#trait == i)
     }
+    /// The implementations of the trait `i`.
+    pub(super) fn implementations_of<'a, 'b>(
+        &'a self,
+        i: &'b str,
+    ) -> impl Iterator<Item = &'a Impl> + use<'a, 'b> {
+        let of = self.impls.with_key(key(i));
+        of.filter(move |m| m.r#trait == i)
+    }
     /// The implementations that could apply to one type with `new`, itself
     /// among them.
     pub(super) fn overlap_candidates<'a>(
@@ -113,7 +134,7 @@ impl Program {
     ) -> Box<dyn Iterator<Item = &'a Impl> + 'a> {
         match new.ty {
             // for a parameter, those of every type
-            Ty::Param { .. } => Box::new(self.impls.iter().filter(|m| m.r#trait == new.r#trait)),
+            Ty::Param { .. } => Box::new(self.implementations_of(&new.r#trait)),
             _ => Box::new(self.implementations(&new.r#trait, &new.ty)),
         }
     }

@@ -1,7 +1,7 @@
 //! Tables that a kernel fills while it works. A fork of the kernel goes on
 //! from what there is. [`ForkMap::share`] and [`ForkTable::share`] put that in
 //! a layer that all later forks read, so that making one copies little.
-use crate::intern::FxMap;
+use crate::intern::{FxMap, FxSet};
 use std::borrow::Borrow;
 use std::hash::Hash;
 use std::sync::Arc;
@@ -17,6 +17,8 @@ pub(super) struct ForkMap<K, V> {
     shared: Arc<FxMap<K, V>>,
     /// The entries since, also those in place of shared ones.
     own: FxMap<K, V>,
+    /// The keys whose shared entries are not there any more.
+    gone: FxSet<K>,
 }
 
 impl<K, V> Default for ForkMap<K, V> {
@@ -24,6 +26,7 @@ impl<K, V> Default for ForkMap<K, V> {
         Self {
             shared: Arc::default(),
             own: FxMap::default(),
+            gone: FxSet::default(),
         }
     }
 }
@@ -34,7 +37,19 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
     where
         K: Borrow<Q>,
     {
-        self.own.get(key).or_else(|| self.shared.get(key))
+        self.own.get(key).or_else(|| {
+            let shared = self.shared.get(key)?;
+            (self.gone.is_empty() || !self.gone.contains(key)).then_some(shared)
+        })
+    }
+
+    pub fn get_key_value<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        let shared = || self.shared.get_key_value(key);
+        let shared = || shared().filter(|_| !self.gone.contains(key));
+        self.own.get_key_value(key).or_else(shared)
     }
 
     #[inline]
@@ -54,10 +69,12 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
         K: Borrow<Q>,
     {
         let own = self.own.remove(key);
-        let shared = (self.shared.contains_key(key))
-            .then(|| Arc::make_mut(&mut self.shared).remove(key))
-            .flatten();
-        own.or(shared)
+        let shared = self.shared.get_key_value(key);
+        let Some((shared, value)) = shared.filter(|_| !self.gone.contains(key)) else {
+            return own;
+        };
+        self.gone.insert(shared.clone());
+        own.or_else(|| Some(value.clone()))
     }
 
     pub fn clear(&mut self) {
@@ -71,7 +88,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
             Arc::make_mut(&mut self.shared).retain(|k, v| keep(k, v));
         }
         let shared = &self.shared;
-        let hides = |k: &K, v: &V| !keep(k, v) && shared.contains_key(k);
+        let hides = |k: &K, v: &V| !keep(k, v) && shared.contains_key(k) && !self.gone.contains(k);
         if self.own.iter().any(|(k, v)| hides(k, v)) {
             self.merge();
             Arc::make_mut(&mut self.shared).retain(|k, v| keep(k, v));
@@ -82,23 +99,44 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
 
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         let shared = self.shared.iter();
-        let shared = shared.filter(|(k, _)| !self.own.contains_key(k));
+        let shared = shared.filter(|(k, _)| !self.own.contains_key(k) && !self.gone.contains(k));
         shared.chain(&self.own)
+    }
+
+    /// Whether both read the same entries from the same place.
+    #[cfg(test)]
+    pub fn shares_all(&self, other: &Self) -> bool {
+        let own = |map: &Self| map.own.len() + map.gone.len();
+        Arc::ptr_eq(&self.shared, &other.shared) && own(self) + own(other) == 0
     }
 
     /// Let forks made from now on read what there is.
     pub fn share(&mut self) {
-        if worth_sharing(self.own.len(), self.shared.len()) {
+        if worth_sharing(self.own.len() + self.gone.len(), self.shared.len()) {
             self.merge();
         }
     }
 
     fn merge(&mut self) {
+        let gone = std::mem::take(&mut self.gone);
+        if !gone.is_empty() {
+            let shared = Arc::make_mut(&mut self.shared);
+            gone.iter().for_each(|key| drop(shared.remove(key)));
+        }
         if self.shared.is_empty() {
             self.shared = Arc::new(std::mem::take(&mut self.own));
         } else {
             Arc::make_mut(&mut self.shared).extend(self.own.drain());
         }
+    }
+}
+
+impl<K: Eq + Hash + Clone + Borrow<Q>, Q: Eq + Hash + ?Sized, V: Clone> std::ops::Index<&Q>
+    for ForkMap<K, V>
+{
+    type Output = V;
+    fn index(&self, key: &Q) -> &V {
+        self.get(key).expect("an entry with this key")
     }
 }
 
