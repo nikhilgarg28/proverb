@@ -1,0 +1,66 @@
+// `linear` splits only on the `!=` facts that a proof takes, so the others
+// do not use up its three splits.
+//~ exit 42
+
+// `i <= n` leaves one side of `i != n`. The rest say nothing of the goal.
+fn below(i: u32, n: u32) -> u32
+    needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != 28), @(i != n))
+{
+    prove!(i < n);
+    1
+}
+
+// The goal's own negation leaves the side.
+fn between(i: u32, k: u32, n: u32) -> u32
+    needs(@(i <= k), @(k <= n), @(i != 7), @(i != 14), @(i != 21), @(i != n))
+{
+    prove!(i < n);
+    1
+}
+
+// A number is at least zero.
+fn positive(i: u32) -> u32
+    needs(@(i != 9), @(i != 7), @(i != 14), @(i != 21), @(i != 0))
+{
+    prove!(1 <= i);
+    1
+}
+
+fn digit(c: u8) -> u8
+    needs(@(48 <= c), @(c <= 57), @(c != 32), @(c != 9), @(c != 10), @(c != 13), @(c != 57))
+{
+    prove!(c - 48 < 9);
+    c - 48
+}
+
+// Two of them, one after the other.
+fn twice(i: u32, n: u32) -> u32
+    needs(@(i <= n), @(i != 7), @(i != 14), @(i != 21), @(i != n), @(i + 1 != n))
+{
+    prove!(i + 2 <= n);
+    1
+}
+
+// Three, the most there can be, each of which leaves the side of the next.
+fn thrice(i: u32) -> u32 needs(@(i != 7), @(i != 2), @(i != 1), @(i != 0)) {
+    prove!(3 <= i);
+    1
+}
+
+// No fact leaves a side of `x != 1`, and each side is refuted by itself.
+fn inside(x: u32, y: u32) -> u32 needs(@(y < 100), @(x <= 2), @(x != 1)) {
+    if 3 * y == x + 2 { prove!(y === 7); 0 } else { 1 }
+}
+
+fn rest_of(xs: &[u32], start: usize) -> usize needs(@(start <= xs.len())) {
+    let n = xs.len();
+    if start != 3 && start != 5 && start != 8 && start != n { n - start - 1 } else { 0 }
+}
+
+fn main() -> u32 {
+    let xs = [1u32, 2, 3];
+    if below(3, 9) != 1 || between(3, 4, 9) != 1 || positive(5) != 1 { return 1; }
+    if digit(56) != 8 || twice(3, 9) != 1 || thrice(5) != 1 { return 2; }
+    if inside(2, 0) != 1 || rest_of(&xs[..], 1) != 1 { return 3; }
+    42
+}
