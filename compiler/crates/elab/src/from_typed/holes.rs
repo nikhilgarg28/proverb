@@ -306,14 +306,14 @@ pub(super) fn fill(
 }
 
 /// `jobs` independent jobs on up to `threads` workers, in order. Each
-/// worker has the logic `fork` gives it, and a store of its own over `st`,
-/// so a result can hold no term of the store.
-pub(super) fn each<K, F: FnOnce() -> K + Send, T: Send>(
+/// worker has what `fork` makes for it, over the store `st` as it is now. A
+/// job works in a store over that one, so a result can hold no term of it.
+pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
     st: &mut Store,
     threads: usize,
     jobs: usize,
-    fork: impl Fn() -> F,
-    job: impl Fn(&mut K, &mut Store, usize) -> T + Sync,
+    fork: impl Fn(Arc<Store>) -> F,
+    job: impl Fn(&mut W, usize) -> T + Sync,
 ) -> Vec<T> {
     let sealed = Arc::new(std::mem::take(st));
     let mut out = Vec::with_capacity(jobs);
@@ -322,11 +322,10 @@ pub(super) fn each<K, F: FnOnce() -> K + Send, T: Send>(
         threads,
         |i| [i as u8; 32],
         || {
-            let (logic, job, sealed) = (fork(), &job, sealed.clone());
+            let (worker, job) = (fork(sealed.clone()), &job);
             move || {
-                let mut logic = logic();
-                let mut own = Store::over_sealed(sealed);
-                move |i| job(&mut logic, &mut own, i)
+                let mut worker = worker();
+                move |i| job(&mut worker, i)
             }
         },
         |_, result| {

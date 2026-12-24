@@ -405,8 +405,58 @@ struct Kernel {
     /// The number of the next context made: numbers are never reused, so
     /// a cache entry of a context forgotten is never found again.
     next_context: usize,
+    /// The ids `contextual` and `read_back` were filled at since
+    /// [`Kernel::mark`].
+    filled: Option<Vec<usize>>,
+    read: Option<Vec<usize>>,
 }
 impl Kernel {
+    /// Note what the tables take in from here on, for [`Self::back`].
+    fn mark(&mut self) {
+        self.filled = Some(vec![]);
+        self.read = Some(vec![]);
+        self.definitions.mark();
+        self.inductive_types.mark();
+        self.primitive_types.mark();
+        self.contexts.mark();
+        self.inferred.mark();
+        self.normalized.mark();
+        self.comparison_normalized.mark();
+        self.compared.mark();
+        self.shifted.mark();
+        self.values.index.mark();
+        self.instantiated.mark();
+    }
+
+    /// Take back all the tables took in since [`Self::mark`]. Every answer
+    /// goes, not only those that rest on something admitted since: a term
+    /// in one, or its being known, may name it. The text of a symbol and
+    /// the binders a term needs are the same whatever is admitted, so they
+    /// stay, and no number is used again.
+    fn back(&mut self) {
+        for at in self.filled.take().into_iter().flatten() {
+            if let Some(contextual) = self.contextual.get_mut(at) {
+                *contextual = None;
+            }
+        }
+        for at in self.read.take().into_iter().flatten() {
+            if let Some(read) = self.read_back.get_mut(at) {
+                *read = false;
+            }
+        }
+        self.definitions.back();
+        self.inductive_types.back();
+        self.primitive_types.back();
+        self.contexts.back();
+        self.inferred.back();
+        self.normalized.back();
+        self.comparison_normalized.back();
+        self.compared.back();
+        self.shifted.back();
+        self.values.index.back();
+        self.instantiated.back();
+    }
+
     /// Forget every table entry and cached result that names a node past
     /// the first `nodes` or a symbol past the first `syms`.
     fn forget_past(&mut self, (nodes, syms, _): (u32, u32, u32)) {
@@ -623,6 +673,9 @@ impl Kernel {
             self.contextual.resize(at + 1, None);
             self.required_binders.resize(at + 1, 0);
         }
+        if let Some(filled) = &mut self.filled {
+            filled.push(at);
+        }
         self.contextual[at] = Some(contextual);
         self.required_binders[at] = required;
     }
@@ -677,6 +730,9 @@ impl Kernel {
         if result == id {
             if at >= self.read_back.len() {
                 self.read_back.resize(at + 1, false);
+            }
+            if let Some(read) = &mut self.read {
+                read.push(at);
             }
             self.read_back[at] = true;
         } else {
@@ -1971,6 +2027,9 @@ pub struct CheckedLogicEnv {
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
     telescope: Context,
+    /// In a trial ([`Self::start_trial`]), how many definitions and
+    /// inductive declarations there were before it.
+    before_trial: Option<(usize, usize)>,
 }
 
 /// The first declaration [`CheckedLogicEnv::revise`] does not admit.
@@ -2152,6 +2211,7 @@ impl CheckedLogicEnv {
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
+            before_trial: None,
         })
     }
     /// Reserve the admitted inductive types `names` to the prelude: their
@@ -2340,6 +2400,7 @@ impl CheckedLogicEnv {
             reserved: self.reserved.clone(),
             kernel,
             telescope: Context::default(),
+            before_trial: None,
         }
     }
     /// Admit one more inductive type (RFC 0031) after what is admitted. An
@@ -2376,6 +2437,37 @@ impl CheckedLogicEnv {
                 i.name,
                 i.after.as_deref().unwrap_or_default()
             )),
+        }
+    }
+    /// Start a trial: [`Self::end_trial`] makes this environment what it is
+    /// now, so what is admitted meanwhile is known only until then.
+    pub(crate) fn start_trial(&mut self) {
+        self.kernel.mark();
+        self.before_trial = Some((self.definitions.len(), self.inductives.len()));
+    }
+
+    /// End the trial [`Self::start_trial`] started: nothing admitted in it
+    /// is left, nor any answer the kernel found in it.
+    pub(crate) fn end_trial(&mut self) {
+        let Some((definitions, inductives)) = self.before_trial.take() else {
+            return;
+        };
+        self.telescope = Context::default();
+        self.kernel.back();
+        let follows = |i: &Inductive, tried: &[Arc<Definition>]| {
+            let after = i.after.as_ref();
+            after.is_some_and(|d| tried.iter().any(|t| t.name == *d))
+        };
+        for (at, i) in self.inductives.iter().enumerate() {
+            if at >= inductives || follows(i, &self.definitions[definitions..]) {
+                self.kernel.forget_inductive(i);
+            }
+        }
+        if self.inductives.len() > inductives {
+            Arc::make_mut(&mut self.inductives).truncate(inductives);
+        }
+        if self.definitions.len() > definitions {
+            Arc::make_mut(&mut self.definitions).truncate(definitions);
         }
     }
     /// Consume this environment and admit one more definition without
@@ -4066,6 +4158,35 @@ mod store_tests {
 
     /// What copies of an environment check, each in its own store, the
     /// environment admits from their certificates, and can then use.
+    /// A trial leaves nothing behind: what it admitted is unknown again, and
+    /// so is every answer about it, also of terms the store held before.
+    #[test]
+    fn what_a_trial_admits_is_known_only_in_it() {
+        let mut st = Store::new();
+        let mut env =
+            CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![number("two", 2)]).unwrap();
+        // the store already names `n`
+        stored::intern(&mut st, &is_number("p", "n", 2).r#type).unwrap();
+        let mut own = Store::over_sealed(Arc::new(st));
+        env.with_store(&mut own, |e| {
+            for (n, other) in [(2, 3), (3, 2), (2, 3)] {
+                e.start_trial();
+                e.admit(number("n", n)).unwrap();
+                e.admit(is_number("p", "n", n)).unwrap();
+                assert!(e.admit(is_number("q", "n", other)).is_err());
+                e.admit_inductive(boxed()).unwrap();
+                assert!(e.statement("n").is_some() && e.certified("p").is_some());
+                e.end_trial();
+                assert!(e.statement("n").is_none() && e.certified("p").is_none());
+                let unknown = e.admit(is_number("p", "n", n)).unwrap_err();
+                assert_eq!(unknown, "unknown logical constant n");
+            }
+            // the environment goes on from where it was
+            e.admit(is_number("p", "two", 2)).unwrap();
+            assert_eq!((e.definitions.len(), e.inductives.len()), (2, 0));
+        });
+    }
+
     #[test]
     fn a_copys_checked_definitions_are_admitted_from_certificates() {
         let mut st = Store::new();
@@ -4101,27 +4222,31 @@ mod store_tests {
         });
     }
 
+    /// `Boxed`, after `n`, with the one constructor `mk : n = 2 -> Boxed`.
+    fn boxed() -> Inductive {
+        let two = [constant("Nat", &[]), constant("n", &[]), numeral(2)];
+        Inductive {
+            name: "Boxed".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: "Boxed.mk".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(apply(constant("Eq", &[1]), two)),
+                    body: Box::new(constant("Boxed", &[])),
+                },
+            }],
+            after: Some("n".into()),
+        }
+    }
+
     /// A type declared after a definition stands for what that definition
     /// was: a certificate that names only the type is refused where the type
     /// was admitted after another definition, and accepted in every copy of
     /// the environment that admitted it, whatever was declared there since.
     #[test]
     fn a_certificate_counts_what_its_types_name() {
-        let ends = |t: Term| Term::Pi {
-            domain: Box::new(t),
-            body: Box::new(constant("Boxed", &[])),
-        };
-        let is_n = |n| apply(constant("Eq", &[1]), [constant("Nat", &[]), n, numeral(2)]);
-        let boxed = Inductive {
-            name: "Boxed".into(),
-            params: 0,
-            r#type: Term::Sort { level: 1 },
-            ctors: vec![Ctor {
-                name: "Boxed.mk".into(),
-                r#type: ends(is_n(constant("n", &[]))),
-            }],
-            after: Some("n".into()),
-        };
+        let boxed = boxed();
         // `made : Boxed`, which names `n` through `Boxed` alone
         let made = Definition {
             name: "made".into(),

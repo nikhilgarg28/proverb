@@ -3143,8 +3143,10 @@ fn fill_definitions(
         }
         let slot = i - ready.len();
         // Every definition that uses only what is admitted by now can be
-        // filled and checked on its own, so the workers take them all.
-        if parallel && !tried[slot] {
+        // filled and checked on its own, so the workers take them all. One
+        // worker does the same: which lemmas a search knows of must not
+        // depend on the number of threads.
+        if !tried[slot] {
             let from = waiting.partition_point(|&(after, _)| after > turn);
             let batch = waiting.split_off(from);
             for &(_, slot) in &batch {
@@ -3157,11 +3159,17 @@ fn fill_definitions(
                     st,
                     threads,
                     batch.len(),
-                    || shared.admission(),
-                    |k, st, i| {
+                    |st| {
+                        let k = shared.admission();
+                        move || (k(), Store::over_sealed(st))
+                    },
+                    |(k, st), i| {
                         let job = pending[batch[i].1].as_ref().expect("not admitted yet");
-                        let made = fill_definition(k, st, env, sources, inductives, job).ok()?;
-                        made.iter().map(|d| k.certified(&d.name)).collect()
+                        let value = fill_value(k, st, sources, job).ok()?;
+                        k.trial(|k| {
+                            let made = admit_filled(k, st, env, sources, inductives, job, value);
+                            made.ok()?.iter().map(|d| k.certified(&d.name)).collect()
+                        })
                     },
                 );
                 drop(shared);
@@ -3199,7 +3207,11 @@ fn fill_definitions(
     };
     let found = if parallel && sigs.len() > 1 {
         let shared = k.shared();
-        holes::each(st, threads, sigs.len(), || shared.worker(), find)
+        let fork = |st| {
+            let k = shared.worker();
+            move || (k(), Store::over_sealed(st))
+        };
+        holes::each(st, threads, sigs.len(), fork, |(k, st), i| find(k, st, i))
     } else {
         (0..sigs.len()).map(|i| find(&mut k, st, i)).collect()
     };
@@ -3244,8 +3256,7 @@ fn fill_definitions(
 }
 
 /// Find the proofs the pending definition leaves to the search, and admit
-/// it with what comes with it, such as the equation of a recursive logic
-/// fn. The answer is each definition admitted, in order.
+/// it ([`fill_value`], [`admit_filled`]).
 fn fill_definition(
     k: &mut c::kernel::Admission<'_>,
     st: &mut Store,
@@ -3254,18 +3265,27 @@ fn fill_definition(
     inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
     pending: &Pending,
 ) -> R<Vec<proverb_core::proof_kernel::Definition>> {
-    let mut made = vec![];
+    let value = fill_value(k, st, sources, pending)?;
+    admit_filled(k, st, env, sources, inductives, pending, value)
+}
+
+/// The value of the pending definition, with the proofs it leaves to the
+/// search.
+fn fill_value(
+    k: &c::kernel::Admission<'_>,
+    st: &mut Store,
+    sources: &Sources,
+    pending: &Pending,
+) -> R<c::TmTree> {
     let Pending {
         name,
         file,
         node: decl,
         def,
     } = pending;
-    let (file, decl) = (*file, *decl);
-    let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-    let value = match holes::fill(k.view(), st, &def.value, &def.parameters) {
-        Ok(v) => Ok(v),
-        Err(holes::Unfilled::Unproved { id, l, why }) => {
+    let node = def.holes.first().map(|h| h.node).unwrap_or(*decl);
+    holes::fill(k.view(), st, &def.value, &def.parameters).or_else(|unfilled| match unfilled {
+        holes::Unfilled::Unproved { id, l, why } => {
             if let Some(failed) = holes::misstated(k.view(), st, &l)
                 && let Some(error) = sources.failed_annotation(name, &failed)
             {
@@ -3279,7 +3299,7 @@ fn fill_definition(
                 file: None,
                 diagnostic: Some(
                     Unproved {
-                        file,
+                        file: *file,
                         callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
                         why,
                     }
@@ -3287,10 +3307,31 @@ fn fill_definition(
                 ),
             })
         }
-        Err(holes::Unfilled::Form) => {
-            unsupported(node, "a logic fn whose proofs stand under this form")
-        }
-    }?;
+        holes::Unfilled::Form => unsupported(node, "a logic fn whose proofs stand under this form"),
+    })
+}
+
+/// Admit the pending definition at `value`, its value with no proof left
+/// open, with what comes with it, such as the equation of a recursive logic
+/// fn. The answer is each definition admitted, in order.
+fn admit_filled(
+    k: &mut c::kernel::Admission<'_>,
+    st: &mut Store,
+    env: &Env,
+    sources: &Sources,
+    inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
+    pending: &Pending,
+    value: c::TmTree,
+) -> R<Vec<proverb_core::proof_kernel::Definition>> {
+    let mut made = vec![];
+    let Pending {
+        name,
+        file,
+        node: decl,
+        def,
+    } = pending;
+    let (file, decl) = (*file, *decl);
+    let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
     let lower = |t: &c::TmTree| {
         c::tree::lower_closed(t)
             .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))

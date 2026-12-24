@@ -2546,6 +2546,22 @@ impl<'p> Admission<'p> {
         self.0.shared()
     }
 
+    /// Run `f`, then take back all it did here. A proof search asks which
+    /// lemmas are known, so what it finds must not depend on the jobs a
+    /// worker had before: a job searches first, and what it then admits to
+    /// have it checked is gone before the next.
+    pub fn trial<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.start_trial();
+        }
+        let made = f(self);
+        if let Ok(env) = &mut *self.0.env.borrow_mut() {
+            env.end_trial();
+        }
+        *self.0.tele.borrow_mut() = Telescope::default();
+        made
+    }
+
     /// Evidence, for [`Self::admit_certified`] of another copy, that the
     /// kernel checked the definition `name` here.
     pub fn certified(&self, name: &str) -> Option<Certified> {
