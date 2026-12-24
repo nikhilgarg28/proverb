@@ -5539,6 +5539,13 @@ impl Types<'_> {
                 r#type: Box::new(t),
             })
         };
+        let number = |n: &c::Len| match n {
+            c::Len::Lit { n } => t_::nat(u128::from(*n)),
+            c::Len::Param { name } => match sub.iter().find(|(p, _)| p == name) {
+                Some((_, s)) => shape_type((*s).clone()),
+                None => t_::var(name),
+            },
+        };
         match u {
             c::Ty::Bool => scalar(t_::bool_ty()),
             c::Ty::Tuple { elems, .. } if elems.is_empty() => scalar(t_::unit_ty()),
@@ -5590,13 +5597,17 @@ impl Types<'_> {
                 Some((_, tree)) => scalar(tree.clone()),
                 None => unsupported(node, "the snapshot type of this type"),
             },
-            c::Ty::Const { arg } => Ok(number_shape(match arg {
-                c::Len::Lit { n } => t_::nat(u128::from(*n)),
-                c::Len::Param { name } => match sub.iter().find(|(p, _)| p == name) {
-                    Some((_, s)) => shape_type((*s).clone()),
-                    None => t_::var(name),
-                },
-            })),
+            c::Ty::Const { arg } => Ok(number_shape(number(arg))),
+            c::Ty::Char => scalar(t_::char_ty()),
+            c::Ty::Str => scalar(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            c::Ty::Slice { elem } => {
+                let elem = shape_type(self.core_shape(node, owner, elem, sub, terms, active)?);
+                scalar(t_::slice_ty(self.env.pointer_width, elem))
+            }
+            c::Ty::Array { elem, len } => {
+                let elem = shape_type(self.core_shape(node, owner, elem, sub, terms, active)?);
+                scalar(t_::array_ty(elem, number(len)))
+            }
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }

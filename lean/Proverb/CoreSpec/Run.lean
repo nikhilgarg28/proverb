@@ -95,6 +95,10 @@ structure Heap where
   /-- The blocks of `machine` that are static blocks (`static.mut.block`):
   they live as long as the program, so nothing frees them. -/
   fixed : List Nat := []
+  /-- The places entered as stack blocks and not left (`mem.stack-block`),
+  each with its block of `machine`. Its bytes are a block of their own here,
+  since a place has one cell per scalar and a block one per byte. -/
+  entered : List (Loc × Nat) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -358,7 +362,7 @@ def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) 
     pure (some [.ptr l.block 0])
   | "free", [[.ptr blk off]] =>
     let h ← get
-    if !(h.machine.any fun (b, al) => b == blk && al != 0) || h.fixed.contains blk || off != 0 then
+    if !(h.machine.any fun (b, al) => b == blk && al != 0) || h.fixed.contains blk || h.entered.any (·.2 == blk) || off != 0 then
       stuck "free of a pointer the allocator did not give"
     if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
     free ⟨blk, off⟩
@@ -643,6 +647,19 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let some (some old) := (← get).blocks[bytes]? | stuck "a static block that was freed"
     writeCells ⟨bytes, 0⟩ (List.replicate old.size .empty)
     writeCells ⟨flag, 0⟩ [.bool false]
+    return .ret []
+  if op matches .enterStack | .leaveStack then
+    let .at l T _ :: _ := args | stuck "a stack block operation without its place"
+    if op == .enterStack then
+      if (← get).entered.any (·.1 == l) then stuck "a stack block entered twice"
+      let (size, align) ← bytesM P T
+      writeCells l (List.replicate (← sizeM P T) .empty)
+      let b := (← alloc (List.replicate size .empty)).block
+      modify fun h => { h with machine := (b, align) :: h.machine, entered := (l, b) :: h.entered }
+      return .ret [.ptr b 0]
+    let some (_, b) := (← get).entered.find? (·.1 == l) | stuck "a stack block left that was not entered"
+    modify fun h => { h with entered := h.entered.filter (·.1 != l) }
+    free ⟨b, 0⟩
     return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"

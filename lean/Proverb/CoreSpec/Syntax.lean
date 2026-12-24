@@ -448,6 +448,10 @@ inductive MemOp where
   back (`static.mut.block`). Both take the static by `&`: its value holds
   the addresses of the bytes and of the flag that says they are out. -/
   | reserveStatic | returnStatic
+  /-- The bytes of a stack block, and back (`mem.stack-block`). Both take
+  the block by `&mut`: entering gives the address of that place, whose bytes
+  are uninitialized from then on, and leaving has no run-time part. -/
+  | enterStack | leaveStack
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

@@ -2204,6 +2204,15 @@ def optionalBlock (ret : Result KTm KTy) (absent p : IOperand) : LM IValue := do
     (.assign ⟨result, []⟩ (.enum opt.show yes [.read ⟨payload, []⟩])))
   return .use (.read ⟨result, []⟩)
 
+/-- A block an operation always gives: the pointer `p` alone, since its other
+parts have no run-time form. -/
+def bareBlock (ret : Result KTm KTy) (p : IValue) : LM IValue := do
+  let .owned (t@(.tuple parts _)) := ret | throwE (unsupported "an invalid block result")
+  let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
+  let x ← liftM (temp (← liftE (rty P ptr)))
+  emit (.assign ⟨x, []⟩ p)
+  return .struct (← liftE (rty P t)).show [.read ⟨x, []⟩]
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
@@ -2226,6 +2235,14 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     if op == .returnStatic then
       emit (.assign flag (.use (.bool false)))
       return .use .unit
+  if i matches .mem .leaveStack then return .use .unit
+  if i matches .mem .enterStack then
+    -- a place without bytes is not passed
+    let some T := ins.head? | throwE (unsupported "a stack block operation without its place")
+    let [.mutable place] := as | return ← bareBlock P ret .emptyPtr
+    let whole ← liftM (temp (.ptr (← liftE (rty P T))))
+    emit (.assign ⟨whole, []⟩ (.address place))
+    return ← bareBlock P ret (.pointerCast (.read ⟨whole, []⟩) (← liftM (typeOf P bytePtr)))
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
@@ -2241,13 +2258,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       let [p] := os | throwE (unsupported "invalid System deallocation")
       emit (.free p)
       return .use .unit
-    if op == .freshEmpty then
-      let .owned (t@(.tuple parts _)) := ret | throwE (unsupported "invalid empty block result")
-      let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
-      let x ← liftM (temp (← liftE (rty P ptr)))
-      emit (.assign ⟨x, []⟩ .emptyPtr)
-      let rt ← liftE (rty P t)
-      return .struct rt.show [.read ⟨x, []⟩]
+    if op == .freshEmpty then return ← bareBlock P ret .emptyPtr
     if op == .ptrCast then
       let ([p], .owned t) := (os, ret) | throwE (unsupported "invalid pointer cast")
       return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))

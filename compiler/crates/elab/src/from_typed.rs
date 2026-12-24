@@ -7089,6 +7089,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.return_system" => c::MemOp::ReturnSystem,
         "mem.reserve_static" => c::MemOp::ReserveStatic,
         "mem.return_static" => c::MemOp::ReturnStatic,
+        "mem.enter_stack" => c::MemOp::EnterStack,
+        "mem.leave_stack" => c::MemOp::LeaveStack,
         "mem.via" => c::MemOp::Via,
         "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,

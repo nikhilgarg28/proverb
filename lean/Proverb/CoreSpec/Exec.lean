@@ -380,6 +380,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
       | _ => false)
   | .returnStatic, [], [(.shr, s), (.val, .ptr _), (.val, f)] =>
     staticBlock s && unit sig.ret && phantom f
+  | .enterStack, _, [(.mut, _)] => match sig.ret with
+    | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
+    | _ => false
+  | .leaveStack, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
   | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)

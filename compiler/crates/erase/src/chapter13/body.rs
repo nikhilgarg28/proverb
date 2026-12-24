@@ -1256,6 +1256,25 @@ impl Fx<'_, '_> {
         Ok(Value::Use(Operand::Read(result)))
     }
 
+    /// A block that an operation always gives: the pointer `p` alone, since
+    /// its other parts have no run-time form.
+    fn bare_block(&mut self, ret: &FnResult, p: Value) -> Result<Value> {
+        let FnResult::Owned {
+            ty: Ty::Tuple { elems, .. },
+        } = ret
+        else {
+            return Err(unsupported("a block without a result tuple"));
+        };
+        let pointer = elems
+            .iter()
+            .find(|t| matches!(t, Ty::Ptr { .. }))
+            .ok_or_else(|| unsupported("a block without its pointer"))?;
+        let x = Place::local(self.temp(self.rty(pointer)?));
+        self.emit(Stmt::Assign(x.clone(), p));
+        let rt = result_rty(self.cx, ret)?;
+        Ok(Value::Struct(self.type_id(rt).0, vec![Operand::Read(x)]))
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     fn intrinsic(
@@ -1282,6 +1301,29 @@ impl Fx<'_, '_> {
                 self.emit(set(false));
                 return Ok(Value::Use(Operand::Unit));
             }
+        }
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::LeaveStack,
+        } = i
+        {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::EnterStack,
+        } = i
+        {
+            let ([ty], args) = (ins, args.as_slice()) else {
+                return Err(unsupported("a stack block operation without its place"));
+            };
+            // a place without bytes is not passed
+            let [Arg::Mutable(place)] = args else {
+                return self.bare_block(ret, Value::EmptyPtr);
+            };
+            let whole = RTy::Ptr(Box::new(self.rty(ty)?));
+            let whole = Place::local(self.temp(whole));
+            self.emit(Stmt::Assign(whole.clone(), Value::Address(place.clone())));
+            let bytes = self.type_id(shared::byte_ptr());
+            return self.bare_block(ret, Value::PointerCast(Operand::Read(whole), bytes));
         }
         let operands = args
             .into_iter()
@@ -1314,23 +1356,7 @@ impl Fx<'_, '_> {
                 return Ok(Value::Use(Operand::Unit));
             }
             if op == c::MemOp::FreshEmpty {
-                let FnResult::Owned {
-                    ty: Ty::Tuple { elems, .. },
-                } = ret
-                else {
-                    return Err(unsupported("an empty block without a result tuple"));
-                };
-                let ptr = elems
-                    .iter()
-                    .find(|t| matches!(t, Ty::Ptr { .. }))
-                    .ok_or_else(|| unsupported("a block without its pointer"))?;
-                let temp = self.temp(self.rty(ptr)?);
-                self.emit(Stmt::Assign(Place::local(temp), Value::EmptyPtr));
-                let rt = result_rty(self.cx, ret)?;
-                return Ok(Value::Struct(
-                    self.type_id(rt).0,
-                    vec![Operand::Read(Place::local(temp))],
-                ));
+                return self.bare_block(ret, Value::EmptyPtr);
             }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {

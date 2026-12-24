@@ -1039,6 +1039,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::ReturnSystem => "return_system",
             MemOp::ReserveStatic => "reserve_static",
             MemOp::ReturnStatic => "return_static",
+            MemOp::EnterStack => "enter_stack",
+            MemOp::LeaveStack => "leave_stack",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

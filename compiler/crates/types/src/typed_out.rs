@@ -984,10 +984,16 @@ impl<'a> Emit<'a> {
                 });
             }
             Kind::Param(i) => {
-                self.generics
+                let decl = self
+                    .generics
                     .get(i as usize)
                     .ok_or_else(|| Unsupported::new(at.index(), "a type parameter out of place"))?
-                    .decl
+                    .decl;
+                // a const parameter as an index is its number
+                if let Some(term) = self.const_term(at.index(), decl) {
+                    return Ok(term);
+                }
+                decl
             }
             // a call's logical argument that is no name: its term, which
             // the call passes too
