@@ -1,6 +1,7 @@
 //~ question: Does a program with logical matches run?
 //~ spec: logic.match.refine, core.ghost
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 #[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
 #[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
@@ -18,18 +19,16 @@ logic fn positive(x:ModelOf<Choice>)->@(number(x) === number(x)) {
     match x { Choice::Empty=>_, Choice::One(n)=>_, Choice::Other(n)=>_ }
 }
 fn read(x:Choice)->(r:u32) gives(@(number(x) === r)) {
-    rewrite number(x) => (match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) by prove!(number(x) === unfold!(number(x)));
+    let known: @(number(x) === match x { Choice::Empty=>0, Choice::One(n)=>n, Choice::Other(n)=>n }) = prove!(_) by |g: Goal| g.open(names!(number)).check();
     match x {
-    Choice::Empty=> { rewrite x => Choice::Empty by prove(x === Choice::Empty); 0 },
-    Choice::One(n)=> { rewrite x => Choice::One(n) by prove(x === Choice::One(n)); n },
-    Choice::Other(n)=> { rewrite x => Choice::Other(n) by prove(x === Choice::Other(n)); n }
+    Choice::Empty=> { 0 },
+    Choice::One(n)=> { n },
+    Choice::Other(n)=> { n }
  }
 }
 logic fn value<T:Copy>(n:ModelOf<T>)->ModelOf<Maybe<T>> { Maybe<T>::Value(n) }
 logic fn value_law<T:Copy>(n:ModelOf<T>)->@(fallback<T>(value<T>(n),n) === n) {
-    rewrite value<T>(n) => Maybe<T>::Value(n) by prove!(value<T>(n) === unfold!(value<T>(n)));
-    rewrite fallback<T>(Maybe<T>::Value(n),n) => (match Maybe<T>::Value(n) { Maybe::Nothing=>n, Maybe::Value(v)=>v }) by prove!(fallback<T>(Maybe<T>::Value(n),n) === unfold!(fallback<T>(Maybe<T>::Value(n),n)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(value, fallback)).check()
 }
 logic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {
     let p=match x { Maybe::Nothing=>otherwise, Maybe::Value(p)=>p };
@@ -38,10 +37,10 @@ logic fn nested(x:ModelOf<Maybe<Pair>>,otherwise:ModelOf<Pair>)->Nat {
 logic fn need_model<T:Copy>()->Prop { let identity=|x:ModelOf<T>| x; 0 === 0 }
 logic fn forward_model<T:Copy>()->Prop { need_model<T>() }
 fn choose<T:Copy>(x:Maybe<T>,otherwise:T)->(r:T) gives(@(fallback<T>(x,otherwise) === r)) {
-    rewrite fallback<T>(x,otherwise) => (match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) by prove!(fallback<T>(x,otherwise) === unfold!(fallback<T>(x,otherwise)));
+    let known: @(fallback<T>(x,otherwise) === match x { Maybe::Nothing=>otherwise, Maybe::Value(n)=>n }) = prove!(_) by |g: Goal| g.open(names!(fallback)).check();
     match x {
-        Maybe::Nothing => { rewrite x => Maybe<T>::Nothing by prove(x === Maybe<T>::Nothing); otherwise },
-        Maybe::Value(n) => { rewrite x => Maybe<T>::Value(n) by prove(x === Maybe<T>::Value(n)); n }
+        Maybe::Nothing => { otherwise },
+        Maybe::Value(n) => { n }
     }
 }
 fn main()->u32 {
