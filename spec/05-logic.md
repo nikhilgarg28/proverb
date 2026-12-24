@@ -425,8 +425,8 @@ whose divisor `m` is a positive numeral, or such a power, has the facts
 `a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
 `Nat.div_mod_eq`), so a right shift by a constant count gives
 `r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
-computed. At most 32 facts and
-32 atoms are considered; a problem past either limit is not proved.
+computed. At most 64 facts and
+64 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
 Two forms split a problem into cases, each of which must be refuted: a fact

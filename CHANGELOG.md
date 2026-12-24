@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-24
 
+### `linear` considers up to 64 facts and 64 atoms (RFC 0047 amended)
+
+- Before, the limit was 32 of each (`logic.hole.linear.facts`). A loop unrolled
+  by hand, or a routine written instruction by instruction, passes it with about
+  15 to 30 steps.
+
 ### A claim to heap memory cannot be let go (RFC 0116, accepted, being built)
 
 - `trait Corp` loses the law `books_drop`, that the books hold with a stake
