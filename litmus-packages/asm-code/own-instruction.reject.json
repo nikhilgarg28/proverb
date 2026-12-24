@@ -1,7 +1,10 @@
 {
   "question": "May a package declare an instruction of its own?",
   "spec": [
-    "asm.instr"
+    "asm.instr",
+    "mod.std.trusted",
+    "trust.base",
+    "syntax.attr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

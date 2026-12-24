@@ -2,7 +2,8 @@
   "question": "On x86-64, does `let` with `&mut` give a register a name in asm code?",
   "spec": [
     "asm.cpu",
-    "asm.code"
+    "asm.code",
+    "values.alias.whole"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

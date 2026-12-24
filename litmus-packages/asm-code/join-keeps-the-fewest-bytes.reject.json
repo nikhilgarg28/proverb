@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may 8 bytes be read after a join where one path knows only 1?",
+  "spec": [
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64, b: u8) -> u64 {\n    asm {\n        cpu.rcx = x;\n        cpu.rdx = b;\n        cmp(cpu.rcx, 0);\n        if equal() { mov8_low(&mut cpu.rax, cpu.rdx); } else { mov(&mut cpu.rax, cpu.rcx); }\n        cpu.rax.read<u64>()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`cpu.rax.read<u64>()` reads 8 bytes of `rax`, and the path through `mov8_low` leaves 1 known"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

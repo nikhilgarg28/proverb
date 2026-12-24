@@ -1,7 +1,10 @@
 {
   "question": "Does `cfg` select the asm code of the build's architecture, whose instructions need no `use`?",
   "spec": [
-    "asm.arch"
+    "asm.arch",
+    "mod.names.lookup",
+    "mod.prelude",
+    "mod.use.glob"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

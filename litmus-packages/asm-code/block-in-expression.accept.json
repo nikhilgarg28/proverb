@@ -2,6 +2,9 @@
   "question": "On x86-64, is an `asm` block an expression whose value is what its registers hold at its end?",
   "spec": [
     "syntax.asm",
+    "syntax.stmt",
+    "syntax.lex.names",
+    "asm.block.facts",
     "asm.block",
     "asm.move",
     "asm.reg.contents"

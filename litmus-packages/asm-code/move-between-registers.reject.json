@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may `=` copy one register into another?",
+  "spec": [
+    "asm.move"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm {\n        cpu.rcx = x;\n        cpu.rax = cpu.rcx;\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a register is copied by an instruction, such as `mov`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

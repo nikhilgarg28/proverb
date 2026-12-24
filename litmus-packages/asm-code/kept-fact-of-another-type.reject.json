@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, does a kept fact about a register mean another number when a round leaves another type in it?",
+  "spec": [
+    "asm.reg.join"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(xs: &[u64]) -> u64\n    needs(@(xs.len() === 6))\n{\n    asm {\n        cpu.rdi = xs.ptr();\n        mov(&mut cpu.rcx, 0u64);\n        let mut small: @(cpu.rcx <= 5) = _;\n        loop {\n            mov(&mut cpu.rax, cpu.rdi.index(cpu.rcx, 8).mem(&xs[cpu.rcx]));\n            cmp(cpu.rax, 0);\n            if equal() { break; }\n            mov(&mut cpu.rcx, -1i64);\n            small = _;\n        }\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

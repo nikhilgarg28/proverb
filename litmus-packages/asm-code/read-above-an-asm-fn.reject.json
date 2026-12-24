@@ -2,6 +2,7 @@
   "question": "On x86-64, may a caller read 8 bytes of a register that a written `asm fn` gives as a `u32`?",
   "spec": [
     "asm.reg.read",
+    "asm.reg.type",
     "asm.fn.gives"
   ],
   "rfc": "0121",

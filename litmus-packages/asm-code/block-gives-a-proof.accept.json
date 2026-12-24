@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may a block's value hold a proof about variables that the block stored?",
+  "spec": [
+    "asm.block.facts",
+    "asm.block"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn wide(x: u64, y: u64) -> (lo: u64, hi: u64)\n    gives(@(lo + hi * 18446744073709551616 === x * y))\n{\n    let low: u64;\n    let high: u64;\n    let h: @(low + high * 18446744073709551616 === x * y) = asm {\n        cpu.rax = x;\n        cpu.rcx = y;\n        mul(cpu.rcx);\n        low = cpu.rax;\n        high = cpu.rdx;\n        _\n    };\n    (low, high)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

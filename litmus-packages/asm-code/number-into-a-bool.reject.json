@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a store leave the byte 5 in a `bool`?",
+  "spec": [
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(b: &mut bool) {\n    asm {\n        cpu.rdi = b.ptr();\n        mov8(cpu.rdi.mem(&mut b), 5);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that this byte is a `bool`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

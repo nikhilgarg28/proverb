@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may both operands of `add` be in memory?",
   "spec": [
-    "asm.operand.fits"
+    "asm.operand.form"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`add` needs `one_memory(d, s)`"
+    "contains": "`add` needs `one_memory(operand!(d), operand!(s))`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

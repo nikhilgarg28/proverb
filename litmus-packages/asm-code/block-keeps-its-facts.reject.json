@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, is a fact found inside a block, and not in its `gives`, unknown after it?",
+  "question": "On x86-64, is a fact found in a block about a variable that it stored, and not in the block's value, unknown after it?",
   "spec": [
-    "asm.block.gives"
+    "asm.block.facts"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === 2 * x))\n{\n    let twice = asm {\n        cpu.rax = x;\n        add(&mut cpu.rax, cpu.rax);\n        cpu.rax\n    };\n    twice\n}\n"
+    "app/src/lib.prvb": "fn wide(x: u64, y: u64) -> (lo: u64, hi: u64)\n    gives(@(lo + hi * 18446744073709551616 === x * y))\n{\n    let high: u64;\n    let low = asm {\n        cpu.rax = x;\n        cpu.rcx = y;\n        mul(cpu.rcx);\n        high = cpu.rdx;\n        cpu.rax\n    };\n    (low, high)\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no fact in scope proves"
+    "contains": "cannot prove the function's guarantee"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

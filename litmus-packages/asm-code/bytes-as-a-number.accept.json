@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, may a load read 8 bytes of a `[u8]` as a `u64`?",
+  "spec": [
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn word(xs: &[u8]) -> u64\n    needs(@(8 <= xs.len()))\n{\n    asm {\n        cpu.rdi = xs.ptr();\n        mov(&mut cpu.rax, cpu.rdi.mem(&xs[0..8]));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

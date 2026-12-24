@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may an `asm fn` say that a register it was given with a `u64` holds a `u32` and zeros above?",
+  "spec": [
+    "asm.reg.read",
+    "asm.fn.gives"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn low(d: &mut Gpr<u64>)\n    gives(d: Gpr<u32, 8>)\n{\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "bytes 4 to 8 of `d` are not known to be 0"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

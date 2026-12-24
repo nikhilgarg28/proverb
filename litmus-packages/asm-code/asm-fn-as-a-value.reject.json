@@ -1,18 +1,19 @@
 {
-  "question": "May an ordinary function call an `asm fn`?",
+  "question": "May an `asm fn` be used as a function pointer?",
   "spec": [
-    "asm.fn"
+    "asm.fn",
+    "fn.pointer.from"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn nothing() {}\nfn f() { nothing(); }\n"
+    "app/src/lib.prvb": "asm fn nothing() {}\nfn f() -> fn() { nothing }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "an `asm fn` is called only from asm code"
+    "contains": "an `asm fn` has no address"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

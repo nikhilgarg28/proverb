@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an alias by `&mut` name a register that holds nothing, before and after its use?",
+  "spec": [
+    "asm.cpu",
+    "values.alias.whole"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Has};\nfn high(x: u64, y: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm {\n        let scratch = &mut cpu.r8;\n        cpu.rdx = x;\n        mulx(&mut cpu.r9, &mut scratch, y);\n        cpu.r9\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

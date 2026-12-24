@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may an `asm fn` return early, with every register as its signature says?",
+  "spec": [
+    "asm.code",
+    "asm.fn.gives",
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn at_least_one(d: &mut Gpr<u64>)\n    needs(f: &mut Flags)\n{\n    cmp(d, 0);\n    if !equal() { return; }\n    mov(&mut d, 1);\n}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        at_least_one(&mut cpu.rax);\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

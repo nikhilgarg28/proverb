@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may `pxor` read 16 bytes in memory whose alignment nothing proves?",
   "spec": [
-    "asm.mem.right",
+    "asm.operand.form",
     "asm.instr"
   ],
   "rfc": "0121",
@@ -13,7 +13,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`pxor` needs `aligned(s, 16)`"
+    "contains": "`pxor` needs `aligned(operand!(s), 16)`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

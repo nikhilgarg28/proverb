@@ -2,7 +2,9 @@
   "question": "On x86-64, does a call of `mul` find `rax`, `rdx` and the flags by itself?",
   "spec": [
     "asm.fn.needs",
-    "asm.instr"
+    "asm.instr",
+    "mod.std.trusted",
+    "trust.base"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

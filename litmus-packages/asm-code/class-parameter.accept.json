@@ -2,7 +2,8 @@
   "question": "On x86-64, does a parameter of class `Gpr` take any general register, a different one at each call?",
   "spec": [
     "asm.reg.type",
-    "asm.fn"
+    "asm.fn",
+    "syntax.fn"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

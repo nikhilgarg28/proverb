@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an address start at a static?",
+  "spec": [
+    "asm.mem.address",
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "static STEP: u64 = 8;\nfn next(x: u64) -> (r: u64)\n    needs(@(x < 100))\n    gives(@(r === x + STEP))\n{\n    asm {\n        cpu.rax = x;\n        add(&mut cpu.rax, STEP.mem(&STEP));\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

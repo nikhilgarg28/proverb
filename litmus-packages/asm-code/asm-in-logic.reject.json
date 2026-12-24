@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may an `asm` block stand in a logic fn?",
+  "spec": [
+    "syntax.asm"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn wrong() -> @(False) {\n    asm { loop {} }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an `asm` block runs, so it cannot be in logical code"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

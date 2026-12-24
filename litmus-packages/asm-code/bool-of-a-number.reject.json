@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may any number be read as a `bool`?",
+  "spec": [
+    "asm.reg.read"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn truth(x: u8) -> bool {\n    asm {\n        cpu.rax = x;\n        cpu.rax.read<bool>()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that this byte is a `bool`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

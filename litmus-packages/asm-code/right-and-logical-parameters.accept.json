@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an `asm fn` take the right to a slice and a logical index, which have no form at run time?",
+  "spec": [
+    "asm.fn",
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn load(d: &mut Gpr, at: Gpr<usize>, xs: &[u64], i: Nat)\n    needs(@(i < xs.len()), @(at === addr!(xs) + 8 * i))\n    gives(d: Gpr<u64>, @(final!(d) === xs[i]))\n{\n    mov(&mut d, at.mem(&xs[i]));\n}\nfn third(xs: &[u64]) -> (r: u64)\n    needs(@(2 < xs.len()))\n    gives(@(r === xs[2]))\n{\n    asm {\n        cpu.rdi = xs.ptr();\n        lea(&mut cpu.rdi, cpu.rdi.at(16));\n        load(&mut cpu.rax, cpu.rdi, &xs, 2);\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

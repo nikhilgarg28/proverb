@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, may `let () # (h) = ..` name what an instruction proves?",
+  "spec": [
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn copy(x: u64) -> (r: u64)\n    gives(@(r === x))\n{\n    asm {\n        cpu.rcx = x;\n        let () # (same) = mov(&mut cpu.rax, cpu.rcx);\n        prove!(cpu.rax === x) by same;\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

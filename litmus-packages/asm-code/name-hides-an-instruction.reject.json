@@ -1,0 +1,23 @@
+{
+  "question": "On x86-64, does a function of the module hide an instruction of the same name in asm code?",
+  "spec": [
+    "asm.arch",
+    "mod.names.lookup",
+    "mod.prelude",
+    "mod.use.glob"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(x: u64, y: u64) {}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        add(&mut cpu.rax, 1);\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`add` here is `crate::add`, which is not an `asm fn`; `std::arch::x86_64::add` is the instruction"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

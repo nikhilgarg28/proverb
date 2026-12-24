@@ -1,0 +1,19 @@
+{
+  "question": "May ordinary code name the address of a place?",
+  "spec": [
+    "asm.mem.address",
+    "builtin.syntax",
+    "syntax.expr.builtin"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: &u64) {\n    prove!(0 < addr!(x));\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`addr!` stands only in asm code and in the signature of an `asm fn`"
+  }
+}

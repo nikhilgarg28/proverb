@@ -1,7 +1,8 @@
 {
   "question": "May a trait have an `asm fn`?",
   "spec": [
-    "syntax.asm"
+    "syntax.asm",
+    "syntax.fn"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

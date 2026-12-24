@@ -29,13 +29,16 @@ These choices are open.
 | A2 | How does asm code name instructions? | (a) those of the build's architecture are found without a `use`; (b) a `use` that lists each; there are no glob imports, so a block may need twenty names | (a) |
 | A3 | What is the test of an `if` in asm code? | (a) a condition such as `below()`, which is one conditional jump; (b) an expression over flags, `cpu.carry`, from which the compiler picks a jump | (a), since most jumps read two or three flags |
 | A4 | Does the language fix the jumps that `if` and `loop` become? | (a) yes, by a table; (b) no, only their number and order is promised | (a). Rewritten routines then match the shipped ones |
-| A5 | Who may declare an instruction? | (a) `std::arch` only; (b) any package, with `trusted`, as for C functions | (a) at first. The missing ones can be added to `std` |
-| A6 | May an instruction read past the end of what it was lent, inside one aligned block? | (a) no; (b) yes, with special instructions whose extra bytes are unknown numbers | (a) at first. 148 of 247 x86-64 string functions in the C library do this, mostly because they do not know the length, which a Proverb slice does |
-| A7 | May asm code read a pointer's address as a number? | (a) yes, and never the reverse; (b) no, with instructions of their own for pointers | (a). Shipped code adds to and compares pointers all the time |
+| A5 | Who may declare an instruction? | (a) `std::arch` only; (b) any package, with `trusted`, as for C functions | (a) at first, because an instruction's text could also hold a jump or a change of the stack pointer. The cost is waiting for `std`: with the 300 most used mnemonics, 29% of the scanned x86-64 functions still lack one |
+| A6 | May an instruction read past the end of what it was lent, inside one aligned block? | (a) no; (b) yes, in an operand of its own form, with a proof that the bytes are in one aligned block with a byte that was lent, and the extra bytes unknown | (a) at first, and (b) as the first thing to add. 148 of 247 x86-64 string functions in the C library may do this. Those that know the length do it too, to handle a short or unaligned end without a loop over bytes, so with (a) such a routine needs one more branch or a masked load |
+| A7 | May asm code read a pointer's address as a number? | (a) yes, and never the reverse, so arithmetic on a pointer gives a number; (b) no, with instructions of their own for pointers | (a). Shipped code adds to and compares pointers all the time. A block that wants to give back a pointer into a slice gives the index |
 | A8 | What is left out at first? | MMX and x87, computed jumps, jumps into a loop, stack switches, system calls, CPU modes, atomics | as listed. Fiber switches and atomics are the ones to add next |
+| A9 | How is a forward jump to a shared point written? | (a) a labeled loop that runs once; (b) a label on a plain block, `'done: { .. break 'done; .. }`, which RFC 0097 leaves out and says can be added | (b), in RFC 0097 and for ordinary code too. About 6% of the scanned functions need such a jump. With (a), facts reach the shared point only through kept bindings |
+| A10 | May a hole put `e` for `final!(d)` where the contract of a call says `final!(d) === e`? | (a) yes, for any function, as if the call had assigned `e`; (b) no, and the author writes a proof step after each `mov` that matters | (a), as a change to the rules of RFC 0104. The contract gives the direction, so there is nothing to tell the hole, and it removes a fact and an unknown for every `mov`. Without it a product of two registers is not known to be the product of what was moved into them |
 
 ## Log
 
 ### 2026-12-24
 
-Raised with the draft of RFC 0121.
+Raised with the draft of RFC 0121. A first review by three independent reviewers corrected the reason given for A6,
+added A9 and A10, and made arithmetic on a pointer give a number (A7).

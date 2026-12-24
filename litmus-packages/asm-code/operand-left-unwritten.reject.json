@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, must an `asm fn` write an operand that its `gives` says is written?",
+  "spec": [
+    "asm.fn.gives",
+    "asm.operand"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn skip(d: &mut Place)\n    gives(d: Place<u64>)\n{\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`gives` says that `d` holds a `u64`, and nothing has written it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

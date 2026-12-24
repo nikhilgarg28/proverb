@@ -1,7 +1,8 @@
 {
   "question": "On x86-64, must an `asm fn` leave a register with what its `gives` says?",
   "spec": [
-    "asm.fn.gives"
+    "asm.fn.gives",
+    "fn.contract.scope"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

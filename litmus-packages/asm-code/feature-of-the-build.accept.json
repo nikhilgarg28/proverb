@@ -1,0 +1,13 @@
+{
+  "question": "On x86-64, is `Has(Sse2)` known without a test, since `cfg(target_feature = \"sse2\")` holds in every build?",
+  "spec": [
+    "asm.arch.has"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{Has, Sse2};\nfn g() needs(@Has(Sse2)) {}\nfn f() { g(); }\n"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, does a memory operand take a mark of its own beside the one of its borrow?",
+  "spec": [
+    "values.modes.call-site",
+    "asm.mem.right"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(b: &mut u64) {\n    asm {\n        cpu.rdi = b.ptr();\n        mov(&mut cpu.rdi.mem(&mut b), 5);\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a memory operand takes no `&mut`: its borrow says it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
