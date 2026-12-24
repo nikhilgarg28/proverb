@@ -3564,13 +3564,19 @@ impl<'a> Emit<'a> {
         self.def_at(tok)
     }
 
-    /// The enum's variant a path names. An arm of a proposition is none: it
-    /// builds a proof only with an `@` (`logic.prop.build`), and the tree of
-    /// a program with that error is still asked for.
-    fn enum_variant(&self, p: Node<'_>) -> Option<(proverb_resolve::ItemId, u32)> {
-        match self.variant_def(p) {
-            Some(Def::Variant(id, v)) if self.sigs.adts.contains_key(&id) => Some((id, v)),
-            _ => None,
+    /// The variant `v` of the enum `id`, that `n` builds. An arm of a
+    /// proposition is none: it builds a proof only with an `@`
+    /// (`logic.prop.build`), and the tree of a program with that error is
+    /// still asked for.
+    fn enum_variant(
+        &self,
+        n: Node<'_>,
+        id: proverb_resolve::ItemId,
+        v: u32,
+    ) -> R<&'a crate::items::VariantSig> {
+        match self.sigs.adts.get(&id) {
+            Some(adt) => Ok(&adt.variants[v as usize]),
+            None => unsupported(n, "an arm of a proposition without its proof"),
         }
     }
 
@@ -4005,7 +4011,7 @@ impl<'a> Emit<'a> {
                         t::ExprKind::Lit(self.constant(n, id)?)
                     }
                     Some(Def::Variant(id, v)) => {
-                        let variant = &self.sigs.adts[&id].variants[v as usize];
+                        let variant = self.enum_variant(n, id, v)?;
                         if !variant.payload.is_empty() {
                             return unsupported(n, "a variant that holds values, as a function");
                         }
@@ -6359,9 +6365,9 @@ impl<'a> Emit<'a> {
         }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
-            && let Some((id, v)) = self.enum_variant(f)
+            && let Some(Def::Variant(id, v)) = self.variant_def(f)
         {
-            let variant = &self.sigs.adts[&id].variants[v as usize];
+            let variant = self.enum_variant(n, id, v)?;
             let written: Vec<Node<'a>> = match n.child(K::Args) {
                 Some(list) => list.children().filter(|c| !c.is_token()).collect(),
                 None => Vec::new(),
