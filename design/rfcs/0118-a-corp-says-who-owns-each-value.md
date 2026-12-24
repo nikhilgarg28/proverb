@@ -196,11 +196,12 @@ The two older examples of `corp.trait` get the new members, and so does
 stay. The books in `corp-invalid-born` now also say that no value in memory
 must be ended, so that it still has just the one error it is about.
 
-The prototype checked all seven new examples: four are accepted, and three are
-refused at the marked line with the marked error. Its branch does not have proof
-strategies (RFC 0101) yet, so there the proofs that open a definition were
-written with `rewrite`. Strategies of the same form were checked on main, with a
-trait of the same shape.
+On the prototype merged with a branch that has proof strategies (RFC 0101), five
+of the seven new examples behave as written. In `corp-own-books` and
+`corp-value-unowned`, the proof of `born_ok` is refused too: a strategy can't use
+an equation between two claims yet. That is a gap in strategies. With `rewrite`
+in its place, all seven gave the marked results on the prototype. The three older
+examples have never run. They use RFC 0082's `Mem` and `Owned`, which no build has.
 
 ## Interactions
 
