@@ -106,9 +106,6 @@ logic-eq/equivalence-builtin-scalars-variant-4.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb: P0206
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb: P0206
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb: P0206
-logic-eq/equivalence-selected-relation-variant-2.reject.prvb: P0225
-logic-eq/equivalence-selected-relation.accept.prvb: P0225
-logic-eq/equivalence-structural-model.accept.prvb: P0225 P0225
 logic-eq/exact-disequality-variant-4.reject.prvb: P0200
 logic-facts/conditional-proof-values-variant-10.reject.prvb: P0255
 logic-facts/conditional-proof-values-variant-22.reject.prvb: P0255
@@ -169,6 +166,7 @@ machine/claim-forge.reject.prvb: P0204
 machine/claim-from-snapshot.reject.prvb: P0200
 machine/claim-other-index.reject.prvb: P0200
 machine/grant-write-half.reject.prvb: P0200
+machine/heap-claim-for-nothing.reject.prvb: P0203
 mem-alloc/free-interior.reject.prvb: P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
@@ -196,6 +194,13 @@ ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
+ops-using/deed-gone-at-break.reject.prvb: P0200
+ops-using/deed-gone-at-return.reject.prvb: P0200
+ops-using/deed-gone-at-try.reject.prvb: P0200
+ops-using/deed-gone-on-one-path.reject.prvb: P0200
+ops-using/deed-issued-again.accept.prvb: P0200
+ops-using/deed-of-outer-block.reject.prvb: P0200
+ops-using/deed-same-type-outer.reject.prvb: P0200
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
