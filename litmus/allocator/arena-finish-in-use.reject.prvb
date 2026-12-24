@@ -2,13 +2,13 @@
 //~ spec: mem.alloc.arena
 //~ rfc: 0090
 
-use foundation::mem::StackBlock;
+use std::mem::MemBlock;
 use std::alloc::{Arena, Raw};
 use std::boxed::Box;
 use std::perm::Heap;
 
 fn main() -> u32 needs(Heap) {
-    let mut page = StackBlock<64, 16>::new();
+    let mut page = MemBlock<64, 16>::new();
     using<a> &mut page as p {
         let (k, mut arena) = Arena::new(Raw::adopt(p));
         let b: Result<Box<u32, Arena<k, a, 64>>, u32> = Box::try_new_in(7);
