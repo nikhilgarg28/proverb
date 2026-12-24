@@ -12,6 +12,7 @@ use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
 use std::fmt;
 
+use super::mentions::Visit;
 use super::{Cx, unsupported};
 use crate::Result;
 
@@ -32,23 +33,32 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         }
 }
 
-/// Whether a type names a declaration that `named` picks, apart from what
-/// its logic does: that has no run-time effect.
-pub(super) fn mentions(t: &Ty, named: &dyn Fn(&str) -> bool) -> bool {
-    let any = |ts: &[Ty]| ts.iter().any(|t| mentions(t, named));
+/// The names of the declarations in a type, apart from those in its logic:
+/// that has no run-time effect.
+pub(super) fn names(t: &Ty, each: Visit<'_>) {
     match t {
-        Ty::Named { name, args, .. } => named(name) || any(args),
-        Ty::Assoc { r#trait, args, .. } => named(r#trait) || any(args),
-        Ty::Any { binders, body, .. } => {
-            let mut bounds = binders.iter().flat_map(|(bounds, _)| bounds);
-            mentions(body, named) || bounds.any(|(name, args)| named(name) || any(args))
+        Ty::Named { name, args, .. } => {
+            each(name);
+            args.iter().for_each(|t| names(t, each));
         }
-        Ty::Tuple { elems, .. } => any(elems),
+        Ty::Assoc { r#trait, args, .. } => {
+            each(r#trait);
+            args.iter().for_each(|t| names(t, each));
+        }
+        Ty::Any { binders, body, .. } => {
+            names(body, each);
+            for (name, args) in binders.iter().flat_map(|(bounds, _)| bounds) {
+                each(name);
+                args.iter().for_each(|t| names(t, each));
+            }
+        }
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| names(t, each)),
         Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-            mentions(t, named)
+            names(t, each);
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            any(params) || mentions(ret, named)
+            params.iter().for_each(|t| names(t, each));
+            names(ret, each);
         }
         Ty::Int { .. }
         | Ty::Bool
@@ -57,7 +67,7 @@ pub(super) fn mentions(t: &Ty, named: &dyn Fn(&str) -> bool) -> bool {
         | Ty::Str
         | Ty::Never
         | Ty::Param { .. }
-        | Ty::Logical { .. } => false,
+        | Ty::Logical { .. } => {}
     }
 }
 
@@ -107,19 +117,24 @@ impl RTy {
         RTy::Tuple(vec![])
     }
 
-    /// Whether it names a declaration that `named` picks: a struct, an enum
-    /// or a trait.
-    pub(super) fn mentions(&self, named: &dyn Fn(&str) -> bool) -> bool {
-        let any = |ts: &[RTy]| ts.iter().any(|t| t.mentions(named));
+    /// The names of the declarations in it: structs, enums and traits.
+    pub(super) fn names(&self, each: Visit<'_>) {
         match self {
-            RTy::Named { name, args } => named(name) || any(args),
-            RTy::Table(name) => named(name),
-            RTy::Package(t, groups) => {
-                t.mentions(named) || groups.iter().flatten().any(|name| named(name))
+            RTy::Named { name, args } => {
+                each(name);
+                args.iter().for_each(|t| t.names(each));
             }
-            RTy::Tuple(ts) => any(ts),
-            RTy::Ptr(t) | RTy::Array(t, _) | RTy::Slice(t) => t.mentions(named),
-            RTy::FnPtr(ps, r) => ps.iter().any(|p| p.1.mentions(named)) || r.mentions(named),
+            RTy::Table(name) => each(name),
+            RTy::Package(t, groups) => {
+                t.names(each);
+                groups.iter().flatten().for_each(|name| each(name));
+            }
+            RTy::Tuple(ts) => ts.iter().for_each(|t| t.names(each)),
+            RTy::Ptr(t) | RTy::Array(t, _) | RTy::Slice(t) => t.names(each),
+            RTy::FnPtr(ps, r) => {
+                ps.iter().for_each(|p| p.1.names(each));
+                r.names(each);
+            }
             RTy::Int { .. }
             | RTy::Size { .. }
             | RTy::Bool
@@ -128,7 +143,7 @@ impl RTy {
             | RTy::Str
             | RTy::Never
             | RTy::Erased
-            | RTy::Record(_) => false,
+            | RTy::Record(_) => {}
         }
     }
 

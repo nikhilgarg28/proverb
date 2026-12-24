@@ -119,8 +119,8 @@ impl Constraints {
 
     /// Bring the graph up to date with an edit that changed these functions'
     /// bodies, and the signatures of the functions that `declared` names, as
-    /// they were or are. It is one that changed no type, trait or
-    /// implementation. A transition affects the instance itself and dynamic
+    /// they were or are. Those that lead to a type, a trait or an
+    /// implementation that differs count as changed too. A transition affects the instance itself and dynamic
     /// callers, but closed calls still use the same concrete interface in
     /// both profiles.
     pub(crate) fn update<'a>(

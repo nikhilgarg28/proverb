@@ -1,13 +1,14 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
 use super::limits::limits;
+use super::mentions::Mentions;
 use super::{
     Checked13, Cx, Erasure, Instance, InstanceKey, Policy,
     body::{Data, Lowered},
     c, link, rejected,
 };
 use crate::{Program, Result};
-use proverb_core::intern::FxMap;
+use proverb_core::intern::{FxMap, FxSet};
 use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::{BTreeMap, HashSet};
@@ -361,6 +362,8 @@ struct Snapshot {
     slots: Vec<Option<Arc<Entry>>>,
     by_name: FxMap<String, Vec<usize>>,
     readers: Readers,
+    /// The slots of the functions made for a type or a trait.
+    mentions: Mentions<usize>,
     ir: Arc<Program>,
 }
 
@@ -442,9 +445,8 @@ impl Snapshot {
         let mut removed = vec![];
         let mut forgotten = link::Forgotten::default();
         if let Some(reached) = &edits.retyped {
-            let named = |name: &str| reached.names.contains(name);
-            self.forget(&named, &mut removed);
-            forgotten = self.index.forget(&named);
+            self.forget(&reached.names, &mut removed);
+            forgotten = self.index.forget(&reached.names);
         }
         let affected = &self.affected(cx, edits, signatures, constraints);
         for (_, old) in &edits.previous_signatures {
@@ -491,7 +493,7 @@ impl Snapshot {
         // is still part of the patch.
         let every = !edits.previous_signatures.is_empty();
         let (slots, by_name) = (&mut self.slots, &mut self.by_name);
-        let readers = &mut self.readers;
+        let (readers, mentions) = (&mut self.readers, &mut self.mentions);
         let mut lowered = 0;
         plan.schedule.discover(
             jobs.into_iter(),
@@ -513,6 +515,7 @@ impl Snapshot {
                 if new {
                     let slots = by_name.entry(entry.input.name.clone()).or_default();
                     slots.push(slot);
+                    mentions.add(&slot, |each| entry.input.names(each));
                 }
                 readers.add(slot, &entry);
                 let entry = Some(Arc::new(entry));
@@ -536,12 +539,10 @@ impl Snapshot {
             }
         }
         if let Some(reached) = &edits.retyped {
-            for s in cx
-                .statics
-                .iter()
-                .filter(|s| reached.names.contains(&s.decl.name))
-            {
-                linker.redefine(&s.decl.name);
+            let ids = reached.names.iter().filter_map(|n| cx.static_ids.get(&**n));
+            let ids: std::collections::BTreeSet<_> = ids.copied().collect();
+            for id in ids {
+                linker.redefine(&cx.statics[id].decl.name);
             }
         }
         let statics = linker.define_data()?;
@@ -560,16 +561,22 @@ impl Snapshot {
 
     /// Forget the functions made for a type, or for a trait, that says
     /// something else now. What calls one of them is lowered again.
-    fn forget(&mut self, named: &dyn Fn(&str) -> bool, removed: &mut Vec<usize>) {
-        for (i, slot) in self.slots.iter_mut().enumerate() {
-            let Some(entry) = slot.take_if(|entry| entry.input.mentions(named)) else {
-                continue;
-            };
+    fn forget(&mut self, names: &FxSet<String>, removed: &mut Vec<usize>) {
+        let mut slots: Vec<_> = self.mentions.of(names).into_iter().collect();
+        slots.sort_unstable();
+        for &i in &slots {
+            let entry = self.slots[i].take().expect("a function");
             self.index.remove(&entry.input.key);
             self.readers.remove(i, &entry);
+            self.mentions.remove(&i, |each| entry.input.names(each));
             let all = self.by_name.get_mut(&entry.input.name);
             all.expect("a function by name").retain(|&other| other != i);
-            removed.push(i);
+        }
+        removed.extend(slots);
+        #[cfg(debug_assertions)]
+        for entry in self.slots.iter().flatten() {
+            let any = super::mentions::any(names, |each| entry.input.names(each));
+            assert!(!any, "{}", entry.input.name);
         }
     }
 
@@ -619,6 +626,7 @@ impl Snapshot {
             }
             self.index.remove(key);
             self.readers.remove(i, entry);
+            self.mentions.remove(&i, |each| entry.input.names(each));
             self.slots[i] = None;
             removed.push(i);
             false
@@ -993,17 +1001,12 @@ impl<'p> PendingRevision<'_, 'p> {
 
         let prior = last
             .as_mut()
-            .zip(edits.filter(|_| reached.is_none()))
+            .zip(edits)
             .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
-        let (mut plan, mut changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
+        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
         if let (Some(old), Some(delta)) = (last.as_mut(), edits) {
-            if reached.is_some() {
-                let names = old.by_name.keys();
-                let differs = |name: &&String| old.constraints.contains(name) != cx.forced(name);
-                changed.extend(names.filter(differs).cloned());
-            }
             let base = Arc::downgrade(&old.ir);
             // Discard an error. The collector will diagnose a failure if
             // the function is still reachable.
@@ -1035,6 +1038,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
         let mut readers = Readers::default();
+        let mut mentions = Mentions::default();
         let mut retained_instances = 0;
         let roots = match shared {
             Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
@@ -1067,6 +1071,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 let name = entry.input.name.clone();
                 by_name.entry(name).or_default().push(slot);
                 readers.add(slot, &entry);
+                mentions.add(&slot, |each| entry.input.names(each));
                 slots.push(Some(entry));
             },
         )?;
@@ -1091,6 +1096,7 @@ impl<'p> PendingRevision<'_, 'p> {
             slots,
             by_name,
             readers,
+            mentions,
             ir: ir.clone(),
         });
         Ok(Revision {

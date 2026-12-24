@@ -5,7 +5,7 @@
 
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxMap, hash_of};
+use proverb_core::intern::{FxMap, FxSet, hash_of};
 use proverb_work::Pending;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data;
+use super::mentions::Mentions;
 use super::ty::RTy;
 use super::{
     Compile, Cx, Entries, Instance, InstanceKey, Policy, Table, runtime_members, trait_decl,
@@ -98,6 +99,7 @@ type Tables = Vec<(Table, usize)>;
 #[derive(Default)]
 pub(super) struct Index {
     types: FxMap<RTy, TypeId>,
+    typed: Mentions<RTy>,
     nodes: FxMap<Type, TypeId>,
     functions: FxMap<InstanceKey, usize>,
     /// The function slots given out so far, vacant ones included.
@@ -108,12 +110,19 @@ pub(super) struct Index {
     // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
     tables: FxMap<RTy, Tables>,
+    /// Each table by its receiver and data slot.
+    tabled: Mentions<(RTy, usize)>,
     families: FxMap<String, Family>,
 }
 
 impl Index {
     pub fn function(&self, key: &InstanceKey) -> Option<usize> {
         self.functions.get(key).copied()
+    }
+
+    fn set(&mut self, t: &RTy, id: TypeId) {
+        self.types.insert(t.clone(), id);
+        self.typed.add(t, |each| t.names(each));
     }
 
     /// What stands in a vacant slot: a declaration nothing refers to.
@@ -144,38 +153,60 @@ impl Index {
     /// Forget the types and tables of declarations that say something else
     /// now. Whatever refers to one of these has to be linked again, and asks
     /// for a new one then.
-    pub fn forget(&mut self, named: &dyn Fn(&str) -> bool) -> Forgotten {
-        let gone = self.types.extract_if(|t, _| t.mentions(named));
-        let types = gone.map(|(_, id)| id).collect();
-        let mut data = vec![];
-        self.tables.retain(|t, tables| {
-            let every = t.mentions(named);
-            tables.retain(|(table, slot)| {
-                let gone = every
-                    || match table {
-                        Table::Members(b) => {
-                            named(&b.r#trait)
-                                || b.args.iter().any(|t| super::ty::mentions(t, named))
-                        }
-                        Table::Record => false,
-                    };
-                if gone {
-                    data.push(*slot);
-                }
-                !gone
-            });
-            !tables.is_empty()
+    pub fn forget(&mut self, names: &FxSet<String>) -> Forgotten {
+        let types = self.typed.of(names).into_iter();
+        let types = types.map(|t| {
+            self.typed.remove(&t, |each| t.names(each));
+            self.types.remove(&t).expect("the number of a type")
         });
-        data.sort_unstable();
+        let types = types.collect();
         // The members that are called come back with their callers.
-        self.families.retain(|name, _| !named(name));
-        for family in self.families.values_mut() {
-            let kept = |(slot, _): &(usize, _)| data.binary_search(slot).is_err();
-            family.tables.retain(kept);
+        for name in names {
+            self.families.remove(name);
         }
+        let mut slots = vec![];
+        for row in self.tabled.of(names) {
+            let (receiver, slot) = &row;
+            let tables = self.tables.get_mut(receiver).expect("the tables of a type");
+            let at = tables.iter().position(|(_, other)| other == slot);
+            let (table, _) = tables.swap_remove(at.expect("the table of a slot"));
+            if tables.is_empty() {
+                self.tables.remove(receiver);
+            }
+            self.tabled.remove(&row, |each| table.names(receiver, each));
+            if let Table::Members(bound) = &table
+                && let Some(family) = self.families.get_mut(&bound.r#trait)
+            {
+                family.tables.retain(|(other, _)| other != slot);
+            }
+            slots.push(*slot);
+        }
+        slots.sort_unstable();
+        #[cfg(debug_assertions)]
+        self.has_none_of(names);
         Forgotten {
-            tables: data,
+            tables: slots,
             types,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn has_none_of(&self, names: &FxSet<String>) {
+        use super::mentions::any;
+        for t in self.types.keys() {
+            assert!(!any(names, |each| t.names(each)), "{t}");
+        }
+        let mut slots = HashSet::new();
+        for (receiver, tables) in &self.tables {
+            for (table, slot) in tables {
+                slots.insert(slot);
+                assert!(!any(names, |each| table.names(receiver, each)), "{table:?}");
+            }
+        }
+        for (name, family) in &self.families {
+            assert!(!names.contains(name), "{name}");
+            let mut tables = family.tables.iter();
+            assert!(tables.all(|(slot, _)| slots.contains(slot)), "{name}");
         }
     }
 
@@ -641,6 +672,8 @@ impl<'a, 'p> Linker<'a, 'p> {
             let family = self.family(members.family())?;
             family.tables.push((slot, members));
         }
+        let (tabled, row) = (&mut self.index.tabled, (rt.clone(), slot));
+        tabled.add(&row, |each| table.names(rt, each));
         let row = (table.clone(), slot);
         match self.index.tables.get_mut(rt) {
             Some(tables) => tables.push(row),
@@ -1187,7 +1220,7 @@ impl Linker<'_, '_> {
             }
         };
         let id = self.node(node);
-        self.index.types.insert(t.clone(), id);
+        self.index.set(t, id);
         Ok(Some(id))
     }
 
@@ -1195,7 +1228,7 @@ impl Linker<'_, '_> {
     /// back to it.
     fn reserve(&mut self, t: &RTy, node: Type) -> TypeId {
         let id = self.node(node);
-        self.index.types.insert(t.clone(), id);
+        self.index.set(t, id);
         id
     }
 }

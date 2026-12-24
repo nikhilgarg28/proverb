@@ -35,6 +35,7 @@ mod functions;
 mod limits;
 mod link;
 mod live;
+mod mentions;
 pub use live::{Extent, LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
@@ -465,20 +466,20 @@ pub(crate) struct Instance {
 }
 
 impl Instance {
-    /// Whether it is one at a type, or of a trait, that `named` picks.
-    fn mentions(&self, named: &dyn Fn(&str) -> bool) -> bool {
-        self.types.iter().any(|t| ty::mentions(t, named))
-            || match &self.key {
-                InstanceKey::Thunk { r#trait: name, .. }
-                | InstanceKey::Uncalled { r#trait: name, .. }
-                | InstanceKey::SharedNamedGlue(name) => named(name),
-                // Their types are among those of the instance.
-                InstanceKey::Function { .. }
-                | InstanceKey::Shared(_)
-                | InstanceKey::Glue(_)
-                | InstanceKey::RecordDrop(_)
-                | InstanceKey::SharedTupleGlue(_) => false,
-            }
+    /// The names of the declarations that it is an instance at, or of.
+    fn names(&self, each: mentions::Visit<'_>) {
+        self.types.iter().for_each(|t| ty::names(t, each));
+        match &self.key {
+            InstanceKey::Thunk { r#trait: name, .. }
+            | InstanceKey::Uncalled { r#trait: name, .. }
+            | InstanceKey::SharedNamedGlue(name) => each(name),
+            // Their types are among those of the instance.
+            InstanceKey::Function { .. }
+            | InstanceKey::Shared(_)
+            | InstanceKey::Glue(_)
+            | InstanceKey::RecordDrop(_)
+            | InstanceKey::SharedTupleGlue(_) => {}
+        }
     }
 }
 
@@ -565,6 +566,17 @@ impl InstanceKey {
 pub(crate) enum Table {
     Members(c::Bound),
     Record,
+}
+
+impl Table {
+    /// The names of the declarations that the one for `receiver` is made from.
+    fn names(&self, receiver: &ty::RTy, each: mentions::Visit<'_>) {
+        receiver.names(each);
+        if let Table::Members(bound) = self {
+            each(&bound.r#trait);
+            bound.args.iter().for_each(|t| ty::names(t, each));
+        }
+    }
 }
 
 /// The name of the drop entry of the records of types with no cleanup.
