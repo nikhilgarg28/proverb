@@ -1,0 +1,17 @@
+{
+  "question": "Does `p <==> q` let `q` stand for `p` inside another proposition?",
+  "spec": [
+    "logic.eq.replace",
+    "logic.eq"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn moved(r: Prop -> Prop, p: Prop, q: Prop, e: @(p <==> q), h: @(r(q))) -> @(r(p)) {\n    prove!(_) by |g: Goal| g.substitute().check()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}
