@@ -164,7 +164,7 @@ Either one accepts more programs and refuses none that this RFC accepts.
 | Rule | Examples |
 |---|---|
 | `corp.owns` | `litmus/machine/corp-own-books.accept.prvb`, `litmus/machine/corp-value-unowned.reject.prvb`, `litmus/machine/store-with-owner.accept.prvb`, `litmus/machine/store-without-owner.reject.prvb`, `litmus/machine/unclaimed-value.accept.prvb` |
-| `corp.trait` | `litmus/machine/birth-corp-binding.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
+| `corp.trait` | `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb` |
 
 `corp-own-books` is a Corp outside std that proves all laws.
 `corp-value-unowned` is the same Corp, but it says that no claim owns
@@ -172,7 +172,16 @@ anything, and law 3 is refused. The two `store-` examples differ only in the
 new condition. `unclaimed-value` proves, for every Corp, that a value nobody
 claims may be lost.
 
-The three examples of `corp.trait` get the new members. Their verdicts stay.
+The two examples of `corp.trait` get the new members, and so does
+`litmus/machine/birth-corp-binding.accept.prvb` of `env.birth`. Their verdicts
+stay. The books in `corp-invalid-born` now also say that no value in memory
+must be ended, so that it still has just the one error it is about.
+
+The prototype checked all five new examples: three are accepted, and two are
+refused at the marked line with the marked error. Its branch does not have proof
+strategies (RFC 0101) yet, so there the proofs that open a definition were
+written with `rewrite`. Strategies of the same form were checked on main, with a
+trait of the same shape.
 
 ## Interactions
 
