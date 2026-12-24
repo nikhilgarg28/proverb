@@ -1,4 +1,6 @@
 //~ question: Do helper identity and parentheses keep statement proofs (a program with `opaque`, `law`)?
 //~ spec: logic.prove, logic.facts.flow
 
-logic fn opaque(n:Nat)->Nat { n } logic fn law(n:Nat)->@(opaque(n)===n) { rewrite opaque(n)=>(n) by prove!(opaque(n) === unfold!(opaque(n))); _ } fn f(x:u32)->(r:u32) gives(@(opaque(x)===x)) { let y=x; (prove(opaque(y)===y) by law(y)); y }
+use std::proof::Goal;
+
+logic fn opaque(n:Nat)->Nat { n } logic fn law(n:Nat)->@(opaque(n)===n) { prove!(_) by |g: Goal| g.open(names!(opaque)).check() } fn f(x:u32)->(r:u32) gives(@(opaque(x)===x)) { let y=x; (prove(opaque(y)===y) by law(y)); y }

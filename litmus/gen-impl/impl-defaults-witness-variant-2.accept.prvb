@@ -1,6 +1,7 @@
 //~ question: Do implementation defaults and aliases keep the selected witness (a program with `Good`, `ok`, `supplied`)?
 //~ spec: gen.trait.default, gen.impl
 
+use std::proof::Goal;
 use example::Wrap as Alias;
 trait Good {
     logic fn ok(n: Nat) -> Prop;
@@ -12,22 +13,21 @@ struct Wrap<T> { value: T }
 impl Good for u32 {
     logic fn ok(n: Nat) -> Prop { n === n }
     logic fn supplied(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => (n === n) by prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> u32 { x }
 }
 impl<T: Good> Good for Wrap<T> {
     logic fn ok(n: Nat) -> Prop { T::ok(n) }
     logic fn supplied(n: Nat) -> @(Self::ok(n)) {
-        rewrite Self::ok(n) => T::ok(n) by prove!(Self::ok(n) === unfold!(Self::ok(n)));
-        T::law(n)
+        let found = T::law(n);
+        prove!(_) by |g: Goal| g.open(names!(Self::ok)).check()
     }
     fn identity(x: u32) -> u32 { T::identity(x) }
 }
 logic fn good<T: Good>(n: Nat) -> Prop { T::ok(n) }
 fn certified(x: u32) -> (r: u32) gives(@(good<Alias<u32>>(r))) {
-    rewrite good<Alias<u32>>(x) => <Alias<u32> as Good>::ok(x) by prove!(good<Alias<u32>>(x) === unfold!(good<Alias<u32>>(x)));
+    let known: @(good<Alias<u32>>(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     let proof: @(<Alias<u32> as Good>::ok(x)) = <Alias<u32> as Good>::law(x);
     x
 }
