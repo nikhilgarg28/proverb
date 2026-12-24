@@ -37,18 +37,10 @@ fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
 fn-result/key-beside-place.reject.prvb: P0211
-fn-result/key-bound-by-tuple.accept.prvb: P0200
-fn-result/key-function-pointer.reject.prvb: P0200
-fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0200
-fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0200
+fn-result/key-function-pointer.reject.prvb: P0226
 fn-result/key-left-out.reject.prvb: P0200
-fn-result/key-of-later-call.accept.prvb: P0200
-fn-result/key-of-member-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-member.accept.prvb: P0200
+fn-result/key-of-member-left-out.reject.prvb: P0200
 fn-result/key-of-other-call.reject.prvb: P0200 P0200
-fn-result/scope-mut-own-key.accept.prvb: P0201 P0200 P0201
-fn-result/scope-own-false-fact.reject.prvb: P0200
-fn-result/scope-own-key.accept.prvb: P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
@@ -104,6 +96,8 @@ logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
 logic-call-infer/written-form-only.reject.prvb: P0281
+logic-decide/generic-equality.accept.prvb: P0225
+logic-decide/generic-lemma-at-nat.accept.prvb: P0225 P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206

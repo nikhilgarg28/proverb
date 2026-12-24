@@ -68,7 +68,7 @@ fn an_index_written_as_a_term_is_the_index_it_names() {
     for (nth, says) in [
         (0, "no local of type `Fresh`"),
         (1, "no local of type `Fresh`"),
-        (2, "logical indices"),
+        (2, "the argument for f has another type"),
     ] {
         let (at, _) = text.match_indices(term).nth(nth).unwrap();
         let other = format!("{}OTHER.id()\n{}", &text[..at], &text[at + term.len()..]);

@@ -191,6 +191,29 @@ impl<'t> Node<'t> {
             .filter(|c| c.kind() == Kind::ProofType)
     }
 
+    /// Whether a parameter's bound can only be a type, never a trait:
+    /// `<S as Scope>::Key`, or a tuple type such as `()`. The parameter is
+    /// a logical value of that type (`types.param.logical`).
+    pub fn is_type_bound(self) -> bool {
+        self.children().any(|c| {
+            c.kind() == Kind::QualifiedType
+                || c.kind() == Kind::TupleType && c.unparenthesized_type().kind() != Kind::PathType
+        })
+    }
+
+    /// The type a parameter's bound names where the parameter is a logical
+    /// value: `k: Lifetime`, `k: <S as Scope>::Key`, `k: ()`.
+    pub fn bound_type(self) -> Option<Node<'t>> {
+        self.children()
+            .find(|c| {
+                matches!(
+                    c.kind(),
+                    Kind::PathType | Kind::QualifiedType | Kind::TupleType
+                )
+            })
+            .map(Node::unparenthesized_type)
+    }
+
     /// The type a parenthesized type `(T)` stands for: a tuple type with
     /// one unnamed component and no comma. `(T,)` is a tuple of one
     /// (`syntax.type.tuple.dependent`).
@@ -224,6 +247,14 @@ impl<'t> Node<'t> {
             }
             None
         })
+    }
+
+    /// The node directly around this one.
+    pub fn parent(self) -> Option<Node<'t>> {
+        (0..self.index)
+            .rev()
+            .map(|i| self.tree.node(i))
+            .find(|n| n.end_index() > self.index)
     }
 
     /// The nodes and tokens directly inside this node.

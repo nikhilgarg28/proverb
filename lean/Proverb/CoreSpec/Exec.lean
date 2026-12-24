@@ -1058,8 +1058,9 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let S ← if D.scopeExit f.callee then do
       -- `RValOk.exitCall`
       let (x, q) ← match as with
-        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)] => pure (x, q)
-        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
+        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)]
+        | [.shr (.loc x), .val (.copy q)] | [.mut (.loc x), .val (.copy q)] => pure (x, q)
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
       let (rq, _, _) ← place K D O S q
       need (h.entered && h.pinned == some rq && h.exitFn == some f)

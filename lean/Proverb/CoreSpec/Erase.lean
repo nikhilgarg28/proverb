@@ -2853,12 +2853,13 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
       | _ => false
     let ly ← liftM (layout P t)
     unless union do writeTag l ly vi
-    for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
+    -- the operands are the run-time components' (`core.syntax.rvalues`)
+    for ((ft, j), o) in (vs[vi]!.2.zipIdx.filter fun e => !e.1.isLogical).zip fields do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o
   | .tuple elems .. => do
     let .tuple ts .. := t | throwE (unsupported "a tuple value of another type")
     let ly ← liftM (layout P t)
-    for ((et, o), i) in (ts.zip elems).zipIdx do
+    for ((et, i), o) in (ts.zipIdx.filter fun e => !e.1.isLogical).zip elems do
       if let some off := ly.fields[i]! then writePart P l off et o
   | .call f as _ _ _ => do
     let some v ← callShared P f as (some (.read ⟨l, []⟩))

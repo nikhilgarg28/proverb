@@ -2,6 +2,12 @@
 //! asks it at each hole and checks what it returns where the hole stands,
 //! so the search proposes terms and never decides validity itself.
 //!
+//! Its steps are those of `logic.hole.principle`: nothing has to be told to
+//! them, and none proves the goal twice. A fact with two sides is used only
+//! where the other facts rule one out ([`ruled_out`]). What a `bool` decides
+//! is in [`decisions`] and the steps from one equation to another in
+//! [`equations`](super::equations).
+//!
 //! Three procedures, in order, then the forms below, reflexivity, the
 //! order on `Nat` (`order`) and `And` by its parts:
 //!
@@ -30,6 +36,7 @@ use super::term::{
     konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
     under, value_parts,
 };
+use super::{decisions, equations as steps};
 
 /// The proposition `t`, as a logical type.
 pub(super) fn prop(t: Tm) -> c::LogicalTy {
@@ -134,7 +141,7 @@ pub(super) fn reduce_head(
 }
 
 /// [`derive`] at the proposition `t`.
-fn derive_t(
+pub(super) fn derive_t(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -204,6 +211,22 @@ impl ProofSearch {
             Self::FactSearch => None,
             Self::WithPlans(plans) => Some(plans),
         }
+    }
+
+    /// The fact whose two cases would each give what [`Self::solution`]
+    /// does not find, which the program can split ([`split_needed`]).
+    pub(super) fn split_needed(
+        &self,
+        id: u32,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<Tm> {
+        if super::holes::is_written(id) || super::holes::procedure(id).is_some() {
+            return None;
+        }
+        split_needed(k, st, l, prop_of(a)?)
     }
 
     pub(super) fn solution(
@@ -392,25 +415,30 @@ impl c::check::Search for ProofSearch {
         };
         let kernel = context.kernel;
         let l = visible(l);
-        match solve_id(self.plans(), id, kernel, st, &l, a) {
-            // The kernel reads no goal about such a value, so a proof found
-            // for one fails its check.
-            found if unrepresented(st, a) => {
-                return match found {
-                    Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p),
-                    _ => Err(Some(UNREPRESENTED.into())),
-                };
-            }
+        let found = solve_id(self.plans(), id, kernel, st, &l, a);
+        // The kernel reads no goal about such a value, so a proof found
+        // for one fails its check.
+        if unrepresented(st, a) {
+            return match found {
+                Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p),
+                _ => Err(Some(UNREPRESENTED.into())),
+            };
+        }
+        let why = match found {
             Ok(p) => return Ok(p),
-            Err(_) if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) => {
-                return Err(Some(
-                    "the compiler does not support facts about values of this type yet, such as a type that contains itself"
-                        .into(),
-                ));
-            }
-            Err(Some(why)) => return Err(Some(why.reason())),
-            Err(None) if super::holes::is_written(id) => return Err(None),
-            Err(None) => {}
+            Err(why) => why,
+        };
+        if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) {
+            return Err(Some(UNREPRESENTED.into()));
+        }
+        if let Some(fact) = self.split_needed(id, kernel, st, &l, a) {
+            return Err(Some(split_advice(st, fact, &[])));
+        }
+        if let Some(why) = why {
+            return Err(Some(why.reason()));
+        }
+        if super::holes::is_written(id) {
+            return Err(None);
         }
         // Computation or a transformed goal may have failed without
         // running arithmetic on the proposition the user wrote.
@@ -757,7 +785,21 @@ fn fact_from(
 /// Split facts in search order, each a proof and its proposition. Borrow
 /// them only for the telescope that produced them. Entering a branch or
 /// removing a premise starts a new search with its own facts.
-type Facts = [(Tm, Tm)];
+pub(super) type Facts = [(Tm, Tm)];
+
+/// The proof of `t` that a fact in scope is, a part of one, the arm of a
+/// `match` fact that the others decide, or what an implication concludes.
+pub(super) fn known_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+    known: &Facts,
+) -> Option<Tm> {
+    fact_from(k, st, l, t, known)
+        .or_else(|| direct_match(k, st, l, t, known))
+        .or_else(|| modus_ponens(k, st, l, t, known))
+}
 
 /// [`facts`], for the `linear` procedure.
 pub(super) fn facts_in_scope(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(Tm, Tm)> {
@@ -790,7 +832,7 @@ fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
 }
 
 /// The comparison the decider `d` decides, at `x` and `y`.
-fn comparison(st: &mut Store, d: &str, x: Tm, y: Tm) -> Option<Tm> {
+pub(super) fn comparison(st: &mut Store, d: &str, x: Tm, y: Tm) -> Option<Tm> {
     Some(match d {
         "Nat.ble" => tm!(st, ["Nat.le" x y]),
         "Int.ble" => tm!(st, ["Int.le" x y]),
@@ -1046,6 +1088,12 @@ fn split_fact(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
     if let View::IsBool { t: b, value } = st.tm_view(t) {
         out.push((p, bool_eq(st, b, value)));
     }
+    // a connective of `bool`s, as the proposition it decides
+    if let Some((d, value)) = decided(st, t) {
+        for (proof, u) in decisions::facts(st, d, value, p) {
+            split_fact(st, proof, u, out);
+        }
+    }
     // Reflect both forms of a decision through the same checked lemma.
     if let Some((d, value)) = decided(st, t)
         && let Some((name, _, args)) = spine(st, d)
@@ -1220,7 +1268,11 @@ fn both_values(value: bool) -> &'static str {
 }
 
 /// `False` from a `bool` fact `t = v` and a proof of `t = !v`: by
-/// reflexivity, or (unless `direct`) by rewriting along a fact.
+/// reflexivity, or (unless `direct`) by rewriting along facts. The rewritten
+/// equation is not searched for: its proof could take a premise and look for
+/// `False` again, with this fact still in scope, and so without end. What
+/// `t = v` says of a proposition is a fact of its own, which the other
+/// steps for `False` use.
 fn decided_both_ways(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -1228,10 +1280,13 @@ fn decided_both_ways(
     direct: bool,
     known: &Facts,
 ) -> Option<Tm> {
-    // the facts that decide a `bool`, as `t = v`
+    // The facts that decide a `bool`, as `t = v`. What a connective decides
+    // is a fact of its own ([`split_fact`]), which the facts contradict as
+    // any other proposition.
     let bools: Vec<(Tm, Tm, bool)> = known
         .iter()
         .filter_map(|&(h, b)| decided(st, b).map(|(t, v)| (h, t, v)))
+        .filter(|(_, t, _)| !decisions::is_connective(st, *t))
         .collect();
     for &(h, t, value) in &bools {
         let other = bool_eq(st, t, !value);
@@ -1257,7 +1312,7 @@ fn decided_both_ways(
             }
         }
         if p.is_none() && !direct {
-            p = rewrite(k, st, l, other, known);
+            p = rewrite_within(k, st, l, other, REWRITE_DEPTH, known, Leaf::Known);
         }
         if let Some(p) = p {
             let ne = konst(st, both_values(value));
@@ -1671,7 +1726,7 @@ fn comparison_iff(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Opt
 
 /// A proof of `a` for a hole: [`derive`] from the facts in scope and the
 /// facts one forward step adds. The forward step is taken where the facts
-/// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
+/// grow (here, under an [`intro`], in a case of a fact), never in
 /// another subgoal, so that a failing search does not repeat every step
 /// at each level.
 pub(super) fn solve(
@@ -2604,7 +2659,7 @@ fn read_at_known(
 
 /// `t`, with proof `pf`, moved along the equations `eqs` it names. An
 /// equation is left alone where its value sits inside a proof, or inside
-/// the type of a value that would keep the type it has.
+/// the type of a value or a premise that would keep the type it has.
 fn moved_along(
     k: Option<(&c::kernel::Kernel<'_>, &[(String, c::LogicalTy)])>,
     st: &mut Store,
@@ -2625,7 +2680,7 @@ fn moved_along(
             };
             let moved = e.forward(st, body, pf);
             if let Some((k, l)) = k
-                && shapes_name(st, t, e.t)
+                && (shapes_name(st, t, e.t) || premises_name(st, l, t, e.t))
                 && !has_type(k, st, l, moved, &prop(at))
             {
                 continue;
@@ -2639,6 +2694,31 @@ fn moved_along(
         }
     }
     (t, pf, changed)
+}
+
+/// Whether `t` uses a premise of `l` that states something of `x`, as a
+/// proof written into `t` does. The premise keeps its type when `x` is
+/// replaced in `t`, so what is left may have none, and the kernel answers
+/// nothing in a scope with such a fact.
+fn premises_name(st: &mut Store, l: &[(String, c::LogicalTy)], t: Tm, x: Tm) -> bool {
+    fn stated(st: &Store, a: &c::LogicalTy) -> Option<Tm> {
+        match a {
+            c::LogicalTy::Ty { r#type } => Some(*r#type),
+            c::LogicalTy::Defined { r#type, .. } => stated(st, r#type),
+            // a fact set aside
+            c::LogicalTy::Snap { s } => match st.shape_view(*s) {
+                ShapeView::Proof { prop } => Some(prop),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    l.iter().any(|(h, a)| {
+        stated(st, a).is_some_and(|p| occurs(st, x, p)) && {
+            let h = mk::var(st, h);
+            occurs(st, h, t)
+        }
+    })
 }
 
 /// Whether the type of a snapshot that `t` writes out names `x`: `t` may
@@ -3142,9 +3222,15 @@ fn derive_reporting(
         .or_else(|| ex_falso(k, st, l, goal, known))
         .or_else(|| complete(k, st, l, goal))
         .or_else(|| intro(k, st, l, goal))
-        .or_else(|| cases(k, st, l, goal, known))
-        .or_else(|| bool_split(k, st, l, goal, known))
-        .or_else(|| or_cases(k, st, l, goal))
+        .or_else(|| {
+            if testing(l) {
+                return None;
+            }
+            cases(k, st, l, goal, known, Use::SideLeft)
+                .or_else(|| bool_split(k, st, l, goal, known))
+                .or_else(|| or_cases(k, st, l, goal, known, Use::SideLeft))
+                .flatten()
+        })
         .or_else(|| if_split(k, st, l, goal))
     {
         return Some(t);
@@ -3176,7 +3262,11 @@ fn derive_reporting(
         ("Eq", _) => reflexivity(k, st, l, goal)
             .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
-            .or_else(|| linear(st)),
+            .or_else(|| linear(st))
+            .or_else(|| comparison_false(k, st, l, goal))
+            .or_else(|| steps::reversed(k, st, l, goal, known))
+            .or_else(|| steps::through(k, st, l, goal, known))
+            .or_else(|| steps::arguments(k, st, l, goal)),
         ("False", []) => linear(st),
         ("Int.le", &[zero, e]) if is_int_zero(st, zero) => {
             int_nonneg(k, st, l, e).or_else(|| linear(st))
@@ -3401,15 +3491,20 @@ fn reflect(
 }
 
 /// `D x y = true` from a proof of the comparison `D` decides, by the
-/// decider's `complete` lemma.
+/// decider's `complete` lemma, and `d = v` for a connective `d` of `bool`s,
+/// from a proof of what it decides or of its negation. For a comparison at
+/// `false` see [`comparison_false`].
 fn complete(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
 ) -> Option<Tm> {
-    let [ty, t, v] = eq_parts(st, goal)?;
-    if !is_const(st, ty, "Bool") || bool_value(st, v) != Some(true) {
+    let (t, value) = decided_equation(st, goal)?;
+    if decisions::is_connective(st, t) {
+        return decisions::goal(st, t, value, |st, p| derive_t(k, st, l, p));
+    }
+    if !value {
         return None;
     }
     let (d, _, ds) = spine(st, t)?;
@@ -3417,41 +3512,34 @@ fn complete(
         return None;
     };
     let d = d.to_owned();
-    // `a || b` is `true` where a side is: the goal at that side `true`
-    // reduces to `true = true`; `a && b` where both sides are.
-    if d == "Bool.or" || d == "Bool.and" {
-        let yes = bool_const(st, true);
-        let side_true = |st: &mut Store, side: Tm| {
-            let is = bool_eq(st, side, true);
-            derive_t(k, st, l, is)
-        };
-        let along = |st: &mut Store, side: Tm, h: Tm, goal: Tm, p: Tm| {
-            let body = abstract_term(st, goal, side, 1)?;
-            Some(Along::new(ty, side, yes, h).transport(st, body, p))
-        };
-        let refl = decided_as(st, true);
-        if d == "Bool.or" {
-            if let Some(h) = side_true(st, x)
-                && let Some(p) = along(st, x, h, goal, refl)
-            {
-                return Some(p);
-            }
-            // `a || true` computes only at a known `a`: by cases on it.
-            let h = side_true(st, y)?;
-            let at_y = tm!(st, ["Bool.rec" @[0]
-                [fun ty ["Eq" @[1] ty ["Bool.or" {0} yes] yes]] refl refl x]);
-            return along(st, y, h, goal, at_y);
-        }
-        // `a && b`: `b` rewritten first, inside the goal at `a` true.
-        let (ha, hb) = (side_true(st, x)?, side_true(st, y)?);
-        let at_a = rewrite_term(st, goal, x, yes)?;
-        let inner = along(st, y, hb, at_a, refl)?;
-        return along(st, x, ha, goal, inner);
-    }
     let comparison = comparison(st, &d, x, y)?;
     let p = derive_t(k, st, l, comparison)?;
     let lemma = konst(st, &format!("{d}.complete"));
     Some(tm!(st, [lemma x y p]))
+}
+
+/// `t` and `v` of an equation `t = v` between a `bool` and a constant.
+fn decided_equation(st: &Store, goal: Tm) -> Option<(Tm, bool)> {
+    let [ty, t, v] = eq_parts(st, goal)?;
+    Some((t, bool_value(st, v).filter(|_| is_const(st, ty, "Bool"))?))
+}
+
+/// `D x y = false` from a proof that the comparison `D` decides does not
+/// hold. It searches for that proof, so it comes after the steps that only
+/// compute: a rewrite often leaves such a goal between two numerals.
+fn comparison_false(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let (t, false) = decided_equation(st, goal)? else {
+        return None;
+    };
+    if decisions::is_connective(st, t) {
+        return None;
+    }
+    decisions::goal(st, t, false, |st, p| derive_t(k, st, l, p))
 }
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
@@ -3474,7 +3562,7 @@ fn intro(
     let var = mk::var(st, &h);
     let body = instantiate(st, body, var);
     // a new fact, so the forward step is taken again
-    let proof = solve_grown(k, st, l, &inner, body)?;
+    let proof = solve_with_new(k, st, l, &inner, body)?;
     let proof = bind_var(st, proof, &h)?;
     Some(mk::lam(st, domain, proof))
 }
@@ -3534,13 +3622,22 @@ fn rewrite(
     goal: Tm,
     known: &Facts,
 ) -> Option<Tm> {
-    rewrite_within(k, st, l, goal, REWRITE_DEPTH, known)
+    rewrite_within(k, st, l, goal, REWRITE_DEPTH, known, Leaf::Search)
 }
 
 /// How many equations in scope one rewrite may take in turn, each into
 /// the payload the one before it gave (`Some(x)` then `x = Left`, a
 /// nested pattern's value).
 const REWRITE_DEPTH: u32 = 4;
+
+/// How the goal that a rewrite leaves is proved.
+#[derive(Clone, Copy)]
+enum Leaf {
+    /// By any step, where nothing in it can be rewritten again.
+    Search,
+    /// Only as it stands or by a further rewrite.
+    Known,
+}
 
 /// [`rewrite`], with `depth` more equations allowed along a payload.
 fn rewrite_within(
@@ -3550,6 +3647,7 @@ fn rewrite_within(
     goal: Tm,
     depth: u32,
     known: &Facts,
+    leaf: Leaf,
 ) -> Option<Tm> {
     let equations: Vec<Along> = known
         .iter()
@@ -3584,7 +3682,8 @@ fn rewrite_within(
         // payload), only reflexivity, `True`, a fact in scope, or a
         // further rewrite of the payload, at most `depth` equations deep,
         // so a chain of rewrites ends.
-        let p = if !equations.iter().any(|r| occurs(st, r.t, v)) {
+        let ends = !equations.iter().any(|r| occurs(st, r.t, v));
+        let p = if ends && matches!(leaf, Leaf::Search) {
             derive_t(k, st, l, at)
         } else {
             reflexivity(k, st, l, at)
@@ -3592,7 +3691,7 @@ fn rewrite_within(
                 .or_else(|| fact_t(k, st, l, at))
                 .or_else(|| {
                     (depth > 0)
-                        .then(|| rewrite_within(k, st, l, at, depth - 1, known))
+                        .then(|| rewrite_within(k, st, l, at, depth - 1, known, leaf))
                         .flatten()
                 })
         };
@@ -3988,7 +4087,7 @@ fn pair_parts(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
 }
 
 /// `Eq.refl.{1} Bool b`, the certificate that a decider returned `b`.
-fn decided_as(st: &mut Store, b: bool) -> Tm {
+pub(super) fn decided_as(st: &mut Store, b: bool) -> Tm {
     let b = bool_const(st, b);
     tm!(st, ["Eq.refl" @[1] ["Bool"] b])
 }
@@ -4115,32 +4214,139 @@ fn compute(st: &mut Store, goal: Tm) -> Option<Tm> {
     }
 }
 
-/// The goal by cases on a fact that is a logical `if` (`logic.if`): the
-/// fact `h : Bool.rec M F T c (refl c)` (the `if` on the decider `c`,
-/// each branch under the decision) gives, in each case of `c`, that
-/// branch's proposition and the decision, and the goal is derived in both
-/// without `h`, so a search splits on each such fact at most once.
+/// Marks, in the facts of a search, that a side of a fact is being tested
+/// (`logic.hole.ruled-out`), which looks for `False` without testing the
+/// sides of further facts. It has the type `Nat`, so no proof can use it.
+const TESTED: &str = "$tested";
+
+/// Whether the search under `l` tests a side of a fact.
+fn testing(l: &[(String, c::LogicalTy)]) -> bool {
+    l.iter().rev().any(|(x, _)| x == TESTED)
+}
+
+/// What is asked of one side of a fact that has two, its case among the
+/// facts: that it contradicts the others, or the goal.
+#[derive(Clone, Copy)]
+enum Ask {
+    Contradiction,
+    Goal,
+}
+
+impl Ask {
+    /// The goal under `inner`, which is `l` and one case of a fact of it:
+    /// from `False`, or by the search itself.
+    fn answer(
+        self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        inner: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Option<Tm> {
+        match self {
+            Ask::Goal => solve_with_new(k, st, l, inner, goal),
+            Ask::Contradiction => {
+                let mut inner = inner.to_vec();
+                inner.push((TESTED.into(), prop(konst(st, "Nat"))));
+                let falsity = konst(st, "False");
+                let p = solve_with_new(k, st, l, &inner, falsity)?;
+                Some(tm!(st, ["False.elim" @[0] goal p]))
+            }
+        }
+    }
+}
+
+/// How a fact that has two sides is used.
+#[derive(Clone, Copy)]
+enum Use {
+    /// By the side that is left where the other facts rule one out.
+    SideLeft,
+    /// By cases, which a hole does not do: only to tell the programmer that
+    /// they would prove the goal ([`split_needed`]).
+    EachSide,
+}
+
+/// What a fact that has two sides gives: `None` where both are open, and
+/// otherwise the search for the goal in the side that is left. That search
+/// has everything the facts say, so where it fails no further fact is
+/// taken apart.
+type Taken<T> = Option<Option<T>>;
+
+/// The two cases of a fact, `false` and `true`, where the other facts rule
+/// one of them out (`logic.hole.ruled-out`). The goal is searched for in
+/// the case that is left and nowhere else, so a fact with two open sides
+/// proves nothing here.
+fn ruled_out(
+    st: &mut Store,
+    sides: Use,
+    mut case: impl FnMut(&mut Store, bool, Ask) -> Option<Tm>,
+) -> Taken<(Tm, Tm)> {
+    if let Use::EachSide = sides {
+        let no = case(st, false, Ask::Goal)?;
+        return Some(Some((no, case(st, true, Ask::Goal)?)));
+    }
+    if let Some(no) = case(st, false, Ask::Contradiction) {
+        return Some(case(st, true, Ask::Goal).map(|yes| (no, yes)));
+    }
+    let yes = case(st, true, Ask::Contradiction)?;
+    Some(case(st, false, Ask::Goal).map(|no| (no, yes)))
+}
+
+/// `l` without the fact `h` where it is a hypothesis. A part of one stays:
+/// the other parts are facts too.
+fn without(st: &mut Store, l: &[(String, c::LogicalTy)], h: Tm) -> Vec<(String, c::LogicalTy)> {
+    match mk::as_var(st, h).map(str::to_owned) {
+        Some(x) => without_facts(st, l, |y| y == x),
+        None => l.to_vec(),
+    }
+}
+
+/// Whether `l` has a branch `fun e: d = v => P` of a logical `if`, which
+/// [`cases`] leaves there: the condition's value and `P` under it.
+fn taken(st: &mut Store, l: &[(String, c::LogicalTy)], branch: Tm) -> bool {
+    let View::Lam { domain, body } = st.tm_view(branch) else {
+        return false;
+    };
+    l.windows(2).any(|pair| {
+        let [(x, condition), (_, fact)] = pair else {
+            return false;
+        };
+        prop_of(condition) == Some(domain) && {
+            let x = mk::var(st, x);
+            prop_of(fact) == Some(instantiate(st, body, x))
+        }
+    })
+}
+
+/// The goal from a fact that is a logical `if` (`logic.if`), one of whose
+/// branches the other facts rule out (`logic.hole.ruled-out`): the fact
+/// `h : Bool.rec M F T c (refl c)` (the `if` on the decider `c`, each
+/// branch under the decision) gives, in each case of `c`, that branch's
+/// proposition and the decision, in place of `h`.
 fn cases(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
     known: &Facts,
-) -> Option<Tm> {
-    for (h, b) in l.iter().rev() {
-        let Some(b) = prop_of(b).filter(|b| bool_rec(st, *b).is_some()) else {
+    sides: Use,
+) -> Taken<Tm> {
+    for &(h, b) in known {
+        if bool_rec(st, b).is_none() {
             continue;
-        };
+        }
         // the fact at the values the program matched its results on
-        let var = mk::var(st, h);
-        let (fact, b) = case_value_of(st, known, var, b).unwrap_or((var, b));
+        let (fact, b) = case_value_of(st, known, h, b).unwrap_or((h, b));
         let Some([m, f, t, d, e]) = bool_rec(st, b) else {
             continue;
         };
-        let rest = without_facts(st, l, |y| y == h);
+        if [f, t].into_iter().any(|branch| taken(st, l, branch)) {
+            continue;
+        }
+        let rest = without(st, l, h);
         // The case of `d` at `b`, from its branch `fun e: d = b => P`.
-        let branch = |st: &mut Store, minor: Tm| -> Option<Tm> {
-            let View::Lam { domain, body } = st.tm_view(minor) else {
+        let branch = |st: &mut Store, value: bool, ask: Ask| -> Option<Tm> {
+            let View::Lam { domain, body } = st.tm_view(if value { t } else { f }) else {
                 return None;
             };
             let n = fresh(l, &["$case", "$fact"]);
@@ -4165,15 +4371,18 @@ fn cases(
             for (z, (_, q)) in names.iter().zip(&fields) {
                 inner.push((z.clone(), prop(*q)));
             }
-            let p = derive_t(k, st, &inner, goal)?;
+            let p = ask.answer(k, st, l, &inner, goal)?;
             let p = apply_facts(st, p, &names, &fields)?;
             let p = bind_var(st, p, &y)?;
             let p = mk::lam(st, fact, p);
             let p = bind_var(st, p, &x)?;
             Some(mk::lam(st, domain, p))
         };
-        let (Some(no), Some(yes)) = (branch(st, f), branch(st, t)) else {
+        let Some(found) = ruled_out(st, sides, branch) else {
             continue;
+        };
+        let Some((no, yes)) = found else {
+            return Some(None);
         };
         // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e -> goal`
         let motive = {
@@ -4183,48 +4392,84 @@ fn cases(
             tm!(st, [fun ["Bool"] [pi ["Eq" @[1] ["Bool"] at {0}]
                 [pi ["Bool.rec" @[1] m f t {1} {0}] goal]]])
         };
-        return Some(tm!(st, ["Bool.rec" @[0] motive no yes d e fact]));
+        return Some(Some(tm!(st, ["Bool.rec" @[0] motive no yes d e fact])));
     }
     None
 }
 
-/// The goal from a disjunction in scope, `h : P || Q`, in each case: with
-/// `P`, and with `Q`, and without `h` (`Or.elim`). A disjunction one of
-/// whose sides is already in scope is not split: that case adds nothing,
-/// and a disjunction derived again inside a case (forward from the facts
-/// the case keeps) would be split again without end.
+/// The goal from a disjunction in scope, `h : P || Q`, one of whose sides
+/// the other facts rule out (`logic.hole.ruled-out`): from the other side
+/// in place of `h` (`Or.elim`). A disjunction one of whose sides is already
+/// in scope is left alone: that side adds nothing, and a disjunction
+/// derived again from it (forward from the facts the case keeps) would be
+/// taken apart again without end.
 fn or_cases(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
-) -> Option<Tm> {
-    for (name, a) in l {
-        let Some([p, q]) = prop_of(a).and_then(|a| args_of(st, a, "Or")) else {
+    known: &Facts,
+    sides: Use,
+) -> Taken<Tm> {
+    for &(either, u) in known.iter().rev() {
+        let Some([p, q]) = args_of(st, u, "Or") else {
             continue;
         };
-        let rest = without_facts(st, l, |y| y == name);
+        let rest = without(st, l, either);
         if [p, q]
             .into_iter()
             .any(|side| fact_t(k, st, &rest, side).is_some())
         {
             continue;
         }
-        let case = |st: &mut Store, side: Tm| -> Option<Tm> {
-            let h = format!("{name}.case");
+        let case = |st: &mut Store, second: bool, ask: Ask| -> Option<Tm> {
+            let side = if second { q } else { p };
+            let h = format!("$side{}", fresh(l, &["$side"]));
             let mut inner = rest.clone();
             inner.push((h.clone(), prop(side)));
-            let proof = solve_grown(k, st, l, &inner, goal)?;
+            let proof = ask.answer(k, st, l, &inner, goal)?;
             let proof = bind_var(st, proof, &h)?;
             Some(mk::lam(st, side, proof))
         };
-        let (Some(left), Some(right)) = (case(st, p), case(st, q)) else {
+        let Some(found) = ruled_out(st, sides, case) else {
             continue;
         };
-        let h = mk::var(st, name);
-        return Some(tm!(st, ["Or.elim" p q goal h left right]));
+        return Some(found.map(|(left, right)| tm!(st, ["Or.elim" p q goal either left right])));
     }
     None
+}
+
+/// The fact whose two cases would each prove the goal, where a hole fails
+/// for that reason: a hole does not try two cases (`logic.hole.ruled-out`).
+fn split_needed(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let known = facts(st, l);
+    let split = known.iter().find(|&fact| {
+        let one = std::slice::from_ref(fact);
+        cases(k, st, l, goal, one, Use::EachSide).is_some()
+            || or_cases(k, st, l, goal, one, Use::EachSide).is_some()
+    });
+    split.map(|(h, _)| *h)
+}
+
+/// What the program can write where [`split_needed`] finds `fact`.
+/// `names` has the program's name of each local that goes by another here.
+pub(super) fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
+    let named =
+        mk::as_var(st, fact).and_then(|x| match names.iter().find(|(local, _)| local == x) {
+            Some((_, name)) => Some(name.as_str()),
+            None => (!x.contains('$')).then_some(x),
+        });
+    let fact = named.map_or("a fact in scope".to_owned(), |x| format!("the fact `{x}`"));
+    format!(
+        "it holds in each case of {fact}, but `_` does not try two cases; \
+         write an `if` on the condition of that fact, or a `match` on it where it is \
+         a `||`, with the proof in each branch"
+    )
 }
 
 /// The `Bool` atoms of `t`, the terms its connectives join, each once.
@@ -4245,17 +4490,16 @@ fn bool_atoms(st: &Store, t: Tm, out: &mut Vec<Tm>) {
     });
 }
 
-/// A goal `X = Y` on `Bool` by cases on a `Bool` atom `b` of `X` or `Y`
-/// that a fact in scope states something of (`b = true` in it, or `b`
+/// A goal `X = Y` on `Bool` at the value of a `Bool` atom `b` of `X` or
+/// `Y` that a fact in scope states something of (`b = true` in it, or `b`
 /// under the connectives of a fact `Z = true`) and that no fact decides
-/// yet: the goal at `false` from `b = false`, and at `true` from
-/// `b = true`, joined by `Bool.rec` at `fun x => b = x -> F[x] -> goal[x]`
-/// and `Eq.refl b`, the connective facts `F` over `b` carried at its
-/// value, where they compute. A connective's value under one of its
-/// operands' cases (`!r` from what `r` means); `a == b` on `bool` from
-/// its decider `!(a ^ b)` (`core.check.prim`).
-/// A disjunction `P || Q` by cases on a `Bool` atom of a `bool` fact in
-/// scope, the facts that mention it carried into each case at its value
+/// yet, where the facts rule its other value out (`logic.hole.ruled-out`):
+/// `Bool.rec` at `fun x => b = x -> F[x] -> goal[x]` and `Eq.refl b`, the
+/// connective facts `F` over `b` carried at its value, where they compute.
+/// `a == b` on `bool` is read from its decider `!(a ^ b)`
+/// (`core.check.prim`).
+/// A disjunction `P || Q` at the value of a `Bool` atom of a `bool` fact in
+/// scope, the facts that mention it carried along at its value
 /// (`Bool.rec` at `fun x => b = x -> F[x] -> goal`).
 fn bool_split(
     k: &c::kernel::Kernel<'_>,
@@ -4263,7 +4507,7 @@ fn bool_split(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
     known: &Facts,
-) -> Option<Tm> {
+) -> Taken<Tm> {
     // `X = Y` on `Bool`: a fact of the connectives over atoms, which each
     // case of an atom carries at its value
     let connective_fact = |st: &Store, u: Tm| {
@@ -4298,7 +4542,7 @@ fn bool_split(
             atoms
         })
         .collect();
-    let b = found.into_iter().find(|&b| {
+    found.retain(|&b| {
         let yes = bool_eq(st, b, true);
         let decides = |u: Tm| {
             connective_fact(st, u).is_some_and(|(x, y)| {
@@ -4311,22 +4555,38 @@ fn bool_split(
                     .iter()
                     .zip(&over)
                     .any(|((_, u), atoms)| occurs(st, yes, *u) || atoms.contains(&b)))
-    })?;
-    // For a disjunction, the facts that mention `b` are taken into the
-    // cases at its value, so a case of `a || c` reads `c` alone; for an
-    // equation, the connective facts over it, which then compute.
-    let carried: Vec<(Tm, Tm)> = known
-        .iter()
-        .zip(&over)
-        .filter(|((_, u), atoms)| {
-            if disjunction {
-                occurs(st, b, *u)
-            } else {
-                atoms.contains(&b)
-            }
-        })
-        .map(|(fact, _)| *fact)
-        .collect();
+    });
+    // For a disjunction, the facts that mention `b` are taken along at its
+    // value, so `a || c` reads `c` alone; for an equation, the connective
+    // facts over it, which then compute.
+    found.into_iter().find_map(|b| {
+        let carried = known
+            .iter()
+            .zip(&over)
+            .filter(|((_, u), atoms)| {
+                if disjunction {
+                    occurs(st, b, *u)
+                } else {
+                    atoms.contains(&b)
+                }
+            })
+            .map(|(fact, _)| *fact)
+            .collect();
+        at_value(k, st, l, goal, b, carried)
+    })
+}
+
+/// The goal at the value of the `Bool` atom `b`, whose other value the
+/// facts rule out: `Bool.rec` at `fun x => b = x -> F[x] -> goal[x]` and
+/// `Eq.refl b`, where `carried` are the facts `F` with their proofs.
+fn at_value(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    b: Tm,
+    carried: Vec<(Tm, Tm)>,
+) -> Taken<Tm> {
     // at `b`'s value, with the connectives whose operands are then all
     // constants computed (the kernel's conversion unfolds them)
     let at = |st: &mut Store, u: Tm, v: Tm| -> Option<Tm> {
@@ -4345,22 +4605,23 @@ fn bool_split(
     let names: Vec<String> = (0..=carried.len())
         .map(|i| format!("$split{n}.{i}"))
         .collect();
-    let branch = |st: &mut Store, v: bool| -> Option<Tm> {
+    let branch = |st: &mut Store, v: bool, ask: Ask| -> Option<Tm> {
         let v = bool_const(st, v);
         let ps = premises(st, v)?;
         let mut inner = l.to_vec();
         for (x, p) in names.iter().zip(&ps) {
             inner.push((x.clone(), prop(*p)));
         }
-        // a case adds a fact, so the forward step is taken again
         let goal = at(st, goal, v)?;
-        let p = solve_grown(k, st, l, &inner, goal)?;
+        let p = ask.answer(k, st, l, &inner, goal)?;
         // none of the hypotheses names another
         let p = under(st, p, &names)?;
         let ps: Vec<Tm> = (0..).zip(ps).map(|(i, p)| shift(st, p, i)).collect();
         Some(lams(st, &ps, p))
     };
-    let (no, yes) = (branch(st, false)?, branch(st, true)?);
+    let Some((no, yes)) = ruled_out(st, Use::SideLeft, branch)? else {
+        return Some(None);
+    };
     // `fun x: Bool => b = x -> F1[x] -> .. -> goal`
     let motive = {
         let x = format!("$split{n}.x");
@@ -4377,7 +4638,7 @@ fn bool_split(
         tm!(st, [fun ["Bool"] body])
     };
     let split = tm!(st, ["Bool.rec" @[0] motive no yes b ["Eq.refl" @[1] ["Bool"] b]]);
-    Some(mk::apps(st, split, carried.iter().map(|(h, _)| *h)))
+    Some(Some(mk::apps(st, split, carried.iter().map(|(h, _)| *h))))
 }
 
 /// `t` with each `Bool.not`, `Bool.and`, `Bool.or` and `Bool.xor` whose
@@ -5184,8 +5445,10 @@ fn refuted(
     None
 }
 
-/// Any other goal from `False` by contradictory facts in scope
-/// ([`contradiction`], [`constructors_differ`]): `False.elim`.
+/// Any goal from contradictory facts in scope: `False` from a comparison
+/// that computes to its negation ([`refuted`]), and any other goal from
+/// that and what the steps for `False` find ([`contradiction`],
+/// [`constructors_differ`]) by `False.elim`.
 fn ex_falso(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -5194,10 +5457,10 @@ fn ex_falso(
     known: &Facts,
 ) -> Option<Tm> {
     let falsity = konst(st, "False");
-    if goal == falsity {
-        return None;
-    }
     // directly, so that this step, tried at every goal, never searches
+    if goal == falsity {
+        return refuted(k, st, l, known);
+    }
     let p = false_fact(k, st, l, known)
         .or_else(|| decided_both_ways(k, st, l, true, known))
         .or_else(|| constructors_differ(k, st, l, falsity, known))
@@ -5477,6 +5740,22 @@ fn known_values_read(
 ) -> Option<Tm> {
     let defs = definitions(st, l);
     let goal = goal.subst(st, &defs);
+    let reads = reads_at_known(k, st, l, goal);
+    let last = reads.last()?;
+    let goal = prop(last.goal);
+    let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)
+        .or_else(|| models_step(k, st, l, &last.scope, &goal))?;
+    proved_as_read(st, reads, p)
+}
+
+/// The scope and the goal read at the values that the scope fixes, each
+/// reading from the one before it. Empty where nothing is to be read.
+fn reads_at_known(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Vec<Read> {
     let mut reads: Vec<Read> = vec![];
     for n in 0..MATCH_ROUNDS {
         let (scope, goal) = match reads.last() {
@@ -5490,9 +5769,30 @@ fn known_values_read(
             None => break,
         }
     }
-    let last = reads.last()?;
-    let p = solve_reporting(k, st, &last.scope, &prop(last.goal), plans, &mut None)
-        .or_else(|| models_step(k, st, l, &last.scope, &prop(last.goal)))?;
+    reads
+}
+
+/// [`solve_grown`] where a new fact may fix a value: one search, with the
+/// scope and the goal read at the values that are known.
+fn solve_with_new(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    inner: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let reads = reads_at_known(k, st, inner, goal);
+    let (inner, goal) = match reads.last() {
+        Some(read) => (&read.scope[..], read.goal),
+        None => (inner, goal),
+    };
+    let p = solve_grown(k, st, l, inner, goal)?;
+    proved_as_read(st, reads, p)
+}
+
+/// The proof of the goal that `reads` began with, from `p`, the proof of
+/// the one they end with.
+fn proved_as_read(st: &mut Store, reads: Vec<Read>, p: Tm) -> Option<Tm> {
     reads
         .into_iter()
         .rev()
@@ -5933,7 +6233,10 @@ mod comparison_tests {
         let scope = vec![("h".into(), prop(st, &either)), ("read".into(), read)];
         let goal = apps(c::tree::c("Eq", &[1]), [konst("Bool"), var("read"), yes]);
         let goal = id(st, &goal);
-        let proof = or_cases(&k, st, &scope, goal).expect("read the definition in each case");
+        let known = facts(st, &scope);
+        let proof = or_cases(&k, st, &scope, goal, &known, Use::SideLeft)
+            .flatten()
+            .expect("read the definition in the side that is left");
         assert!(has_type(&k, st, &scope, proof, &super::prop(goal)));
         // the split fact is not offered again
         let rest = without_facts(st, &scope, |x| x == "h");
@@ -5941,20 +6244,165 @@ mod comparison_tests {
     }
 
     #[test]
-    fn split_only_when_both_branches_add_information() {
+    fn a_fact_that_uses_a_premise_is_not_moved_away_from_it() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::konst(st, "Nat");
+        let [v, h, e] = ["v", "h", "e"].map(|x| mk::var(st, x));
+        let [zero, three] = [0, 3].map(|n| mk::nat(st, n));
+        let is_three = tm!(st, ["Eq" @[1] nat v three]);
+        let is_zero = tm!(st, ["Eq" @[1] nat v zero]);
+        let mut l = vec![
+            ("v".to_owned(), super::prop(nat)),
+            ("h".to_owned(), super::prop(is_three)),
+            ("e".to_owned(), super::prop(is_zero)),
+        ];
+        let eqs = [Along::new(nat, v, zero, e)];
+        // `h` proves `v = 3` and not `0 = 3`
+        let uses = tm!(st, ["Eq" @[0] is_three h h]);
+        let proof = tm!(st, ["Eq.refl" @[0] is_three h]);
+        for _ in 0..2 {
+            assert!(has_type(&k, st, &l, proof, &super::prop(uses)));
+            let (t, pf, changed) = moved_along(Some((&k, &l)), st, (uses, proof), &eqs);
+            assert_eq!((t, pf, changed), (uses, proof, false));
+            // the same where `h` is set aside
+            l = without_facts(st, &l, |x| x == "h");
+        }
+        // what uses no such premise moves
+        let le = tm!(st, ["Nat.le" v v]);
+        let proof = tm!(st, ["Nat.le.refl" v]);
+        let (t, pf, changed) = moved_along(Some((&k, &l)), st, (le, proof), &eqs);
+        assert!(changed && t == tm!(st, ["Nat.le" zero zero]));
+        assert!(has_type(&k, st, &l, pf, &super::prop(t)));
+    }
+
+    #[test]
+    fn a_disjunction_is_used_once_and_only_where_a_side_is_ruled_out() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let goal = konst("True");
         let disjunction = apps(konst("Or"), [konst("False"), goal.clone()]);
         let goal = id(st, &goal);
         let mut scope = vec![("h".into(), prop(st, &disjunction))];
-        let proof = or_cases(&k, st, &scope, goal).expect("split the unknown disjunction");
+        let known = facts(st, &scope);
+        let proof = or_cases(&k, st, &scope, goal, &known, Use::SideLeft)
+            .flatten()
+            .expect("rule out the false side");
         assert!(has_type(&k, st, &scope, proof, &super::prop(goal)));
         for side in ["True", "False"] {
             scope.push(("known".into(), prop(st, &konst(side))));
-            assert!(or_cases(&k, st, &scope, goal).is_none(), "{side}");
+            let known = facts(st, &scope);
+            assert!(
+                or_cases(&k, st, &scope, goal, &known, Use::SideLeft).is_none(),
+                "{side}"
+            );
             scope.pop();
         }
+    }
+
+    /// `r` from `p || q`, `p ==> r` and `q ==> r` needs both cases, so a
+    /// hole leaves it and says which fact to split. With `!p`, only `q` is
+    /// left. The same of a disjunction that is a part of a fact.
+    #[test]
+    fn a_fact_with_two_open_sides_is_named_and_not_split() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let le = |a, b| apps(konst("Nat.le"), [var(a), var(b)]);
+        let (p, q, r) = (le("x", "y"), le("y", "z"), le("z", "x"));
+        let implies = |a: &T, b: &T| T::Pi {
+            domain: Box::new(a.clone()),
+            body: Box::new(b.clone()),
+        };
+        let either = apps(konst("Or"), [p.clone(), q.clone()]);
+        let goal = prop(st, &r);
+        for (fact, name) in [
+            (either.clone(), "the fact `h`"),
+            (and_prop(either, konst("True")), "a fact in scope"),
+        ] {
+            let mut l = vec![
+                ("x".into(), nat.clone()),
+                ("y".into(), nat.clone()),
+                ("z".into(), nat.clone()),
+                ("h".into(), prop(st, &fact)),
+                ("hp".into(), prop(st, &implies(&p, &r))),
+                ("hq".into(), prop(st, &implies(&q, &r))),
+            ];
+            assert!(derive(&k, st, &l, &goal).is_none(), "{name}");
+            let wanted = id(st, &r);
+            let split = split_needed(&k, st, &l, wanted).expect("a split proves it");
+            let why = split_advice(st, split, &[]);
+            assert!(why.contains(name), "{why}");
+            l.push(("not_p".into(), prop(st, &not_prop(p.clone()))));
+            let proof = derive(&k, st, &l, &goal).expect("`p` is ruled out");
+            assert!(has_type(&k, st, &l, proof, &goal), "{name}");
+        }
+    }
+
+    /// `!(s = none)` from `s = one(x) || s = one(y)`: each side contradicts
+    /// the new fact only at the value that one of the two fixes for `s`.
+    /// The same where both facts on `s` are parts of one new fact.
+    #[test]
+    fn a_new_fact_is_read_at_the_values_that_facts_fix() {
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let mut program = c::prelude().clone();
+        program.inductives.push(Inductive {
+            name: "test::S".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![
+                Ctor {
+                    name: "test::S.none".into(),
+                    r#type: constant("test::S"),
+                },
+                Ctor {
+                    name: "test::S.one".into(),
+                    r#type: Term::Pi {
+                        domain: Box::new(constant("Nat")),
+                        body: Box::new(constant("test::S")),
+                    },
+                },
+            ],
+            after: None,
+        });
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, &program);
+        assert!(k.admission_error().is_none());
+        let nat = prop(st, &konst("Nat"));
+        let ty = prop(st, &konst("test::S"));
+        let is = |t| c::tree::eq(konst("test::S"), var("s"), t);
+        let one = |x| is(apps(konst("test::S.one"), [var(x)]));
+        let none = is(konst("test::S.none"));
+        let mut l = vec![
+            ("x".into(), nat.clone()),
+            ("y".into(), nat),
+            ("s".into(), ty),
+        ];
+        let both = prop(st, &not_prop(and_prop(one("x"), none.clone())));
+        let proof = derive(&k, st, &l, &both).expect("two values of `s`");
+        assert!(has_type(&k, st, &l, proof, &both));
+        let either = apps(konst("Or"), [one("x"), one("y")]);
+        l.push(("h".into(), prop(st, &either)));
+        let goal = prop(st, &not_prop(none));
+        let proof = derive(&k, st, &l, &goal).expect("neither side holds");
+        assert!(has_type(&k, st, &l, proof, &goal));
+    }
+
+    /// `False` from a fact that computes to it, which is the goal itself
+    /// and not only a step to another.
+    #[test]
+    fn a_false_comparison_proves_false() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let number = |n: &str| T::Nat { n: n.into() };
+        let wrong = c::tree::eq(konst("Nat"), number("1"), number("2"));
+        let l = vec![("h".into(), prop(st, &wrong))];
+        let goal = prop(st, &konst("False"));
+        let proof = derive(&k, st, &l, &goal).expect("1 is not 2");
+        assert!(has_type(&k, st, &l, proof, &goal));
     }
 
     /// `!(p && q)` from a fact that concludes it, not by refuting a side,

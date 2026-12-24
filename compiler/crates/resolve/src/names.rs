@@ -157,7 +157,6 @@ pub const PLANNED: &[(&str, &str, Standing)] = &[
     ("offset", "mem", Standing::Function),
     ("cast", "mem", Standing::Function),
     ("with_cell", "mem", Standing::Function),
-    ("SYS", "alloc", Standing::Value),
     ("Block", "alloc", Standing::Family),
     ("aligned_alloc", "alloc", Standing::Function),
     ("Lent", "lifetime", Standing::Type),

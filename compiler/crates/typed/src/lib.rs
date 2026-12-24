@@ -442,7 +442,8 @@ pub struct AssocDecl {
 }
 
 /// An implementation's value of an associated type with indices,
-/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value, after
+/// the implementation's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssocValue {
     pub name: String,
@@ -1094,7 +1095,9 @@ pub enum ExprKind {
     /// In an index of a type inside a tuple type with no names of its
     /// own, as a call's result (`types.tuple.dependent`): component
     /// `index` of the tuple type `depth` tuple types out from the innermost
-    /// one around it.
+    /// one around it. In the type of a permission a call gives, the tuple is
+    /// the call's result (`fn.result.logical`), whose parts have a name only
+    /// where a binding takes them.
     Component {
         depth: u32,
         index: u32,
@@ -1260,6 +1263,9 @@ pub enum Stmt {
 pub struct UsingHead {
     /// The place: a written `&p` or `&mut p` stands for `p`.
     pub place: Expr,
+    /// What makes the place's type a scope: `Scope`, or `ScopeMut` where
+    /// it is entered by `&mut`.
+    pub scope: ImplRef,
     /// The scope is entered by `&mut`, as `std::lifetime::ScopeMut`, not
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
@@ -1276,6 +1282,12 @@ pub struct UsingHead {
     /// The local that is what is held while inside, which calls in the body
     /// that need it are passed (`ops.using.deed`).
     pub pin: LocalId,
+    /// A tuple of scopes is entered as its components, left to right
+    /// (`gen.scope.tuple`): each one's head, with its own key and held
+    /// value, `key` being the tuple of their keys. Empty for any other
+    /// scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<UsingHead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
