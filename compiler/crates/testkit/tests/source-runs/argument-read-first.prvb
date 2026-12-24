@@ -17,6 +17,30 @@ fn fill(to: &mut [u32], with: u32) { if 0 < to.len() { to[0] = with; } }
 fn through(f: fn(&mut u32, u32, u32)) -> u32 { let mut n = 3u32; f(&mut n, n, n); n }
 fn product(to: &mut u32, a: u32, b: u32) { to = a.wrapping_mul(b); }
 
+// Values of this size are passed by a pointer, which must not lead to the place
+// that the call changes.
+#[derive(Copy)]
+struct Six { a: u32, b: u32, c: u32, d: u32, e: u32, f: u32 }
+struct Holder { six: Six, n: u32 }
+fn before(old: Six, to: &mut Six) -> u32 { to.a = 256; old.a }
+fn after(to: &mut Six, old: Six) -> u32 { to.a = 256; old.a }
+fn whole(to: &mut Holder, old: Six) -> u32 { to.six.a = 256; to.n = 1; old.a }
+fn array(to: &mut [u32; 9], old: [u32; 9]) -> u32 { to[3] = 256; old[3] }
+fn large(n: u32) -> bool {
+    let mut six = Six { a: n, b: 1, c: 2, d: 3, e: 4, f: 5 };
+    let first = before(six, &mut six);
+    let changed = six.a;
+    six.a = n;
+    let second = after(&mut six, six);
+    let mut holder = Holder { six, n: 0 };
+    holder.six.a = n;
+    let third = whole(&mut holder, holder.six);
+    let mut xs = [n; 9];
+    let fourth = array(&mut xs, xs);
+    first == n && changed == 256 && second == n && six.a == 256
+        && third == n && holder.six.a == 256 && fourth == n && xs[3] == 256
+}
+
 fn local() -> (n: u32) gives(@(n === 6)) { let mut n = 3u32; add(&mut n, n); n }
 fn field(pair: &mut Pair) -> (a: u32) needs(@(pair.a === 5)) gives(@(a === 10)) {
     add(&mut pair.a, pair.a);
@@ -43,5 +67,5 @@ fn main() -> u32 {
     n.raise(n);
     let squared = match o { Some(x) => x, None => 0 };
     if local() == 6 && ten == 10 && pair.a == 9 && pair.b == 9 && v[0] == 4 && v[1] == 4
-        && squared == 25 && n == 2 && through(product) == 9 { 42 } else { 1 }
+        && squared == 25 && n == 2 && through(product) == 9 && large(7) { 42 } else { 1 }
 }
