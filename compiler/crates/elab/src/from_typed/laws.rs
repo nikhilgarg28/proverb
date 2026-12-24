@@ -9,11 +9,14 @@
 //! each one step.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, shift, unshift};
+use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
-use super::holes::{instantiate, shift};
 use super::search::prop_of;
-use super::trees::spine;
+use super::term::{
+    Along, Tm, app, eq_at, head_const, konst, negation, pi, replace, spine, tm, visit,
+};
 
 const PARTIAL: &str = "std::logical::PartialEquiv.interface";
 const EQUIV: &str = "std::logical::Equiv.interface";
@@ -34,7 +37,7 @@ fn members(interface: &str) -> Option<(&'static [(usize, &'static str)], usize)>
 }
 
 /// A law's name, proposition and proof.
-pub(super) type Entry = (String, c::TmTree, c::TmTree);
+pub(super) type Entry = (String, Tm, Tm);
 
 /// A law entry for each law field of `x : a`, where that is a relation's
 /// dictionary, the field projected from it. They depend on `x` and `a`
@@ -48,11 +51,14 @@ pub(super) fn entries(
     if x.starts_with(LAW) {
         return vec![];
     }
-    let Some(ty) = prop_of(st, a) else {
+    let Some((name, _, params)) = prop_of(a).and_then(|ty| spine(st, ty)) else {
         return vec![];
     };
-    let dict = c::TmTree::Var { x: x.to_owned() };
-    law_fields(k, st, &[], x, &ty, &dict)
+    if members(name).is_none() {
+        return vec![];
+    }
+    let (name, dict) = (name.to_owned(), mk::var(st, x));
+    law_fields(k, st, &[], x, &name, &params, dict)
 }
 
 /// The core name of each relation trait, by its interface.
@@ -68,78 +74,67 @@ pub(super) fn concrete_entries(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
-) -> Vec<(String, c::TmTree, c::TmTree)> {
-    let mut atoms: Vec<(c::TmTree, c::TmTree)> = vec![];
-    let mut props: Vec<c::TmTree> = l.iter().filter_map(|(_, a)| prop_of(st, a)).collect();
-    props.push(goal.clone());
-    for p in &props {
-        relations(p, 0, &mut atoms);
+    goal: Tm,
+) -> Vec<Entry> {
+    let mut atoms: Vec<(Tm, Tm)> = vec![];
+    for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
+        relations(st, p, &mut atoms);
     }
     let mut out = vec![];
-    for (n, (r, a)) in atoms.iter().enumerate() {
-        let id = c::tree::id(st, a);
-        let Some((x, _)) = k.type_of(st, l, &id) else {
+    for (n, (r, a)) in atoms.into_iter().enumerate() {
+        let Some((x, _)) = k.type_of(st, l, &a) else {
             continue;
         };
-        let lowered = c::tree::tree(st, x);
         let Some(pe) = k.logical_witness(st, x, trait_of(PARTIAL)) else {
             continue;
         };
-        let pe = c::tree::tree(st, pe);
         // the relation the witness defines, which must be the one written
-        let Some(defined) = literal_field(&pe, PARTIAL, 0) else {
+        let Some(defined) = literal_field(st, pe, PARTIAL, 0) else {
             continue;
         };
-        let (did, rid) = (c::tree::id(st, &defined), c::tree::id(st, r));
-        if !k.same(st, l, &did, &rid) {
+        if !k.same(st, l, &defined, &r) {
             continue;
         }
         // the terms the witnesses spell as the program writes them: the
         // relation's arguments, its type as `a` is declared
-        let mut written: Vec<(c::TmTree, c::TmTree)> = match (spine(&defined), spine(r)) {
-            (Some((f, _, xs)), Some((g, _, ys))) if f == g && xs.len() == ys.len() => xs
-                .into_iter()
-                .zip(ys)
-                .filter(|(x, y)| x != y)
-                .map(|(x, y)| (x.clone(), y.clone()))
-                .collect(),
+        let mut written: Vec<(Tm, Tm)> = match (mk::spine(st, defined), mk::spine(st, r)) {
+            ((f, xs), (g, ys))
+                if head_const(st, f).is_some()
+                    && head_const(st, f) == head_const(st, g)
+                    && xs.len() == ys.len() =>
+            {
+                xs.into_iter().zip(ys).filter(|(x, y)| x != y).collect()
+            }
             _ => vec![],
         };
-        written.push((defined.clone(), r.clone()));
+        written.push((defined, r));
         let ty = match declared(st, l, a) {
             Some(t) => t,
-            None => {
-                let t = k.written_type(st, x, trait_of(PARTIAL));
-                c::tree::tree(st, t)
-            }
+            None => k.written_type(st, x, trait_of(PARTIAL)),
         };
-        written.push((lowered, ty));
+        written.push((x, ty));
         // the largest first, a term the smaller ones are parts of
-        written.sort_by_key(|(x, _)| std::cmp::Reverse(size(x)));
+        written.sort_by_key(|(x, _)| std::cmp::Reverse(size(st, *x)));
         for interface in [PARTIAL, EQUIV, EXACT] {
             let w = if interface == PARTIAL {
-                Some(pe.clone())
+                Some(pe)
             } else {
                 k.logical_witness(st, x, trait_of(interface))
-                    .map(|w| c::tree::tree(st, w))
             };
             // a witness that names a definition not yet admitted, its own
             // member among them, gives no laws (`logic.hole.laws`)
-            let Some(w) = w.filter(|w| {
-                let id = c::tree::id(st, w);
-                k.type_of(st, l, &id).is_some()
-            }) else {
+            let Some(w) = w.filter(|w| k.type_of(st, l, w).is_some()) else {
                 continue;
             };
             let name = format!(
                 "$c{n}.{}",
                 interface.rsplit("::").next().unwrap_or(interface)
             );
-            for (e, prop, proof) in literal_entries(k, st, l, &name, interface, &w) {
-                let prop = written
-                    .iter()
-                    .fold(read_projections(&prop), |p, (x, y)| replace(&p, x, y));
+            for (e, prop, proof) in literal_entries(k, st, l, &name, interface, w) {
+                let mut prop = read_projections(st, prop, &mut FxMap::default());
+                for &(x, y) in &written {
+                    prop = replace_term(st, prop, x, y);
+                }
                 out.push((e, prop, proof));
             }
         }
@@ -147,14 +142,21 @@ pub(super) fn concrete_entries(
     out
 }
 
-/// The field `at` of the written dictionary `dict` of the interface `name`.
-fn literal_field(dict: &c::TmTree, name: &str, at: usize) -> Option<c::TmTree> {
+/// The parameters and the fields of the written dictionary `dict` of the
+/// interface `name`.
+fn literal(st: &Store, dict: Tm, name: &str) -> Option<(Vec<Tm>, Vec<Tm>)> {
     let (_, count) = members(name)?;
-    let (f, _, xs) = spine(dict)?;
-    if f != format!("{name}.mk") || xs.len() < count {
+    let (f, _, mut params) = spine(st, dict)?;
+    if f.strip_suffix(".mk") != Some(name) {
         return None;
     }
-    xs.get(xs.len() - count + at).map(|x| (*x).clone())
+    let fields = params.split_off(params.len().checked_sub(count)?);
+    Some((params, fields))
+}
+
+/// The field `at` of the written dictionary `dict` of the interface `name`.
+fn literal_field(st: &Store, dict: Tm, name: &str, at: usize) -> Option<Tm> {
+    literal(st, dict, name)?.1.get(at).copied()
 }
 
 /// The law entries of the written dictionary `dict` of the interface
@@ -165,121 +167,99 @@ fn literal_entries(
     l: &[(String, c::LogicalTy)],
     x: &str,
     name: &str,
-    dict: &c::TmTree,
-) -> Vec<(String, c::TmTree, c::TmTree)> {
-    let mut out = vec![];
-    let Some((laws, count)) = members(name) else {
-        return out;
-    };
-    let Some((f, _, xs)) = spine(dict) else {
-        return out;
-    };
-    if f != format!("{name}.mk") || xs.len() < count {
-        return out;
+    dict: Tm,
+) -> Vec<Entry> {
+    match literal(st, dict, name) {
+        Some((params, _)) => law_fields(k, st, l, x, name, &params, dict),
+        None => vec![],
     }
-    let params: Vec<c::TmTree> = xs[..xs.len() - count]
-        .iter()
-        .map(|p| (*p).clone())
-        .collect();
-    let Some(fields) = fields(k, st, l, name, &params) else {
-        return out;
-    };
-    if fields.len() != count {
-        return out;
-    }
-    for &(at, member) in laws {
-        let proof = project(name, &params, &fields, at, dict);
-        let prop = field_type(name, &params, &fields, at, dict);
-        out.push((format!("{LAW}{member}.{x}"), prop, proof));
-    }
-    out
 }
 
-/// The number of nodes of `t`.
-fn size(t: &c::TmTree) -> usize {
-    match t {
-        c::TmTree::App { f, a } => 1 + size(f) + size(a),
-        c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } => {
-            1 + size(domain) + size(body)
+/// The number of nodes of `t` written out, as far as a `u64` counts.
+fn size(st: &Store, t: Tm) -> u64 {
+    fn go(st: &Store, t: Tm, memo: &mut FxMap<Tm, u64>) -> u64 {
+        if let Some(&n) = memo.get(&t) {
+            return n;
         }
-        _ => 1,
+        let n = match st.tm_view(t) {
+            View::App { f: a, a: b }
+            | View::Pi { domain: a, body: b }
+            | View::Lam { domain: a, body: b } => {
+                let (a, b) = (go(st, a, memo), go(st, b, memo));
+                a.saturating_add(b).saturating_add(1)
+            }
+            _ => 1,
+        };
+        memo.insert(t, n);
+        n
     }
+    go(st, t, &mut FxMap::default())
 }
 
 /// Each relation `R` applied as `R a b` in `t`, an implementation's
-/// `equiv` (not a dictionary's field), with `a`, under `depth` binders,
-/// each where it names none of them.
-fn relations(t: &c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
-    if let Some((r, a, _)) = binary(t)
-        && spine(r).is_some_and(|(name, _, _)| name.ends_with("::equiv"))
-        && let (Some(r), Some(a)) = (
-            super::holes::unshift(r, depth),
-            super::holes::unshift(a, depth),
+/// `equiv` (not a dictionary's field), with `a`, each where it names none
+/// of `t`'s binders.
+fn relations(st: &mut Store, t: Tm, out: &mut Vec<(Tm, Tm)>) {
+    let mut found: Vec<(Tm, Tm, u32)> = vec![];
+    visit(st, t, &mut |u, depth| {
+        if let Some((r, a, _)) = binary(st, u)
+            && head_const(st, r).is_some_and(|name| name.ends_with("::equiv"))
+        {
+            found.push((r, a, depth));
+        }
+        !matches!(
+            st.tm_view(u),
+            View::App { .. } | View::Pi { .. } | View::Lam { .. }
         )
-        && !out.iter().any(|(s, _)| *s == r)
-    {
-        out.push((r, a));
-    }
-    match t {
-        c::TmTree::App { f, a } => {
-            relations(f, depth, out);
-            relations(a, depth, out);
+    });
+    for (r, a, depth) in found {
+        if let (Some(r), Some(a)) = (unshift(st, r, depth), unshift(st, a, depth))
+            && !out.iter().any(|(s, _)| *s == r)
+        {
+            out.push((r, a));
         }
-        c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } => {
-            relations(domain, depth, out);
-            relations(body, depth + 1, out);
-        }
-        _ => {}
     }
 }
 
-/// `t` with each `from` replaced by `to`.
-fn replace(t: &c::TmTree, from: &c::TmTree, to: &c::TmTree) -> c::TmTree {
-    if t == from {
-        return to.clone();
-    }
-    let go = |u: &c::TmTree| Box::new(replace(u, from, to));
-    match t {
-        c::TmTree::App { f, a } => c::TmTree::App { f: go(f), a: go(a) },
-        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
-            domain: go(domain),
-            body: Box::new(replace(body, &shift(from, 1), &shift(to, 1))),
-        },
-        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
-            domain: go(domain),
-            body: Box::new(replace(body, &shift(from, 1), &shift(to, 1))),
-        },
-        _ => t.clone(),
-    }
+/// `t` with each `from` replaced by `to`, but for those inside a value.
+fn replace_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Tm {
+    let mut targets: Vec<Tm> = vec![from];
+    replace(st, t, &|_, _| false, &mut |st, u, depth| {
+        while targets.len() <= depth as usize {
+            let next = shift(st, from, targets.len() as u32);
+            targets.push(next);
+        }
+        if u == targets[depth as usize] {
+            return Some(shift(st, to, depth));
+        }
+        match st.tm_view(u) {
+            View::App { .. } | View::Pi { .. } | View::Lam { .. } => None,
+            _ => Some(u),
+        }
+    })
 }
 
-/// The law entries of `dict`, of type `ty`, when that is a relation
-/// trait's interface.
+/// The law entries of `dict`, of the relation trait's interface `name` at
+/// `params`.
 fn law_fields(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     x: &str,
-    ty: &c::TmTree,
-    dict: &c::TmTree,
-) -> Vec<(String, c::TmTree, c::TmTree)> {
+    name: &str,
+    params: &[Tm],
+    dict: Tm,
+) -> Vec<Entry> {
     let mut out = vec![];
-    let Some((name, _, params)) = spine(ty) else {
-        return out;
-    };
     let Some((laws, count)) = members(name) else {
         return out;
     };
-    let params: Vec<c::TmTree> = params.into_iter().cloned().collect();
-    let Some(fields) = fields(k, st, l, name, &params) else {
+    let Some(fields) = fields(k, st, l, name, params).filter(|f| f.len() == count) else {
         return out;
     };
-    if fields.len() != count {
-        return out;
-    }
     for &(at, member) in laws {
-        let proof = project(name, &params, &fields, at, dict);
-        let prop = field_type(name, &params, &fields, at, dict);
+        let proof = project(st, name, params, &fields, at, dict);
+        let prop = field_type(st, name, params, &fields, at, dict);
         out.push((format!("{LAW}{member}.{x}"), prop, proof));
     }
     out
@@ -292,21 +272,18 @@ fn fields(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     name: &str,
-    params: &[c::TmTree],
-) -> Option<Vec<c::TmTree>> {
-    let ctor = c::tree::id(st, &c::tree::c(&format!("{name}.mk"), &[]));
-    let (ty, _) = k.type_of(st, l, &ctor)?;
-    let mut ty = c::tree::tree(st, ty);
+    params: &[Tm],
+) -> Option<Vec<Tm>> {
+    let ctor = konst(st, &format!("{name}.mk"));
+    let (mut ty, _) = k.type_of(st, l, &ctor)?;
     for p in params {
-        let c::TmTree::Pi { body, .. } = ty else {
-            return None;
-        };
-        ty = instantiate(&body, p);
+        let (_, body) = pi(st, ty)?;
+        ty = instantiate(st, body, *p);
     }
     let mut out = vec![];
-    while let c::TmTree::Pi { domain, body } = ty {
-        out.push(*domain);
-        ty = *body;
+    while let Some((domain, body)) = pi(st, ty) {
+        out.push(domain);
+        ty = body;
     }
     Some(out)
 }
@@ -319,18 +296,13 @@ fn proof_field(name: &str, at: usize) -> bool {
 
 /// The type of the field `at` of `dict`, its earlier fields projected
 /// from `dict`.
-fn field_type(
-    name: &str,
-    params: &[c::TmTree],
-    fields: &[c::TmTree],
-    at: usize,
-    dict: &c::TmTree,
-) -> c::TmTree {
+fn field_type(st: &mut Store, name: &str, params: &[Tm], fields: &[Tm], at: usize, dict: Tm) -> Tm {
     // the field's type is under one binder per earlier field, the last
     // innermost
-    let mut ty = fields[at].clone();
+    let mut ty = fields[at];
     for j in (0..at).rev() {
-        ty = instantiate(&ty, &project(name, params, fields, j, dict));
+        let earlier = project(st, name, params, fields, j, dict);
+        ty = instantiate(st, ty, earlier);
     }
     ty
 }
@@ -338,72 +310,48 @@ fn field_type(
 /// The field `at` of `dict` by the interface's recursor, whose one minor
 /// premise returns that field (as [`super::logic::project_field`] builds
 /// it over named fields).
-fn project(
-    name: &str,
-    params: &[c::TmTree],
-    fields: &[c::TmTree],
-    at: usize,
-    dict: &c::TmTree,
-) -> c::TmTree {
-    let n = fields.len();
-    let mut minor = c::TmTree::Bound {
-        i: (n - 1 - at) as u32,
-    };
+fn project(st: &mut Store, name: &str, params: &[Tm], fields: &[Tm], at: usize, dict: Tm) -> Tm {
+    let mut minor = mk::bound(st, (fields.len() - 1 - at) as u32);
     for domain in fields.iter().rev() {
-        minor = c::TmTree::Lam {
-            domain: Box::new(domain.clone()),
-            body: Box::new(minor),
-        };
+        minor = mk::lam(st, *domain, minor);
     }
-    let whole = c::tree::apps(c::tree::c(name, &[]), params.iter().cloned());
-    let under: Vec<c::TmTree> = params.iter().map(|p| shift(p, 1)).collect();
-    let motive = c::TmTree::Lam {
-        domain: Box::new(whole),
-        body: Box::new(field_type(
-            name,
-            &under,
-            fields,
-            at,
-            &c::TmTree::Bound { i: 0 },
-        )),
-    };
+    let interface = konst(st, name);
+    let whole = mk::apps(st, interface, params.iter().copied());
+    let under: Vec<Tm> = params.iter().map(|p| shift(st, *p, 1)).collect();
+    let bound = mk::bound(st, 0);
+    let body = field_type(st, name, &under, fields, at, bound);
+    let motive = mk::lam(st, whole, body);
     let level = if proof_field(name, at) { 0 } else { 1 };
-    c::tree::apps(
-        c::tree::c(&format!("{name}.rec"), &[level]),
-        params.iter().cloned().chain([motive, minor, dict.clone()]),
-    )
+    let rec = mk::c(st, &format!("{name}.rec"), &[level]);
+    mk::apps(st, rec, params.iter().copied().chain([motive, minor, dict]))
 }
 
-/// The law entries in scope, by relation (`logic.hole.laws`).
+/// The law entries in scope, by relation (`logic.hole.laws`), each the
+/// variable that proves it.
 #[derive(Default)]
 pub(super) struct Laws {
     /// `exact: Π a b. R a b -> a = b`: the entry, `R` and the type.
-    exact: Vec<(String, c::TmTree, c::TmTree)>,
+    exact: Vec<(Tm, Tm, Tm)>,
     /// `refl: Π a. R a a`.
-    refl: Vec<(String, c::TmTree, c::TmTree)>,
+    refl: Vec<(Tm, Tm, Tm)>,
     /// `symm: Π a b. R a b -> R b a`.
-    symm: Vec<(String, c::TmTree)>,
+    symm: Vec<(Tm, Tm)>,
     /// `trans: Π a b c. R a b -> R b c -> R a c`.
-    trans: Vec<(String, c::TmTree)>,
+    trans: Vec<(Tm, Tm)>,
 }
 
 /// `f a b` as `(f, a, b)`.
-fn binary(t: &c::TmTree) -> Option<(&c::TmTree, &c::TmTree, &c::TmTree)> {
-    let c::TmTree::App { f, a: b } = t else {
-        return None;
-    };
-    let c::TmTree::App { f, a } = &**f else {
-        return None;
-    };
+fn binary(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
+    let (f, b) = app(st, t)?;
+    let (f, a) = app(st, f)?;
     Some((f, a, b))
 }
 
 /// `Π x: X. body`, each domain and the innermost body.
-fn pis(t: &c::TmTree) -> (Vec<&c::TmTree>, &c::TmTree) {
+fn pis(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
     let mut out = vec![];
-    let mut t = t;
-    while let c::TmTree::Pi { domain, body } = t {
-        out.push(&**domain);
+    while let Some((domain, body)) = pi(st, t) {
+        out.push(domain);
         t = body;
     }
     (out, t)
@@ -411,48 +359,48 @@ fn pis(t: &c::TmTree) -> (Vec<&c::TmTree>, &c::TmTree) {
 
 /// `R`, read from `R #i #j` under `under` binders: none of its own
 /// variables bound there.
-fn relation_at(t: &c::TmTree, i: u32, j: u32, under: u32) -> Option<c::TmTree> {
-    let (r, a, b) = binary(t)?;
-    if *a != (c::TmTree::Bound { i }) || *b != (c::TmTree::Bound { i: j }) {
+fn relation_at(st: &mut Store, t: Tm, i: u32, j: u32, under: u32) -> Option<Tm> {
+    let (r, a, b) = binary(st, t)?;
+    if st.tm_view(a) != (View::Bound { i }) || st.tm_view(b) != (View::Bound { i: j }) {
         return None;
     }
-    super::holes::unshift(r, under)
+    unshift(st, r, under)
 }
 
 impl Laws {
     /// The law entries of `l`, each read from its proposition.
-    pub(super) fn of(st: &Store, l: &[(String, c::LogicalTy)]) -> Laws {
+    pub(super) fn of(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Laws {
         let mut out = Laws::default();
         for (x, a) in l {
             let Some(member) = x.strip_prefix(LAW).and_then(|r| r.split('.').next()) else {
                 continue;
             };
-            let Some(ty) = prop_of(st, a) else {
+            let Some(ty) = prop_of(a) else {
                 continue;
             };
-            let (domains, body) = pis(&ty);
-            match (member, domains.as_slice()) {
-                ("exact", [t, _, h]) => {
-                    if let Some(r) = relation_at(h, 1, 0, 2)
-                        && let Some(("Eq", _, args)) = spine(body)
-                        && let [_, ..] = args.as_slice()
+            let (domains, body) = pis(st, ty);
+            let x = mk::var(st, x);
+            match (member, &domains[..]) {
+                ("exact", &[t, _, h]) => {
+                    if let Some(r) = relation_at(st, h, 1, 0, 2)
+                        && eq_at(st, body).is_some()
                     {
-                        out.exact.push((x.clone(), r, (*t).clone()));
+                        out.exact.push((x, r, t));
                     }
                 }
-                ("refl", [t]) => {
-                    if let Some(r) = relation_at(body, 0, 0, 1) {
-                        out.refl.push((x.clone(), r, (*t).clone()));
+                ("refl", &[t]) => {
+                    if let Some(r) = relation_at(st, body, 0, 0, 1) {
+                        out.refl.push((x, r, t));
                     }
                 }
-                ("symm", [_, _, h]) => {
-                    if let Some(r) = relation_at(h, 1, 0, 2) {
-                        out.symm.push((x.clone(), r));
+                ("symm", &[_, _, h]) => {
+                    if let Some(r) = relation_at(st, h, 1, 0, 2) {
+                        out.symm.push((x, r));
                     }
                 }
-                ("trans", [_, _, _, h, _]) => {
-                    if let Some(r) = relation_at(h, 2, 1, 3) {
-                        out.trans.push((x.clone(), r));
+                ("trans", &[_, _, _, h, _]) => {
+                    if let Some(r) = relation_at(st, h, 2, 1, 3) {
+                        out.trans.push((x, r));
                     }
                 }
                 _ => {}
@@ -470,78 +418,51 @@ impl Laws {
 
     /// Whether a goal rule can apply to `goal`: it is `R a b` for a
     /// relation `R` whose laws these are.
-    pub(super) fn concerns(&self, goal: &c::TmTree) -> bool {
-        let Some((r, _, _)) = binary(goal) else {
+    pub(super) fn concerns(&self, st: &Store, goal: Tm) -> bool {
+        let Some((r, _, _)) = binary(st, goal) else {
             return false;
         };
-        self.refl.iter().any(|(_, s, _)| s == r)
-            || self.symm.iter().any(|(_, s)| s == r)
-            || self.trans.iter().any(|(_, s)| s == r)
+        self.refl.iter().any(|(_, s, _)| *s == r)
+            || self.symm.iter().any(|(_, s)| *s == r)
+            || self.trans.iter().any(|(_, s)| *s == r)
     }
 
     /// The facts one known fact `(p, t)` gives by the laws: `a === b`
     /// from `a == b` and `!(a == b)` from `!(a === b)` by `exact`, and
     /// `!(a === b)` from `!(a == b)` by `refl`.
-    pub(super) fn facts_of(
-        &self,
-        p: &c::TmTree,
-        t: &c::TmTree,
-        out: &mut Vec<(c::TmTree, c::TmTree)>,
-    ) {
-        let var = |x: &str| c::TmTree::Var { x: x.to_string() };
-        if let Some((r, a, b)) = binary(t) {
-            for (e, er, ty) in &self.exact {
+    pub(super) fn facts_of(&self, st: &mut Store, (p, t): (Tm, Tm), out: &mut Vec<(Tm, Tm)>) {
+        if let Some((r, a, b)) = binary(st, t) {
+            for &(e, er, ty) in &self.exact {
                 if er == r {
-                    out.push((
-                        c::tree::apps(var(e), [a.clone(), b.clone(), p.clone()]),
-                        c::tree::eq(ty.clone(), a.clone(), b.clone()),
-                    ));
+                    let proof = tm!(st, [e a b p]);
+                    out.push((proof, tm!(st, ["Eq" @[1] ty a b])));
                 }
             }
         }
-        let Some(negated) = not(t) else {
+        let Some(negated) = negation(st, t) else {
             return;
         };
         // `!(a === b)`, a proof `p`: `fun r: R a b => p (exact a b r)`
-        if let Some(("Eq", _, args)) = spine(negated)
-            && let &[ty, a, b] = args.as_slice()
-        {
-            for (e, r, ety) in &self.exact {
+        if let Some((_, [ty, a, b])) = eq_at(st, negated) {
+            for &(e, r, ety) in &self.exact {
                 if ety == ty {
-                    let rab = c::tree::apps(r.clone(), [a.clone(), b.clone()]);
-                    let proof = c::TmTree::Lam {
-                        domain: Box::new(rab.clone()),
-                        body: Box::new(c::tree::app(
-                            shift(p, 1),
-                            c::tree::apps(
-                                var(e),
-                                [shift(a, 1), shift(b, 1), c::TmTree::Bound { i: 0 }],
-                            ),
-                        )),
-                    };
-                    out.push((proof, not_prop(rab)));
+                    let rab = tm!(st, [r a b]);
+                    let [p, a, b] = [p, a, b].map(|t| shift(st, t, 1));
+                    let proof = tm!(st, [fun rab [p [e a b {0}]]]);
+                    out.push((proof, tm!(st, [pi rab ["False"]])));
                 }
             }
         }
         // `!(a == b)`: `fun q: a = b => p (cast (refl a) along q)`
-        if let Some((r, a, b)) = binary(negated) {
-            for (e, er, ty) in &self.refl {
+        if let Some((r, a, b)) = binary(st, negated) {
+            for &(e, er, ty) in &self.refl {
                 if er == r {
-                    let eq = c::tree::eq(ty.clone(), a.clone(), b.clone());
-                    let along = transport(
-                        ty,
-                        r,
-                        a,
-                        b,
-                        &c::tree::app(var(e), a.clone()),
-                        &c::TmTree::Bound { i: 0 },
-                        1,
-                    );
-                    let proof = c::TmTree::Lam {
-                        domain: Box::new(eq.clone()),
-                        body: Box::new(c::tree::app(shift(p, 1), along)),
-                    };
-                    out.push((proof, not_prop(eq)));
+                    let eq = tm!(st, ["Eq" @[1] ty a b]);
+                    let q = mk::bound(st, 0);
+                    let [p, ty, r, a, b] = [p, ty, r, a, b].map(|t| shift(st, t, 1));
+                    let along = related(st, e, r, Along::new(ty, a, b, q));
+                    let proof = tm!(st, [fun eq [p along]]);
+                    out.push((proof, tm!(st, [pi eq ["False"]])));
                 }
             }
         }
@@ -553,41 +474,33 @@ impl Laws {
     /// `equal` finds.
     pub(super) fn goal(
         &self,
-        goal: &c::TmTree,
-        known: &[(c::TmTree, c::TmTree)],
-        equal: &mut dyn FnMut(&c::TmTree) -> Option<c::TmTree>,
-    ) -> Option<c::TmTree> {
-        let (r, x, y) = binary(goal)?;
-        let var = |x: &str| c::TmTree::Var { x: x.to_string() };
-        let fact = |a: &c::TmTree, b: &c::TmTree| {
-            let want = c::tree::apps(r.clone(), [a.clone(), b.clone()]);
-            known
-                .iter()
-                .find(|(_, t)| *t == want)
-                .map(|(p, _)| p.clone())
+        st: &mut Store,
+        goal: Tm,
+        known: &[(Tm, Tm)],
+        equal: &mut dyn FnMut(&mut Store, Tm) -> Option<Tm>,
+    ) -> Option<Tm> {
+        let (r, x, y) = binary(st, goal)?;
+        let fact = |st: &mut Store, a: Tm, b: Tm| {
+            let want = tm!(st, [r a b]);
+            known.iter().find(|(_, t)| *t == want).map(|(p, _)| *p)
         };
-        let symm = self.symm.iter().find(|(_, s)| s == r).map(|(e, _)| e);
-        // `R a b` from a fact in either direction
-        let either = |a: &c::TmTree, b: &c::TmTree| -> Option<c::TmTree> {
-            fact(a, b).or_else(|| {
-                let back = fact(b, a)?;
-                Some(c::tree::apps(var(symm?), [b.clone(), a.clone(), back]))
-            })
+        let symm = self.symm.iter().find(|(_, s)| *s == r).map(|(e, _)| *e);
+        let turned = |st: &mut Store, a: Tm, b: Tm| {
+            let e = symm?;
+            let back = fact(st, b, a)?;
+            Some(tm!(st, [e b a back]))
         };
-        if let Some(e) = symm
-            && let Some(p) = fact(y, x)
-        {
-            return Some(c::tree::apps(var(e), [y.clone(), x.clone(), p]));
+        if let Some(p) = turned(st, x, y) {
+            return Some(p);
         }
-        if let Some((e, _)) = self.trans.iter().find(|(_, s)| s == r) {
+        // `R a b` from a fact in either direction
+        let either = |st: &mut Store, a: Tm, b: Tm| fact(st, a, b).or_else(|| turned(st, a, b));
+        if let Some(&(e, _)) = self.trans.iter().find(|(_, s)| *s == r) {
             // a middle term: one end of a fact about `x`
             for (_, t) in known {
-                let Some((tr, a, b)) = binary(t) else {
+                let Some((_, a, b)) = binary(st, *t).filter(|(tr, _, _)| *tr == r) else {
                     continue;
                 };
-                if tr != r {
-                    continue;
-                }
                 let m = if a == x {
                     b
                 } else if b == x {
@@ -598,75 +511,33 @@ impl Laws {
                 if m == x || m == y {
                     continue;
                 }
-                if let (Some(h1), Some(h2)) = (either(x, m), either(m, y)) {
-                    return Some(c::tree::apps(
-                        var(e),
-                        [x.clone(), m.clone(), y.clone(), h1, h2],
-                    ));
+                if let (Some(h1), Some(h2)) = (either(st, x, m), either(st, m, y)) {
+                    return Some(tm!(st, [e x m y h1 h2]));
                 }
             }
         }
-        for (e, er, ty) in &self.refl {
+        for &(e, er, ty) in &self.refl {
             if er != r {
                 continue;
             }
-            if let Some(q) = equal(&c::tree::eq(ty.clone(), x.clone(), y.clone())) {
-                return Some(transport(
-                    ty,
-                    r,
-                    x,
-                    y,
-                    &c::tree::app(var(e), x.clone()),
-                    &q,
-                    0,
-                ));
+            let eq = tm!(st, ["Eq" @[1] ty x y]);
+            if let Some(q) = equal(st, eq) {
+                return Some(related(st, e, r, Along::new(ty, x, y, q)));
             }
         }
         None
     }
 }
 
-/// `!p` as `p`.
-fn not(t: &c::TmTree) -> Option<&c::TmTree> {
-    match t {
-        c::TmTree::Pi { domain, body } if matches!(&**body, c::TmTree::Const { name, .. } if name == "False") => {
-            Some(domain)
-        }
-        _ => None,
-    }
-}
-
-fn not_prop(p: c::TmTree) -> c::TmTree {
-    c::TmTree::Pi {
-        domain: Box::new(p),
-        body: Box::new(c::tree::c("False", &[])),
-    }
-}
-
-/// `R a b` from `w: R a a` along `q: a = b`, standing `by` binders below
-/// where `ty`, `r`, `a`, `b` and `w` are written:
-/// `Eq.rec ty a (fun z _ => R a z) w b q`.
-fn transport(
-    ty: &c::TmTree,
-    r: &c::TmTree,
-    a: &c::TmTree,
-    b: &c::TmTree,
-    w: &c::TmTree,
-    q: &c::TmTree,
-    by: u32,
-) -> c::TmTree {
-    let s = |t: &c::TmTree, n: u32| shift(t, by + n);
-    let motive = c::TmTree::Lam {
-        domain: Box::new(s(ty, 0)),
-        body: Box::new(c::TmTree::Lam {
-            domain: Box::new(c::tree::eq(s(ty, 1), s(a, 1), c::TmTree::Bound { i: 0 })),
-            body: Box::new(c::tree::apps(s(r, 2), [s(a, 2), c::TmTree::Bound { i: 1 }])),
-        }),
+/// `R a b` along `a = b`, from `R a a` by the entry `refl`.
+fn related(st: &mut Store, refl: Tm, r: Tm, eq: Along) -> Tm {
+    let a = eq.t;
+    let body = {
+        let [r, a] = [r, a].map(|t| shift(st, t, 2));
+        tm!(st, [r a {1}])
     };
-    c::tree::apps(
-        c::tree::c("Eq.rec", &[0, 1]),
-        [s(ty, 0), s(a, 0), motive, s(w, 0), s(b, 0), q.clone()],
-    )
+    let at_a = mk::app(st, refl, a);
+    eq.forward(st, body, at_a)
 }
 
 /// The members of the implementations of the equivalence traits, grouped
@@ -698,11 +569,9 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             })
             .collect();
         let key = format!("{:?}", m.ty.subst_types(&sigma));
-        let witness = c::tree::tree(st, m.witness);
-        let members: Vec<String> = super::holes::constants(&witness)
+        let members: Vec<String> = c::terms::constants(st, m.witness)
             .into_iter()
             .filter(|n| n.contains("::"))
-            .map(str::to_owned)
             .collect();
         let relations: Vec<String> = if m.r#trait == trait_of(PARTIAL) {
             members
@@ -784,78 +653,67 @@ pub(super) fn order_after_laws(
 /// `I.rec P motive minor (I.mk P fields) args`, read as the field it
 /// projects, `minor fields args` reduced: the laws of a concrete type then
 /// state its relation as the search sees it written.
-fn read_projections(t: &c::TmTree) -> c::TmTree {
-    let t = match t {
-        c::TmTree::App { f, a } => c::TmTree::App {
-            f: Box::new(read_projections(f)),
-            a: Box::new(read_projections(a)),
-        },
-        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
-            domain: Box::new(read_projections(domain)),
-            body: Box::new(read_projections(body)),
-        },
-        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
-            domain: Box::new(read_projections(domain)),
-            body: Box::new(read_projections(body)),
-        },
-        t => t.clone(),
-    };
-    let Some((name, _, args)) = spine(&t) else {
-        return t;
-    };
-    let Some(interface) = name.strip_suffix(".rec") else {
-        return t;
-    };
-    let Some((_, count)) = members(interface) else {
-        return t;
-    };
-    // the interface's parameters: those its constructor takes before its fields
-    let Some(major) = args.iter().position(|a| {
-        spine(a).is_some_and(|(n, _, xs)| n == format!("{interface}.mk") && xs.len() >= count)
-    }) else {
-        return t;
-    };
-    if major < 2 {
-        return t;
+fn read_projections(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
+    if let Some(&r) = memo.get(&t) {
+        return r;
     }
-    let minor = args[major - 1];
-    let (_, _, xs) = spine(args[major]).unwrap();
-    let fields = &xs[xs.len() - count..];
-    let mut body = minor.clone();
-    for f in fields {
-        let c::TmTree::Lam { body: b, .. } = body else {
-            return t;
-        };
-        body = super::holes::instantiate(&b, f);
-    }
-    let mut out = body;
-    for a in &args[major + 1..] {
-        out = beta(out, (*a).clone());
-    }
-    out
+    let made = match st.tm_view(t) {
+        View::App { f, a } => {
+            let (f, a) = (read_projections(st, f, memo), read_projections(st, a, memo));
+            mk::app(st, f, a)
+        }
+        View::Pi { domain, body } => {
+            let domain = read_projections(st, domain, memo);
+            let body = read_projections(st, body, memo);
+            mk::pi(st, domain, body)
+        }
+        View::Lam { domain, body } => {
+            let domain = read_projections(st, domain, memo);
+            let body = read_projections(st, body, memo);
+            mk::lam(st, domain, body)
+        }
+        _ => t,
+    };
+    let r = projected(st, made).unwrap_or(made);
+    memo.insert(t, r);
+    r
 }
 
-fn beta(f: c::TmTree, a: c::TmTree) -> c::TmTree {
-    match f {
-        c::TmTree::Lam { body, .. } => super::holes::instantiate(&body, &a),
-        f => c::TmTree::App {
-            f: Box::new(f),
-            a: Box::new(a),
-        },
+/// The field that `t` projects from a written dictionary of a relation
+/// trait, applied to the arguments `t` has after the dictionary.
+fn projected(st: &mut Store, t: Tm) -> Option<Tm> {
+    let (name, _, args) = spine(st, t)?;
+    let interface = name.strip_suffix(".rec")?;
+    members(interface)?;
+    // the interface's parameters: those its constructor takes before its fields
+    let (major, fields) = args
+        .iter()
+        .enumerate()
+        .find_map(|(i, a)| Some((i, literal(st, *a, interface)?.1)))?;
+    if major < 2 {
+        return None;
     }
+    let mut out = args[major - 1];
+    for f in fields {
+        let View::Lam { body, .. } = st.tm_view(out) else {
+            return None;
+        };
+        out = instantiate(st, body, f);
+    }
+    for a in &args[major + 1..] {
+        out = match st.tm_view(out) {
+            View::Lam { body, .. } => instantiate(st, body, *a),
+            _ => mk::app(st, out, *a),
+        };
+    }
+    Some(out)
 }
 
 /// The type `l` declares `a` at, when `a` is a variable of it.
-fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: &c::TmTree) -> Option<c::TmTree> {
-    let c::TmTree::Var { x } = a else {
-        return None;
-    };
-    match &l.iter().rev().find(|(y, _)| y == x)?.1 {
-        c::LogicalTy::Ty { r#type } => Some(c::tree::tree(st, *r#type)),
-        c::LogicalTy::Snap { s } => {
-            let t = c::Shape::as_type(st, Some(*s));
-            Some(c::tree::tree(st, t))
-        }
+fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: Tm) -> Option<Tm> {
+    match c::kernel::lookup(l.iter().rev(), mk::as_var(st, a)?)? {
+        c::LogicalTy::Ty { r#type } => Some(*r#type),
+        c::LogicalTy::Snap { s } => Some(c::Shape::as_type(st, Some(*s))),
         _ => None,
     }
 }
