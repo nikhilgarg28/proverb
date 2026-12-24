@@ -197,3 +197,21 @@ every entry, permissions included. What was checked:
 - The words were recorded with the rule on 2026-12-02 (issue
   [fungible-contracts](fungible-contracts.md)). The decision
   `call-never-infers-generics-from-needs` speaks of the scope alone.
+
+### 2026-12-24, a third review, of what changed after the second
+12 findings on the correction to RFC 0003, on the methods and on T10 and T11, all
+answered in the text. The ones that changed a rule:
+- An inferred lifetime could have been one that a `using` block opens after the
+  call. What is inferred now names only what is in scope at the call.
+- Sentences of `fn.contract.determined` and `fn.contract.find` that were left as they
+  stood still refused the new accept examples. The first rule is now given
+  whole.
+- A default is taken when it is for a function without a contract, so an expected
+  type comes before it. Today a parameter in a contract takes its default at
+  once.
+- `gen.derive.shape.no-mut` says that no trait with a `&mut self` method is
+  derived. The text now says that it is about shapes, which these derives don't
+  use.
+
+The build needs one more form that the compiler of PR 463 refuses (P0300): a required
+method of a trait with a bound on `Self`, as `view_mut` has.

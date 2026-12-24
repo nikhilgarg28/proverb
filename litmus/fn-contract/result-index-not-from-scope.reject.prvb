@@ -1,11 +1,12 @@
 //~ question: Is a lifetime that the contract names taken from the one permission in scope that would fit?
-//~ spec: fn.contract.determined, fn.contract.determined.gives
+//~ spec: fn.contract.determined, fn.contract.determined.gives, fn.contract.find
 //~ rfc: 0111
 
 use std::lifetime::{Alive, Lifetime, Ref};
 
 fn make<k: Lifetime>() -> Ref<k, u32>
     needs(&Alive<k>)
+    gives(@(k === k))
 {
     loop {}
 }

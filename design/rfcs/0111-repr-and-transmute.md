@@ -302,7 +302,9 @@ choice, and the owner did not mean the rule to refuse it. So the words are
 corrected, for every function and for logical parameters too:
 
 - a parameter that the call leaves out is inferred as if there were no contract,
-  and the types of the entries follow from it;
+  with the same defaults, and the types of the entries follow from it;
+- what is inferred names only what is in scope at the call. A lifetime that a later
+  `using` block opens cannot be the one a call before it meant;
 - the permissions and proofs in scope still never fix one, even if only one would
   fit.
 
@@ -440,13 +442,13 @@ struct Block<const N: usize, const ALIGN: usize> { bytes: [u8; N] }     // Block
 ```
 
 A const parameter can be given a number that is no alignment, as in
-`Block<4096, 100>`. A layout has to be defined there too, since a proof may name the
-type. A proof sees the struct as if it had no `align`, and a program that has
-such a type at run time is not built, as with a type over the size limit.
-So generic code cannot claim that a `Block<N, A>` is
-aligned to `A` without a proof that `A` is a power of two. The derive of
-`IntoBytes` refuses a struct with a const parameter in `align`, since the bytes
-after the last field depend on it.
+`Block<4096, 100>`. A layout has to be defined there too, since a proof may name
+the type. A proof sees the struct as if it had no `align`, and a program that
+has such a type at run time is not built, as with a type over the size limit. So
+generic code knows nothing of the alignment of a `Block<N, A>`. It asks its
+caller for `layout_align<Block<N, A>>() === A`, which computes once `A` is a
+number. The derive of `IntoBytes` refuses a struct with a const parameter in
+`align`, since the bytes after the last field depend on it.
 
 `packed` is not provided. A borrow of a packed field would be unaligned, so
 every rule about borrowing a field would need an exception. A format with
@@ -493,7 +495,7 @@ by byte unless it asks to.
 | `layout.repr.align` | `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-unknown.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus-packages/layout-repr/repr-in-spec.accept.json` |
 | `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
-| `bytes.class.derive` | `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
+| `bytes.class.derive` | `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus/bytes-class/written-by-hand.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
 | `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
 | `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
@@ -515,12 +517,13 @@ by byte unless it asks to.
 | `trust.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `mem.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-offset-is-padded.reject.prvb` |
 | `mach.value` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
-| `mach.value.size` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb` |
+| `mach.value.size` | `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb` |
 | `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
 | `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
 | `logic.unfold.lookup` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
-| `fn.contract.determined` | `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
+| `fn.contract.determined` | `litmus/fn-contract/default-after-context.accept.prvb`, `litmus/fn-contract/inferred-from-a-later-use.accept.prvb`, `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/inferred-from-a-later-block.reject.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb` |
 | `fn.contract.determined.gives` | `litmus/fn-contract/result-index-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb` |
+| `fn.contract.find` | `litmus/fn-contract/needed-permission-from-context.accept.prvb`, `litmus/fn-contract/result-index-not-from-scope.reject.prvb` |
 | `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
 ## Interactions

@@ -14,6 +14,7 @@ impl Make for u32 {
 
 fn small<T: Make>() -> T
     needs(@(layout_size<T>() <= 8))
+    gives(@(layout_size<T>() < 9))
 {
     T::make()
 }

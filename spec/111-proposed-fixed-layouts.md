@@ -99,14 +99,15 @@ r[layout.repr.align]
 `align(N)` makes a struct's alignment `N` where it would be less, and rounds the
 size up to a multiple of the alignment. It never lowers one. `N` is written as
 an argument for a const parameter of type `usize` is (`types.param.const`): a
-literal, a constant, or a const parameter of the struct. It is a power of two
-of at most 2^28, the largest alignment that GCC accepts. A literal or a constant
-that is not one is an error (P0296), and so is an `N` that depends on the size,
-the alignment or an offset of the struct itself.
+literal, a constant, a const parameter of the struct, or an operator expression
+over these. It is a power of two of at most 2^28, the largest alignment that GCC
+accepts. An `N` without a const parameter that is not one is an error (P0296),
+and so is an `N` that depends on the size, the alignment or an offset of the
+struct itself.
 
-A const parameter may be given any number. Where the number is no such power of
+A const parameter may be given any number. Where `N` then is no such power of
 two, a proof sees the layout that the struct would have without the `align`, and
-a program is not built when a run-time type in it has such a number, also where
+a program is not built when a run-time type in it has such an `N`, also where
 it has only a borrow of the type or a pointer to it. While the number is not known,
 the size and the alignment of the struct are not known, nor whether an enum of
 nothing and a pointer in the struct has a tag.
@@ -153,8 +154,10 @@ and `TryFromBytes`. `[T; N]` has those that `T` has. No other type has one unles
 declaration derives it.
 
 r[bytes.class.derive]
-The three are derived by the compiler, as `Copy` is (`types.class.derive.compiler`):
-no implementation is written, and the derive is an error (P0297) unless
+The three are derived by the compiler, as `Copy` is (`types.class.derive.compiler`),
+and not through a shape, so `gen.derive.shape.no-mut` does not concern them:
+an implementation that a program writes is an error (P0223), and the derive is an
+error (P0297) unless
 
 - the type is a struct or an enum with a fixed layout, or a struct with `align(N)`
   alone and at most one field with bytes, which is then at offset 0;
@@ -306,7 +309,8 @@ prove!(n === 1);                                        // accept on x86-64, rej
 r[transmute.value]
 `transmute` gives the value that has the bytes of its receiver. It is a method of
 `IntoBytes`, as are `try_transmute`, `view` and `view_mut`. Every type with the class
-has the same four, and no type has its own version of one:
+has the same four, since no implementation of it is written (`bytes.class.derive`).
+An inherent method of the same name still comes first (`mod.method.clash`):
 
 ```
 trait IntoBytes {
@@ -329,6 +333,7 @@ let x = 1u32.transmute<f32>();               // the same
 let b = 2u8.transmute<bool>();               // reject: P0312
 let y: u64 = [0u8; 4].transmute();           // reject: 4 bytes and 8 bytes
 let z = 1u32.transmute();                    // reject: P0201, nothing says which type
+if n.transmute() == 1 { .. }                 // an i32, as for any unsuffixed literal (`types.primitive`)
 ```
 
 For generic code, `foundation::mem` has the equations between sizes that do not
@@ -460,28 +465,41 @@ know the address.
 
 ## Amended rules
 
-`fn.contract.determined`: the type of an entry is determined by "what a call writes,
-and by nothing in scope" becomes "what the program writes, and by nothing in
-scope". For an explicit parameter, "Where it does neither and the declaration
-gives a default, the parameter is the default. It is never taken from what the
-call does not write: not from a permission found in scope, and not from an
-expected type" becomes "Where it does neither, the parameter is inferred as for a
-function without a contract, from the type the result must have or from how the
-result is used. Where that fixes nothing either and the declaration gives a
-default, the parameter is the default. It is never taken from the permissions or
-proofs in scope, however few would fit."
+`fn.contract.determined` becomes:
+
+> The type of every entry of a `needs` or `gives` block follows from the call's
+> generic arguments. The permissions and proofs in scope never fix one of these,
+> however few would fit. A generic argument, logical or type, is what the call
+> writes, or what an entry passed with `#` shows, if it occurs in that entry's type
+> outside any associated type and any operator. Where a call does both, or passes
+> two such entries, that they agree is an obligation at the call, discharged as a
+> hole, as for the indices of a passed permission (`perm.index-eq`). Where it does
+> neither, the argument is inferred, by the same steps and with the same defaults
+> as for a function without a contract: the types of the ordinary arguments, the
+> type the result must have, a later use of the result and the bounds can each fix
+> it. A name that the call gives to an outgoing entry is used like a result here.
+> What is inferred may mention only names in scope at the call. A call that leaves a
+> parameter of an entry's type without an argument is rejected.
 
 `fn.contract.determined.gives`: "If its only ordinary occurrence is in the result
 type, that occurrence cannot fix it from an expected type. The call fixes it
 under `fn.contract.determined`" becomes "If its only ordinary occurrence is in the
-result type, a call may write it or leave it to the type expected of the result
-(`fn.contract.determined`)".
+result type, it is fixed as any other (`fn.contract.determined`)".
+
+`fn.contract.find`: "by exactly its type, which the call's ordinary arguments,
+generic arguments and passed entries give" becomes "by exactly its type, which the
+call's generic arguments give (`fn.contract.determined`)", and gains "They are the
+permissions in scope at the call, also where a later use of the result fixes an
+argument".
 
 ```
 fn make<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { .. }
 
 fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { make() }    // accept: the result says k
 fn dropped<k: Lifetime>() needs(&Alive<k>) { make(); }                 // reject: only the scope has a k
+
+let r = make();
+using<k> xs.lend() as x { touch<k>(r); }                               // reject: k is not in scope at `make()`
 ```
 
 `types.struct`: "an ordinary struct has implementation-defined layout" gains

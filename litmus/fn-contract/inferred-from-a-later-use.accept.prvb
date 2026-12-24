@@ -1,0 +1,25 @@
+//~ question: Is a lifetime that is in scope at the call taken from a later use of the result?
+//~ spec: fn.contract.determined
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn make<k: Lifetime>() -> Ref<k, u32>
+    gives(@(k === k))
+{
+    loop {}
+}
+
+fn touch<k: Lifetime>(_r: Ref<k, u32>)
+    needs(&Alive<k>)
+{
+}
+
+fn late(x: &u32) {
+    using<k> x.lend() as _x {
+        let r = make();
+        touch<k>(r);
+    }
+}
+
+fn main() {}

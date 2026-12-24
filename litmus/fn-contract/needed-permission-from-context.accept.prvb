@@ -1,5 +1,5 @@
 //~ question: May the type a result must have say which permission the call needs?
-//~ spec: fn.contract.determined, fn.contract.determined.gives
+//~ spec: fn.contract.determined, fn.contract.find
 //~ rfc: 0111
 
 use std::perm::{Abort, Fungible};

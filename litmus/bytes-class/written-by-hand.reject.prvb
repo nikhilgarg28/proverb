@@ -1,0 +1,18 @@
+//~ question: May a program implement one of the byte classes itself?
+//~ spec: bytes.class.derive
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::TryFromBytes;
+
+struct File {
+    fd: i32,
+}
+
+impl TryFromBytes for File { //~ error[P0223]: `TryFromBytes`
+    logic fn valid(b: List<Snap<u8>>) -> Prop { b === b }
+    logic fn reads(b: List<Snap<u8>>, x: Snap<File>) -> Prop { b === b }
+}
+
+fn main() {}
+//~ if-run: lets every module make a `File` from any bytes

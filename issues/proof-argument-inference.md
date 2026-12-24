@@ -3,7 +3,8 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0088
-- **Rules:** `logic.call.infer`, `logic.call.infer.proposition`, `logic.call.infer.agree`
+- **Rules:** `logic.call.infer`, `logic.call.infer.proposition`,
+  `logic.call.infer.agree`
 
 RFC 0088 states that the type and logical parameters of a logic call can be
 found by matching proof arguments' propositions, and does it in type checking,
@@ -44,3 +45,11 @@ limited to the caller's scope and to what `types.param.index` allows,
 ordinary argument types as a source before proofs, a mismatch never an
 error by itself, `logic.eq.use` listed as revised, and eight new examples.
 Q1 and Q3 stay open.
+
+### 2026-12-24
+
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md) proposes that
+`fn.contract.determined` no longer refuses an expected type, at the owner's
+direction. RFC 0088 gives that refusal as one reason not to use the expected type
+for a lemma's parameters. RFC 0111 changes no rule of this RFC; whether lemma calls
+should follow is open.

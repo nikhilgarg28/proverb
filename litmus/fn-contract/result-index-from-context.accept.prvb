@@ -6,6 +6,7 @@ use std::lifetime::{Alive, Lifetime, Ref};
 
 fn make<k: Lifetime>() -> Ref<k, u32>
     needs(&Alive<k>)
+    gives(@(k === k))
 {
     loop {}
 }
