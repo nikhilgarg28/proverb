@@ -18,9 +18,9 @@ use super::term::{
     Along, Tm, app, eq_at, head_const, konst, negation, pi, replace, spine, tm, visit,
 };
 
-const PARTIAL: &str = "std::logical::PartialEquiv.interface";
-const EQUIV: &str = "std::logical::Equiv.interface";
-const EXACT: &str = "std::logical::ExactEquiv.interface";
+const PARTIAL: &str = "foundation::logical::PartialEquiv.interface";
+const EQUIV: &str = "foundation::logical::Equiv.interface";
+const EXACT: &str = "foundation::logical::ExactEquiv.interface";
 
 /// The prefix of a law entry's name.
 pub(super) const LAW: &str = "$law.";
