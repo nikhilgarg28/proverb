@@ -47,7 +47,7 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .tuple ts =>
     require (.tuple ts.length)
     return .apply (tupleName ts.length) (← ts.mapM (encode traitScope)) []
-  | .array t (some n) => return .array (← encode traitScope t) n
+  | .array t (some (.lit n)) => return .array (← encode traitScope t) n
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r false =>
@@ -187,6 +187,26 @@ private def binders (w : World) (fi : Nat) (gs : Array Generic) (traitScope := f
     {p with name := parameter traitScope i, discard}
   return (ps, indices.toList)
 
+/-- A type argument may itself be an indexed nominal. Match each slot
+against the declaration before constructing the query type. In particular
+a lifetime variable belongs to the index list, never the type list. -/
+private partial def encodeArgument (w : World) (gs : Array Generic) (traitScope : Bool)
+    (t : Ty) : Build Proverb.Ty := do
+  let .adt key args := t | return ← encode traitScope t
+  let some a := w.adts[key]? | throw "missing indexed declaration"
+  if args.length != a.generics.size then return ← encode traitScope t
+  let mut types := #[]
+  let mut indices := #[]
+  for g in a.generics, arg in args do
+    if g.kind == .logical then
+      let .param i := arg | throw "unrepresented index expression"
+      unless gs[i]?.any (·.kind == .logical) do throw "missing logical binder"
+      indices := indices.push (Proverb.Term.var (parameter traitScope i))
+    else
+      types := types.push (← encodeArgument w gs traitScope arg)
+  require (.data key)
+  return .apply (dataName key) types.toList indices.toList
+
 /-- A direct nominal implementation head may bind value indices. Only
 named logical binders have an exact term representation here. -/
 private def implementationHead (w : World) (gs : Array Generic) (app : TraitApplication) :
@@ -195,18 +215,8 @@ private def implementationHead (w : World) (gs : Array Generic) (app : TraitAppl
   let .adt key args := app.receiver | throw "unrepresented indexed implementation"
   let some a := w.adts[key]? | throw "missing indexed declaration"
   if args.length != a.generics.size then throw "indexed implementation arity"
-  let mut types := #[]
-  let mut indices := #[]
-  for g in a.generics, arg in args do
-    if g.kind == .logical then
-      let .param i := arg | throw "unrepresented index expression"
-      unless gs[i]?.any (·.kind == .logical) do throw "missing logical binder"
-      indices := indices.push (Proverb.Term.var (parameter false i))
-    else
-      types := types.push (← encode false arg)
   require (.trait app.key)
-  require (.data key)
-  return {name := traitName app.key, receiver := .apply (dataName key) types.toList indices.toList
+  return {name := traitName app.key, receiver := ← encodeArgument w gs false app.receiver
           types := ← app.arguments.toList.mapM (encode false)}
 
 private def readTrait (w : World) (key : String) : Build Unit := do
@@ -404,7 +414,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   else if scope.generics.any (·.kind == .logical) then
     throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
-    let args ← types.mapM (encode traitScope)
+    let args ← types.mapM (encodeArgument w scope.generics traitScope)
     let requirements ← if omitDeclared then pure [] else declared.toList.mapM (application traitScope)
     let goals ← required.toList.mapM (application traitScope)
     unless omitDeclared do discard <| genericBounds w scope traitScope
@@ -456,7 +466,7 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     return .fnPtr params (← decode traitScope r) false
   | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
   | .slice u => return .slice (← decode traitScope u)
-  | .array u n => return .array (← decode traitScope u) (some n)
+  | .array u n => return .array (← decode traitScope u) (some (.lit n))
   | .apply n args [] =>
     let args ← args.mapM (decode traitScope)
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
@@ -592,6 +602,10 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
 /-- Only overlapping heads need selection beyond inherited evidence. -/
 def qualifiedEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (goal : TraitApplication) (selectImpl : Bool) : Bool := Id.run do
+  -- A declared supertrait already supplies evidence, even when an
+  -- unrelated impl has a const parameter the full query cannot encode.
+  if let .ok inherited := methodBounds w scope declared then
+    if inherited.contains goal then return true
   let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
   if selectImpl then return (Proverb.Generics.evidence program s goal).isOk
   return Proverb.Generics.boundEvidence program s goal
@@ -682,6 +696,14 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     match goal.receiver with
     | .param _ => !goal.arguments.isEmpty || !declared.contains goal
     | _ => true
+  -- Model is total on type parameters. For an unconstrained class
+  -- query this projection is well formed directly, without importing
+  -- every implementation of Model into the source query. The caller
+  -- still checks the selected implementation's trait prerequisites.
+  if pending.isEmpty && !arguments.isEmpty && arguments.all (fun
+      | (.assoc key "M" [.param i], false, false) =>
+        w.lang.get? "model" == some key && scope.generics[i]?.any (·.kind == .type)
+      | _ => false) then return none
   checkRequirements w scope declared arguments pending
 
 /-- Class requirements of an implementation already selected by the

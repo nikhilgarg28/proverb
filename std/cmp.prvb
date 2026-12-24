@@ -2,7 +2,7 @@
 // so that library code relies on it by proof (`gen.std.logical`). In a
 // contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
-use std::logical::{ModelOf, PartialEquiv, Equiv};
+use std::logical::{ModelOf, PartialEquiv, Equiv, TotalOrder};
 
 pub enum Ordering {
     Less,
@@ -64,13 +64,20 @@ pub trait PartialOrd: PartialEq {
 }
 
 #[attr(Lang { item: "cmp.ord" })]
-pub trait Ord: Eq {
+pub trait Ord: Eq where ModelOf<Self>: TotalOrder {
     fn cmp(&self, other: &Self) -> (r: Ordering)
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         );
@@ -79,7 +86,7 @@ pub trait Ord: Eq {
 // `bool` and `char` implement the comparison traits, so generic code with
 // `T: PartialEq` or `T: Ord` runs at them, as at the integers (the integer
 // impls are in `prim`). Each body is the primitive comparison. `false` is
-// less than `true`, and a `char` orders by its scalar value.
+// less than `true` (see `prim-bool.template`), and a `char` orders by its scalar value.
 impl PartialEq for bool {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -96,27 +103,6 @@ impl PartialOrd for bool {
             Some(Ordering::Less)
         } else {
             Some(Ordering::Greater)
-        }
-    }
-}
-
-impl Ord for bool {
-    fn cmp(&self, other: &Self) -> (r: Ordering)
-        gives(
-            @(
-                match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
-                }
-            ),
-        )
-    {
-        if self == other {
-            Ordering::Equal
-        } else if other {
-            Ordering::Less
-        } else {
-            Ordering::Greater
         }
     }
 }
@@ -146,12 +132,20 @@ impl Ord for char {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                        && !<Nat as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                        && <Nat as TotalOrder>::le(other, self),
+                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                        && !<Nat as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
     {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
         if self < other {
             Ordering::Less
         } else if self == other {

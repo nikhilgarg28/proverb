@@ -1,0 +1,56 @@
+//~ question: Can `project_ref` be called without the proof that the part exists?
+//~ spec: life.project
+//~ rfc: 0105
+
+use std::lifetime::{Alive, Lifetime, Part, Ref, project_ref};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+#[derive(Copy)]
+struct Second {}
+
+impl Part<Pair> for Second {
+    type Out = u32;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair>) -> Prop {
+        0 === 0
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Pair>, v: ModelOf<u32>) -> Prop {
+        w.b === v
+    }
+
+    fn check(self, whole: &Pair) -> (b: bool)
+        gives(
+            @(b === true ==> Self::ok(self, whole)),
+            @(b === false ==> !Self::ok(self, whole)),
+        )
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
+        let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn get(self, whole: &Pair) -> (r: &u32)
+        needs(@(Self::ok(self, whole)))
+        gives(@(Self::shows(self, whole, r)))
+    {
+        let x = &whole.b;
+        let holds: @(whole.b === x) = _;
+        let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
+        let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);
+        x # (shows)
+    }
+}
+
+fn second<k: Lifetime>(r: Ref<k, Pair>) -> Ref<k, u32>
+    needs(&Alive<k>)
+{
+    project_ref(r, Second {}) //~ error[P0312]: nothing proves that the pair has the part
+}
+//~ if-run: calls a selector on a value it was not written for

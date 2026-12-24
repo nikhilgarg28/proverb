@@ -630,8 +630,10 @@ fn only_production_modules_are_embedded() {
     };
     let production = loaded(false);
     let tests = loaded(true);
-    assert!(tests.contains("test/tests.prvb"));
-    assert!(!production.contains("test/tests.prvb"));
+    for path in ["array/tests.prvb", "slice/tests.prvb", "test/tests.prvb"] {
+        assert!(tests.contains(path), "missing test module {path}");
+        assert!(!production.contains(path), "embedded test module {path}");
+    }
     assert_eq!(
         production,
         proverb_std::FILES

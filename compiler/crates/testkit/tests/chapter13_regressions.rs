@@ -2222,6 +2222,36 @@ fn joins_keep_unchanged_fields_and_rebuilt_scrutinees() {
     );
 }
 
+// A short-circuit join states its guard after substituting both element
+// reads. The field projections must still have their record shapes.
+#[test]
+fn indexed_record_fields_survive_short_circuit_joins() {
+    for source in [
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel; 2]) -> u32 {
+             if a[0].value != 1 || a[1].value != 2 { return 0; }
+             42
+         }",
+        "struct Cell { value: u32 }
+         struct Row { cell: Cell }
+         fn f(a: &[Row]) -> u32 needs(@(2 <= a.len())) {
+             if a[0].cell.value == 1 && a[1].cell.value == 2 { return 42; }
+             0
+         }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+    expect_source_error(
+        "struct Parcel { value: u32 }
+         fn f(a: &[Parcel]) -> bool needs(@(1 <= a.len())) {
+             a[0].value == 1 && a[1].value == 2
+         }",
+        "P0312",
+    );
+}
+
 /// The place an accessor yields is a place: a field of it is borrowed and
 /// matched, and the accessor's hold lasts for the whole match, released
 /// before each exit from its arms (`elab.accessor-extent`, M1-203).
@@ -3022,6 +3052,313 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+#[test]
+fn logical_law_and_caller_share_the_models_equivalence() {
+    let source = r#"
+        use std::logical::{Equiv, PartialEquiv, ModelOf};
+        trait Relation: Equiv where ModelOf<Self>: PartialEquiv {
+            logic fn related(a: Self, b: Self) -> Prop;
+            logic fn sound(a: Self, b: Self, h: @(Self::related(a,b))) -> @(a == b);
+        }
+        impl Relation for Nat {
+            logic fn related(a: Nat, b: Nat) -> Prop { a === b }
+            logic fn sound(a: Nat, b: Nat, h: @(<Nat as Relation>::related(a,b))) -> @(a == b) {
+                rewrite <Nat as Relation>::related(a,b) => unfold!(<Nat as Relation>::related(a,b));
+                _
+            }
+        }
+        logic fn use_law<T: Relation + Copy>(a: T, b: T, h: @(T::related(a,b))) -> @(a == b) {
+            T::sound(a,b,h)
+        }
+    "#;
+    expect_accepted(source);
+    let false_law = source.replace("{ a === b }", "{ a === a }");
+    let report = litmus::report(&false_law);
+    let error = report.all().next().expect("accepted a false law");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn total_order_proves_equivalence_without_assuming_identity() {
+    let source = include_str!("../../elab/tests/logical-order-client.prvb");
+    expect_accepted(source);
+    for invalid in [
+        source.replace("    a == b\n", "    a === b\n"),
+        source.replace("h: @(a <= b)", "h: @(b <= a)"),
+        source.replace("Ordering::Less\n", "Ordering::Greater\n"),
+    ] {
+        assert_ne!(invalid, source);
+        let report = litmus::report(&invalid);
+        let error = report
+            .all()
+            .next()
+            .expect("accepted an invalid order claim");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
+    }
+}
+
+#[test]
+fn tuple_order_requires_evidence_for_the_reverse_direction() {
+    expect_accepted(include_str!("../../elab/tests/tuple-logical-order.prvb"));
+    let report = litmus::report(
+        r#"
+        use std::logical::TotalOrder;
+        logic fn reverse(a: (Nat, Nat), b: (Nat, Nat),
+            ab: @(<(Nat, Nat) as TotalOrder>::le(a, b)))
+            -> @(<(Nat, Nat) as TotalOrder>::le(b, a)) { _ }
+    "#,
+    );
+    let error = report.all().next().expect("reversed an arbitrary order");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn structural_order_has_a_nominal_receiver_and_checked_laws() {
+    let source = include_str!("../../elab/tests/structural-order.prvb");
+    expect_accepted(source);
+    // The original proof no longer has the direction this relation requires.
+    expect_source_error(
+        &source.replace("::le(a.value, b.value)", "::le(b.value, a.value)"),
+        "P0312",
+    );
+    // Sharing the declaration of Tagged does not give the runtime
+    // constructor access to the structural model's member bodies.
+    let carrier = r#"
+impl<T: ?Discard + PartialEq + Eq> Tagged<T> {
+    logic fn trespass(a: ModelOf<Tagged<T>>) -> Prop {
+        unfold!(<ModelOf<Tagged<T>> as TotalOrder>::le(a, a))
+    }
+}
+"#;
+    expect_source_error(&format!("{source}{carrier}"), "P0250");
+}
+
+#[test]
+fn nested_matches_refine_the_remaining_proof_parameters() {
+    let source = r#"
+#[derive(Logical, Copy)]
+enum Bit { Zero, One }
+logic fn keep(a: Bit, b: Bit, h: @(a === b)) -> @(a === b) {
+    match a {
+        Bit::Zero => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+        Bit::One => match b {
+            Bit::Zero => h,
+            Bit::One => h,
+        },
+    }
+}
+"#;
+    expect_accepted(source);
+    expect_source_error(&source.replace("h: @(a === b)", "h: @(a === a)"), "P0312");
+
+    // Field binders move both the premises and the earlier constructor
+    // arguments when the third parameter is scrutinized.
+    let fields = r#"
+#[derive(Logical, Copy)]
+enum Cell { Empty, Item(Nat) }
+logic fn preserve(a: Cell, b: Cell, c: Cell, h: @(a === b && b === c)) -> @(a === b && b === c) {
+    match a {
+        Cell::Empty => h,
+        Cell::Item(_) => match b {
+            Cell::Empty => h,
+            Cell::Item(_) => match c {
+                Cell::Empty => h,
+                Cell::Item(_) => h,
+            },
+        },
+    }
+}
+"#;
+    expect_accepted(fields);
+    expect_source_error(
+        &fields.replace("h: @(a === b && b === c)", "h: @(a === b && b === b)"),
+        "P0312",
+    );
+}
+
+#[test]
+fn inherited_comparison_uses_the_declared_model_evidence() {
+    let source = include_str!("../../elab/tests/inherited-model-order.prvb");
+    expect_accepted(source);
+    // Both directions are needed even when the relation is inherited.
+    expect_source_error(&source.replace(", ab, ba)", ", ab, ab)"), "P0312");
+}
+
+#[test]
+fn sum_models_order_the_payload_but_do_not_reverse_inequalities() {
+    let source = include_str!("../../elab/tests/sum-logical-order.prvb");
+    expect_accepted(source);
+    let reverse = r#"
+logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
+    ab: @(<ModelOf<Option<u8>> as TotalOrder>::le(a, b)))
+    -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
+"#;
+    expect_source_error(&format!("{source}{reverse}"), "P0312");
+}
+
+/// A bound also gives the supertraits that take arguments, at the bound's
+/// own arguments, in a logic fn as in a run-time one (`gen.trait.super`).
+#[test]
+fn logic_fns_reach_supertraits_that_take_arguments() {
+    expect_accepted(
+        r#"
+use std::logical::ModelOf;
+use std::ops::IndexMut;
+trait Base<I> { type Out; logic fn ok(v: ModelOf<Self>, i: ModelOf<I>) -> Prop; }
+trait Mid<I, J>: Base<J> + Base<I> {}
+trait Top<K>: Mid<K, (K, K)> {}
+struct S {}
+impl Base<u32> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<u32>) -> Prop { i < 5 }
+}
+impl Base<(u32, u32)> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<(u32, u32)>) -> Prop { i.0 < 7 }
+}
+impl Mid<u32, (u32, u32)> for S {}
+impl Top<u32> for S {}
+logic fn one<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> Prop { <T as Base<I>>::ok(v, i) }
+logic fn two<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<(I, I)>) -> Prop {
+    <T as Base<(I, I)>>::ok(v, i)
+}
+logic fn both(v: ModelOf<S>) -> Prop { one<S, u32>(v, 3) && two<S, u32>(v, (3, 4)) }
+logic fn element<T: IndexMut<I>, I>(
+    v: ModelOf<T>, i: ModelOf<I>, h: @(T::in_bounds(v, i)),
+) -> ModelOf<T::Output> { T::index_value(v, i, h) }
+fn main() -> u32 { 42 }
+"#,
+    );
+}
+
+#[test]
+fn comparison_direction_distinguishes_strict_order_and_ties() {
+    let source = include_str!("../../elab/tests/comparison-direction.prvb");
+    expect_accepted(source);
+    for claim in [
+        source.replace("Ordering::Greater => false", "Ordering::Greater => true"),
+        source.replace("Ordering::Equal => false", "Ordering::Equal => true"),
+        source.replace(
+            "!<ModelOf<T> as TotalOrder>::le(y, x)",
+            "!<ModelOf<T> as TotalOrder>::le(x, y)",
+        ),
+    ] {
+        assert_ne!(claim, source);
+        expect_source_error(&claim, "P0312");
+    }
+}
+
+#[test]
+fn explicit_model_in_logic_functions_uses_no_dictionary_slot() {
+    let source = r#"
+use std::logical::{ModelOf, TotalOrder};
+logic fn keep<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { x }
+logic fn nested<T: ?Discard + Model>(x: ModelOf<T>) -> ModelOf<T> { keep<T>(x) }
+logic fn diagonal<T: ?Discard + Model + Ord>(x: ModelOf<T>) -> @(
+    <ModelOf<T> as TotalOrder>::le(x, x)
+) {
+    <ModelOf<T> as TotalOrder>::le_refl(x)
+}
+fn example(n: u8) {
+    let _image: Nat = nested<u8>(n);
+    let _order: @(<Nat as TotalOrder>::le(n, n)) = diagonal<u8>(n);
+}
+"#;
+    expect_accepted(source);
+    expect_accepted(&source.replace(" + Model", ""));
+    // Model is universal. The following Ord bound must still be met.
+    let missing = source.replace(" + Model + Ord", " + Model");
+    expect_source_error(&missing, "P0203");
+}
+
+#[test]
+fn inherent_logic_calls_keep_record_indices() {
+    let source = r#"
+use std::lifetime::{Lifetime, Ref};
+use std::logical::{Model, ModelOf};
+
+pub struct Cursor<k: Lifetime, R> {
+    pub source: R,
+    pub pos: usize,
+}
+
+impl<k: Lifetime, T: ?Discard + Model> Cursor<k, Ref<k, [T]>> {
+    pub logic fn position(b: ModelOf<Self>, n: Nat, h: @(b.pos === n)) -> @(b.pos === n) {
+        h
+    }
+}
+
+logic fn forward<k: Lifetime, T: ?Discard + Model>(
+    b: ModelOf<Cursor<k, Ref<k, [T]>>>,
+) -> @(b.pos === b.pos) {
+    Cursor<k, Ref<k, [T]>>::position(b, b.pos, _)
+}
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let wrong = source.replace("position(b, b.pos, _)", "position(b, 0, _)");
+    let report = litmus::report(&wrong);
+    let error = report.all().next().expect("proved an arbitrary position");
+    assert_eq!(error.code, "P0312", "{}", error.rendered);
+}
+
+#[test]
+fn associated_model_keeps_the_snapshot_separate_from_the_receivers_model() {
+    // The same T occurs as Snap<T> in the associated type and as
+    // ModelOf<T> in the receiver. Instantiating at Small separates them.
+    let source = r#"
+        use std::logical::{Model, ModelOf};
+        pub struct Wrapper<T> { t: T }
+        impl<T> Model for Wrapper<T> {
+            type M = Snap<T>;
+            logic fn model(s: Snap<Self>) -> Snap<T> { s.t }
+        }
+        pub trait Produce {
+            type Item;
+            logic fn first(x: ModelOf<Self::Item>, y: ModelOf<Self>) -> ModelOf<Self::Item>;
+        }
+        pub struct Token<T> { value: T }
+        impl<T> Produce for Token<T> {
+            type Item = Wrapper<T>;
+            logic fn first(x: ModelOf<Wrapper<T>>, y: ModelOf<Self>) -> ModelOf<Wrapper<T>> { x }
+        }
+        pub struct Small { n: u32 }
+        impl Model for Small {
+            type M = bool;
+            logic fn model(s: Snap<Self>) -> bool { true }
+        }
+        impl<T> Wrapper<T> {
+            pub logic fn identity(x: ModelOf<Self>) -> ModelOf<Self> { x }
+        }
+        fn selected_member(x: &Wrapper<Small>) {
+            let v: ModelOf<Wrapper<Small>> = Wrapper<Small>::identity(model!(x));
+        }
+        fn require<A: Produce>(x: &A) {}
+        fn concrete(y: &Token<Small>) { require<Token<Small>>(&y); }
+        logic fn observe<A: Produce>(x: ModelOf<A>) -> ModelOf<A> { x }
+        logic fn selected(y: ModelOf<Token<Small>>) -> ModelOf<Token<Small>> {
+            observe<Token<Small>>(y)
+        }
+    "#;
+    let valid = litmus::report(source);
+    assert_eq!(valid.all().next().map(|e| &e.rendered), None);
+    for (rhs, code) in [("Small", "P0200"), ("Wrapper<Small>", "P0312")] {
+        let bad = format!(
+            "{source} logic fn bad(x: ModelOf<Wrapper<Small>>, y: ModelOf<{rhs}>) -> @(x === y) {{ _ }}"
+        );
+        let report = litmus::report(&bad);
+        let error = report
+            .all()
+            .next()
+            .expect("unrelated snapshots compared equal");
+        assert_eq!(error.code, code, "{}", error.rendered);
+    }
+}
+
 /// The laws of `==` at a generic type's implementation (`logic.hole.laws`).
 /// `List`'s relation is written for the slice `[T]`, whose model is the
 /// plain list, though a slice's snapshot also bounds the list's length.
@@ -3263,6 +3600,51 @@ fn a_value_with_no_model_of_its_own_is_lent() {
          fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
+    }
+}
+
+/// An implementation may write its trait's contract out for an accessor that
+/// yields two places, with type parameters of its own or without
+/// (`gen.trait.contract.restate`).
+#[test]
+fn a_restated_accessor_may_yield_two_places() {
+    let program = |generics: &str, of: &str, needs: &str, gives: &str| {
+        format!(
+            "pub trait Halves<T: ?Discard> {{
+                type Part: ?Discard;
+                logic fn ok(w: ModelOf<T>) -> Prop;
+                logic fn kept(a: ModelOf<Self::Part>, b: ModelOf<Self::Part>) -> Prop;
+                fn halves(self, whole: &mut T) -> (a: &mut Self::Part, b: &mut Self::Part)
+                    needs(@(Self::ok(whole)))
+                    gives(@(Self::kept(a, b)));
+            }}
+            pub struct Pair<T: ?Discard> {{ pub a: T, pub b: T }}
+            #[derive(Copy)]
+            pub struct Both {{}}
+            impl{generics} Halves<Pair<{of}>> for Both {{
+                type Part = {of};
+                logic fn ok(w: ModelOf<Pair<{of}>>) -> Prop {{ w.a === w.a }}
+                logic fn kept(a: ModelOf<{of}>, _b: ModelOf<{of}>) -> Prop {{ a === a }}
+                fn halves(self, whole: &mut Pair<{of}>) -> (a: &mut {of}, b: &mut {of})
+                    needs(@({needs}))
+                    gives(@({gives}))
+                {{ (whole.a, whole.b) }}
+            }}
+            fn main() -> u32 {{ 42 }}"
+        )
+    };
+    for (generics, of) in [("", "u32"), ("<T: ?Discard>", "T")] {
+        let source = program(generics, of, "whole.a === whole.a", "a === a");
+        if let Some(error) = litmus::report(&format!("use std::logical::ModelOf;\n{source}"))
+            .all()
+            .next()
+        {
+            panic!("{of}: {}", error.rendered);
+        }
+        // Another proposition is not the trait's.
+        let source = program(generics, of, "whole.a === whole.a", "b === b");
+        let report = litmus::report(&format!("use std::logical::ModelOf;\n{source}"));
+        assert!(report.all().next().is_some(), "accepted: {of}");
     }
 }
 
