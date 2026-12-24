@@ -6337,7 +6337,6 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     run(&[]);
 }
 
-#[cfg(feature = "jitter")]
 /// An array or a slice whose elements are their own models.
 #[test]
 fn slices_of_bools_are_lent_and_read() {
@@ -6361,6 +6360,7 @@ fn slices_of_bools_are_lent_and_read() {
     }
 }
 
+#[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
     check_jitter_leaf_edit(1, |value| {
