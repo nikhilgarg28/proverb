@@ -2946,6 +2946,28 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// `core.syntax.decls`: what a struct is given for its parameters is never
+/// read as one of its fields, however the caller spells it.
+#[test]
+fn an_argument_spelled_as_a_field_is_not_the_field() {
+    let program = |function: &str| {
+        format!("pub struct Fixed<n: Nat> {{ a: Nat, p: @(a === n), v: u32 }}\n{function}")
+    };
+    // `a` is the caller's, whatever the field `a` is given
+    for name in ["a", "c"] {
+        let write = |given: &str| {
+            program(&format!(
+                "fn write<{name}: Nat>(r: &mut Fixed<{name}>) {{ r = Fixed {{ a: {given}, p: _, v: 1u32 }}; }}"
+            ))
+        };
+        expect_source_error(&write("5"), "P0312");
+        expect_accepted(&write(name));
+        expect_accepted(&program(&format!(
+            "fn open<{name}: Nat>(r: Fixed<{name}>) -> u32 {{ let Fixed {{ a: b, p, v }} = r; prove(b === {name}); v }}"
+        )));
+    }
+}
+
 /// A place an accessor yields may be lent to a call, and is held until the
 /// call returns (`elab.accessor-extent`).
 #[test]
