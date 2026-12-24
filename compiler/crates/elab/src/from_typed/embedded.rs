@@ -3,16 +3,16 @@
 //!
 //! A value can have a proof as a part: the value of `xs[i]` is
 //! `List.get xs i h`, with the proof `h` that `i` is in range, and every
-//! later fact on that value has it too. The search reads each fact as a tree
-//! at each step, and one proof that an earlier search found can be larger
-//! than all the rest of the scope. No step looks into a proof, and the kernel
-//! takes two proofs of one proposition as the same, so in the scope that is
-//! searched each such proof is a variable. The proof that is found then has
+//! later fact on that value has it too. The search reads and checks parts of
+//! the scope again at each step, and one proof that an earlier search found
+//! can be larger than all the rest of the scope. No step looks into a proof,
+//! and the kernel takes two proofs of one proposition as the same, so in the
+//! scope that is searched each such proof is a variable. The proof that is found then has
 //! the ones it uses as local definitions.
 
-use super::binding;
+use super::term::{Tm, lets};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{self, ShapeView, Terms, TmId, View};
+use proverb_core::chapter13::terms::{self, ShapeView, Terms, View};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
@@ -25,7 +25,7 @@ pub(super) struct SetAside {
     pub(super) goal: c::LogicalTy,
     /// Each variable with its proposition and its proof, where the
     /// proposition may name the variables before it.
-    proofs: Vec<(String, TmId, TmId)>,
+    proofs: Vec<(String, Tm, Tm)>,
 }
 
 impl SetAside {
@@ -62,10 +62,8 @@ impl SetAside {
     }
 
     /// The proof `p` of the goal, found in the scope, where the proofs were.
-    pub(super) fn restore(self, st: &Store, p: c::TmTree) -> Option<c::TmTree> {
-        let tree = |t| c::tree::tree(st, t);
-        let used = self.proofs.into_iter();
-        binding::lets(p, used.map(|(x, a, h)| (x, tree(a), tree(h))).collect())
+    pub(super) fn restore(self, st: &mut Store, p: Tm) -> Option<Tm> {
+        lets(st, p, &self.proofs)
     }
 }
 
@@ -75,8 +73,8 @@ struct Walk<'a, 'k> {
     /// The nodes of a term as a tree.
     sizes: FxMap<Id, usize>,
     /// A term with its proofs set aside.
-    read: FxMap<TmId, TmId>,
-    proofs: Vec<(String, TmId, TmId)>,
+    read: FxMap<Tm, Tm>,
+    proofs: Vec<(String, Tm, Tm)>,
 }
 
 impl Walk<'_, '_> {
@@ -112,7 +110,7 @@ impl Walk<'_, '_> {
     }
 
     /// `t` with its large proofs set aside.
-    fn term(&mut self, st: &mut Store, t: TmId) -> TmId {
+    fn term(&mut self, st: &mut Store, t: Tm) -> Tm {
         if self.size(st, t.0) <= LARGE {
             return t;
         }
@@ -126,7 +124,7 @@ impl Walk<'_, '_> {
                 st.tm(View::App { f, a })
             }
             _ => {
-                let part = &mut |st: &mut Store, x: TmId, _: bool| {
+                let part = &mut |st: &mut Store, x: Tm, _: bool| {
                     Ok::<_, std::convert::Infallible>(self.term(st, x))
                 };
                 terms::map_children(st, t, part).unwrap_or_else(|never| match never {})
@@ -139,7 +137,7 @@ impl Walk<'_, '_> {
     /// The argument `t` of an application: its variable, where it is a large
     /// proof that names nothing bound outside it. A proof that names no local
     /// stays: a goal without variables is one to compute.
-    fn argument(&mut self, st: &mut Store, t: TmId) -> TmId {
+    fn argument(&mut self, st: &mut Store, t: Tm) -> Tm {
         if self.size(st, t.0) <= LARGE {
             return t;
         }
@@ -171,70 +169,69 @@ impl Walk<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::search::has_type;
+    use super::super::search::{has_type, prop};
+    use super::super::term::tm;
     use super::*;
-    use c::TmTree as T;
-    use c::tree::{app, apps, bound, eq, lam, nat, var};
-
-    fn konst(name: &str) -> T {
-        c::tree::c(name, &[])
-    }
+    use terms::mk;
 
     /// `x = x`.
-    fn same(x: &T) -> T {
-        eq(konst("Nat"), x.clone(), x.clone())
+    fn same(st: &mut Store, x: Tm) -> Tm {
+        tm!(st, ["Eq" @[1] ["Nat"] x x])
     }
 
     /// A proof of `x = x` in so many steps, none of which does anything.
-    fn proof(x: &T, steps: usize) -> T {
-        let refl = apps(c::tree::c("Eq.refl", &[1]), [konst("Nat"), x.clone()]);
-        (0..steps).fold(refl, |h, _| app(lam(same(x), bound(0)), h))
+    fn proof(st: &mut Store, x: Tm, steps: usize) -> Tm {
+        let eq = same(st, x);
+        let refl = tm!(st, ["Eq.refl" @[1] ["Nat"] x]);
+        (0..steps).fold(refl, |h, _| tm!(st, [[fun eq {0}] h]))
     }
 
     /// A proposition with the proof `h` of `x = x` as a part.
-    fn on(x: &T, h: T) -> T {
-        app(lam(same(x), same(&nat(1))), h)
-    }
-
-    fn prop(st: &mut Store, t: &T) -> c::LogicalTy {
-        c::LogicalTy::Ty {
-            r#type: c::tree::id(st, t),
-        }
+    fn on(st: &mut Store, x: Tm, h: Tm) -> Tm {
+        let one = mk::nat(st, 1);
+        let (eq, body) = (same(st, x), same(st, one));
+        tm!(st, [[fun eq body] h])
     }
 
     #[test]
     fn a_large_proof_is_one_variable_in_every_fact_and_comes_back() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
-        let x = var("x");
+        let x = mk::var(st, "x");
+        let of_steps = |st: &mut Store, steps| {
+            let h = proof(st, x, steps);
+            prop(on(st, x, h))
+        };
         let l = vec![
-            ("x".into(), prop(st, &konst("Nat"))),
-            ("h".into(), prop(st, &on(&x, proof(&x, 20)))),
+            ("x".into(), prop(mk::c(st, "Nat", &[]))),
+            ("h".into(), of_steps(st, 20)),
         ];
         // another proof of the same, which is as good
-        let goal = prop(st, &on(&x, proof(&x, 30)));
+        let goal = of_steps(st, 30);
         let aside = SetAside::of(&k, st, &l, &goal).expect("two large proofs");
         let names: Vec<_> = aside.scope.iter().map(|(x, _)| x.as_str()).collect();
         assert_eq!(names, ["x", "$embedded0", "h"]);
-        let read = on(&x, var("$embedded0"));
-        assert_eq!(aside.goal, prop(st, &read));
+        let (embedded, h) = (mk::var(st, "$embedded0"), mk::var(st, "h"));
+        let read = on(st, x, embedded);
+        assert_eq!(aside.goal, prop(read));
         assert_eq!(aside.scope[2].1, aside.goal);
-        assert!(has_type(&k, st, &aside.scope, &var("h"), &aside.goal));
+        assert!(has_type(&k, st, &aside.scope, h, &aside.goal));
         // a proof that names the variable has its proof as a definition
-        let found = app(lam(read, var("h")), var("h"));
+        let found = tm!(st, [[fun read h] h]);
         let restored = aside.restore(st, found).expect("no capture");
-        assert!(matches!(&restored, T::LetE { .. }));
-        assert!(has_type(&k, st, &l, &restored, &goal));
+        assert!(matches!(st.tm_view(restored), View::LetE { .. }));
+        assert!(has_type(&k, st, &l, restored, &goal));
     }
 
     #[test]
     fn a_small_proof_and_one_that_names_no_local_stay() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
-        let l = vec![("x".into(), prop(st, &konst("Nat")))];
-        for (x, steps) in [(var("x"), 1), (nat(3), 20)] {
-            let goal = prop(st, &on(&x, proof(&x, steps)));
-            assert!(SetAside::of(&k, st, &l, &goal).is_none(), "{x:?}");
+        let l = vec![("x".into(), prop(mk::c(st, "Nat", &[])))];
+        for (x, steps) in [(mk::var(st, "x"), 1), (mk::nat(st, 3), 20)] {
+            let h = proof(st, x, steps);
+            let goal = prop(on(st, x, h));
+            assert!(SetAside::of(&k, st, &l, &goal).is_none(), "{steps} steps");
         }
     }
 }

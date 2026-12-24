@@ -1,9 +1,9 @@
-error[P0203]: the qualified method `relay` has no unique declared trait evidence
-  --> app/main.prvb:24:29
+error[P0225]: `char` does not implement `ByIndex`
+  --> app/main.prvb:24:6
    |
 24 |     <char as ByIndex<key>>::relay(value)
-   |                             ^^^^^ method is unavailable
-help: declare the required trait bound or provide its unique implementation
+   |      ^^^^ `char: ByIndex` is not satisfied
+help: implement the trait for the type, or call a member it implements
 
 error[P0203]: the qualified method `relay` has no unique declared trait evidence
   --> app/main.prvb:28:28

@@ -41,14 +41,15 @@ private def primitiveNames : Std.HashMap Name String :=
   ProofKernel.primitives.foldl (fun m s => m.insert s.toName s) {}
 
 /-- Lean constants written as the prelude's definitions of the same name:
-the mirrors in `NatLemmas` whose bodies are the prelude's, and Lean's own
-`Nat.div` and `Nat.mod`, which proofs written with `/` and `%` name. A
-proof that relies on Lean's definition rather than the prelude's does not
+the mirrors in `NatLemmas` whose bodies are the prelude's, Lean's own
+`Nat.div` and `Nat.mod`, which proofs written with `/` and `%` name, and
+the connectives of `Bool`, which compute alike at every value. A proof that relies on Lean's definition rather than the prelude's does not
 check when the prelude is admitted. -/
 private def aliases : Std.HashMap Name String :=
   [(`Proverb.CoreSpec.NatLemmas.modGo, "Nat.modGo"), (`Proverb.CoreSpec.NatLemmas.divGo, "Nat.divGo"),
    (`Proverb.CoreSpec.NatLemmas.natMod, "Nat.mod"), (`Proverb.CoreSpec.NatLemmas.natDiv, "Nat.div"),
    (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div"),
+   (`Bool.not, "Bool.not"), (`Bool.and, "Bool.and"), (`Bool.or, "Bool.or"), (`Bool.xor, "Bool.xor"),
    (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits"), (`Proverb.CoreSpec.NatLemmas.pow2', "pow2"),
    (`Proverb.CoreSpec.NatLemmas.bitwiseGo, "Nat.bitwiseGo"), (`Proverb.CoreSpec.NatLemmas.natLand, "Nat.land"),
    (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor"),

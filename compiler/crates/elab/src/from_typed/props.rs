@@ -23,7 +23,7 @@
 
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
-use super::search::{abstract_var, beta_head};
+use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;
@@ -104,7 +104,8 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
+            let term = c::tree::id(st, ty);
+            let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
                 let (node, diagnostic) = match e {
                     super::holes::Unfilled::Unproved { id, why, .. } => {
                         let h = self.holes.iter().find(|h| h.id == id);
@@ -130,6 +131,7 @@ impl PendingProp {
                     diagnostic,
                 }
             })?;
+            *ty = c::tree::tree(st, filled);
         }
         filled.inductive()
     }
@@ -1561,7 +1563,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
     Some(Definition {
         name,
         r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?,
+        value: t_::lower_closed(value).ok()?.into(),
         opaque_body: false,
     })
 }
