@@ -202,7 +202,7 @@ impl Condition<'_> {
 
 /// That the single test which states `states` came to `value`, by `h`, that
 /// its `bool` did.
-fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
+pub(super) fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
     // `x != y` states `!(x === y)`, and its `bool` is `!` of the one of `x == y`
     let (compared, negated) = match term::pi(st, states) {
         Some((equal, never)) if term::is_const(st, never, "False") => (equal, true),
@@ -234,7 +234,7 @@ fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm>
     })
 }
 
-fn lemma(st: &mut Store, name: &str, args: &[c::Tm]) -> c::Tm {
+pub(super) fn lemma(st: &mut Store, name: &str, args: &[c::Tm]) -> c::Tm {
     let lemma = mk::c(st, name, &[]);
     mk::apps(st, lemma, args.iter().copied())
 }
@@ -244,7 +244,7 @@ fn pair(st: &mut Store, connective: &str, a: c::Tm, b: c::Tm) -> c::Tm {
     lemma(st, connective, &[a, b])
 }
 
-fn not(st: &mut Store, p: c::Tm) -> c::Tm {
+pub(super) fn not(st: &mut Store, p: c::Tm) -> c::Tm {
     let never = mk::c(st, "False", &[]);
     mk::pi(st, p, never)
 }
@@ -294,6 +294,8 @@ struct Asked<'e> {
     in_place: bool,
     /// What that branch knows at a join point, besides what `name` proves.
     knows: Knows,
+    /// Whether the branches use a proof of what the condition came to.
+    proved: bool,
 }
 
 /// What the branch at the join point of a condition's paths knows of it.
@@ -311,6 +313,8 @@ struct Decided<T> {
     shared: Option<Shared>,
     /// What each writing of it gave.
     outs: Vec<T>,
+    /// The proof, where the tests go on, of what the condition came to.
+    proof: Option<c::Tm>,
 }
 
 /// The branch of a compound condition that more than one path reaches.
@@ -505,11 +509,10 @@ impl Body<'_> {
         }
     }
 
-    /// The propositions that `e` is true and that it is false, over the places
-    /// as they are here, where it states one.
-    pub(super) fn outcomes(&mut self, e: &t::Expr) -> [Option<c::Tm>; 2] {
-        let cond = self.condition(e, true);
-        [true, false].map(|value| cond.outcome(self.st, value))
+    /// The proposition that `e` is true, over the places as they are here,
+    /// where it states one.
+    pub(super) fn stated(&mut self, e: &t::Expr) -> Option<c::Tm> {
+        self.condition(e, true).states
     }
 
     /// What `e` states ([`Types::states`]), over the places as they are here.
@@ -649,10 +652,10 @@ impl Body<'_> {
     /// [`Self::test`] of a `matches!` that states a proposition. Several
     /// paths of the `match` can reach each side, so each is a join point, with
     /// what the `matches!` came to.
-    fn test_pattern(
+    fn test_pattern<'e>(
         &mut self,
         cond: &Condition<'_>,
-        e: &t::Expr,
+        e: &'e t::Expr,
         on: bool,
         other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<()>,
     ) -> R<Option<c::Tm>> {
@@ -665,15 +668,18 @@ impl Body<'_> {
             return unsupported(e.node, "this test of a pattern");
         };
         let sides = [on, !on].map(|value| (value, self.fresh("j")));
-        let arm = |fx: &mut Self, value: bool| ArmRef {
+        let arm = |value: bool, matched: &Matched<'e>| ArmRef {
             commit: None,
             node: pat.node,
             pat: value.then_some(pat),
             guard: guard.as_deref().filter(|_| value),
-            code: ArmCode::Bound,
-            fact: cond.outcome(fx.st, value).map(ArmFact::Came),
+            code: ArmCode::Tested,
+            fact: cond.states.map(|prop| ArmFact {
+                states: States::Came(prop),
+                holds: value,
+                matched: matched.clone(),
+            }),
         };
-        let arms = [arm(self, true), arm(self, false)];
         let exit = |value: bool| {
             let (_, j) = sides.iter().find(|(v, _)| *v == value).expect("a side");
             ArmExit::Join(j.clone())
@@ -686,6 +692,8 @@ impl Body<'_> {
                 let mut arrivals = vec![];
                 let (tree, written) = fx.path_w(|fx| {
                     let (place, by_value) = fx.matched(scrutinee)?;
+                    let matched = fx.matched_value(pat, 0, &place);
+                    let arms = [arm(true, &matched), arm(false, &matched)];
                     let tested = Col {
                         place,
                         by_value,
@@ -789,10 +797,7 @@ impl Body<'_> {
         let mut args = vec![];
         if let Some(prop) = carried {
             let prop = self.carried(prop);
-            let proof = proof.unwrap_or_else(|| {
-                self.next_id += 1;
-                mk::hole(self.st, self.next_id - 1)
-            });
+            let proof = proof.unwrap_or_else(|| self.hole());
             let x = self.fresh("came");
             self.let_known(x.clone(), prop, proof);
             args.push(c::LArg::Term {
@@ -818,9 +823,10 @@ impl Body<'_> {
         name: Option<t::LocalId>,
         small: bool,
         knows: Knows,
+        proved: bool,
     ) -> R<Asked<'e>> {
         let in_place = !compound(e) || (small && name.is_none());
-        let mut cond = self.condition(e, name.is_some() || compound(e));
+        let mut cond = self.condition(e, proved || name.is_some() || compound(e));
         self.first_test(&mut cond)?;
         Ok(Asked {
             node: e.node,
@@ -829,44 +835,55 @@ impl Body<'_> {
             name,
             in_place,
             knows,
+            proved: proved || name.is_some(),
         })
     }
 
     /// The tests of a condition, a path that goes on where it comes to its
-    /// `on`. `other` writes the branch for the other value, and ends it.
+    /// `on`. `other` writes the branch for the other value, given the proof of
+    /// it where the branches use one, and ends it.
     fn decide<T>(
         &mut self,
         asked: &Asked<'_>,
-        other: &mut dyn FnMut(&mut Self) -> R<T>,
+        other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<T>,
     ) -> R<Decided<T>> {
-        let &Asked { node, on, name, .. } = asked;
+        let &Asked {
+            node,
+            on,
+            name,
+            proved,
+            ..
+        } = asked;
         if asked.in_place {
             let mut outs = vec![];
-            let ((), tests) = self.aside(|fx| {
-                let proof = fx.test(&asked.cond, on, name.is_some(), &mut |fx, p| {
+            let (proof, tests) = self.aside(|fx| {
+                let proof = fx.test(&asked.cond, on, proved, &mut |fx, p| {
                     if let Some(h) = name {
                         fx.named_fact_by(h, node, !on, p)?;
                     }
-                    outs.push(other(fx)?);
+                    outs.push(other(fx, p)?);
                     Ok(())
                 })?;
-                match name {
-                    Some(h) if !fx.ended() => fx.named_fact_by(h, node, on, proof),
-                    _ => Ok(()),
+                if let Some(h) = name
+                    && !fx.ended()
+                {
+                    fx.named_fact_by(h, node, on, proof)?;
                 }
+                Ok(proof)
             })?;
             return Ok(Decided {
                 tests,
                 shared: None,
                 outs,
+                proof,
             });
         }
         let (mut cond, mut to) = (&asked.cond, on);
         let carried = match (cond.outcome(self.st, !on), name) {
-            (Some(p), Some(_)) => Some(Carried::Came(p)),
+            (Some(p), _) if proved => Some(Carried::Came(p)),
             (None, Some(h)) => Some(Carried::Named(self.named_prop(h, node, !on)?)),
-            (_, None) if asked.knows == Knows::Nothing => None,
-            (_, None) => {
+            _ if asked.knows == Knows::Nothing => None,
+            _ => {
                 // `!c` is false where `c` is true, which says more than `!!c`
                 while let Form::Not(c) = &cond.form {
                     (cond, to) = (c, !to);
@@ -881,8 +898,9 @@ impl Body<'_> {
                 if let Some(h) = name {
                     fx.named_fact_by(h, node, !on, came)?;
                 }
-                other(fx)
+                other(fx, came)
             })?;
+        decided.proof = proof;
         if let Some(h) = name
             && !decided.tests.ended()
         {
@@ -923,6 +941,7 @@ impl Body<'_> {
                 tests,
                 shared: None,
                 outs: vec![],
+                proof: None,
             };
             return Ok((proof, decided));
         }
@@ -951,6 +970,7 @@ impl Body<'_> {
             tests,
             shared: Some(shared),
             outs: vec![out],
+            proof: None,
         };
         Ok((proof, decided))
     }
@@ -983,7 +1003,7 @@ impl Body<'_> {
                 true => els.is_none_or(plain_expr),
                 false => plain_block(then),
             };
-        let asked = self.ask(e, on, name, small, Knows::Outcome)?;
+        let asked = self.ask(e, on, name, small, Knows::Outcome, false)?;
         if self.ended() {
             return Ok(());
         }
@@ -1000,7 +1020,7 @@ impl Body<'_> {
             fx.leave_arm(depth, Exit::Jump(j.clone()))
         };
         let ((decided, single), arrivals) = self.with_drops(&j, &scope, |fx| {
-            let mut decided = fx.decide(&asked, &mut |fx| branch(fx, !on, scope.len()))?;
+            let mut decided = fx.decide(&asked, &mut |fx, _| branch(fx, !on, scope.len()))?;
             let mut arrivals: Vec<Flow> = decided.outs.drain(..).flatten().collect();
             let end = &decided.tests.end;
             // Where the other branch does not finish, the code after the `if`
@@ -1083,28 +1103,30 @@ impl Body<'_> {
 
     /// The tests of the condition `e`, then what `branch` writes for each
     /// value of it, which ends the path. `name` proves in each what `e` came
-    /// to. `when_not` is what else `branch` knows of a compound `e` where that
+    /// to, and where `proved` it is given a proof of that, if `e` states a
+    /// proposition. `when_not` is what else `branch` knows of a compound `e` where that
     /// is false.
     pub(super) fn branches(
         &mut self,
         e: &t::Expr,
         name: Option<t::LocalId>,
         when_not: Knows,
-        branch: &mut dyn FnMut(&mut Self, bool) -> R<()>,
+        proved: bool,
+        branch: &mut dyn FnMut(&mut Self, bool, Option<c::Tm>) -> R<()>,
     ) -> R<()> {
         // the branch at the join point is the one that may know nothing
         let on = compound(e) && (when_not == Knows::Nothing || one_way(e));
-        let asked = self.ask(e, on, name, false, when_not)?;
+        let asked = self.ask(e, on, name, false, when_not, proved)?;
         if self.ended() {
             return Ok(());
         }
-        let decided = self.decide(&asked, &mut |fx| branch(fx, !on))?;
+        let decided = self.decide(&asked, &mut |fx, came| branch(fx, !on, came))?;
         self.push_shared(decided.shared);
         self.go_on(decided.tests);
         if self.ended() {
             return Ok(());
         }
-        branch(self, on)
+        branch(self, on, decided.proof)
     }
 
     /// A link of a condition on the current path: it goes on where `e`

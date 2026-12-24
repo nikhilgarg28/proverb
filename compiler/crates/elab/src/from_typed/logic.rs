@@ -1056,7 +1056,7 @@ impl Types<'_> {
     /// A logical struct or enum type's inductive type (its name and
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
-    fn adt_at(
+    pub(super) fn adt_at(
         &self,
         node: t::NodeId,
         ty: t::TyId,
