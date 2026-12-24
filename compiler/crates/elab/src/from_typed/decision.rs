@@ -12,7 +12,7 @@
 //! here has an index of a binder outside it, and none is ever shifted.
 
 use super::holes::{instantiate, map_free};
-use super::search::{bool_const, konst, spine};
+use super::trees::{bool_const, konst, spine};
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, lam, pi, var};
 

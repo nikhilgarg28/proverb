@@ -247,7 +247,7 @@ pub(super) fn recursive_equation(
     use c::TmTree::Bound;
     use c::tree::{app, c, eq, lam, pi};
     let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
-    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let at_g = super::trees::abstract_term(&shift(&goal, 2), f, 1)?;
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
         def.ty.clone(),
@@ -359,7 +359,7 @@ impl Opening {
     /// contain the body outside a binder of its own.
     fn within(&self, goal: &c::TmTree) -> Option<Opening> {
         use super::holes::shift;
-        use super::search::abstract_term;
+        use super::trees::abstract_term;
         use c::TmTree::{Bound, Sort};
         use c::tree::{c, eq, lam};
         if same_site(goal, &self.body) {

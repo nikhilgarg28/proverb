@@ -11,7 +11,7 @@
 //! type `fields` computes from the number.
 
 use super::logic::Sort;
-use super::search::bool_const;
+use super::trees::bool_const;
 use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, nat, var};
