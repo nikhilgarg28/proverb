@@ -91,25 +91,6 @@ pub(super) fn under(t: Tm, names: &[String]) -> Option<Tm> {
     })
 }
 
-/// Wrap a proof in its local definitions without rewalking the body.
-pub(super) fn lets(body: Tm, defs: Vec<(String, Tm, Tm)>) -> Option<Tm> {
-    if defs.is_empty() {
-        return Some(body);
-    }
-    let (mut names, values): (Vec<_>, Vec<_>) =
-        defs.into_iter().map(|(x, t, v)| (x, (t, v))).unzip();
-    let mut out = under(body, &names)?;
-    for (ty, value) in values.into_iter().rev() {
-        names.pop();
-        out = Tm::LetE {
-            ty: Box::new(under(ty, &names)?),
-            value: Box::new(under(value, &names)?),
-            body: Box::new(out),
-        };
-    }
-    Some(out)
-}
-
 /// Inspect a proof without copying it. Returning true skips a matched
 /// subtree, just as in rewrite. Check the rest even after a match: a
 /// capture elsewhere still makes abstraction fail.
@@ -175,40 +156,7 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
 mod tests {
     use super::*;
     use crate::from_typed::trees::{abstract_term, occurs};
-    use proverb_core::chapter13::tree::{app, bound, lam, nat, pi, var};
-
-    fn let_e(ty: Tm, value: Tm, body: Tm) -> Tm {
-        Tm::LetE {
-            ty: Box::new(ty),
-            value: Box::new(value),
-            body: Box::new(body),
-        }
-    }
-
-    #[test]
-    fn later_definitions_see_only_their_predecessors() {
-        let body = lam(
-            var("b"),
-            pi(var("a"), app(var("a"), app(var("b"), bound(0)))),
-        );
-        let defs = vec![
-            ("a".into(), var("outer"), nat(1)),
-            ("b".into(), app(var("F"), var("a")), lam(var("a"), var("a"))),
-        ];
-        let expected = let_e(
-            var("outer"),
-            nat(1),
-            let_e(
-                app(var("F"), bound(0)),
-                lam(bound(0), bound(1)),
-                lam(
-                    bound(0),
-                    pi(bound(2), app(bound(3), app(bound(2), bound(0)))),
-                ),
-            ),
-        );
-        assert_eq!(lets(body, defs), Some(expected));
-    }
+    use proverb_core::chapter13::tree::{app, bound, lam, nat, var};
 
     #[test]
     fn dependent_tuple_proofs_participate_in_occurrence_and_binding() {
