@@ -5,10 +5,7 @@ use crate::chapter13::{Fixture, new_store, terms};
 use std::path::PathBuf;
 
 fn corpus() -> PathBuf {
-    match std::env::var_os("CORPUS") {
-        Some(d) => d.into(),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13"),
-    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
 #[test]

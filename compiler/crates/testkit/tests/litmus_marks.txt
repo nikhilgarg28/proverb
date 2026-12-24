@@ -220,9 +220,23 @@ gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
+gen-recursion/address-grows.reject.prvb:9 P0237: reported
+gen-recursion/closure-in-generic-function.reject.prvb:9 P0237: not yet: this type
+gen-recursion/declared-type-grows.reject.prvb:6 P0237: reported
+gen-recursion/depth-limit.reject.prvb:27 P0237: reported
+gen-recursion/drop-grows.reject.prvb:11 P0237: reported
+gen-recursion/endless-as-used.reject.prvb:14 P0237: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: reported
+gen-recursion/grows-two-ways.reject.prvb:15 P0237: wrong: reported on line 13
+gen-recursion/grows-whatever-the-caller.reject.prvb:16 P0237: reported
+gen-recursion/implementation-for-all-types-grows.reject.prvb:15 P0237: reported
+gen-recursion/inherited-default-grows.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported
+gen-recursion/part-comes-back.reject.prvb:16 P0237: reported
+gen-recursion/receiver-comes-back.reject.prvb:50 P0237: reported
+gen-recursion/small-types-without-end.reject.prvb:27 P0237: reported
+gen-recursion/type-by-trait-argument-grows.reject.prvb:16 P0237: reported
 gen-trait/bound-equality-contract-variant-2.reject.prvb:14 P0112: reported
 gen-trait/bound-equality-contract-variant-3.reject.prvb:14 P0112: reported
 gen-trait/bound-equality-contract.reject.prvb:14 P0112: reported

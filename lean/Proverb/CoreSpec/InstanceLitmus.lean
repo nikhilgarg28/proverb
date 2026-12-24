@@ -153,10 +153,14 @@ structure Case where
   traits : List TraitDecl := []
   impls : List Impl := []
 
-/-- `Any<|S: Walk| u32>`, `Any<|S| u32>` and `Any<|S: Next| u32>`. -/
+/-- `Any<|S: Walk| u32>` and `Any<|S| u32>`. -/
 def walking : Ty := any1 ["Walk"] u32
 def anything : Ty := any1 [] u32
-def nexting : Ty := any1 ["Next"] u32
+
+/-- `Any<|S| Any<|R| (Keep<(S, R)>, Keep<(S, S)>)>>` -/
+def nested : Ty :=
+  let outer : Ty := .param (anyBinder 1 0)
+  .any [([], false)] [] (any1 [] (.tuple [keep (.tuple [outer, B 0]), keep (.tuple [outer, outer])]))
 
 /-- `fn need<T>() -> u32 { 0 }` -/
 def need : String × Sg × S := fn "need" [tyParam "T"] zero
@@ -226,6 +230,30 @@ def holdsFn : String × Sg × S :=
 def ofFn : String × Sg × S :=
   let F : Ty := .param "F"
   fn "of" [{ name := "F", bounds := ["Of"] }] (go "need" [wrap (.assoc "Of" "Out" [F] [] [.bound F 0 []])])
+/-- `trait Links<A> { fn links<G: Next<Out = A>, F: Next<Out = G>>() -> u32; }`,
+implemented for `u8` at every `A` by a function that calls `next::<F>()`, which
+needs a function at `Wrap<F::Out::Out>`. -/
+def nextIs (name : String) (out : Ty) : TyParam :=
+  { name, bounds := [{ trait := "Next", bindings := [("Out", out)] }] }
+def linksTypes : List TyParam := [nextIs "G" (.param "A"), nextIs "F" (.param "G")]
+def linksTrait : TraitDecl :=
+  { name := "Links", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["A"]
+    members := [("links", { typeParams := linksTypes, params := [], ret := .owned u32 })] }
+def linksImpl : Impl :=
+  { name := "links_u8", typeParams := [tyParam "A"], ty := u8, trait := "Links", args := [.param "A"], witness := star
+    members := [("links", "u8_links")] }
+def linksFn : String × Sg × S :=
+  fn "u8_links" (tyParam "A" :: linksTypes) (go "next" [.param "F"] [.bound (.param "F") 0 []])
+def nextFn : String × Sg × S :=
+  let F : Ty := .param "F"
+  let out := nextOut F (.bound F 0 [])
+  fn "next" [{ name := "F", bounds := ["Next"] }] (go "need" [wrap (nextOut out (.bound out 0 []))])
+
+/-- `impl<T> Of for Wrap<T> { type Out = Keep<T>; }` -/
+def ofWrap : Impl :=
+  { name := "of_wrap", typeParams := [tyParam "T"], ty := wrap T, trait := "Of", witness := star
+    assocTys := [("Out", keep T)] }
+
 def holding (a : Ty) : Ty := .any [([("Holds", [a])], false)] [] u32
 def holdsEv (a : Ty) : Ev := .impl "holds_u8" [a] [] []
 
@@ -359,7 +387,18 @@ def cases : List Case := [
     tooDeep := some "of" },
   { name := "a member's own type whose bound gives a type 127 deep", lowered := false
     traits := [ofTrait, holdsTrait], impls := [holdsImpl], fns := [need, holdsFn, ofFn]
-    deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) }]
+    deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) },
+  { name := "a member's own type whose associated type is another one of its types"
+    traits := [linksTrait], impls := [linksImpl], fns := [need, linksFn, nextFn]
+    deep := some (0, 127, hide "v" (.any [([("Links", [K])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
+    tooDeep := some "next" },
+  { name := "a trait value whose hidden type has an associated type with a drop that grows"
+    traits := [ofTrait], impls := [ofWrap]
+    fns := [closedFn "f" [tyParam "T"] (hide "v" (any1 ["Of"] u32) (wrap T) [.impl "of_wrap" [T] [] []] zero),
+      closedDrop "f" [keep T]]
+    main := go "f" [u8], tooDeep := some "f" },
+  { name := "a trait value inside another, whose hidden types differ"
+    fns := [keepDrop "need" [T], need, endKeep nested] }]
 
 /-- Each case as a program whose `main` returns `u32`. -/
 def program (P : Program) (t : Case) : Program :=
