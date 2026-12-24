@@ -2362,13 +2362,11 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                // The fixture may share a name with std (e.g. slice::first).
+                // std may declare a fn of this name as well
                 let world = &resolved.world;
-                let scope = sigs
-                    .fns
-                    .iter()
-                    .find(|f| f.name == name && !world.in_std(world.file(f.file).module))
-                    .unwrap();
+                let own = |f: &&FnSig| !world.in_std(world.file(f.file).module);
+                let mut own = sigs.fns.iter().filter(own);
+                let scope = own.find(|f| f.name == name).unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =

@@ -57,6 +57,8 @@ pub mod option;
 
 pub mod perm;
 
+pub mod proof;
+
 pub mod result;
 
 #[path = "array/array.prvb"]
