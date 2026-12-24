@@ -3,48 +3,66 @@
 //! that a field no path writes keeps its value and what is known of it.
 
 use proverb_core::chapter13 as c;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// The written parts of each local, none below another: a part is the
-/// fields from the local down to it, none for all of the local.
 #[derive(Clone, Default)]
-pub(super) struct Writes(BTreeMap<String, Vec<Vec<String>>>);
+pub(super) struct Writes {
+    /// The locals written as a whole.
+    whole: BTreeSet<String>,
+    /// The locals a field is written of, with the paths to those fields,
+    /// none below another. A local may be in `whole` too.
+    fields: BTreeMap<String, Vec<Vec<String>>>,
+}
+
+/// The path to all of a local.
+pub(super) const WHOLE: &[Vec<String>] = &[vec![]];
 
 impl Writes {
     /// All of the local `x` is written.
     pub fn whole(&mut self, x: String) {
-        self.0.insert(x, vec![vec![]]);
+        self.whole.insert(x);
     }
 
     /// The place `p` is written, a part of the local `x`: a write below a
     /// field, into an element or a variant's payload, writes the field.
     pub fn place(&mut self, x: String, p: &c::Place) {
-        self.part(x, fields(p));
+        let path = fields(p);
+        if path.is_empty() {
+            self.whole(x);
+        } else {
+            self.field(x, path);
+        }
     }
 
-    fn part(&mut self, x: String, part: Vec<String>) {
-        let parts = self.0.entry(x).or_default();
-        if !parts.iter().any(|q| part.starts_with(q)) {
-            parts.retain(|q| !q.starts_with(&part));
-            parts.push(part);
+    fn field(&mut self, x: String, path: Vec<String>) {
+        let paths = self.fields.entry(x).or_default();
+        if !paths.iter().any(|q| path.starts_with(q)) {
+            paths.retain(|q| !q.starts_with(&path));
+            paths.push(path);
         }
     }
 
     pub fn extend(&mut self, other: &Writes) {
-        for (x, parts) in &other.0 {
-            for part in parts {
-                self.part(x.clone(), part.clone());
+        self.whole.extend(other.whole.iter().cloned());
+        for (x, paths) in &other.fields {
+            for path in paths {
+                self.field(x.clone(), path.clone());
             }
         }
     }
 
     pub fn contains(&self, x: &str) -> bool {
-        self.0.contains_key(x)
+        self.whole.contains(x) || self.fields.contains_key(x)
     }
 
-    /// The written parts of the local `x`.
-    pub fn parts(&self, x: &str) -> &[Vec<String>] {
-        self.0.get(x).map_or(&[], |parts| parts)
+    /// The paths to what is written of the local `x`: [`WHOLE`] where that
+    /// is all of it.
+    pub fn paths(&self, x: &str) -> &[Vec<String>] {
+        if self.whole.contains(x) {
+            WHOLE
+        } else {
+            self.fields.get(x).map_or(&[], |paths| paths)
+        }
     }
 }
 

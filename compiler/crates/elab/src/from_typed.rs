@@ -9919,12 +9919,11 @@ impl<'a> Body<'a> {
     ) -> Vec<c::Listed> {
         let mut out = vec![];
         for x in xs {
-            let all = [vec![]];
-            let parts = match written.parts(x) {
-                [_, ..] if !self.seg.flow.whole.contains(x) => &all,
-                parts => parts,
+            let paths = match written.paths(x) {
+                [_, ..] if !self.seg.flow.whole.contains(x) => writes::WHOLE,
+                paths => paths,
             };
-            for fields in parts {
+            for fields in paths {
                 let named = if fields.is_empty() { head(x) } else { None };
                 out.push(c::Listed {
                     place: x.clone(),
