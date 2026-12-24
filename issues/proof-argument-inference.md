@@ -3,8 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0088
-- **Rules:** `logic.call.infer`, `logic.call.infer.proposition`,
-  `logic.call.infer.agree`
+- **Rules:** `logic.call.infer`, `logic.call.infer.proposition`, `logic.call.infer.agree`
 
 RFC 0088 states that the type and logical parameters of a logic call can be
 found by matching proof arguments' propositions, and does it in type checking,
