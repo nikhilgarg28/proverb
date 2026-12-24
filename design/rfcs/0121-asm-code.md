@@ -572,11 +572,12 @@ exist then.
 
 **What it showed about proof search.**
 
-- Each instruction adds the facts of its contract, flags included. When this was tried, the
-  search stopped at 32 facts and 32 unknowns, which a loop of 13 instructions reached. It has 64 of
-  each today. The RFC raises both to 96, and the inequalities that it may keep from 256 to 4096. Checking an empty program with `std` took the same
-  time with either limit. In straight-line code with the higher limits, 50 pairs of a load and an
-  addition from one slice took 0.6 seconds, 100 took 2 and 200 took 8.
+- Each instruction adds the facts of its contract, flags included. When this was tried, the search
+  stopped at 32 facts and 32 unknowns, which a loop of 13 instructions reached. It has 64 of each
+  today. The RFC raises both to 96, and the inequalities that it may keep from 256 to 4096. Checking
+  an empty program with `std` took the same time with either limit. In straight-line code with the
+  higher limits, 50 pairs of a load and an addition from one slice took 0.6 seconds, 100 took 2 and
+  200 took 8.
 - After a loop's round, today's search has forgotten facts about parts of a struct that the round
   never wrote. Every struct has this, and with one place for each register most asm code would.
 - A conditional jump gives an implication about the flags, so a proof that needs the compared
