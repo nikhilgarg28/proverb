@@ -10,20 +10,10 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 
-use super::search;
-
 /// The proposition `t`, as a logical type.
 #[cfg(test)]
 pub(super) fn prop(st: &mut proverb_store::terms::Store, t: &c::TmTree) -> c::LogicalTy {
-    search::prop(c::tree::id(st, t))
-}
-
-/// A closed `goal` by computation ([`search::by_compute`]).
-pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
-    let st = &mut c::new_store();
-    let goal = c::tree::id(st, goal);
-    let proof = search::by_compute(st, goal)?;
-    Some(c::tree::tree(st, proof))
+    super::search::prop(c::tree::id(st, t))
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
