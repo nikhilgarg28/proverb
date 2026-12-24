@@ -97,6 +97,7 @@ fn tuples(root: &Path) -> Result<String, String> {
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
          use std::logical::{PartialEquiv, Equiv, ExactEquiv, TotalOrder, ModelOf, sym};\n\
          use std::option::Option;\n\
+         use std::proof::Goal;\n\
          \n\
          // `&&` taken apart and put together. The laws below name each part\n\
          // with these: a `_` for each would read every fact before it.\n\
@@ -335,31 +336,20 @@ fn tuple_impls(n: usize) -> String {
     };
     // the laws (`gen.std.logical.laws`): open the relation on each side,
     // then each component's own law
-    let open = |pairs: &[(&str, &str)]| -> String {
-        pairs
-            .iter()
-            .map(|(x, y)| {
-                format!(
-                    "        rewrite ({x} == {y}) => unfold!(<Self as PartialEquiv>::equiv({x}, {y}));\n"
-                )
-            })
-            .collect()
-    };
+    let by_search =
+        "        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))\n";
+    let open = |x: &str, y: &str| format!("unfold!(<Self as PartialEquiv>::equiv({x}, {y}))");
     // the first `k` components of `x` and `y`, each equal
     let chain = |x: &str, y: &str, k: usize| {
         let terms: Vec<_> = (0..k).map(|i| format!("{x}.{i} == {y}.{i}")).collect();
         terms.join(" && ")
     };
-    // `h : x == y` opened, as `{h}{n}`: in a block of its own, so that its
-    // `rewrite` ends with it
+    // `h : x == y` opened, as `{h}{n}`
     let opened = |h: &str, x: &str, y: &str| {
-        if n == 0 {
-            return open(&[(x, y)]);
-        }
         format!(
-            "        let {h}{n}: @({}) = {{\n{}            {h}\n        }};\n",
-            chain(x, y, n),
-            open(&[(x, y)])
+            "        let {h}_open: @({}) = {h};\n        let {h}{n}: @({}) = {h}_open;\n",
+            open(x, y),
+            chain(x, y, n)
         )
     };
     // `{h}{n}` as a fact `{h}_{i}` for each component
@@ -384,10 +374,10 @@ fn tuple_impls(n: usize) -> String {
     // `known`. Those facts end with their block: the last step, which
     // closes the relation, reads only what it needs.
     let whole = |known: &[(&str, &str, &str)], x: &str, y: &str, law: &dyn Fn(usize) -> String| {
-        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
         if n == 0 {
-            return format!("{out}{}        _\n", open(&[(x, y)]));
+            return by_search.to_string();
         }
+        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
         out.push_str(&format!("        let r: @({}) = {{\n", chain(x, y, n)));
         out.extend(known.iter().map(|(h, x, y)| parts(h, x, y)));
         for i in 0..n {
@@ -404,7 +394,10 @@ fn tuple_impls(n: usize) -> String {
                 chain(x, y, k + 1)
             ));
         }
-        out + &format!("        r{n}\n        }};\n{}        r\n", open(&[(x, y)]))
+        out + &format!(
+            "        r{n}\n        }};\n        prove!({}) by r\n",
+            open(x, y)
+        )
     };
     let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
         format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
@@ -461,7 +454,7 @@ fn tuple_impls(n: usize) -> String {
         exact_head = head("ExactEquiv", "ExactEquiv"),
         refl_body = refl,
         exact_body = if n == 0 {
-            format!("{}        _\n", open(&[("a", "b")]))
+            by_search.to_string()
         } else {
             // each component's law, then the tuple of the components, which
             // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)

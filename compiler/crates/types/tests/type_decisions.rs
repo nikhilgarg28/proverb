@@ -21,9 +21,10 @@ fn components_and_declaration_identity_control_comparisons() {
     assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == b }").contains("P0206"));
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
+        use std::proof::Goal;
         struct S {}
         impl PartialEquiv for ModelOf<S> {
-            logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ }
+            logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() }
         }
         impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
         fn f(a: S, b: S) -> bool { a == b }";
@@ -71,8 +72,9 @@ fn slice_methods_are_found_by_their_element() {
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
-        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ } }
-        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); _ } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); _ } }
+        use std::proof::Goal;
+        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
+        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
         trait Eligible {}
         struct Yes {} struct Other {} struct No {}
         impl Eligible for Yes {} impl Eligible for Other {}
