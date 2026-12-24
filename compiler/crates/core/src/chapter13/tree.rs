@@ -8,7 +8,9 @@ use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
+use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
+use std::collections::BTreeSet;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -520,6 +522,16 @@ impl Tm {
         }
     }
 
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        self.any_const(&mut |name| {
+            names.insert(name);
+            false
+        });
+        names
+    }
+
     /// Whether `found` holds of a constant the term names, at any depth,
     /// the types its shapes are made of included. Stops at the first.
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
@@ -800,7 +812,9 @@ pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     super::kernel::lower_under(&mut st, names, t)
 }
 
-/// [`lower_under`] with no binder in scope.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower_under(&[], t)
+/// The kernel term of the closed tree `t`, as [`lower_under`] reads it.
+pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed(&mut st, t)
 }

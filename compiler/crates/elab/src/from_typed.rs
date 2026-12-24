@@ -1953,8 +1953,8 @@ fn elaborate_with_reads(
             let LogicDef {
                 ty, value, opaque, ..
             } = def;
-            let lower = |t: &c::TmTree| {
-                c::tree::lower_closed(t).or_else(|_| {
+            let lower = |t: &SharedTm| {
+                t.lowered().or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
                 })
             };
@@ -1963,9 +1963,9 @@ fn elaborate_with_reads(
                 return unsupported(d.node, "a recursive logic fn");
             }
             let definition = proverb_core::proof_kernel::Definition {
-                r#type: lower(&ty)?.into(),
+                r#type: lower(&ty)?,
                 name,
-                value: value.into(),
+                value,
                 opaque_body: opaque,
             };
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
@@ -2422,8 +2422,8 @@ fn elaborate_with_reads(
             Ok(Elaborated::Definitions(vec![
                 proverb_core::proof_kernel::Definition {
                     name,
-                    r#type: lower(&ty)?.into(),
-                    value: lower(&value)?.into(),
+                    r#type: lower(&ty)?,
+                    value: lower(&value)?,
                     opaque_body: true,
                 },
             ]))
@@ -2968,8 +2968,8 @@ pub(crate) fn elaborate_program_over(
                 };
                 p.definitions.push(proverb_core::proof_kernel::Definition {
                     name: restate::name(&path),
-                    r#type: lower(&adapter.0)?.into(),
-                    value: lower(&adapter.1)?.into(),
+                    r#type: lower(&adapter.0)?,
+                    value: lower(&adapter.1)?,
                     opaque_body: true,
                 });
             }
@@ -3254,8 +3254,8 @@ fn fill_definitions(
         items.push(order::Item::new([d.name.as_str()], uses));
     }
     for d in &pending {
-        let mut uses = holes::constants(&d.def.ty);
-        uses.extend(holes::constants(&d.def.value));
+        let mut uses = d.def.ty.constants();
+        uses.extend(d.def.value.constants());
         items.push(order::Item::new([d.name.as_str()], uses));
     }
     let impls: Vec<&c::Impl> = p.impls.iter().collect();
@@ -3469,7 +3469,7 @@ fn fill_value(
     st: &mut Store,
     sources: &Sources,
     pending: &Pending,
-) -> R<c::TmTree> {
+) -> R<c::terms::TmId> {
     let Pending {
         name,
         file,
@@ -3477,9 +3477,10 @@ fn fill_value(
         def,
     } = pending;
     let node = def.holes.first().map(|h| h.node).unwrap_or(*decl);
-    let value = c::tree::id(st, &def.value);
+    let value = (def.value.intern(st)).expect("a built term fits the store");
+    let value = c::terms::TmId(value);
     let unfilled = match holes::fill(k.view(), st, value, &def.parameters) {
-        Ok(v) => return Ok(c::tree::tree(st, v)),
+        Ok(v) => return Ok(v),
         Err(unfilled) => unfilled,
     };
     match unfilled {
@@ -3519,7 +3520,7 @@ fn admit_filled(
     sources: &Sources,
     inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
     pending: &Pending,
-    value: c::TmTree,
+    value: c::terms::TmId,
 ) -> R<Vec<proverb_core::proof_kernel::Definition>> {
     let mut made = vec![];
     let Pending {
@@ -3530,25 +3531,24 @@ fn admit_filled(
     } = pending;
     let (file, decl) = (*file, *decl);
     let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-    let lower = |t: &c::TmTree| {
-        c::tree::lower_closed(t)
-            .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
-    };
+    let refused = |_| unsupported(node, "a logic fn the proof checker does not represent");
+    let lower = |t: &c::TmTree| c::tree::lower_closed(t).or_else(refused);
+    let value = c::kernel::lower_closed(st, value).or_else(refused)?;
     if let Some(shape) = &def.fuel {
         // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
         // (`logic.fn.total`).
-        let functional = lower(&value)?;
+        let functional = value;
         let mut defs = vec![proverb_core::proof_kernel::Definition {
             name: fuel::body_name(name),
-            r#type: lower(&fuel::body_type(shape))?.into(),
-            value: functional.clone().into(),
+            r#type: lower(&fuel::body_type(shape))?,
+            value: functional.clone(),
             opaque_body: false,
         }];
         for f in fuel::definitions(name, shape) {
             defs.push(proverb_core::proof_kernel::Definition {
                 name: f.name,
-                r#type: lower(&f.ty)?.into(),
-                value: lower(&f.value)?.into(),
+                r#type: lower(&f.ty)?,
+                value: lower(&f.value)?,
                 opaque_body: false,
             });
         }
@@ -3568,8 +3568,8 @@ fn admit_filled(
                 for t in theorems {
                     let d = proverb_core::proof_kernel::Definition {
                         name: t.name,
-                        r#type: lower(&t.ty)?.into(),
-                        value: lower(&t.value)?.into(),
+                        r#type: lower(&t.ty)?,
+                        value: lower(&t.value)?,
                         opaque_body: false,
                     };
                     if k.admit_definition(st, d.clone()).is_err() {
@@ -3590,8 +3590,8 @@ fn admit_filled(
                         .map(|(n, ty, v)| {
                             let d = proverb_core::proof_kernel::Definition {
                                 name: n,
-                                r#type: c::tree::lower_closed(&ty).ok()?.into(),
-                                value: c::tree::lower_closed(&v).ok()?.into(),
+                                r#type: c::tree::lower_closed(&ty).ok()?,
+                                value: c::tree::lower_closed(&v).ok()?,
                                 opaque_body: false,
                             };
                             k.admit_definition(st, d.clone()).ok()?;
@@ -3618,8 +3618,8 @@ fn admit_filled(
         return Ok(made);
     }
     let d = proverb_core::proof_kernel::Definition {
-        r#type: lower(&def.ty)?.into(),
-        value: lower(&value)?.into(),
+        r#type: def.ty.lowered().or_else(refused)?,
+        value,
         name: name.clone(),
         opaque_body: def.opaque,
     };
@@ -3925,8 +3925,8 @@ fn logical_cycles(
         defs.push((d.name.as_str(), sites.get(&d.name).copied(), used));
     }
     for d in pending {
-        let mut used = holes::constants(&d.def.ty);
-        used.extend(holes::constants(&d.def.value));
+        let mut used = d.def.ty.constants();
+        used.extend(d.def.value.constants());
         defs.push((d.name.as_str(), Some((d.file, d.node)), used));
     }
     let first_proposition = defs.len();
@@ -4053,7 +4053,7 @@ fn readable(st: &Store, p: &c::Program, name: &str) -> String {
     let member = short(name);
     for i in p.impls.iter() {
         let witness = c::tree::tree(st, i.witness);
-        if holes::constants(&witness).contains(name) {
+        if witness.constants().contains(name) {
             // the type's paths without their modules
             let ty = shorten_paths(&c::print::ty(st, &i.ty));
             return format!("<{ty} as {}>::{member}", short(&i.r#trait));

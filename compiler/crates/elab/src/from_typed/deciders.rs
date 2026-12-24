@@ -213,8 +213,8 @@ mod tests {
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
                     name: name.into(),
-                    r#type: lower(&ty).into(),
-                    value: lower(&value).into(),
+                    r#type: lower(&ty),
+                    value: lower(&value),
                     opaque_body: false,
                 });
         }

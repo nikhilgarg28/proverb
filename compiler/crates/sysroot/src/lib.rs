@@ -23,7 +23,6 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
-use proverb_core::shared::Tree;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};

@@ -22,6 +22,7 @@ use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
+use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7067,8 +7068,8 @@ impl Types<'_> {
         Ok(super::LogicDef {
             proof_sites,
             adapter,
-            ty: ty.into(),
-            value: value.into(),
+            ty: SharedTm::packed(ty),
+            value: SharedTm::packed(value),
             holes,
             fuel,
             elided: with_body && f.body.is_none(),

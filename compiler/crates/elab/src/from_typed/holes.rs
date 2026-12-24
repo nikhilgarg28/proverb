@@ -563,7 +563,7 @@ impl Pattern {
             false
         });
         let names: Vec<_> = names.into_inner().into_iter().map(|x| (x, any())).collect();
-        c::tree::lower_closed(&t.fill(&holes).subst(&names))
+        c::tree::lower_under(&[], &t.fill(&holes).subst(&names))
             .ok()
             .map(Pattern)
     }
@@ -597,14 +597,4 @@ impl Pattern {
         }
         go(&self.0, t)
     }
-}
-
-/// The constants `t` names.
-pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
-    let mut out = std::collections::BTreeSet::new();
-    t.any_const(&mut |name| {
-        out.insert(name);
-        false
-    });
-    out
 }

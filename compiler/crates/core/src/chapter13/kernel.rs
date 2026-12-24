@@ -21,6 +21,7 @@ use super::{
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{AdmissionReuse, Certified, CheckedLogicEnv, Definition, Term, stored};
 use crate::runtime_model;
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
@@ -5424,21 +5425,26 @@ impl<'p> Kernel<'p> {
     }
 }
 
-/// The kernel term of the type or value `t` of a definition, as a tree.
-pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
-    lower_under(st, &[], t)
+/// The kernel term of the type or value `t` of a definition.
+pub fn lower_closed(st: &mut Store, t: Tm) -> Result<SharedTerm, String> {
+    let t = lower_in(st, &[], t)?;
+    Ok(SharedTerm::alone(st, t).expect("a lowered term is a kernel term"))
 }
 
 /// A term under binders named `names`, outermost first, as a tree: a
 /// variable named by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
+    let t = lower_in(st, names, t)?;
+    Ok(tree(st, t))
+}
+
+fn lower_in(st: &mut Store, names: &[String], t: Tm) -> Result<Id, String> {
     let scope = Scope {
         inds: &LayeredVec::new(),
         l: &[],
         names,
     };
-    let id = lower_id(st, &scope, &mut Memo::default(), t)?;
-    Ok(tree(st, id))
+    lower_id(st, &scope, &mut Memo::default(), t)
 }
 
 /// A lowered term as a tree.

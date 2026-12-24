@@ -571,9 +571,10 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             })
             .collect();
         let key = format!("{:?}", m.ty.subst_types(&sigma));
-        let members: Vec<String> = c::terms::constants(st, m.witness)
+        let members: Vec<String> = c::terms::constants(st, m.witness.0)
             .into_iter()
             .filter(|n| n.contains("::"))
+            .map(str::to_owned)
             .collect();
         let relations: Vec<String> = if m.r#trait == trait_of(PARTIAL) {
             members

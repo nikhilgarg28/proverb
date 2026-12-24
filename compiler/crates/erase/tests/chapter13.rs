@@ -782,8 +782,8 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
     for name in ["alias", "expected"] {
         p.definitions.push(Definition {
             name: name.into(),
-            r#type: term("Bool").into(),
-            value: term("Bool.true").into(),
+            r#type: term("Bool"),
+            value: term("Bool.true"),
             opaque_body: false,
         });
     }
@@ -799,7 +799,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         ("alias", 1),
         ("Bool.true", 0),
     ] {
-        p.definitions[1].value = term(value).into();
+        p.definitions[1].value = term(value);
         let mut input = p.clone().after(c::prelude());
         let mut clean = input.clone();
         let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);

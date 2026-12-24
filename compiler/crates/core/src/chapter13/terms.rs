@@ -1213,14 +1213,22 @@ fn bound_below_in(st: &Store, id: Id, n: u32, d: u32) -> bool {
     }
 }
 
-/// The names of the constants `t` mentions.
-pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
+/// The names of the constants the term `t` mentions. Each stored node is
+/// read once, however often the term repeats it.
+pub fn constants(st: &Store, t: Id) -> std::collections::BTreeSet<&str> {
     let mut out = std::collections::BTreeSet::new();
-    st.visit(t.0, &|_| false, &mut |_, n| {
-        if n.tag == tag::CONSTANT {
-            out.insert(st.name(Sym(n.ops[0])).to_string());
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![t];
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
         }
-    });
+        let n = st.node(id);
+        if n.tag == tag::CONSTANT {
+            out.insert(st.name(Sym(n.ops[0])));
+        }
+        st.children(id, &mut |c| todo.push(c));
+    }
     out
 }
 
@@ -1392,7 +1400,7 @@ impl<'de> serde::Deserialize<'de> for TmId {
 impl<T: Tree + serde::Serialize> serde::Serialize for Shared<T> {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            let id = lent(|st| (**self).intern(st));
+            let id = lent(|st| self.intern(st));
             return ser.serialize_u32(id.map_err(serde::ser::Error::custom)?.0);
         }
         (**self).serialize(ser)
