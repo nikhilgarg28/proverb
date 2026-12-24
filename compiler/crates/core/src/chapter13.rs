@@ -808,16 +808,13 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) pin q gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`; the place `q` of the result
-    /// stays held by `&` until the exit call moves it
-    /// (`core.check.enter.pinned`).
+    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
+    /// `Scope::enter` call for the hold `x`.
     Enter {
         v: String,
         f: Target,
         x: String,
         key: String,
-        pin: Place,
         facts: Vec<String>,
         rest: Box<Stmt>,
     },
@@ -1869,6 +1866,7 @@ pub mod ids;
 pub mod kernel;
 pub mod lower;
 pub mod mentions;
+mod names;
 pub mod print;
 pub mod terms;
 pub mod tree;

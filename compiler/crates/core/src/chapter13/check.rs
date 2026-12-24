@@ -21,7 +21,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::kernel::{Inst, Kernel, field_name, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -1350,14 +1350,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The fields `names` of a struct value as arguments for the sibling
     /// names its field types mention.
     fn siblings<'n>(&mut self, t: &Tm, names: impl IntoIterator<Item = &'n String>) -> Inst {
-        Inst {
-            types: vec![],
-            terms: names
-                .into_iter()
-                .map(|f| (f.clone(), self.k.part(self.st, t, &RProj::Field(f.clone()))))
-                .collect(),
-            params: vec![],
-        }
+        let parts = names.into_iter().map(|f| {
+            let part = self.k.part(self.st, t, &RProj::Field(f.clone()));
+            (f, part)
+        });
+        Inst::fields(parts)
     }
 
     /// `PlaceOk`.
@@ -1416,7 +1413,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                                 let named: Vec<&String> = fs
                                     .iter()
                                     .map(|e| &e.0)
-                                    .filter(|g| u.mentions(self.st, g))
+                                    .filter(|g| u.mentions(self.st, &field_name(g)))
                                     .collect();
                                 let sib = self.siblings(&w, named);
                                 Ok((
@@ -2745,9 +2742,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Err(no_sig(&f.callee));
                 }
                 let s = if k.scope_exit(self.st, &f.callee) {
-                    // `RValOk.exitCall`: `f(&x, move q)`, or `copy q` where
-                    // its type is `Copy`, for the hold `x` whose pinned
-                    // place is `q`.
+                    // `RValOk.exitCall`: `f(&x, o)` for the hold `x` a scope
+                    // was entered through, whichever permission `o` is.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
@@ -2755,48 +2751,42 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         | Arg::Mut {
                             p: Place::Loc { x },
                         },
-                        Arg::Val {
-                            o: Operand::Move { p: q } | Operand::Copy { p: q },
-                        },
+                        Arg::Val { .. },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold and the pinned place"
+                            "exit is called with &x for the hold and a permission by value"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
-                    let (rq, _, _) = self.place(&s, q)?;
                     need!(
-                        h.entered
-                            && h.pinned.as_ref() == Some(&rq)
-                            && h.exit_fn.as_ref() == Some(f),
+                        h.entered && !h.exited && h.exit_fn.as_ref() == Some(f),
                         Rule::CheckEnterPinned,
-                        "the place is not the one pinned to this hold, or the function is not its exit"
+                        "no scope is entered through this hold, or the function is not its exit"
                     );
                     let exclusive = h.own.is_some();
                     let Some(l) = s.lookup(x) else {
                         fail!(Rule::Ctx, "no local {x}")
                     };
                     let ty = l.ty.clone();
-                    let mut unpinned = s;
+                    let mut exiting = s;
                     // What an exclusive scope lent may have been written
                     // meanwhile.
                     if exclusive {
-                        unpinned = self.rewritten(unpinned, x, &ty)?.0;
+                        exiting = self.rewritten(exiting, x, &ty)?.0;
                     }
-                    // Only this call may move the pinned place. Its signature
-                    // and logical obligations still check like any other call.
-                    for h in unpinned.holds.iter_mut() {
+                    // The entry ends with this call, which is checked like
+                    // any other: that gives the permission its type.
+                    for h in exiting.holds.iter_mut() {
                         if h.name == *x {
-                            h.pinned = None;
                             h.own = None;
                             h.exited = true;
                         }
                     }
-                    unpinned
+                    exiting
                 } else {
                     s
                 };
@@ -2889,11 +2879,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for (f, t) in lf {
                     let t = match lookup(&fs, f.as_str()) {
                         Some(Ty::Logical { ty: a }) => {
-                            let inst = Inst {
-                                types: vec![],
-                                terms: values.clone(),
-                                params: vec![],
-                            };
+                            let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                             let want = k.subst(self.st, &inst, a);
                             self.term_here(&s, t, &want)?
                         }
@@ -2903,11 +2889,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     lf_filled.push((f.clone(), t));
                 }
                 let lf = &lf_filled;
-                let inst = Inst {
-                    types: vec![],
-                    terms: values.clone(),
-                    params: vec![],
-                };
+                let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                 for (e, t) in rf.iter().zip(&types) {
                     let Some(u) = lookup(&fs, e.0.as_str()) else {
                         continue;
@@ -3068,7 +3050,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             e
                         }
                     };
-                    inst.terms.push((f.clone(), v));
+                    inst.terms.push((field_name(f), v));
                 }
                 need!(
                     remaining.next().is_none(),
@@ -3228,7 +3210,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             !h.entered || h.exited,
             Rule::CheckEnterPinned,
-            "the pinned permission has not been passed to exit"
+            "the scope entered through the hold has not been exited"
         );
         need!(
             !s.holds_on(x),
@@ -3424,7 +3406,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mentioned = self
                     .k
                     .fields_of(self.st, &t)
-                    .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(self.st, f)));
+                    .is_some_and(|fs| fs.iter().any(|(_, u)| u.mentions(self.st, &field_name(f))));
                 if mentioned {
                     Ok(true)
                 } else {
@@ -3704,10 +3686,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         for (name, _, c) in &fields {
             if let Content::Whole(t) = c {
-                inst.terms.push((name.clone(), *t));
+                inst.terms.push((field_name(name), *t));
             } else {
                 need!(
-                    !declared.mentions(self.st, name),
+                    !declared.mentions(self.st, &field_name(name)),
                     Rule::CheckConstruct,
                     "a field needed by the logical initializer is not whole"
                 );
@@ -3920,11 +3902,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         _ => fail!(Rule::CheckPack, "the field {} is not whole", e.0),
                     }
                 }
-                let inst = Inst {
-                    types: vec![],
-                    terms: values.clone(),
-                    params: vec![],
-                };
+                let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                 // A field put saves the permission's actual type. At pack,
                 // compare it at the final sibling values with the same
                 // logical conversion as a put into a permission local.
@@ -4626,7 +4604,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 f,
                 x,
                 key,
-                pin,
                 facts,
                 rest,
             } => {
@@ -4719,30 +4696,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
                 let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
-                let (pinned, _, _) = self.place(&s1, pin)?;
-                need!(
-                    pinned.root == Root::Loc(v.clone()),
-                    Rule::CheckEnter,
-                    "the pinned place is not a part of the result"
-                );
-                // A pinned field leaves the result open, so the exit call
-                // can move it out without opening a held place.
-                match pinned.path.as_slice() {
-                    [] => {}
-                    [RProj::Field(_)] => {
-                        let Some(fs) = k.fields_of(self.st, &r) else {
-                            fail!(Rule::CheckEnter, "the result has no fields")
-                        };
-                        self.unsealed(&r, OPENED_SEALED)?;
-                        let w = var(self.st, v);
-                        let opened = self.opened_whole(&w, &r, &fs);
-                        s1 = s1.set_content(v, opened);
-                    }
-                    _ => fail!(
-                        Rule::CheckEnter,
-                        "the pinned place is the result or one of its fields"
-                    ),
-                }
                 let key_tm = var(self.st, key);
                 let Some(target) = k.exit_of(f, key_tm) else {
                     fail!(Rule::CheckEnterPinned, "the implementation names no exit")
@@ -4750,7 +4703,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
-                        h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
                         h.own = exclusive.then(|| own.clone());
                     }
@@ -7852,6 +7804,7 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
+    super::names::none_reserved(&functions, p)?;
     let p = &*super::any::prepare_types(&functions, st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
