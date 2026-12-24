@@ -70,9 +70,11 @@ fn begin_exit<; k: Nat>(x: &mut bool, p: Pin) -> (result: val bool);
 
 fn main(x: &mut bool) -> (result: val bool) {
     hold held = &mut x;
-    enter tag := begin(&held) -> (key) pin tag.1;
+    enter tag := begin(&held) -> (key);
+    unpack tag;
     hold inner = &mut held;
-    enter again := begin(&inner) -> (key2) pin again.1;
+    enter again := begin(&inner) -> (key2);
+    unpack again;
     var out2: bool;
     out2 := begin_exit<; key2>(&mut inner, move again.1);
     release inner;

@@ -4935,7 +4935,7 @@ impl<'a> Emit<'a> {
             inside: self.ty(at, types.1)?,
             held,
             key,
-            pin: self.declare(at, "held", held, false),
+            pin: self.declare(at, "_", held, false),
             parts,
         })
     }

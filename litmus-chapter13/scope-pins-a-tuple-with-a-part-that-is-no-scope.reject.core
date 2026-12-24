@@ -72,6 +72,8 @@ fn other_exit<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
 fn consume<; k: Nat>(x: &bool, p: Pin) -> (result: val bool; done: Bool);
 
+fn issue() -> (result: val Pin);
+
 fn scoped<T: Scope>() -> (result: val bool);
 
 fn main(x: bool) -> (result: val bool) {
