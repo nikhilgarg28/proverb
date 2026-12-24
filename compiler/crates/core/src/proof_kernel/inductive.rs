@@ -376,15 +376,6 @@ fn at_params(name: &str, params: u32, depth: u32) -> Term {
 }
 
 impl Kernel {
-    /// Test the names introduced by a successfully admitted block,
-    /// including recursors generated for nested occurrences.
-    pub(super) fn block_names_overlap(&self, i: &Inductive, taken: impl Fn(&str) -> bool) -> bool {
-        taken(&i.name)
-            || i.ctors.iter().any(|c| taken(&c.name))
-            || taken(&format!("{}.rec", i.name))
-            || (1..self.inductives[&i.name].blocks()).any(|k| taken(&format!("{}.rec_{k}", i.name)))
-    }
-
     fn name_taken(&self, n: &str) -> bool {
         self.definitions.contains_key(n)
             || self.checked_defs.contains_key(n)
@@ -518,19 +509,6 @@ impl Kernel {
         self.inductives.remove(&i.name);
         for c in &i.ctors {
             self.ctor_of.remove(&c.name);
-        }
-    }
-
-    /// Take `i` as `from` admitted it, a kernel whose store this one's
-    /// extends.
-    pub(super) fn restore_inductive(&mut self, from: &Kernel, i: &Inductive) {
-        let (admitted, ty) = (&from.inductives[&i.name], from.inductive_types[&i.name]);
-        self.types_reach = self.types_reach.max(ty.reach());
-        self.inductive_types.insert(i.name.clone(), ty);
-        self.inductives.insert(i.name.clone(), admitted.clone());
-        for c in &i.ctors {
-            self.ctor_of
-                .insert(c.name.clone(), from.ctor_of[&c.name].clone());
         }
     }
 

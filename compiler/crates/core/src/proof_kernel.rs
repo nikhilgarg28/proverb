@@ -2734,85 +2734,6 @@ impl CheckedLogicEnv {
         }
     }
 
-    /// Extend a matched library in its original store lineage. Client
-    /// inductives precede reservations and *all* definitions, but for those
-    /// that follow one. Do not expose even a cached reduction from the
-    /// later environment here.
-    pub(crate) fn extend_library_types<'a>(
-        &self,
-        st: &mut Store,
-        added: impl Iterator<Item = &'a Inductive>,
-        reserved: impl Iterator<Item = &'a String>,
-    ) -> std::result::Result<Self, (Option<String>, String)> {
-        // Only a library made entirely of prechecked rows can restore
-        // the name table without a new definition admission pass.
-        assert_eq!(self.kernel.checked_defs.len(), self.definitions.len());
-        let mut next = Self {
-            kernel: self.inductive_kernel(),
-            inductives: self.inductives.clone(),
-            following: Arc::default(),
-            definitions: Arc::default(),
-            reserved: Arc::default(),
-            complete: 0,
-            telescope: Context::default(),
-        };
-        let late = || self.following.values().flatten();
-        for &i in late() {
-            next.kernel.withdraw_inductive(&self.inductives[i]);
-        }
-        Arc::make_mut(&mut next.inductives).extend(added.cloned());
-        next.following = following(&next.inductives);
-        next.with_store(st, |env| {
-            env.own();
-            let added = env.inductives.iter().skip(self.inductives.len());
-            for i in added.filter(|i| i.after.is_none()) {
-                env.kernel.admit_inductive(i)?;
-            }
-            Ok::<(), String>(())
-        })
-        .map_err(|why| (None, why))?;
-        next.reserve(reserved);
-        // Only the inductive namespace has grown. Preserve the first
-        // conflicting definition in declaration order, including generated
-        // recursors and constructors. No term decoding is needed.
-        let taken = |name: &str| self.kernel.checked_defs.contains_key(name);
-        if next
-            .inductives
-            .iter()
-            .skip(self.inductives.len())
-            .any(|i| i.after.is_none() && next.kernel.block_names_overlap(i, taken))
-        {
-            for d in self.definitions.iter() {
-                if next.kernel.inductive_of(d.name()).is_some() {
-                    return Err((
-                        Some(d.name().to_owned()),
-                        format!("duplicate logical definition {}", d.name()),
-                    ));
-                }
-            }
-        }
-        next.definitions = self.definitions.clone();
-        next.kernel.checked_defs = self.kernel.checked_defs.clone();
-        for &i in late() {
-            (next.kernel).restore_inductive(&self.kernel, &self.inductives[i]);
-        }
-        // Those that follow a library definition, in the library's order.
-        let clients = next.inductives.iter().skip(self.inductives.len());
-        if (clients.filter_map(|i| i.after.as_deref())).any(taken) {
-            next.with_store(st, |env| {
-                for d in self.definitions.iter() {
-                    let after = env.following.get(d.name()).into_iter().flatten();
-                    for &i in after.filter(|&&i| i >= self.inductives.len()) {
-                        env.kernel.admit_inductive(&env.inductives[i])?;
-                    }
-                }
-                Ok::<(), String>(())
-            })
-            .map_err(|why| (None, why))?;
-        }
-        Ok(next)
-    }
-
     pub(crate) fn admit_checked_shared(&mut self, definition: DefinitionRef) -> Result<()> {
         self.own();
         self.kernel.admit_checked(definition.clone())?;
@@ -4613,9 +4534,9 @@ mod store_tests {
             ctors: vec![],
             after: None,
         };
-        let mut child = env
-            .extend_library_types(&mut st, [&added].into_iter(), std::iter::empty())
-            .unwrap();
+        let name = added.name.clone();
+        let mut child = env.fork();
+        (child.with_store(&mut st, |child| child.declare([added]))).unwrap();
         assert!(Arc::ptr_eq(
             &env.kernel.checked_defs,
             &child.kernel.checked_defs
@@ -4626,60 +4547,10 @@ mod store_tests {
             let certificate = child.check(c("Color"), Term::Sort { level: 1 }).unwrap();
             assert!(!certificate.belongs_to(&env));
             assert!(certificate.belongs_to(&child.fork()));
-            child.reserve([&added.name]);
+            child.reserve([&name]);
             assert!(!certificate.belongs_to(child));
         });
         assert!(!env.kernel.inductives.contains_key("Color"));
-    }
-
-    /// What follows a definition of the library is admitted once the
-    /// library is, and nothing that precedes every definition names it.
-    #[test]
-    fn a_client_proposition_follows_a_library_definition() {
-        let claim = Definition {
-            name: "claim".into(),
-            r#type: Term::Sort { level: 0 },
-            value: c("True").into(),
-            opaque_body: false,
-        };
-        // `prop <name>() { Arm => { <holds> } }`
-        let prop = |name: &str, holds: &str, after: Option<&str>| Inductive {
-            name: name.into(),
-            params: 0,
-            r#type: Term::Sort { level: 0 },
-            ctors: vec![Ctor {
-                name: format!("{name}.Arm"),
-                r#type: Term::Pi {
-                    domain: Box::new(c(holds)),
-                    body: Box::new(c(name)),
-                },
-            }],
-            after: after.map(str::to_owned),
-        };
-        let mut st = Store::new();
-        let known = prop("Known", "claim", Some("claim"));
-        let mut library = CheckedLogicEnv::with_inductives_in(&mut st, [&known], vec![]).unwrap();
-        library.with_store(&mut st, |env| {
-            env.admit_checked(claim).unwrap();
-            env.admit_following().unwrap();
-        });
-        let mut extend = |added: &[Inductive]| {
-            library.extend_library_types(&mut st, added.iter(), std::iter::empty())
-        };
-        let late = [
-            prop("Late", "Known", Some("claim")),
-            prop("Early", "True", None),
-        ];
-        let mut client = extend(&late).ok().unwrap();
-        client.all_inductives_admitted().unwrap();
-        for holds in ["claim", "Known"] {
-            assert!(extend(&[prop("Early", holds, None)]).is_err());
-        }
-        client.with_store(&mut st, |env| {
-            for name in ["Known", "Late", "Early"] {
-                env.check(c(name), Term::Sort { level: 0 }).unwrap();
-            }
-        });
     }
 
     /// An environment admitted in a library's store checks in stores
