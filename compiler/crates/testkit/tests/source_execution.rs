@@ -552,6 +552,11 @@ fn first_code(source: &str) -> String {
 }
 
 #[test]
+fn a_trait_s_logic_fn_takes_the_snapshot_of_a_struct_or_enum() {
+    assert_source_returns_42(include_str!("source-runs/law-over-snapshot.prvb"));
+}
+
+#[test]
 fn array_fills_store_the_value_in_every_element() {
     assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
 }
