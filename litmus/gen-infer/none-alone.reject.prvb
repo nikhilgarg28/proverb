@@ -1,0 +1,11 @@
+//~ question: Is a variable rejected if it only ever holds `None`, so that nothing says which `Option` it is?
+//~ spec: gen.infer.known
+//~ rfc: 0139
+
+fn main() -> u32 {
+    let nothing = None; //~ error[P0334]: its type is `Option<_>`, and nothing says the rest
+    match nothing {
+        Some(_) => 1,
+        None => 0,
+    }
+}

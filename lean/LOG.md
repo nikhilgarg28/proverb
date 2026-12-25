@@ -1760,3 +1760,8 @@ use.
   (`issues/lean-unfinished-judgements.md`), what the compiler's kernel
   denies, and what Core decides without the kernel, such as moves, borrows
   and permissions.
+- `cargo xtask diff-programs` does the same for each single-file example
+  program that checks: its own declarations and judgements, after std's. The
+  800 programs have 32,404 judgements, and Lean accepts all of them.
+- A judgement's `let`s are inlined from the outside in, and shared parts stay
+  shared. Otherwise a chain of sums doubles with each one.

@@ -13,6 +13,7 @@
 //! them is written with names again.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::field_names;
 use proverb_core::chapter13::terms::{
     ShapeView, Terms, View, instantiate, map_children, mk, shape_bound_below, shift_shape,
     unshift_shape,
@@ -287,7 +288,7 @@ impl Logic<'_, '_> {
                 continue;
             };
             let shape = self.st.shape_view(of);
-            if matches!(shape, ShapeView::Record { .. } | ShapeView::Enum { .. })
+            if matches!(shape, ShapeView::Record { .. } | ShapeView::Named { .. })
                 && let Some(field) = self.projection(l, s, *f)
                 && let field = instantiate(self.st, field, value)
                 && let Some(part) = parts.iter().find(|part| occurs(self.st, field, **part))
@@ -376,7 +377,7 @@ impl Logic<'_, '_> {
     /// The struct that `t` is a value of, where the term says it.
     fn struct_of(&mut self, l: &Context, inner: &mut Inner, t: Tm) -> Option<Shape> {
         let s = self.shape_of(l, inner, t)?;
-        matches!(self.st.shape_view(s), ShapeView::Record { .. }).then_some(s)
+        field_names(self.k.snaps(), self.st, s).map(|_| s)
     }
 
     /// The struct or enum that `t` is a value of, where the term says it.
@@ -426,11 +427,8 @@ impl Logic<'_, '_> {
         }
     }
 
-    fn fields_of(&self, s: Shape) -> Option<Vec<(Sym, Shape)>> {
-        match self.st.shape_view(s) {
-            ShapeView::Record { fields, .. } => Some(self.st.parts_items(fields)),
-            _ => None,
-        }
+    fn fields_of(&mut self, s: Shape) -> Option<Vec<(Sym, Shape)>> {
+        self.k.types().fields_of(self.st, s)
     }
 
     /// The shape of field `i`, outside the binders of the fields before it.

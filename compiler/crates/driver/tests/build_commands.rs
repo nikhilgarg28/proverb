@@ -9997,6 +9997,46 @@ fn main() {{}}
     }
 }
 
+/// The array's length is declared again by the implementation, at another
+/// place than in the spec.
+#[test]
+fn an_implementation_restates_a_logic_member_of_an_array_impl() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"array_member\"\n");
+    let source = r#"
+spec mod sized {
+    use std::logical::{length, ModelOf};
+    pub trait Size {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+}
+impl mod sized {
+    fn helper() -> u32 { 42 }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat { length(v) }
+    }
+}
+fn main() -> u32 { 42 }
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        source.replace("-> Nat { length(v) }", "-> bool { true }"),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("error[P0251]"),
+        "{}",
+        text(&out)
+    );
+}
+
 // `const.use`: logical code reads a run-time constant as its value.
 #[test]
 fn contracts_name_run_time_constants() {

@@ -129,7 +129,7 @@ fn write_sources(
 }
 
 /// Every `.prvb` file in a directory.
-fn programs(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+pub fn programs(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {

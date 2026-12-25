@@ -10,50 +10,26 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DRIVER = ROOT / "compiler/target/debug/proverb"
-source = (HERE / "array.prvb").read_text()
+api = "".join((HERE / "api.prvb").read_text().split())
 spec = (ROOT / "spec/array.md").read_text()
-declared = "\n".join(re.findall(r"^```\n(.*?)^```", spec, re.M | re.S))
 
-
-def signatures(text):
-    """Keep inherent methods with their receiver, including multiline impls."""
-    for block in re.findall(r"^(?:pub fn |pub trait |impl<).*?^}", text, re.M | re.S):
-        header, body = block.split("{\n", 1)
-        if block.startswith("pub fn"):
-            yield header.rstrip()
-        elif block.startswith("pub trait"):
-            yield block
-        else:
-            methods = []
-            for method in re.finditer(r"^    pub (?:logic )?fn ", body, re.M):
-                # The match in a postcondition also has braces.
-                depth = 0
-                for i in range(method.end(), len(body)):
-                    if body[i] == "{" and depth == 0:
-                        methods.append(body[method.start():i].rstrip())
-                        break
-                    depth += (body[i] == "(") - (body[i] == ")")
-                else:
-                    sys.exit("missing array method body")
-            if methods:
-                yield header + "{\n" + "\n\n".join(methods) + "\n}"
-
-
-implemented = "\n".join(signatures(source))
-if not declared or declared.split() != implemented.split():
-    sys.exit("spec/array.md and std::array signatures differ")
+# Each signature the chapter quotes is the library's.
+for quoted in re.findall(r"^```\n(.*?)^```", spec, re.M | re.S):
+    for signature in re.split(r"\n\n+|^impl.*\{\n|\n\}$", quoted, flags=re.M):
+        if "".join(signature.split()) not in api:
+            sys.exit(f"spec/array.md quotes a signature std::array does not have:\n{signature}")
 
 decision = re.compile(r"^pub trait CheckIndex:.*?^}", re.M | re.S)
 contract = decision.findall((ROOT / "spec/index.md").read_text())
-library = decision.findall((ROOT / "std/slice/slice.prvb").read_text())
+library = decision.findall((ROOT / "std/slice/api.prvb").read_text())
 if len(contract) != 1 or "".join(contract).split() != "".join(library).split():
     sys.exit("CheckIndex signature differs from spec/index.md")
 
 
 # The keyed slice projections are implemented in the lifetime module.
-projection = re.compile(r"^pub fn (?:project_index|project_range|split_first_or_empty_ref_mut)<.*?(?=\n(?:\n|\{))", re.M | re.S)
+projection = re.compile(r"^pub fn (?:project_index|project_range|split_first_or_empty_ref_mut)<.*?(?=;?\n(?:\n|\{|$))", re.M | re.S)
 expected = projection.findall((ROOT / "spec/lifetime-projections.md").read_text())
-actual = projection.findall((ROOT / "std/lifetime.prvb").read_text())
+actual = projection.findall((ROOT / "std/lifetime/api.prvb").read_text())
 if len(expected) != 3 or sorted(s.split() for s in expected) != sorted(s.split() for s in actual):
     sys.exit("keyed projection signatures differ from spec/lifetime-projections.md")
 
@@ -271,7 +247,7 @@ fn bad(s: &mut [u32]) {
     # silently drop that work. Perturb each implementation in isolation.
     alternate = tmp / "std"
     shutil.copytree(ROOT / "std", alternate, ignore=shutil.ignore_patterns("target"))
-    module = alternate / "slice/slice.prvb"
+    module = alternate / "slice/body.prvb"
     original = module.read_text()
     slots = list(re.finditer(r"let slot = &(?:mut )?self\.project_element\(i\);", original))
     for match, receiver in zip(slots, ["&[u32]", "&mut [u32]", "&[u32; 1]", "&mut [u32; 1]"], strict=True):
