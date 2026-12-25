@@ -1,5 +1,6 @@
 // What the step `search` finds, one way of reasoning at a time.
-use std::logical::{len, List, ModelOf};
+use std::logical::{len, length, modify, read_at, List, ModelOf};
+use std::marker::{Copy, Logical};
 use std::proof::Goal;
 
 #[derive(Logical, Copy)]
@@ -527,4 +528,94 @@ fn empty_holds(s: Slot) needs(@(s === Slot::Empty)) {
 
 fn full_holds(s: Slot, n: u32) needs(@(s === Slot::Holds(n))) {
     let _some: @(in_slot(s) === n) = prove!(_) by |g: Goal| g.search(names!(in_slot));
+}
+
+// A `let` name and its value are one value, in a fact and in the goal.
+logic fn named_list(
+    ys: List<Nat>,
+    f: Nat -> Nat,
+    j: Nat,
+    a: @(j < length(ys)),
+    third: @(read_at(ys, j, a) === 3),
+    size: @(f(length(ys)) === 3),
+) -> @(read_at(ys, j, a) === 3 && f(length(ys)) + 1 === 4) {
+    let xs = ys;
+    let n = length(xs);
+    let b: @(j < length(xs)) = _;
+    let there: @(read_at(xs, j, b) === 3) = prove!(_) by |g: Goal| g.search(names!());
+    let _size: @(f(n) + 1 === 4) = prove!(_) by |g: Goal| g.search(names!());
+    _
+}
+
+// The element at an equal index is the same, and what an element equals
+// takes its place in a call.
+logic fn same_index(
+    ys: List<Nat>,
+    j: Nat,
+    a: @(j < length(ys)),
+    eq: @(read_at(ys, j, a) === 3),
+) -> @(forall |k: Nat| forall |b: @(k < length(ys))| k === j ==> read_at(ys, k, b) === 3) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn element_in_a_call<A: Logical + Copy, B: Logical + Copy>(
+    f: A -> B,
+    xs: List<A>,
+    ys: List<A>,
+    zs: List<A>,
+    j: Nat,
+    a: @(j < length(xs)),
+    b: @(j < length(ys)),
+    c: @(j < length(zs)),
+    same: @(read_at(xs, j, a) === read_at(ys, j, b)),
+    known: @(f(read_at(ys, j, b)) === f(read_at(zs, j, c))),
+) -> @(f(read_at(xs, j, a)) === f(read_at(zs, j, c))) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A loop that replaced what each element of `old` before `i` stands for, and
+// now writes `v` at `i`. The element that a fact speaks of only once it is
+// known to be in range is not compared before that.
+trait Replace {
+    logic fn of(n: Nat) -> Nat;
+}
+
+logic fn one_more<A: Logical + Copy, R: Replace>(
+    xs: List<A>,
+    old: List<A>,
+    m: A -> Nat,
+    i: Nat,
+    v: A,
+    j: Nat,
+    in_xs: @(i < length(xs)),
+    in_old: @(i < length(old)),
+    done: @(
+        forall |j: Nat|
+            forall |a: @(j < length(xs))|
+                j < i
+                    ==> forall |b: @(j < length(old))|
+                        m(read_at(xs, j, a)) === R::of(m(read_at(old, j, b)))
+    ),
+    rest: @(
+        forall |j: Nat|
+            forall |a: @(j < length(xs))|
+                i <= j
+                    ==> forall |b: @(j < length(old))|
+                        m(read_at(xs, j, a)) === m(read_at(old, j, b))
+    ),
+    new: @(m(v) === R::of(m(read_at(xs, i, in_xs)))),
+    a: @(j < length(modify(xs, i, |_old: A| v))),
+    b: @(j < length(xs)),
+    c: @(j < length(old)),
+    before: @(j < i + 1),
+    wrote: @(
+        read_at(modify(xs, i, |_old: A| v), j, a)
+            === if decide!(j === i) {
+                v
+            } else {
+                read_at(xs, j, b)
+            }
+    ),
+) -> @(m(read_at(modify(xs, i, |_old: A| v), j, a)) === R::of(m(read_at(old, j, c)))) {
+    prove!(_) by |g: Goal| g.search(names!())
 }
