@@ -1,7 +1,8 @@
 # Accept RFC 0140, asm code in the core?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0140 on a decision card, 2026-12-25
 - **Blocks:** landing the core step of the build of RFCs 0121 and 0130
 - **Rules:** `core.asm.syntax`, `core.asm.block`, `core.asm.code`, `core.asm.labels`, `core.asm.jump`, `core.asm.exact`, `core.asm.select`
 
@@ -33,3 +34,5 @@ what the model checks.
 A second reader checked the repairs against the model and the step that erases proofs. Nothing serious
 was left. One repair was wrong, on what a write inside a matched payload ends, and five sentences were
 less exact than the code. All are corrected. Both reviews were reading only.
+
+The owner accepted the RFC on a decision card.

@@ -1,7 +1,7 @@
 # 140. Proposed: asm code in the core (RFC 0140)
 
-**Every rule in this chapter is proposed by [RFC 0140](../design/rfcs/0140-asm-code-in-the-core.md)
-and binds only when the owner accepts it.** [Chapter 121](121-proposed-asm-code.md) says what asm
+**Every rule in this chapter is from [RFC 0140](../design/rfcs/0140-asm-code-in-the-core.md), which
+the owner accepted on 2026-12-25. It is not implemented on main yet.** [Chapter 121](121-proposed-asm-code.md) says what asm
 code means in source. This chapter says what the core of [chapter 13](13-core.md) writes for it and
 what its checker requires. The revisions at the end say what changes in chapters 13 and 14.
 
