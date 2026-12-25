@@ -1,6 +1,6 @@
 # RFC 0136: Tuples of places that carry proofs
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/facts-about-borrowed-captures.md
 - **Supersedes:** none
 
@@ -10,8 +10,9 @@ A tuple of borrowed places may carry proofs about those places: `(&xs, &i, h)`
 may be passed where `&(xs: [u32], i: usize, @(i < xs.len()))` is taken. A
 tuple built by value can do this already (RFC 0081). This adds one form of
 argument to Core, checked by the rule that Core has for tuples by value, and
-nothing trusted. Accepting it authorizes the change to the Lean model, Core,
-the type checker and elaboration. No part of it is built, and none of
+nothing trusted. The owner accepted it on 2026-12-25
+([record](../decisions/tuples-of-places-carry-proofs.md)), which authorizes the
+change to the Lean model, Core, the type checker and elaboration. No part of it is built, and none of
 the examples has run with the outcome given here.
 
 ## Motivation
@@ -143,7 +144,6 @@ fact has to be an argument.
 
 ## Unresolved questions
 
-- **Whether to accept it.** Recommended. The change to the Lean model comes
-  first, then Core, then the type checker and elaboration, then facts in
-  closures' lists. It is done when this RFC's examples and those of RFC 0123
-  about facts have the outcomes given.
+None. The change to the Lean model comes first, then Core, then the type
+checker and elaboration, then facts in closures' lists. It is done when this
+RFC's examples and those of RFC 0123 about facts have the outcomes given.

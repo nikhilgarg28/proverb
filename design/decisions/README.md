@@ -322,6 +322,7 @@ when it is out of date.
 | [Try's view is `ModelOf<Self> -> ModelOf<Branch<..>>`; logic reads values as models, no snapshot constructors](try-view-over-models.md) (superseded by [each-type-states-what-try-proves](each-type-states-what-try-proves.md) (the `view` member only)) | 2026-12-14 01:10Z | ch18, ch05 | D80 |
 | [Tuple comparison impls written in std for a fixed arity range; no per-build generation (RFC 0064)](tuple-comparisons-written-in-std.md) | 2026-12-12 07:05Z | std | D62 |
 | [Std tuple `partial_cmp` impls carry written proofs; **search not extended**; keep search simple and fast](tuple-partial-cmp-written-proofs.md) | 2026-12-13 17:34Z | search, std | D78 |
+| [A tuple of borrowed places may carry proofs about them](tuples-of-places-carry-proofs.md) | 2026-12-25 | values.place.tuple, core.check.place-tuple | — |
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
 | [Proofs know the size and alignment of every type without type parameters, computed from its fields; field order and offsets stay unknown without a `repr` (reverses [D150](default-layout-opaque.md) for size and alignment)](type-sizes-are-computed-in-proofs.md) | 2026-12-23 09:30Z | `mach.value`, `mach.value.size` | — |
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |

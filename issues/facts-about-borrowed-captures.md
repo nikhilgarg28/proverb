@@ -1,7 +1,8 @@
 # How does a fact about a borrowed value reach a closure's body?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [RFC 0136](../design/rfcs/0136-places-with-proofs.md), accepted 2026-12-25
 - **Blocks:** facts in a closure's list that are about something the closure borrows, such as `@(i < xs.len())` with `&xs`
 - **Rules:** `values.place.tuple`, `core.check.call`, `fn.capture.fact`
 
@@ -26,3 +27,7 @@ a tuple carry proofs about its places, as
 ### 2026-12-25, raised
 
 Found while building RFC 0123.
+
+### 2026-12-25, accepted
+
+The owner took option 1.

@@ -1,7 +1,7 @@
 # 136. Proposed: tuples of places that carry proofs (RFC 0136)
 
 **This chapter is from [RFC 0136](../design/rfcs/0136-places-with-proofs.md),
-proposed 2026-12-25.** It adds to `values.place.tuple` of
+accepted 2026-12-25 and not yet built.** It adds to `values.place.tuple` of
 [chapter 3](03-values-and-places.md) and to the arguments of `core.check.call`
 in [chapter 13](13-core.md).
 
