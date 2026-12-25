@@ -1067,3 +1067,36 @@ impl Store for Types<'_> {
         }
     }
 }
+
+/// What an [`Interner`] leaves out where it is written and needs to go on
+/// making types, with those it has keeping their numbers.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Resume {
+    lists: Vec<List>,
+    settled: Vec<bool>,
+}
+
+impl Interner {
+    pub(crate) fn to_resume(&self) -> Resume {
+        let mut lists: Vec<_> = self.list_map.values().copied().collect();
+        lists.sort_unstable_by_key(|l| (l.start, l.len));
+        Resume {
+            lists,
+            settled: self.settled.clone(),
+        }
+    }
+
+    /// Go on in an interner that was read back. `None` when `resume` is not
+    /// of this one.
+    pub(crate) fn resume(&mut self, resume: Resume) -> Option<()> {
+        self.settled = resume.settled;
+        self.map = self.kinds.iter().copied().zip(0..).collect();
+        for list in resume.lists {
+            let start = list.start as usize;
+            let end = start.checked_add(list.len as usize)?;
+            self.list_map
+                .insert(self.lists.get(start..end)?.to_vec(), list);
+        }
+        Some(())
+    }
+}
