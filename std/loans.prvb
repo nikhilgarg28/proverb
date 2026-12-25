@@ -1,0 +1,124 @@
+// What an allocator written in Proverb has lent (`mem.alloc.ledger`): the
+// spec. The bodies are in loans_impl.prvb.
+//
+// The allocator holds the whole record, a map from a loan's serial number
+// to the loan. Each receipt holds the entry of its own loan. The two always
+// agree and no entry is held twice, so memory comes back once, whole, and
+// to the allocator that lent it. All of it is erased.
+
+use foundation::bytes::ne_decide;
+use foundation::logical::{Nat, funext, sym, trans};
+use foundation::marker::{Copy, Logical, Phantom};
+use foundation::option::Option;
+use foundation::perm::{Asset, Charter, Share};
+use foundation::typed::{Loc, eq_decide};
+use std::heap::Span;
+
+// The allocator's part: nothing, the map of all it has out, or a clash.
+#[derive(Logical, Copy)]
+pub enum Book {
+    Nothing,
+    Whole(Nat -> Option<Span>),
+    Bad,
+}
+
+// A receipt's part at one serial number: nothing, the loan, or a clash.
+#[derive(Logical, Copy)]
+pub enum Entry {
+    Nothing,
+    Is(Span),
+    Bad,
+}
+
+// The ledger's stakes.
+#[derive(Logical, Copy)]
+pub struct Loans {
+    book: Book,
+    entry: Nat -> Entry,
+}
+
+// The loans that are out, by serial number.
+#[derive(Logical, Copy)]
+pub struct Out {
+    pub at: Nat -> Option<Span>,
+}
+
+impl Charter for Loans {
+    logic fn empty() -> Loans;
+
+    logic fn join(x: Loans, y: Loans) -> Loans;
+
+    logic fn valid(x: Loans) -> Prop;
+
+    logic fn comm(x: Loans, y: Loans) -> @(Self::join(x, y) === Self::join(y, x));
+
+    logic fn assoc(x: Loans, y: Loans, z: Loans) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    );
+
+    logic fn unit(x: Loans) -> @(Self::join(x, Self::empty()) === x);
+
+    logic fn valid_part(x: Loans, y: Loans, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    );
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
+// Nothing is out.
+pub logic fn none() -> Out;
+
+pub logic fn none_at(out: Out, i: Nat, e: @(out === none())) -> @((out.at)(i) === Option::None);
+
+// The allocator's side of the ledger `k`: the record of everything it has
+// out.
+#[derive(Phantom)]
+pub struct Ledger<k: Asset<Loans>, out: Out> {
+    ..,
+}
+
+// The other side: loan `i` of the ledger `k` is `len` bytes from `at` on, in
+// a block aligned to `align`. A receipt holds it.
+#[derive(Phantom, !Discard)]
+pub struct Lent<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat> {
+    ..,
+}
+
+// A new ledger, with nothing lent.
+#[attr(Erase)]
+pub fn open() -> (k: Asset<Loans>, out: Out, book: Ledger<k, out>) gives(@(out === none()));
+
+impl<k: Asset<Loans>, out: Out> Ledger<k, out> {
+    // Enter a loan under the number `i`, which nothing out has.
+    #[attr(Erase)]
+    pub fn lend<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(
+        self,
+        free: @((out.at)(i) === Option::None),
+        add: @((next.at)(i) === Option::Some(Span { at: at, len: len, align: align })),
+        keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+    ) -> (book: Ledger<k, next>, entry: Lent<k, i, at, len, align>);
+
+    // Loan `i` comes back, and is what the book says. `next` says what
+    // becomes of its number.
+    #[attr(Erase)]
+    pub fn settle<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(
+        self,
+        entry: Lent<k, i, at, len, align>,
+        keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+    ) -> (book: Ledger<k, next>)
+        gives(@((out.at)(i) === Option::Some(Span { at: at, len: len, align: align })));
+}
+
+// An entry whose book nobody has, so that nobody takes it back.
+#[attr(Erase)]
+pub fn unclaimed<at: Loc, len: Nat, align: Nat>() -> (
+    k: Asset<Loans>,
+    i: Nat,
+    entry: Lent<k, i, at, len, align>,
+);
+
+// Ends such an entry, or any other: its loan never comes back.
+#[attr(Erase)]
+pub fn abandon<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat>(
+    entry: Lent<k, i, at, len, align>,
+);

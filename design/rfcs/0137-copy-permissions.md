@@ -153,7 +153,7 @@ example changes its outcome.
 | Trust model and Lean model | Nothing new is trusted. `trusted.roots` reads "nothing else creates one, except as a copy". In the model, `std`'s `Abort` is declared `Copy` and the primitive `abort` takes it by value. |
 | RFC 0123 (accepted) | `[Abort]` in a closure's list is a copy that the closure owns, so the closure can be stored. |
 | RFC 0133 (draft) | A stored closure that aborts or allocates no longer needs anything lent at each call. One that reads through a `Ref` still needs `&Alive<k>`. |
-| RFC 0090, RFC 0128 (accepted, not merged) | `System` takes `Heap`, and `acquire` takes `Globals`. An allocator is still lent as `&mut A`: it is not a root. |
+| RFC 0090, RFC 0128 (accepted) | `System` takes `Heap`, and `acquire` takes `Globals`. An allocator is still lent as `&mut A`: it is not a root. |
 | Later roots | A root that a later RFC adds says whether it is `Copy`. For the right to start threads the owner has the name `Spawn` in mind, and it would be. |
 
 ## Alternatives
