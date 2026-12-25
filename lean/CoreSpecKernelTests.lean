@@ -156,6 +156,27 @@ def main : IO UInt32 := do
       (match Erase.link sample with | .ok ir => good (IRRun.run ir) | .error _ => false) do
     IO.println "FAIL nested shared tuple execution"
     bad := bad + 1
+  -- A proof between two places takes no place of its own: `t.2` is `b`.
+  let proved : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 0) (.bound 0))), .bool] [1]
+  let provedArg := Arg.group [loc "a", loc "b"] [0,0,2] [[apps (c "Eq.refl" [1]) [boolTy, c "Bool.false"]]]
+  let third : S := .var "r" .bool <|
+    .assign (loc "r") (.call { callee := .fn "last" } [.shr (loc "g")] [] [] []) <| .ret (.copy (loc "r")) []
+  let provedSample : Program :=
+    { sample with
+      fns := [("main", entry), ("nested", { nestedRead with params := [("g", .shr, proved)] }),
+        ("last", { nestedRead with params := [("g", .shr, proved)] })]
+      bodies := [("main",
+          .var "a" .bool <| .var "b" .bool <| .var "r" .bool <|
+          .assign (loc "a") (.use (.const (.bool false))) <|
+          .assign (loc "b") (.use (.const (.bool true))) <|
+          .assign (loc "r") (.call { callee := .fn "nested" } [provedArg] [] [] []) <|
+          .ret (.copy (loc "r")) []),
+        ("nested", third), ("last", .ret (.copy (.field (loc "g") "2")) [])] }
+  if let .error e := provedSample.check then IO.println s!"places with a proof: {e.rule}"
+  unless provedSample.check.isOk && good (Run.run provedSample "main") &&
+      (match Erase.link provedSample with | .ok ir => good (IRRun.run ir) | .error _ => false) do
+    IO.println "FAIL execution of places with a proof"
+    bad := bad + 1
   let locked : StructDecl := { name := "Locked", fields := [("x", .bool)], sealed := some "app::vault", linear := true }
   let access := oracle { P with structs := locked :: P.structs }
   let canOpen := access.destructible (.named "Locked" [] [] [])
@@ -260,7 +281,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} layout, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ signatureNameCases ++ exclusiveScopeCases ++ clearCases ++ fieldNameCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ dropDefCases ++ listCases ++ propCases ++ lengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
+  for t in staticCases ++ primCases ++ joinCases ++ keepCases ++ dropCases ++ foreignCases ++ scopeCases ++ signatureNameCases ++ exclusiveScopeCases ++ clearCases ++ fieldNameCases ++ consumeCases ++ copyCases ++ permStructCases ++ transportCases ++ erasedPhantomCases ++ bindCases ++ returnedResultCases ++ depTupleCases ++ placeProofCases ++ dropDefCases ++ listCases ++ propCases ++ lengthCases ++ boundCases ++ seqCases ++ replaceCases ++ unionCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -482,7 +503,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + exclusiveScopeCases.length + clearCases.length + fieldNameCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + lengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + exclusiveScopeCases.length + clearCases.length + fieldNameCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + lengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 20
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
@@ -508,4 +529,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + exclusiveScopeCases.length + clearCases.length + fieldNameCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + lengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + exclusiveScopeCases.length + clearCases.length + fieldNameCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + placeProofCases.length + dropDefCases.length + listCases.length + propCases.length + lengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

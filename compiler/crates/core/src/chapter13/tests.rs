@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1042;
+const CORPUS_SIZE: usize = 1052;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1853,10 +1853,17 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
 
 #[test]
 fn shared_tuple_shapes_use_each_leaf_once_in_order() {
+    fn show(g: &super::Grouped<'_, &&str>) -> String {
+        match g {
+            super::Grouped::Leaf(x) => x.to_string(),
+            super::Grouped::Node { parts, .. } => {
+                let parts: Vec<_> = parts.iter().map(show).collect();
+                format!("({})", parts.join(","))
+            }
+        }
+    }
     let group = |shape: &[usize], leaves: &[&str]| {
-        super::group_places(shape, leaves.iter().map(|s| s.to_string()), |xs| {
-            format!("({})", xs.join(","))
-        })
+        super::group_places(shape, &[], leaves.iter()).map(|g| show(&g))
     };
     let leaves = ["a", "b", "a"];
     assert_eq!(

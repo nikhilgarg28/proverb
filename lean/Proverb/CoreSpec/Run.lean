@@ -505,6 +505,23 @@ partial def write (P : Kernel.Program) : Binding → List Cell → M Unit
       write P b (rest.take n)
       rest := rest.drop n
 
+/-- The binding of a shared tuple of places of type `T`: one binding per
+component, that of a proof having no parts. -/
+partial def bindGroup (P : Kernel.Program) (T : Kernel.Ty) : Grouped KTm Binding → M Binding
+  | .leaf b => pure b
+  | .node parts _ => do
+    let T@(.tuple Us _) := normTy P T | stuck "a tuple of places for a parameter not a tuple"
+    let mut parts := parts
+    let mut out := []
+    for U in Us do
+      if U.isLogical then
+        out := out ++ [.parts [] U]
+      else
+        let g :: rest := parts | stuck "invalid shared tuple shape"
+        parts := rest
+        out := out ++ [← bindGroup P U g]
+    pure (.parts out T)
+
 /-- The binding of a parameter for an argument (`core.dyn.steps`, a call):
 a `val` parameter is a fresh block holding the value; `&` and `&mut` bind
 to the argument place's location. -/
@@ -514,12 +531,10 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let l ← alloc cs
     pure (.at l T none)
   | .shr p | .mut p => place P fr p
-  | .group ps shape => do
-    let join := fun (bs : List Binding) => Binding.parts bs (.tuple (bs.map fun
-      | .at _ t _ | .parts _ t => t))
-    let some b := groupPlaces join shape (← ps.mapM (place P fr))
+  | .group ps shape proofs => do
+    let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
       | stuck "invalid shared tuple shape"
-    pure b
+    bindGroup P T g
   | .shrs ps | .muts ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
