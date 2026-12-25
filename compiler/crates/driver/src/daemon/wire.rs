@@ -8,6 +8,8 @@ use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
+#[cfg(jit)]
+use std::sync::Arc;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -191,7 +193,13 @@ impl Reply {
                 to.write_all(b"M")?;
                 let mut bytes = [u8::from(*returns); 9];
                 bytes[1..].copy_from_slice(&whole.entry.to_le_bytes());
-                send_with(to, &bytes, &[whole.text.as_fd(), whole.slots.as_fd()])
+                send_with(to, &bytes, &[whole.text.as_fd(), whole.slots.as_fd()])?;
+                // To the end of the stream.
+                let names = whole.outside.iter();
+                let names: Vec<u8> = names
+                    .flat_map(|name| [name.as_bytes(), b"\0"].concat())
+                    .collect();
+                to.write_all(&names)
             }
         }
     }
@@ -220,8 +228,16 @@ impl Reply {
                 let [text, slots] = receive_with(from, &mut bytes)?;
                 let [returns, entry @ ..] = bytes;
                 let entry = u64::from_le_bytes(entry);
+                let mut names = String::new();
+                from.read_to_string(&mut names)?;
+                let outside = names.split_terminator('\0').map(Arc::from).collect();
                 Some(Self::Ended(Outcome::Enter(Program {
-                    whole: Whole { text, slots, entry },
+                    whole: Whole {
+                        text,
+                        slots,
+                        entry,
+                        outside,
+                    },
                     returns: returns != 0,
                 })))
             }
@@ -289,23 +305,30 @@ mod tests {
     #[cfg(jit)]
     #[test]
     fn a_program_in_memory_arrives_with_its_descriptors() {
-        let (command, daemon) = UnixStream::pair().unwrap();
         let entry = u64::MAX - 7;
         for returns in [true, false] {
+            let (command, daemon) = UnixStream::pair().unwrap();
+            let outside: Vec<Arc<str>> = match returns {
+                true => vec!["abs".into(), "strlen".into()],
+                false => vec![],
+            };
             let (mut text, theirs) = io::pipe().unwrap();
             let (text_fd, slots) = (theirs.into(), File::open("/dev/null").unwrap().into());
             let whole = Whole {
                 text: text_fd,
                 slots,
                 entry,
+                outside: outside.clone(),
             };
             let program = Program { whole, returns };
             Reply::Ended(Outcome::Enter(program)).send(&daemon).unwrap();
+            drop(daemon);
             let got = Reply::receive(&command).unwrap();
             let Some(Reply::Ended(Outcome::Enter(got))) = got else {
                 panic!("{got:?}")
             };
             assert_eq!((got.whole.entry, got.returns), (entry, returns));
+            assert_eq!(got.whole.outside, outside);
             File::from(got.whole.text).write_all(b"x").unwrap();
             let mut byte = [0];
             text.read_exact(&mut byte).unwrap();

@@ -87,19 +87,15 @@ struct Job {
     decl: Decl,
     kind: Kind,
 }
-struct Imports {
-    fputs: Decl,
-    malloc: Decl,
-    aligned_alloc: Decl,
-    free: Decl,
-    external: BTreeMap<usize, Decl>,
-}
 struct Shared<'a> {
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a Declared<Decl>,
-    imports: Option<&'a Imports>,
+    /// The C function that each function without a body calls, if any.
+    imports: &'a HashMap<usize, Decl>,
+    /// Writes a message to `stderr`. A unit reports it to its host instead.
+    fputs: Option<Decl>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
@@ -526,10 +522,16 @@ fn emit_input(
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
     let started = Instant::now();
-    let local_options = Options::default();
+    let mut local_options = Options::default();
     let (p, options, prepared, lazy) = match input {
         Input::Aot(a) => (a.program(), a.options(), Some(a), None),
-        Input::Unit(u, names, report) => (u.program(), &local_options, None, Some((names, report))),
+        Input::Unit(u, names, report) => {
+            if let Some(binding) = u.binding() {
+                let name = u.program().functions[0].name.clone();
+                local_options.bindings.insert(name, binding.clone());
+            }
+            (u.program(), &local_options, None, Some((names, report)))
+        }
     };
     if p.target
         .is_some_and(|t| t != proverb_target::Target::host())
@@ -677,7 +679,11 @@ fn emit_input(
             kind: Kind::Report(0),
         });
     }
-    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+    let imported = |module: &mut ObjectModule,
+                    name: &str,
+                    args: &[ir::Type],
+                    result: Option<ir::Type>|
+     -> Result<Decl> {
         let mut sig = module.make_signature();
         sig.params
             .extend(args.iter().copied().map(ir::AbiParam::new));
@@ -688,49 +694,53 @@ fn emit_input(
             result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
             sret: false,
         };
-        declare(&mut module, name, abi, NativeLinkage::Import)
+        declare(module, name, abi, NativeLinkage::Import)
     };
     use ir::types::{I32, I64, I128};
     let abort = if prepared.is_some() {
-        imported("abort", &[], None)?
+        imported(&mut module, "abort", &[], None)?
     } else {
-        imported("jitter_abort", &[I64], None)?
+        imported(&mut module, "jitter_abort", &[I64], None)?
     };
     let wide_div_rem = if whole.wide {
         Some([
-            imported("__udivti3", &[I128, I128], Some(I128))?,
-            imported("__divti3", &[I128, I128], Some(I128))?,
-            imported("__umodti3", &[I128, I128], Some(I128))?,
-            imported("__modti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__udivti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__divti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__umodti3", &[I128, I128], Some(I128))?,
+            imported(&mut module, "__modti3", &[I128, I128], Some(I128))?,
         ])
     } else {
         None
     };
-    let (imports, stderr, messages) = if prepared.is_some() {
-        let mut imports = Imports {
-            fputs: imported("fputs", &[I64, I64], Some(I32))?,
-            malloc: imported("malloc", &[I64], Some(I64))?,
-            free: imported("free", &[I64], None)?,
-            aligned_alloc: imported("aligned_alloc", &[I64, I64], Some(I64))?,
-            external: BTreeMap::new(),
-        };
-        for &id in &function_ids {
-            let f = &p.functions[id];
-            if defines(id)
-                && f.body.is_none()
-                && let Some(Binding::External(name)) = options.bindings.get(&f.name)
-            {
-                imports.external.insert(
-                    id,
-                    declare(
-                        &mut module,
-                        name,
-                        Abi::c(p, f, layouts)?,
-                        NativeLinkage::Import,
-                    )?,
-                );
-            }
+    let fputs = match prepared {
+        Some(_) => Some(imported(&mut module, "fputs", &[I64, I64], Some(I32))?),
+        None => None,
+    };
+    let mut imports = HashMap::new();
+    for &id in &function_ids {
+        let f = &p.functions[id];
+        if !defines(id) || f.body.is_some() {
+            continue;
         }
+        let decl = match &options.bindings[&f.name] {
+            Binding::AllocU32 => imported(&mut module, "malloc", &[I64], Some(I64))?,
+            Binding::AlignedAlloc => {
+                imported(&mut module, "aligned_alloc", &[I64, I64], Some(I64))?
+            }
+            Binding::Free => imported(&mut module, "free", &[I64], None)?,
+            Binding::InitU32 | Binding::ReadU32 | Binding::TakeU32 => continue,
+            Binding::External(name) => {
+                let name = match lazy {
+                    Some(_) => format!("jitter_outside_{name}"),
+                    None => name.clone(),
+                };
+                let abi = Abi::c(p, f, layouts)?;
+                declare(&mut module, &name, abi, NativeLinkage::Import)?
+            }
+        };
+        imports.insert(id, decl);
+    }
+    let (stderr, messages) = if prepared.is_some() {
         let stderr = module
             .declare_data("stderr", NativeLinkage::Import, false, false)
             .map_err(|e| e.to_string())?;
@@ -750,9 +760,9 @@ fn emit_input(
             module.define_data(id, &data).map_err(|e| e.to_string())?;
             messages.push((id, message.len()));
         }
-        (Some(imports), Some(stderr), messages)
+        (Some(stderr), messages)
     } else {
-        (None, None, Vec::new())
+        (None, Vec::new())
     };
     let mut statics = Declared(Vec::with_capacity(static_ids.len()));
     for index in static_ids {
@@ -850,7 +860,8 @@ fn emit_input(
         type_ids: &whole.type_ids,
         layouts,
         functions: &functions,
-        imports: imports.as_ref(),
+        imports: &imports,
+        fputs,
         abort,
         wide_div_rem,
         messages: &messages,

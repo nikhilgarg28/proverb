@@ -133,6 +133,12 @@ call the isolated image's non-returning `jitter_abort` with an index into
 the backend's diagnostic table. The child reports the index before
 aborting. The driver reconstructs the same stderr message as AOT.
 
+A selected function that the program has no body of is a unit too, which
+holds its binding: it calls the allocator, or the function of the C library
+that an import names. The binding is part of its fingerprint, and its callers
+do not depend on it. A test image offers only the allocator, so there a
+function of the C library selects AOT, as does a function that C can call.
+
 A fixed-size array qualifies when its element qualifies and the shared
 native layout can represent its full size. The local type records its
 length and the local ID of its element. Array literals and repetitions use

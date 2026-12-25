@@ -7,11 +7,12 @@ use crate::timings::Timings;
 use anyhow::{Context, Result};
 use jitter::{
     Client, Function, Initializer, Zeroed,
-    isolate::{Changes, Linked, Whole},
+    isolate::{Changes, Linked, Whole, offers},
 };
 use proverb_backend_cranelift::{self as native, NativeOptions};
 use proverb_codegen::{
-    ImageData, Layouts, Reference, UnitPlan, VerifiedProgram, image_symbol, unit_symbol,
+    Binding, ImageData, Layouts, Options, Reference, UnitPlan, VerifiedProgram, image_symbol,
+    unit_symbol,
 };
 use proverb_erase::chapter13::{LinkedPatch, Revision};
 use std::{
@@ -126,6 +127,7 @@ impl std::error::Error for Unsupported {}
 /// A program for the linker, which looks at each unit when it gets there.
 struct Demanded {
     verified: VerifiedProgram,
+    bindings: Arc<Options>,
     symbols: Arc<Mutex<Symbols>>,
     /// One for each thread that is at work.
     layouts: Mutex<Vec<Layouts>>,
@@ -138,8 +140,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Demanded {
-    fn new(verified: &VerifiedProgram, symbols: &Arc<Mutex<Symbols>>) -> Result<Self> {
+    fn new(
+        verified: &VerifiedProgram,
+        bindings: &Arc<Options>,
+        symbols: &Arc<Mutex<Symbols>>,
+    ) -> Result<Self> {
         Ok(Self {
+            bindings: bindings.clone(),
             verified: verified.clone(),
             symbols: symbols.clone(),
             layouts: Mutex::default(),
@@ -162,11 +169,19 @@ impl jitter::Revision for Demanded {
         let Some(&id) = lock(&self.symbols).functions.ids.get(name) else {
             return Ok(None);
         };
+        let p = self.verified.interface().program();
+        let f = &p.functions[id];
+        let binding = match f.body {
+            Some(_) => None,
+            None => self.bindings.bindings.get(&f.name),
+        };
+        if matches!(binding, Some(Binding::External(symbol)) if !offers(symbol)) {
+            anyhow::bail!(Unsupported::Function(id));
+        }
         let mut layouts = lock(&self.layouts).pop().unwrap_or_default();
-        let unit = UnitPlan::of(&self.verified, id, &mut layouts);
+        let unit = UnitPlan::of(&self.verified, id, binding, &mut layouts);
         lock(&self.layouts).push(layouts);
         let unit = unit.ok_or(Unsupported::Function(id))?;
-        let p = self.verified.interface().program();
         let mut symbols = lock(&self.symbols);
         unit.references(|reference| {
             match reference {
@@ -218,6 +233,7 @@ impl jitter::Codegen for Backend {
 pub(super) struct Last {
     program: Weak<proverb_erase::Program>,
     entry: String,
+    bindings: Arc<Options>,
     result: std::result::Result<Kept, Unsupported>,
 }
 
@@ -242,7 +258,10 @@ impl Last {
                 let mut symbols = lock(&kept.symbols);
                 symbols.functions.follow(
                     &patch.functions,
-                    |id| ir.functions[id].body.is_some(),
+                    |id| {
+                        let f = &ir.functions[id];
+                        f.body.is_some() || self.bindings.bindings.contains_key(&f.name)
+                    },
                     |id| unit_symbol(ir, id),
                     &mut kept.changes.functions,
                 );
@@ -264,6 +283,7 @@ impl Kept {
     fn new(
         (resources, db): (&Resources, Option<&Arc<Database>>),
         verified: &VerifiedProgram,
+        bindings: &Arc<Options>,
         (function, entry): (usize, &str),
         options: &NativeOptions,
         threads: usize,
@@ -275,7 +295,7 @@ impl Kept {
         let mut symbols = Symbols::default();
         symbols.functions.give(function, || entry.to_owned());
         let symbols = Arc::new(Mutex::new(symbols));
-        let program = Demanded::new(verified, &symbols)?;
+        let program = Demanded::new(verified, bindings, &symbols)?;
         let timed = timed(&client, log);
         let linked = Linked::new(&resources.factory, &timed, program, entry, threads)?;
         Ok(Self {
@@ -289,6 +309,7 @@ impl Kept {
     fn update(
         &mut self,
         verified: &VerifiedProgram,
+        bindings: &Arc<Options>,
         threads: usize,
         log: Option<&jitter::Timings>,
     ) -> Result<()> {
@@ -296,7 +317,7 @@ impl Kept {
         if changes.functions.is_empty() && changes.data.is_empty() {
             return Ok(());
         }
-        let program = Demanded::new(verified, &self.symbols)?;
+        let program = Demanded::new(verified, bindings, &self.symbols)?;
         // What the last run compiled may be needed at another address.
         self.client.saved();
         (self.linked).update(&timed(&self.client, log), program, &changes, threads)
@@ -327,13 +348,13 @@ impl Resources {
         }
     }
 
-    /// Link the function in this slot, which starts a program. Returns
-    /// nothing if the program needs more than linked units offer.
+    /// Link the function in this slot, which starts a program with these
+    /// functions from the C library. Returns nothing if the program needs more than linked units offer.
     pub fn link(
         &self,
         db: Option<&Arc<Database>>,
         verified: &VerifiedProgram,
-        function: usize,
+        (function, imports): (usize, &[(String, String)]),
         options: &NativeOptions,
         threads: usize,
         timings: &mut Timings,
@@ -343,16 +364,19 @@ impl Resources {
             return Ok(None);
         }
         let entry = unit_symbol(p, function);
+        let bindings = Arc::new(Options::model_memory().with_imports(imports));
         let log = trace_objects().then(jitter::Timings::default);
         let mut last = lock(&self.last);
         let earlier = last.take().filter(|last| {
-            std::ptr::eq(last.program.as_ptr(), Arc::as_ptr(p)) && last.entry == entry
+            std::ptr::eq(last.program.as_ptr(), Arc::as_ptr(p))
+                && last.entry == entry
+                && last.bindings.bindings == bindings.bindings
         });
         let earlier = match earlier.map(|last| last.result) {
             Some(Err(unsupported)) => Some(Err(unsupported)),
             Some(Ok(mut kept)) if kept.linked.lasts(&self.factory) => {
                 // It may fail for a function that nothing calls any more.
-                let updated = kept.update(verified, threads, log.as_ref());
+                let updated = kept.update(verified, &bindings, threads, log.as_ref());
                 updated.is_ok().then_some(Ok(kept))
             }
             _ => None,
@@ -361,7 +385,8 @@ impl Resources {
             Some(result) => result,
             None => {
                 let entry = (function, &entry[..]);
-                match Kept::new((self, db), verified, entry, options, threads, log.as_ref()) {
+                let (at, log) = ((self, db), log.as_ref());
+                match Kept::new(at, verified, &bindings, entry, options, threads, log) {
                     Ok(kept) => Ok(kept),
                     Err(e) => Err(e.downcast::<Unsupported>()?),
                 }
@@ -398,6 +423,7 @@ impl Resources {
         *last = Some(Last {
             program: Arc::downgrade(p),
             entry,
+            bindings,
             result,
         });
         Ok(program)

@@ -1,7 +1,7 @@
 //! Closed native work items. Numbering is local to an item, in first-use
 //! order. A call or function address imports a name and signature only.
 //! Static operands import an image symbol, including witness tables.
-use super::{Prepared, VerifiedProgram, native_layout};
+use super::{Binding, Prepared, VerifiedProgram, native_layout, validate_binding};
 use proverb_erase::*;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// One function in arenas of its own, with the signatures, types and data
 /// that it refers to.
 #[derive(Debug, PartialEq)]
-pub struct Unit(Program);
+pub struct Unit {
+    program: Program,
+    binding: Option<Binding>,
+}
 
 /// What a function is called wherever its unit is.
 pub fn unit_symbol(p: &Program, id: usize) -> String {
@@ -34,13 +37,18 @@ impl Unit {
 
     /// Local definition first, then imports in first-use order.
     pub fn symbols(&self) -> Vec<String> {
-        (0..self.0.functions.len())
-            .map(|id| unit_symbol(&self.0, id))
+        (0..self.program.functions.len())
+            .map(|id| unit_symbol(&self.program, id))
             .collect()
     }
 
     pub fn program(&self) -> &Program {
-        &self.0
+        &self.program
+    }
+
+    /// What its function is if that has no body.
+    pub fn binding(&self) -> Option<&Binding> {
+        self.binding.as_ref()
     }
 }
 
@@ -57,6 +65,7 @@ pub struct UnitPlan {
 // header and digest to the next revision without pinning old statements.
 struct Recipe {
     header: Program,
+    binding: Option<Binding>,
     relocations: Vec<(usize, usize)>,
     digest: OnceLock<[u8; 32]>,
 }
@@ -146,9 +155,7 @@ impl Plans {
             }
         }
         for id in &patch.functions {
-            if let Some(d) = &mut directory
-                && ir.functions[*id].body.is_some()
-            {
+            if let Some(d) = &mut directory {
                 d.invalidate(*id, &qualified.bodies);
             }
             prior.remove(id);
@@ -199,7 +206,8 @@ impl Plans {
                 });
             }
             reused = false;
-            UnitPlan::localize(&request.source, request.root, request.qualification)
+            let (root, binding) = (request.root, request.binding.clone());
+            UnitPlan::localize(&request.source, root, binding, request.qualification)
         });
         Resolution { slot, reused }
     }
@@ -211,6 +219,7 @@ impl Plans {
 pub struct UnitRequest {
     source: Arc<Program>,
     root: usize,
+    binding: Option<Binding>,
     qualification: Qualification,
     reused_qualification: bool,
     plans: Arc<Plans>,
@@ -374,11 +383,23 @@ impl DataPlan {
     }
 }
 
+/// What a selected function without a body is. An image has no functions but
+/// those of its program and its runtime.
+fn runtime_binding(input: &Prepared<'_>, root: usize) -> Option<Binding> {
+    let f = &input.program().functions[root];
+    let binding = f.body.is_none().then(|| &input.options().bindings[&f.name]);
+    binding.cloned()
+}
+
 fn qualify(
     verified: &VerifiedProgram,
     root: usize,
+    binding: Option<&Binding>,
     layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<(Qualification, bool)> {
+    if let Some(Binding::External(_)) = binding {
+        return None;
+    }
     let p = &verified.program;
     let table = &verified.plans.qualified;
     let old = table
@@ -393,7 +414,7 @@ fn qualify(
         None => {
             // Qualify outside the table lock. All referenced functions
             // still have to be selected and all data checked above.
-            let q = eligible_function(root, p, layouts)?;
+            let q = eligible_function(root, p, binding, layouts)?;
             table.lock().expect("qualifications").insert(root, q, p);
             q
         }
@@ -448,6 +469,8 @@ pub struct UnitCatalog {
     directory: Directory,
     fresh: HashSet<usize>,
     reused: bool,
+    /// Of the selected functions without a body.
+    bindings: HashMap<usize, Binding>,
 }
 
 impl UnitCatalog {
@@ -471,7 +494,8 @@ impl UnitCatalog {
         let mut layouts = native_layout::SelectedLayouts::new();
         let mut fresh = HashSet::new();
         let mut slots = |root| {
-            let (q, hit) = qualify(verified, root, &mut layouts)?;
+            let binding = runtime_binding(input, root);
+            let (q, hit) = qualify(verified, root, binding.as_ref(), &mut layouts)?;
             if !hit {
                 fresh.insert(root);
             }
@@ -508,7 +532,10 @@ impl UnitCatalog {
         };
         directory.data.provision(verified, provision)?;
         *table.lock().expect("unit directory") = Some(directory.clone());
+        let declared = input.selection.declarations.iter();
+        let bindings = declared.filter_map(|&id| Some((id, runtime_binding(input, id)?)));
         Some(Self {
+            bindings: bindings.collect(),
             verified: verified.clone(),
             directory,
             fresh,
@@ -555,6 +582,7 @@ impl UnitCatalog {
         Some(UnitRequest::new(
             &self.verified,
             root,
+            self.bindings.get(&root).cloned(),
             qualification,
             !self.fresh.contains(&root),
         ))
@@ -589,8 +617,9 @@ impl UnitRequest {
         let mut layouts = selected_data(verified, input)?;
         let mut requests = Vec::new();
         for root in input.emitted_functions() {
-            let (qualification, reused) = qualify(verified, root, &mut layouts)?;
-            requests.push(Self::new(verified, root, qualification, reused));
+            let binding = runtime_binding(input, root);
+            let (qualification, reused) = qualify(verified, root, binding.as_ref(), &mut layouts)?;
+            requests.push(Self::new(verified, root, binding, qualification, reused));
         }
         DataPlan::new(input, layouts)?.provision(verified, provision)?;
         Some(requests)
@@ -599,10 +628,12 @@ impl UnitRequest {
     fn new(
         verified: &VerifiedProgram,
         root: usize,
+        binding: Option<Binding>,
         qualification: Qualification,
         reused_qualification: bool,
     ) -> Self {
         Self {
+            binding,
             source: verified.program.clone(),
             plans: verified.plans.clone(),
             root,
@@ -683,6 +714,7 @@ fn scalar(t: &Type) -> bool {
             | Type::Bool
             | Type::U32
             | Type::Char
+            | Type::Float(32 | 64)
             | Type::Integer {
                 bits: 8 | 16 | 32 | 64 | 128,
                 ..
@@ -736,12 +768,19 @@ fn eligible_type(
 fn eligible_function(
     root: usize,
     p: &Program,
+    binding: Option<&Binding>,
     layouts: &mut native_layout::SelectedLayouts,
 ) -> Option<Qualification> {
     let source = &p.functions[root];
-    source.body?;
     for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
         eligible_type(ty, p, layouts)?;
+    }
+    if source.body.is_none() {
+        validate_binding(p, source, binding?).ok()?;
+        return Some(Qualification {
+            has_implicit_types: false,
+            uses_slots: false,
+        });
     }
     eligible_body(root, p, layouts)
 }
@@ -810,7 +849,8 @@ fn eligible_body(
                     | Value::Not(o)
                     | Value::ArrayRepeat(o)
                     | Value::Count(_, o)
-                    | Value::CharConversion(o) => operand(o)?,
+                    | Value::CharConversion(o)
+                    | Value::FloatBitConversion(o) => operand(o)?,
                     Value::Neg(_, o) | Value::PointerCast(o, _) => operand(o)?,
                     // A flag has a Boolean result. Its conversion target
                     // need not appear in any signature or local.
@@ -891,14 +931,21 @@ fn implicit(o: &Operand) -> Option<Implicit> {
 }
 
 impl UnitPlan {
-    /// The unit of one function, if units like it need nothing but each other.
-    /// Unlike a [`UnitRequest`] this looks at no other function, and nothing
-    /// keeps it for the next program.
-    pub fn of(verified: &VerifiedProgram, function: usize, layouts: &mut Layouts) -> Option<Self> {
+    /// The unit of one function, which needs a binding if it has no body, if
+    /// units like it need nothing but each other. Unlike a [`UnitRequest`]
+    /// this looks at no other function, and nothing keeps it for the next
+    /// program.
+    pub fn of(
+        verified: &VerifiedProgram,
+        function: usize,
+        binding: Option<&Binding>,
+        layouts: &mut Layouts,
+    ) -> Option<Self> {
         let p = &verified.program;
         p.functions[function].linkage.is_internal().then_some(())?;
-        let qualification = eligible_function(function, p, &mut layouts.0)?;
-        Self::localize(p, function, qualification)
+        let binding = binding.filter(|_| p.functions[function].body.is_none());
+        let qualification = eligible_function(function, p, binding, &mut layouts.0)?;
+        Self::localize(p, function, binding.cloned(), qualification)
     }
 
     /// The functions and the data of the program that it refers to.
@@ -906,7 +953,12 @@ impl UnitPlan {
         super::references(&self.source.functions[self.root], visit);
     }
 
-    fn localize(p: &Arc<Program>, root: usize, qualification: Qualification) -> Option<Self> {
+    fn localize(
+        p: &Arc<Program>,
+        root: usize,
+        binding: Option<Binding>,
+        qualification: Qualification,
+    ) -> Option<Self> {
         let source = &p.functions[root];
         let mut f = Function {
             name: source.name.clone(),
@@ -989,6 +1041,7 @@ impl UnitPlan {
             root,
             recipe: Arc::new(Recipe {
                 header: cx.output,
+                binding,
                 relocations,
                 digest: OnceLock::new(),
             }),
@@ -1029,19 +1082,22 @@ impl UnitPlan {
         *self
             .recipe
             .digest
-            .get_or_init(|| fingerprint(&self.recipe.header, self.statements()))
+            .get_or_init(|| fingerprint(&self.recipe, self.statements()))
     }
 
     /// The instance in arenas of its own, as the native backend needs it.
     pub fn unit(&self) -> Unit {
         let mut program = self.recipe.header.clone();
         program.functions[0].statements = self.statements().map(Cow::into_owned).collect();
-        Unit(program)
+        Unit {
+            program,
+            binding: self.recipe.binding.clone(),
+        }
     }
 }
 
 fn fingerprint(
-    header: &Program,
+    recipe: &Recipe,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
 ) -> [u8; 32] {
     // Rust's Hash encoding is build-local. The enclosing cache also
@@ -1056,9 +1112,10 @@ fn fingerprint(
             unreachable!("only the whole digest is used")
         }
     }
-    let hasher = blake3::Hasher::new_derive_key("proverb native unit v1");
+    let hasher = blake3::Hasher::new_derive_key("proverb native unit v2");
     let mut h = Digest(BufWriter::with_capacity(4096, hasher));
-    header.hash(&mut h);
+    recipe.header.hash(&mut h);
+    recipe.binding.hash(&mut h);
     statements.len().hash(&mut h);
     for stmt in statements {
         stmt.borrow().hash(&mut h);
@@ -1132,7 +1189,7 @@ impl Localize<'_> {
             return Some(index);
         }
         let f = &self.source.functions[id];
-        if f.body.is_none() || !f.linkage.is_internal() {
+        if !f.linkage.is_internal() {
             return None;
         }
         let mut sig = Function {
@@ -1192,12 +1249,12 @@ impl Localize<'_> {
             Type::U32 => 2,
             Type::Char => 3,
             Type::Integer { .. }
+            | Type::Float(_)
             | Type::Pointer(_)
             | Type::FnPtr(..)
             | Type::Array(..)
             | Type::Slice(_) => self.intern_literal(original)?,
             Type::Struct(_) | Type::Enum(_) => self.output.types.len(),
-            _ => return None,
         };
         self.types.insert(id, TypeId(i));
         match original {

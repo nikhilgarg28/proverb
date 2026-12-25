@@ -174,7 +174,7 @@ impl Lower<'_, '_> {
             .expect("verified program uses the slot stack");
         // A separately linked JIT unit reaches the image's globals through
         // the GOT. They can be arbitrarily far from this function.
-        let colocated = self.shared.imports.is_some();
+        let colocated = self.shared.fputs.is_some();
         (
             self.data_address(base, colocated),
             self.data_address(top, colocated),
@@ -708,14 +708,14 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        if let Some(imports) = self.shared.imports {
+        if let Some(fputs) = &self.shared.fputs {
             let addr = self.data_address(self.shared.messages[message].0, true);
             let stderr = self.data_address(self.shared.stderr.unwrap(), false);
             let stream = self
                 .b
                 .ins()
                 .load(types::I64, MemFlagsData::new(), stderr, 0);
-            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(fputs, &[addr, stream]);
             self.raw_call(&self.shared.abort, &[]);
         } else {
             let payload = self.b.ins().iconst(types::I64, message as i64);
@@ -1429,8 +1429,7 @@ impl Lower<'_, '_> {
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr =
-                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1456,10 +1455,7 @@ impl Lower<'_, '_> {
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
-                    &[args[0].value, size],
-                )[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1468,17 +1464,10 @@ impl Lower<'_, '_> {
                 }
             }
             Binding::Free => {
-                self.raw_call(
-                    &self.shared.imports.expect("AOT runtime").free,
-                    &[args[0].value],
-                );
+                self.raw_call(&self.shared.imports[&id], &[args[0].value]);
                 self.operand(&Operand::Unit)
             }
-            Binding::External(_) => self.call(
-                &self.shared.imports.expect("AOT runtime").external[&id],
-                self.f.result,
-                &args,
-            )?,
+            Binding::External(_) => self.call(&self.shared.imports[&id], self.f.result, &args)?,
         };
         self.return_(value)
     }

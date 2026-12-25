@@ -1,0 +1,92 @@
+//! Units of functions that a program has no body of.
+use cranelift_object::object::{self, Object, ObjectSymbol};
+use proverb_backend_cranelift::{NativeOptions, UnitBackend};
+use proverb_codegen::{Binding, Layouts, UnitPlan, VerifiedProgram};
+use proverb_erase::*;
+
+/// A program with one function, which takes and returns these types.
+fn declared(types: Vec<Type>, params: &[usize], result: usize) -> VerifiedProgram {
+    let locals = params.iter().map(|&ty| Local {
+        name: "x".into(),
+        ty: TypeId(ty),
+    });
+    let params = (0..params.len()).map(|local| Param {
+        local: LocalId(local),
+        mode: Mode::Value,
+        limits: None,
+    });
+    let function = Function {
+        name: "declared".into(),
+        linkage: Linkage::Internal,
+        params: params.collect(),
+        result: TypeId(result),
+        locals: locals.collect(),
+        body: None,
+        statements: vec![],
+    };
+    let program = Program {
+        types,
+        functions: vec![function].into(),
+        ..Program::default()
+    };
+    VerifiedProgram::new(program, 1).unwrap()
+}
+
+/// The names that the function's object needs from elsewhere, besides the
+/// abort handler that each one names.
+fn needs(verified: &VerifiedProgram, binding: &Binding) -> Option<Vec<String>> {
+    let unit = UnitPlan::of(verified, 0, Some(binding), &mut Layouts::default())?;
+    let backend = UnitBackend::new(&NativeOptions {
+        optimize: false,
+        retain_ir: false,
+    });
+    let output = backend.unwrap().emit_unit(&unit.unit(), false).unwrap();
+    let object = object::File::parse(&output.object[..]).unwrap();
+    let undefined = object.symbols().filter(|s| s.is_undefined());
+    let mut names: Vec<_> = undefined.map(|s| s.name().unwrap().to_owned()).collect();
+    names.retain(|name| !name.is_empty() && name != "jitter_abort");
+    names.sort();
+    Some(names)
+}
+
+#[test]
+fn a_binding_calls_the_allocator_or_the_c_library() {
+    let size = Type::Integer {
+        bits: 64,
+        signed: false,
+    };
+    let types = || {
+        vec![
+            Type::Unit,
+            Type::Bool,
+            Type::U32,
+            Type::Pointer(TypeId(2)),
+            size.clone(),
+            Type::Float(64),
+        ]
+    };
+    let allocate = declared(types(), &[4, 4], 3);
+    let names = needs(&allocate, &Binding::AlignedAlloc).unwrap();
+    assert_eq!(names, ["aligned_alloc"]);
+    assert_eq!(needs(&allocate, &Binding::Free), None);
+    let names = needs(&declared(types(), &[], 3), &Binding::AllocU32).unwrap();
+    assert_eq!(names, ["malloc"]);
+    let names = needs(&declared(types(), &[3], 0), &Binding::Free).unwrap();
+    assert_eq!(names, ["free"]);
+    let sine = Binding::External("sin".into());
+    let names = needs(&declared(types(), &[5], 5), &sine).unwrap();
+    assert_eq!(names, ["jitter_outside_sin"]);
+}
+
+#[test]
+fn a_unit_depends_on_its_binding() {
+    let verified = declared(vec![Type::Unit, Type::Bool, Type::U32], &[2], 2);
+    let fingerprint = |name: &str| {
+        let binding = Binding::External(name.into());
+        let unit = UnitPlan::of(&verified, 0, Some(&binding), &mut Layouts::default());
+        unit.unwrap().fingerprint()
+    };
+    assert_eq!(fingerprint("abs"), fingerprint("abs"));
+    assert_ne!(fingerprint("abs"), fingerprint("labs"));
+    assert!(UnitPlan::of(&verified, 0, None, &mut Layouts::default()).is_none());
+}

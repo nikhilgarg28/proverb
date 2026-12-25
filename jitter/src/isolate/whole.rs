@@ -18,6 +18,8 @@ pub struct Whole {
     pub text: OwnedFd,
     pub slots: OwnedFd,
     pub entry: u64,
+    /// The functions that it may call in the C library.
+    pub outside: Vec<Arc<str>>,
 }
 
 impl Whole {
@@ -31,7 +33,7 @@ impl Whole {
         // SAFETY: As the caller says, and no code of it has run yet.
         unsafe {
             map_space(&self.text)?;
-            map_runtime(worker::runtime(abort))?;
+            map_runtime(worker::runtime(abort), &self.outside)?;
             map_slots(&self.slots)?;
         }
         Ok(self.entry as *const ())
@@ -140,6 +142,7 @@ impl Linked {
             text: self.worker.space.fd().try_clone()?,
             slots: write_slots(&self.slots)?,
             entry: u64::from_le_bytes(*entry.context("the entry is not linked")?),
+            outside: self.worker.space.outsiders(),
         })
     }
 
@@ -157,7 +160,7 @@ impl Linked {
         todo: Vec<u32>,
         threads: usize,
     ) -> Result<()> {
-        let linker = Linker::new(client.clone(), self.worker.clone(), program);
+        let linker = Linker::new(client.clone(), self.worker.clone(), program, true);
         let open = Mutex::new(Open {
             seen: todo.iter().copied().collect(),
             todo,

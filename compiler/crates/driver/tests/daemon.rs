@@ -521,11 +521,11 @@ fn a_program_in_memory_goes_on_from_the_last_one() {
     let broken = [step, "nothing()", aside, "8u32", "()"];
     w.0.write("src/main.prvb", program(broken));
     assert_eq!(w.run(&["run"]).status.code(), Some(1));
-    // Units have no floating-point numbers, but executables do.
-    let float = "{ let f: fn(f32) -> f32 = same; aside() }";
-    let same = "()  -> u32 { 1u32 }\nfn same(x: f32) -> f32 { x }\nfn last()";
+    // Units cannot be what C calls, but executables can.
+    let called = "same().wrapping_add(aside()).wrapping_add(4294967295u32)";
+    let same = "() -> u32 { 1u32 }\npub extern fn same() -> u32 { 1u32 }\nfn last()";
     for aside in ["5u32", "6u32"] {
-        w.0.write("src/main.prvb", program([step, float, aside, tag, same]));
+        w.0.write("src/main.prvb", program([step, called, aside, tag, same]));
         let out = w.run(&["run"]);
         assert!(!said(&out).contains(" in memory "), "{}", said(&out));
         assert_eq!(

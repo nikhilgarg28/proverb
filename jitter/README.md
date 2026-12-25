@@ -66,9 +66,12 @@ is three quarters full. The next image then gets a new worker.
    - defines `jitter_body_NAME` and exports nothing else
    - calls other functions as `jitter_call_NAME`
    - refers to storage as `jitter_data_NAME`
-   - may use `memcpy`, `memmove`, `memset`, the helpers for 128-bit division
+   - may use `memcpy`, `memmove`, `memset`, `malloc`, `aligned_alloc`,
+     `free`, the helpers for 128-bit division
      `__udivti3`, `__divti3`, `__umodti3` and `__modti3`, and
      `jitter_abort(uint64_t)`, which ends the run with that number
+   - calls other functions of the C library as `jitter_outside_NAME`, if it is
+     for a `Linked` program and `offers` says that the library has them
    - has constants, but no data that it writes to.
 
    Any other import, export or section is an error.

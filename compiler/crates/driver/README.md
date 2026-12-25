@@ -386,7 +386,9 @@ On Linux x86-64 a development build runs tests without an executable, with
 
 The driver checks the selected closure before it creates an image. Direct
 calls, unit, boolean, character, signed and unsigned integers through 128
-bits, and struct and enum values are supported for a subset of operations.
+bits, the bits of floating-point numbers, and struct and enum values are
+supported for a subset of operations. So are allocating and freeing: a test
+has the C library's allocator to itself and can map as much as an executable.
 Internal callbacks can also take or return these values. Jitter can read
 and borrow immutable statics, including method tables with size, alignment
 and function entries. Each nonempty static has one address across readers
@@ -398,8 +400,8 @@ addresses. An initializer retains the verified program and shared layouts.
 Its first reader triggers the AOT byte writer. Function pointers in a table
 are the addresses of gates, so placing it compiles nothing. The image
 provides the [memory and division helpers](../../../jitter/README.md#embedding),
-the slot stack and the abort handler. A target with an external runtime
-binding or an unsupported instruction uses AOT. So does `--no-run`. A
+the slot stack and the abort handler. A target with a function that C can
+call or an unsupported instruction uses AOT. So does `--no-run`. A
 failure after launch never causes an AOT retry.
 
 In the timing report, `jitter-link` counts the functions that an earlier

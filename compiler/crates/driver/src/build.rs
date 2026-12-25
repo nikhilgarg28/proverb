@@ -467,9 +467,15 @@ fn build(
     let entry = entry.transpose()?;
     #[cfg(jit)]
     let program = match entry {
-        Some(entry) if options.jit => {
-            link_in_memory(&verified, entry, loaded, options, timings, live)?
-        }
+        Some(entry) if options.jit => link_in_memory(
+            &verified,
+            entry,
+            &source.imports,
+            loaded,
+            options,
+            timings,
+            live,
+        )?,
         _ => None,
     };
     #[cfg(not(jit))]
@@ -500,6 +506,7 @@ fn build(
 fn link_in_memory(
     verified: &proverb_codegen::VerifiedProgram,
     entry: proverb_codegen::Entry<'_>,
+    imports: &[(String, String)],
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
@@ -514,7 +521,8 @@ fn link_in_memory(
     let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let program = resources.link(db, verified, entry.function(), &native, threads, timings);
+    let entry = (entry.function(), imports);
+    let program = resources.link(db, verified, entry, &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program
         .map(|program| program.map(Artifact::Memory))
@@ -632,16 +640,8 @@ fn emit(
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
         } else {
-            let mut bindings = proverb_codegen::Options::model_memory();
+            let mut bindings = proverb_codegen::Options::model_memory().with_imports(imports);
             bindings.threads = options.threads;
-            // an imported function is the C function its header declares,
-            // found when linking (`trust.import`)
-            for (function, symbol) in imports {
-                bindings.bindings.insert(
-                    function.clone(),
-                    proverb_codegen::Binding::External(symbol.clone()),
-                );
-            }
             // An executable has what `main` reaches, and what C can call.
             let roots = entry.map(|entry| {
                 let exported = verified.exported_slots().iter().copied();

@@ -6499,6 +6499,48 @@ fn chapter13_jitter_runs_programs_like_their_executables() {
     }
 }
 
+/// What C prints is written when the program ends, wherever it runs.
+#[cfg(jit)]
+#[test]
+fn a_program_in_memory_calls_the_c_library() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let program = |change: &str| {
+        w.write(
+            "src/main.prvb",
+            format!(
+                r#"use "ctype.h" {{ trusted "C standard" fn {change}(c: i32) -> i32; }}
+                use "stdio.h" {{ trusted "C standard" fn putchar(c: i32) -> i32; }}
+                #[derive(Copy)] struct Pair {{ left: f32, right: f64 }}
+                fn bits(p: &Pair) -> bool {{
+                    p.left.to_bits() == 0x7fc12345u32
+                        && p.right.to_bits() == 0x7ff8_0000_0000_0042u64
+                }}
+                fn pair(left: f32) -> Pair {{
+                    Pair {{ left, right: f64::from_bits(0x7ff8_0000_0000_0042) }}
+                }}
+                fn main() -> u32 {{
+                    let _h = putchar({change}(104i32));
+                    let pair = pair(f32::from_bits(0x7fc12345));
+                    if bits(&pair) {{ 42u32 }} else {{ 1u32 }}
+                }}"#
+            ),
+        );
+    };
+    let run = |flag: &str, printed: &str| {
+        let out = w.run(&["run", flag]);
+        assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), printed);
+        assert_eq!(text(&out).contains(" in memory "), flag == "--jit");
+    };
+    program("toupper");
+    run("--jit", "H");
+    run("--aot", "H");
+    program("tolower");
+    run("--jit", "h");
+}
+
 #[cfg(jit)]
 #[test]
 fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
@@ -7046,13 +7088,13 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
 
-    // A floating-point signature is outside the unit ABI. A cold
-    // selection must fall back before starting any guest.
+    // What C can call is no unit. A cold selection must fall back before
+    // starting any guest.
     w.write(
         "src/lib.prvb",
         r#"
-        fn float(x: f32) -> f32 { x }
-        #[test] fn passes() { let _x: fn(f32) -> f32 = float; }
+        pub extern fn called(x: u32) -> u32 { x }
+        #[test] fn passes() { let _x = called(1u32); }
         #[test] fn reports() -> Result<(),u32> { Err(37u32) }
     "#,
     );

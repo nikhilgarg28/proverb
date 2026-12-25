@@ -10,11 +10,14 @@ use std::collections::HashMap;
 
 /// What compiled code may call besides functions of the program. A worker
 /// says where they are in the processes that it forks.
-pub(crate) const RUNTIME: [&str; 8] = [
+pub(crate) const RUNTIME: [&str; 11] = [
     "jitter_abort",
     "memcpy",
     "memmove",
     "memset",
+    "malloc",
+    "aligned_alloc",
+    "free",
     "__udivti3",
     "__divti3",
     "__umodti3",
@@ -29,12 +32,17 @@ pub(crate) enum Import<'a> {
     Data(&'a str),
     /// By its position in [`RUNTIME`].
     Runtime(usize),
+    /// A function of the C library.
+    Outside(&'a str),
 }
 
 impl<'a> Import<'a> {
     fn of(symbol: &'a str) -> Option<Self> {
         if let Some(at) = RUNTIME.iter().position(|name| *name == symbol) {
             return Some(Self::Runtime(at));
+        }
+        if let Some(name) = symbol.strip_prefix("jitter_outside_") {
+            return valid_name(name).then_some(Self::Outside(name));
         }
         let (name, import): (_, fn(&'a str) -> Self) = match symbol.strip_prefix("jitter_call_") {
             Some(name) => (name, Self::Call),

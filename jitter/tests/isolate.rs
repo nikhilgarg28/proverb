@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use jitter::{
     Client, Function, Initializer, Origin, Program, Revision, Snapshot, Source, Timings, Zeroed,
     demo,
-    isolate::{Changes, ImageFactory, Linked, TestAbort, TestTimeout, Whole},
+    isolate::{Changes, ImageFactory, Linked, TestAbort, TestTimeout, Whole, offers},
     store::Memory,
 };
 use std::{
@@ -667,6 +667,46 @@ fn a_whole_program_runs_without_its_compiler() -> Result<()> {
             assert_eq!(exit_code(whole, n), expected as i32);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_whole_program_calls_the_c_library() -> Result<()> {
+    const MAIN: &str = "typedef unsigned long u;
+        void *malloc(u); void *aligned_alloc(u, u); void free(void *);
+        int jitter_outside_abs(int);
+        u jitter_outside_strlen(const char *);
+        u jitter_body_main(u n) {
+            char *a = malloc(8), *b = aligned_alloc(64, 64);
+            a[0] = a[1] = b[0] = 'x'; a[2] = 0;
+            u r = jitter_outside_abs(-(int)n) + jitter_outside_strlen(a) + (u)b % 64;
+            free(a); free(b);
+            return r;
+        }";
+    assert!(offers("abs") && !offers("no_such_function") && !offers(""));
+    let (factory, client) = (factory(), c_client()?);
+    let linked = Linked::new(
+        &factory,
+        &client,
+        Fixture::new(&[("main", MAIN)])?,
+        "main",
+        1,
+    )?;
+    assert_eq!(exit_code(&linked.whole()?, 30), 32);
+    let missing = "unsigned long jitter_outside_no_such_function(unsigned long);
+        unsigned long jitter_body_main(unsigned long n) { return jitter_outside_no_such_function(n); }";
+    let program = Fixture::new(&[("main", missing)])?;
+    assert!(Linked::new(&factory, &client, program, "main", 1).is_err());
+    // A test process only allocates.
+    let (image, _) = factory.prepare(&client, Fixture::new(&[("main", MAIN)])?, &[])?;
+    assert!(image.run("main", 1, BUDGET).is_err());
+    let allocates = MAIN
+        .replace("int jitter_outside_abs(int);", "")
+        .replace("u jitter_outside_strlen(const char *);", "")
+        .replace("jitter_outside_abs", "")
+        .replace("jitter_outside_strlen(a)", "a[2] + 2");
+    let (image, _) = factory.prepare(&client, Fixture::new(&[("main", &allocates)])?, &[])?;
+    assert_eq!(image.run("main", 0, BUDGET)?.value, 2);
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 //! The launch boundary for an already checked and erased test target.
-//! Only isolated units with no external effects qualify. Fallbacks precede
+//! Only isolated units qualify, whose one effect is to allocate. Fallbacks precede
 //! execution, and no test is retried after a guest failure.
 mod program;
 pub use program::Program;
@@ -136,8 +136,8 @@ pub struct Resources {
 
 impl Default for Resources {
     fn default() -> Self {
-        // What a test can map beyond what the compiler starts with.
-        const MEMORY: u64 = 1 << 30;
+        // A test can allocate what it could in an executable.
+        const MEMORY: u64 = u64::MAX;
         Self {
             idle: Mutex::default(),
             last: Mutex::default(),

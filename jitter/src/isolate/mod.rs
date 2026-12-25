@@ -9,6 +9,7 @@ mod factory;
 use factory::Worker;
 pub use factory::{ImageFactory, WorkerUse};
 mod linker;
+pub use crate::space::offers;
 use linker::Linker;
 pub use linker::Links;
 mod whole;
@@ -101,7 +102,7 @@ impl Image {
     ) -> Result<Self> {
         program.check_storage()?;
         let mut image = Self {
-            linker: Linker::new(client, worker, program),
+            linker: Linker::new(client, worker, program, false),
             slots: Slots::new()?,
             links: Links::default(),
             timings: vec![],

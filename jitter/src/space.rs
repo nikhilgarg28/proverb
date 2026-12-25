@@ -45,11 +45,17 @@ const ZEROED: u64 = TEXT + TEXT_SIZE;
 const ZEROED_SIZE: u64 = 1 << 29;
 
 const RUNTIME_GATES: u64 = FUNCTIONS * GATE;
-/// The runtime gates have this much to themselves, so that a process can
-/// have its own.
+/// The gates of the runtime and, after them, to functions of the C library
+/// have pages to themselves, so that a process can have its own.
 const PAGE: u64 = 4096;
-const FIRST_BODY: u64 = RUNTIME_GATES + PAGE;
-const _: () = assert!(RUNTIME.len() as u64 * GATE <= PAGE && RUNTIME_GATES.is_multiple_of(PAGE));
+const FIRST_BODY: u64 = RUNTIME_GATES + 16 * PAGE;
+/// How many functions of the C library one space numbers.
+const OUTSIDE: usize = ((FIRST_BODY - RUNTIME_GATES) / GATE) as usize - RUNTIME.len();
+const _: () = assert!(RUNTIME_GATES.is_multiple_of(PAGE));
+
+fn runtime_gate(position: usize) -> u64 {
+    TEXT + RUNTIME_GATES + position as u64 * GATE
+}
 /// Bodies of earlier revisions stay. A space filled this far is not used
 /// for another image.
 const WORN: u64 = TEXT_SIZE / 4 * 3;
@@ -207,6 +213,8 @@ pub(crate) struct Body {
     /// that it reads.
     pub calls: Box<[u32]>,
     pub data: Box<[(Box<str>, u64)]>,
+    /// Whether it calls the C library.
+    pub outside: bool,
     key: Key,
 }
 
@@ -225,6 +233,8 @@ struct State {
     bodies: HashMap<u32, Vec<Arc<Body>>>,
     tables: HashMap<Box<str>, Vec<Table>>,
     zeroed: HashMap<(Box<str>, usize, usize), u64>,
+    /// Functions of the C library, in the order of their gates.
+    outside: Vec<Arc<str>>,
     /// How much of `ZEROED` is taken.
     used: u64,
 }
@@ -293,6 +303,29 @@ impl Space {
         state.names.push(name.clone());
         state.numbers.insert(name, number);
         Ok(number)
+    }
+
+    /// The gate to a function of the C library, which only a process that
+    /// entered by [`map_runtime`] has.
+    fn outside(&self, name: &str) -> Result<u64> {
+        let mut state = self.state();
+        let known = state.outside.iter().position(|known| **known == *name);
+        let position = match known {
+            Some(position) => position,
+            None => {
+                ensure!(offers(name), "the C library has no {name}");
+                ensure!(state.outside.len() < OUTSIDE, "too many C functions");
+                state.outside.push(name.into());
+                state.outside.len() - 1
+            }
+        };
+        Ok(runtime_gate(RUNTIME.len() + position))
+    }
+
+    /// The functions of the C library that its code may call, for
+    /// [`map_runtime`].
+    pub fn outsiders(&self) -> Vec<Arc<str>> {
+        self.state().outside.clone()
     }
 
     pub fn name(&self, function: u32) -> Option<Arc<str>> {
@@ -371,7 +404,8 @@ impl Space {
                     reads.push((name.into(), placed.address));
                     placed.address
                 }
-                Import::Runtime(i) => TEXT + RUNTIME_GATES + i as u64 * GATE,
+                Import::Runtime(i) => runtime_gate(i),
+                Import::Outside(name) => self.outside(name)?,
             });
         }
         let write = |at| object.write(at, &addresses);
@@ -380,6 +414,7 @@ impl Space {
             address: start + object.body,
             calls: calls.into(),
             data: reads.into(),
+            outside: (object.imports.iter()).any(|i| matches!(i, Import::Outside(_))),
             key,
         });
         let mut state = self.state();
@@ -485,23 +520,53 @@ pub(crate) unsafe fn map_space(text: impl AsFd) -> Result<()> {
     Ok(())
 }
 
+/// Where a function of the C library is in this process. Others that this
+/// process has are not for programs: an executable would not have them.
+fn outside(name: &str) -> Option<u64> {
+    static LIBRARY: OnceLock<usize> = OnceLock::new();
+    let library = *LIBRARY.get_or_init(|| {
+        // SAFETY: It is loaded already, or this finds nothing.
+        unsafe { libc::dlopen(c"libc.so.6".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) as usize }
+    });
+    let name = std::ffi::CString::new(name).ok()?;
+    let library = NonNull::new(library as *mut libc::c_void)?;
+    // SAFETY: The handle is never closed.
+    let found = unsafe { libc::dlsym(library.as_ptr(), name.as_ptr()) };
+    (!found.is_null()).then_some(found as u64)
+}
+
+/// Whether [`Linked`](crate::isolate::Linked) programs can call the function
+/// of this name in the C library.
+pub fn offers(name: &str) -> bool {
+    valid_name(name) && outside(name).is_some()
+}
+
 /// Put gates to this process's own runtime where the space has those of its
-/// worker.
+/// worker, and to its functions of these names in the C library.
 ///
 /// # Safety
 /// The space is mapped, and none of its code has run yet.
-pub(crate) unsafe fn map_runtime(runtime: [u64; RUNTIME.len()]) -> Result<()> {
-    let gates = runtime.map(runtime_code);
+pub(crate) unsafe fn map_runtime(
+    runtime: [u64; RUNTIME.len()],
+    outsiders: &[Arc<str>],
+) -> Result<()> {
+    ensure!(outsiders.len() <= OUTSIDE, "too many C functions");
+    let mut gates = runtime.map(runtime_code).to_vec();
+    for name in outsiders {
+        let address = outside(name).with_context(|| format!("the C library has no {name}"))?;
+        gates.push(runtime_code(address));
+    }
     let gates = gates.as_flattened();
+    let size = gates.len().next_multiple_of(PAGE as usize);
     let at = (TEXT + RUNTIME_GATES) as *mut u8;
-    // SAFETY: The page holds only the gates, and nothing uses them yet.
+    // SAFETY: The pages hold only the gates, and nothing uses them yet.
     unsafe {
         let access = ProtFlags::READ | ProtFlags::WRITE;
         let flags = MapFlags::PRIVATE | MapFlags::FIXED;
-        mmap_anonymous(at.cast(), PAGE as usize, access, flags)?;
+        mmap_anonymous(at.cast(), size, access, flags)?;
         at.copy_from_nonoverlapping(gates.as_ptr(), gates.len());
         let run = MprotectFlags::READ | MprotectFlags::EXEC;
-        mprotect(at.cast(), PAGE as usize, run)?;
+        mprotect(at.cast(), size, run)?;
     }
     Ok(())
 }

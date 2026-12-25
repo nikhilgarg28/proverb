@@ -14,7 +14,7 @@ pub use unit::{
 };
 pub use verify::verify;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Binding {
     AllocU32,
     InitU32,
@@ -50,6 +50,15 @@ impl Options {
             .collect(),
             threads: 0,
         }
+    }
+
+    /// These functions as well are C functions of these names, which the
+    /// linker finds (`trust.import`).
+    pub fn with_imports(mut self, imports: &[(String, String)]) -> Self {
+        let imports = imports.iter().cloned();
+        let imports = imports.map(|(function, symbol)| (function, Binding::External(symbol)));
+        self.bindings.extend(imports);
+        self
     }
 }
 pub type Result<T> = std::result::Result<T, String>;

@@ -3,7 +3,7 @@ use super::Worker;
 use crate::link::Object;
 use crate::space::{Body, Placed};
 use crate::{Client, Function, Key, Snapshot, timing::Trace};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashMap,
     sync::{
@@ -24,16 +24,19 @@ pub(super) struct Linker {
     pub client: Client,
     pub worker: Arc<Worker>,
     pub program: Snapshot,
+    /// Whether it may call the C library.
+    outside: bool,
     /// Where the storage is that some body of this program reads.
     data: Mutex<HashMap<String, Placed>>,
 }
 
 impl Linker {
-    pub fn new(client: Client, worker: Arc<Worker>, program: Snapshot) -> Self {
+    pub fn new(client: Client, worker: Arc<Worker>, program: Snapshot, outside: bool) -> Self {
         Self {
             client,
             worker,
             program,
+            outside,
             data: Mutex::default(),
         }
     }
@@ -51,14 +54,25 @@ impl Linker {
             probe.object();
         }
         let object = Object::parse(&made.bytes, &f.body())?;
-        space.link(number, key, &object, |name| self.place(name))
+        let (body, new) = space.link(number, key, &object, |name| self.place(name))?;
+        self.admit(&body)?;
+        Ok((body, new))
+    }
+
+    fn admit(&self, body: &Body) -> Result<()> {
+        ensure!(
+            self.outside || !body.outside,
+            "a run of an image cannot call the C library"
+        );
+        Ok(())
     }
 
     /// The body of a function if it was linked before, with its storage
     /// where this program has it.
     pub fn find(&self, number: u32, key: Key) -> Option<Arc<Body>> {
         let place = |name: &str| self.place(name).ok();
-        self.worker.space.find(number, key, place)
+        let body = self.worker.space.find(number, key, place);
+        body.filter(|body| self.admit(body).is_ok())
     }
 
     /// Storage of this program. It gets its place when a body reads it.
