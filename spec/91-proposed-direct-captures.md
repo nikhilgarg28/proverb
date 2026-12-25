@@ -49,8 +49,11 @@ adjustment calls `lend`. See [place aliases](03-values-and-places.md).
 r[fn.capture.storage]
 A direct borrow makes the entire literal second-class. It may be called,
 locally bound or forwarded within the loan, never returned or stored as
-data. An immediate closure argument holds its borrows through the call,
-including subsequent argument evaluation. A local callback holds them to
+data. An immediate closure argument borrows its places for the call, as an
+argument `&x` or `&mut x` does ([values.modes.meaning](03-values-and-places.md)).
+The borrow starts when the call does, after every argument is evaluated, so a
+later argument may change such a place and the closure then sees the change.
+Owned entries are copied or moved where the literal stands. A local callback holds them to
 block exit as an alias does. An owned literal, including `[]`, is an
 anonymous struct. It is Copy if all owned fields are Copy, linear if any
 is linear and otherwise follows ordinary field cleanup. An owned handle

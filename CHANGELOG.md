@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### What a closure borrows is an argument of the call (draft RFC 0091)
+
+- `&x` and `&mut x` in a closure's list mean what they mean in a call. A later
+  argument may change a place that an earlier closure borrows, as it may for an
+  ordinary argument `&x` (`fn.capture.storage`). Before, this was an error.
+
 ### Closures list everything they use (RFC 0123, accepted, not built)
 
 - The list in front of a run-time closure names the permissions and facts that
