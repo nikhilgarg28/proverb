@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
@@ -55,6 +61,12 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
 ### Small values travel in registers (RFC 0129, accepted, not built)
 
