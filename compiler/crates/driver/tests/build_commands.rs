@@ -4940,6 +4940,20 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     let out = w.run(&check);
     assert_eq!(out.status.code(), Some(1));
     assert!(!text(&out).contains("P0902"), "{}", text(&out));
+    // nor can a program call the function that makes the roots for the entry
+    for (source, code) in [
+        ("fn main() { let (a, h, g) = std::perm::start(); }", "P0102"),
+        (
+            "use std::perm::start; fn main() { let (a, h, g) = start(); }",
+            "P0103",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&check);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(text(&out).contains(code), "{}", text(&out));
+        assert!(text(&out).contains("`start`"), "{}", text(&out));
+    }
 }
 
 #[test]
