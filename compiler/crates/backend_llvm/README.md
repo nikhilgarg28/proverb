@@ -40,10 +40,10 @@ or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
 width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. A struct
-whose entire storage is one scalar moves through a typed load and store, so
-a pointer stays a pointer even through nested wrappers. Other aggregate
-copies use `memmove`, including overlapping storage. Temporaries are allocated
+guard before LLVM `udiv`; checked core already requires that fact. A value
+of up to four words is copied by the words that a call would pass, all loaded
+before any is stored, so a pointer is never cut in half. Larger copies use
+`memmove`. Both allow overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
 

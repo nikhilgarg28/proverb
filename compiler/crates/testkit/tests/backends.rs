@@ -227,6 +227,40 @@ pub fn main() -> u32 { kernel(7) }",
     assert!(text.contains(&format!("call swiftcc {four} %")), "{text}");
 }
 
+/// A copy of a small value moves the words that a call would pass, so that a
+/// pointer stays whole. A larger value is copied as bytes.
+#[test]
+fn llvm_copies_a_small_value_by_its_words() {
+    let copy = |fields: &str, value: &str| {
+        let text = llvm_kernel(
+            &format!(
+                "#[derive(Copy)]
+struct Inner {{ {fields} }}
+#[derive(Copy)]
+struct Outer {{ inner: Inner }}
+fn same(n: u32) -> u32 {{ n }}
+fn twice(x: Outer) -> u32 {{ let y = x; let z = y; (z.inner.f)(z.inner.n) }}
+pub fn kernel(n: u32) -> u32 {{ twice(Outer {{ inner: Inner {{ {value} }} }}) }}
+pub fn main() -> u32 {{ kernel(7) }}"
+            ),
+            false,
+        );
+        let twice = text
+            .split("define ")
+            .find(|f| f.contains("internal swiftcc i32") && f.contains("ptr %a0"))
+            .unwrap_or_else(|| panic!("{text}"));
+        twice.to_string()
+    };
+    let small = copy("f: fn(u32) -> u32, n: u32", "f: same, n: n");
+    assert!(small.contains("load ptr, ptr"), "{small}");
+    assert!(!small.contains("memmove"), "{small}");
+    let large = copy(
+        "f: fn(u32) -> u32, n: u32, rest: [u64; 3]",
+        "f: same, n: n, rest: [0; 3]",
+    );
+    assert!(large.contains("memmove"), "{large}");
+}
+
 /// The payload of `Two` starts inside the first word and ends in the second.
 /// Its fields and the words agree on where to cut, so that LLVM can take the
 /// value apart once the calls are inlined.
