@@ -311,12 +311,14 @@ impl Kind {
         }
     }
 
-    // Index sequence methods by constructor. The actual element and
-    // length are checked against the selected signature at the call.
+    // Index sequence methods, and those of `Ptr` and `Snap`, by
+    // constructor. The actual arguments are checked against the selected
+    // signature at the call.
     pub(crate) fn method_key(self) -> Self {
         match self {
             Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
+            Self::Std(s, _) => Self::Std(s, List::ANY),
             _ => self,
         }
     }
@@ -1063,5 +1065,38 @@ impl Store for Types<'_> {
         if ty.0 & LOCAL != 0 {
             Store::written(&mut self.local, ty, file, node);
         }
+    }
+}
+
+/// What an [`Interner`] leaves out where it is written and needs to go on
+/// making types, with those it has keeping their numbers.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Resume {
+    lists: Vec<List>,
+    settled: Vec<bool>,
+}
+
+impl Interner {
+    pub(crate) fn to_resume(&self) -> Resume {
+        let mut lists: Vec<_> = self.list_map.values().copied().collect();
+        lists.sort_unstable_by_key(|l| (l.start, l.len));
+        Resume {
+            lists,
+            settled: self.settled.clone(),
+        }
+    }
+
+    /// Go on in an interner that was read back. `None` when `resume` is not
+    /// of this one.
+    pub(crate) fn resume(&mut self, resume: Resume) -> Option<()> {
+        self.settled = resume.settled;
+        self.map = self.kinds.iter().copied().zip(0..).collect();
+        for list in resume.lists {
+            let start = list.start as usize;
+            let end = start.checked_add(list.len as usize)?;
+            self.list_map
+                .insert(self.lists.get(start..end)?.to_vec(), list);
+        }
+        Some(())
     }
 }

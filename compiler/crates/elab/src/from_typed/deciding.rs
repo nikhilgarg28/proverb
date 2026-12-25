@@ -104,7 +104,7 @@ pub(super) fn elsewhere(t: &TmTree) -> TmTree {
 /// Whether an equation in `t` is decided by an implementation, or a call by
 /// the decider that its fn's proof states: what only a mark tells.
 pub(super) fn has_evidence(t: &TmTree) -> bool {
-    super::holes::constants(t).contains(BY)
+    t.constants().contains(BY)
 }
 
 fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {

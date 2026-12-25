@@ -397,14 +397,16 @@ impl<'r> Fcx<'_, 'r> {
                     Kind::Param(_) => return Named::Member,
                     kind => {
                         let shown = self.show(receiver);
-                        self.find_primitive_method(kind, &shown, name, last)
+                        self.find_primitive_method(kind, &shown, name, last, true)
                     }
                 }
             }
             // a trait, or a parameter with a bound
             Some(Def::Item(_) | Def::Local(_)) => return Named::Member,
             _ => match std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
-                Some(int) => self.find_primitive_method(Kind::Int(int), int.name(), name, last),
+                Some(int) => {
+                    self.find_primitive_method(Kind::Int(int), int.name(), name, last, true)
+                }
                 None => return Named::Other,
             },
         };
