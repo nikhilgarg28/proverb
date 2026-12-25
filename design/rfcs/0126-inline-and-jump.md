@@ -105,7 +105,7 @@ be gone when `f` starts:
 2. **Nothing is left to do afterwards** (`call.jump.rest`): no destructor and no `exit` of a `using`
    block. Rust's `become` drops the locals before the jump instead. That moves work that
    `return f(..)` does later, without a sign in the source. An error can become that later without a
-   change to accepted programs (choice Q2).
+   change to accepted programs (choice Q2, decided).
 3. **The stack does not grow, in every build.** A program with a million jumps must also run in a
    development build, or its tests fail.
 

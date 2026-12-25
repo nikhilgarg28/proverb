@@ -53,7 +53,7 @@ proposal is that a development build checks the restrictions and makes an ordina
 | # | Choice | Recommended | Otherwise |
 |---|---|---|---|
 | Q1 | What is `inline` before a call, beside `#[hint(inline(always))]` on a function? | A promise about one call, and an error where it cannot be kept. The hint stays advice about all calls | No word: `#[hint(inline(always))]` may also stand before a call, as advice. Asm code in small helpers may then be slow without a message |
-| Q2 | What does a jump do with values that still have to be dropped? | It is an error that names them | They are dropped before the jump, as Rust's `become` does. Then `jump f(..)` and `return f(..)` differ in what runs first |
+| Q2 | What does a jump do with values that still have to be dropped? | **Decided 2026-12-25: [an error](../design/decisions/a-jump-with-drops-left-is-an-error.md)** that names them | They are dropped before the jump, as Rust's `become` does. Then `jump f(..)` and `return f(..)` differ in what runs first |
 | Q3 | Does a development build inline at `inline`? | No. It checks the rules and makes a call, so an edit of `f` does not compile its callers again | Yes, and development builds are slower to make |
 | Q4 | May a jump go to a function pointer? | Later. A `match` with a jump in each arm gives each step of an interpreter its own dispatch | Now: every function whose address is taken then needs a second entry |
 | Q5 | Are the two words two features to build? | `jump` and `inline` are accepted together and built apart, `inline` first | One of them alone |
