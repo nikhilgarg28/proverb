@@ -12,6 +12,9 @@ allocator/fresh-unstated.reject.prvb:10 P0290: reported
 allocator/grants-join-not-adjacent.reject.prvb:12 P0312: reported
 allocator/grants-split-past-end.reject.prvb:10 P0312: reported
 allocator/heap-not-ambient.reject.prvb:9 P0224: not yet: this type
+allocator/id-of-other-crates-type.reject.prvb:13 P0290: reported
+allocator/id-of-primitive.reject.prvb:13 P0290: reported
+allocator/id-of-two-types.reject.prvb:21 P0200: reported
 allocator/mem-block-early-return.reject.prvb:25 P0316: reported
 allocator/mem-block-in-use.reject.prvb:14 P0316: reported
 allocator/move-hole.reject.prvb:21 P0312: reported
@@ -695,6 +698,7 @@ mem-containers/box-after-move.reject.prvb:11 P0310: reported
 mem-containers/container-not-released.reject.prvb:10 P0311: not yet: this type
 mem-containers/deinit-nonempty.reject.prvb:13 P0312: not yet: this type
 mem-containers/linked-list-value.reject.prvb:11 P0312: reported
+mem-containers/or-abort-without-abort.reject.prvb:9 P0224: reported
 mem-containers/vec-index-past-end.reject.prvb:11 P0312: reported
 mem-containers/vec-not-released.reject.prvb:8 P0311: reported
 mem-containers/vec-without-allocator.reject.prvb:5 P0201: reported
@@ -1131,7 +1135,7 @@ types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
 types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: the snapshot type of this type
 types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: a quantifier outside a function
-types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
+types-groups/runtime-and-logical.reject.prvb:8 P0239: stopped: P0907 in the standard library
 types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
 types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
