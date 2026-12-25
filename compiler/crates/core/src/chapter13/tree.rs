@@ -811,9 +811,7 @@ impl Shape {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
             Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
-            Shape::Named { name, args } => {
-                found(name) || args.iter().any(|a| a.any_const(found))
-            }
+            Shape::Named { name, args } => found(name) || args.iter().any(|a| a.any_const(found)),
         }
     }
 

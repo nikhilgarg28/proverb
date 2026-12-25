@@ -211,7 +211,11 @@ impl Env {
                 shape = found;
                 continue;
             }
-            if recursive && !variants.iter().all(|(_, s)| self.holds(st, *s, me, &mut vec![])) {
+            if recursive
+                && !variants
+                    .iter()
+                    .all(|(_, s)| self.holds(st, *s, me, &mut vec![]))
+            {
                 self.snap_shapes.remove(name);
                 return false;
             }
@@ -249,8 +253,9 @@ impl Env {
         match st.shape_view(s) {
             ShapeView::Proof { .. } => false,
             ShapeView::Scalar { r#type } => self.type_holds(st, r#type, what, asked),
-            ShapeView::Record { fields, .. } => (st.parts_items(fields).into_iter())
-                .all(|(_, s)| self.holds(st, s, what, asked)),
+            ShapeView::Record { fields, .. } => {
+                (st.parts_items(fields).into_iter()).all(|(_, s)| self.holds(st, s, what, asked))
+            }
             ShapeView::Named { name, args } => {
                 let (name, args) = (st.name(name).to_string(), st.tms_items(args));
                 if let Held::Itself(me, params) = what
@@ -305,7 +310,8 @@ impl Env {
         args.iter().all(|a| st.info(a.0).closed())
             && args.iter().enumerate().all(|(i, a)| {
                 !what.is_in(st, a.0)
-                    || (self.type_holds(st, *a, what, asked) && self.parameter_held(st, name, i, asked))
+                    || (self.type_holds(st, *a, what, asked)
+                        && self.parameter_held(st, name, i, asked))
             })
     }
 
@@ -379,11 +385,16 @@ pub(super) fn declarations(
         let read = env.snap_shapes.get(&d.name).map(|s| &s.params);
         if read.is_none_or(|read| !read.iter().eq(d.params.iter().map(|(x, _)| x))) {
             let has: Vec<&str> = d.params.iter().map(|(x, _)| x.as_str()).collect();
-            let what = format!("the snapshot type of {} is over {has:?}, not {read:?}", d.name);
+            let what = format!(
+                "the snapshot type of {} is over {has:?}, not {read:?}",
+                d.name
+            );
             return Err(what);
         }
         let made = d.inductive(st, p.types(), None);
-        let inductive = made.map_err(|why| format!("{}: {why}", d.type_name()))?.inductive;
+        let inductive = made
+            .map_err(|why| format!("{}: {why}", d.type_name()))?
+            .inductive;
         d.recursive = snaps::mentions_itself(&inductive);
         out.push((d, inductive));
     }

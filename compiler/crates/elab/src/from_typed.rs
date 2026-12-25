@@ -88,8 +88,8 @@ use conditions::Knows;
 use found::{Found, Matched};
 pub use linear::PlanStore;
 use ranges::Values;
-use snaps::SnapShape;
 pub use search::{ProofSearch, ProofSearch::FactSearch};
+use snaps::SnapShape;
 pub use unused::{UNUSED_NEED, unused_entries};
 #[cfg(test)]
 mod tests;
@@ -4668,7 +4668,7 @@ fn semantic_interface(
     }
     iface.name = format!("$semantic.{}", iface.name);
     let ind = Types::new(env, d).inductive_over(
-                        st,
+        st,
         &iface.name,
         &domains,
         vec![("mk".into(), iface.members.clone())],
@@ -4932,7 +4932,12 @@ pub(crate) fn elaborate_program_over(
     logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
     let late = late_inductives(&p, &pending, &deciders, &propositions, base);
     let mut logic = None;
-    if !p.snaps.is_empty() || !pending.is_empty() || !deciders.is_empty() || !sigs.is_empty() || !propositions.is_empty() {
+    if !p.snaps.is_empty()
+        || !pending.is_empty()
+        || !deciders.is_empty()
+        || !sigs.is_empty()
+        || !propositions.is_empty()
+    {
         let sources = Sources {
             sites: &sites,
             origins: &origins,
@@ -5035,6 +5040,7 @@ fn semantic_memory(
             scalar_align: env.scalar_align,
             structs: p.structs.clone().after(&base.structs),
             enums: p.enums.clone().after(&base.enums),
+            snaps: p.snaps.clone().after(&base.snaps),
             traits: p.traits.clone().after(&base.traits),
             impls: p.impls.clone().after(&base.impls),
             ..Default::default()
@@ -5426,7 +5432,11 @@ fn fill_definitions(
                 if let Some(d) = p.snaps.iter().find(|d| d.type_name() == name) {
                     let made = snaps::definitions(st, k.view(), d, search.types());
                     let made = made.map_err(|why| {
-                        sources.not_admitted(&name, c::kernel::Unadmitted::snapshot(&name, why), None)
+                        sources.not_admitted(
+                            &name,
+                            c::kernel::Unadmitted::snapshot(&name, why),
+                            None,
+                        )
                     })?;
                     for d in made {
                         k.admit_definition_located(st, d.clone())

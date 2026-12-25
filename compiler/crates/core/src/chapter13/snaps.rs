@@ -107,6 +107,22 @@ impl SnapDecl {
         }
     }
 
+    /// The place of the field that the kernel constant `c` reads
+    /// ([`get_name`]); `None` when it reads none of this type.
+    pub fn read_by(&self, st: &Store, c: &str) -> Option<usize> {
+        let f = c.strip_prefix(&self.name)?.strip_prefix(".snap.get#")?;
+        let fields = self.fields(st, 0);
+        fields.iter().position(|(g, _)| st.name(*g) == f)
+    }
+
+    /// Whether the kernel constant `c` is case analysis on this type by a
+    /// definition ([`Self::cases`]).
+    pub fn cases_by(&self, c: &str) -> bool {
+        self.recursive
+            && c.strip_prefix(&self.name)
+                .is_some_and(|c| matches!(c, ".snap.cases0" | ".snap.cases1"))
+    }
+
     /// Case analysis into `Sort u`: the recursor, and for a type that
     /// mentions itself, whose recursor also takes what is known of its
     /// parts, a definition by it.

@@ -2022,7 +2022,11 @@ const CASE_VALUE: &str = "$case-value:";
 /// fact naming `x` (as itself or through its model) is also known at the
 /// variant, where the kernel reads the model of a written variant as the
 /// model's constructor. One equation per local, the last in scope.
-fn case_values(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
+fn case_values(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
     for (h, a) in l.iter().rev() {
         if h.starts_with(CASE_VALUE) {
@@ -2065,11 +2069,7 @@ fn variant(st: &Store, t: Tm) -> Option<(c::Shape, Sym, Vec<Tm>)> {
 
 /// The variants of an enum shape, each its name and the types of its
 /// fields.
-fn variants(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    s: c::Shape,
-) -> Option<Vec<(Sym, Vec<Tm>)>> {
+fn variants(k: &c::kernel::Kernel<'_>, st: &mut Store, s: c::Shape) -> Option<Vec<(Sym, Vec<Tm>)>> {
     let named = k.types().variants_of(st, s)?;
     Some(
         named
@@ -2361,7 +2361,12 @@ fn rewrites(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<Along> {
 /// `v.f === t` rewrites `v.f` to `t`, a scrutinee fact `v === s` rewrites
 /// `v` to `s`, and the model of a record with known fields, where the
 /// goal reads it, is also the model of those fields written out.
-fn join_values(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Vec<Along> {
+fn join_values(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Vec<Along> {
     let mut out = vec![];
     for (x, a) in l {
         if super::common::found_for(x).is_none() {
@@ -3084,12 +3089,7 @@ pub(super) fn record_fields(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) ->
 }
 
 /// The value of the field `f` of `r`, a record value written out.
-fn field_value(
-    k: &c::kernel::Kernel<'_>,
-    st: &Store,
-    r: Tm,
-    f: Sym,
-) -> Option<Tm> {
+fn field_value(k: &c::kernel::Kernel<'_>, st: &Store, r: Tm, f: Sym) -> Option<Tm> {
     let View::Record { s, values } = st.tm_view(r) else {
         return None;
     };

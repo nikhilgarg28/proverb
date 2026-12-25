@@ -5980,9 +5980,7 @@ impl Types<'_> {
             )),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
-            t::Ty::Adt { .. } | t::Ty::Tuple(_) => {
-                Ok(shape_type(self.snapshot_shape(node, ty)?))
-            }
+            t::Ty::Adt { .. } | t::Ty::Tuple(_) => Ok(shape_type(self.snapshot_shape(node, ty)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }
@@ -5991,11 +5989,7 @@ impl Types<'_> {
     /// makes it: a struct, enum or union by its name, at the terms for its
     /// snapshot type's parameters; a tuple's components, each part's own
     /// shape; any other type a scalar of its snapshot type.
-    pub(super) fn snapshot_shape(
-        &self,
-        node: t::NodeId,
-        ty: t::TyId,
-    ) -> R<c::ShapeTree> {
+    pub(super) fn snapshot_shape(&self, node: t::NodeId, ty: t::TyId) -> R<c::ShapeTree> {
         match self.d.ty(ty) {
             // each component under the binders of those before it, which
             // an index inside it names as `$component0.j`, a tuple type
@@ -6147,14 +6141,7 @@ impl Types<'_> {
                     .map(|a| self.core_shape(node, &of.name, a, &sub, &of.terms))
                     .collect::<R<Vec<_>>>()
                     .ok()?;
-                let given = self.field_arguments(
-                    node,
-                    &of.name,
-                    args,
-                    &shapes,
-                    &sub,
-                    &of.terms,
-                );
+                let given = self.field_arguments(node, &of.name, args, &shapes, &sub, &of.terms);
                 Some(OwnPart::Fields(self.params_at(name, shapes, &given)?))
             }
             _ => None,
@@ -6241,7 +6228,9 @@ impl Types<'_> {
                             self.witness_selected(node, path, &[*a], args, impls, None)
                         }
                         t::ImplRef::Bound(by, ty) => (self.bound_witness(node, by, *ty, None))
-                            .map(|(vals, w)| (vals[(1 + by.args.len()).min(vals.len())..].to_vec(), w))
+                            .map(|(vals, w)| {
+                                (vals[(1 + by.args.len()).min(vals.len())..].to_vec(), w)
+                            })
                             .map(|(vals, w)| (w, vals)),
                         t::ImplRef::Builtin { .. } => continue,
                     };
@@ -6368,8 +6357,9 @@ impl Types<'_> {
             return unsupported(node, "the snapshot type of this type");
         };
         let scope = self.snapshot_scope(st, name, types, logical);
-        let terms: Vec<(String, c::TmTree)> =
-            (scope.iter()).map(|(x, _)| (x.clone(), t_::var(x))).collect();
+        let terms: Vec<(String, c::TmTree)> = (scope.iter())
+            .map(|(x, _)| (x.clone(), t_::var(x)))
+            .collect();
         let (is_struct, variants) = if let Some(d) = structs.iter().find(|d| d.name == name) {
             let mut fields = vec![];
             for (j, (f, u)) in d.fields.iter().enumerate() {
@@ -6440,7 +6430,12 @@ impl Types<'_> {
         let named = |binders: Vec<(String, c::TmTree)>| {
             binders.into_iter().map(|(x, ty)| {
                 let mut out = BTreeSet::new();
-                free_vars(&c::ShapeTree::Scalar { r#type: Box::new(ty) }, &mut out);
+                free_vars(
+                    &c::ShapeTree::Scalar {
+                        r#type: Box::new(ty),
+                    },
+                    &mut out,
+                );
                 (x, out)
             })
         };
@@ -6491,7 +6486,9 @@ impl Types<'_> {
                         } => c::terms::variables(st, r#type.0, &mut uses),
                         u => {
                             if let Ok(ty) = self.core_seen_as(self.d.node, owner, u, &[], &[]) {
-                                let ty = c::ShapeTree::Scalar { r#type: Box::new(ty) };
+                                let ty = c::ShapeTree::Scalar {
+                                    r#type: Box::new(ty),
+                                };
                                 free_vars(&ty, &mut uses);
                             }
                         }
@@ -6607,9 +6604,7 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         match self.core_model(node, owner, u, sub, terms)? {
             Some(m) => Ok(m),
-            None => Ok(shape_type(
-                self.core_shape(node, owner, u, sub, terms)?,
-            )),
+            None => Ok(shape_type(self.core_shape(node, owner, u, sub, terms)?)),
         }
     }
 
@@ -6654,9 +6649,7 @@ impl Types<'_> {
                     .map(|(i, (e, m))| {
                         let seen = match m {
                             Some(m) => m,
-                            None => {
-                                shape_type(self.core_shape(node, owner, e, sub, terms)?)
-                            }
+                            None => shape_type(self.core_shape(node, owner, e, sub, terms)?),
                         };
                         Ok(c::ShapeTree::Scalar {
                             r#type: Box::new(super::holes::shift(&seen, i as u32)),
@@ -6700,9 +6693,9 @@ impl Types<'_> {
                 Some(t_::apps(t_::c(name, &[]), params))
             }
             // its own model where it has one: a float, a logical type
-            c::Ty::Float { .. } | c::Ty::Logical { .. } => Some(shape_type(
-                self.core_shape(node, owner, u, sub, terms)?,
-            )),
+            c::Ty::Float { .. } | c::Ty::Logical { .. } => {
+                Some(shape_type(self.core_shape(node, owner, u, sub, terms)?))
+            }
             _ => None,
         })
     }
@@ -6774,9 +6767,9 @@ impl Types<'_> {
                             c::Ty::Named { .. } => snapshot,
                             _ => c::TmTree::ShapeTy { s: shape.clone() },
                         };
-                        let value = m.as_ref().and_then(|m| {
-                            self.core_model_of(node, owner, a, m, sub, terms)
-                        });
+                        let value = m
+                            .as_ref()
+                            .and_then(|m| self.core_model_of(node, owner, a, m, sub, terms));
                         (m, value.map(|value| read(domain, value)))
                     }
                 };
