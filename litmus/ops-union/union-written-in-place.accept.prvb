@@ -1,0 +1,19 @@
+//~ question: Is a union matched in place known to hold what was written to its payload?
+//~ spec: ops.union, core.asm.select
+//~ rfc: 0140
+
+union Slot { Empty, Full(u32) }
+
+fn bump(s: &mut Slot) -> u32
+    needs(@(s === Slot::Full(3)))
+    gives(@(final!(s) === Slot::Full(4)))
+{
+    match s {
+        Slot::Full(v) => {
+            let old = v;
+            v = 4;
+            old
+        }
+        Slot::Empty => unreachable(_),
+    }
+}
