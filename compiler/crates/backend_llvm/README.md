@@ -60,6 +60,11 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   can't tell the elements of two slices apart. The function keeps the pair in a
   slot of its own: erasure never returns the address of the pair
   (`Cx::descriptor`). A foreign function takes the address of the pair.
+- The length of a slice is a `usize`, and carries a `range`: no value has more
+  than `isize::MAX` bytes (`mach.value.size`), so a slice has at most that many
+  bytes of elements. Without it LLVM can't rule out that a counter beside the
+  index overflows, and compares one element at a time in such a search.
+  Elements without bytes have no such limit, so their length has no `range`.
 - A parameter borrowed by `&mut` is also `writable`, except a slice. A value
   comes back to the place in any case (`values.modes.meaning`), so LLVM may
   write there where the body doesn't. A loop that counts through a borrow only
