@@ -1,8 +1,8 @@
 exit: 1
-error[P0307]: conflicting borrows: the place passed for n is held, or is not exclusive
- --> src/main.prvb:7:48
+error[P0307]: conflicting borrows: two places overlap
+ --> src/main.prvb:5:9
   |
-7 |     let _a = apply([&k] |x| x.wrapping_add(k), change(&mut k));
-  |                                                ^^^^^^^^^^^^^^ here
+5 |     let _a = apply([&k] |x| x.wrapping_add(k), &mut k);
+  |         ^^ here
 help: Use the alias, or end its block before accessing an overlapping place.
 

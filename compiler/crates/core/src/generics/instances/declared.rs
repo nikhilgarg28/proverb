@@ -361,6 +361,7 @@ impl<'p> Follow<'p> {
                 ty: self.ty(ty, names),
                 types: self.list(types, names),
             },
+            InstanceUse::Lends(..) => return None,
         })
     }
 
@@ -603,10 +604,15 @@ impl Callable {
 /// A direct or dispatched call, a function address that asks for an instance
 /// even if the resulting pointer is never invoked, or a trait value of a type
 /// with the types that it hides.
+#[derive(Debug)]
 pub enum InstanceUse<'a> {
     Call(&'a c::Target),
     Address(&'a str, &'a [Ty]),
     TraitValue(&'a Ty, &'a [Ty]),
+    /// The arguments of a call that are tuples of places
+    /// (`values.place.tuple`), by position; no target for a call through a
+    /// pointer. They need no instance.
+    Lends(Option<&'a c::Target>, Vec<usize>),
 }
 
 /// What the check reads of a body, in order.
@@ -631,6 +637,22 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         let mut needs = |u| visit(Ask::Needs(u), path);
         if let Some(target) = erase::target(s) {
             needs(InstanceUse::Call(target));
+        }
+        if let Stmt::HoldCall { args, .. }
+        | Stmt::Assign {
+            r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
+            ..
+        } = s
+        {
+            use c::Arg::{Group, Muts, Shrs};
+            let parts: Vec<_> = (args.iter().enumerate())
+                .filter_map(|(i, a)| {
+                    matches!(a, Shrs { .. } | Muts { .. } | Group { .. }).then_some(i)
+                })
+                .collect();
+            if !parts.is_empty() {
+                needs(InstanceUse::Lends(erase::target(s), parts));
+            }
         }
         if let Stmt::Assign {
             r: RVal::AnyMk { ty, witnesses, .. },

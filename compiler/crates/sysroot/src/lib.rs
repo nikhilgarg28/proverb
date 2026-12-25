@@ -826,15 +826,8 @@ mod tests {
         // Sharing decisions consult exact calls and address requests even
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
-            use proverb_core::generics::instances::InstanceUse;
             let mut result = Vec::new();
-            bodies.imports(i, |u| {
-                result.push(match u {
-                    InstanceUse::Call(t) => Ok(t.clone()),
-                    InstanceUse::Address(n, ts) => Err((Ok(n.to_owned()), ts.to_vec())),
-                    InstanceUse::TraitValue(t, ts) => Err((Err(t.clone()), ts.to_vec())),
-                })
-            });
+            bodies.imports(i, |u| result.push(format!("{u:?}")));
             result
         };
         for i in 0..clone.bodies.len() {

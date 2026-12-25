@@ -730,9 +730,13 @@ impl World {
                             .all()
                             .filter(|n| n.kind() == K::FnItem && n.child(K::Logic).is_none())
                             .filter_map(|n| {
-                                expansion::closure_parameter(&syntax.tree, n, &input, |a, b| {
-                                    a.text(&text) == b.text(&text)
-                                })
+                                expansion::closure_parameter(
+                                    &syntax.tree,
+                                    n,
+                                    &input,
+                                    None,
+                                    |a, b| a.text(&text) == b.text(&text),
+                                )
                             })
                             .collect();
                         let remap = |_: &[u32], _: &dyn Fn(u32) -> u32| {};

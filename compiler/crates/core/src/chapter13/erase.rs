@@ -247,7 +247,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
     walk(body, &mut Vec::new(), &mut visit);
 }
 
-pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
+pub fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
         Stmt::Assign {
             r: RVal::Call { f, .. },

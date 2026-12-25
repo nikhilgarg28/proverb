@@ -158,10 +158,11 @@ impl Tokens {
     pub fn ident(name: impl AsRef<str>) -> Self {
         let name = name.as_ref();
         assert!(
-            name.chars().next().is_some_and(lex::is_ident_start)
-                && name.chars().all(lex::is_ident_part)
-                && name != "_"
-                && Kind::keyword(name).is_none()
+            Invented::spelled(name)
+                || name.chars().next().is_some_and(lex::is_ident_start)
+                    && name.chars().all(lex::is_ident_part)
+                    && name != "_"
+                    && Kind::keyword(name).is_none()
         );
         let mut result = Self::default();
         result.push(Kind::Ident, name, false);
@@ -382,6 +383,11 @@ pub fn expand_expressions(
             parser.block();
         } else {
             parser.expr();
+            // A closure passes the places that it borrows as arguments of
+            // their own, after it.
+            while node.kind() == Kind::ClosureExpr && parser.eat(Kind::Comma) {
+                parser.expr();
+            }
         }
         if !parser.at(Kind::Eof) {
             return false;
@@ -578,13 +584,28 @@ pub fn closure_type(name: &str, args: &[String]) -> Option<String> {
     })
 }
 
+/// Whether a type parameter is the anonymous one that `closure_parameter`
+/// declares. Two more parameters follow one of such a type: the places that
+/// the closure borrows by `&`, and those that it borrows by `&mut`.
+pub fn is_closure_generic(name: &str) -> bool {
+    name.starts_with("$Closure")
+}
+
 /// Lower a closure parameter to a callable interface shared by declarations,
 /// overrides and forwarding functions. The anonymous binder is a token that
 /// cannot be spelled by source programs. Its origin survives token splicing.
+///
+/// `f: |A| -> R` becomes `f: F, shared: &F::Shared, excl: &mut F::Excl`, and
+/// whoever calls `f` or passes it on passes these places with it. Nothing
+/// then stores a loan, and no function is copied for the closures it takes.
+///
+/// `own` names an interface to declare next to the function, for a closure
+/// type that takes more inputs than those of the library do.
 pub fn closure_parameter(
     tree: &Tree,
     item: Node<'_>,
     text: &Input<'_>,
+    own: Option<&str>,
     refers: impl Fn(Node<'_>, Node<'_>) -> bool,
 ) -> Option<(u32, Tokens, Tokens)> {
     use Kind as K;
@@ -642,14 +663,44 @@ pub fn closure_parameter(
     } else {
         Tokens::literal("()")
     };
-    let interface = Tokens::ident(iface);
-    let generic = format!("$Closure{pos}_{}_{}", text.file, item.index());
+    let inputs = ty.children().filter(|p| p.kind() == K::Param).count();
+    let own = own.filter(|_| inputs > 2);
+    let mut declared = Tokens::default();
+    let interface = if let Some(own) = own {
+        let name = Tokens::invented(own, ty, text);
+        let mut types = Tokens::default();
+        let mut takes = Tokens::default();
+        for (i, mode) in iface["Invoke".len()..].chars().enumerate() {
+            let t = Tokens::ident(format!("A{i}"));
+            let x = Tokens::ident(format!("x{i}"));
+            let mode = match mode {
+                'M' => crate::quote!("&mut"),
+                'S' => crate::quote!("&"),
+                _ => Tokens::default(),
+            };
+            types.splice(&crate::quote!([t] ","));
+            takes.splice(&crate::quote!("," [x] ":" [mode] [t]));
+        }
+        let vis = item.child(K::Vis);
+        let vis = vis.map(|v| Tokens::capture(v, text)).unwrap_or_default();
+        declared = crate::quote!([vis] "trait" [name] "<" [types] "R> { type Shared: ?Discard; type Excl: ?Discard; fn invoke(&mut self, shared: &Self::Shared, excl: &mut Self::Excl" [takes] ") -> R; }")
+            .made_for(param, text);
+        name
+    } else {
+        let name = Tokens::ident(iface);
+        crate::quote!("::std::ops::"[name])
+    };
+    let shared = Tokens::invented(format!("$Shared{pos}"), ty, text);
+    let excl = Tokens::invented(format!("$Excl{pos}"), ty, text);
+    let places = crate::quote!("&" [shared] ", &mut" [excl]);
+    let generic = format!("$Closure{pos}");
     let generic = Tokens::invented(generic, ty, text);
-    let bound = crate::quote!([generic] ": ::std::ops::" [interface] "<" [args] [result] ">");
+    let bound = crate::quote!([generic] ":" [interface] "<" [args] [result] ">");
     let bound = bound.made_for(ty, text);
     let function = item.child(K::Ident)?;
     let mut declarations = Tokens::default();
-    // Mandatory anonymous parameters precede any defaulted parameters.
+    // The anonymous parameter stands last, so that the arguments written at
+    // a call are those of the parameters written here.
     for g in gs
         .into_iter()
         .flat_map(|g| g.children())
@@ -659,9 +710,12 @@ pub fn closure_parameter(
             continue;
         }
         let g = Tokens::capture(g, text);
-        declarations.splice(&crate::quote!(","[g]));
+        declarations.splice(&crate::quote!([g] ","));
     }
-    let mut forwarded = Vec::new();
+    // Where the closure is passed on or captured, and the lists of the
+    // calls of it.
+    let mut passed = Vec::new();
+    let mut opens = Vec::new();
     let mut bindings = vec![binding];
     let mut mutable = Vec::new();
     let calls: Vec<_> = item
@@ -681,29 +735,29 @@ pub fn closure_parameter(
                     mutable.push(alias.index());
                 }
             }
-            if matches!(call.kind(), K::CallExpr | K::MethodCall)
-                && call
-                    .child(K::Args)?
-                    .children()
-                    .any(|n| n.kind() == K::PathExpr && bindings.iter().any(|&b| refers(n, b)))
+            let names =
+                |n: Node<'_>| n.kind() == K::PathExpr && bindings.iter().any(|&b| refers(n, b));
+            if matches!(call.kind(), K::CallExpr | K::MethodCall) {
+                let args = call.child(K::Args)?;
+                passed.extend(args.children().filter(|&n| names(n)).map(|n| n.index()));
+            }
+            if call.kind() == K::Capture
+                && let Some(name) = call.child(K::Ident)
+                && bindings.iter().any(|&b| refers(name, b))
             {
-                let base = call.children().next()?;
-                let written = if call.kind() == K::MethodCall {
-                    call.child(K::GenericArgs)
-                } else {
-                    base.child(K::GenericArgs)
-                        .or_else(|| base.children().last()?.child(K::GenericArgs))
-                };
-                if let Some(open) = written.and_then(|n| n.children().next()) {
-                    forwarded.push(open.index());
-                }
+                passed.push(call.index());
             }
             if call.kind() != K::CallExpr {
                 return None;
             }
             let base = call.children().next()?;
-            (base.kind() == K::PathExpr && bindings.iter().any(|&b| refers(base, b)))
-                .then_some(base.index())
+            names(base).then(|| {
+                opens.extend(
+                    call.child(K::Args)
+                        .and_then(|a| Some(a.children().next()?.index())),
+                );
+                base.index()
+            })
         })
         .collect();
     let def = Tokens::capture_with(item, text, |i| {
@@ -713,13 +767,15 @@ pub fn closure_parameter(
         }
         if i == function.index() {
             let f = Tokens::capture(function, text);
-            return Some(crate::quote!([f] "<" [bound] [declarations] ">"));
+            return Some(crate::quote!([f] "<" [declarations] [bound] ">"));
         }
         if gs.is_some_and(|g| g.index() == i) {
             return Some(Tokens::default());
         }
         if i == param.index() {
-            return Some(crate::quote!("mut" [name] ":" [generic]));
+            return Some(
+                crate::quote!("mut" [name] ":" [generic] "," [shared] ": &" [generic] "::Shared," [excl] ": &mut" [generic] "::Excl"),
+            );
         }
         if projected.is_some_and(|p| {
             tree.node(i).kind() == K::Ident
@@ -727,8 +783,12 @@ pub fn closure_parameter(
         }) {
             return Some(crate::quote!([generic] "::Output"));
         }
-        if forwarded.contains(&i) {
-            return Some(crate::quote!("<" [generic] ","));
+        if passed.contains(&i) {
+            let closure = Tokens::capture(tree.node(i), text);
+            return Some(crate::quote!([closure] "," [places]));
+        }
+        if opens.contains(&i) {
+            return Some(crate::quote!("(" [places] ","));
         }
         if calls.contains(&i) {
             let callee = Tokens::capture(tree.node(i), text);
@@ -736,7 +796,7 @@ pub fn closure_parameter(
         }
         None
     });
-    Some((item.index(), def, Tokens::default()))
+    Some((item.index(), def, declared))
 }
 
 #[cfg(test)]

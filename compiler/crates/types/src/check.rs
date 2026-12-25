@@ -9,6 +9,7 @@
 use crate::codes;
 use crate::exposure::{Use, implementor};
 use crate::queries::ScopeEntry;
+use crate::{closure_inputs, takes_closure};
 
 mod by;
 pub(crate) mod chain;
@@ -33,6 +34,7 @@ pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help, Invented};
+use proverb_syntax::expansion::is_closure_generic;
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
 /// Own generic arguments, excluding arguments of the receiver or trait.
@@ -642,6 +644,10 @@ struct Fcx<'c, 'r> {
     /// the explicit parameters of calls that take their defaults if the
     /// body's inference leaves them unfixed (`gen.param.default.call`)
     call_defaults: Vec<CallDefault>,
+    /// the places that closures borrow, for which a call could not tell the
+    /// type yet: the argument, its type and what the closure's interface
+    /// says it is
+    closure_places: Vec<(Node<'r>, Ty, Ty)>,
     /// what an expression's type took from a default, said by a
     /// diagnostic about it
     default_notes: FastMap<u32, String>,
@@ -907,6 +913,15 @@ pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
     n.children().filter(|c| is_expr(c.kind())).collect()
 }
 
+/// Whether an argument is written as a tuple of places, `(&p, &q)`
+/// (`values.place.tuple`). `()` is the one of no places.
+pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
+    argument.kind() == K::TupleExpr && {
+        let parts = exprs(argument);
+        parts.is_empty() || parts.iter().any(|part| part.kind() == K::RefExpr)
+    }
+}
+
 /// The first expression directly inside a node.
 /// The names a pattern binds, by their tokens.
 pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
@@ -1105,6 +1120,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             normalizations: FastMap::default(),
             filled: f.filled.clone(),
             call_defaults: Vec::new(),
+            closure_places: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
             hypotheses: Vec::new(),
@@ -1772,12 +1788,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return vec![];
         };
         let mut result = vec![];
-        for (position, (actual, param)) in actuals
-            .children()
-            .filter(|c| !c.is_token())
-            .zip(&callee.params)
-            .enumerate()
-        {
+        let actuals = (actuals.children().filter(|c| !c.is_token())).collect::<Vec<_>>();
+        let implied = self.implied_places(callee, &actuals);
+        let params = callee.params.iter().enumerate();
+        let params = params.filter(|(position, _)| !implied.contains(position));
+        for ((position, param), actual) in params.zip(actuals) {
             if param.mode != Mode::Val || !matches!(self.kind(param.ty), Kind::Param(_)) {
                 continue;
             }
@@ -1819,7 +1834,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             });
             if let Some(method) = method
-                && let Some(d) = self.closure_count(c, method.params.len())
+                && let Some(d) = self.closure_count(
+                    c,
+                    closure_inputs(self.cx.sigs, callee, position, method).len(),
+                )
             {
                 let declared = self.cx.reader.node(callee.file, param.decl).span();
                 let label = format!("`{}` is called here", param.name);
@@ -1841,7 +1859,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 for (pat, p) in params
                     .children()
                     .filter(|n| n.kind() == K::ClosureParam)
-                    .zip(&method.params)
+                    .zip(closure_inputs(self.cx.sigs, callee, position, method))
                 {
                     if let Some(pattern) = pat.children().find(|p| is_pattern(p.kind())) {
                         let ty = self.tys.subst(p.ty, &sub);
@@ -1862,6 +1880,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result.push((position, c.index(), inputs));
         }
         result
+    }
+
+    fn implied_places(&self, f: &FnSig, args: &[Node<'r>]) -> Vec<usize> {
+        crate::implied_places(self.cx.sigs, f, args, self.text)
     }
 
     /// The error for a closure that does not take the `given` arguments that
@@ -2184,22 +2206,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// How many of a call's arguments expansion has added, such as the
-    /// places that a closure borrows. They have no place of their own in the
-    /// program: each stands where the argument before it does, or the `(`.
+    /// How many of a call's arguments expansion has added. One that stands
+    /// first in its list is shown where the `(` is, or before that.
     fn added_arguments(&self, call: Node<'r>, args: &[Node<'r>]) -> usize {
-        let map = self.cx.reader.text(self.file).map();
-        let Some((map, list)) = map.zip(call.child(K::Args)) else {
-            return 0;
-        };
-        let mut last = map.shown(list.span()).start;
-        let mut added = 0;
-        for arg in args {
-            let at = map.shown(arg.span()).start;
-            added += usize::from(at <= last);
-            last = last.max(at);
-        }
-        added
+        let list = self.text.map().zip(call.child(K::Args));
+        let first = list.zip(args.first()).is_some_and(|((map, list), arg)| {
+            map.shown(arg.span()).start <= map.shown(list.span()).start
+        });
+        let pairs = args.windows(2);
+        let later = pairs.filter(|p| crate::is_added(self.text, p[0], p[1]));
+        usize::from(first) + later.count()
     }
 
     fn show_zonked(&self, t: Ty) -> String {
@@ -3920,6 +3936,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn finish(mut self) -> FnResult {
+        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
+            let expected = Exp {
+                ty: expected,
+                why: None,
+            };
+            self.expect(argument, ty, Some(&expected));
+        }
         self.take_call_defaults(None);
         // a number of logical code that nothing fixed is a `Nat`, or an
         // `Int` if it is negative
@@ -8330,14 +8353,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return arguments;
         };
         let offset = f.inherited_generics;
-        let own = f.generics.len() - offset;
+        // No list writes the types of closures, which come last.
+        let closures = f.generics.iter().rev();
+        let closures = closures.take_while(|g| is_closure_generic(&g.name));
+        let own = f.generics.len() - offset - closures.count();
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
         // the parameters a call leaves out take their defaults
         // (`gen.param.default.call`)
         // a logic call's list may stop early, the rest found from its
         // proof arguments (`logic.call.infer`)
         let missing_default = !f.logic
-            && f.generics[offset + given.len().min(own)..]
+            && f.generics[offset + given.len().min(own)..offset + own]
                 .iter()
                 .any(|p| p.default.is_none());
         let written_count = given.len().min(own);
@@ -9796,7 +9822,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a parameter written as a logical type argument of a later one
         // is its argument there (`types.param.index`)
         let first = usize::from(receiver.is_none() && f.receiver.is_some());
-        let values = self.value_arguments(f, args.get(first..).unwrap_or_default());
+        let own = args.get(first..).unwrap_or_default();
+        let implied = self.implied_places(f, own);
+        let values = self.value_arguments(f, own, &implied);
         if f.contract_tys
             .iter()
             .any(|e| Self::mentions(&self.tys, e.ty, Named::Value))
@@ -9808,7 +9836,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map_or((f.name.as_str(), f.name_span, f.file), |(name, at)| {
                 (name, at, self.file)
             });
-        for p in &f.params {
+        for (i, p) in f.params.iter().enumerate() {
+            if implied.contains(&i) {
+                continue;
+            }
             params.push(match closure {
                 // a closure type's parameters have no names
                 Some(_) => ("", p.mode, p.ty, declared, declared_in),
@@ -9832,13 +9863,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let d = self.point(d, declared_in, declared, "declared here".to_string());
             self.report(d);
         }
-        for (pos, (&argument, &(name, mode, formal, span, file))) in
-            args.iter().zip(&params).enumerate()
-        {
+        // The interface of a closure fixes the types of the places it
+        // borrows, and any other argument can be a part of that interface.
+        let mut arguments = args.iter().zip(&params).enumerate().collect::<Vec<_>>();
+        let written = (0..f.params.len()).filter(|i| !implied.contains(i));
+        let places = written.enumerate().filter(|&(_, i)| {
+            let closure = |back| {
+                i.checked_sub(back)
+                    .is_some_and(|i| takes_closure(sigs, f, i))
+            };
+            closure(1) || closure(2)
+        });
+        let places: Vec<usize> = places.map(|(i, _)| first + i).collect();
+        if !places.is_empty() {
+            arguments.sort_by_key(|(pos, _)| places.contains(pos));
+        }
+        for (pos, (&argument, &(name, mode, formal, span, file))) in arguments {
             let slot = self.array_length_slot(f, formal, &targs);
             let mut ty = self.tys.subst(formal, &targs);
             if pos >= first {
                 ty = self.tys.subst_values(ty, &values);
+            }
+            // A type that only what follows the call fixes can stand in the
+            // way of that interface.
+            let known = self.resolved_type(ty);
+            if places.contains(&pos) && matches!(self.tys.kind(known), Kind::Associated(..)) {
+                let expected = std::mem::replace(&mut ty, self.fresh(VarKind::Any));
+                self.closure_places.push((argument, ty, expected));
             }
             if slot.is_some()
                 && let Kind::Array(elem, _) = self.tys.kind(ty)
@@ -10191,7 +10242,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// (`types.param.index`): a numeral, a logical generic or a local in
     /// scope; any other argument is left to inference. Empty when no
     /// parameter is written as one.
-    fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>]) -> Vec<Ty> {
+    fn value_arguments(&mut self, f: &FnSig, args: &[Node<'r>], implied: &[usize]) -> Vec<Ty> {
         let used = |tys: &Types<'r>, t: Ty| Self::mentions(tys, t, Named::Value);
         if !f.params.iter().any(|p| used(&self.tys, p.ty))
             && !used(&self.tys, f.ret)
@@ -10199,8 +10250,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return Vec::new();
         }
+        let mut args = args.iter().peekable();
         (0..f.params.len())
-            .map(|i| match args.get(i) {
+            .map(|i| match args.next_if(|_| !implied.contains(&i)) {
                 Some(&arg) => self.value_argument(arg),
                 None => self.unknown(),
             })
@@ -10370,6 +10422,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
     ) -> Ty {
+        let exp = Exp {
+            ty,
+            why: Some(Why {
+                file,
+                span,
+                reason: Reason::Param(pname),
+            }),
+        };
+        let parameter = (pname, mode, span, file);
+        if mode == Mode::Val || !is_place_tuple(a) {
+            return self.lent_place(a, fname, parameter, Some(&exp));
+        }
+        // `(&mut p, &mut q)` where one place of tuple type is taken: each
+        // part a place, lent as the parameter takes the whole
+        // (`values.place.tuple`)
+        let parts = exprs(a);
+        let expected = match self.kind(self.shallow(ty)) {
+            Kind::Tuple(l) if self.tys.list(l).len() == parts.len() => self.tys.list(l).to_vec(),
+            _ => vec![],
+        };
+        let mut tys = Vec::with_capacity(parts.len());
+        for (i, part) in parts.into_iter().enumerate() {
+            let exp = expected.get(i).map(|&ty| Exp {
+                ty,
+                why: exp.why.clone(),
+            });
+            tys.push(self.lent_place(part, fname, parameter, exp.as_ref()));
+        }
+        let l = self.tys.mk_list(&tys);
+        let t = self.mk(Kind::Tuple(l));
+        self.expect(a, t, Some(&exp));
+        if self.cx.locals {
+            let t = self.resolved_type(t);
+            self.exprs.push((a.index(), t));
+        }
+        t
+    }
+
+    /// The argument `a`, or one part of it, for a parameter passed in `mode`:
+    /// a value, or a borrow of a place in that mode. Its type.
+    fn lent_place(
+        &mut self,
+        a: Node<'r>,
+        fname: &str,
+        (pname, mode, span, file): (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
@@ -10385,46 +10484,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
-        let exp = Exp {
-            ty,
-            why: Some(Why {
-                file,
-                span,
-                reason: Reason::Param(pname),
-            }),
-        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
-        if let Some(e) = inner {
-            let actual = self.check_place(e, Some(&exp), written == Mode::Mut);
-            if is_ref && !self.is_place(e) {
-                self.report(
-                    Diagnostic::new(
-                        codes::NOT_A_PLACE,
-                        "only a place can be borrowed",
-                        e.span(),
-                        "a value, not a place",
-                    )
-                    .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
-                );
-            }
-            // Contract names have no `mut` syntax. An owned permission
-            // may be lent exclusively, just as in implicit lookup. This
-            // does not allow reassignment or upgrading a shared loan.
-            if written == Mode::Mut
-                && mode == Mode::Mut
-                && !(e.kind() == K::PathExpr
-                    && self.root(e).is_some_and(|(_, local)| {
-                        local.origin == Origin::ContractPermission && local.mode == Mode::Val
-                    }))
-            {
-                self.require_mutable(e, "borrowed by `&mut`");
-            }
-            actual
-        } else {
-            self.unknown()
+        let Some(e) = inner else {
+            return self.unknown();
+        };
+        let t = self.check_place(e, exp, written == Mode::Mut);
+        if is_ref && !self.is_place(e) {
+            self.report(
+                Diagnostic::new(
+                    codes::NOT_A_PLACE,
+                    "only a place can be borrowed",
+                    e.span(),
+                    "a value, not a place",
+                )
+                .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
+            );
         }
+        // Contract names have no `mut` syntax. An owned permission
+        // may be lent exclusively, just as in implicit lookup. This
+        // does not allow reassignment or upgrading a shared loan.
+        if written == Mode::Mut
+            && mode == Mode::Mut
+            && !(e.kind() == K::PathExpr
+                && self.root(e).is_some_and(|(_, local)| {
+                    local.origin == Origin::ContractPermission && local.mode == Mode::Val
+                }))
+        {
+            self.require_mutable(e, "borrowed by `&mut`");
+        }
+        t
     }
 
     #[allow(clippy::too_many_arguments)]

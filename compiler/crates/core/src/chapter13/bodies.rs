@@ -23,6 +23,7 @@ enum SavedUse {
     Call(Target),
     Address(String, Vec<Ty>),
     TraitValue(Ty, Vec<Ty>),
+    Lends(Option<Target>, Vec<usize>),
 }
 
 impl From<InstanceUse<'_>> for SavedUse {
@@ -31,6 +32,7 @@ impl From<InstanceUse<'_>> for SavedUse {
             InstanceUse::Call(t) => Self::Call(t.clone()),
             InstanceUse::Address(g, types) => Self::Address(g.to_owned(), types.to_vec()),
             InstanceUse::TraitValue(t, types) => Self::TraitValue(t.clone(), types.to_vec()),
+            InstanceUse::Lends(t, parts) => Self::Lends(t.cloned(), parts),
         }
     }
 }
@@ -41,6 +43,7 @@ impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
             SavedUse::Call(t) => Self::Call(t),
             SavedUse::Address(g, types) => Self::Address(g, types),
             SavedUse::TraitValue(t, types) => Self::TraitValue(t, types),
+            SavedUse::Lends(t, parts) => Self::Lends(t.as_ref(), parts.clone()),
         }
     }
 }

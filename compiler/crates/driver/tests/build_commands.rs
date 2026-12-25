@@ -12479,7 +12479,6 @@ fn direct_capture_call_and_storage() {
         ("lent", "P0211"),
         ("initializer", "P0010"),
         ("rest", "P0010"),
-        ("later-write", "P0307"),
     ] {
         check_package_case(&format!("direct-captures/{case}.reject"), false, Some(code));
     }
@@ -12511,12 +12510,10 @@ fn later(f: || -> u32, x: u32) -> u32 { x.wrapping_add(f()) }
             "{functions}fn main() -> u32 {{ let mut x = 0u32; later([&x] || x, update(&mut x)) }}"
         ),
     );
-    let bad = w.run(&["check"]);
-    assert!(
-        !bad.status.success() && text(&bad).contains("P0307"),
-        "{}",
-        text(&bad)
-    );
+    // A place is borrowed for the call, so an argument that stands later may
+    // still change it. This is what `later(&x, update(&mut x))` does.
+    let run = w.run(&["run"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
 }
 
 #[test]
@@ -12600,8 +12597,6 @@ fn forward(f: || -> bool, n: u32) -> bool { call(f, n) }
         ("let _m=escape([&k] || k==1u32);", "P0211"),
         ("let _m=relay([&k] || k==1u32);", "P0211"),
         ("let _m=save([&k] || k==1u32);", "P0211"),
-        ("let _b=forward([&k] || k==1u32,change(&mut k));", "P0307"),
-        ("let _b=call([&k] || k==1u32,change(&mut k));", "P0307"),
         ("let _b=r.any([&mut r] |x| r.next()==Some(x));", "P0307"),
         ("let _b=call([&k] || k,0u32);", "P0200"),
         ("let _b=r.any([&k] |x| { k=x; true });", "P0210"),
