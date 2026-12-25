@@ -22,9 +22,11 @@ default, so a type that leaves it out is an error.
 
 r[gen.infer.known]
 Every type in runtime code is known when its function has been read. A type
-argument that is not written comes from the types of the arguments, from the
-type the result is expected to have, or from a later use of the value in the
-same function. If none of them says what it is, the program is an error: at
-the call, or at the variable whose type is not whole. A type argument of a
-logic call, and a logical argument of any call, may also come from the proofs
-given (`logic.call.infer`).
+argument that is not written comes from the types of the arguments, the
+contract entries passed after `#` included, from the type the result is
+expected to have, or from a later use of the value in the same function. It
+never comes from the permissions in scope (`fn.contract.find`). If none of
+them says what it is, the program is an error: at the call, or at the
+variable whose type is not whole. A type argument of a logic call, and a
+logical argument of any call, may also come from the proofs given
+(`logic.call.infer`).
