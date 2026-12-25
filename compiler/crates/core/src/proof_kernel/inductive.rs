@@ -401,11 +401,15 @@ impl Kernel {
             .try_for_each(|i| self.admit_inductive(i))
     }
 
+    /// Whether `n` is an admitted definition.
+    pub(super) fn is_definition(&self, n: &str) -> bool {
+        self.definitions.contains_key(n) || self.checked_defs.contains_key(n)
+    }
+
     /// Whether `i` rests on an admitted definition: it follows one, or it
     /// names one.
     pub(super) fn rests_on_definition(&self, i: &Inductive) -> bool {
-        let admitted =
-            |n: &str| self.definitions.contains_key(n) || self.checked_defs.contains_key(n);
+        let admitted = |n: &str| self.is_definition(n);
         let names_one = |t: &SharedTerm| t.constants().into_iter().any(admitted);
         i.after.as_deref().is_some_and(admitted)
             || names_one(&i.r#type)

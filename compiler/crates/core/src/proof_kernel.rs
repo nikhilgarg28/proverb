@@ -1329,6 +1329,11 @@ impl Kernel {
         e
     }
     fn whnf(&mut self, e: Id) -> Result<Id> {
+        self.whnf_until(e, |_, _| false)
+    }
+    /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
+    /// is returned as it is.
+    fn whnf_until(&mut self, e: Id, stop: fn(&Self, Id) -> bool) -> Result<Id> {
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1339,6 +1344,9 @@ impl Kernel {
         }
         let mut value = e;
         loop {
+            if stop(self, value) {
+                return Ok(value);
+            }
             let next = match self.node(value) {
                 Node::Let(..) => {
                     let (mut values, mut body) = (vec![], value);
@@ -1459,6 +1467,39 @@ impl Kernel {
         } else {
             None
         })
+    }
+    /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
+    /// written.
+    fn under_units(&self, e: Id) -> Option<Id> {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, _) = self.node(head) else {
+            return None;
+        };
+        match (name.as_str(), args.as_slice()) {
+            ("Nat.succ", &[t]) => Some(t),
+            ("Nat.add", &[t, n]) if matches!(self.node(n), Node::Nat(_)) => Some(t),
+            _ => None,
+        }
+    }
+    /// [`Self::whnf`] of `e`, which a numeral is added to. The length of a
+    /// list computes to `t + 1`, where `t` computes to `u + 1`, once for each
+    /// element. They are reduced from the last one out, so that each finds
+    /// the one under it reduced and the stack does not grow with their
+    /// number.
+    fn whnf_summand(&mut self, e: Id) -> Result<Id> {
+        let mut waiting = vec![];
+        let mut under = e;
+        while let sum = self.whnf_until(under, |k, t| k.under_units(t).is_some())?
+            && let Some(t) = self.under_units(sum)
+            && !self.sum_or_product_never_numeral(t)?
+        {
+            waiting.push(under);
+            under = t;
+        }
+        while let Some(e) = waiting.pop() {
+            self.whnf(e)?;
+        }
+        self.whnf(e)
     }
     /// Constructor view of a well-typed natural, including open successors.
     fn natural_constructor(&mut self, value: Id) -> Result<Option<Option<Id>>> {
@@ -1612,7 +1653,7 @@ impl Kernel {
         // not reduced to find out: that would take a frame per unit of `n`
         // in `x + n` and in `(x + 1) * n`.
         if name == "Nat.succ" && args.len() == 1 && !self.sum_or_product_never_numeral(args[0])? {
-            let a = self.whnf(args[0])?;
+            let a = self.whnf_summand(args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.mk_nat(&*n + BigUint::one())));
             }
@@ -1642,10 +1683,12 @@ impl Kernel {
             // Both rules recurse on the second operand, so the first is
             // reduced only to compute two numerals: when the second is
             // stuck, nothing applies, whatever the first is.
-            let a = if matches!(self.node(b), Node::Nat(_)) {
-                self.whnf(args[0])?
-            } else {
+            let a = if !matches!(self.node(b), Node::Nat(_)) {
                 args[0]
+            } else if name == "Nat.add" {
+                self.whnf_summand(args[0])?
+            } else {
+                self.whnf(args[0])?
             };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
                 let (a, b): (&BigUint, &BigUint) = (&a, &b);
@@ -2517,6 +2560,13 @@ impl NotAdmitted<'_> {
     }
 }
 
+/// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
+pub struct Declarations<'a> {
+    pub inductives: &'a [Inductive],
+    pub definitions: &'a [Arc<Definition>],
+    pub reserved: &'a [String],
+}
+
 /// A definition an environment checked, with the exact definitions and
 /// inductive declarations it names ([`CheckedLogicEnv::certified`]). Only
 /// the kernel makes one, so a copy of that environment on another thread can
@@ -2719,7 +2769,7 @@ impl CheckedLogicEnv {
     /// Whether this environment was made in `st` or a store it extends,
     /// after exactly these inductive types and reserved names. A checker
     /// can then start from its definitions ([`Self::revise`]).
-    pub(crate) fn declared_after<'a>(
+    pub fn declared_after<'a>(
         &self,
         st: &Store,
         inductives: impl Iterator<Item = &'a Inductive>,
@@ -2870,12 +2920,21 @@ impl CheckedLogicEnv {
             before_trial: None,
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted,
-    /// which its `after` then says. An error leaves the environment not to
-    /// be used again.
-    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted. Its
+    /// `after` says which admitted definition is the last that it rests on. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
         self.own();
-        inductive.after = self.definitions.last().map(|d| d.name.clone());
+        let follows = match &inductive.after {
+            Some(d) => self.kernel.is_definition(d),
+            None => !self.kernel.rests_on_definition(&inductive),
+        };
+        if !follows {
+            return Err(format!(
+                "{} does not say which definition it follows",
+                inductive.name
+            ));
+        }
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
@@ -3052,6 +3111,16 @@ impl CheckedLogicEnv {
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// What is admitted here, for the comparison with Lean's kernel: the
+    /// inductive declarations and the definitions, each in order and with its
+    /// proof, and the reserved names.
+    pub fn declarations(&self) -> Declarations<'_> {
+        Declarations {
+            inductives: &self.inductives,
+            definitions: &self.definitions,
+            reserved: &self.reserved,
+        }
     }
     /// Whether `ty`, a closed type, is a proposition: a proof of it is
     /// never unfolded.
@@ -4619,6 +4688,33 @@ mod let_tests {
             let_(b(0), Term::Nat { value: "5".into() }, b(0)),
         );
         assert!(env.check(wrong, c("Nat")).is_err());
+    }
+
+    /// A count that computes to `t + 1`, where `t` computes to `u + 1` and so
+    /// on, as the length of a list does, takes no stack for each unit.
+    #[test]
+    fn a_long_count_takes_no_stack_for_each_unit() {
+        let units = BigUint::from(20_000u32);
+        for add in [false, true] {
+            let mut k = Kernel::default();
+            let (nat, zero) = (k.constant("Nat"), k.mk_nat(BigUint::zero()));
+            let (one, all) = (k.mk_nat(BigUint::one()), k.mk_nat(units.clone()));
+            let rest = k.intern(Node::Bound(0));
+            let step = if add {
+                let f = k.constant("Nat.add");
+                k.apps(f, &[rest, one])
+            } else {
+                let f = k.constant("Nat.succ");
+                k.app(f, rest)
+            };
+            let step = k.intern(Node::Lam(nat, step));
+            let step = k.intern(Node::Lam(nat, step));
+            let motive = k.intern(Node::Lam(nat, nat));
+            let count = k.mk_constant("Nat.rec", &[1]);
+            let count = k.apps(count, &[motive, zero, step, all]);
+            let value = k.whnf(count).unwrap();
+            assert!(matches!(k.node(value), Node::Nat(n) if *n.value == units));
+        }
     }
 
     /// A chain of lets, each bound once, checks in time linear in its
