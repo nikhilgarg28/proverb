@@ -82,6 +82,8 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
+    /// How many proofs the terms lowered so far leave to the search.
+    asked: u32,
     proof_sites: Vec<super::ProofSite>,
     /// The holes that a strategy fills, and where it is written.
     pub(super) strategies: Vec<(u32, t::NodeId)>,
@@ -142,6 +144,16 @@ pub(super) struct Scope<'s> {
     /// proposition over the binders before it, which a `rewrite` moves as
     /// it moves a named one.
     unnamed: Vec<(usize, c::TmTree)>,
+}
+
+/// The proofs a scope has left to the search at one point
+/// ([`Scope::proofs`]).
+struct Proofs {
+    asked: u32,
+    holes: usize,
+    next_id: Option<u32>,
+    prerequisites: usize,
+    strategies: usize,
 }
 
 /// `rewrite t => u by h` in force: the binder depth it stands at, and
@@ -459,6 +471,7 @@ impl<'s> Scope<'s> {
             recursive: false,
             ih: vec![],
             next_id: None,
+            asked: 0,
             holes: None,
             proof_sites: vec![],
             strategies: vec![],
@@ -636,6 +649,31 @@ impl<'s> Scope<'s> {
     /// Drop the components bound since there were `n` binders.
     pub(super) fn leave_components(&mut self, n: usize) {
         self.binders.truncate(n);
+    }
+
+    /// The proofs left to the search so far.
+    fn proofs(&self) -> Proofs {
+        Proofs {
+            asked: self.asked,
+            holes: self.holes.as_ref().map_or(0, Vec::len),
+            next_id: self.next_id,
+            prerequisites: self.prerequisites.as_ref().map_or(0, Vec::len),
+            strategies: self.strategies.len(),
+        }
+    }
+
+    /// Forgets the proofs left since `before`, with the terms that left
+    /// them: a term is lowered again under a fact.
+    fn drop_proofs_after(&mut self, before: Proofs) {
+        self.asked = before.asked;
+        self.next_id = before.next_id;
+        self.strategies.truncate(before.strategies);
+        if let Some(holes) = &mut self.holes {
+            holes.truncate(before.holes);
+        }
+        if let Some(needs) = &mut self.prerequisites {
+            needs.truncate(before.prerequisites);
+        }
     }
 
     pub(super) fn under<T>(
@@ -5751,6 +5789,7 @@ impl Types<'_> {
         {
             return Ok(proof);
         }
+        s.asked += 1;
         // In a run-time body, a proof is a hole the checker's fill pass gives
         // the search, with the term it stands in; one under a binder of the
         // logic is solved with the binders around it as locals (`elab.hole`).
@@ -11075,15 +11114,13 @@ impl Types<'_> {
                     return unsupported(node, "an operator with this many operands");
                 }
                 let a = at(s, 0, Sort::Prop)?;
-                let holes = s.holes.as_ref().map(Vec::len);
+                let before = s.proofs();
                 let b = at(s, 1, Sort::Prop)?;
                 let name = if op == O::And { "And" } else { "Or" };
-                if s.holes.as_ref().map(Vec::len) == holes {
+                if s.asked == before.asked {
                     t_::apps(t_::c(name, &[]), [a, b])
                 } else {
-                    if let (Some(hs), Some(n)) = (&mut s.holes, holes) {
-                        hs.truncate(n);
-                    }
+                    s.drop_proofs_after(before);
                     let b = s.under(None, |s| at(s, 1, Sort::Prop))?;
                     let fact = match op {
                         O::And => a.clone(),

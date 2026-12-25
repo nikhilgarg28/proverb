@@ -35,9 +35,9 @@ use super::arrays::{AtLengths, Measured};
 use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
-    bool_eq, bool_value, closed, each, each_of, eq_at, eq_parts, has_loose, head, head_const,
-    is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
-    spine, subst_var, tm, under, used, value_parts, visit,
+    bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, has_loose, head,
+    head_const, is_const, is_nat, konst, lacks, lets, negation, occurs, pi, plain_parts, replace,
+    rewrite_term, spine, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps};
 
@@ -1130,6 +1130,16 @@ pub(super) fn split_fact(
         let (left, right) = (tm!(st, ["And.left" a b p]), tm!(st, ["And.right" a b p]));
         split_fact(k, st, left, a, out);
         split_fact(k, st, right, b, out);
+    }
+    // `true === b` is also `b === true`, which is how each step reads a `bool`.
+    if let Some([ty, value, b]) = eq_parts(st, t)
+        && is_const(st, ty, "Bool")
+        && bool_value(st, value).is_some()
+        && bool_value(st, b).is_none()
+    {
+        let e = Along::new(ty, value, b, p).back(st);
+        let turned = tm!(st, ["Eq" @[1] ty b value]);
+        split_fact(k, st, e.h, turned, out);
     }
     // `b` known `true` (or `false`) is also the equation `b === true`,
     // which it is in the kernel: so the halves of a `<==>` about `b`
@@ -4443,15 +4453,7 @@ fn compute_branch(
 /// Each occurrence of a read has a different fill slot. Within one
 /// statement reads of the same local observe the same version.
 pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
-    fn normalized(st: &mut Store, t: Tm) -> Tm {
-        let reads: Vec<(u32, Tm)> = t
-            .holes(st)
-            .into_iter()
-            .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
-            .collect();
-        t.fill(st, &reads)
-    }
-    a == b || normalized(st, a) == normalized(st, b)
+    a == b || by_place(st, a) == by_place(st, b)
 }
 
 /// The last fact of the scope that states `goal`, word for word.
@@ -6156,14 +6158,15 @@ fn known_constructors(
 }
 
 /// Whether `t` is a variable, or the model of a run-time place. That of an
-/// integer is the number it holds, its first component.
+/// integer is the number it holds, its first component, and that of a
+/// `bool` or a `char` is the place's snapshot itself.
 fn named_value(st: &Store, t: Tm) -> bool {
     fn number(st: &Store, t: Tm) -> Option<Tm> {
         let [ty, _, of] = args_of(st, t, "PSigma.fst")?;
         (is_const(st, ty, "Nat") || is_const(st, ty, "Int")).then_some(of)
     }
-    let of = modeled(st, t).or_else(|| number(st, t));
-    mk::as_var(st, t).is_some() || of.is_some_and(|of| snapshot_place(st, of).is_some())
+    let place = modeled(st, t).or_else(|| number(st, t)).unwrap_or(t);
+    snapshot_place(st, place).is_some()
 }
 
 /// The fact `g : f`, a match on a value that equations of `known` fix,
