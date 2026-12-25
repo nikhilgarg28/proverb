@@ -345,16 +345,17 @@ fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
         // `limited` is never called, so no value has to meet its `needs`.
         let text = llvm_text(
             &format!(
-                "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
+                "pub fn limited(n: {ty}, m: u32, mark: u128) -> {ty} needs({needs}) {{ n }}
 pub fn kernel(n: u32) -> u32 {{ n }}
 pub fn main() -> u32 {{ kernel(7) }}"
             ),
             &["kernel", "limited"],
             false,
         );
+        // `mark` tells it from the functions of std that have a range
         let found: Vec<&str> = text
             .lines()
-            .filter(|l| l.starts_with("define") && l.contains(" range("))
+            .filter(|l| l.starts_with("define") && l.contains("i128 %") && l.contains(" range("))
             .collect();
         match range {
             Some(range) => assert!(
