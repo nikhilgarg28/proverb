@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** RFC 0097; leaving or continuing an outer loop; the labels of asm code (RFC 0121)
+- **Blocks:** RFC 0097; leaving or continuing an outer loop
 - **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `elab.loop.writes`
 
 ## Question
@@ -58,3 +58,9 @@ answered in the text or by a case:
   fixed on its own.
 - A loop refuses a value moved before only some of its exits:
   [loop-exit-moved-on-one-path](loop-exit-moved-on-one-path.md).
+
+### 2026-12-25
+
+RFC 0121 was accepted with labels of its own, which name places and not
+loops or blocks. Asm code no longer uses the labels of RFC 0097, so this
+issue does not block it. The text of RFC 0097 says so now; no rule changed.

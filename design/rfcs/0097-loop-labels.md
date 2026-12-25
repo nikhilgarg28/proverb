@@ -59,9 +59,7 @@ finish(k);
 ```
 
 Without it the rest nests one level deeper at each test, or moves into a
-function of its own that returns early. Asm code (RFC 0121, proposed)
-needs such jumps, about 6% of the shipped functions scanned for it have
-them, and one rule for all code is simpler than one for asm code alone.
+function of its own that returns early.
 
 ## Design
 
@@ -204,7 +202,7 @@ changed when the RFC is accepted.
 | Modules, compilation and caching | None; labels are local to a function's body. |
 | C interoperability | None. |
 | Diagnostics | An unknown label lists the labels in scope. A label known outside a closure, or in its loop's own `else`, says why it is not in scope. A label before an `if`, `match`, `using` or `try` says to put that in a block and label the block. |
-| Asm code (RFC 0121, proposed) | Loops and blocks in asm code take the same labels, by these rules. An `asm` block does not see the labels around it. The labels of its parts, which take arguments and have contracts, are RFC 0121's own and stay in asm code. |
+| Asm code (RFC 0121, accepted) | The spelling is shared and nothing else. A label in asm code names a place that jump instructions go to, and may have a contract. Asm code has no `break`, `continue` or loops, and neither kind of label is seen across the edge of an `asm` block. |
 | Trust model and Lean model | No trust change. The core model already has labeled jumps, checked for outer loops since [core-continue-to-an-outer-loop](../../issues/core-continue-to-an-outer-loop.md). The reference models of the parser and the typer gain labels. |
 | Logic functions and proofs | A label there is an error, since nothing jumps. |
 
@@ -219,9 +217,10 @@ changed when the RFC is accepted.
   has. The value then needs a `gives` to be known at all, as a loop's
   does, and `loop gives(..) { .. break v; }` already is that form. It can
   be added later with this spelling and no change to these rules.
-- **Labels on loops only**, as the first draft had. Asm code would then
-  have a form that ordinary code lacks.
-- **Jumps with arguments**, as the parts of asm code have. In ordinary
+- **Labels on loops only**, as the first draft had. The code after
+  several early exits then needs a function of its own or a loop that runs
+  once.
+- **Jumps to labels with contracts**, as asm code has. In ordinary
   code a label with values and a contract is a function that is never
   returned from. A call that reuses the caller's stack frame would serve
   that better, in an RFC of its own.
