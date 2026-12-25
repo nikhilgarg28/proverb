@@ -119,3 +119,17 @@ is to allow it, and to keep `cfg!` out of the text of a signature, as RFC 0050
 decided. Whether RFC 0121's example
 `litmus-packages/asm-code/cfg-if-in-a-constant.reject.json` becomes an accepted one waits for his
 answer.
+
+### 2026-12-25, sixth review
+
+A sixth fresh review looked only at the rewritten `const.eval.order`, the revision of
+`gen.recursion` and `types.arg.const.hidden`. It found no way to prove something false,
+and eight smaller problems. Two were programs that got through although a constant has no
+value or a chain has no end: a constant that only a member table leads to, and
+numbers that grow through a const argument of a trait. The others were ordinary programs that the text
+refused or left open: a struct whose lengths are its own constants, a contract that
+names a hidden type's constant, a type that only meets a bound, logic fns that grow
+without any constant, and a trait with a constant of type `Self`. Each has a sentence and an
+example now. The eighth, that `numbers-that-end.accept` is refused, was a
+misreading of a sentence that is now more explicit. These changes have been checked by their
+author only.

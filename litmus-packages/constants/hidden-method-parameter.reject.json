@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Sink { fn put<const N: usize>(&self, a: [u8; N]) -> usize; }\nstruct Null {}\nimpl Sink for Null { fn put<const N: usize>(&self, a: [u8; N]) -> usize { N } }\ntype AnySink = Any<|S: Sink| -> Box<S>>;\nfn ask(d: &AnySink) -> usize { let AnySink(s) = d; s.put([0u8; 4]) }\nfn main() -> u32 { if ask(&AnySink(Box::new(Null {}))) == 4 { 0 } else { 1 } }\n"
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Sink { fn put<const N: usize>(&self, a: [u8; N]) -> usize; }\nstruct Null {}\nimpl Sink for Null { fn put<const N: usize>(&self, a: [u8; N]) -> usize { N } }\ntype AnySink = Any<|S: Sink| -> Box<S>>;\nfn ask(d: &AnySink) -> usize { let AnySink(s) = d; (*s).put([0u8; 4]) }\nfn main() -> u32 { if ask(&AnySink(Box::new(Null {}))) == 4 { 0 } else { 1 } }\n"
   },
   "error": {
     "path": "app/src/main.prvb",

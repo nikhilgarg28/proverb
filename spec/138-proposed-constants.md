@@ -200,11 +200,13 @@ also a proof that a `_` or an operator has found, and what those need in turn:
   it is named for a handle to it.
 - A logic fn and a law need what their signature and their body name. A runtime
   function needs what its signature names.
-- A type needs the array lengths and const arguments written in it, and what
-  the types need that it holds inline
-  ([types.decl.finite](02-types.md)). A pointer holds nothing inline, and
-  neither does a `Static`.
-- `size_of<T>()` and `align_of<T>()` need what `T` needs.
+- A type needs the array lengths and const arguments written in it, and the
+  types that it holds inline ([types.decl.finite](02-types.md)). A pointer
+  holds nothing inline, and neither does a `Static`.
+- `size_of<T>()` and `align_of<T>()` name `T`.
+- A path names what it leads to, and the array lengths and const arguments
+  written in it. It does not need the types and implementations that it goes
+  through, so `Page::SIZE` does not need `Page`.
 
 This is judged with the arguments in place. The constant of a known type is the
 one that its implementation gives or inherits. The constant of a type
@@ -216,8 +218,18 @@ same arguments, where logical arguments do not count. The error shows the
 path. What is judged is what [gen.recursion](17-generic-declarations.md) judges,
 with its limit: each declaration with its parameters unknown, and then whatever
 it names, at the arguments that it gives. For this rule logic fns, laws,
-contracts, implementations and types are such declarations too, and where a
-trait value is made, every constant that its member tables hold is named.
+contracts, types and the members of an implementation are such declarations too.
+
+- Where a trait value is made, every constant of the implementations that it
+  hides is named, and of those that they lead to through a supertrait or a bound
+  on an associated type. Where a method with type parameters of its own is called
+  through a trait value, the same holds for the implementations that meet the
+  bounds of those parameters.
+- Otherwise an implementation that only meets a bound is not named by that.
+- A declaration that cannot lead to a constant, a static, a size or an array
+  length, whatever its arguments are, is not followed. The limit does not apply
+  to it here. A member of a type parameter can lead where that member of any
+  implementation can.
 
 **Constants in proofs.** A logical constant, and a constant or static whose type is
 a proof or holds one, is a logical definition as well. An error about one says that
@@ -225,7 +237,9 @@ it depends on itself.
 [logic.fn.total.group](127-proposed-types-in-groups.md) and
 [core.check.trait.acyclic](99-proposed-projected-bounds.md) hold for it as for a
 logic fn without parameters or a logical member, and a trait that has one
-carries laws. So are the proofs in the initializer of a constant with
+carries laws. A `Static<T>` holds a proof if `T` does. A trait is judged by the
+types written in it, where a type parameter, `Self` and an associated type hold
+none. So are the proofs in the initializer of a constant with
 parameters (`const.impl`, `const.trait`), taken together: what names the
 constant at arguments that name a parameter depends on them. An implementation is
 built from them, and then a requirement by a supertrait or a `where` clause counts
@@ -239,6 +253,11 @@ struct S { b: [u8; C] }
 const C: usize = size_of<S>();                        // reject: const.eval.order (C needs the size of S, which needs C)
 struct Node { next: Ptr<Node>, pad: [u8; PAD] }
 const PAD: usize = 64 - size_of<Ptr<Node>>();         // accept: a pointer to a Node does not need PAD
+struct Page { header: [u8; Page::HEADER], body: [u8; Page::BODY] }
+impl Page {
+    const HEADER: usize = 16;
+    const BODY: usize = 4096 - Page::HEADER;          // accept: this does not need the fields of a Page
+}
 
 struct Pad<C> { c: C }
 impl<C: Cipher> Pad<C> { const SIZE: usize = C::BLOCK; }
@@ -448,7 +467,8 @@ it (`types.static.form`). This is judged
 with the instance's arguments in place, for everything that the instance
 names: each type, with aliases, associated types and the fields of declared
 types written out, also behind a pointer; each function, method and trait with
-its arguments; and the type and the value of each constant.
+its arguments; and the type and the value of each constant. Contracts, proofs
+and logical arguments are erased and do not count.
 
 One body in a member table stands for all type arguments of a method. So a method
 has no entry in any member table if it has a const parameter of its own, or if its
@@ -469,8 +489,8 @@ type WithFrame = Any<|C: Cipher| -> Box<Frame<C>>>;                    // reject
 
 fn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }
 fn block<C: Cipher>(c: &C) -> usize { C::BLOCK }
-fn f(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(c) }        // accept
-fn g(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(c) }        // reject: types.arg.const.hidden
+fn f(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(&*c) }      // accept
+fn g(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(&*c) }      // reject: types.arg.const.hidden
 ```
 
 r[types.arg.const.same]
@@ -531,21 +551,25 @@ types if a program cannot tell.
 This revises `gen.compile` and `elab.dictionary`
 ([chapter 17](17-generic-declarations.md)), by which a development build
 compiles a generic function once, and adds these parameters to those that
-`gen.any.compile` compiles once for each argument.
+`gen.any.compile` compiles once for each argument. A dictionary has no entry for
+a constant that needs itself: nothing in the program reads it (`const.eval.order`).
 
 `gen.recursion`, revised for const arguments: A const argument, or an array
 length, may be the constant of a generic parameter, though it may still not be
-computed from one in any other way. The number that such a constant gives is a
-part of the type or instance that it is written in, and nests as deep as the
-deepest type in the constant's path. So `Step<S::NEXT>` with `Step<0>` for `S`
-nests one deeper than `Step<0>`. Any other number is no part. If an instance is
-reached with the same types and numbers in several ways, the least deep one
-counts. A constant that has no known value, since its path mentions an unknown
-type or number, counts as one unknown number, the same for all of them. In a
-declared type such a constant counts as larger than what its path names, as an
-associated type does.
+computed from one in any other way. The value that such a constant gives is a
+part of the type or instance that it is written in. It nests as deep as the
+deepest type in the constant's path, or one deeper than the deepest value there
+if that is more. So `Step<S::NEXT>` with `Step<0>` for `S` nests one deeper than
+`Step<0>`. Any other value is no part, and nests 0 deep.
 
-At each depth there are finitely many types and numbers, so the limit of 128 still
+Types and instances are told apart by their names and values, not by how deep
+they nest. One that is reached in several ways nests as deep as the least deep
+of them, and is followed once. A constant without a known value, since its path
+mentions an unknown type or value, is one unknown value, the same for all such
+constants. In a declared type such a constant counts as larger than the types
+and const arguments in its path, as an associated type does.
+
+At each depth there are finitely many types and values, so the limit of 128 still
 ends every chain.
 
 ```
@@ -554,6 +578,11 @@ struct Step<const N: usize> {}
 impl<const N: usize> Next for Step<N> { const NEXT: usize = if N < 1000000 { N + 1 } else { 0 }; }
 fn up<S: Next>(more: bool) -> u32 { if more { up<Step<S::NEXT>>(more) } else { 0 } }
 fn main() -> u32 { up<Step<0>>(false) }               // reject: gen.recursion
+
+impl<const N: usize> Ring<N> {
+    const HALF: usize = N / 2;
+    fn levels() -> usize { if N > 1 { Ring<Self::HALF>::levels() } else { 0 } }      // accept: 64, 32, .. 1, 0, 0
+}
 struct Chain<const N: usize> { next: Ptr<Chain<Step<N>::NEXT>> }       // reject: gen.recursion
 ```
 

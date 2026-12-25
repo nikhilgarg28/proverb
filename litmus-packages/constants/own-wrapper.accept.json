@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; const FRAME: usize; }\nstruct Aes {}\nstruct Pad<C> { c: C }\nimpl<C: Cipher> Pad<C> { const SIZE: usize = C::BLOCK; }\nimpl Cipher for Aes { const BLOCK: usize = 16; const FRAME: usize = Pad<Aes>::SIZE; }\nfn main() -> (r: usize) gives(@(r === 16)) { Aes::FRAME }\n"
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; const FRAME: usize; }\nstruct Aes {}\nstruct Pad<C> { c: C }\nimpl<C: Cipher> Pad<C> { const SIZE: usize = C::BLOCK; }\nimpl Cipher for Aes { const BLOCK: usize = 16; const FRAME: usize = Pad<Aes>::SIZE; }\nfn frame() -> (r: usize) gives(@(r === 16)) { Aes::FRAME }\nfn main() -> u32 { if frame() == 16 { 0 } else { 1 } }\n"
   },
   "unparsed": {
     "app/src/main.prvb": "a trait constant without a value awaits its grammar"

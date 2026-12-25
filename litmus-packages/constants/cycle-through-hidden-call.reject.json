@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant that needs itself found if it is asked for through a method of a trait value?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Tagged { const N: u32; }\ntrait Family { type Next: Tagged; }\nstruct Wrap<F> { f: F }\nstruct Unit {}\nimpl Family for Unit { type Next = Wrap<Unit>; }\nimpl<F: Family> Tagged for Wrap<F> { const N: u32 = <F::Next as Tagged>::N; }\ntrait Out { fn read<T: Tagged>(&self) -> u32; }\nstruct Log {}\nimpl Out for Log { fn read<T: Tagged>(&self) -> u32 { T::N } }\ntype AnyOut = Any<|O: Out| -> Box<O>>;\nfn ask(d: &AnyOut) -> u32 { let AnyOut(o) = d; (*o).read<Wrap<Unit>>() }\nfn main() -> u32 { ask(&AnyOut(Box::new(Log {}))) }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}
