@@ -7798,16 +7798,19 @@ std/option.prvb:
   379:22 x: NoneResidual
   379:43 r: Option<T>
 std/perm.prvb:
-  40:19 a: Snap<()>
-  40:34 b: Snap<()>
-  46:19 a: Snap<Abort>
-  46:34 b: Snap<Abort>
-  52:19 a: Snap<Heap>
-  52:34 b: Snap<Heap>
-  58:19 a: Snap<Globals>
-  58:34 b: Snap<Globals>
-  100:19 a: Snap<Share<C, asset, stake>>
-  100:34 b: Snap<Share<C, asset, stake>>
+  41:56 value: T, held by `&`
+  45:64 value: T, held by `&mut`
+  49:51 value: T
+  54:19 a: Snap<()>
+  54:34 b: Snap<()>
+  60:19 a: Snap<Abort>
+  60:34 b: Snap<Abort>
+  66:19 a: Snap<Heap>
+  66:34 b: Snap<Heap>
+  72:19 a: Snap<Globals>
+  72:34 b: Snap<Globals>
+  114:19 a: Snap<Share<C, asset, stake>>
+  114:34 b: Snap<Share<C, asset, stake>>
 std/proof.prvb:
   86:20 g: Goal
   92:22 g: Goal
