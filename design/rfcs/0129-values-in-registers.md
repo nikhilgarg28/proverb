@@ -16,9 +16,11 @@ changes either. Performance work needs no RFC by the [RFC process](README.md). T
 one here, because the convention affects several builds in progress. The owner accepted it on
 2026-12-25, which authorizes the build, with
 [four choices](../../issues/values-in-registers.md): values up to four words, arguments as well as
-results, `swifttailcc` for jumps, and Cranelift only if measurements support it.
+results, `swifttailcc` for `become`, and Cranelift only if measurements support it. A fifth choice,
+the same day, gave arrays of small numbers vector registers.
 
-Nothing is built. The measurements come from a throwaway change to the LLVM backend.
+The build is a pull request of its own. The measurements come from a throwaway change to the LLVM
+backend, except those in "Arrays of small numbers", which come from versions of the build.
 
 ## Motivation
 
@@ -55,13 +57,14 @@ words, so 32 bytes or 16.
 
 1. A value of at most **four words** is passed and returned as its words. A larger one goes by
    address, as today.
-2. A word is an integer or a pointer:
+2. A word is an integer or a pointer, and an array of small numbers uses vectors:
 
    | What the word holds | Passed as |
    |---|---|
    | One pointer, in every variant that uses the word | a pointer, so that LLVM keeps knowing what it points to |
    | One number, `bool` or `char` | an integer. Floats are integers here, as in the backend today |
    | Half of a `u128` | an integer |
+   | Up to 16 bytes of an array of numbers smaller than a word, if the array is larger than a word | a vector |
    | Several smaller fields, as in `(u32, u32)` or the tag and payload of `Option<u32>` | an integer |
    | A pointer in one variant and a number in another | an integer. LLVM then no longer knows what the pointer points to |
    | The end of a value whose size is no multiple of a word | an integer, filled up with zeros and never read past the value |
@@ -70,11 +73,19 @@ words, so 32 bytes or 16.
    the value does not have. In LLVM one `poison` byte spoils the whole word, and the bytes that do
    mean something with it. So the backend clears such bytes before it forms the word, and passes
    zero for a word that is not used at all. Today it clears a new value before writing its fields.
-   The build must keep that or freeze the word.
+   The build must keep that.
+   The owner added the vector row on 2026-12-25, after the first measurements of the build. See
+   "Arrays of small numbers" below. It covers `[u8; 9]` to `[u8; 32]`, the same for `u16` and `u32`,
+   and a struct that holds only such an array. Vectors have 16 bytes, which every x86-64 and aarch64
+   processor supports, so that the convention does not depend on `--target-cpu`.
 4. A borrowed argument, `&x` or `&mut x`, stays an address, since a program may ask for that address.
    A borrowed slice is the address of its elements and its length, as in PR 646.
 5. A zero-sized value takes nothing, as today.
 6. When the registers for arguments run out, the remaining words go on the stack.
+7. A field may start inside one word and end in the next, as the payload of `Option<(u32, u32)>`
+   does. The backend then reads and writes the word in pieces, cut where the field's own words
+   begin. Otherwise LLVM sees accesses that overlap in part, and keeps the value in memory even where
+   the call is inlined. In one test the cut made a call take 3 instead of 12 ns.
 
 Which way a value travels follows from its type and layout alone. It does not depend on the body of
 the function, on who calls it, or on how many registers are left. So a call through a function
@@ -101,18 +112,18 @@ later. Ordinary functions use `swiftcc` on x86-64 and aarch64. On x86-64 the fou
 over the C convention. On riscv64 they use the C convention, and results of three or four words
 go through memory there. That costs speed only.
 
-### Together with `jump` (RFC 0126)
+### Together with `become` (RFC 0126)
 
-RFC 0126 gives functions that jump, or are jumped to, the convention `tailcc`. On x86-64 LLVM
-refuses such a jump if the result has four words, because it would need memory. With `swifttailcc`,
+RFC 0126 gives functions that contain `become`, or are reached by it, the convention `tailcc`. On x86-64 LLVM
+refuses such a call if the result has four words, because it would need memory. With `swifttailcc`,
 LLVM accepts it on both targets. We checked that it compiles, and did not run one.
 
 Two things follow for RFC 0126 (choice V3, decided):
 
 - **It uses `swifttailcc`**, with the same words as here.
 - **Such a function has two entries.** A call has to use the convention of the function it calls.
-  If callers used the new one directly, adding a `jump` to a body would recompile all of them. So
-  jumps go to the function itself, and ordinary calls go to a small function in front of it with
+  If callers used the new one directly, adding a `become` to a body would recompile all of them. So
+  `become` goes to the function itself, and ordinary calls go to a small function in front of it with
   the ordinary convention. RFC 0126 has that small function already, for a function whose address is
   taken.
 
@@ -174,6 +185,32 @@ the best of seven runs. The median was within 9% of the best.
   call was left in them. We have not found out why.
 - Compile time is not measured. One small program is too little to say anything.
 
+### Arrays of small numbers
+
+The build first passed all arrays in integer registers. Code that computes on every byte then has to
+take each one out of an integer and put the results back together. So these arrays use vector
+registers instead. The other choice was to leave `u8` and `u16` arrays in memory. Nanoseconds per
+round, plain x86-64 and then AVX2:
+
+| What one call does | Today | Integer registers | Vector registers |
+|---|---|---|---|
+| Compute on two `[u8; 32]`, one out | 3.8, 4.2 | 6.8, 11.8 | 0.6, 2.1 |
+| The same in a loop over the bytes | 4.2, 4.2 | 9.5, 12.6 | 0.9, 2.1 |
+| Compute on two `[u8; 16]`, one out | 4.0, 4.1 | 4.4, 5.9 | 0.7, 0.8 |
+| Compare two `[u8; 32]` | 7.2, 7.4 | 2.3, 1.8 | 2.3, 2.3 |
+| Return one of two `[u8; 32]` | 1.4, 1.9 | 1.3, 1.6 | 0.9, 1.3 |
+| Add two `[u32; 8]` | 3.7, 4.4 | 1.6, 4.1 | 0.5, 1.9 |
+| Mix four `u32` one by one | 10.7, 10.8 | 4.7, 4.7 | 6.0, 5.8 |
+| Read two `u64` from `[u8; 16]` | 5.5, 5.6 | 1.3, 1.3 | **2.9, 7.9** |
+| Read two bytes of `[u8; 32]`, and store single bytes between calls | 1.2, 1.7 | 1.1, 1.7 | **5.8, 3.1** |
+
+The last two rows are the price: code that touches a few bytes one at a time can get slower than
+today. An array of up to one word stays an integer, since reading a number from four or eight bytes is
+common and was almost three times faster that way for `[u8; 4]`. Computing on each byte of `[u8; 8]` would be
+faster in a vector (0.5 instead of 3.3), but both beat today (7.5).
+
+These are the best of five runs of 100 or 200 million rounds, on the machine of the measurements above.
+
 ## Rules
 
 None: process only. The existing rule `trust.abi.foreign` leaves the convention of ordinary functions
@@ -192,7 +229,7 @@ to the implementation, and `trust.abi` fixes that of extern functions. Neither c
 | Diagnostics | None |
 | Trust model and Lean model | No new entry. `trusted.backend` covers how calls are made. Lean's model ends at the erased program |
 | PR 646 | A borrowed slice becomes one case of rule 4. Its `noalias` stays on the address of the elements |
-| RFC 0126 | Uses `swifttailcc` in place of `tailcc`, and ordinary calls of a function that jumps go to a small function in front of it |
+| RFC 0126 | Uses `swifttailcc` in place of `tailcc`, and ordinary calls of a function that contains `become` go to a small function in front of it |
 
 ## Alternatives
 
@@ -248,4 +285,4 @@ of a program get a test at three, four and five words. `Option<u32>` in both var
 
 One review by a separate agent has read the draft. It ran the LLVM table again with the same result.
 It found that rule 3 as first written could lose the bytes that mean something, and that the first
-draft contradicted RFC 0126 on functions that jump. Both are fixed above. No person has reviewed it.
+draft contradicted RFC 0126 on functions that contain `become`. Both are fixed above. No person has reviewed it.

@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
-- **Closed by:** the owner, 2026-12-25, accepting RFC 0129 with option (a) of V1 to V4 (PR #687)
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0129 with option (a) of V1 to V5 (PR #687)
 - **Blocks:** the build of RFC 0129
 - **Rules:** `trust.abi.foreign`
 
@@ -46,6 +46,18 @@ The LLVM backend changes in both its profiles.
 - (b) Together with LLVM, so that all builds pass values alike from the start.
 - (c) Never.
 
+### V5. How do arrays of small numbers travel?
+
+Asked after the first measurements of the build. The numbers are in the RFC, under "Arrays of small
+numbers".
+
+- **(a) In vector registers (recommended)**, for `u8`, `u16` and `u32` arrays of 9 to 32 bytes. Four to
+  six times faster than today if a function works on the whole array, and up to five times slower in
+  a test that touched only two bytes.
+- (b) `u8` and `u16` arrays over 8 bytes stay in memory, as today.
+- (c) In integer registers like other values. Computing on all bytes is up to three times slower
+  than today.
+
 ## Log
 
 ### 2026-12-25, project thread "Pass bigger values in registers"
@@ -55,3 +67,7 @@ were open.
 
 ### 2026-12-25 04:16Z, same thread
 The owner accepted the RFC on a decision card, with the recommended option (a) of each choice.
+
+### 2026-12-25 05:26Z, same thread
+The owner chose V5 (a), vector registers, on a decision card. RFC 0129 had not landed, so it states
+the choice directly.
