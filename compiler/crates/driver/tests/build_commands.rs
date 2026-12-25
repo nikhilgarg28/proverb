@@ -9956,6 +9956,58 @@ fn main() {{}}
     }
 }
 
+// `const.use`: logical code reads a run-time constant as its value.
+#[test]
+fn contracts_name_run_time_constants() {
+    let accepted = "\
+const LIMIT: u32 = 100;
+const SAME: u32 = LIMIT;
+const LOW: i32 = -5;
+const ON: bool = true;
+const SEP: char = ',';
+
+logic fn room(x: u32) -> Nat { LIMIT + x }
+
+fn below(x: u32) -> (r: u32) needs(@(x < LIMIT)) gives(@(r <= LIMIT && r < SAME)) { x }
+fn above(x: i32) needs(@(x > LOW)) {}
+fn limit() -> (r: u32) gives(@(r === LIMIT && snap!(r) === snap!(SAME))) { LIMIT }
+fn on() -> (r: bool) gives(@(r === ON)) { ON }
+fn sep() -> (r: char) gives(@(r === SEP)) { SEP }
+
+fn main() -> u32 {
+    let a = below(99);
+    let less: @(a < 100) = _;
+    let known: @(LIMIT === 100) = _;
+    let e = prove!(room(1) === unfold!(room(1)));
+    let of: @(room(1) === 101) = _;
+    above(-4);
+    if on() && sep() == ',' { limit() - 100 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("below(99)", "below(100)"),
+        ("above(-4)", "above(-5)"),
+        ("{ LIMIT }", "{ 99 }"),
+        ("{ ON }", "{ false }"),
+        ("{ SEP }", "{ ';' }"),
+        ("LIMIT === 100", "LIMIT === 101"),
+        ("room(1) === 101", "room(1) === 100"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn heap_operations_consume_and_return_the_grant() {
     let w = Workspace::new();

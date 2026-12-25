@@ -5875,11 +5875,7 @@ impl Types<'_> {
         if let (t::Lit::Int(digits), t::Ty::Snap(u)) = (l, self.d.ty(ty))
             && let t::Ty::Int(i) = self.d.ty(*u)
         {
-            let (width, signed) = self.int(*i);
-            let Ok(value) = digits.parse::<c::Integer>() else {
-                return unsupported(node, "an integer literal beyond 128 bits");
-            };
-            return Ok(t_::int_const(value, width, signed));
+            return self.int_snapshot(node, *i, digits);
         }
         let e = &t::Expr {
             node,
@@ -5931,6 +5927,11 @@ impl Types<'_> {
         let mut place = e;
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
             place = p;
+        }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l) = &place.kind {
+            return self.lit(place, l);
         }
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
@@ -7552,6 +7553,29 @@ impl Types<'_> {
         Ok((ty, at))
     }
 
+    /// The value `digits` of the integer type `i`, with the proof that it is
+    /// in range.
+    fn int_snapshot(&self, node: t::NodeId, i: t::IntTy, digits: &str) -> R<c::TmTree> {
+        let (width, signed) = self.int(i);
+        let Ok(value) = digits.parse::<c::Integer>() else {
+            return unsupported(node, "an integer literal beyond 128 bits");
+        };
+        Ok(t_::int_const(value, width, signed))
+    }
+
+    /// The snapshot of a run-time literal: a bounded integer with the proof
+    /// that it is in range, a truth value, a character.
+    fn lit_snapshot(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
+        Ok(match (l, self.d.ty(e.ty)) {
+            (t::Lit::Int(digits), t::Ty::Int(i)) => self.int_snapshot(e.node, *i, digits)?,
+            (t::Lit::Bool(b), t::Ty::Bool) => {
+                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
+            }
+            (t::Lit::Char(scalar), t::Ty::Char) => t_::char_const(u128::from(*scalar)),
+            _ => return unsupported(e.node, "this literal in logic"),
+        })
+    }
+
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
         self.static_decl(self.d.path_of(x))
@@ -7649,6 +7673,8 @@ impl Types<'_> {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
+            // a constant is the literal it stands for (`const.use`)
+            K::Lit(l) => self.lit_snapshot(e, l),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
