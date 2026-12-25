@@ -1,7 +1,7 @@
 {
-  "question": "Do `&r` and `&mut m` lend what a `Ref` and a `RefMut` lead to?",
+  "question": "Do `&r.*` and `&mut m.*` lend what a `Ref` and a `RefMut` lead to?",
   "spec": [
-    "ops.deref.argument",
+    "ops.deref.explicit",
     "ops.deref.std",
     "life.rules"
   ],
@@ -10,6 +10,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>) { if r.y == 0 { width(&r) } else { r.x } }\nfn write<k: Lifetime>(m: RefMut<k, Point>) -> u32 needs(&Alive<k>) {\n    let mut m = m;\n    reset(&mut m);\n    width(&m)\n}\nfn main() {}\n"
+    "app/src/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn read<k: Lifetime>(r: Ref<k, Point>) -> u32 needs(&Alive<k>) { if r.y == 0 { width(&r.*) } else { r.x } }\nfn write<k: Lifetime>(m: RefMut<k, Point>) -> u32 needs(&Alive<k>) {\n    let mut m = m;\n    reset(&mut m.*);\n    width(&m.*)\n}\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
   }
 }

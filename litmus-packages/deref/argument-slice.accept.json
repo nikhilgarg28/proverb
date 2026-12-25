@@ -1,7 +1,7 @@
 {
-  "question": "May `&v` and `&mut v` lend the elements of a `Vec` as a slice?",
+  "question": "May `&v.*` and `&mut v.*` lend the elements of a `Vec` as a slice?",
   "spec": [
-    "ops.deref.argument",
+    "ops.deref.explicit",
     "ops.deref.std"
   ],
   "rfc": "0148",
@@ -9,6 +9,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::perm::{Abort, Heap};\nuse std::vec::Vec;\n\nfn count(xs: &[u32]) -> (n: usize) gives(@(n === xs.len())) { xs.len() }\nfn zero_first(xs: &mut [u32]) { if 0 < xs.len() { xs[0] = 0; } }\nfn main() -> u32 needs(Heap, Abort) {\n    let mut v: Vec<u32> = Vec::new();\n    v.push(7);\n    zero_first(&mut v);\n    let n = count(&v);\n    let last = v.pop();\n    v.clear();\n    v.deinit();\n    match last { Some(x) => if n == 1 && x == 0 { 0 } else { 1 }, None => 1 }\n}\n"
+    "app/src/main.prvb": "use std::perm::{Abort, Heap};\nuse std::vec::Vec;\n\nfn count(xs: &[u32]) -> (n: usize) gives(@(n === xs.len())) { xs.len() }\nfn zero_first(xs: &mut [u32]) { if 0 < xs.len() { xs[0] = 0; } }\nfn main() -> u32 needs(Heap, Abort) {\n    let mut v: Vec<u32> = Vec::new();\n    v.push(7);\n    zero_first(&mut v.*);\n    let n = count(&v.*);\n    let last = v.pop();\n    v.clear();\n    v.deinit();\n    match last { Some(x) => if n == 1 && x == 0 { 0 } else { 1 }, None => 1 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
   }
 }

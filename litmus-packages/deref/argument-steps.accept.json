@@ -1,14 +1,17 @@
 {
-  "question": "Does `&r` follow two types, from a `Ref` to a box to its value?",
+  "question": "Are two types followed by two steps, from a `Ref` to a box to its value?",
   "spec": [
-    "ops.deref.argument",
-    "ops.deref.chain"
+    "ops.deref.explicit",
+    "ops.deref.dot"
   ],
   "rfc": "0148",
   "issue": "issues/deref.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\nuse std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn read<k: Lifetime>(r: Ref<k, Box<Point>>) -> u32 needs(&Alive<k>) { width(&r) }\nfn main() {}\n"
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn read<k: Lifetime>(r: Ref<k, Box<Point>>) -> u32 needs(&Alive<k>) { if r.*.y == 0 { width(&r.*.*) } else { 0 } }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
   }
 }

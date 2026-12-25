@@ -1,0 +1,17 @@
+{
+  "question": "Is an index two steps away rejected?",
+  "spec": [
+    "ops.deref.index"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn read<k: Lifetime>(r: Ref<k, Box<[u32; 4]>>) -> u32 needs(&Alive<k>) { r[1] }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "write `r.*[1]`"
+  }
+}

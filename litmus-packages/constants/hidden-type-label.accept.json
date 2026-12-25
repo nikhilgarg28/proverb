@@ -8,9 +8,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Sensor { const LABEL: Static<str>; const STEPS: [u32; 2]; }\nstruct Wind {}\nimpl Sensor for Wind { const LABEL: Static<str> = \"wind\"; const STEPS: [u32; 2] = [3, 5]; }\ntype AnySensor = Any<|S: Sensor| -> Box<S>>;\nfn second(xs: &[u32; 2]) -> u32 { xs[1] }\nfn width<S: Sensor>(s: &S) -> usize { S::LABEL.len() }\nfn last<S: Sensor>(s: &S) -> u32 { second(&S::STEPS) }\nfn main() -> u32 {\n    let d = AnySensor(Box::new(Wind {}));\n    let AnySensor(s) = &d;\n    if width(&*s) == 4 && last(&*s) == 5 { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Sensor { const LABEL: Static<str>; const STEPS: [u32; 2]; }\nstruct Wind {}\nimpl Sensor for Wind { const LABEL: Static<str> = \"wind\"; const STEPS: [u32; 2] = [3, 5]; }\ntype AnySensor = Any<|S: Sensor| -> Box<S>>;\nfn second(xs: &[u32; 2]) -> u32 { xs[1] }\nfn width<S: Sensor>(s: &S) -> usize { S::LABEL.len() }\nfn last<S: Sensor>(s: &S) -> u32 { second(&S::STEPS) }\nfn main() -> u32 {\n    let d = AnySensor(Box::new(Wind {}));\n    let AnySensor(s) = &d;\n    if width(&s.*) == 4 && last(&s.*) == 5 { 0 } else { 1 }\n}\n"
   },
   "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar, RFC 0148"
   }
 }

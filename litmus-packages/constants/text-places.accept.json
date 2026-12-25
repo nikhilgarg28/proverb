@@ -7,6 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "#[derive(Copy, Literal)]\nstruct Command { name: Static<str>, args: u32 }\n\nconst NAME: Static<str> = \"north\";\nconst STOP: Command = Command { name: \"stop\", args: 0 };\nconst UNITS: [Static<str>; 3] = [\"B\", \"KB\", \"MB\"];\n\nfn len(s: &str) -> (r: usize) gives(@(r === s.len())) { s.len() }\nfn main() -> u32 {\n    let a: usize = len(&NAME);\n    let b: usize = len(&STOP.name);\n    let c: usize = len(&UNITS[1]);\n    if a == 5 && b == 4 && c == 2 { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "#[derive(Copy, Literal)]\nstruct Command { name: Static<str>, args: u32 }\n\nconst NAME: Static<str> = \"north\";\nconst STOP: Command = Command { name: \"stop\", args: 0 };\nconst UNITS: [Static<str>; 3] = [\"B\", \"KB\", \"MB\"];\n\nfn len(s: &str) -> (r: usize) gives(@(r === s.len())) { s.len() }\nfn main() -> u32 {\n    let a: usize = len(&NAME.*);\n    let b: usize = len(&STOP.name.*);\n    let c: usize = len(&UNITS[1].*);\n    if a == 5 && b == 4 && c == 2 { 0 } else { 1 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar, RFC 0148"
   }
 }

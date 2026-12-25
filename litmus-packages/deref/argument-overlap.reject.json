@@ -1,14 +1,17 @@
 {
   "question": "Is a call rejected that lends the value in a box exclusively and reads the box as well?",
   "spec": [
-    "ops.deref.argument"
+    "ops.deref"
   ],
   "rfc": "0148",
   "issue": "issues/deref.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn put(p: &mut Point, x: u32) { p.x = x; }\nfn main() -> u32 needs(Heap, Abort) {\n    let mut b = Box::new(Point { x: 3, y: 4 });\n    put(&mut b, b.y);\n    b.into_inner().x\n}\n"
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn put(p: &mut Point, x: u32) { p.x = x; }\nfn main() -> u32 needs(Heap, Abort) {\n    let mut b = Box::new(Point { x: 3, y: 4 });\n    put(&mut b.*, b.y);\n    b.into_inner().x\n}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar"
   },
   "error": {
     "path": "app/src/main.prvb",

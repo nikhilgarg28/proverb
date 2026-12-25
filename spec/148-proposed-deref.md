@@ -2,12 +2,12 @@
 
 **Every rule in this chapter is proposed by
 [RFC 0148](../design/rfcs/0148-deref.md). None is accepted.** Rules marked
-"revised" replace their namesakes in chapters 3, 6 and 10 if the RFC is
+"revised" replace their namesakes in chapters 6, 10 and 30 if the RFC is
 accepted. Until then those chapters keep their text.
 
 A `Box`, a `Ref` or a `Static` is a value that *leads to* another value. The
 language has no pointer types of its own that do this. A type leads to a value because it
-implements `Deref`, and any type may.
+implements `Deref`, and any type may. The program follows it by writing `x.*`.
 
 ## The traits
 
@@ -80,106 +80,106 @@ These types of `std` implement `Deref`. Those with a "yes" implement
 | `RefMut<k, T>` | `T` | `Alive<k>` | nothing | yes |
 
 `Ptr<T>` implements neither ([ptr.borrow](82-proposed-machine-model.md)), and no
-built-in type does. A place taken by `&` or `&mut` is written by its name, with no `*`.
+built-in type does. A place taken by `&` or `&mut` is written by its name, with no `.*`.
 
 `life.rules`, *Open*, revised: A `RefMut<k, T>` with `&Alive(k)` yields the place it
 refers to, read-only if the `RefMut` is held by `&` and exclusively if it is
 held by `&mut`.
 
-## The star
+## The step
 
-`ops.deref`, revised: `*x` is the place that `x` leads to. `x` is what `&x` may lend: a
-place, a constant, a const parameter, or a field or an element of one of these. Its type implements
-`Deref`, and `*x` is the place that `Deref::deref(&x)` yields. Where that place or a part of it
+`ops.deref`, revised: `x.*` is the place that `x` leads to. The type of `x` implements `Deref`, and
+`x.*` is the place that the call `Deref::deref(&x)` yields. Where that place or a part of it
 is assigned, lent by `&mut` or the receiver of a method that takes `&mut self`, it is the place that
 `DerefMut::deref_mut(&mut x)` yields, and the type must implement `DerefMut`.
+`x` may be all that the receiver of a method call may be: a place, a constant or a computed
+value, which is then held for as long as such a receiver is.
 
-In `*x = e`, and where a part of `*x` is assigned, `e` is evaluated first and
-then `deref_mut` is called. So `e` may read `x`. The same holds for `*x += e` and the other
-compound assignments, which call `deref_mut` once.
-
-`*x` is like any place that an accessor yields. A `Copy` value is copied out of
+`x.*` is like any place that an accessor yields. A `Copy` value is copied out of
 it. No other value is moved out of it. `x` is held for as long as
-`*x` is in use, and what `deref` needs is found as for any call. A function
-that has `x` as a local or takes it by value therefore cannot return `*x`
+`x.*` is in use, and what `deref` needs is found as for any call. A function
+that has `x` as a local or takes it by value therefore cannot return `x.*`
 ([fn.accessor.origin](04-functions.md)). `Ref::deref(self)` and
 `Static::get(self)` stay, which hold only the lifetime or nothing.
 
+In `x.* = e`, and where a part of `x.*` is assigned, `e` is evaluated first and
+then `deref_mut` is called. So `e` may read `x`. The same holds for `x.* += e` and the other
+compound assignments, which call `deref_mut` once.
+
 ```
-*b = Point { x: 5, y: 6 };          // accept: b is a `let mut` of type Box<Point>
-*b = Point { x: b.y, y: b.x };      // accept: the right side is read first
-let n = *count;                     // accept: count is a Box<u32>
-let p = *b;                         // reject: Point is not Copy
-width(&*make_box())                 // reject: a computed value is no place
+b.* = Point { x: 5, y: 6 };         // accept: b is a `let mut` of type Box<Point>
+b.* = Point { x: b.y, y: b.x };     // accept: the right side is read first
+let n = count.*;                    // accept: count is a Box<u32>
+let w = width(&r.*.*);              // accept: r is a Ref<k, Box<Point>>, where Alive<k> is held
+let p = b.*;                        // reject: Point is not Copy
+```
+
+r[ops.deref.explicit]
+Only a dot and an index follow a type without a `.*`, and each of them follows one
+([ops.deref.dot](#the-dot-and-the-index)). `&x` lends `x` itself,
+whatever the type of the parameter is, and an operand, an argument, a
+`let` and a result are what is written. Where the type of `x` is not the one
+expected, and `x.*`, or `x.*.*` and so on, has that type, the error suggests it.
+
+```
+fn width(p: &Point) -> u32 { p.x }
+fn kind<T: ?Discard + Kind>(x: &T) -> u32 { x.kind() }
+
+width(&b.*);        // accept: b is a Box<Point>
+width(&b);          // reject: `b` is a `Box<Point>`: write `&b.*`
+greet(&NAME.*);     // accept: const NAME: Static<str>
+n.* == 3            // accept: n is a Box<u32>
+n == 3              // reject: write `n.*`
+kind(&b);           // the box is lent: `T` is Box<Point>, which must implement Kind
+kind(&b.*);         // the point is lent
 ```
 
 r[ops.deref.logic]
-`*x` is runtime code, and so is a dot or an argument that follows a type. In a
+`x.*` is runtime code, and so is a dot or an index that follows a type. In a
 contract, a proof or a logic fn none of them is written. A type gives a logic
 fn for its value where it has one, as `Box::value`.
 
-## Steps
+## The dot and the index
 
-r[ops.deref.chain]
-The types that a place of type `T` leads to are `T` itself, then its `Target` if
-it implements `Deref`, then the `Target` of that, and so on. They
-end at the first type that does not implement `Deref`. If the rule for a dot or for an argument
-has to look at more than 16 types, the program is rejected.
-
-The `Target` of a type is known when it is known which implementation of `Deref` the type has. If that
-depends on an argument that is not known yet, and the rule has to look further,
-the program is rejected, and the message asks for the type. No implementation is
-chosen because its `Target` would fit.
-
-`ops.deref.dot`, revised: `x.f` is the field `f` of the first type, among those that
-`x` leads to, which has such a field. `x.m(..)` is the method `m` of the
-first type that has such a method. Each step before it is a `*`. So a member of the type
-itself is always preferred.
+`ops.deref.dot`, revised: `x.f` is the field `f` of the type of `x`. If that type has no field `f` and
+implements `Deref`, `x.f` is `x.*.f`. `x.m(..)` is the method `m` of the type of `x`. If that type has no
+method `m` and implements `Deref`, it is `x.*.m(..)`. So a member of the type itself is
+always preferred, and at most one step is left out. A second one is written.
 
 - A method whose receiver has a written type ([fn.method.receiver](04-functions.md)) is a method
   of that type, after the type's own. For `fn iter(self: Ref<k, Self>)` in `impl List`,
   `r.iter()` with `r: Ref<k, List>` takes `r` by value and no step is made.
-- If `x` is a computed value, the steps start from the local `t` that holds it
+- If `x` is a computed value, the rule starts from the local that holds it
   ([values.place.fresh](03-values-and-places.md)). So `pick(r, s).x` reads a field
-  through the `Ref` that `pick` returns. A written `*` still needs a name.
+  through the `Ref` that `pick` returns.
+- If it depends on an argument that is not known yet which implementation of `Deref` the type of `x` has,
+  the program is rejected, and the message asks for the type. No implementation is chosen because its
+  `Target` has the member.
 
-r[ops.deref.argument]
-Where a parameter has the type `&T`, the argument `&x` lends the first place, among
-those that `x` leads to, whose type can be `T`. It means what it means with each
-step written, `&*x` or `&**x`. The same holds for `&mut T` and `&mut x`, and then each
-step is one of `DerefMut`.
-
-- A type *can be* `T` if the two are equal for some choice of the type, const and
-  logical arguments that are not known yet. An associated type whose implementation is not known
-  yet can be any type. So nothing is followed if the type of
-  `x` can be `T`. That is so for a parameter `&U` whose `U` is still open.
-- Arguments are taken from left to right. The choice is made when an argument is
-  reached, with what the arguments before it have fixed. The type that is
-  expected of the call's result is not used.
-- If no type on the way can be `T`, the argument is checked as if nothing were
-  followed. If that is an error, the message says which types `x` leads to.
-- The rule holds for each argument of a call: of a function, a method, a path,
-  a function pointer or a closure, and for an entry written after `#`. It holds only for an argument
-  written with `&` or `&mut`. It does not hold for an operand, a `let`, a result, a
-  field, a captured name or an entry of `needs` that is found by its type.
+r[ops.deref.index]
+`x[i]` and `x[a..b]` index `x` if its type is an array or a slice or implements
+`Index` ([ops.index](06-operations.md)). If it is none of these and implements `Deref`, they are `x.*[i]` and
+`x.*[a..b]`. As with a dot, at most one step is left out.
 
 ```
-fn width(p: &Point) -> u32 { p.x }
-fn count(xs: &[u32]) -> usize { xs.len() }
-fn kind<T: Kind>(x: &T) -> u32 { x.kind() }
-
-width(&b);          // accept: `&*b`, for b: Box<Point>
-width(&r);          // accept: `&**r`, for r: Ref<k, Box<Point>>, where Alive<k> is held
-count(&v);          // accept: `&*v`, for v: Vec<u32>
-greet(&NAME);       // accept: `&*NAME`, for const NAME: Static<str>
-kind(&b);           // the box is lent: `T` is Box<Point>, which must implement Kind
-same(&p, &b);       // accept: `p: Point` fixes `T`, so `&*b`, for fn same<T: ?Discard>(x: &T, y: &T)
-same(&b, &p);       // reject: `b` fixes `T` as Box<Point>
-width(b);           // reject: values.modes.call-site
-count(&a);          // reject: an array leads to nothing; write `&a[..]`
+p.x                 // `p.*.x`, for p: Ref<k, Point>
+p.x = 3;            // `p.*.x = 3`, for p: RefMut<k, Point>
+r.x                 // reject: r is a Ref<k, Box<Point>>; write `r.*.x`
+b[1]                // `b.*[1]`, for b: Box<[u32; 4]>
 ```
 
-`values.modes.call-site`, revised: An argument is marked with the mode of its
-parameter: `f(x, &y, &mut z)`. What `&y` and `&mut z` lend is the place that is
-written, or one that it leads to ([ops.deref.argument](#steps)). A receiver in a dot call takes no
-marker, as in `v.push(x)`.
+## How it is written
+
+`ops.precedence`, revised: In the first row, method calls, field access, calls, indexing and `?`
+are joined by `.*`. The second row is prefix `-`, `!`, `&` and `&mut`: there is no prefix `*`. So `&b.*`
+lends what `b` leads to, `-n.*` negates it, and `v.*[0]` and `b.*.x` are parts of it.
+
+`syntax.expr`, revised: The `postfix` production gains `.*`, and `prefix` loses `*`. Where a
+program writes a prefix `*`, the error names `x.*`, with the fix.
+
+`syntax.lex.tokens`, revised: Adds: "`.*` is one token." So `n.*=1` assigns to `n.*`. `.*` followed at once
+by a `*` is an error, and `n.* * m` is a product.
+
+Where another chapter writes `*x` for following a type, it means `x.*`: `ops.index`,
+`ops.pat.modes`, `ptr.borrow`, `values.match.place`, `life.final`, `life.scope`, `ops.by.operands`, chapter 14 and
+chapter 40.

@@ -7,9 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nlogic fn cap<const N: usize>() -> usize { N }\ntype AnyCipher = Any<|C: Cipher| -> Box<C>>;\nfn block<C: Cipher>(c: &C) -> (n: usize) gives(@(n === cap<C::BLOCK>())) { C::BLOCK }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(&*c) }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nlogic fn cap<const N: usize>() -> usize { N }\ntype AnyCipher = Any<|C: Cipher| -> Box<C>>;\nfn block<C: Cipher>(c: &C) -> (n: usize) gives(@(n === cap<C::BLOCK>())) { C::BLOCK }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(&c.*) }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
   },
   "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+    "app/src/main.prvb": "a postfix `.*` awaits its grammar, RFC 0148"
   }
 }

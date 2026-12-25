@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "write `*NAME`"
+    "contains": "write `NAME.*`"
   }
 }

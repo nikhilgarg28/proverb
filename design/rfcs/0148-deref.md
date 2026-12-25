@@ -1,4 +1,4 @@
-# RFC 0148: `Deref`, and `&x` for what `x` leads to
+# RFC 0148: `Deref` and `x.*`
 
 - **Status:** draft
 - **Issue:** issues/deref.md
@@ -7,19 +7,24 @@
 ## Summary
 
 A type that leads to another value, such as `Box`, `Ref`, `Vec` or `Static`, says
-so by implementing `std::ops::Deref`. `*x` and a dot follow it, as chapter 6 has
-said from the start. New is that an argument follows it too: where a function
-takes `&Point`, `&b` lends the `Point` in the box `b`.
+so by implementing `std::ops::Deref`. `x.*` is the value it leads to. It is written
+after `x`, and takes the place of the prefix `*x` that chapter 6 has and
+nobody has built.
 
-The owner asked for this on 2026-12-25, when a text constant needed
-`greet(&*NAME)` ([record](../decisions/marked-arguments-follow-deref.md)). It takes the place of a special rule for
-`Static` that [RFC 0138](0138-constants.md) had proposed.
+The owner asked for exactly what Zig does ([record](../decisions/deref-as-in-zig.md)):
 
-`Deref` is not built. `std` does not declare the trait, and `*x` and `b.x` on a box
-are errors today. The trait has been written as an ordinary one, under another name, and
-implemented for `Box`, `Ref` and a program's own type. Today's compiler takes
-that. Of this RFC's examples only the one that uses `Ref::deref` alone runs as it is written.
-[Unresolved questions](#unresolved-questions) says what ran.
+- `x.*` is the step, and there is no other way to write it.
+- `&x` lends `x` itself. Nothing is followed because of the type of a parameter.
+- A dot and an index follow one such type by themselves, and never two. `b.x` is `b.*.x`, and
+  `b[1]` is `b.*[1]`.
+
+So where a function takes `&Point` and `b` is a box, the call is
+`width(&b.*)`, and a text constant is passed as `greet(&NAME.*)`. This takes the place of a special rule
+for `Static` that [RFC 0138](0138-constants.md) had proposed.
+
+`std` does not declare the trait today, and `*x`, `x.*` and `b.x` on a box are errors. The trait has been
+written as an ordinary one, under another name, and implemented for `Box`, `Ref` and a program's own
+type. Today's compiler takes that. [Unresolved questions](#unresolved-questions) says what ran.
 
 ## Motivation
 
@@ -29,12 +34,16 @@ fn width(p: &Point) -> u32 { p.x }
 width(&b.get())        // b: Box<Point>
 width(&r.deref())      // r: Ref<k, Point>
 greet(&NAME.get())     // NAME: Static<str>, once it is built
+b.get_mut() = p;
 ```
 
-Each type has its own word for the same step, and the step is in the way at every
-call. Chapter 6 gives one word for all, `*`, and no `std` type has it yet. Even
-with it, a call is `width(&*b)`. The `*` tells the reader nothing that the types do
-not say, and the dot leaves it out already: `b.x` is `(*b).x`.
+Each type has its own word for the same step. Chapter 6 gives one word for all, a prefix `*`,
+and no type of `std` has it yet.
+
+A prefix reads badly in the middle of a path. The point behind the box in `node.next` is
+`*node.next`, and one of its parts is `(*node.next).at`, read from the inside out. Lent, it is
+`&*node.next`. As a postfix the step stands where it is made: `node.next.*`,
+`node.next.*.at` and `&node.next.*`.
 
 ## Design
 
@@ -64,59 +73,55 @@ model of its value and says that.
 
 Any type may implement the trait. The compiler knows the trait and none of the types.
 
-### The star and the dot
+### The step
 
-`*x` calls `deref`, or `deref_mut` where the place is written. Nothing in chapter 6
-changes, but its rules are now precise: what `*x` holds, that nothing is moved out of
-it, and that a value which is no place has to be named first.
+`x.*` calls `deref`, or `deref_mut` where the place is written. The rules of chapter 6 are now precise:
+what `x.*` holds, that nothing is moved out of it, and that the right side of `b.* = e` is evaluated before
+the step is made.
+
+`.*` binds as a dot does. `&b.*` lends what `b` leads to, `n.* + 1` adds to it, and `v.*[0]` is one of
+its elements. It is a syntax error today, so no program changes its meaning. The prefix `*x` goes, and
+writing it is an error with the fix. Two ways to write one step would help nobody.
 
 `Box::get`, `Ref::deref` and `Static::get` stay. The last two hold only the lifetime
 or nothing, so a function that takes the handle by value can return what they lend.
-The trait takes `&self`, so `*r` cannot do that.
+The trait takes `&self`, so `r.*` cannot do that.
 
-### The argument
+### What stays explicit
 
-If a parameter is `&T` and the argument is `&x`, the compiler looks at the type of `x`,
-then at its `Target`, and so on, and takes the first type that can be `T`:
+`&b` lends `b`, whatever the parameter is. `width(&b)` for a box is an error that
+suggests `width(&b.*)`. So the reader of a call sees which of the two is lent, and the type checker has
+nothing to choose. The same is true of an operand, `s == NAME.*`, a `let` and a result.
 
-| Parameter | `&x` with `x: Box<Point>` lends |
-|---|---|
-| `&Box<Point>` | the box |
-| `&Point` | the point in it |
-| `&T`, with `T` still open | the box |
-| `&Line` | nothing: an error that names `Box<Point>` and `Point` |
+### The dot and the index
 
-The third row is why a call of a generic function never depends on the bounds
-of `T`. `kind(&b)` lends the box even if only `Point` implements `Kind`. The error
-is then about the bound, and `kind(&*b)` is the way to say it.
+These two follow one type without a `.*`. For a loop variable `p: Ref<k, Point>`, `p.x` is `p.*.x`, and for
+`r: Ref<k, [u32; 4]>`, `r[1]` is `r.*[1]`. It is safe to leave the step out here: a member of the type itself
+always comes first, and a name that is found in neither place is an error. It matters in every loop over
+a collection, whose elements are such handles.
 
-`&mut x` does the same with `DerefMut`. So `reset(&mut b)` works for a box, and
-`reset(&mut r)` for a `Ref` is an error.
+One step is the limit, as in Zig. Chapter 6 lets a dot follow any number. Through a
+`Ref<k, Box<Point>>` the field is now `r.*.x`, so each extra type that is read through shows. The
+compiler looks at two types at most, and a type that leads to itself needs no rule.
 
-The rule acts only where there is a type error today, so no program changes its
-meaning, and an argument whose type fits is checked as before, with no search.
-
-It is a rule about arguments that are written with `&`. A comparison, a `let`, a result and a
-`Ref` that a method takes by value stay as they are. `s == *NAME` keeps its star,
-because an operand has no mark that could do the work.
-
-What it costs the reader: `&b` lends the box or its value, and the parameter's type
-says which. The same is true of `b.len()`. A `Ref` that is followed needs its
-`Alive<k>`, and the call does not show it, as no call shows what it finds by type.
+In Zig only arrays, slices and pointers to them have an index. Here a type can also implement
+`Index`, so the rule for the index asks for that first.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.deref.trait` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/own-type-other-contract.reject.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/argument-fact.accept.json` |
-| `ops.deref.std` | `litmus-packages/deref/star-place.accept.json`, `litmus-packages/deref/star-shared-written.reject.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json` |
-| `ops.deref` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/star-place.accept.json`, `litmus-packages/deref/star-move.reject.json`, `litmus-packages/deref/star-value.reject.json`, `litmus-packages/deref/star-shared-written.reject.json`, `litmus-packages/deref/star-result.reject.json`, `litmus-packages/deref/own-deref-result.accept.json` |
-| `ops.deref.logic` | `litmus-packages/deref/contract-star.reject.json`, `litmus-packages/deref/contract-value.accept.json` |
-| `ops.deref.dot` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/dot.accept.json`, `litmus-packages/deref/dot-missing.reject.json` |
-| `ops.deref.chain` | `litmus-packages/deref/argument-steps.accept.json`, `litmus-packages/deref/argument-first.accept.json`, `litmus-packages/deref/chain-endless.reject.json` |
-| `ops.deref.argument` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-ref-dead.reject.json`, `litmus-packages/deref/argument-ref-exclusive.reject.json`, `litmus-packages/deref/argument-slice.accept.json`, `litmus-packages/deref/argument-steps.accept.json`, `litmus-packages/deref/argument-fact.accept.json`, `litmus-packages/deref/argument-first.accept.json`, `litmus-packages/deref/argument-type-parameter.reject.json`, `litmus-packages/deref/argument-every-call.accept.json`, `litmus-packages/deref/argument-unmarked.reject.json`, `litmus-packages/deref/argument-by-value.reject.json`, `litmus-packages/deref/argument-other-type.reject.json`, `litmus-packages/deref/argument-array.reject.json`, `litmus-packages/deref/argument-overlap.reject.json`, `litmus-packages/deref/operand.reject.json` |
-| `values.modes.call-site` | `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-unmarked.reject.json` |
-| `life.rules` | `litmus-packages/deref/star-shared-written.reject.json`, `litmus-packages/deref/argument-ref.accept.json` |
+| `ops.deref.trait` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/own-type-other-contract.reject.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/target-size.reject.json`, `litmus-packages/deref/argument-fact.accept.json` |
+| `ops.deref.std` | `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-builtin.reject.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json` |
+| `ops.deref` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-assign.accept.json`, `litmus-packages/deref/step-move.reject.json`, `litmus-packages/deref/step-computed.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-result.reject.json`, `litmus-packages/deref/own-deref-result.accept.json`, `litmus-packages/deref/constant.accept.json`, `litmus-packages/deref/argument-ref-dead.reject.json`, `litmus-packages/deref/argument-fact.accept.json`, `litmus-packages/deref/argument-overlap.reject.json` |
+| `ops.deref.logic` | `litmus-packages/deref/contract-step.reject.json`, `litmus-packages/deref/contract-value.accept.json` |
+| `ops.deref.explicit` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-unfollowed.reject.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json`, `litmus-packages/deref/argument-steps.accept.json`, `litmus-packages/deref/argument-itself.accept.json`, `litmus-packages/deref/argument-by-value.reject.json`, `litmus-packages/deref/operand.reject.json` |
+| `ops.deref.dot` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/dot.accept.json`, `litmus-packages/deref/dot-two-steps.reject.json`, `litmus-packages/deref/dot-missing.reject.json`, `litmus-packages/deref/dot-computed.accept.json`, `litmus-packages/deref/dot-receiver.accept.json`, `litmus-packages/deref/dot-undetermined.reject.json`, `litmus-packages/deref/argument-steps.accept.json` |
+| `ops.deref.index` | `litmus-packages/deref/index.accept.json`, `litmus-packages/deref/index-two-steps.reject.json` |
+| `ops.precedence` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
+| `syntax.expr` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
+| `syntax.lex.tokens` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-star.reject.json` |
+| `life.rules` | `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/argument-ref.accept.json` |
 
 `life.rules` changes in one row, *Open*, and no program can see that a function of
 `std` is trusted. Its examples are those of `RefMut`.
@@ -125,69 +130,88 @@ says which. The same is true of `b.len()`. A `Ref` that is followed needs its
 
 | Rule | Change |
 |---|---|
-| `ops.deref` | It says which member is called and what the place holds |
-| `ops.deref.dot` | "An argument or an operand is written `*r`" holds for an operand, and for an argument that is not marked. The chain has a limit |
-| `values.modes.call-site` | A marked argument may lend what the place leads to |
+| `ops.deref` | `x.*` in place of `*x`. It says which member is called and what the place holds |
+| `ops.deref.dot` | The step is written `.*`, and one is left out at most, where any number was. It says where a method with a written receiver belongs, and what happens if a type is not known yet |
+| `ops.index` | An index follows one type, by `ops.deref.index` |
+| `ops.precedence`, `syntax.expr`, `syntax.lex.tokens` | `.*` is a token and a postfix. The prefix `*` is gone |
 | `life.rules` | *Open* also yields a read-only place, from a `RefMut` held by `&` |
+| `types.param.type`, as [RFC 0052](0052-static-data.md) revises it | The `Target` of any implementation of `Deref` may be `str` or `[U]`, and generic code may lend one |
 
-`litmus/ops-deref/deref-argument.reject.prvb`, `add_one(r)` for a parameter `u32`, stays
-rejected: the argument has no mark.
+Two rows of [DECISIONS.md](../../DECISIONS.md) speak of this: "Prefix `*r`; `.` dereferences its left side and
+nothing else does" and "`.` looks through `Deref` for fields and methods; arguments and operands do not".
+The first changes: the step is a postfix, and an index follows it too. The second stays.
+
+About 30 decided examples and two programs in `examples/` write a prefix `*`. The build
+rewrites them to `x.*` or, where the place is a borrow and the star means nothing, drops the star. What each example asks stays
+as it is. `litmus/ops-deref/deref-argument.reject.prvb` stays rejected, and its message names `add_one(r.*)`.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Two traits, and one rule at an argument. Type inference meets it only where the argument's type cannot be the parameter's |
-| Contracts, logic and proofs | The caller knows `shows` for each step, as after a call of `deref`. None of the three forms is written in logic |
-| Ownership and permissions | `x` is held while the place is in use. `put(&mut b, b.y)` is rejected, as with `&mut *b`, though `put(&mut p, p.y)` is not. `Needs` is found as for any call |
+| Types and interfaces | Two traits. Type inference gains nothing at a call: `x.*` has the type `Target` of the type of `x` |
+| Contracts, logic and proofs | The caller knows `shows` for each step, as after a call of `deref`. None of the forms is written in logic |
+| Ownership and permissions | `x` is held while the place is in use. `put(&mut b.*, b.y)`, `b.push(b.len())` and `swap(&mut b.x, &mut b.y)` are rejected through a box, as they are through `get_mut`, though they are not for a plain place |
 | Erasure and runtime behavior | One call of a small function for each step, inlined as `get` is |
-| Modules, compilation and caching | An implementation of `Deref` is part of a type's interface. Nothing is looked up for an argument whose type fits |
+| Modules, compilation and caching | An implementation of `Deref` is part of a type's interface. No argument is looked at twice |
 | C interoperability | None. `Ptr<T>` implements neither trait |
-| Diagnostics | P0200 says what the argument leads to. P0220 names a `*` on a value that is no place. P0202 on `greet(NAME)` suggests `greet(&NAME)`. For an array it suggests `&a[..]` |
-| Trust model and Lean model | One more trusted function in *Open*: a `RefMut` held by `&` lends a read-only place. It is held while the place is in use, and so is `Alive<k>`, so nobody writes through it or ends the lifetime meanwhile. The core does not change: every form becomes a call of an accessor. The Lean model of the type checker gains the chain first |
+| Diagnostics | A prefix `*x` names `x.*`. P0200 on `width(&b)` names `&b.*`, and P0202 on `greet(NAME)` names `greet(&NAME.*)` |
+| Trust model and Lean model | One more trusted function in *Open*: a `RefMut` held by `&` lends a read-only place. It is held while the place is in use, and so is `Alive<k>`, so nobody writes through it or ends the lifetime meanwhile. The core does not change: every step becomes a call of an accessor. The Lean model of the type checker gains the step, the dot and the index first |
+
+A handle that keeps something besides its target loses it on a write: after `reset(&mut n.*)` for the `Named` of
+`ops.deref.trait`, nothing says that `n.id` is what it was. `IndexMut` has clauses for that. Here a type can give a
+method of its own that says more, as `Vec` does, and a clause with a default can be added later without
+breaking an implementation.
 
 ## Alternatives
 
-- **Only `&*x`.** It is explicit, and it is what the dot was made to avoid.
+- **`&x` follows by itself where the parameter's type asks for it**, as in Rust. This RFC first proposed it, and
+  was reviewed in that form. A call is three characters shorter. But `&b` then lends the box or its value, and only the
+  parameter's type says which. It also makes the type checker choose, so the order of arguments matters: for `fn same<T>(x: &T, y: &T)`,
+  `same(&p, &b)` is accepted and `same(&b, &p)` is not. Each case where a type is not known yet needs a rule of its own.
+- **Keep the prefix `*x`.** It is what Rust and C have. It reads from the inside out and needs parentheses
+  before a dot, an index or `?`. Since it was never built, the change costs little now and much later.
+- **An explicit dot and index as well**, `b.*.x`. It is consistent, and lighter than `(*b).x`. Loops would pay for it in every line:
+  `t += p.*.x + p.*.y`.
+- **A dot that follows any number of types**, as chapter 6 has it. The reader then does not see how many permissions and holds a
+  field takes. It also needs a limit, since a type can lead to itself.
 - **A rule for `Static` alone**, `greet(NAME)`. `Static` would be the one type that is
   followed without a mark.
-- **Follow an unmarked argument.** `width(b)` moves the box today, and the reader
-  would no longer see that a call lends.
-- **Follow in every place that expects a type**, as Rust does for a `let`, a field and a
-  result. There `&` is a type, so all of them have a mark. Here only an argument does.
-- **Arrays as well**, so that `&a` is a slice. An array does not lead to a slice, it is one with
-  a known length. `&a[..]` says it, and RFC 0103 records that the owner chose explicit forms between
-  arrays and slices. It could be added later in the same way.
-- **`v[i]` on a type that leads to a slice.** `Vec` should implement `Index`
-  itself, whose proof is about its own length.
-- **A limit of 128 steps**, as for other chains. Real programs take two or three. A longer
-  chain is a mistake, and 16 types are quick to print.
+- **`x.get()` for every type.** It is a member like any other, so a type that has a `get` of its own hides it, and an
+  assignment reads `x.get_mut() = e`.
+- **No rule for the index.** `r.*[1]` is short enough. But a `Ref` to a slice is what Zig calls a slice, and Zig indexes it directly.
 
 ## Prior art
 
-Rust has the same trait and calls the rule at an argument
-[deref coercion](https://doc.rust-lang.org/reference/type-coercions.html). It takes the
-first type that fits, and a generic parameter takes the type itself, as here. Rust's
-`Deref` has no contract, so a caller knows nothing of the value. C++ follows
-`operator->` for a member and not for an argument.
+Zig has [`ptr.*`](https://ziglang.org/documentation/master/#Pointers) and no prefix. Its compiler says of a dot that
+"Zig allows dereferencing a single pointer during field lookup"
+([`fieldVal` in Sema.zig](https://github.com/ziglang/zig/blob/0.14.0/src/Sema.zig)), and a method call finds its function the same way. An
+index and a range work on a pointer to an array and on a slice. A call never follows a pointer. Zig does turn a pointer
+to an array into a slice at a call, which is another matter: here that is written `&a[..]`.
+
+Rust has the trait, writes `*x`, follows any number of types for a dot, and follows them at a call too
+([deref coercion](https://doc.rust-lang.org/reference/type-coercions.html)). Its `Deref` has no contract, so a caller
+knows nothing of the value.
 
 ## Unresolved questions
 
-None for the owner. The limit of 16 and the exact place of the messages are the
-build's to change.
+None for the owner. The exact words of the messages are the build's to change.
 
-What ran, on the compiler of PR 739: the trait under another name with
-implementations for `Box`, `Ref` and an own type, and a generic function over it. And
-nine of the accepted examples with each step written as `get`, `get_mut`,
-`deref` or `deref_mut`. A tenth stops at something else that the compiler does not
-support yet. The rest need the trait, `Vec` as a slice or `Static`.
+What ran, on the compiler of PR 739: the trait under another name, with
+implementations for `Box`, `Ref` and an own type, and a generic function over it. And the examples, with
+each step written as `get`, `get_mut`, `deref` or `deref_mut`. 16 of the 19 accepted ones pass so. `argument-slice` needs
+`Vec` as a slice, and `constant` and `dot-receiver` stop at something else that the compiler does not support yet.
+15 of the 18 rejected ones pass once the one mistake they ask about is put right. The other three were not
+corrected: two give the error they expect, and `dot-undetermined` stops at an unsupported type.
+
+One thing does not work today: assigning to an element of a place that an accessor yields, `b.get_mut()[1] = 7`,
+stops in the compiler's own checker ([issue](../../issues/deref.md)). `b[1] = 7` needs it.
 
 The build goes in these steps:
 
 1. The two traits in `std::ops`, with implementations for `Box`, `Ref` and `RefMut`.
    `gen.trait.contract.restate` first has to take a contract that is written out over snapshots
    and one about `final!`, which it refuses today.
-2. `*x` and the dot, in the Lean model of the type checker first.
-3. The argument.
-4. `Static` with RFC 0052, and `Vec` once it can lend its elements as one slice,
+2. `x.*`, the dot and the index, in the Lean model of the type checker first, with the examples that write `*x` changed.
+3. `Static` with RFC 0052, and `Vec` once it can lend its elements as one slice,
    which no function of `std` does yet.
