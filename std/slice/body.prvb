@@ -2276,39 +2276,190 @@ logic fn undisturbed<T: Logical + Copy>(
 
 // The lists `a` and `b` traded their elements from opposite ends, as far as
 // `b` goes, and are now `x` and `y`.
-logic fn traded<X: Logical + Copy>(a: List<X>, b: List<X>, x: List<X>, y: List<X>) -> Prop {
-    length(x) === length(a) && length(y) === length(b)
-        && (
-            forall |k: Nat|
-                forall |j: Nat|
-                    k + j + 1 === length(b)
+prop Traded<X: Logical + Copy>(a: List<X>, b: List<X>, x: List<X>, y: List<X>) {
+    At => {
+        length(x) === length(a) && length(y) === length(b)
+            && (
+                forall |k: Nat|
+                    forall |j: Nat|
+                        k + j + 1 === length(b)
+                            ==> forall |u: @(k < length(x))|
+                                forall |v: @(j < length(b))| read_at(x, k, u) === read_at(b, j, v)
+            )
+            && (
+                forall |k: Nat|
+                    length(b) <= k
                         ==> forall |u: @(k < length(x))|
-                            forall |v: @(j < length(b))| read_at(x, k, u) === read_at(b, j, v)
-        )
-        && (
-            forall |k: Nat|
-                length(b) <= k
-                    ==> forall |u: @(k < length(x))|
-                        forall |v: @(k < length(a))| read_at(x, k, u) === read_at(a, k, v)
-        )
-        && (
-            forall |k: Nat|
-                forall |j: Nat|
-                    k + j + 1 === length(b)
-                        ==> forall |u: @(k < length(y))|
-                            forall |v: @(j < length(a))| read_at(y, k, u) === read_at(a, j, v)
-        )
+                            forall |v: @(k < length(a))| read_at(x, k, u) === read_at(a, k, v)
+            )
+            && (
+                forall |k: Nat|
+                    forall |j: Nat|
+                        k + j + 1 === length(b)
+                            ==> forall |u: @(k < length(y))|
+                                forall |v: @(j < length(a))| read_at(y, k, u) === read_at(a, j, v)
+            )
+    }
 }
 
-logic fn has_traded<X: Logical + Copy>(
+// The same exchange after `i` steps: `x` and `y` are `a` and `b` with `i`
+// elements traded. The loop below keeps this one fact, so that the search
+// for its other proofs doesn't go through what it says.
+prop Trading<X: Logical + Copy>(a: List<X>, b: List<X>, x: List<X>, y: List<X>, i: Nat) {
+    At => {
+        length(x) === length(a) && length(y) === length(b)
+            && (
+                forall |k: Nat|
+                    forall |j: Nat|
+                        k < i
+                            ==> k + j + 1 === length(b)
+                                ==> forall |u: @(k < length(x))|
+                                    forall |v: @(j < length(b))|
+                                        read_at(x, k, u) === read_at(b, j, v)
+            )
+            && (
+                forall |k: Nat|
+                    i <= k
+                        ==> forall |u: @(k < length(x))|
+                            forall |v: @(k < length(a))| read_at(x, k, u) === read_at(a, k, v)
+            )
+            && (
+                forall |k: Nat|
+                    forall |j: Nat|
+                        length(b) <= k + i
+                            ==> k + j + 1 === length(b)
+                                ==> forall |u: @(k < length(y))|
+                                    forall |v: @(j < length(a))|
+                                        read_at(y, k, u) === read_at(a, j, v)
+            )
+            && (
+                forall |k: Nat|
+                    k + i < length(b)
+                        ==> forall |u: @(k < length(y))|
+                            forall |v: @(k < length(b))| read_at(y, k, u) === read_at(b, k, v)
+            )
+    }
+}
+
+logic fn trade_start<X: Logical + Copy>(a: List<X>, b: List<X>) -> @(Trading(a, b, a, b, 0)) {
+    let a_done: @(
+        forall |k: Nat|
+            forall |j: Nat|
+                k < 0
+                    ==> k + j + 1 === length(b)
+                        ==> forall |u: @(k < length(a))|
+                            forall |v: @(j < length(b))| read_at(a, k, u) === read_at(b, j, v)
+    ) =
+        |_k, _j, _o, _e, _u, _v| unreachable(_);
+    let b_done: @(
+        forall |k: Nat|
+            forall |j: Nat|
+                length(b) <= k + 0
+                    ==> k + j + 1 === length(b)
+                        ==> forall |u: @(k < length(b))|
+                            forall |v: @(j < length(a))| read_at(b, k, u) === read_at(a, j, v)
+    ) =
+        |_k, _j, _o, _e, _u, _v| unreachable(_);
+    Trading::At @ (_, _, a_done, |_k, _o, _u, _v| _, b_done, |_k, _o, _u, _v| _)
+}
+
+logic fn trade_step<X: Logical + Copy>(
     a: List<X>,
     b: List<X>,
     x: List<X>,
     y: List<X>,
-    parts: @(unfold!(traded(a, b, x, y))),
-) -> @(traded(a, b, x, y)) {
-    let opened: @(traded(a, b, x, y) === unfold!(traded(a, b, x, y))) = _;
-    subst(sym(opened), |p: Prop| p, parts)
+    i: Nat,
+    r: Nat,
+    ends: @(i + r + 1 === length(b)),
+    fits: @(length(b) <= length(a)),
+    i_in: @(i < length(x)),
+    r_in: @(r < length(y)),
+    so_far: @(Trading(a, b, x, y, i)),
+) -> @(
+    Trading(
+        a,
+        b,
+        modify(x, i, |_t: X| read_at(y, r, r_in)),
+        modify(y, r, |_t: X| read_at(x, i, i_in)),
+        i + 1,
+    )
+) {
+    let Trading::At @ (a_size, b_size, a_done, a_rest, b_done, b_rest) = so_far;
+    let from_a = read_at(x, i, i_in);
+    let from_b = read_at(y, r, r_in);
+    let i_old: @(i < length(a)) = flip_bound(length(a), i, length(x), sym(a_size), i_in);
+    let r_old: @(r < length(b)) = flip_bound(length(b), r, length(y), sym(b_size), r_in);
+    let x_size = trans(modified_length(x, i, |_t: X| from_b), a_size);
+    let y_size = trans(modified_length(y, r, |_t: X| from_a), b_size);
+    Trading::At @ (
+        x_size,
+        y_size,
+        mirrored(
+            x,
+            b,
+            length(b),
+            i,
+            r,
+            from_b,
+            |k: Nat| k < i + 1,
+            ends,
+            i_in,
+            r_old,
+            b_rest(r, _, r_in, r_old),
+            |k, j, _n, _o, e, u, v| a_done(k, j, _, e, u, v),
+        ),
+        undisturbed(
+            x,
+            a,
+            i,
+            from_b,
+            |k: Nat| i + 1 <= k,
+            |_k, _o| _,
+            |k, _o, u, v| a_rest(k, _, u, v),
+        ),
+        mirrored(
+            y,
+            a,
+            length(b),
+            r,
+            i,
+            from_a,
+            |k: Nat| length(b) <= k + (i + 1),
+            _,
+            r_in,
+            i_old,
+            a_rest(i, _, i_in, i_old),
+            |k, j, _n, _o, e, u, v| b_done(k, j, _, e, u, v),
+        ),
+        undisturbed(
+            y,
+            b,
+            r,
+            from_a,
+            |k: Nat| k + (i + 1) < length(b),
+            |_k, _o| _,
+            |k, _o, u, v| b_rest(k, _, u, v),
+        ),
+    )
+}
+
+logic fn trade_end<X: Logical + Copy>(
+    a: List<X>,
+    b: List<X>,
+    x: List<X>,
+    y: List<X>,
+    i: Nat,
+    all: @(i === length(b)),
+    h: @(Trading(a, b, x, y, i)),
+) -> @(Traded(a, b, x, y)) {
+    let Trading::At @ (a_size, b_size, a_done, a_rest, b_done, _b_rest) = h;
+    Traded::At @ (
+        a_size,
+        b_size,
+        |k, j, e, u, v| a_done(k, j, _, e, u, v),
+        |k, _o, u, v| a_rest(k, _, u, v),
+        |k, j, e, u, v| b_done(k, j, _, e, u, v),
+    )
 }
 
 // Exchanges the elements of `b`, from its end, with the first of `a`.
@@ -2318,7 +2469,7 @@ fn swap_ends<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
         @(final!(a).len() === a.len()),
         @(final!(b).len() === b.len()),
         @(
-            traded(
+            Traded(
                 snapshots<T>(snap!(a)),
                 snapshots<T>(snap!(b)),
                 snapshots<T>(snap!(final!(a))),
@@ -2331,63 +2482,22 @@ fn swap_ends<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
     let m = b.len();
     let a0: List<Snap<T>> = snapshots<T>(snap!(a));
     let b0: List<Snap<T>> = snapshots<T>(snap!(b));
+    let m_len: @(length(b0) === m) = _;
+    let fits: @(length(b0) <= length(a0)) = _;
     let mut i = 0usize;
     let mut within: @(i <= m) = _;
     let mut a_size: @(a.len() === n) = _;
     let mut b_size: @(b.len() === m) = _;
-    let mut a_done: @(
-        forall |k: Nat|
-            forall |j: Nat|
-                k < i
-                    ==> k + j + 1 === m
-                        ==> forall |u: @(k < a.len())|
-                            forall |v: @(j < length(b0))|
-                                read_at(snapshots<T>(snap!(a)), k, u) === read_at(b0, j, v)
-    ) =
-        |_k, _j, _o, _e, _u, _v| unreachable(_);
-    let mut a_rest: @(
-        forall |k: Nat|
-            i <= k
-                ==> forall |u: @(k < a.len())|
-                    forall |v: @(k < length(a0))|
-                        read_at(snapshots<T>(snap!(a)), k, u) === read_at(a0, k, v)
-    ) =
-        |_k, _o, _u, _v| _;
-    let mut b_done: @(
-        forall |k: Nat|
-            forall |j: Nat|
-                m <= k + i
-                    ==> k + j + 1 === m
-                        ==> forall |u: @(k < b.len())|
-                            forall |v: @(j < length(a0))|
-                                read_at(snapshots<T>(snap!(b)), k, u) === read_at(a0, j, v)
-    ) =
-        |_k, _j, _o, _e, _u, _v| unreachable(_);
-    let mut b_rest: @(
-        forall |k: Nat|
-            k + i < m
-                ==> forall |u: @(k < b.len())|
-                    forall |v: @(k < length(b0))|
-                        read_at(snapshots<T>(snap!(b)), k, u) === read_at(b0, k, v)
-    ) =
-        |_k, _o, _u, _v| _;
+    let mut so_far: @(Trading(a0, b0, snapshots<T>(snap!(a)), snapshots<T>(snap!(b)), model!(i))) =
+        trade_start(a0, b0);
     while i < m {
         let r = m - 1 - i;
-        let ends: @(i + r + 1 === m) = _;
+        let ends: @(i + r + 1 === length(b0)) = _;
         let xs: List<Snap<T>> = snapshots<T>(snap!(a));
         let ys: List<Snap<T>> = snapshots<T>(snap!(b));
-        let xn: @(length(xs) === n) = _;
-        let ym: @(length(ys) === m) = _;
-        let i_in: @(i < n) = _;
-        let r_in: @(r < m) = _;
-        let i_now: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), xn, i_in);
-        let i_old: @(i < length(a0)) = flip_bound(length(a0), model!(i), model!(n), _, i_in);
-        let r_now: @(r < length(ys)) = flip_bound(length(ys), model!(r), model!(m), ym, r_in);
-        let r_old: @(r < length(b0)) = flip_bound(length(b0), model!(r), model!(m), _, r_in);
-        let x = read_at(xs, model!(i), i_now);
-        let y = read_at(ys, model!(r), r_now);
-        let from_a: @(x === read_at(a0, i, i_old)) = a_rest(model!(i), _, i_now, i_old);
-        let from_b: @(y === read_at(b0, r, r_old)) = b_rest(model!(r), _, r_now, r_old);
+        let i_in: @(i < length(xs)) = flip_bound(length(xs), model!(i), model!(n), _, _);
+        let r_in: @(r < length(ys)) = flip_bound(length(ys), model!(r), model!(m), _, _);
+        let next = trade_step(a0, b0, xs, ys, model!(i), model!(r), ends, fits, i_in, r_in, so_far);
         {
             let p = &mut a[i];
             let q = &mut b[r];
@@ -2395,127 +2505,42 @@ fn swap_ends<T: ?Discard + Model>(a: &mut [T], b: &mut [T])
             p = q;
             q = t;
         }
-        let a_wrote: @(snapshots<T>(snap!(a)) === modify(xs, i, |_t: Snap<T>| y)) = _;
-        let b_wrote: @(snapshots<T>(snap!(b)) === modify(ys, r, |_t: Snap<T>| x)) = _;
-        let next_done: @(
-            forall |k: Nat|
-                forall |j: Nat|
-                    k < i + 1
-                        ==> k + j + 1 === m
-                            ==> forall |u: @(k < a.len())|
-                                forall |v: @(j < length(b0))|
-                                    read_at(snapshots<T>(snap!(a)), k, u) === read_at(b0, j, v)
-        ) =
-            mirrored(
-                xs,
-                b0,
-                model!(m),
-                model!(i),
-                model!(r),
-                y,
-                |k: Nat| k < i + 1,
-                ends,
-                i_now,
-                r_old,
-                from_b,
-                |k, j, _n, _o, e, u, v| a_done(k, j, _, e, u, v),
+        let a_wrote: @(
+            modify(xs, i, |_t: Snap<T>| read_at(ys, r, r_in)) === snapshots<T>(snap!(a))
+        ) = _;
+        let b_wrote: @(
+            modify(ys, r, |_t: Snap<T>| read_at(xs, i, i_in)) === snapshots<T>(snap!(b))
+        ) = _;
+        let half =
+            subst(
+                a_wrote,
+                |l: List<Snap<T>>| Trading(
+                    a0,
+                    b0,
+                    l,
+                    modify(ys, r, |_t: Snap<T>| read_at(xs, i, i_in)),
+                    model!(i) + 1,
+                ),
+                next,
             );
-        let next_rest: @(
-            forall |k: Nat|
-                i + 1 <= k
-                    ==> forall |u: @(k < a.len())|
-                        forall |v: @(k < length(a0))|
-                            read_at(snapshots<T>(snap!(a)), k, u) === read_at(a0, k, v)
-        ) =
-            undisturbed(
-                xs,
-                a0,
-                model!(i),
-                y,
-                |k: Nat| i + 1 <= k,
-                |_k, _o| _,
-                |k, _o, u, v| a_rest(k, _, u, v),
-            );
-        let taken_done: @(
-            forall |k: Nat|
-                forall |j: Nat|
-                    m <= k + (i + 1)
-                        ==> k + j + 1 === m
-                            ==> forall |u: @(k < b.len())|
-                                forall |v: @(j < length(a0))|
-                                    read_at(snapshots<T>(snap!(b)), k, u) === read_at(a0, j, v)
-        ) =
-            mirrored(
-                ys,
-                a0,
-                model!(m),
-                model!(r),
-                model!(i),
-                x,
-                |k: Nat| m <= k + (i + 1),
-                _,
-                r_now,
-                i_old,
-                from_a,
-                |k, j, _n, _o, e, u, v| b_done(k, j, _, e, u, v),
-            );
-        let taken_rest: @(
-            forall |k: Nat|
-                k + (i + 1) < m
-                    ==> forall |u: @(k < b.len())|
-                        forall |v: @(k < length(b0))|
-                            read_at(snapshots<T>(snap!(b)), k, u) === read_at(b0, k, v)
-        ) =
-            undisturbed(
-                ys,
-                b0,
-                model!(r),
-                x,
-                |k: Nat| k + (i + 1) < m,
-                |_k, _o| _,
-                |k, _o, u, v| b_rest(k, _, u, v),
+        let both =
+            subst(
+                b_wrote,
+                |l: List<Snap<T>>| Trading(a0, b0, snapshots<T>(snap!(a)), l, model!(i) + 1),
+                half,
             );
         i = i + 1;
         within = _;
         a_size = _;
         b_size = _;
-        a_done = next_done;
-        a_rest = next_rest;
-        b_done = taken_done;
-        b_rest = taken_rest;
+        so_far = both;
     }
-    let done: @(i === m) = _;
     let a_size: @(a.len() === n) = _;
     let b_size: @(b.len() === m) = _;
-    let a_now: List<Snap<T>> = snapshots<T>(snap!(a));
-    let b_now: List<Snap<T>> = snapshots<T>(snap!(b));
-    let a_taken: @(
-        forall |k: Nat|
-            forall |j: Nat|
-                k + j + 1 === m
-                    ==> forall |u: @(k < length(a_now))|
-                        forall |v: @(j < length(b0))| read_at(a_now, k, u) === read_at(b0, j, v)
-    ) =
-        |k, j, e, u, v| a_done(k, j, _, e, u, v);
-    let a_left: @(
-        forall |k: Nat|
-            m <= k
-                ==> forall |u: @(k < length(a_now))|
-                    forall |v: @(k < length(a0))| read_at(a_now, k, u) === read_at(a0, k, v)
-    ) =
-        |k, _o, u, v| a_rest(k, _, u, v);
-    let b_taken: @(
-        forall |k: Nat|
-            forall |j: Nat|
-                k + j + 1 === m
-                    ==> forall |u: @(k < length(b_now))|
-                        forall |v: @(j < length(a0))| read_at(b_now, k, u) === read_at(a0, j, v)
-    ) =
-        |k, j, e, u, v| b_done(k, j, _, e, u, v);
-    let same_a: @(length(a_now) === length(a0)) = _;
-    let same_b: @(length(b_now) === length(b0)) = _;
-    let all: @(unfold!(traded(a0, b0, a_now, b_now))) = _;
-    () # (_, _, has_traded(a0, b0, a_now, b_now, all))
+    let all: @(i === length(b0)) = _;
+    let done =
+        trade_end(a0, b0, snapshots<T>(snap!(a)), snapshots<T>(snap!(b)), model!(i), all, so_far);
+    () # (_, _, done)
 }
 
 logic fn overwrite_length<X: Logical + Copy>(ys: List<X>, s: List<X>, i: Nat) -> @(
@@ -2650,6 +2675,18 @@ logic fn overlay_out<X: Logical + Copy>(
     }
 }
 
+// `i` is `k` places after `lo`.
+prop After(lo: Nat, i: Nat) {
+    By(k: Nat) => {
+        k + lo === i
+    }
+}
+
+logic fn after(lo: Nat, i: Nat, from: @(lo <= i)) -> @(After(lo, i)) {
+    let up: @(0 <= i - lo) = _;
+    After::By(to_nat(i - lo) # (up)) @ _
+}
+
 // Element `k` of the elements from `lo` up to `hi` is element `k + lo`.
 logic fn view_index<X: Logical + Copy>(
     xs: List<X>,
@@ -2748,16 +2785,11 @@ logic fn halves_mirror<X: Logical + Copy>(
         let here: @(read_at(now, i, u) === read_at(a1, i, ia)) =
             trans(out_b(i, _, u, f), in_a(i, i, _, f, ia));
         if decide!(i < w) {
-            let far: @(mid <= j) = _;
-            let up: @(0 <= j - mid) = _;
-            let back: @(mid + (to_nat(j - mid) # (up)) === j) = _;
-            let jb: @((to_nat(j - mid) # (up)) < length(drop_list(mid, take_list(n, orig)))) = _;
+            let After::By(l) @ j_is = after(mid, j, _);
+            let jb: @(l < length(drop_list(mid, take_list(n, orig)))) = _;
             trans(
                 here,
-                trans(
-                    a_taken(i, to_nat(j - mid) # (up), _, ia, jb),
-                    view_index(orig, mid, n, to_nat(j - mid) # (up), j, _, _, _, jb, v),
-                ),
+                trans(a_taken(i, l, _, ia, jb), view_index(orig, mid, n, l, j, j_is, _, _, jb, v)),
             )
         } else {
             let middle: @(i === j) = _;
@@ -2772,14 +2804,12 @@ logic fn halves_mirror<X: Logical + Copy>(
             )
         }
     } else {
-        let far: @(mid <= i) = _;
-        let up: @(0 <= i - mid) = _;
-        let back: @(mid + (to_nat(i - mid) # (up)) === i) = _;
-        let ib: @((to_nat(i - mid) # (up)) < length(b1)) = _;
+        let After::By(k) @ i_is = after(mid, i, _);
+        let ib: @(k < length(b1)) = _;
         let jt: @(j < length(take_list(mid, orig))) = _;
         trans(
-            in_b(to_nat(i - mid) # (up), i, _, u, ib),
-            trans(b_taken(to_nat(i - mid) # (up), j, _, ib, jt), take_index(orig, mid)(j, jt, v)),
+            in_b(k, i, i_is, u, ib),
+            trans(b_taken(k, j, _, ib, jt), take_index(orig, mid)(j, jt, v)),
         )
     }
 }
@@ -2795,7 +2825,7 @@ logic fn opposite<X: Logical + Copy>(
     near: @(w <= mid && mid <= w + 1),
     size: @(length(orig) === n),
 ) -> @(
-    traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1)
+    Traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1)
         ==> (
             forall |k: Nat|
                 forall |j: Nat|
@@ -2831,7 +2861,7 @@ logic fn opposite<X: Logical + Copy>(
                                     === read_at(orig, j, v)
         )
 ) {
-    |all: @(traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1))| {
+    |all: @(Traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1))| {
         let left: @(length(take_list(mid, orig)) === mid) = take_length(orig, mid)(_);
         let right: @(length(drop_list(mid, take_list(n, orig))) + mid === n) =
             view_length(orig, mid, n, _, _);
@@ -2844,9 +2874,7 @@ logic fn opposite<X: Logical + Copy>(
                 mid,
             )
         );
-        let parts: @(
-            unfold!(traded(take_list(mid, orig), drop_list(mid, take_list(n, orig)), a1, b1))
-        ) = all;
+        let Traded::At @ (a_size, b_size, a_taken, a_left, b_taken) = all;
         let a1_len: @(mid === length(a1)) = _;
         let b1_len: @(w === length(b1)) = _;
         halves_mirror(
@@ -2861,12 +2889,12 @@ logic fn opposite<X: Logical + Copy>(
             sum,
             near,
             size,
-            _,
-            _,
+            sym(a1_len),
+            sym(b1_len),
             trans(overwrite_length(take_list(mid, a1), orig, 0), size),
-            _,
-            _,
-            _,
+            a_taken,
+            a_left,
+            b_taken,
             overlay_in(orig, 0, mid, a1, a1_len),
             overlay_in(front, mid, w, b1, b1_len),
             overlay_out(front, mid, w, b1, b1_len),
@@ -2883,7 +2911,7 @@ fn opposite_halves<T: ?Discard + Model>(s: &mut [T], mid: usize) -> (a: &mut [T]
         @(b.len() + mid === s.len()),
         @(final!(s).len() === s.len()),
         @(
-            traded(
+            Traded(
                 snapshots<T>(snap!(a)),
                 snapshots<T>(snap!(b)),
                 snapshots<T>(snap!(final!(a))),
@@ -3106,20 +3134,12 @@ logic fn turned_inside<X: Logical + Copy>(
                                 read_at(ys, i, u)
                                     === read_at(drop_list(lo, take_list(hi, orig)), j, v)
         ) = _;
-        |i: Nat, _b, j: Nat, v, _from, _until, _sum_is, a| {
-            let up_i: @(0 <= i - lo) = _;
-            let up_j: @(0 <= j - lo) = _;
-            let _j_in: @(j < hi) = _;
-            let _far: @(lo <= j) = _;
-            let _back: @(lo + (to_nat(j - lo) # (up_j)) === j) = _;
-            let k_in: @((to_nat(i - lo) # (up_i)) < length(ys)) = _;
-            let l_in: @((to_nat(j - lo) # (up_j)) < length(drop_list(lo, take_list(hi, orig)))) = _;
+        |i: Nat, _b, j: Nat, v, from, _until, _facing, a| {
+            let After::By(k) @ i_is = after(lo, i, from);
+            let After::By(l) @ j_is = after(lo, j, _);
             trans(
-                overlay_in(orig, lo, width, ys, full)(to_nat(i - lo) # (up_i), i, _, a, k_in),
-                trans(
-                    turn(to_nat(i - lo) # (up_i), to_nat(j - lo) # (up_j), _, k_in, l_in),
-                    view_index(orig, lo, hi, to_nat(j - lo) # (up_j), j, _, _, fits, l_in, v),
-                ),
+                overlay_in(orig, lo, width, ys, full)(k, i, i_is, a, _),
+                trans(turn(k, l, _, _, _), view_index(orig, lo, hi, l, j, j_is, _, fits, _, v)),
             )
         }
     }
