@@ -1729,6 +1729,8 @@ partial def closure (n : Nat) : M Unit := do
   push
   for c in f.nodes n do
     if f.kind c == "Params" then params c "param"
+    -- what each call supplies (`fn.closure.needs`)
+    else if f.kind c == "Needs" then contract c "held"
     else visit c
   pop
 

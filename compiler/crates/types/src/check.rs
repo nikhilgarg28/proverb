@@ -841,6 +841,7 @@ pub(crate) fn is_expr(k: K) -> bool {
                 | K::ValueArgs
                 | K::Params
                 | K::ClosureParam
+                | K::Needs
                 | K::Gives
                 | K::PermBinds
         )
@@ -5858,11 +5859,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.unit()
     }
 
+    /// A closure of the logic is a value of type `A -> B` or a proof, and
+    /// neither has calls that could supply what a `needs` lists
+    /// (`fn.closure.needs`).
+    fn no_needs(&mut self, n: Node<'r>) {
+        let Some(needs) = n.child(K::Needs) else {
+            return;
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                "a closure in logic has no `needs`",
+                needs.span(),
+                "no call supplies this",
+            )
+            .help("only a closure that runs may have `needs`; here, list what the proof uses as parameters"),
+        );
+    }
+
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
     /// implication (`logic.prop.forall`). Which proposition it proves is
     /// the logical checker's to find, from where the proof stands; a
     /// parameter not written with its type takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        self.no_needs(n);
         let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
@@ -5900,6 +5920,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `|x: A, ..| e` in logic: a function of the logic, typed
     /// `A -> .. -> B`. What is expected gives the types not written.
     fn logic_closure(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        self.no_needs(n);
         let mut expected = exp.map(|e| e.ty);
         let mut params = Vec::new();
         for p in n

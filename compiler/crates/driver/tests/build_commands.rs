@@ -11166,6 +11166,26 @@ fn direct_scope_calls_are_reserved_for_using() {
     check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
 }
 
+/// `needs` begins a closure's list only where a body in braces follows
+/// (`syntax.closure.needs`). Expansion refuses the list: it must not
+/// compile the closure as if nothing were written.
+#[test]
+fn needs_on_a_closure_is_refused_until_it_is_compiled() {
+    check_package_case("closure-needs/needs-is-a-name.accept", false, None);
+    let w = Workspace::new();
+    let source = "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+fn main() needs(&Abort) { let _ok = both(|x| needs(&Abort) { assert!(x < 9); true }); }";
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0300", "{d}");
+    assert_eq!(
+        d["primary"]["start"],
+        source.rfind("needs(&Abort)").unwrap()
+    );
+}
+
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");

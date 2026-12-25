@@ -60,6 +60,22 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                 ));
             }
         }
+        // Expansion does not read `needs(..)` yet, and must not drop it.
+        for i in f.node..tree.node(f.node).end_index() {
+            if tree.node(i).kind() == K::ClosureExpr
+                && let Some(needs) = tree.node(i).child(K::Needs)
+            {
+                resolved.files[f.file.0 as usize].diags.push(
+                    Diagnostic::new(
+                        proverb_elab::codes::NOT_YET,
+                        "`needs` on a closure is not compiled yet",
+                        needs.span(),
+                        "the compiler does not support this yet",
+                    )
+                    .help("without the list, a closure still uses the permissions that its body finds"),
+                );
+            }
+        }
         let mut literals = Vec::new();
         for (&at, call) in &body.calls {
             let Some(args) = tree.node(at).child(K::Args) else {
