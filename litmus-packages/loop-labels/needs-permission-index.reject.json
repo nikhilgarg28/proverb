@@ -1,0 +1,21 @@
+{
+  "question": "Is a permission not found for a loop label's `needs` where its type differs in an index, though the two are equal?",
+  "spec": [
+    "ops.label.needs",
+    "logic.transport"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\ntrait Turns { type Turn<at: Nat>: Fungible; }\nfn f<T: Turns>(_t: &T, n: u32) needs(T::Turn<0>) {\n    let mut i = 0u32;\n    'next: needs(@(i <= n), T::Turn<i>)\n    while i < n { i = i + 1; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Turn"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

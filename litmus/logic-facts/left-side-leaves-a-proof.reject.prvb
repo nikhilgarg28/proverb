@@ -1,0 +1,10 @@
+//~ question: Does the right side of `&&` prove what the left side needs?
+//~ spec: logic.facts.flow, logic.hole
+
+use std::logical::{List, len};
+
+logic fn zero_below(l: List<Nat>, i: Nat) -> Prop {
+    l[i] === 0 && i < len(l) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

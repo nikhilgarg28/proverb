@@ -1,0 +1,13 @@
+{
+  "question": "May a test begin with two `cfg!`s, of which the second excludes the branch?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(on: bool) -> u64 {\n    if cfg!(true) && cfg!(false) && on { missing() } else { 0 }\n}\n"
+  }
+}

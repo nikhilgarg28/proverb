@@ -196,7 +196,7 @@ gen-impl/impl-cannot-change-contract.reject.prvb:28 P0200: reported
 gen-impl/impl-laws-bound-evidence-variant-2.reject.prvb:23 P0312: reported
 gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb:23 P0312: reported
 gen-impl/impl-model-distinct-parameters.reject.prvb:26 P0200: stopped: P0907 on line 26
-gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: not yet: a recursive logic fn
+gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: wrong: reports P0326
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:12 P0200: reported
 gen-impl/member-contract-matching-variant-3.reject.prvb:12 P0200: reported
@@ -224,13 +224,14 @@ gen-param/field-of-parameter.reject.prvb:8 P0203: reported
 gen-recursion/address-grows.reject.prvb:9 P0237: reported
 gen-recursion/closure-in-generic-function.reject.prvb:9 P0237: not yet: this type
 gen-recursion/declared-type-grows.reject.prvb:6 P0237: reported
-gen-recursion/depth-limit.reject.prvb:27 P0237: wrong: reported on line 17
-gen-recursion/drop-grows.reject.prvb:11 P0237: wrong: accepted
+gen-recursion/depth-limit.reject.prvb:27 P0237: reported
+gen-recursion/drop-grows.reject.prvb:11 P0237: reported
 gen-recursion/endless-as-used.reject.prvb:14 P0237: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/grows-two-ways.reject.prvb:15 P0237: wrong: reported on line 13
 gen-recursion/grows-whatever-the-caller.reject.prvb:16 P0237: reported
 gen-recursion/implementation-for-all-types-grows.reject.prvb:15 P0237: reported
+gen-recursion/inherited-default-bound-by-array.reject.prvb:15 P0237: reported
 gen-recursion/inherited-default-grows.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/length-parameter-grows.reject.prvb:9 P0237: reported
@@ -334,25 +335,32 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
 logic-call-infer/written-form-only.reject.prvb:11 P0281: reported
-logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: stopped: P0020 on line 7
+logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
-logic-decide/classical-does-not-compute.reject.prvb:6 P0312: not yet: this logical expression (BangExpr)
-logic-decide/classical-in-a-decider.reject.prvb:9 P0325: wrong: reports P0020
-logic-decide/decider-of-itself.reject.prvb:11 P0326: stopped: P0100 on line 5
-logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: stopped: P0100 on line 4
+logic-decide/branch-reads-its-proof.reject.prvb:14 P0312: reported
+logic-decide/classical-does-not-compute.reject.prvb:6 P0312: reported
+logic-decide/classical-in-a-decider.reject.prvb:9 P0325: reported
+logic-decide/classical-two-calls-away.reject.prvb:7 P0325: reported
+logic-decide/decider-of-itself.reject.prvb:11 P0326: reported
+logic-decide/derived-over-a-field-without-it.reject.prvb:6 P0225: reported
 logic-decide/else-knows-the-negation.reject.prvb:8 P0312: reported
 logic-decide/enum-without-the-derive.reject.prvb:8 P0325: reported
+logic-decide/fn-with-needs.reject.prvb:9 P0312: reported
 logic-decide/generic-without-the-bound.reject.prvb:5 P0325: reported
-logic-decide/handwritten-is-closed.reject.prvb:32 P0312: stopped: P0100 on line 5
+logic-decide/handwritten-is-closed.reject.prvb:32 P0312: reported
 logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
-logic-decide/proof-of-something-else.reject.prvb:7 P0200: wrong: reports P0020
+logic-decide/opened-recursive-fn.reject.prvb:11 P0312: reported
+logic-decide/opened-with-its-fn.reject.prvb:8 P0312: reported
+logic-decide/proof-needs-more-than-its-fn.reject.prvb:17 P0325: reported
+logic-decide/proof-of-something-else.reject.prvb:7 P0200: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
 logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
+logic-decide/tuples.reject.prvb:5 P0312: reported
 logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
-logic-decide/undecidable-body.reject.prvb:6 P0325: stopped: P0020 on line 5
+logic-decide/undecidable-body.reject.prvb:6 P0325: reported
 logic-decide/unmarked-fn.reject.prvb:7 P0325: reported
-logic-decide/wrong-decider.reject.prvb:13 P0312: stopped: P0100 on line 5
+logic-decide/wrong-decider.reject.prvb:13 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
@@ -414,6 +422,7 @@ logic-facts/implicit-call-proofs-scope-variant-2.reject.prvb:13 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-3.reject.prvb:13 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-5.reject.prvb:13 P0312: reported
 logic-facts/late-captures-shadowing-variant-2.reject.prvb:6 P0200: reported
+logic-facts/left-side-leaves-a-proof.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-10.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-11.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-14.reject.prvb:7 P0312: reported
@@ -1046,6 +1055,20 @@ types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: this operator on these operands
+types-groups/calls-at-other-type.reject.prvb:7 P0326: not yet: a generic logic fn with `#[decreases]`
+types-groups/calls-not-smaller.reject.prvb:7 P0312: stopped: P0326 on line 5
+types-groups/calls-without-measure.reject.prvb:5 P0326: reported
+types-groups/logical-function-of-other.reject.prvb:9 P0239: reported
+types-groups/logical-proof-about-other.reject.prvb:6 P0239: reported
+types-groups/member-as-value.reject.prvb:9 P0326: wrong: reported on line 7
+types-groups/other-arguments.reject.prvb:13 P0291: not yet: this type
+types-groups/other-parameters.reject.prvb:6 P0239: reported
+types-groups/other-parameters.reject.prvb:9 P0239: reported
+types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: this type
+types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: this type
+types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
+types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
+types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
 types-logical/aggregate-model-stale-fields-variant-3.reject.prvb:42 P0312: reported
 types-logical/aggregate-model-stale-fields.reject.prvb:55 P0312: reported
@@ -1148,6 +1171,11 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+types-recursive/array-of-itself.reject.prvb:10 P0291: not yet: this type
+types-recursive/list-wrong-value.reject.prvb:11 P0312: not yet: this type
+types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: this type
+types-recursive/proof-about-length.reject.prvb:14 P0291: not yet: this type
+types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: this type
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
