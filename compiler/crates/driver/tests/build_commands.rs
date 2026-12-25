@@ -11775,7 +11775,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "own-of-a-proverb-object.reject.json",
         "own-of-plain-data-without-a-claim.reject.json",
         "proverb-object.accept.json",
-        "right-beside-a-result.accept.json",
         "right-from-an-export.reject.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
@@ -11846,7 +11845,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        41
+        42
     );
 }
 
