@@ -5210,15 +5210,15 @@ fn main() -> u32 {{
         ),
         (
             "struct mine { x: u32 } fn f(v: Own<mine>) -> Own<mine> { v }",
-            "P0334]: `Own` holds what foreign code made, and `mine` is a Proverb type",
+            "P0335]: `Own` holds what foreign code made, and `mine` is a Proverb type",
         ),
         (
             "fn f(v: &Own<u32>) {}",
-            "P0334]: `Own` takes a type that an `import` declares",
+            "P0335]: `Own` takes a type that an `import` declares",
         ),
         (
             "fn f<T>(v: &Own<T>) {}",
-            "P0334]: `Own` takes a type that an `import` declares",
+            "P0335]: `Own` takes a type that an `import` declares",
         ),
         // C has no name for where an `Own` is kept
         (
