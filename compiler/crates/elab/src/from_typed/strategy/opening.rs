@@ -6,7 +6,7 @@ use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
-use super::super::term::{Along, Tm, abstract_term, beta_head, has_loose, spine, tm};
+use super::super::term::{Along, At, Tm, abstract_term, beta_head, has_loose, spine, tm};
 use super::term::{Logic, apps};
 
 /// What a `match` reads of a logical struct or enum.
@@ -224,12 +224,12 @@ pub(super) fn recursive_equation(
     def: Defined,
     f: Tm,
     args: &[Tm],
-    result: Tm,
+    result: At,
     arm: Tm,
 ) -> Option<(Tm, Tm)> {
     let recursion = recursion(st);
     let call = apps(st, recursion, args);
-    let equal = tm!(st, ["Eq" @[1] result call arm]);
+    let equal = result.eq(st, call, arm);
     let open = shift(st, equal, 2);
     let at_g = abstract_term(st, open, recursion, 1)?;
     let at_f = [(st.sym(RECURSION), f)];
@@ -245,6 +245,7 @@ pub(super) fn recursive_equation(
     let (motive, identity) = (tm!(st, [pi at_g outer]), tm!(st, [fun goal {0}]));
     let back = along.forward(st, motive, identity);
     let at_value = apps(st, def.value, args);
-    let proof = tm!(st, [back ["Eq.refl" @[1] result at_value]]);
+    let same = result.refl(st, at_value);
+    let proof = tm!(st, [back same]);
     Some((subst(st, arm, &at_f), proof))
 }
