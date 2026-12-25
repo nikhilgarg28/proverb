@@ -5525,6 +5525,37 @@ fn same_constructor(
     })
 }
 
+/// The logic fn `get` applied to all but the register it reads, as the goal
+/// or a fact in scope writes it for registers of the type with `params`:
+/// after these it takes evidence, which the search doesn't make.
+fn read_of(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    get: &str,
+    params: &[Tm],
+) -> Option<Tm> {
+    let stated = l.iter().rev().filter_map(|(_, b)| prop_of(b));
+    for t in std::iter::once(goal).chain(stated) {
+        let mut found = None;
+        any(st, t, &mut |u| {
+            if let View::App { f, .. } = st.tm_view(u)
+                && !has_loose(st, f)
+                && spine(st, u).is_some_and(|(name, _, args)| {
+                    name == get && args.len() > params.len() && args.starts_with(params)
+                })
+            {
+                found = Some(f);
+            }
+            found.is_some()
+        });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
 /// `r = Set(e)` for a register or flag `r`, from proofs that `r` is `Set`
 /// and that `r.get()` is `e` (`asm.reg.facts`), by the cases of `r`:
 /// `Unset` contradicts the first, and `Set(a).get()` is `a`. The name only
@@ -5567,11 +5598,8 @@ fn register_holds(
         let prop = mk::sort(st, 0);
         tm!(st, [rec [fun ty prop] ["False"] [fun held ["True"]] x])
     };
-    let reads = |st: &mut Store, x: Tm| {
-        let get = konst(st, &get);
-        let get = mk::apps(st, get, params.iter().copied());
-        tm!(st, ["Eq" @[1] held [get x] e])
-    };
+    let get = read_of(st, l, goal, &get, &params)?;
+    let reads = |st: &mut Store, x: Tm| tm!(st, ["Eq" @[1] held [get x] e]);
     let (is_set_r, reads_r) = (is_set(st, r), reads(st, r));
     let h = derive_t(k, st, l, is_set_r)?;
     let read = derive_t(k, st, l, reads_r)?;
