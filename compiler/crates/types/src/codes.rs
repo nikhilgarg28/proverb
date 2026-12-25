@@ -110,6 +110,8 @@ pub const HOLE_NOT_PROOF: Code = Code(270);
 pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// `gen.infer.known`: a type that nothing in the function fixes
 pub const UNDETERMINED_TYPE: Code = Code(334);
+/// `ops.statement.value`: a statement whose value nothing uses
+pub const IGNORED_VALUE: Code = Code(289);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
@@ -208,6 +210,7 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     UNDETERMINED_TYPE,
+    IGNORED_VALUE,
     DROP_HEAD,
     INVALID_AMBIENT,
     ENDLESS_SEARCH,
