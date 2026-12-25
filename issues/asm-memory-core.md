@@ -29,3 +29,6 @@ What it leaves for later, in this order:
 
 - 2026-12-25: opened, with the owner's choice of the form.
 - 2026-12-25: RFC 0142 drafted, for places in the frame.
+- 2026-12-25: a first adversarial review found three serious problems: an unoptimized LLVM build used a
+  wrong address for a field, the core's rule took a local of a register's type for a place in memory,
+  and nothing was said of places that overlap. The build and the rules are fixed for all three.

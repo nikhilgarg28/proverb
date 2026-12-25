@@ -59,24 +59,35 @@ its type is the parameter's, and that borrows in force allow the access. The rul
 `core.asm.mem` in [chapter 142](../../spec/142-proposed-asm-memory-operands.md).
 
 In machine code the instruction itself reads or writes the frame. LLVM and C builds name the place in
-the instruction. A development build calls the block as a small function, so it copies the listed places
-into that function's frame before the block and copies those that are written back after it.
+the instruction. A Cranelift build, which is what development builds use, calls the block as a small
+function. So it copies the listed places into that function's frame before the block, and copies those
+that are written back after it.
+
+The C that a C build writes cannot name the frame in the instruction, so it takes a free register for
+the address of each place. A block that leaves too few free cannot be built that way today, and the C
+compiler says so.
+
+Copying agrees with working in place only if no two listed places overlap, so a block that names a pair and also one
+of its fields is refused. No instruction of today takes an operand as wide as a pair.
 
 **Not in this RFC.** These parts of RFC 0121 have no form in the core after it, and are refused as not
 built: memory behind a borrow, `rdi.at(8).mem(&n)`, which needs an address and its proof; a place read
 as another type; stack data written element by element before the whole has a value; statics; and
-`operand!`. The first is the next step, and extends the same argument with the address.
+`operand!`. So is a place that overlaps another of the same block. The first is the next step, and extends the same argument with the address.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `core.asm.mem` | `litmus-packages/asm-code/stack-data-read-back.accept.json`, `litmus-packages/asm-code/store-to-a-field.accept.json`, `litmus-packages/asm-code/stack-data-read-too-early.reject.json`, `litmus-packages/asm-code/store-to-a-smaller-variable.reject.json` |
-| `core.asm.mem.code` | `litmus-packages/asm-code/move-out-to-a-variable.accept.json`, `litmus-packages/asm-code/store-to-a-borrow-by-name.reject.json` |
-| `core.asm.mem.exact` | `litmus-packages/asm-code/label-with-stack-data.accept.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json` |
+| `core.asm.mem.code` | `litmus-packages/asm-code/stack-data-read-back.accept.json`, `litmus-packages/asm-code/store-to-a-borrow-by-name.reject.json` |
+| `core.asm.mem.exact` | `litmus-packages/asm-code/store-to-a-field.accept.json`, `litmus-packages/asm-code/spill-every-register.accept.json` |
+| `asm.block.facts` | `litmus-packages/asm-code/block-passes-a-fact-on.accept.json`, `litmus-packages/asm-code/block-keeps-its-facts.reject.json` |
 
-`litmus-packages/asm-code/block-passes-a-fact-on.accept.json` is a new example of `asm.block.facts`,
-which stays as it is: what a block proves about a variable that it stored leaves the block only as the
+`core.asm.mem.exact` has no example of a refusal: no instruction of today can name two places that
+overlap.
+
+`asm.block.facts` stays as it is, and gets one more example: what a block proves about a variable that it stored leaves the block only as the
 block's value.
 
 ## Interactions

@@ -16,12 +16,14 @@ a ::= .. | mem p | mem &p | mem &mut p        the place p in memory, for an inst
 ```
 
 In asm code an argument of an instruction may have one of these three forms. A call of anything else
-has none, and neither has `branch` or `goto`. For each:
+has none, and neither has a `branch` or a `goto`. For each:
 
 - `p` is an owned local that is not one of the block's registers, or a part of one that is reached
   through fields and through elements at constant indices. So no address is needed to say where it is:
   the compiler knows its offset in the frame.
-- The type `T` of `p` is `Copy` and has a size.
+- The type `T` of `p` is `Copy`, has a size, and is not the type of a register. A local of a
+  register's type is that register (`core.asm.syntax`), also in a block that does not list it, and a
+  register is not in memory.
 - For `mem p` the parameter is by value and its type is `T`. For `mem &p` and `mem &mut p` the
   parameter is a `&Mem<T>` and a `&mut Mem<T>`, where `Mem` is the union that `foundation::arch`
   declares ([asm.operand.memory](121-proposed-asm-code.md)). It is known by its declaration, not by
@@ -59,8 +61,10 @@ In `core.asm.code`, a runtime argument of an instruction may also be a place in 
 
 r[core.asm.mem.exact]
 In `core.asm.exact`, the one statement that a block becomes also lists the places that its
-instructions name, each once, with whether one of them writes it. In the text of an instruction the
-operand is that place at its own address and size. The instruction itself reads or writes it: no copy
+instructions name, each once, with whether one of them writes it. No two of them overlap: a block that
+names a place and also a part of it is refused, as not built. In the text of an instruction the
+operand is that place at its own address and size, both written out, and the address takes no register
+that the block uses. The instruction itself reads or writes it: no copy
 of the place is made in asm code. A backend that cannot name the frame of the function from inside a
 block may load every listed place before the first instruction, and store those that are written after
 the last.
