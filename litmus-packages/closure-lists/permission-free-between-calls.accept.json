@@ -1,7 +1,7 @@
 {
-  "question": "Is a listed permission free between the calls of a closure bound with `let`?",
+  "question": "Is a permission listed by its type free between the calls of a closure bound with `let`?",
   "spec": [
-    "fn.capture.by-type"
+    "fn.capture.by-type.shared"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",
@@ -11,10 +11,6 @@
     "app/main.prvb": "fn exclusive() needs(&mut Abort) {}\n\nfn twice() -> bool needs(&mut Abort) {\n    let small = [&Abort] |x: u32| { assert!(x < 4); true };\n    let a = small(1);\n    exclusive();\n    a && small(2)\n}\n"
   },
   "unparsed": {
-    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
-  },
-  "error": {
-    "path": "app/main.prvb",
-    "contains": "conflicting borrows"
+    "app/main.prvb": "The repository check reads sources without capture lists, so this one is held as pending."
   }
 }

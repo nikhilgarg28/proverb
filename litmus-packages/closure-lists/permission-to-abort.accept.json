@@ -1,7 +1,7 @@
 {
   "question": "Can a closure assert when it lists `Abort` by its type?",
   "spec": [
-    "fn.capture.by-type"
+    "fn.capture.by-type.shared"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

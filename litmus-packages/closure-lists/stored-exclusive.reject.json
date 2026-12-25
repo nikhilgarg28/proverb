@@ -1,7 +1,7 @@
 {
   "question": "Can a closure that is stored list an exclusive permission?",
   "spec": [
-    "fn.capture.stored"
+    "fn.capture.by-type"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

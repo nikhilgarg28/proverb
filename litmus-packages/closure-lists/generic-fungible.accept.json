@@ -1,0 +1,13 @@
+{
+  "question": "Can a closure list a value by a type parameter that is `Fungible`?",
+  "spec": [
+    "fn.capture.by-type.shared"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\nfn using_it<T: ?Discard + Fungible>() -> bool needs(&T) { true }\n\nfn check<T: ?Discard + Fungible>() -> bool needs(&T) {\n    both([&T] |x| using_it<T>())\n}\n"
+  }
+}

@@ -1,7 +1,7 @@
 {
   "question": "Can a fact mention a local that the closure does not list?",
   "spec": [
-    "fn.capture.fact"
+    "fn.capture.about"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** closures that read through a `Ref`, assert, or rely on a fact, passed to `all`, `any`, `filter` and other functions
-- **Rules:** `syntax.capture.entry`, `fn.capture.entry`, `fn.capture.all`, `fn.capture.by-type`, `fn.capture.fact`, `fn.capture.stored`
+- **Rules:** `syntax.capture.entry`, `fn.capture.entry`, `fn.capture.all`, `fn.capture.by-type`, `fn.capture.by-type.shared`, `fn.capture.about`, `fn.capture.fact`
 
 ## Question
 
@@ -19,8 +19,10 @@ are still open. The RFC recommends the first option of each:
 
 1. **Facts.** Listed like everything else, or known in the body without an
    entry, because a proof can be copied and using it limits nothing.
-2. **Stored closures** (`filter`). `&T` is borrowed at each call through the
-   trait's `Needs`, or such a closure can't use a permission.
+2. **When `&T` is borrowed.** At each call of the closure, by whoever calls
+   it, or from where the closure is written, as `&x` is. With the second, a
+   closure that lists `&Alive<k>` or `&Abort` can't be stored, so `map` and
+   `filter` could no longer take one.
 
 ## Log
 

@@ -1,7 +1,7 @@
 {
   "question": "Can a closure use exclusively a permission it lists as shared?",
   "spec": [
-    "fn.capture.by-type"
+    "fn.capture.by-type.shared"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",

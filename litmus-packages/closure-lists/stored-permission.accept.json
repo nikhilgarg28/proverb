@@ -1,7 +1,7 @@
 {
   "question": "Can a closure that is stored list a permission by its type?",
   "spec": [
-    "fn.capture.stored"
+    "fn.capture.by-type.shared"
   ],
   "rfc": "0123",
   "issue": "issues/closures-list-what-they-use.md",
