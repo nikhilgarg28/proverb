@@ -1494,7 +1494,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         if P.enums.any (fun d => d.name == n && d.union) then
           -- A union stores no tag (`types.union`): its payloads start at 0.
           let size ← alignUp unionSize unionAlign
-          return { size, align := unionAlign, variants := payloads.map (·.fields) }
+          let l : DynLayout := { size, align := unionAlign, variants := payloads.map (·.fields) }
+          modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
+          return l
         let start ← alignUp (← wordC 4) unionAlign
         let align ← maxE (← wordC 4) unionAlign
         let stop ← addE start unionSize

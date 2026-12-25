@@ -3164,7 +3164,9 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     let written ← match own, segment.bind (f.child · "GenericArgs"), base with
       | some t, _, _ => pure (some t)
       | none, some args, .item key =>
-        pure (some (Ty.adt key ((argNodes f args).map (readTy w sc)).toList))
+        let generics := ((w.adts[key]?).map (·.generics)).getD #[]
+        pure (some (Ty.adt key ((argNodes f args).mapIdx fun i a =>
+          readTraitArgument w sc generics[i]? a).toList))
       | _, _, _ => pure none
     if let some actual := written then
       if !receiverMayMatch w c.head actual then
