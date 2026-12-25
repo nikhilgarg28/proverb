@@ -287,3 +287,6 @@ A reviewer who had not seen the text read RFC 0130 on paper. It found that a con
 read as moving a permission and keeping it, that the code around a block could be read as still
 having a permission that a label took, and that the text forbade a jump back to use an entry's name.
 All are repaired, with two more examples.
+
+The owner accepted RFC 0130 on 2026-12-25, with that text. Its rules are in chapter 121, and the
+examples `label-unused` and `label-without-its-jump` are accepted ones now.

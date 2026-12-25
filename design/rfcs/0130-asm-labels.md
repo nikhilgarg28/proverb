@@ -1,6 +1,6 @@
 # RFC 0130: Labels in asm code
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/asm-code.md
 - **Supersedes:** none
 
@@ -70,12 +70,13 @@ A label with a `needs` gets no warning when nothing jumps to it: it still states
 | Rule | Examples |
 |---|---|
 | `syntax.asm.label` | `litmus-packages/asm-code/label-beside-a-character.accept.json`, `litmus-packages/asm-code/label-is-a-keyword.reject.json` |
-| `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-asks-for-a-runtime-value.reject.json` |
+| `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-unused.accept.json`, `litmus-packages/asm-code/label-without-its-jump.accept.json`, `litmus-packages/asm-code/label-asks-for-a-runtime-value.reject.json` |
 | `asm.label.facts` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-need-named-before-it.reject.json`, `litmus-packages/asm-code/label-passes-a-permission-on.accept.json` |
 | `asm.block` | `litmus-packages/asm-code/label-passes-a-permission-on.accept.json`, `litmus-packages/asm-code/label-took-the-permission.reject.json` |
 
-When this is accepted, `litmus-packages/asm-code/label-unused.reject.json` and
-`litmus-packages/asm-code/label-without-its-jump.reject.json` become accepted examples.
+Two examples of RFC 0121 that were rejected are accepted now:
+`litmus-packages/asm-code/label-unused.accept.json` and
+`litmus-packages/asm-code/label-without-its-jump.accept.json`.
 
 ## Interactions
 
@@ -109,5 +110,5 @@ label a type that says what every jump to it has to bring.
 
 ## Unresolved questions
 
-None beyond acceptance. The token and the warning are built first, with labels and jumps, then
+None. The token and the warning are built first, with labels and jumps, then
 entries that move, after their proof in the Lean model.

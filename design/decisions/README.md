@@ -24,6 +24,7 @@ when it is out of date.
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.instr.needs` (proposed) | — |
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
+| [Asm code has its own labels, with named entries and a warning when unused](asm-labels-stand-alone.md) | 2026-12-25 05:46Z | `syntax.asm.label`, `asm.label`, `asm.label.facts`, `asm.block` | — |
 | [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
 | [All that asm code is made of is in `foundation`, not `std`, and only `foundation` declares instructions for now](asm-library-in-foundation.md) | 2026-12-25 00:10Z | `asm.arch`, `asm.instr` (proposed); `mod.std.trusted` | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
