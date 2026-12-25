@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "write `str`"
+    "contains": "write `Static<str>`"
   }
 }

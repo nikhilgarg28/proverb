@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "const FOUR: usize = 2 + 2;\nconst NORTH: str = \"north\";\nstruct Named<const NAME: Static<str>> {}\nfn a(x: [u8; 4]) -> [u8; FOUR] { x }\nfn b(x: Named<\"north\">) -> Named<NORTH> { x }\nfn main() {}\n"
+    "app/src/main.prvb": "const FOUR: usize = 2 + 2;\nconst NORTH: Static<str> = \"north\";\nstruct Named<const NAME: Static<str>> {}\nfn a(x: [u8; 4]) -> [u8; FOUR] { x }\nfn b(x: Named<\"north\">) -> Named<NORTH> { x }\nfn main() {}\n"
   }
 }

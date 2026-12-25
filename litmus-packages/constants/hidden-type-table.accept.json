@@ -1,0 +1,16 @@
+{
+  "question": "May code read an element of a table that is computed from a hidden type?",
+  "spec": [
+    "types.arg.const.hidden",
+    "const.compile"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\ntrait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nstruct Wrap<T> { v: T }\nimpl<C: Cipher> Wrap<C> { const ROW: [usize; 2] = [C::BLOCK, C::BLOCK]; }\ntype AnyCipher = Any<|C: Cipher| -> Box<C>>;\nfn first<C: Cipher>(c: &C) -> usize { Wrap<C>::ROW[0] }\nfn ask(d: &AnyCipher) -> usize { let AnyCipher(c) = d; first(&*c) }\nfn main() -> u32 { if ask(&AnyCipher(Box::new(Aes {}))) == 16 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

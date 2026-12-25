@@ -15,16 +15,16 @@ only says that they hold in every place where a constant may be declared.
 
 `const.item`, revised: `const NAME: T = e;` declares a constant. `T` is
 logical, or it is `Literal`
-([types.class.literal](52-proposed-static-data.md)). It may be `str` or
-`[U]` (`const.unsized`). A constant may be declared in a module, in the
+([types.class.literal](52-proposed-static-data.md)) and sized. A constant for
+text has the type `Static<str>`, and `str` as its type is an error that says so. A constant may be declared in a module, in the
 block of a body (`const.local`), in an `impl` (`const.impl`) and in a trait
 (`const.trait`). What it means does not depend on the place, except for
 which names `e` and `T` may use.
 
 ```
 pub const BLOCK: usize = 4096;
-const NAME: str = "north";
-const PRIMES: [u32] = [2, 3, 5, 7];
+const NAME: Static<str> = "north";
+const PRIMES: [u32; 4] = [2, 3, 5, 7];
 const DEPTH: Nat = 64;                                // logical: only proofs see it
 ```
 
@@ -155,7 +155,8 @@ The compiler supplies these operations in a constant expression:
 - the arithmetic, comparison, bit, shift and conversion operators on
   integers, `bool` and `char`, with `&&`, `||` and `!`;
 - `size_of<T>()` and `align_of<T>()`;
-- `len()` of a text, an array or a slice;
+- `len()` of a text, an array or a slice, also of one that a `Static` points
+  to;
 - every float operation of `ops.float.prims`
   ([chapter 60](60-proposed-floats.md)), written as an operator or as a
   method, with the exact result that chapter gives. An operation that
@@ -192,49 +193,44 @@ r[const.eval.order]
 No constant is defined by itself. Declarations may otherwise stand in any
 order.
 
-**Values.** The compiler works out the value of a run-time constant before
-anything is proved about it. That value *needs* each constant that the
-initializer names, and each that is an array length or a const argument in the
-type of the constant or of a part of the value. A type needs what its fields
-need, but not what a `Ptr` in it points to. `size_of<T>()` and
-`align_of<T>()` need what `T` needs. A handle needs the constant or the static
-that it points to.
+A constant *needs* what its type, its initializer and the proofs in it name,
+also a proof that a `_` or an operator has found, and what those need in turn:
 
-This is judged with the arguments in place. A constant of a known type is the
-one that its implementation gives, so what it needs is known too. A constant of
-a type parameter, or of an associated type of one, is unknown and needs nothing.
-It is an error if a constant needs itself at the same arguments, or if this
-goes on past the limits of [gen.recursion](17-generic-declarations.md). It is
-judged in three places:
+- A static needs what a constant with its type and initializer would, also where
+  it is named for a handle to it.
+- A logic fn and a law need what their signature and their body name. A runtime
+  function needs what its signature names.
+- A type needs the array lengths and const arguments written in it, and what
+  the types need that it holds inline
+  ([types.decl.finite](02-types.md)). A pointer holds nothing inline, and
+  neither does a `Static`.
+- `size_of<T>()` and `align_of<T>()` need what `T` needs.
 
-- where a constant is declared, with its parameters unknown;
-- where the source names a constant, at the arguments written there;
-- where an implementation is declared, with its own parameters unknown: for each
-  constant that it has, and for each constant of every implementation that can
-  be reached from it. From an implementation one reaches those that meet what
-  its trait requires, by a supertrait, a `where` clause or a bound on an
-  associated type, and from those the next.
+This is judged with the arguments in place. The constant of a known type is the
+one that its implementation gives or inherits. The constant of a type
+parameter, or of an associated type of one, is unknown and needs nothing,
+unless a bound says which type it is.
 
-So a generic function never meets a constant without a value, whatever types it
-is given.
+It is an error if a constant, a static or a declared type needs itself at the
+same arguments, where logical arguments do not count. The error shows the
+path. What is judged is what [gen.recursion](17-generic-declarations.md) judges,
+with its limit: each declaration with its parameters unknown, and then whatever
+it names, at the arguments that it gives. For this rule logic fns, laws,
+contracts, implementations and types are such declarations too, and where a
+trait value is made, every constant that its member tables hold is named.
 
-**Definitions.** In a proof, a run-time constant is its value where its
-arguments name no parameter, and naming it depends on nothing. These depend on
-what they name, as a logic fn without parameters or a logical member does:
-
-- a logical constant;
-- a constant whose type is a proof or holds one;
-- a constant with parameters (`const.impl`, `const.trait`), where it is named at
-  arguments that name a parameter. The proofs in its initializer count, also
-  those that a `_` or an operator has found.
-
+**Constants in proofs.** A logical constant, and a constant or static whose type is
+a proof or holds one, is a logical definition as well. An error about one says that
+it depends on itself.
 [logic.fn.total.group](127-proposed-types-in-groups.md) and
-[core.check.trait.acyclic](99-proposed-projected-bounds.md) hold for them
-unchanged, and say when a definition may not depend on itself. A trait carries
-laws if it has one of the first two kinds. A run-time constant without a proof
-is no law, so `trait Int { const BITS: u32; type Unsigned: Int; }` may be
-implemented for `u32` with `type Unsigned = u32`. A default that would depend on
-itself in every implementation that inherits it is an error in the trait.
+[core.check.trait.acyclic](99-proposed-projected-bounds.md) hold for it as for a
+logic fn without parameters or a logical member, and a trait that has one
+carries laws. So are the proofs in the initializer of a constant with
+parameters (`const.impl`, `const.trait`), taken together: what names the
+constant at arguments that name a parameter depends on them. An implementation is
+built from them, and then a requirement by a supertrait or a `where` clause counts
+whatever its trait is. Any other run-time constant is its value in a proof, and
+naming it depends on nothing.
 
 ```
 const A: usize = B + 1;
@@ -250,9 +246,11 @@ impl Cipher for Aes {
     const BLOCK: usize = 16;
     const FRAME: usize = Pad<Aes>::SIZE;              // accept: it needs Aes::BLOCK
 }
+trait Int { const BITS: u32; type Unsigned: Int; }
+impl Int for u32 { const BITS: u32 = 32; type Unsigned = u32; }        // accept
 
 logic fn bad() -> @(0 != 0) { ZERO.ok }
-const ZERO: NonZero = NonZero { v: 0, ok: bad() };    // reject: const.eval.order (ZERO depends on `bad`, which depends on ZERO)
+const ZERO: NonZero = NonZero { v: 0, ok: bad() };    // reject: const.eval.order (ZERO needs `bad`, which needs ZERO)
 
 impl<C: Cipher> Twice<C> { const PAIR: usize = C::BLOCK * 2 by fits<C>(); }
 logic fn fits<C: Cipher>() -> @(C::BLOCK * 2 < pow2(usize::BITS)) {
@@ -281,8 +279,7 @@ the compiler computes a constant.
 `const.use`, revised: A run-time constant is used in four ways.
 
 - In runtime code it is a value. `&K` borrows it, and `&mut K` borrows a
-  copy of it, as both do for a literal. A constant of an unsized type is a
-  place instead (`const.unsized`).
+  copy of it, as both do for a literal.
 - In logical code, contracts among it, it is its model. Its value is
   known, as if the value were written in its place. Outside the module of a
   type with private fields, such a value is known as a whole, and its
@@ -307,7 +304,9 @@ the constant with `&`, or calls a method that takes `&self` reads it there
 and copies nothing else. A constant whose value is one number, `bool` or
 `char` is written in the code instead where the constant is used by value.
 Nothing is said of the address: two
-borrows of a constant may give one address or two.
+borrows of a constant may give one address or two. A constant that only the
+running program knows (`types.arg.const.hidden`) is copied or computed at each
+use.
 
 `static.align` of RFC 0128 is revised to match, by which only a constant that
 is placed through a `Static<T>` counts: A program is not built if it reads a
@@ -332,38 +331,29 @@ const ONE: NonZero = NonZero { v: 1, ok: _ };         // accept
 const ZERO: NonZero = NonZero { v: 0, ok: _ };        // reject: `0 != 0` is not proved
 ```
 
-## Text and slices
+## Text
 
-r[const.unsized]
-A constant of type `str` or `[U]` is a name for its text or its elements,
-as a text literal is one without a name
-([text.lit.str](15-text.md)). The initializer of a `str` is a text literal,
-and that of a `[U]` is a constant expression of a type `[U; N]`. Either may
-also be the name of a constant of the same unsized type. The constant is used where a place of its
-type can be: it is borrowed with `&`, or without the mark wherever a literal
-may be (`text.lit.bare`), it is the receiver of a method, an operand of a
-comparison or a pattern, and its elements are read. Its value
-is not copied, so it cannot be moved to a variable, a field or a by-value
-parameter, and `&mut` of it is an error. Where a `Static<str>` or a
-`Static<[U]>` is expected, its name
-forms one (`types.static.form`). Its length is known, except for a constant
-of a type parameter.
+A text constant is a handle, `const NAME: Static<str> = "north";`, by the rules
+of [chapter 52](52-proposed-static-data.md). It is a value like any other: it is
+copied, stored in a field and used as a pattern. The same holds for a table
+whose type does not say its length, `const PRIMES: Static<[u32]> = [2, 3, 5, 7];`.
 
 `types.static.form`, revised in two points: A handle is also formed where a
 const argument of type `Static<T>` is expected. And the name of a constant
 forms one also if it mentions a type parameter or a const parameter, as
-`S::LABEL` does: the handle is to that constant's value for the arguments
+`S::TABLE` does: the handle is to that constant's value for the arguments
 of the use. Any other expression that mentions such a parameter still forms
 none. For a type that only the running program knows, see
 `types.arg.const.hidden`.
 
 ```
-const NAME: str = "north";
+const NAME: Static<str> = "north";
 struct Command { name: Static<str>, args: u32 }
 fn greet(who: &str) {}
-fn f(s: &str) -> bool { greet(NAME); greet(&NAME); s == NAME }     // accept
-const GO: Command = Command { name: NAME, args: 1 };  // accept: a handle to the same text
-fn g() { let n = NAME; }                              // reject: const.unsized (a `str` cannot be moved)
+fn f(s: &str) -> bool { greet(NAME); greet("north"); s == NAME }   // accept
+const GO: Command = Command { name: NAME, args: 1 };  // accept
+const SOUTH: str = "south";                           // reject: const.item (`str` has no fixed size)
+const EAST: &str = "east";                            // reject: const.item (`&` is a mode)
 ```
 
 r[types.static.lend]
@@ -375,8 +365,7 @@ and as the result of a function that returns `&T`. It lends the place that `get`
 only when `T` is known before the expression is looked at.
 
 `text.lit.bare`, revised: A text or byte literal may be written in the same
-places, for `&str` and `&[u8]`. So may the name of a constant of type `str`
-or `[U]`, for `&str` and `&[U]`.
+places, for `&str` and `&[u8]`.
 
 ```
 fn run(c: Command) -> bool { greet(c.name); c.name == NAME }     // accept
@@ -386,7 +375,7 @@ fn h(c: Command) { g(c.name) }                        // reject: `T` is not know
 ```
 
 `ops.pat.const`, revised in one sentence: A constant pattern's type is an
-integer type, `char`, `bool`, `str` or, for a `&str` scrutinee,
+integer type, `char`, `bool` or, for a `&str` scrutinee,
 `Static<str>`. A
 text pattern, a literal or a constant, matches a text with the same bytes,
 and its arm knows that the two are equal. A constant that names a generic
@@ -450,37 +439,33 @@ In an instance ([gen.recursion](17-generic-declarations.md)) a type is
 *hidden* if only the running program knows it: a type introduced by taking a
 trait value apart, or a type parameter of a method in a trait value's member
 table. A constant whose path mentions a hidden type is then known only when
-the program runs, and an instance can use it for its value only, which it
-reads from a member table or computes.
+the program runs. An instance can use its value, which it reads from a member
+table or computes, and can borrow that value.
 
-A constant that a trait value's member table holds lies in the program. So where
-`S` was introduced by taking a trait value apart, and a bound of that trait value
-declares `LABEL`, an instance can also borrow `S::LABEL`, form a handle to it and
-read an element of it.
-
-A program is not built if it has an instance that needs a constant of a hidden
-type for anything else, such as an array length, a const argument, or a borrow of
-a constant that no member table holds. This is judged
+A program is not built if it has an instance that uses such a constant where the
+compiler must know it: as an array length, as a const argument, or for a handle to
+it (`types.static.form`). This is judged
 with the instance's arguments in place, for everything that the instance
 names: each type, with aliases, associated types and the fields of declared
-types written out; each function, method and trait with its arguments; and the
-type and the value of each constant.
+types written out, also behind a pointer; each function, method and trait with
+its arguments; and the type and the value of each constant.
 
-One body in a member table stands for all type arguments of a method. A method
-has no entry there if it has a const parameter of its own, or if that one body
-would break this rule. A program is not built if it has an instance that calls
-such a method on a hidden type.
+One body in a member table stands for all type arguments of a method. So a method
+has no entry in any member table if it has a const parameter of its own, or if its
+body would break this rule in an implementation that the program puts in one. A
+program is not built if it has an instance that calls such a method on a hidden
+type.
 
 `gen.any.layout` is revised to match: with the body of a trait value type
 written out in the same way, no array length and no const argument in it is a
 constant whose path mentions a bound type name. The size of the type would
-depend on it.
+depend on it, or no code could use what it points to.
 
 ```
 type AnyCipher = Any<|C: Cipher| -> Box<C>>;
 type WithBlock = Any<|C: Cipher| -> (Box<C>, [u8; C::BLOCK])>;         // reject: gen.any.layout
 struct Frame<C: Cipher> { b: [u8; C::BLOCK] }
-type WithFrame = Any<|C: Cipher| -> (Box<C>, Frame<C>)>;               // reject: gen.any.layout
+type WithFrame = Any<|C: Cipher| -> Box<Frame<C>>>;                    // reject: gen.any.layout
 
 fn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }
 fn block<C: Cipher>(c: &C) -> usize { C::BLOCK }
@@ -550,16 +535,18 @@ compiles a generic function once, and adds these parameters to those that
 
 `gen.recursion`, revised for const arguments: A const argument, or an array
 length, may be the constant of a generic parameter, though it may still not be
-computed from one in any other way. It nests 1 deep. A constant that has no
-known value, since its path mentions an unknown type or value, counts as one
-unknown value, the same for all of them. A program is rejected if constants of
-generic parameters give one const parameter of a declaration, or the arrays of
-one element type, more than 1,000 different values. In a declared type such a constant counts as larger than what
-its path names, as an associated type does.
+computed from one in any other way. The number that such a constant gives is a
+part of the type or instance that it is written in, and nests as deep as the
+deepest type in the constant's path. So `Step<S::NEXT>` with `Step<0>` for `S`
+nests one deeper than `Step<0>`. Any other number is no part. If an instance is
+reached with the same types and numbers in several ways, the least deep one
+counts. A constant that has no known value, since its path mentions an unknown
+type or number, counts as one unknown number, the same for all of them. In a
+declared type such a constant counts as larger than what its path names, as an
+associated type does.
 
-So an instance has finitely many lists of arguments: its types nest at most
-128 deep, and each const parameter and each length in them has one of the
-values that the source writes or of at most 1,000 others.
+At each depth there are finitely many types and numbers, so the limit of 128 still
+ends every chain.
 
 ```
 trait Next { const NEXT: usize; }
@@ -591,8 +578,7 @@ its value. The value is a constant term: a scalar, a text, a tuple, an
 array, a repeated value, a struct, an enum or union variant, a handle to
 static data, or a proof. In a constant with parameters it is any term over
 them. A trait has the constants among its members, and an implementation
-gives a constant for each. A text or a slice is written as itself, and a
-constant that holds one is a place, as a static is.
+gives a constant for each.
 
 ```
 const c<a..; n: T..>: T = t                   a constant declaration
@@ -608,6 +594,6 @@ The logic sees through it like a definition and need not unfold it. A
 constant of an abstract implementation is an opaque term of type `Snap T`.
 Constants are admitted in one order with the logic functions, and `t` and `T`
 name only definitions admitted before. For a run-time constant without
-parameters and without a proof, `t` is the value worked out by
-`const.eval.order`, a literal that names no definition. So such a constant can
-always be admitted first.
+parameters and without a proof, `t` is the value that the compiler computed, a
+literal that names no definition. So such a constant can always be admitted
+first.

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0138; constants in contracts, functions, traits and text; const parameters on traits
-- **Rules:** `const.item`, `const.expr`, `const.eval`, `const.use`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `const.unsized`, `types.static.lend`, `types.param.const`, `types.arg.const`, `types.arg.const.hidden`, `gen.recursion`, `gen.compile.const`
+- **Rules:** `const.item`, `const.expr`, `const.eval`, `const.use`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `types.static.lend`, `types.param.const`, `types.arg.const`, `types.arg.const.hidden`, `gen.recursion`, `gen.compile.const`
 
 ## Scope
 
@@ -24,7 +24,7 @@ logical, with the gaps of the compiler and a plan.
 | K6 | May a `Static<T>` be passed as it is where a `&T` is expected? | (a) yes; (b) no, it is written `&*x` | open, (a) recommended |
 | K7 | May an initializer use `len()` of a text, array or slice? | (a) yes; (b) no | open, (a) recommended |
 | K8 | Can a constant join texts, `concat!(ROOT, "/north")`? | (a) not now; (b) yes | open, (a) recommended |
-| K9 | May the type of a constant be `str` or `[T]`? | (a) yes, `const NAME: str = "north"`; (b) no, it is `Static<str>` | (a) |
+| K9 | May the type of a constant be `str` or `[T]`? | (a) yes, `const NAME: str = "north"`; (b) no, it is `Static<str>` | (b), see 10:45 |
 
 ## Log
 
@@ -88,15 +88,28 @@ and types did not. The exception for `Aes::BLOCK`, "that one member", was
 wrong for a generic implementation. For hidden types, a method's own type
 parameter counted as carried by a trait value when it may be a wrapper.
 
-`const.eval.order` is therefore split. A run-time constant is worked out to a
-value, judged with its arguments in place, and a proof sees only the value. What
-holds a proof is a definition, and follows the rules of logic fns unchanged.
-A Lean model, [spikes/constant-values](../spikes/constant-values/README.md),
-proves that the check at each implementation is enough. The model found one more
-hole while the rule was being written: a check of an implementation and of the
-types that it gives itself is not enough, the types that those lead to count too.
-A constant with parameters is a definition as far as its proofs go, since it
-fits its type only because of them.
+### 2026-12-25, fifth review
+
+`const.eval.order` was split into values and definitions, with a check at each
+implementation that followed its associated types to the end. A Lean model of that
+check was proved sound for constants. A fifth fresh review found what the
+model did not say: sizes of types, associated types without a bound, equality
+bounds and statics escaped the check, with a false proof as the result. It also
+found that the limit of 1,000 values refuses a large program with many message
+types, and that a check to the end refuses harmless types that grow.
+
+The rule now has no list of places. It judges what
+RFC 0124 already judges, each declaration at the arguments that the program gives
+it, and follows everything that is named there. The [model](../spikes/constant-values/README.md)
+is about this rule. The limit is the 128 levels of RFC 0124 for numbers too.
+
+### 2026-12-25, K9 again
+
+After an explanation of what `str`, `[T]` and `&` mean, the owner asked "maybe const
+for str should still be Static<str>?" (10:32 UTC) and "What do we gain by having
+str as const when we already plan to have static<str>" (10:45 UTC). Little: the
+rules that let a handle be compared, matched and passed are needed for text in a
+field anyway. So K9 is (b), and `const.unsized` is gone. He was told so.
 
 ### 2026-12-25, `cfg!` in a constant
 

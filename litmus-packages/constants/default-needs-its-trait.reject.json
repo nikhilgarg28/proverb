@@ -1,5 +1,5 @@
 {
-  "question": "Is a default rejected that takes a proof from an implementation of its own trait?",
+  "question": "Is an implementation rejected that inherits a default which takes its proof from that implementation?",
   "spec": [
     "const.eval.order",
     "const.trait"
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1) = take<Self>(); }\nlogic fn take<T: Claim>() -> @(0 == 1) { T::HOLDS }\nfn main() {}\n"
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1) = take<Self>(); }\nlogic fn take<T: Claim>() -> @(0 == 1) { T::HOLDS }\nstruct Unit {}\nimpl Claim for Unit {}\nfn main() {}\n"
   },
   "error": {
     "path": "app/src/main.prvb",

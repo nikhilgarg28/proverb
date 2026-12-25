@@ -1,13 +1,12 @@
 {
-  "question": "May a text constant and a handle to text be compared with a `&str`, on either side?",
+  "question": "May a text constant be compared with a `&str`, on either side?",
   "spec": [
-    "types.static.lend",
-    "const.unsized"
+    "types.static.lend"
   ],
   "rfc": "0138",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nconst SOUTH: str = \"south\";\nfn right(s: &str) -> (r: bool) gives(@(r ==> s.len() === 5)) { s == NAME }\nfn left(s: &str) -> bool { NAME == s || SOUTH == s || s == SOUTH }\nfn main() -> u32 { if right(\"north\") && left(\"south\") { 0 } else { 1 } }\n"
+    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nconst SOUTH: Static<str> = \"south\";\nfn right(s: &str) -> (r: bool) gives(@(r ==> s.len() === 5)) { s == NAME }\nfn left(s: &str) -> bool { NAME == s || SOUTH == s || s == SOUTH }\nfn main() -> u32 { if right(\"north\") && left(\"south\") { 0 } else { 1 } }\n"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "question": "Is an implementation rejected whose associated types lead to a constant without a value?",
+  "question": "Is a program rejected that comes to a constant without a value through associated types?",
   "spec": [
     "const.eval.order"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Tr { const N: u32; type Next: Tr; }\nstruct Unit {}\nstruct D<T> { v: T }\nstruct E<T> { v: T }\nimpl Tr for Unit { const N: u32 = 1; type Next = D<Unit>; }\nimpl<T: Tr> Tr for D<T> { const N: u32 = 1; type Next = E<T>; }\nimpl<T: Tr> Tr for E<T> { const N: u32 = <<T::Next as Tr>::Next as Tr>::N; type Next = Unit; }\nfn main() {}\n"
+    "app/src/main.prvb": "trait Tr { const N: u32; type Next: Tr; }\nstruct Unit {}\nstruct D<T> { v: T }\nstruct E<T> { v: T }\nimpl Tr for Unit { const N: u32 = 1; type Next = D<Unit>; }\nimpl<T: Tr> Tr for D<T> { const N: u32 = 1; type Next = E<T>; }\nimpl<T: Tr> Tr for E<T> { const N: u32 = <<T::Next as Tr>::Next as Tr>::N; type Next = Unit; }\nfn deep<T: Tr>() -> u32 { <<T::Next as Tr>::Next as Tr>::N }\nfn main() -> u32 { deep<Unit>() }\n"
   },
   "unparsed": {
     "app/src/main.prvb": "a trait constant without a value awaits its grammar"
