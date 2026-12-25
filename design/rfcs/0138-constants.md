@@ -177,17 +177,17 @@ const NAME: Static<str> = "north";
 struct Command { name: Static<str>, args: u32 }
 const GO: Command = Command { name: NAME, args: 1 };
 
-greet(&*NAME);
-greet(&*GO.name);
+greet(&NAME);
+greet(&GO.name);
 s == *NAME
 NAME.len()
 match s { NAME => 1, _ => 0 }
 ```
 
-A handle is a pointer like `Box` and `Ref`, and is followed as they are, by `*`
-and by a dot. No rule is made for `Static` alone: an argument carries the mark of
-its parameter, and a literal is still the one thing that is passed to a `&str`
-without a mark. The name of a constant in a pattern matches the text, since a
+A handle leads to its text as a `Box` or a `Ref` leads to its value, and is followed as
+they are: by `*`, by a dot, and by an argument written with `&`. [RFC 0148](0148-deref.md)
+says so for every such type, and this RFC adds nothing for `Static` alone. A literal is still the one thing
+that is passed to a `&str` without a mark. The name of a constant in a pattern matches the text, since a
 pattern has no `*`.
 
 `const NAME: str` is an error, since a value of type `str` has no fixed size, and
@@ -338,8 +338,8 @@ rule beside them in the table.
   type has no fixed size. Comparing and matching need rules for handles
   anyway, for text in a field.
 - **`greet(NAME)`**, a handle passed to a `&T` with no mark. It looks like the
-  literal it stands for. `Static` would be the only pointer that is followed
-  without a mark, and the call would not show that it borrows.
+  literal it stands for. `Static` would be the only type that is followed
+  without a mark, and the call would not show that it lends.
 - **`const NAME: &str`**, as in Rust. `&` would be a type in this one place.
 - **A built-in that joins texts**, `concat!(ROOT, "/north")`. It can be added
   later. Nothing else in an initializer makes new text.
@@ -364,7 +364,8 @@ here.
 
 ## Unresolved questions
 
-None. K1 to K9 of the [issue](../../issues/constants.md) are decided.
+None. K1 to K9 of the [issue](../../issues/constants.md) are decided. Until
+[RFC 0148](0148-deref.md) is built, `greet(&NAME)` is written `greet(&NAME.get())`.
 
 The build goes in these steps, each with the Lean model first:
 

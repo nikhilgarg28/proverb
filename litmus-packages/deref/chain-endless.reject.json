@@ -1,0 +1,17 @@
+{
+  "question": "Is a type rejected as an argument if following it never ends?",
+  "spec": [
+    "ops.deref.chain"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::Snap;\nuse std::ops::{Deref, DerefMut};\n\npub struct Point { pub x: u32, pub y: u32 }\npub struct Named { id: u32, at: Point }\n\nimpl Deref for Named {\n    type Target = Named;\n    type Needs = ();\n    logic fn shows(p: Snap<Self>, v: Snap<Named>) -> Prop { v === p }\n    fn deref(&self) -> (r: &Named)\n        needs(&Self::Needs)\n        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))\n    { self }\n}\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\n\nfn main() -> u32 { let n = Named { id: 7, at: Point { x: 3, y: 4 } }; width(&n) }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "more than 16 types"
+  }
+}

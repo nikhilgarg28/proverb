@@ -21,7 +21,7 @@ logical, with the gaps of the compiler and a plan.
 | K3 | May a type name a constant of a type parameter, `[u8; C::BLOCK]`? | (a) yes, alone, and built last; (b) no | (a) |
 | K4 | How is a function with a const parameter compiled? | (a) once for each value; (b) one body for all | (a) |
 | K5 | May a constant be a proof or hold one? | (a) yes; (b) no | (a) |
-| K6 | May a `Static<T>` be passed as it is where a `&T` is expected? | (a) yes; (b) no, it is written `&*x` | open, (b) recommended since 21:59 |
+| K6 | May a `Static<T>` be passed as it is where a `&T` is expected? | (a) yes; (b) no, it takes a `&` as every argument does | (b), and `&x` follows by RFC 0148 |
 | K7 | May an initializer use `len()` of a text, array or slice? | (a) yes; (b) no | (a) |
 | K8 | Can a constant join texts, `concat!(ROOT, "/north")`? | (a) not now; (b) yes | (a) |
 | K9 | May the type of a constant be `str` or `[T]`? | (a) yes, `const NAME: str = "north"`; (b) no, it is `Static<str>` | (b), see 10:45 |
@@ -144,8 +144,9 @@ or static?" (21:57 UTC). So K7 and K8 are (a), a constant may use
 adds `if`.
 
 For K6 there is no equivalent. An argument carries the mark of its parameter for
-every other type, and `ops.deref.dot` says that it is written `*r`. So (b) is
-recommended now (21:59 UTC), and the text of the RFC follows it. He then asked what it
-takes to allow `&NAME` (22:00 UTC): the trait `Deref`, which std does not declare yet,
-and one rule for every type that implements it. That is not a rule about
-constants, and needs an RFC of its own.
+every other type, and `ops.deref.dot` says that it is written `*r`. So (b) was
+recommended (21:59 UTC). He asked what it takes to allow `&NAME` (22:00 UTC). That is
+not a rule about constants: it is the trait `Deref`, which std does not declare yet, and
+one rule for every type that implements it. He agreed that it becomes an RFC of its own,
+[RFC 0148](../design/rfcs/0148-deref.md), and that this one uses `greet(&NAME)`
+(22:04 UTC).
