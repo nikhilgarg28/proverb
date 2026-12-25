@@ -201,6 +201,7 @@ mem-containers/vec-without-allocator.reject.prvb: P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
 mod-method/primitive-private-trait.reject.prvb: P0204
+mod-method/tuple-trait-method.reject.prvb: P0203
 mod-method/two-traits-still-clash.reject.prvb: P0219
 mod-prelude/prelude-names-need-no-import.accept.prvb: P0200 P0225
 mod-vis/field-other-file.reject.prvb: P0204
@@ -463,4 +464,7 @@ values-match/sibling-tag-decisions.reject.prvb: P0214
 values-open/open-and-restore.accept.prvb: P0216
 values-open/open-at-end-of-borrow.reject.prvb: P0216
 values-open/states-differ-at-join.reject.prvb: P0216
+values-place-tuple/part-in-another-mode.reject.prvb: P0202 P0202
+values-place-tuple/part-not-a-place.reject.prvb: P0220 P0210
+values-place-tuple/taken-by-value.reject.prvb: P0211 P0211
 values-second-class/ref-not-storable.reject.prvb: P0217

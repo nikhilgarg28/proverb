@@ -434,6 +434,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }
 
+#[test]
+fn several_places_are_passed_as_one_argument() {
+    assert_source_returns_42(include_str!("source-runs/places-as-one-argument.prvb"));
+}
+
 /// What a fact fixes a run-time number to is read into products and
 /// predicates, as it is for a logical variable.
 #[test]
@@ -749,6 +754,13 @@ fn erase_concrete_and_recursive_trait_evidence() {
 #[test]
 fn a_measured_logic_fn_opens_at_run_time_values() {
     assert_source_returns_42(include_str!("source-runs/unfold-measured-at-places.prvb"));
+}
+
+/// A logic fn with a measure may match on the value it measures, and its
+/// equation is proved through the `match` (`logic.fn.total`).
+#[test]
+fn a_measured_logic_fn_matches_on_its_measured_value() {
+    assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
 }
 
 #[test]
