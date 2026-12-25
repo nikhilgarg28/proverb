@@ -1,7 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::abi::{Abi, Pass, Word, scalar, together};
+use crate::abi::{Abi, Pass, Word, length_end, scalar, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -119,6 +119,15 @@ impl Lower<'_> {
                 p.into()
             },
         }
+    }
+    /// The length of the slice whose address and length are at `p`.
+    fn length(&mut self, p: &str, slice: TypeId) -> String {
+        let at = self.offset(p, 8);
+        let range = match length_end(self.p, self.layouts, slice) {
+            Some(end) => format!(", !range !{{i64 0, i64 {end}}}"),
+            None => String::new(),
+        };
+        self.expr(format!("load i64, ptr {at}, align 1{range}"))
     }
     fn store(&mut self, p: &str, v: &Val) {
         let size = self.layouts[v.ty.0].size;
@@ -350,9 +359,7 @@ impl Lower<'_> {
     /// The address and the length by which C knows a slice.
     fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
         let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
-        let len = self.offset(&slice.v, 8);
-        let len = self.expr(format!("load i32, ptr {len}, align 1"));
-        [elements, self.expr(format!("zext i32 {len} to i64"))]
+        [elements, self.length(&slice.v, slice.ty)]
     }
     /// The words of a small value, each read whole. Every byte that means
     /// nothing is zero or left unwritten, never part of a `poison` number,
@@ -407,10 +414,9 @@ impl Lower<'_> {
                     self.store(&ptr, v);
                     args.push(ptr);
                 }
-                Pass::Slice => {
+                Pass::Slice(_) => {
                     args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
-                    let len = self.offset(&v.v, 8);
-                    args.push(self.expr(format!("load i32, ptr {len}, align 1")));
+                    args.push(self.length(&v.v, v.ty));
                 }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Words(words) => args.extend(self.words(v, words)),
@@ -515,7 +521,7 @@ impl Lower<'_> {
                 let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
                 self.ins(format!("ret {{ ptr, i64 }} {b}"));
             }
-            Pass::Stack(_) | Pass::Slice => unreachable!(),
+            Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -944,31 +950,20 @@ impl Lower<'_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));
-                let n = self.expr(format!("trunc i64 {n} to i32"));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
-                // All of the length's word, which may travel as one.
-                let n = self.expr(format!("zext i32 {n} to i64"));
                 self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                 Val {
                     ty: expected,
                     v: ptr,
                 }
             }
-            Value::Len(p, bits) => {
+            Value::Len(p, _) => {
                 let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
-                    Type::Slice(_) => {
-                        let p = self.offset(&address, 8);
-                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
-                        if *bits == 64 {
-                            self.expr(format!("zext i32 {len} to i64"))
-                        } else {
-                            len
-                        }
-                    }
+                    Type::Slice(_) => self.length(&address, ty),
                     _ => unreachable!(),
                 };
                 Val { ty: expected, v }
@@ -1203,14 +1198,13 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                let place = if matches!(pass, Pass::Slice) {
+                let place = if matches!(pass, Pass::Slice(_)) {
                     // The descriptor's address stays in this function: erasure
                     // returns a slice, and what is around one, by value.
                     self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
                     let len = self.offset(&ptr, 8);
                     next += 1;
-                    let n = self.expr(format!("zext i32 %a{next} to i64"));
-                    self.ins(format!("store i64 {n}, ptr {len}, align 8"));
+                    self.ins(format!("store i64 %a{next}, ptr {len}, align 8"));
                     ptr
                 } else if matches!(pass, Pass::ForeignSlice) {
                     let (elements, len) = (format!("%a{next}"), format!("%a{}", next + 1));
@@ -1223,7 +1217,7 @@ impl Lower<'_> {
                 if self.readable
                     && let Type::Slice(element) = self.p.types[ty.0]
                 {
-                    self.readable(&place, element);
+                    self.readable(&place, ty, element);
                 }
                 self.locals[a.local.0] = place;
                 next += 1;
@@ -1254,27 +1248,28 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void | Pass::Slice | Pass::ForeignSlice => unreachable!(),
+                Pass::Void | Pass::Slice(_) | Pass::ForeignSlice => unreachable!(),
             }
         }
     }
     /// The slice that C passes as an address and a length. C may
     /// pass null for an empty one (`foreign.borrow.empty`), and no Proverb
-    /// pointer is null. A slice stores a length of 32 bits
-    /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
+    /// pointer is null. The code after this relies on [`length_end`], so a
+    /// longer one stops here.
     fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
         let Type::Slice(element) = self.p.types[ty.0] else {
             unreachable!()
         };
-        let fits = self.expr(format!("icmp ule i64 {len}, {}", u32::MAX));
-        self.require(&fits, 15);
+        if let Some(end) = length_end(self.p, self.layouts, ty) {
+            let fits = self.expr(format!("icmp ult i64 {len}, {end}"));
+            self.require(&fits, 15);
+        }
         let null = self.expr(format!("icmp eq ptr {elements}, null"));
         let elements = self.expr(format!(
             "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
             self.layouts[element.0].align
         ));
         self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
-        // the upper half is zero, and a word that holds the length reads it
         let place = self.offset(slice, 8);
         self.ins(format!("store i64 {len}, ptr {place}, align 8"));
     }
@@ -1285,15 +1280,13 @@ impl Lower<'_> {
     /// has no use for it, and once inlined into the loop of its caller it
     /// would repeat the statement in every iteration. LLVM takes that for a
     /// write, and does not vectorize a loop that writes and can stop early.
-    fn readable(&mut self, slice: &str, element: TypeId) {
+    fn readable(&mut self, slice: &str, ty: TypeId, element: TypeId) {
         let size = self.layouts[element.0].size;
         if size == 0 {
             return;
         }
         let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
-        let len = self.offset(slice, 8);
-        let len = self.expr(format!("load i32, ptr {len}, align 4"));
-        let len = self.expr(format!("zext i32 {len} to i64"));
+        let len = self.length(slice, ty);
         let bytes = self.expr(format!("mul nuw nsw i64 {len}, {size}"));
         self.ins(format!(
             "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr {elements}, i64 {bytes}) ]"
