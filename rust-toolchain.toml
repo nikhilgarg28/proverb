@@ -1,0 +1,8 @@
+# The Rust version that builds, lints and formats everything in this
+# repository, here and in CI. rustup reads this file and installs the version
+# when it's missing. A new Rust release changes nothing until this line does:
+# raise it in a pull request of its own, with the fixes for any new lint.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
