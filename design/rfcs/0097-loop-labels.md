@@ -18,7 +18,7 @@ needs in practice.
 A label is a point in the code, and a loop or block is a construct with an
 end. So a label may have a `needs`, which every way to the point brings,
 and a loop or labeled block may have a `gives`, which every way out proves.
-Asm code has points and no constructs, and its labels follow the same rules.
+Asm code has points and no constructs, and RFC 0121 specifies its labels.
 
 No rule of the core changes, and nothing is added to the trust model.
 Nothing here is implemented on `main`. A local prototype was run on every
@@ -137,22 +137,9 @@ let () # (le) = 'done: gives(@(r <= 10)) {
 };
 ```
 
-A `gives` often has to speak of the value. `-> (i: usize)` names it, as in
-a function's signature:
-
-```
-let i = 'find: -> (i: usize) gives(@(i < xs.len())) {
-    for j in 0..xs.len() {
-        if xs[j] == k { break 'find j; }
-    }
-    0 # (some)
-};
-```
-
-RFC 0040 left this out for loops: a `gives` could not mention the value of a
-`break`. Loops now take the same form, so that the two stay alike. A block
-with a `needs`, a value and a `gives` is then a function written in place,
-which can assign the locals around it.
+A `gives` cannot speak of the block's value, as it cannot of a loop's
+(RFC 0040). A block whose value needs a fact assigns it to a local, which
+the `gives` can name, or gives a pair of the value and the proof.
 
 A block's contract needs a label. A plain block's facts end with it, unless they are
 about values that are still there, so a `gives` is of use there too, and a
@@ -160,7 +147,7 @@ label is short.
 
 After an `if` the compiler knows the value as `if c { t1 } else { t2 }`.
 After a block that several paths leave there is no such term to write, so
-what each path knew of its value is lost unless the `gives` says it. That
+what each path knew of its value is lost. That
 is how a loop with several `break`s is today.
 
 ### What a label asks for
@@ -246,26 +233,24 @@ separately, so that a loop forgets only the fields it writes.
 | Rule | Examples |
 |---|---|
 | `syntax.lex.label` | `litmus-packages/loop-labels/character-value.accept.json`, `litmus-packages/loop-labels/lifetime.reject.json`, `litmus-packages/loop-labels/keyword-label.reject.json`, `litmus-packages/loop-labels/underscore-label.reject.json` |
-| `syntax.loop.label` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/label-on-if.reject.json`, `litmus-packages/loop-labels/break-labeled-value.accept.json`, `litmus-packages/loop-labels/break-labeled-value.reject.json`, `litmus-packages/loop-labels/value-name-without-gives.reject.json` |
+| `syntax.loop.label` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/label-on-if.reject.json`, `litmus-packages/loop-labels/break-labeled-value.accept.json`, `litmus-packages/loop-labels/break-labeled-value.reject.json` |
 | `ops.loop.label` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/block-inside-loop.accept.json`, `litmus-packages/loop-labels/closure-own-label.accept.json`, `litmus-packages/loop-labels/own-else.reject.json`, `litmus-packages/loop-labels/own-head.reject.json`, `litmus-packages/loop-labels/unknown-label.reject.json`, `litmus-packages/loop-labels/closure-boundary.reject.json`, `litmus-packages/loop-labels/block-without-loop.reject.json`, `litmus-packages/loop-labels/else-jump-of-outer.accept.json`, `litmus-packages/loop-labels/logic-code.reject.json` |
 | `ops.loop.label.distinct` | `litmus-packages/loop-labels/repeated-beside.accept.json`, `litmus-packages/loop-labels/closure-own-label.accept.json`, `litmus-packages/loop-labels/repeated-inside.reject.json`, `litmus-packages/loop-labels/block-repeats-label.reject.json` |
 | `ops.loop.label.unused` | `litmus-packages/loop-labels/unused-label.accept.json` |
 | `ops.loop.label.break` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/break-value-and-proof.accept.json`, `litmus-packages/loop-labels/break-gives-hole.accept.json`, `litmus-packages/loop-labels/break-skips-else.accept.json`, `litmus-packages/loop-labels/break-gives-unproved.reject.json`, `litmus-packages/loop-labels/break-value-type.reject.json`, `litmus-packages/loop-labels/inner-never-finishes.reject.json`, `litmus-packages/loop-labels/try-crossed.accept.json` |
 | `ops.loop.label.continue` | `litmus-packages/loop-labels/continue-kept.accept.json`, `litmus-packages/loop-labels/continue-for.accept.json`, `litmus-packages/loop-labels/using-crossed.accept.json`, `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/continue-kept-stale.reject.json`, `litmus-packages/loop-labels/continue-leaks.reject.json` |
 | `ops.block.label` | `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/block-inside-loop.accept.json`, `litmus-packages/loop-labels/block-kept.accept.json`, `litmus-packages/loop-labels/block-write-then-return.accept.json`, `litmus-packages/loop-labels/block-never-ends.accept.json`, `litmus-packages/loop-labels/block-continue.reject.json`, `litmus-packages/loop-labels/block-break-value.accept.json`, `litmus-packages/loop-labels/block-value.accept.json`, `litmus-packages/loop-labels/block-value-types.reject.json`, `litmus-packages/loop-labels/block-break-without-value.reject.json`, `litmus-packages/loop-labels/block-value-fact.accept.json`, `litmus-packages/loop-labels/block-value-fact-lost.reject.json`, `litmus-packages/loop-labels/block-value-operand.accept.json`, `litmus-packages/loop-labels/block-fact-lost.reject.json`, `litmus-packages/loop-labels/block-leaks.reject.json`, `litmus-packages/loop-labels/block-never-ends.reject.json`, `litmus-packages/loop-labels/block-moved-on-one-path.accept.json`, `litmus-packages/loop-labels/block-field-moved.accept.json`, `litmus-packages/loop-labels/inside-try.accept.json`, `litmus-packages/loop-labels/block-moved-then-used.reject.json`, `litmus-packages/loop-labels/block-kept-stale.reject.json` |
-| `ops.block.gives` | `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-tail.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
-| `ops.loop.gives.value` | `litmus-packages/loop-labels/block-gives-value.accept.json`, `litmus-packages/loop-labels/loop-gives-value.accept.json`, `litmus-packages/loop-labels/gives-value-unproved.reject.json`, `litmus-packages/loop-labels/gives-value-name-inside.reject.json`, `litmus-packages/loop-labels/gives-value-while.accept.json`, `litmus-packages/loop-labels/gives-value-while.reject.json`, `litmus-packages/loop-labels/gives-value-and-place.accept.json`, `litmus-packages/loop-labels/gives-value-tail-call.accept.json`, `litmus-packages/loop-labels/gives-value-tail-call.reject.json` |
+| `ops.block.gives` | `litmus-packages/loop-labels/block-gives-tail-call.accept.json`, `litmus-packages/loop-labels/block-gives-tail-call.reject.json`, `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-tail.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
 | `ops.label.needs` | `litmus-packages/loop-labels/needs-loop.accept.json`, `litmus-packages/loop-labels/needs-continue-proof.accept.json`, `litmus-packages/loop-labels/needs-end-finds-proof.accept.json`, `litmus-packages/loop-labels/needs-outer-fact.accept.json`, `litmus-packages/loop-labels/needs-in-branches.accept.json`, `litmus-packages/loop-labels/needs-and-gives.accept.json`, `litmus-packages/loop-labels/needs-for.accept.json`, `litmus-packages/loop-labels/needs-permission.accept.json`, `litmus-packages/loop-labels/needs-permission-same.accept.json`, `litmus-packages/loop-labels/needs-permission-index.reject.json`, `litmus-packages/loop-labels/needs-condition-writes.reject.json`, `litmus-packages/loop-labels/needs-name-in-gives.reject.json`, `litmus-packages/loop-labels/needs-entry-unproved.reject.json`, `litmus-packages/loop-labels/needs-end-unproved.reject.json`, `litmus-packages/loop-labels/needs-plain-continue.reject.json`, `litmus-packages/loop-labels/needs-after-loop.reject.json`, `litmus-packages/loop-labels/needs-name-after-loop.reject.json`, `litmus-packages/loop-labels/needs-for-item.reject.json`, `litmus-packages/loop-labels/needs-run-time-type.reject.json`, `litmus-packages/loop-labels/continue-entries-without-needs.reject.json` |
-| `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-need-named-before-it.reject.json` |
 | `elab.loop.writes` | `litmus-packages/loop-labels/write-then-leave.accept.json`, `litmus-packages/loop-labels/write-then-return.accept.json`, `litmus-packages/loop-labels/write-then-repeat.reject.json`, `litmus-packages/loop-labels/write-in-earlier-pass.reject.json`, `litmus-packages/loop-labels/write-then-leave-else.accept.json`, `litmus-packages/loop-labels/write-then-break.reject.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json` |
 | `ops.reachable` | `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/while-else-never-ends.reject.json` |
 
-The rows of `ops.reachable` and `asm.label` are for their revised text.
+The row of `ops.reachable` is for its revised text.
 `ops.loop.label.unused` is a warning, so it has no rejected example, and
 the build PR tests its rendered text. Chapter 97 also states how
 `syntax.expr`, `syntax.stmt`, `syntax.rust`, `ops.reachable`,
-`ops.loop.gives`, `logic.kept`, `logic.kept.loop`, `elab.join` and
-`asm.label` read once a `break` or
+`ops.loop.gives`, `logic.kept`, `logic.kept.loop` and `elab.join`
+read once a `break` or
 `continue` can be of an outer loop and a `break` of a block. Their text is
 changed when the RFC is accepted.
 
@@ -281,7 +266,7 @@ changed when the RFC is accepted.
 | Modules, compilation and caching | None; labels are local to a function's body. |
 | C interoperability | None. |
 | Diagnostics | An unknown label lists the labels in scope. A label known outside a closure, or in its loop's own `else`, says why it is not in scope. A label before an `if`, `match`, `using` or `try` says to put that in a block and label the block. |
-| Asm code (RFC 0121, accepted) | A label is a point with an optional `needs` in both. In asm code jump instructions go to it from anywhere in the block. Asm code has no `break`, `continue` or loops, and neither kind of label is seen across the edge of an `asm` block. `asm.label` is revised so that the rest is the same: named entries in a `needs`, and a warning for an unused label. |
+| Asm code (RFC 0121, accepted) | A label is a point with an optional `needs` in both. In asm code jump instructions go to it from anywhere in the block. Asm code has no `break`, `continue` or loops, and neither kind of label is seen across the edge of an `asm` block. The owner wants the rest to be the same, and what that changes in asm code is specified with RFC 0121. |
 | Trust model and Lean model | No trust change. The core model already has labeled jumps, checked for outer loops since [core-continue-to-an-outer-loop](../../issues/core-continue-to-an-outer-loop.md). The reference models of the parser and the typer gain labels. |
 | Logic functions and proofs | A label there is an error, since nothing jumps. |
 
@@ -294,9 +279,6 @@ changed when the RFC is accepted.
   changes meaning when a loop is added between.
 - **Blocks without a value**, as the drafts before had. The value of a block
   would then have to be assigned to a local outside it.
-- **A dependent pair in place of `-> (i: usize)`**, `break 'find (j, _)`. It
-  says the type again where the value is bound, and the proof is then part
-  of a value and not known by itself.
 - **Labels on loops only**, as the first draft had. The code after
   several early exits then needs a function of its own or a loop that runs
   once.
@@ -340,6 +322,11 @@ The open choices are on [loop-labels](../../issues/loop-labels.md), each
 with a recommendation, and this RFC is written for the recommended ones.
 They block the build. That blocks take labels too is decided.
 
+The owner put the build off on 2026-12-25: the RFC is merged as proposed
+and taken up again later. Only the labels of asm code are built now, and
+RFC 0121 and its follow-up specify those. Left out here and open for then: a
+way for a `gives` to name the value of its loop or block.
+
 Implementation, in one build PR after acceptance: the reference models of
 the parser and typer, then the grammar notes, the parser, the typer, and
 the written sets in elaboration. The typed tree, the elaborator's jumps,
@@ -359,17 +346,17 @@ the benchmarks have not been run with it. It is not part of this PR.
 `needs` and a block's `gives` are not in the prototype. The kept bindings
 and `loop gives` that stand in for them were written out and run on `main` of
 2026-12-25 for the cases that turn on a proof, and gave the outcomes
-stated. The cases about `-> (r: T)`, a block's last `() # (p)`, what is known after the loop, names, scopes, permissions and asm code are paper.
+stated. The cases about a block's last `() # (p)`, what is known after the loop, names, scopes, and permissions are paper.
 
 A fresh review on 2026-12-24 read the draft without `needs` and block
 `gives`, and found no unsound rule. Its findings are answered in this text
 and listed on the issue. A second
 fresh review, on 2026-12-25, read the parts added since. It found no
 unsound rule in ordinary code and one gap in the revision of asm labels,
-where a permission at a conditional jump could have been kept on both ways.
+which the RFC still held then, where a permission at a conditional jump could have been kept on both ways.
 Its 14 findings are answered in this text. A third
 read those answers and found 12 more points: a revision of `elab.join` lost
 in editing, and wording that was open to two readings. They are answered
 here too. A
-fourth read the value of a block and `-> (r: T)`, added after it. It found
+fourth read the value of a block, added after it. It found
 nothing unsound and 8 places that said too little, answered here.

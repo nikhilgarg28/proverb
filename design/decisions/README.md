@@ -217,6 +217,7 @@ when it is out of date.
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
+| [Labels in ordinary code wait, and only asm labels are built now](ordinary-labels-later.md) | 2026-12-25 05:36Z | the rules of chapter 97 (proposed), `asm.label` | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |

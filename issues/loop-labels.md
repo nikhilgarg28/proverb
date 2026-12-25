@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0097; leaving or continuing an outer loop
-- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `ops.block.gives`, `ops.loop.gives.value`, `ops.label.needs`, `elab.loop.writes`
+- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `ops.block.gives`, `ops.label.needs`, `elab.loop.writes`
 
 ## Question
 
@@ -93,3 +93,9 @@ known of the value where one or several ways arrive, what `T` may read, that
 `r` hides a local, and that a block's `gives` keeps its label from being
 reported as unused. That an entry may not take the name `r` is stricter than
 a function's signature is.
+
+On 2026-12-25 the owner put the build off, since these labels are not on the
+critical path, and took `-> (r: T)` out
+([ordinary-labels-later](../design/decisions/ordinary-labels-later.md)).
+RFC 0097 is merged as proposed. Its revision of `asm.label` moved to the
+work on RFC 0121, whose labels are built now.

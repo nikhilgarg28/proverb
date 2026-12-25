@@ -1,7 +1,6 @@
 {
   "question": "At the end of a block, does a second `#` after a call in parentheses pass the entries of the block's `gives`?",
   "spec": [
-    "ops.loop.gives.value",
     "ops.block.gives"
   ],
   "rfc": "0097",
@@ -9,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn small(n: u32) -> (m: u32) needs(@(n <= 10)) gives(@(m <= 10)) { n }\n\nfn f(n: u32) -> u32 needs(s: @(n <= 10)) {\n    'a: -> (r: u32) gives(@(r <= 20)) {\n        if n == 3 { break 'a small(n) # (_); }\n        (small(n) # (s)) # (_)\n    }\n}\n"
+    "app/src/lib.prvb": "fn small(n: u32) -> (m: u32) needs(@(n <= 10)) gives(@(m <= 10)) { n }\n\nfn f(n: u32) -> u32 needs(s: @(n <= 10)) {\n    'a: gives(@(n <= 20)) {\n        if n == 3 { break 'a small(n) # (_); }\n        (small(n) # (s)) # (_)\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."

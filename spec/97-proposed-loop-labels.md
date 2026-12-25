@@ -2,7 +2,7 @@
 
 **Every rule in this chapter is proposed by
 [RFC 0097](../design/rfcs/0097-loop-labels.md). None is accepted or
-implemented.** If it is accepted, `syntax.lex.label` and
+implemented, and the build is put off.** If it is accepted, `syntax.lex.label` and
 `syntax.loop.label` move to chapter 30, the `ops.loop.label` rules and
 `ops.block.label` to chapter 6 and `elab.loop.writes` to chapter 14.
 
@@ -22,8 +22,7 @@ is an expression of its own, and a label may follow `break` and
 `continue`:
 
 ```
-labeled     = label `:` needs? (while | loop | for | ends? block)
-ends        = (`->` `(` name `:` type `)`)? gives
+labeled     = label `:` needs? (while | loop | for | gives? block)
 break       = `break` label? expr? entries?
 continue    = `continue` label? entries?
 entries     = `#` ( `(` list(expr) `)` | `{` list(name `:` expr) `}` )
@@ -37,7 +36,7 @@ as for a branch of an `if` or a function's body. A labeled loop or block as
 the value of a `break`, labeled or not, stands in parentheses:
 `break ('a: loop { .. })`. Without them a reader takes the label for the
 one that `break` leaves. A `#` after `continue` belongs to it, as after
-`break`. `ends` also stands where a loop's `gives` does.
+`break`.
 
 ## What a label names
 
@@ -111,8 +110,8 @@ The end of the block is a merge (`elab.join`) of its own last statement, if
 that can finish, and of every `break 'a`. Where only one of these ways
 arrives, all that it knows of the value and the places is known after the
 block. Where several do, what each knows of its own value is lost, unlike
-after an `if` (`elab.join.value`), and a `gives` states what to keep
-(`ops.loop.gives.value`). Places are there as
+after an `if` (`elab.join.value`), and a `gives` cannot speak of the
+value either (`ops.loop.gives`). Places are there as
 `values.open.join` says. A kept binding that some path assigns is a proof
 after the block if every path that arrives proves its template there. A
 fact from before the block stays known unless some path that arrives writes
@@ -147,30 +146,6 @@ let () # (le) = 'done: gives(@(r <= 10)) {
     if n > 10 { r = 10; break 'done; }
     r = n;
 };
-```
-
-r[ops.loop.gives.value]
-`-> (r: T)` before the `gives` of a loop or labeled block names its value
-for the entries of that `gives` and nowhere else. Every way out gives a
-value of type `T`; where there is none, the loop or block still has type
-`!`. `T` is a template, as an entry is: it names only what is in scope
-before the loop or block, and reads places as they are at the way out. In
-the entries `r` hides a local of the same name, as the name of a function's
-result does. It is a name, not `_`, and an entry may not take it.
-Each way out proves the entries for the value that it gives: `v` at a
-`break v`, the value of the last expression at the end of a block or of an
-`else` block, and `()` where there is none. Where the loop or block is
-used, the entries are about its value, as those of a call are about its
-result.
-
-```
-let i = 'find: -> (i: usize) gives(@(i < xs.len())) {
-    for j in 0..xs.len() {
-        if xs[j] == k { break 'find j; }    // j < xs.len()
-    }
-    0 # (some)                              // some: 0 < xs.len()
-};
-xs[i]
 ```
 
 ## What a label asks for
@@ -271,7 +246,6 @@ that the loop assigns, on whichever path, is still proved on entry
 
 `syntax.expr`, revised: the rows of `break` and `continue` and the loops
 gain the labels of `syntax.loop.label`, and `labeled` joins `atom`.
-In the rows of `while`, `loop` and `for`, `gives?` reads `ends?`.
 `syntax.stmt`, revised: `labeled` joins `block-like`.
 
 `syntax.rust`, revised: "a lifetime `'a`" reads "a lifetime `'a`, which is
@@ -293,10 +267,7 @@ and for `for`, is what `elab.loop.writes` says, in place of "the facts
 about places the loop does not write (`core.check.loop`); facts from
 before the loop about a place the loop writes are not known there". Beside
 the kept bindings it knows the entries of the `needs` of its label, for
-`while` and for `for`. "A `gives` cannot mention the value a `break v` gives
-the loop; the value is named by a `let` after the loop" reads "A `gives` may
-mention the value that a `break v` gives the loop if `-> (r: T)` names it
-(`ops.loop.gives.value`)".
+`while` and for `for`.
 
 `logic.kept.loop`, revised: "on every path back to the top" gains "a
 `continue` of this loop inside a nested loop included".
@@ -322,26 +293,4 @@ point that the end of `body` and each `break 'a` jump to".
 
 `syntax.lex.contextual`, revised: `needs` has its meaning also after the
 `:` of a label, and `gives` after the `:` or the `needs` of the label of a
-block, and after the `-> (r: T)` of a loop or block.
-
-`asm.label`, revised, so that labels in asm code and in ordinary code are
-alike but for the jumps they allow. "A list of propositions" reads "a list
-of entries as a function's `needs` has, each of a type that is erased". An
-entry may have a name, `'next: needs(left: @(i < xs.len()))`. A label that
-nothing names is no longer an error. It is reported as an unused name is,
-with a warning, unless its name begins with `_`, it has a `needs`, or a
-jump to it stands in what `cfg` leaves out. The sentence that such a label
-has the same `#[cfg]` is dropped. One that no path reaches stays an error.
-
-`asm.label.facts`, revised: the names in scope after a label are also those
-of the entries of its `needs`, which are not in scope before it or at the
-jumps. An entry that is not a proof is moved on the way into the label, and
-only there. It is found by exactly its type (`fn.contract.find`), or given
-after the `#` of a jump that names the label. At a conditional jump the next statement still has it. Going on
-into a label from the line above is such a way too, and moves it. The move
-counts as a change on that path, so after the label it is known only as the
-entry.
-
-With this, `label-unused.reject.json` and `label-without-its-jump.reject.json`
-of `litmus-packages/asm-code` become accepted cases when the RFC is
-accepted.
+block.
