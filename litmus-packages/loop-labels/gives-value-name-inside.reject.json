@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`r`"
+    "contains": "nothing named `r`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."

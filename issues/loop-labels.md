@@ -86,3 +86,10 @@ The owner then said that "blocks should obviously give values back if needed
 in addition to proofs"
 ([blocks-give-values](../design/decisions/blocks-give-values.md)). `-> (r:
 T)`, which lets a `gives` speak of the value, is a proposal made with it.
+
+A fourth review read the value of a block and `-> (r: T)`, and found nothing
+unsound. The text now also says whose a `#` after a last call is, what is
+known of the value where one or several ways arrive, what `T` may read, that
+`r` hides a local, and that a block's `gives` keeps its label from being
+reported as unused. That an entry may not take the name `r` is stricter than
+a function's signature is.

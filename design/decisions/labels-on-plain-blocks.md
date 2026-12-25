@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0097, draft; [loop-labels](../../issues/loop-labels.md), choice B3
 - **Audit:** —
+- **Superseded by:** [blocks-give-values](blocks-give-values.md), for "None take arguments" only

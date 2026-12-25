@@ -62,7 +62,7 @@ Two of which neither is inside the other may share one.
 r[ops.loop.label.unused]
 A label that no `break` or `continue` uses is reported as an unused name
 is, with a warning. A label whose name begins with `_`, and one that has a
-`needs`, is not reported.
+`needs`, or that is of a block with a `gives`, is not reported.
 
 ## What a labeled jump does
 
@@ -108,7 +108,11 @@ next pass. The scopes that `break 'a` leaves end as at
 `ops.loop.label.break`.
 
 The end of the block is a merge (`elab.join`) of its own last statement, if
-that can finish, and of every `break 'a`. Places are there as
+that can finish, and of every `break 'a`. Where only one of these ways
+arrives, all that it knows of the value and the places is known after the
+block. Where several do, what each knows of its own value is lost, unlike
+after an `if` (`elab.join.value`), and a `gives` states what to keep
+(`ops.loop.gives.value`). Places are there as
 `values.open.join` says. A kept binding that some path assigns is a proof
 after the block if every path that arrives proves its template there. A
 fact from before the block stays known unless some path that arrives writes
@@ -131,7 +135,11 @@ The `gives` holds what a loop's does and names what a loop's may
 (`ops.loop.gives`). Its entries are proved at each `break 'a`, as at a
 `break` of a loop, `break 'a v # (p)` included, and at the end of the
 block, as at the end of a loop's `else` block, where a last `v # (p)` or `()
-# (p)` passes them. They are bound where the block is used, as a loop's
+# (p)` passes them. The end of the block proves them if its last statement
+can finish. As at the end of a function's body, a `#` directly after a call
+there is that call's, and `(f(x) # (q)) # (p)` passes `p` to the `gives`; at
+a `break` the last `#` is always the `break`'s. When the scopes end is said
+in `ops.label.needs`. The entries are bound where the block is used, as a loop's
 are, or else known unnamed. A block without a label has no `gives`.
 
 ```
@@ -142,8 +150,13 @@ let () # (le) = 'done: gives(@(r <= 10)) {
 ```
 
 r[ops.loop.gives.value]
-`-> (r: T)` before the `gives` of a loop or labeled block names its value,
-which then has type `T`, for the entries of that `gives` and nowhere else.
+`-> (r: T)` before the `gives` of a loop or labeled block names its value
+for the entries of that `gives` and nowhere else. Every way out gives a
+value of type `T`; where there is none, the loop or block still has type
+`!`. `T` is a template, as an entry is: it names only what is in scope
+before the loop or block, and reads places as they are at the way out. In
+the entries `r` hides a local of the same name, as the name of a function's
+result does. It is a name, not `_`, and an entry may not take it.
 Each way out proves the entries for the value that it gives: `v` at a
 `break v`, the value of the last expression at the end of a block or of an
 `else` block, and `()` where there is none. Where the loop or block is
@@ -258,6 +271,7 @@ that the loop assigns, on whichever path, is still proved on entry
 
 `syntax.expr`, revised: the rows of `break` and `continue` and the loops
 gain the labels of `syntax.loop.label`, and `labeled` joins `atom`.
+In the rows of `while`, `loop` and `for`, `gives?` reads `ends?`.
 `syntax.stmt`, revised: `labeled` joins `block-like`.
 
 `syntax.rust`, revised: "a lifetime `'a`" reads "a lifetime `'a`, which is
@@ -308,7 +322,7 @@ point that the end of `body` and each `break 'a` jump to".
 
 `syntax.lex.contextual`, revised: `needs` has its meaning also after the
 `:` of a label, and `gives` after the `:` or the `needs` of the label of a
-block.
+block, and after the `-> (r: T)` of a loop or block.
 
 `asm.label`, revised, so that labels in asm code and in ordinary code are
 alike but for the jumps they allow. "A list of propositions" reads "a list
