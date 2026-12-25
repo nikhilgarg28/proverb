@@ -69,6 +69,9 @@ fn declaration(
                 declaration(p, f.ty, header, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
+            // The struct's own alignment, on its first field. C refuses one
+            // below the field's, so the field's stands beside it.
+            let mut align = d.align;
             for (i, f) in d
                 .fields
                 .iter()
@@ -79,6 +82,9 @@ fn declaration(
                     None | Some(CType::Plain) => c_type(f.ty),
                     Some(of) => foreign::declared_type(p, f.ty, of),
                 };
+                if let Some(n) = align.take() {
+                    write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
+                }
                 writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
             }
             out.push_str("};\n");
@@ -91,8 +97,9 @@ fn declaration(
                 }
             }
             writeln!(out, "struct pv_e{id} {{").unwrap();
-            // a union stores no tag (`types.union`)
-            if !d.untagged {
+            // a union stores no tag (`types.union`), nor does an enum
+            // stored as a nullable pointer
+            if !d.untagged && p.nullable(id).is_none() {
                 out.push_str("  uint32_t tag;\n");
             }
             if d.variants
@@ -217,7 +224,15 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
                 f.name
             ));
         }
-        writeln!(out, "extern {};", foreign::imported(p, f, symbol)).unwrap();
+        // Declared under a name of its own: the C library headers of the
+        // runtime may declare the symbol with C types that this unit's own
+        // names are not compatible with.
+        writeln!(
+            out,
+            "extern {} PV_SYMBOL({symbol});",
+            foreign::imported(p, f, &format!("pv_x{id}"))
+        )
+        .unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
@@ -235,11 +250,21 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
             arg(1)
         )
         .unwrap(),
-        Binding::External(symbol) => {
+        Binding::External(_) => {
+            // C takes and gives the part of a value that it sees.
             let args = foreign::passed(p, f);
-            if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }
-            else { writeln!(out, "  return {symbol}({args});").unwrap(); }
-        },
+            if p.zero_sized(f.result) {
+                writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
+                    c_type(f.result),
+                    within(p, "r".into(), f.result, &p.c_value(f.result).0)
+                )
+                .unwrap();
+            }
+        }
     }
     out.push_str("}\n");
     Ok(out)
@@ -366,6 +391,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
         };
@@ -416,6 +442,20 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     Ok(namespace_types(p, &out))
 }
 
+/// The part of the C value `out` of type `ty` at the end of a path of
+/// fields and payloads.
+fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String {
+    for &proj in path {
+        out = match (proj, &p.types[ty.0]) {
+            (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(p, *s, f)),
+            (Proj::Payload { variant, field }, _) => format!("({out}).payload.v{variant}.f{field}"),
+            _ => unreachable!("verified place"),
+        };
+        ty = p.project(ty, proj).expect("verified place");
+    }
+    out
+}
+
 /// Field spelling in an emitted struct, for host code using the internal ABI.
 pub fn field_name(p: &Program, id: usize, field: usize) -> String {
     let d = &p.structs[id];
@@ -440,6 +480,12 @@ typedef void pv_unit;
 #else
 # define PV_UNREACHABLE() do {} while (1)
 #endif
+/* A declaration of the C symbol `name` under another name. */
+#define PV_TEXT(x) #x
+#define PV_TEXT_OF(x) PV_TEXT(x)
+#define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
+/* The address of a value with no bytes: a pointer is never null. */
+#define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();
@@ -1026,25 +1072,13 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
 
 /// The C compiler lays out the program's types; a shared generic body
 /// computes offsets by the backends' layout rule
-/// (`proverb_codegen::native_layout`). Every type whose size or alignment
-/// the program names is checked to agree, where the C is compiled.
+/// (`proverb_codegen::native_layout`), and proofs know every type's size by
+/// it (`mach.value.size`). A proof leaves no trace here, so every type of the
+/// program is checked to agree, where the C is compiled.
 fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
-    let mut named = vec![false; p.types.len()];
-    for f in &p.functions {
-        for s in &f.statements {
-            s.for_each_operand(|o| {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
-                    named[t.0] = true;
-                }
-            });
-        }
-    }
-    if !named.contains(&true) {
-        return Ok(());
-    }
     let layouts = proverb_codegen::native_layout::layouts(p)?;
     for (i, l) in layouts.iter().enumerate() {
-        if named[i] && !p.zero_sized(TypeId(i)) {
+        if !p.zero_sized(TypeId(i)) {
             let t = c_type(TypeId(i));
             writeln!(
                 out,
@@ -1065,8 +1099,9 @@ fn slot_stack(out: &mut String) {
         "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
 static uint64_t pv_slot_top;
 static inline void *pv_slot(uint64_t size, uint64_t align) {{
-  uint64_t at = (pv_slot_top + align - 1) & ~(align - 1);
-  if (align > {align} || at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
+  uint64_t base = (uintptr_t)pv_slot_base;
+  uint64_t at = ((base + pv_slot_top + align - 1) & ~(align - 1)) - base;
+  if (at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
   pv_slot_top = at + size;
   return pv_slot_base + at;
 }}",

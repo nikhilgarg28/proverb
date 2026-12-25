@@ -22,6 +22,7 @@
 
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Code, Diagnostic, Kind as K, Node, Span};
+use proverb_types::items::Generic;
 use proverb_types::{IntTy, Kind, Mode, Std, Ty};
 use std::{
     collections::HashMap,
@@ -220,6 +221,32 @@ fn pointer_to(inner: String, at: Option<Node<'_>>) -> String {
     }
 }
 
+/// What a type has at run time once its parts with no run-time form are
+/// left out, with where that part is written.
+enum Part<'t> {
+    Nothing,
+    One(Option<Node<'t>>, Ty),
+    Several,
+}
+
+/// The parts of a tuple written at `at`, when it writes `n` of them.
+fn written_parts(at: Option<Node<'_>>, n: usize) -> Vec<Option<Node<'_>>> {
+    let parts: Vec<_> = at
+        .filter(|n| matches!(n.kind(), K::TupleType | K::NamedRet))
+        .map(|n| n.children().filter(|c| !c.is_token()).collect())
+        .unwrap_or_default();
+    if parts.len() != n {
+        return vec![None; n];
+    }
+    parts
+        .into_iter()
+        .map(|c| match c.kind() {
+            K::Param => type_node(c),
+            _ => Some(c),
+        })
+        .collect()
+}
+
 struct Writer<'a> {
     resolved: &'a Resolved,
     sigs: &'a proverb_types::Sigs,
@@ -258,11 +285,33 @@ impl Writer<'_> {
         ));
     }
 
+    /// The part of `ty`, as written at `at`, that C sees: a tuple is its
+    /// one part with a run-time form, since its logical parts, its proofs
+    /// and its permissions are passed to no one.
+    fn part<'t>(&self, generics: &[Generic], at: Option<Node<'t>>, ty: Ty) -> Part<'t> {
+        if proverb_types::phantom(self.sigs, generics, ty) == Some(true) {
+            return Part::Nothing;
+        }
+        let Kind::Tuple(parts) = self.sigs.interner.global_kind(ty) else {
+            return Part::One(at, ty);
+        };
+        let parts = self.sigs.interner.global_list(parts);
+        let mut seen = Part::Nothing;
+        for (at, &ty) in written_parts(at, parts.len()).into_iter().zip(parts) {
+            seen = match (seen, self.part(generics, at, ty)) {
+                (seen, Part::Nothing) => seen,
+                (Part::Nothing, part) => part,
+                _ => return Part::Several,
+            };
+        }
+        seen
+    }
+
     /// The C type of a runtime type as it is written at `at`: a C type
     /// name of `std::ffi` is spelled as C spells it (`c_long` is `long`,
     /// not `int64_t`), since C compares prototypes by their types' names
     /// and not only their sizes. Elsewhere the type alone decides.
-    fn spelled(&self, at: Option<Node<'_>>, ty: Ty) -> Option<String> {
+    fn spelled(&self, generics: &[Generic], at: Option<Node<'_>>, ty: Ty) -> Option<String> {
         if let Some(c) = at.and_then(|n| self.c_name(n)) {
             return Some(c.into());
         }
@@ -273,17 +322,19 @@ impl Writer<'_> {
         };
         match sigs.interner.global_kind(ty) {
             Kind::Std(Std::Ptr, args) => {
-                let inner = self.spelled(at.and_then(type_argument), pointee(args)?)?;
+                let inner = self.spelled(generics, at.and_then(type_argument), pointee(args)?)?;
                 Some(pointer_to(inner, at))
             }
+            // Where its one part is a pointer, an option is that pointer or
+            // null (`trust.layout`).
             Kind::Adt(id, args)
                 if Some(id) == self.resolved.world.lang_item("option")
-                    && let Some(inner) = pointee(args)
-                    && let Kind::Std(Std::Ptr, args) = sigs.interner.global_kind(inner) =>
+                    && let Some(held) = pointee(args)
+                    && let Part::One(ptr, held) =
+                        self.part(generics, at.and_then(type_argument), held)
+                    && let Kind::Std(Std::Ptr, _) = sigs.interner.global_kind(held) =>
             {
-                let ptr = at.and_then(type_argument);
-                let inner = self.spelled(ptr.and_then(type_argument), pointee(args)?)?;
-                Some(pointer_to(inner, ptr))
+                self.spelled(generics, ptr, held)
             }
             _ => self.c_type(ty),
         }
@@ -304,7 +355,8 @@ impl Writer<'_> {
             .map(|(_, c)| *c)
     }
 
-    /// The C type of a runtime type, as an abstract declarator.
+    /// The C type of a runtime type that is no pointer, as an abstract
+    /// declarator.
     fn c_type(&self, ty: Ty) -> Option<String> {
         let sigs = self.sigs;
         let kind = sigs.interner.global_kind(ty);
@@ -324,24 +376,11 @@ impl Writer<'_> {
             }
             .into(),
             Kind::Bool => "bool".into(),
-            Kind::Std(Std::Ptr, args) => self.pointer(sigs.interner.global_list(args))?,
-            Kind::Adt(id, args)
-                if Some(id) == self.resolved.world.lang_item("option")
-                    && let [inner] = sigs.interner.global_list(args)
-                    && let Kind::Std(Std::Ptr, args) = sigs.interner.global_kind(*inner) =>
-            {
-                self.pointer(sigs.interner.global_list(args))?
-            }
             Kind::Adt(id, args) if sigs.interner.global_list(args).is_empty() => {
                 format!("struct {}", self.imported_struct(id)?)
             }
             _ => return None,
         })
-    }
-
-    fn pointer(&self, args: &[Ty]) -> Option<String> {
-        let [pointee] = args else { return None };
-        Some(format!("{} *", self.c_type(*pointee)?))
     }
 
     /// The C tag of a struct declared in an import block.
@@ -378,45 +417,54 @@ impl Writer<'_> {
         };
         let mut slots = Vec::new();
         for (i, p) in f.params.iter().enumerate() {
-            if self
-                .sigs
-                .logical_value(self.sigs.interner.global_kind(p.ty))
-            {
-                continue;
-            }
-            if !self.slots(written(i), p.mode, p.ty, p.span, &mut slots) {
+            let slotted = match self.part(&f.generics, written(i), p.ty) {
+                Part::Nothing => continue,
+                Part::One(at, ty) => self.slots(&f.generics, at, p.mode, ty, p.span, &mut slots),
+                Part::Several => false,
+            };
+            if !slotted {
                 self.no_c_type(p.span);
                 return;
             }
         }
-        let ret = node
-            .child(K::Ret)
-            .and_then(|r| type_node(r).or_else(|| r.child(K::NamedRet).and_then(type_node)));
+        let ret = node.child(K::Ret).and_then(|r| {
+            let Some(named) = r.child(K::NamedRet) else {
+                return type_node(r);
+            };
+            // One named result is that result, not a tuple of it.
+            let mut results = named.children().filter(|c| c.kind() == K::Param);
+            match (results.next(), results.next()) {
+                (Some(one), None) => type_node(one),
+                _ => Some(named),
+            }
+        });
         let at = f.ret_span.unwrap_or(f.name_span);
-        let unit = matches!(self.sigs.interner.global_kind(f.ret),
-            Kind::Tuple(l) if self.sigs.interner.global_list(l).is_empty());
-        if unit && f.ret_mode == Mode::Val {
-            slots.push(Slot {
-                c: "void".into(),
-                span: at,
-                written: String::new(),
-                role: Role::Exact,
-            });
-        } else {
-            let params = slots.len();
-            if !self.slots(ret.map(unreferenced), f.ret_mode, f.ret, at, &mut slots) {
-                self.no_c_type(at);
-                return;
+        let params = slots.len();
+        let slotted = match self.part(&f.generics, ret.map(unreferenced), f.ret) {
+            Part::Nothing => {
+                slots.push(Slot {
+                    c: "void".into(),
+                    span: at,
+                    written: String::new(),
+                    role: Role::Exact,
+                });
+                true
             }
-            if slots.len() > params + 1 {
-                self.errors.push(Diagnostic::new(
-                    proverb_elab::codes::NOT_YET,
-                    "a C function cannot return a borrowed slice or text yet",
-                    at,
-                    "C has one result, and this is a pointer and a length",
-                ));
-                return;
-            }
+            Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
+            Part::Several => false,
+        };
+        if !slotted {
+            self.no_c_type(at);
+            return;
+        }
+        if slots.len() > params + 1 {
+            self.errors.push(Diagnostic::new(
+                proverb_elab::codes::NOT_YET,
+                "a C function cannot return a borrowed slice or text yet",
+                at,
+                "C has one result, and this is a pointer and a length",
+            ));
+            return;
         }
         let name = f.name.clone();
         self.line_out(&format!("#ifdef {name}"));
@@ -449,6 +497,7 @@ impl Writer<'_> {
     /// (`foreign.borrow`), added to `out`; false if it has no C type.
     fn slots(
         &self,
+        generics: &[Generic],
         at: Option<Node<'_>>,
         mode: Mode,
         ty: Ty,
@@ -473,7 +522,7 @@ impl Writer<'_> {
             role,
         };
         if mode == Mode::Val {
-            let Some(c) = self.spelled(at, ty) else {
+            let Some(c) = self.spelled(generics, at, ty) else {
                 return false;
             };
             out.push(slot(c, Role::Exact));
@@ -488,7 +537,7 @@ impl Writer<'_> {
                 (targets, true)
             }
             Kind::Slice(element) => {
-                let Some(c) = self.spelled(at.and_then(type_node), element) else {
+                let Some(c) = self.spelled(generics, at.and_then(type_node), element) else {
                     return false;
                 };
                 let mut targets = vec![c];
@@ -498,7 +547,7 @@ impl Writer<'_> {
                 (targets, true)
             }
             _ => {
-                let Some(c) = self.spelled(at, ty) else {
+                let Some(c) = self.spelled(generics, at, ty) else {
                     return false;
                 };
                 (vec![c, "void".into()], false)
@@ -538,7 +587,7 @@ impl Writer<'_> {
             let at = (written.len() == adt.fields.len())
                 .then(|| type_node(written[i]))
                 .flatten();
-            match self.spelled(at, f.ty) {
+            match self.spelled(&adt.generics, at, f.ty) {
                 Some(c) => fields.push((f, c)),
                 None => {
                     self.no_c_type(f.span);

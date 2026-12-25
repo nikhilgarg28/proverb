@@ -1,0 +1,82 @@
+def flip_model: @2eb51e6f := @bd157f12
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Flip { a: Nat, b: Nat }
+
+#[plain]
+struct Holds2 { p: (Flip, bool), d: bool }
+
+#[plain]
+struct Through { w: Flag::Out<Pair>, d: bool }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = Flip;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn seen<T>(x: &T) -> (result: val bool; pf: Eq.{1} T::model (T::model_of x) (T::model_of x)) {
+    return (true; Eq.refl.{1} T::model (T::model_of x))
+}
+
+fn main(p: &Through) -> (result: val bool; pf: Eq.{1} ThroughM (ThroughM.mk (PairM.mk p.w.b p.w.a) p.d) (ThroughM.mk (PairM.mk p.w.b p.w.a) p.d)) {
+    var r: bool;
+    r := seen<Through>(&p) -> (h);
+    return (copy r; h)
+}
+
+@8a9858d5 := fun _: Nat => (_: Eq.{1} Nat 5476477296 5476477296) -> PUnit.{1}
+@0efaa0c9 := PSigma.{1, 1} Nat @8a9858d5
+@654e45b0 := fun _: Nat => @0efaa0c9
+@7596170e := PSigma.{1, 1} Nat @654e45b0
+@2eb51e6f := (_: @7596170e) -> PairM
+@44a04404 := PSigma.snd.{1, 1} Nat @654e45b0 #0
+@4cf5a7b9 := PSigma.fst.{1, 1} Nat @8a9858d5 @44a04404
+@c24cb70e := PSigma.fst.{1, 1} Nat @654e45b0 #0
+@0ccf9dcf := PairM.mk @4cf5a7b9 @c24cb70e
+@bd157f12 := fun _: @7596170e => @0ccf9dcf

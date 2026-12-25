@@ -224,6 +224,8 @@ kinds! {
         Bound,
         DeriveArgs,
         DeriveArg,
+        // `align(e)` in `#[repr(align(e))]`
+        ReprAlign,
         WhereClause,
         WherePred,
         Params,

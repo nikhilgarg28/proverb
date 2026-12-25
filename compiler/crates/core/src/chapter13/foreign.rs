@@ -132,7 +132,11 @@ pub(super) fn check(st: &mut Store, p: &Program, functions: &Functions) -> Chk<(
     }
     for (name, body) in functions.named_bodies() {
         let mut all = true;
-        super::any::stmt_tys(body, &mut |t| all &= foreign.sized(t));
+        super::consts::written(body, &mut |w| {
+            if let super::consts::Written::Ty(t) = w {
+                all &= foreign.sized(t);
+            }
+        });
         ok(name, all)?;
     }
     Ok(())

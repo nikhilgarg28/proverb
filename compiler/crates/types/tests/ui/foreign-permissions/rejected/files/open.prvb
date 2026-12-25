@@ -1,0 +1,10 @@
+// The module that declares `Open`, which alone says when one appears.
+#[derive(Phantom, !Discard)]
+pub struct Open { _seal: () }
+
+pub struct Seen { pub count: u32 }
+
+import c "files.h" {
+    trusted "files_open: opens a file"
+    fn files_open() -> Open;
+}

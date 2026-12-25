@@ -162,7 +162,11 @@ fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
         let (ty, x) = (f.locals[a.local.0].ty, local(a));
         match (a.mode, &p.types[ty.0]) {
             (Mode::Value, _) if p.zero_sized(ty) => (),
-            (Mode::Value, _) => out.push((c_type(ty), x)),
+            // C sees one part of a value (`Program::c_value`)
+            (Mode::Value, _) => {
+                let (path, seen) = p.c_value(ty);
+                out.push((c_type(seen), within(p, x, ty, &path)));
+            }
             // a slice is its address and its length (`foreign.borrow`)
             (mode, Type::Slice(element)) => {
                 let shared = if mode == Mode::Mutable { "" } else { "const " };
@@ -178,8 +182,8 @@ fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
     }
     out
 }
-/// The C prototype of an imported function.
-pub(super) fn imported(p: &Program, f: &Function, symbol: &str) -> String {
+/// The C prototype of an imported function, called `name`.
+pub(super) fn imported(p: &Program, f: &Function, name: &str) -> String {
     let params: Vec<_> = import_parameters(p, f)
         .into_iter()
         .map(|(c, _)| c)
@@ -189,7 +193,7 @@ pub(super) fn imported(p: &Program, f: &Function, symbol: &str) -> String {
     } else {
         params.join(", ")
     };
-    format!("{} {symbol}({params})", c_type(f.result))
+    format!("{} {name}({params})", c_type(p.c_value(f.result).1))
 }
 /// The arguments of the call to an imported function.
 pub(super) fn passed(p: &Program, f: &Function) -> String {
