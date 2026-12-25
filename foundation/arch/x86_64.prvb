@@ -3,8 +3,6 @@
 // A register is an ordinary value of a union that says whether it holds
 // something. `Set` and `Unset` do not exist at run time.
 
-use foundation::arch::num;
-
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
     pub struct Rax {}

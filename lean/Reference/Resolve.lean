@@ -537,6 +537,34 @@ def ownArgumentSpaces (w : World) (fi container : Nat) (name : String) : Option 
 
 end World
 
+/-! ## The names of asm code (`asm.arch`, `asm.reg`) -/
+
+def asmArches : List String := ["x86_64", "aarch64"]
+
+def numbered (letters : String) (from_ count : Nat) : List String :=
+  (List.range count).map fun i => letters ++ toString (from_ + i)
+
+/-- The registers that have a name in asm code, and `flags`, the place of
+the flags. -/
+def registers : String → List String
+  | "x86_64" =>
+    ["flags", "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp"]
+      ++ numbered "r" 8 8 ++ numbered "xmm" 0 32 ++ numbered "k" 0 8
+  | "aarch64" =>
+    -- without `x18`, which platforms reserve
+    "flags" :: numbered "x" 0 18 ++ numbered "x" 19 12 ++ numbered "v" 0 32
+  | _ => []
+
+def stackPointers : String → List String
+  | "x86_64" => ["rsp", "esp"]
+  | "aarch64" => ["sp", "wsp"]
+  | _ => []
+
+/-- A name that reads as a register and is none for this architecture. -/
+def noRegisterHere (arch name : String) : Bool :=
+  !(registers arch).contains name &&
+    ((stackPointers arch).contains name || asmArches.any fun a => (registers a).contains name)
+
 /-! ## Walking a file -/
 
 structure Ctx where
@@ -574,6 +602,11 @@ structure St where
   from where the condition began (`logic.facts.flow.named`) -/
   condNames : Array String := #[]
   condStart : Option Nat := none
+  /-- the architecture of the asm code being read (`asm.reg`) -/
+  asmCode : Option String := none
+  /-- the architecture of the block whose inputs are being read
+  (`asm.input`) -/
+  asmInput : Option String := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -752,6 +785,22 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   if let some (_, d) := (← get).imports.find? (fun (nm, d) => nm == name && match d with | .module _ => true | _ => false) then return some d
   return none
 
+/-- What a name means by the rules of asm code alone, where nothing in scope
+has it: `Set` and `Unset`, whose union types say, and the errors for a name
+that is a register somewhere else. -/
+def asmName (name : String) (tok : Nat) (ty : Bool) : M (Option Def) := do
+  if ty then return none
+  let st ← get
+  if st.asmCode.isNone && st.asmInput.isNone then return none
+  if (← lookup name tok (quiet := true)).isSome then return none
+  if st.asmCode.isSome && (name == "Set" || name == "Unset") then return some .member
+  let bad := st.asmCode.any (noRegisterHere · name) ||
+    st.asmInput.any (fun a => (registers a).contains name)
+  if bad then
+    report "P0100" tok
+    return some .unresolved
+  return none
+
 /-- A later name of a path: a member of what the name before it refers to. -/
 def memberOf (prev : Def) (name : String) (tok : Nat) (ty : Bool := false) : M Def := do
   let c ← read
@@ -801,6 +850,7 @@ def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M 
             -- reported at each use, not once in the file
             report "P0100" tok
             pure Def.unresolved
+        else if let some d ← asmName name tok (ty || segs.size > 1) then pure d
         else do
           let candidate ← lookup name tok (quiet := true)
           if segs.size > 1 && candidate.any (proposition (← read).w) then
@@ -899,6 +949,29 @@ def probe (segs : Array Nat) (ty : Bool) : M Def := do
   let d ← path segs ty
   set saved
   return d
+
+/-- The architecture a block names, if this build has its module
+(`asm.arch`). -/
+def asmArch (name : String) (tok : Nat) : M (Option String) := do
+  let w := (← read).w
+  let built := (w.foundation.map (w.roots[·]!)).any fun root =>
+    (w.modules[root]!.children.find? (·.1 == "arch")).any fun (_, m) =>
+      w.modules[m]!.children.any (·.1 == name)
+  if asmArches.contains name && built then return some name
+  report "P0100" tok
+  return none
+
+/-- The names of registers that stand alone as an expression in asm code, in
+the order written. -/
+def registerMentions (f : SFile) (body : Nat) (arch : String) : Array (String × Nat) := Id.run do
+  let mut out := #[]
+  for i in [body:f.elems[body]!.next] do
+    if f.kind i == "PathExpr" then
+      let segs := (f.children i).filter (f.kind · == "PathSeg")
+      if segs.size == 1 then
+        if let some tok := f.child segs[0]! "Ident" then
+          if (registers arch).contains (f.text tok) then out := out.push (f.text tok, tok)
+  return out
 
 mutual
 
@@ -1678,12 +1751,41 @@ partial def visit (n : Nat) : M Unit := do
       for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AsmExpr" =>
-    -- the names in the braces are registers and instructions, which are not
-    -- resolved yet; the inputs are ordinary code. The compiler's P0300 for
-    -- the block is a limit of the compiler and no rule, so it is not modelled.
-    if let some inputs := f.child n "AsmInputs" then
-      for i in f.nodes inputs do
-        for c in f.nodes i do visit c
+    -- The compiler's P0300 for the block is a limit of the compiler and no
+    -- rule, so it is not modelled.
+    let named := f.child n "Ident"
+    let arch ← match named with
+      | none => pure none
+      | some tok => asmArch (f.text tok) tok
+    let inputs := match f.child n "AsmInputs" with
+      | some l => (f.nodes l).filter (f.kind · == "AsmInput")
+      | none => #[]
+    let outer ← get
+    modify fun s => { s with asmInput := arch }
+    for i in inputs do
+      for c in f.nodes i do visit c
+    modify fun s => { s with asmInput := outer.asmInput }
+    if let some arch := arch then
+      push
+      let mut seen : Array String := #[]
+      for i in inputs do
+        if let some tok := f.child i "Ident" then
+          let name := f.text tok
+          if seen.contains name then report "P0101" tok
+          else if name != "flags" && (registers arch).contains name then
+            seen := seen.push name
+            declare name (.loc tok "register")
+          else report "P0100" tok
+      if let some body := f.child n "Block" then
+        for (name, tok) in registerMentions f body arch do
+          if !seen.contains name then
+            seen := seen.push name
+            if (← lookup name tok (quiet := true)).isSome then report "P0101" tok
+            declare name (.loc tok "register")
+        modify fun s => { s with asmCode := some arch }
+        visit body
+        modify fun s => { s with asmCode := outer.asmCode }
+      pop
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then

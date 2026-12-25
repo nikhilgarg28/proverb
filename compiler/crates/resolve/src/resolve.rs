@@ -3860,7 +3860,7 @@ impl<'w> R<'w> {
         }
         if let Some(body) = n.child(Kind::Block) {
             self.register_names(arch, scope, body);
-            let outside = std::mem::replace(&mut self.asm_code, Some(arch));
+            let outside = self.asm_code.replace(arch);
             self.walk(body);
             self.asm_code = outside;
         }
@@ -4004,6 +4004,8 @@ impl<'w> R<'w> {
         let text = self.text(name);
         let message = if arch.is_stack_pointer(text) {
             "asm code cannot use the stack pointer".to_owned()
+        } else if arch.is_register(text) {
+            return false;
         } else if let Some(other) = asm::ARCHES.iter().find(|a| a.is_register(text)) {
             format!(
                 "`{text}` is a register of {}, and this code is for {}",

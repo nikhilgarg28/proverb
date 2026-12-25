@@ -553,6 +553,17 @@ fn comparison_macro_follows_a_renamed_language_item() {
             )],
         },
     );
+    // the library below `std`, which uses names of the real one
+    sources.insert(
+        0,
+        PackageSource {
+            layout: Default::default(),
+            name: "foundation".into(),
+            standard: true,
+            shown_under: String::new(),
+            files: vec![("lib.prvb".into(), String::new())],
+        },
+    );
     let resolved = resolve(sources);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let file = resolved

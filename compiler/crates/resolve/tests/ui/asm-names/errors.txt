@@ -1,0 +1,175 @@
+error[P0100]: no architecture is named `sparc64`; asm code can be written for x86_64 and aarch64
+ --> app/main.prvb:4:9
+  |
+4 |     asm sparc64 [rax = x] { mov(&mut rax, 1); rax.get() }
+  |         ^^^^^^^ not an architecture
+
+error[P0100]: this code is for aarch64, and this build is for x86_64
+ --> app/main.prvb:8:9
+  |
+8 |     asm aarch64 [x0 = x] { missing(x0); x0.get() }
+  |         ^^^^^^^ for another architecture
+help: put it under `#[cfg(target_arch = "aarch64")]`, or in a branch of `if cfg!(target_arch = "aarch64")`
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:12:5
+   |
+12 |     asm x86_64 [x0 = x] { mov(&mut rax, x1); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0100]: `x0` is a register of aarch64, and this code is for x86_64
+  --> app/main.prvb:12:17
+   |
+12 |     asm x86_64 [x0 = x] { mov(&mut rax, x1); }
+   |                 ^^ not a register here
+
+error[P0100]: `x1` is a register of aarch64, and this code is for x86_64
+  --> app/main.prvb:12:41
+   |
+12 |     asm x86_64 [x0 = x] { mov(&mut rax, x1); }
+   |                                         ^^ not a register here
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:16:5
+   |
+16 |     asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0100]: `eax` is not a register that a block can start with
+  --> app/main.prvb:16:17
+   |
+16 |     asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+   |                 ^^^ not a register
+   |
+   = an input names a general register or a vector register
+
+error[P0100]: `flags` is not a register that a block can start with
+  --> app/main.prvb:16:26
+   |
+16 |     asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+   |                          ^^^^^ not a register
+   |
+   = an input names a general register or a vector register
+
+error[P0100]: asm code cannot use the stack pointer
+  --> app/main.prvb:16:37
+   |
+16 |     asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+   |                                     ^^^ not a register here
+
+error[P0100]: asm code cannot use the stack pointer
+  --> app/main.prvb:16:62
+   |
+16 |     asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+   |                                                              ^^^ not a register here
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:20:5
+   |
+20 |     asm x86_64 [rax = x, rax = x] { mov(&mut rax, 1); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0101]: `rax` is an input already
+  --> app/main.prvb:20:26
+   |
+20 |     asm x86_64 [rax = x, rax = x] { mov(&mut rax, 1); }
+   |                 --- the first
+   |                          ^^^ a second value for one register
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:24:5
+   |
+24 |     asm x86_64 [rax = x + rcx] { mov(&mut rcx, 1); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0100]: `rcx` is no variable here: an input is computed before the block starts. In the block, `mov(&mut rax, rcx)` copies a register
+  --> app/main.prvb:24:27
+   |
+24 |     asm x86_64 [rax = x + rcx] { mov(&mut rcx, 1); }
+   |                           ^^^ no register has a name here
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:29:5
+   |
+29 |     asm x86_64 [r8 = r8] { mov(&mut rcx, rax); mov(&mut rcx, rdx); rcx.get() }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0101]: `rax` is a register here, and also a parameter of `taken`: rename the parameter
+  --> app/main.prvb:29:42
+   |
+27 | fn taken(rax: u64, r8: u64) -> u64 {
+   |          --- the parameter
+...
+29 |     asm x86_64 [r8 = r8] { mov(&mut rcx, rax); mov(&mut rcx, rdx); rcx.get() }
+   |                                          ^^^ which one is meant is not clear
+
+error[P0101]: `rdx` is a register here, and also a local in scope: rename the local
+  --> app/main.prvb:29:62
+   |
+28 |     let rdx = r8;
+   |         --- the local
+29 |     asm x86_64 [r8 = r8] { mov(&mut rcx, rax); mov(&mut rcx, rdx); rcx.get() }
+   |                                                              ^^^ which one is meant is not clear
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:35:5
+   |
+35 |     asm x86_64 { mov(&mut rbx, 1); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0101]: `rbx` is a register here, and also an item in scope: rename the item
+  --> app/main.prvb:35:27
+   |
+35 |     asm x86_64 { mov(&mut rbx, 1); }
+   |                           ^^^ which one is meant is not clear
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:39:5
+   |
+39 |     asm x86_64 [rax = x] { mov(&mut rcx, rax); prove!(rcx === Set(x)); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0100]: nothing named `rcx` is in scope
+  --> app/main.prvb:40:5
+   |
+39 |     asm x86_64 [rax = x] { mov(&mut rcx, rax); prove!(rcx === Set(x)); }
+   |                                     --- a register `rcx` is declared here, and its scope has ended
+40 |     rcx
+   |     ^^^ not found
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:44:5
+   |
+44 |     asm x86_64 [rax = x] { add(&mut rax, 1); flags.carry.get(); rax.get() }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+
+error[P0100]: nothing named `add` is in scope
+  --> app/main.prvb:44:28
+   |
+44 |     asm x86_64 [rax = x] { add(&mut rax, 1); flags.carry.get(); rax.get() }
+   |                            ^^^ not found
+
+error[P0300]: `asm` blocks are not supported yet
+  --> app/main.prvb:48:5
+   |
+48 |     asm x86_64 [r9 = rax] { adc(&mut r9, 1); }
+   |     ^^^ the compiler reads this block and cannot compile it yet
+   |
+   = only its syntax and its names have been checked
+

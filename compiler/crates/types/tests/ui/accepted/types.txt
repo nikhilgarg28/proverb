@@ -1,3 +1,5 @@
+foundation/arch/mod.prvb:
+  6:18 b: bool
 std/logical.prvb:
   29:20 a: Nat
   29:28 b: Nat

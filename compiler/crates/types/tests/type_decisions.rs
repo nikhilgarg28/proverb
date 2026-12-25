@@ -6,6 +6,18 @@ fn errors(text: &str) -> String {
     assert_eq!(r.errors(), 0, "{}", r.render());
     check(&r, 1).render(&r)
 }
+/// A `foundation` that declares nothing, for a test whose `std` lacks the
+/// names that the real one uses.
+fn no_foundation() -> PackageSource {
+    PackageSource {
+        layout: Default::default(),
+        name: "foundation".into(),
+        standard: true,
+        shown_under: String::new(),
+        files: vec![("lib.prvb".into(), String::new())],
+    }
+}
+
 #[test]
 fn components_and_declaration_identity_control_comparisons() {
     assert!(errors("fn f(a: [bool; 0], b: [bool; 0]) -> bool { a < b }").is_empty());
@@ -392,7 +404,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         ],
     };
     for (payload, allowed) in [("Token", true), ("bool", false)] {
-        let mut sources = vec![library.clone()];
+        let mut sources = vec![no_foundation(), library.clone()];
         sources.extend(PackageSource::from_example(&format!(
             "use std::cmp::Allowed;
              use std::option::Option;

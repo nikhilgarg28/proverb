@@ -1,0 +1,50 @@
+use foundation::arch::x86_64::{adc, mov};
+
+fn unknown_architecture(x: u64) -> u64 {
+    asm sparc64 [rax = x] { mov(&mut rax, 1); rax.get() }
+}
+
+fn other_architecture(x: u64) -> u64 {
+    asm aarch64 [x0 = x] { missing(x0); x0.get() }
+}
+
+fn other_register(x: u64) {
+    asm x86_64 [x0 = x] { mov(&mut rax, x1); }
+}
+
+fn no_such_register(x: u64) {
+    asm x86_64 [eax = x, flags = x, rsp = x] { mov(&mut rax, rsp); }
+}
+
+fn twice(x: u64) {
+    asm x86_64 [rax = x, rax = x] { mov(&mut rax, 1); }
+}
+
+fn register_in_an_input(x: u64) {
+    asm x86_64 [rax = x + rcx] { mov(&mut rcx, 1); }
+}
+
+fn taken(rax: u64, r8: u64) -> u64 {
+    let rdx = r8;
+    asm x86_64 [r8 = r8] { mov(&mut rcx, rax); mov(&mut rcx, rdx); rcx.get() }
+}
+
+fn rbx() {}
+
+fn taken_by_an_item() {
+    asm x86_64 { mov(&mut rbx, 1); }
+}
+
+fn names_end_with_the_block(x: u64) -> u64 {
+    asm x86_64 [rax = x] { mov(&mut rcx, rax); prove!(rcx === Set(x)); }
+    rcx
+}
+
+fn not_an_instruction_in_scope(x: u64) -> u64 {
+    asm x86_64 [rax = x] { add(&mut rax, 1); flags.carry.get(); rax.get() }
+}
+
+fn a_plain_name_outside(rax: u64) -> u64 {
+    asm x86_64 [r9 = rax] { adc(&mut r9, 1); }
+    rax
+}
