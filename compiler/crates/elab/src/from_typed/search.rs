@@ -3163,7 +3163,8 @@ fn models_step(
         .filter(|(x, _)| !outer.iter().any(|(y, _)| x == y))
         .map(|(x, _)| mk::var(st, x))
         .collect();
-    let added = models_of_equations(k, st, l, goal, &known, &new);
+    let mut added = models_of_equations(k, st, l, goal, &known, &new);
+    added.extend(field_reads_of_equations(k, st, l, goal, &known, &new));
     with_facts(st, l, MODELS, added, |st, wider| {
         solve_reporting(k, st, wider, a, true, None, &mut None)
             .or_else(|| side_left(k, st, wider, goal, Sides::Far))
@@ -5653,6 +5654,263 @@ fn record_fields_of_equations(
         }
     }
     out
+}
+
+/// A side of an equation between values of one struct.
+struct StructSide {
+    value: Tm,
+    /// `value` with a model function at its head applied.
+    applied: Tm,
+    /// The place or value whose model the side is, with its fields' names.
+    model_of: Option<(Tm, Vec<String>)>,
+}
+
+impl StructSide {
+    /// `value`, of the model type `model`.
+    fn of(st: &mut Store, l: &[(String, c::LogicalTy)], value: Tm, model: &str) -> StructSide {
+        let applied = beta_head(st, value);
+        let model_of = if let View::Model { t: inner, .. } = st.tm_view(applied)
+            && let Some(s) = place_shape(st, l, inner)
+            && let ShapeView::Record { name, fields } = st.shape_view(s)
+            && model.strip_suffix(".model") == Some(st.name(name))
+        {
+            let fields = mk::parts_named(st, fields);
+            Some((
+                inner,
+                fields.into_iter().map(|(f, _)| f.to_string()).collect(),
+            ))
+        } else {
+            None
+        };
+        StructSide {
+            value,
+            applied,
+            model_of,
+        }
+    }
+
+    /// The field `f` takes from the side, as the facts state it: of a place,
+    /// its own field.
+    fn field(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        f: Tm,
+    ) -> Tm {
+        let read = mk::app(st, f, self.value);
+        let mut read = reduce_head(k, st, l, read).unwrap_or(read);
+        let Some((inner, fields)) = &self.model_of else {
+            return read;
+        };
+        for name in fields {
+            let field = mk::field(st, *inner, name);
+            if let Some(as_read) = k.as_read(st, l, &field)
+                && let Some(written) = rewrite_term(st, read, as_read, field)
+            {
+                read = written;
+            }
+        }
+        read
+    }
+}
+
+/// The equations of the fields that the goal or a fact reads of a side of an
+/// equation in scope between two values of one struct: `x.f = y.f` from
+/// `x = y`, where `x.f` or `y.f` occurs. Such a side may be unknown, as what
+/// an accessor's contract says its place holds, where [`injections_of`]
+/// needs both written out. A field that nothing reads adds no fact.
+fn field_reads_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    known: &Facts,
+    new: &[Tm],
+) -> Vec<(Tm, Tm)> {
+    let mut equations = vec![];
+    for &(h, b) in known {
+        if !new.iter().any(|&x| occurs(st, x, h)) {
+            continue;
+        }
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let Some(model) = head_const(st, ty).map(str::to_string) else {
+            continue;
+        };
+        let of = k.inductives().find(|i| i.name == model);
+        if x == y || of.is_none_or(|i| i.ctors.len() != 1) {
+            continue;
+        }
+        let sides = [x, y].map(|side| StructSide::of(st, l, side, &model));
+        equations.push((h, ty, sides, vec![]));
+    }
+    if equations.is_empty() {
+        return vec![];
+    }
+    // what reads each: the function from the struct to the field
+    let scope: Vec<Tm> = known.iter().map(|&(_, t)| t).chain([goal]).collect();
+    let mut of_places = vec![];
+    each_of(st, &scope, value_parts, &mut |u| {
+        match st.tm_view(u) {
+            View::App { f, a } if field_type_read(st, f).is_some() => {
+                for (_, _, sides, reads) in &mut equations {
+                    if sides
+                        .iter()
+                        .any(|side| a == side.value || a == side.applied)
+                    {
+                        reads.push(f);
+                    }
+                }
+            }
+            View::Field { t, f } => of_places.push((t, st.name(f).to_string())),
+            _ => {}
+        }
+        false
+    });
+    for (_, ty, [x, y], reads) in &mut equations {
+        for (at, name) in &of_places {
+            let position = [&*x, &*y].into_iter().find_map(|side| {
+                let (inner, fields) = side.model_of.as_ref()?;
+                let i = fields.iter().position(|f| f == name)?;
+                (inner == at).then_some((i, fields.len()))
+            });
+            if let Some((i, n)) = position
+                && let Some(f) = field_reader(k, st, *ty, i, n)
+            {
+                reads.push(f);
+            }
+        }
+    }
+    // A field read of one side is read of the other, which another equation
+    // may take further: what an object held before two calls, between them
+    // and after them.
+    let mut read_of: FxMap<Tm, Vec<Tm>> = FxMap::default();
+    loop {
+        let mut grew = false;
+        for (_, _, sides, reads) in &mut equations {
+            let values = [sides[0].applied, sides[1].applied];
+            for of in values {
+                add_new(reads, read_of.get(&of).map_or(&[][..], |fs| fs));
+            }
+            for of in values {
+                grew |= add_new(read_of.entry(of).or_default(), reads);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let mut out = vec![];
+    for (h, ty, [x, y], _) in equations {
+        for f in read_of[&x.applied].clone() {
+            let Some(fty) = field_type_read(st, f) else {
+                continue;
+            };
+            let at_x = mk::app(st, f, x.value);
+            let value = mk::bound(st, 1);
+            let read = mk::app(st, f, value);
+            let body = tm!(st, ["Eq" @[1] fty at_x read]);
+            let refl = tm!(st, ["Eq.refl" @[1] fty at_x]);
+            let proof = Along::new(ty, x.value, y.value, h).forward(st, body, refl);
+            let [a, b] = [&x, &y].map(|side| side.field(k, st, l, f));
+            if a != b {
+                out.push((proof, tm!(st, ["Eq" @[1] fty a b])));
+            }
+        }
+    }
+    out
+}
+
+/// Adds to `all` those of `more` it lacks, in order; whether there were any.
+fn add_new(all: &mut Vec<Tm>, more: &[Tm]) -> bool {
+    let had = all.len();
+    for t in more {
+        if !all.contains(t) {
+            all.push(*t);
+        }
+    }
+    all.len() > had
+}
+
+/// The shape of `t`, a variable or a field of one.
+fn place_shape(st: &Store, l: &[(String, c::LogicalTy)], t: Tm) -> Option<c::Shape> {
+    match st.tm_view(t) {
+        View::Var { x } => {
+            let x = st.name(x);
+            let (_, ty) = l.iter().rev().find(|(y, _)| y == x)?;
+            match ty {
+                c::LogicalTy::Snap { s } => Some(*s),
+                _ => None,
+            }
+        }
+        View::Field { t, f } => {
+            let of = place_shape(st, l, t)?;
+            let ShapeView::Record { fields, .. } = st.shape_view(of) else {
+                return None;
+            };
+            let f = st.name(f);
+            let fields = mk::parts_named(st, fields);
+            let (_, s) = fields.into_iter().find(|(name, _)| *name == f)?;
+            Some(s)
+        }
+        _ => None,
+    }
+}
+
+/// The function that takes a value of the struct type `ty`, of `n` fields, to
+/// its field `i`, as elaboration writes a field read (`project_field`).
+/// `None` where the type of a field names another.
+fn field_reader(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    ty: Tm,
+    i: usize,
+    n: usize,
+) -> Option<Tm> {
+    let (name, _, args) = spine(st, ty)?;
+    let ind = k.inductives().find(|ind| ind.name == name)?;
+    let value = CtorValue {
+        ind,
+        ctor: 0,
+        params: args.clone(),
+        fields: vec![],
+        written: None,
+    };
+    let (fields, _) = value.telescope(st, 0)?;
+    if fields.len() != n || fields.iter().any(|f| has_loose(st, *f)) {
+        return None;
+    }
+    let motive = mk::lam(st, ty, fields[i]);
+    let mut case = mk::bound(st, (n - 1 - i) as u32);
+    for f in fields.iter().rev() {
+        case = mk::lam(st, *f, case);
+    }
+    let rec = mk::c(st, &format!("{}.rec", ind.name), &[1]);
+    Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
+}
+
+/// The type of the field that `f` takes a struct to, where `f` is the
+/// struct's recursor whose one case is that field, and the type names no
+/// other field.
+fn field_type_read(st: &Store, f: Tm) -> Option<Tm> {
+    let (name, levels, args) = spine(st, f)?;
+    let [.., motive, case] = args[..] else {
+        return None;
+    };
+    if !name.ends_with(".rec") || levels != [1] || has_loose(st, f) {
+        return None;
+    }
+    let View::Lam { body: ty, .. } = st.tm_view(motive) else {
+        return None;
+    };
+    let (mut case, mut fields) = (case, 0);
+    while let View::Lam { body, .. } = st.tm_view(case) {
+        (case, fields) = (body, fields + 1);
+    }
+    let field = matches!(st.tm_view(case), View::Bound { i } if i < fields);
+    (field && !has_loose(st, ty)).then_some(ty)
 }
 
 /// `False` from a fact that is a closed comparison its decider refutes,
