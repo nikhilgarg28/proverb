@@ -205,7 +205,7 @@ when it is out of date.
 | [The definitions and lemmas a strategy may use are named at the proof, with `names!`, and not inside a strategy](names-are-given-at-the-proof.md) | 2026-12-23 06:43Z | `logic.strategy.names` (RFC 0101, S5) | — |
 | [Built-in Nat `^`; `std::class` → `std::marker` (the Nat `^` part superseded by [D40](no-power-operator-std-pow.md))](nat-caret-and-std-marker-rename.md) | 2026-12-09 20:52Z | std | D37 |
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
-| [`needs` and `gives` are sugar for a longer parameter and result list; their entries must be `Fungible` and are ordinary parameters and results in every other regard](needs-gives-are-sugar.md) | 2026-12-25 07:03Z | `fn.contract.entries`, and every rule about an entry of `needs` or `gives` | — |
+| [`needs` and `gives` are sugar for a longer parameter and result list; their entries must be `Fungible`, and the language treats them consistently with parameters and results in every other regard](needs-gives-are-sugar.md) | 2026-12-25 07:03Z | `fn.contract.entries`, and every rule about an entry of `needs` or `gives` | — |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |
 | [Mutually recursive propositions are rejected for now, as mutually recursive logical types are](no-mutual-propositions-yet.md) | 2026-12-13 04:23Z | logic.prop.decl.mutual | — |
 | [No `#[open]` attribute](no-open-attribute.md) | 2026-12-09 | ch22 | D32 |
