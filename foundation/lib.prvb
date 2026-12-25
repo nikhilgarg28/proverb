@@ -3,3 +3,6 @@
 // `foundation` (RFC 0082) is the crate below `std`: the machine model's
 // typed memory, Corps, places and pointer access. `std` depends on it;
 // it depends on nothing.
+
+// What asm code is made of (RFC 0121 `asm.arch`).
+pub mod arch;

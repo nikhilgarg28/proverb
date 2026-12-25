@@ -1,0 +1,10 @@
+// What asm code is made of (RFC 0121 `asm.arch`): one module for each
+// architecture, with its registers and its instructions, and here what does
+// not depend on the architecture.
+
+// 1 for `true` and 0 for `false`, for contracts that count with a flag.
+pub logic fn num(b: bool) -> Nat {
+    if b { 1 } else { 0 }
+}
+
+pub mod x86_64;
