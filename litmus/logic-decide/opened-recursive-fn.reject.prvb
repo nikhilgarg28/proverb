@@ -1,0 +1,14 @@
+//~ question: Does opening a recursive decidable fn in a strategy open it one step only?
+//~ spec: logic.decide.fn, logic.decide.known
+
+use std::proof::Goal;
+
+#[decidable]
+#[decreases(n)]
+logic fn odd(n: Nat) -> Prop { if decide!(n < 2) { n === 1 } else { odd(n - 2) } }
+
+logic fn down(n: Nat, h: @(n > 3), o: @(odd(n - 4))) -> @(decide!(odd(n)) === true) {
+    prove!(_) by |g: Goal| g.open(names!(odd)).check() //~ error[P0312]: the strategy found no proof
+}
+
+fn main() {}

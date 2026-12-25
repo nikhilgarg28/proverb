@@ -16,6 +16,46 @@ pub(super) fn prop(st: &mut proverb_store::terms::Store, t: &c::TmTree) -> c::Lo
     super::search::prop(c::tree::id(st, t))
 }
 
+/// The constant `name`, of no level.
+pub(super) fn konst(name: &str) -> c::TmTree {
+    c::tree::c(name, &[])
+}
+
+/// `true` or `false`.
+pub(super) fn bool_const(b: bool) -> c::TmTree {
+    konst(if b { "Bool.true" } else { "Bool.false" })
+}
+
+/// A decider at its arguments ([`super::deciders`]).
+pub(super) struct Decider<'t> {
+    name: &'t str,
+    args: Vec<&'t c::TmTree>,
+}
+
+impl<'t> Decider<'t> {
+    /// The call `d` of a decider.
+    pub fn call(d: &'t c::TmTree) -> Option<Self> {
+        let (name, _, args) = spine(d)?;
+        Some(Self { name, args })
+    }
+
+    /// The proposition it decides, from `h : d === true`.
+    pub fn sound(&self, h: c::TmTree) -> c::TmTree {
+        self.lemma("sound", h)
+    }
+
+    /// The negation of that proposition, from `h : d === false`.
+    pub fn refute(&self, h: c::TmTree) -> c::TmTree {
+        self.lemma("refute", h)
+    }
+
+    fn lemma(&self, which: &str, premise: c::TmTree) -> c::TmTree {
+        let args = self.args.iter().map(|a| (*a).clone());
+        let lemma = konst(&format!("{}.{which}", self.name));
+        apps(lemma, args.chain([premise]))
+    }
+}
+
 /// `(fun x => b) a ..` with its head redexes reduced.
 pub(super) fn beta_head(t: c::TmTree) -> c::TmTree {
     let mut t = t;

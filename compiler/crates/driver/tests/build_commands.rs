@@ -9762,9 +9762,9 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        // The tests are functions too, and are followed after the others.
+        // The library has no function of its own. Its tests are functions too.
         assert_eq!(counts.len(), 2, "{log}");
-        assert!(counts.iter().all(|&(_, followed)| followed > 0), "{log}");
+        assert!(counts[0].1 == 0 && counts[1].1 > 0, "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
@@ -11680,6 +11680,59 @@ fn strategies_read_the_fields_of_values() {
         for part in says.iter().chain(&["P0312"]) {
             assert!(errors.contains(part), "{part}: {errors}");
         }
+    }
+}
+
+/// The steps of a strategy write out the model of a run-time value, for an
+/// enum by a test of each variant. The proof that they find names it again:
+/// written out in every place, it made Core several times larger.
+#[test]
+fn a_strategys_proof_names_the_models_of_values() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::logical::ModelOf;
+use std::proof::Goal;
+
+#[derive(Copy)]
+struct Span { from: u32, to: u32 }
+
+#[derive(Copy)]
+enum Item { Gap, At(u32) }
+
+logic fn start(s: ModelOf<Span>) -> Nat {
+    s.from
+}
+
+logic fn place(i: ModelOf<Item>) -> Nat {
+    match i { Item::Gap => 0, Item::At(n) => n }
+}
+
+fn read(s: Span, i: Item) -> ()
+gives(@(start(s) === s.from), @(place(i) === unfold!(place(i))))
+{
+    let _a: @(start(s) === s.from) = prove!(_) by |g: Goal| g.open(names!(start)).check();
+    let _b: @(place(i) === unfold!(place(i))) =
+        prove!(_) by |g: Goal| g.open(names!(place)).check();
+}
+
+fn main() {}
+"#,
+    );
+    let out = success(w.run(&["elab", "--core", "main.prvb"]));
+    let core: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bodies = core["program"]["bodies"].to_string();
+    // what the steps opened, and the values it is about
+    for name in [
+        "$unfold equation main::place",
+        "Item.model.rec",
+        "\"model\"",
+    ] {
+        assert!(bodies.contains(name), "{name}: {bodies}");
+    }
+    // a model of a struct and of an enum, written out
+    for name in ["Span.model.mk", "Bool.rec"] {
+        assert!(!bodies.contains(name), "{name}: {bodies}");
     }
 }
 
