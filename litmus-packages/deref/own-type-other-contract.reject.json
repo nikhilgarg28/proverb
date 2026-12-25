@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "not the contract its trait declares"
+    "contains": "does not match the trait declaration"
   }
 }
