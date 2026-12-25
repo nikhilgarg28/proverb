@@ -62,9 +62,6 @@ impl<'r> Fcx<'_, 'r> {
         }
         for (clause, verb) in [(K::Needs, "needs"), (K::Gives, "gives")] {
             for entry in crate::items::contract_entries(decl, clause) {
-                if entry.child(K::If).is_some() {
-                    return Some(format!("{verb} an entry with a condition"));
-                }
                 let mut inside = vec![entry];
                 while let Some(n) = inside.pop() {
                     if let Some(Def::Local(l)) = self.cx.reader.def(f.file, n.index())

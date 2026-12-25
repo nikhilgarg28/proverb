@@ -763,8 +763,20 @@ impl P<'_> {
                     p.bump();
                 }
                 p.ty();
-                if p.eat(If) {
-                    p.expr();
+                if p.at(If) {
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::OLD_SPELLING,
+                            "an entry has no condition",
+                            p.tok(0).span(),
+                            "not written so",
+                        )
+                        .help(
+                            "return an `Option` to hand something back only sometimes, and put a \
+                             proof's condition in its proposition: `@(c ==> P)`",
+                        )
+                    });
+                    p.skip_until(|p| p.at(Comma));
                 }
                 p.close(m, ContractItem);
             },

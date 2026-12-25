@@ -163,6 +163,9 @@ types-static/static-of-pointer.reject.prvb: Static
 types-static/text-address-for-c.accept.prvb: Static
 types-static/unsized-type-argument.reject.prvb: Literal Static
 values-alias/alias-per-iteration.accept.prvb: Cell
+values-match/guard-on-typed-contract-variant-2.reject.prvb: P0017
+values-match/guard-on-typed-contract-variant-3.reject.prvb: P0017
+values-match/guard-on-typed-contract.reject.prvb: P0017
 values-match/match-moves-per-arm.accept.prvb: Stack Node
 values-match/named-arm-proofs-variant-2.reject.prvb: P0101 h P0101
 values-match/named-arm-proofs-variant-3.reject.prvb: h
