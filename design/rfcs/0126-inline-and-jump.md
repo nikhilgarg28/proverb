@@ -1,6 +1,6 @@
 # RFC 0126: `inline` and `jump` before a call
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/call-qualifiers.md
 - **Supersedes:** none
 
@@ -62,8 +62,8 @@ more for larger machines: 59% of the time of a Rust parser with
 
 ### `inline` and the hints RFC
 
-The hints RFC (PR 366, to be numbered 0096) has `#[hint(inline(always))]` for a function. The two are
-not two spellings of one thing:
+The hints RFC (PR 366, to be numbered 0096) has `#[hint(inline(always))]` for a function. The two
+are not two spellings of one thing:
 
 | | `#[hint(inline(always))] fn f` | `inline f(..)` |
 |---|---|---|
@@ -72,9 +72,10 @@ not two spellings of one thing:
 | Where it cannot be done | nothing is said, since a hint is advice | the program is an error |
 | Without it | the same program, perhaps slower | the same program, perhaps slower |
 
-The division is that a hint that is not followed is no error, and a word that cannot be kept is one. So this RFC adds no hint
-for a call, and the hints RFC needs no change. Where both speak of one call, as with
-`#[hint(inline(never))]` on `f`, the word decides, because it is about that call and a promise.
+The division is that a hint that is not followed is no error, and a word that cannot be kept is one.
+So this RFC adds no hint for a call, and the hints RFC needs no change. Where both speak of one
+call, as with `#[hint(inline(never))]` on `f`, the word decides, because it is about that call and a
+promise.
 
 What stands against the word: it is a second place where inlining is spoken of, and most programs
 should use neither. If the owner prefers one mechanism, the hint could be allowed before a call, as
@@ -96,7 +97,8 @@ its callers again. In a release build it does.
 ### What `jump` means
 
 `jump f(..)` is `return f(..)`, and is checked as that is. The proofs, the borrows of what the
-function was lent, and the permissions need no new rule. Three things are added, since the frame may be gone when `f` starts:
+function was lent, and the permissions need no new rule. Three things are added, since the frame may
+be gone when `f` starts:
 
 1. **Nothing refers to the function's own storage** (`call.jump.storage`). A borrow of a local is an
    error, and the message says to pass the value.
@@ -195,13 +197,14 @@ same holds for `syntax.lex.contextual`, since both words stay names.
 
 - **[Clang's `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail)** is an
   error where the call cannot be made this way, as here, and asks for equal parameters.
-- **[Rust's `become`](https://doc.rust-lang.org/beta/std/keyword.become.html)**, not finished: a word
-  in the place of `return`. Locals are dropped before the call, the two functions have the same
+- **[Rust's `become`](https://doc.rust-lang.org/beta/std/keyword.become.html)**, not finished: a
+  word in the place of `return`. Locals are dropped before the call, the two functions have the same
   parameters and result, and closures cannot do it. It can go to a function pointer.
-- **[Zig's `@call`](https://pineapplemachine.github.io/ZigDocsHtml/std/0.14.1/std.builtin.CallModifier.html)**
-  has the modes `always_inline` and `always_tail`, and an error where one cannot be kept. A
-  [bug report](https://codeberg.org/ziglang/zig/issues/36085) shows a `defer` that silently does not
-  run after an `always_tail` call. The answer there is that it should be an error, as in
+- **[Zig's
+  `@call`](https://pineapplemachine.github.io/ZigDocsHtml/std/0.14.1/std.builtin.CallModifier.html)**
+  has the modes `always_inline` and `always_tail`, and an error where one cannot be kept. A [bug
+  report](https://codeberg.org/ziglang/zig/issues/36085) shows a `defer` that silently does not run
+  after an `always_tail` call. The answer there is that it should be an error, as in
   `call.jump.rest`.
 - **Clang's `always_inline`** on a statement is for the calls in it, and LLVM leaves a call that it
   cannot inline as it is, without an error.
@@ -223,7 +226,8 @@ and four places where a backend could not have kept the promise as described: th
 function that calls itself, the grouping for C, and targets without `tailcc`. They are answered
 above.
 
-What has run: the C and LLVM programs named above, and today's compiler on three programs with
-`return` in place of `jump`. Not tried: Cranelift's `return_call` in our backend, the C backend's
-form with `goto` for functions with contracts, what either word gains in a real Proverb program, and
-what the convention `tailcc` costs at ordinary calls.
+What has run: the C and LLVM programs named above, and today's compiler on 31 of the 34 examples
+with `return` in place of `jump` and nothing in place of `inline`. It accepts all but the three
+whose error is not about the words. Not tried: Cranelift's `return_call` in our backend, the C
+backend's form with `goto` for functions with contracts, what either word gains in a real Proverb
+program, and what the convention `tailcc` costs at ordinary calls.

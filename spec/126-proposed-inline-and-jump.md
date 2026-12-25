@@ -1,7 +1,7 @@
 # 126. Proposed: `inline` and `jump` before a call (RFC 0126)
 
-**Every rule in this chapter is from [RFC 0126](../design/rfcs/0126-inline-and-jump.md), a draft that
-the owner has not accepted. None is implemented.** The open choices are on
+**Every rule in this chapter is from [RFC 0126](../design/rfcs/0126-inline-and-jump.md), proposed and
+not accepted. None is implemented.** The open choices are on
 [call-qualifiers](../issues/call-qualifiers.md).
 
 A word before a call can promise how that one call is made. It never changes what the program means
