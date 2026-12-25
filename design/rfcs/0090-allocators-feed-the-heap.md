@@ -19,7 +19,7 @@ This RFC splits birth in two:
 1. **A fresh block belongs to no Corp.** `foundation::corp::Fresh<a, n, al, from>`
    is the right to a live block at `a` that no Corp keeps yet. Any
    module's trusted declaration may give or take one, because it holds no
-   Corp's Shares. A static and a local of the current function give one too.
+   Corp's Shares. A local of the current function gives one too.
 2. **A Corp adopts it.** `foundation::corp::adopt` tags the block as
    `K`'s and gives the Share at `K::born(a, n, al)`; `release`
    takes the whole born stake back and gives the `Fresh` back. Each is
@@ -130,10 +130,10 @@ interior pointer) hold for C allocators without a separate `Block`:
 chapter 9's `Block` stays for allocators written in Proverb, which keep
 their own ledger (`mem.alloc.ledger`).
 
-### Memory of the program's own (`mem.block`, `static.mut.block`)
+### Memory of the program's own (`mem.block`)
 
-C is not the only source of a block. A value and a static are memory too,
-and an arena may want either as its first page.
+C is not the only source of a block. A value is memory too, and an arena may
+want one as its first page: in the current frame, or in a static.
 
 **A value.** `MemBlock` is uninitialized storage that lies in the value
 itself: in the function's frame for a local, on the heap for a field of a
@@ -161,8 +161,7 @@ impl<const N: usize, const ALIGN: usize> ScopeMut for MemBlock<N, ALIGN> {
 
 Each entry gives a new `a`, and the facts that `adopt` needs of the block:
 where the pointer is, and that the size is positive and the alignment a
-power of two. `StaticBlock::acquire` gives the same ones. `exit` runs on every way out of the block
-(RFC 0087) and needs the `Fresh`, so a program that leaves while part of
+power of two. `exit` runs on every way out of the block (RFC 0087) and needs the `Fresh`, so a program that leaves while part of
 the block is in use does not compile:
 
 - A container over the block still owns part of its bytes, so no `Fresh`
@@ -172,10 +171,14 @@ the block is in use does not compile:
   way out that skips `exit`.
 
 The body consumes the `Fresh` in `adopt` and gets an equal one from
-`release`. RFC 0087 lets a body lend what its block holds and not consume
-it. The rule this needs, that the block holds a permission of the type
-`Held<a>` at every exit, whichever value it is, is a separate RFC (the
-owner approved its direction on 2026-12-23), and `MemBlock` waits for it.
+`release`. RFC 0109 allows this: the block must hold a permission of the type
+`Held<a>` at every exit, whichever value it is.
+
+`Heap::release` says that the block it gives has the alignment and origin
+it was adopted with as facts about the claim, not in the type. The caller
+moves the block to the type it owes with those proofs,
+`block by (same_align, same_origin)`. A block for `free` needs the same
+step.
 
 The origin `INLINE` says that the bytes belong to the value and go back to
 no allocator. No C function takes it, so the block cannot reach `free`.
@@ -183,39 +186,23 @@ A frame larger than a page must touch each of its pages in order
 (`mem.block`), so that it reaches the guard page and does not
 pass over it.
 
-**A static.** A `static mut` of type `std::mem::StaticBlock<N, ALIGN>`
-declares uninitialized storage that takes no space in the program file:
+**A static.** A static page is the same type in a `static mut`, with no type
+of its own:
 
 ```
-static mut POOL: StaticBlock<{1 << 20}, 4096> = StaticBlock::uninit();
-
-let (a, p, block, at) = POOL.acquire()?;              // None while someone holds it
-let raw = Raw<a, {1 << 20}>::adopt<4096, {POOL.id()}>(p);
-..
-let (q, back) = raw.release<4096, {POOL.id()}>();     // once nothing uses the bytes
-POOL.release(q, back);
+static mut POOL: MemBlock<{1 << 20}, 4096> = MemBlock::new();
 ```
 
-`acquire` and `release` are those of every `static mut`
-(`static.mut.acquire`), with a `Fresh<a, N, ALIGN, {POOL.id()}>` in place
-of the cell permission. `release` takes that `Fresh` by value, so its type
-says which block goes back. The origin is the static's own identity,
-written `{POOL.id()}`: `id` is an ordinary logic function, and a static is
-a type argument nowhere else. Giving a block to another static is a
-mismatch of two types (P0200).
+`acquire` and `release` are then those of every `static mut`. A `using` block
+over the acquired value lends its bytes as above. A page that is kept for
+the whole run cannot be lent by a block, so its owner exchanges the
+permission for the value for a `Fresh` over its bytes, and back before it
+releases the static.
 
-`Heap::release` says that the block it gives has the alignment and origin
-it was adopted with as facts about the claim, not in the type. The caller
-moves the block to its static's type with those proofs,
-`block by (same_align, same_origin)`. A block for `free` needs the same
-step.
-
-A run-time flag records whether the block is out, so it is handed out once
-until it is released. A program that never releases it keeps it for the
-whole run. The flag is a plain `bool`: `acquire` needs `&Globals`, and the
-machine model has one thread. `StaticBlock` is in `std`, not `foundation`,
-because of that permission. `ALIGN` is at most 4096, one page, because
-loaders promise no more.
+This RFC does not state those operations. RFC 0128 does, with the permission
+that `acquire` gives for a `static mut` of any type. Until it is accepted and
+built, an arena's first page is a mem block, memory from C or a block of
+another allocator.
 
 ### Adoption (`corp.adopt`)
 
@@ -422,13 +409,13 @@ impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Arena<k, a, n> {
 impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Allocator for Arena<k, a, n> { logic fn id() -> AllocId { arena_id(k) } .. }
 ```
 
-The first page is whatever the caller has: a mem block, a static, pages
+The first page is whatever the caller has: a mem block, pages
 from `mmap`, or a block from another allocator. When a page is full, the
 arena takes the next from `Global`, at least as large as the request. An
 allocation is a bump of `next`; a return is a decrement of `live`, and no
 memory is used again before the end. `finish` frees the later pages and
 gives the first one back whole, so the caller can end the `using` block it
-came from, release the static, or unmap it.
+came from, or unmap it.
 
 Code that is generic over `A: Allocator` cannot say what it leaves in an
 arena, because it does not know that `A` is one. Its caller learns that
@@ -757,7 +744,6 @@ carries the Corp too.
 | `mach.model` | `litmus/machine/cell-fits.accept.prvb`, `litmus/machine/cell-misaligned.reject.prvb`, `litmus/machine/cell-past-end.reject.prvb`, `litmus/machine/cell-weak-block.reject.prvb`, `litmus/machine/store-only-live.reject.prvb`, `litmus/machine/store-over-linear.reject.prvb`, `litmus/machine/store-spares-linear.accept.prvb` |
 | `env.fresh` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/fresh-forged.reject.prvb`, `litmus/allocator/fresh-unstated.reject.prvb` |
 | `mem.block` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/mem-block-in-use.reject.prvb`, `litmus/allocator/mem-block-early-return.reject.prvb` |
-| `static.mut.block` | `litmus/allocator/static-block-arena.accept.prvb`, `litmus/allocator/static-block-other-static.reject.prvb` |
 | `mem.alloc.arena` | `litmus/allocator/mem-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
 | `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb`, `litmus/allocator/birth-claim-from-c.reject.prvb` |
@@ -813,7 +799,7 @@ shown here.
 | Modules, compilation and caching | Any module may call `adopt` and `release`. |
 | C interoperability | Any module's trusted declaration may give or take `Fresh`; none may give a Corp's Share. `birth-corp-binding.accept.prvb` (RFC 0082) becomes a rejection, and its Corp adopts instead. |
 | Diagnostics | A trusted declaration giving a Corp's Share reports P0290 (RFC 0082). A `needs(&mut A)` entry missing at a drop or call reports P0224 (no local of an entry's type in scope). A rejected `#[derive(Ambient)]` reports P0282, as any derive that a type cannot have. Leaving a `using` block without the permission its scope takes back reports P0316 (RFC 0109). |
-| Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today; `adopt` and `release`; `MemBlock`'s `enter` and `exit`; the block a `StaticBlock` gives. Not trusted: the allocators and the arena. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations, and a value's block as a birth at entry and a retire at exit. |
+| Trust model and Lean model | Trusted: each C declaration's statement that the block it gives is fresh, as today; `adopt` and `release`; `MemBlock`'s `enter` and `exit`. Not trusted: the allocators and the arena. The Lean model of RFC 0082 (`lean/Proverb/Machine`) gains the fresh-block clause of the invariant and the two operations, proved from the `Corp` obligations, and a value's block as a birth at entry and a retire at exit. |
 
 ## Alternatives
 
@@ -828,6 +814,10 @@ shown here.
   needs a second trusted way to enter and leave a scope, and a `return` or
   `?` inside the closure leaves only the closure. `using` is the language's
   one way to do this (the owner's decision, 2026-12-23).
+- **A type of its own for a static's bytes**, `StaticBlock<N, ALIGN>`, with
+  its own `acquire` and `release`. It repeats what `static mut` and
+  `MemBlock` do, and needs its own trusted operations (the owner's decision,
+  2026-12-25).
 - **Let any trusted declaration give Heap Shares directly.** Simpler, but
   a binding outside `std::heap` would then state facts about Heap's books,
   which only Heap's module can keep true.
