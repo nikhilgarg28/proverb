@@ -3293,6 +3293,58 @@ def tupleCases : List Case := heldYieldCases ++ [
   ⟨"a tuple of places lent by &, the fact of another part",
     tupleMainSig (v "y"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "core.check.join"⟩]
 
+/-- `fn <f>(t: &T) -> (r: bool) gives (@(r = t.0))`, called by the cases of
+`placeProofCases`. -/
+def placeProofSig (T : Ty) : Sig :=
+  { params := [("t", .shr, T)], ret := .owned .bool
+    gives := [("pf", .ty (eq boolTy (v "result") (.field (v "t") "0")))] }
+
+/-- `(a: bool, b: bool, @(a = b))`. -/
+def sameTuple : Ty := .tuple [.bool, .bool, .logical (.ty (eq boolTy (.bound 1) (.bound 0)))] [2]
+
+/-- The functions that `placeProofCases` call: at `sameTuple`, at a tuple
+whose inner tuple has a proof about a component of the outer one,
+`(a: bool, (b: bool, @(a = b)))`, and at one with a logical component that
+is no proof. -/
+def placeProofFns : List (String × Sig) :=
+  let inner : Ty := .tuple [.bool, .logical (.ty (eq boolTy (.bound 1) (.bound 0)))] [1]
+  [("same", placeProofSig sameTuple), ("same_inner", placeProofSig (.tuple [.bool, inner])),
+   ("ghost", placeProofSig (.tuple [.bool, .logical (.ty (c "Nat"))]))]
+
+/-- Tuples of places that carry proofs (`core.check.place-tuple.proofs`,
+RFC 0136). -/
+def placeProofCases : List TraitCase :=
+  let refl : KTm := apps (c "Eq.refl" [1]) [boolTy, c "Bool.true"]
+  -- `a := true; b := true; r := <f>(&<arg>) -> (h); return copy r [h]`
+  let run (f : String) (arg : Arg KTm KTy) : S :=
+    .var "a" .bool (.var "b" .bool
+      (.assign (loc "a") (.use (.const (.bool true)))
+        (.assign (loc "b") (.use (.const (.bool true)))
+          (.var "r" .bool
+            (.assign (loc "r") (.call { callee := .fn f } [arg] [] ["h"] [])
+              (.ret (.copy (loc "r")) [.term (v "h")]))))))
+  let pair (proofs : List (List KTm)) : Arg KTm KTy := .group [loc "a", loc "b"] [0, 0, 2] proofs
+  let inner (proofs : List (List KTm)) : Arg KTm KTy := .group [loc "a", loc "b"] [0, 0, 1, 2] proofs
+  let base (sig : Sig) (body : S) (name expect : String) : TraitCase :=
+    { name, impls := [], bodies := [], fns := placeProofFns, sig, body, expect }
+  let case_ (name f : String) (arg : Arg KTm KTy) := base (tupleMainSig (c "Bool.true")) (run f arg) name
+  -- `b` is any value here, so `refl` proves nothing about it
+  let any (name f : String) (arg : Arg KTm KTy) := base (tupleMainSig (v "y")) (tupleMainBody f arg "r") name
+  [ case_ "places with a proof about them" "same" (pair [[refl]]) "ok",
+    any "places with a proof about other values" "same" (pair [[refl]]) "core.check.place-tuple",
+    case_ "places without the proof of their tuple type" "same" (pair []) "core.check.place-tuple",
+    case_ "places with a proof too many" "same" (pair [[refl, refl]]) "core.check.place-tuple",
+    case_ "places with the proofs of a tuple too many" "same" (pair [[refl], [refl]])
+      "core.check.place-tuple",
+    case_ "a plain tuple of places where the type has a proof" "same" (.shrs [loc "a", loc "b"])
+      "core.check.call",
+    case_ "an inner proof about a place of the outer tuple" "same_inner" (inner [[refl]]) "ok",
+    any "an inner proof about other values" "same_inner" (inner [[refl]]) "core.check.place-tuple",
+    case_ "an inner proof given to the outer tuple" "same_inner" (inner [[], [refl]])
+      "core.check.place-tuple",
+    case_ "a logical component that is no proof" "ghost" (.group [loc "a"] [0, 1] [[.nat 5]])
+      "core.check.place-tuple" ]
+
 /-! ## Logical results (`core.check.call`) -/
 
 /-- `struct Tag<; a: Nat> { b: bool }`. -/
@@ -4825,6 +4877,7 @@ def programs (base : Program) : List (String × Program) :=
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++
   returnedResultCases.map (fun t => (s!"returned logical results, {t.name}", traitProgram P t)) ++
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
+  placeProofCases.map (fun t => (s!"tuples of places, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
