@@ -345,11 +345,12 @@ private def readData (w : World) (key : String) : Build Unit := do
   -- `Phantom` is a structural class checked on the declaration itself
   -- (`types.class.phantom`): it asks nothing of the data's other classes
   let written := (((f.child a.node "Bounds").map f.nodes).getD #[]).filter fun b =>
-    f.has b "Bang" || !(((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun t =>
-      match tf.names[t]? with
-      | some (.builtin _ "Phantom") | some (.planned _ "Phantom") => true
-      | some (.builtin _ "Logical") => hasClass w a.file a.node "Logical"
-      | _ => false)
+    !representedDerive w a.file b && (f.has b "Bang" ||
+      !(((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun t =>
+        match tf.names[t]? with
+        | some (.builtin _ "Phantom") | some (.planned _ "Phantom") => true
+        | some (.builtin _ "Logical") => hasClass w a.file a.node "Logical"
+        | _ => false))
   discard <| bounds w sc (sc.selfTy.getD .unknown) written false
   for b in written do
     let name := ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (fun t => tf.names[t]?)
