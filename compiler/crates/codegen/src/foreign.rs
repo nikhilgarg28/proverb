@@ -65,6 +65,7 @@ pub fn identifier(s: &str) -> bool {
             "uint32_t",
             "uint64_t",
             "UINT32_MAX",
+            "PTRDIFF_MAX",
             "UINT32_C",
         ]
         .contains(&s)
