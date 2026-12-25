@@ -1,0 +1,16 @@
+{
+  "question": "May implementations with constants refer to each other through an associated type?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Int { const BITS: u32; type Unsigned: Int; }\nstruct Signed {}\nstruct Unsigned {}\nimpl Int for Signed { const BITS: u32 = 32; type Unsigned = Unsigned; }\nimpl Int for Unsigned { const BITS: u32 = <Signed as Int>::BITS; type Unsigned = Unsigned; }\nfn main() -> (r: u32) gives(@(r === 32)) { <Unsigned as Int>::BITS }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

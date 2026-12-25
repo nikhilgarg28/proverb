@@ -189,46 +189,48 @@ parameters, a program is not built if it uses the constant at arguments
 that give a larger one.
 
 r[const.eval.order]
-No constant is defined by itself. Constants and statics stand in one order
-with the logic fns, by the rules that hold for those
-([logic.fn.total](05-logic.md),
-[logic.fn.total.group](127-proposed-types-in-groups.md),
-[core.check.generic-logic](17-generic-declarations.md)). For them a
-constant, or a `static`, is a logic fn without parameters, whose body is its
-value. A constant of a trait or an implementation is a logical member of it.
-So a trait with a constant carries laws in the sense of
-`core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)).
+No constant is defined by itself. For this rule a constant, or a `static`, is
+a logic fn without parameters whose body is its value, and a constant of a
+trait or an implementation is a logical member of it. *Definition* below
+means a logic fn, a logical member, a constant or a static.
 
-A declaration *uses* all that its checked form names, in its type and in its
-value, whether the source writes it or not:
+A definition *uses* each definition that its type or its value names, once it
+is checked, whether the source writes the name or not. So a proof that a `_`
+has found counts, and so does an operator that a type implements. It also
+uses, for every bound that is met by an implementation, each definition that
+can be reached from that implementation:
 
-- constants, statics, logic fns, propositions and types, and the lengths and
-  const arguments in those types;
-- the evidence for every bound, with all that this evidence carries: the
-  logical members and constants of the implementation, the evidence for its
-  supertraits, and that for the bounds on its associated types;
-- the operators that a type implements, and whatever a `_` has found.
+- its own members, and those it inherits, in which `Self` is the
+  implementing type;
+- those that can be reached from any implementation that meets something its
+  trait requires or something it requires itself. This covers everything
+  that can be required: a supertrait, a `where` clause, a bound on a
+  parameter and a bound on an associated type.
 
-It does not use the body of a runtime function. `Aes::BLOCK` uses that
-constant of the implementation, and not its other members. A member that an
-implementation inherits is a member of that implementation, in which `Self`
-is the implementing type.
+That implementations can be reached from each other is no error. Three things
+use less:
 
-A constant that uses itself in this way, through any number of others and
-with whatever arguments, is an error, which shows the path. No measure helps
-it, since it has no parameter that could get smaller. Declarations may
+- `Aes::BLOCK` uses that one member of the implementation.
+- The size and the alignment of a type use the lengths and const arguments
+  that its layout depends on, and not the bounds that the type meets. What is
+  behind a pointer does not count.
+- A runtime function is used by its signature, not by its body.
+
+A definition may use itself only as `logic.fn.total` and
+[logic.fn.total.group](127-proposed-types-in-groups.md) allow, by a measure or
+a smaller part of a parameter. A constant has no parameter. So a constant that
+uses itself, through any number of others and with whatever arguments, is an
+error, which shows the path. A default that would use itself in every
+implementation that inherits it is an error in the trait. Declarations may
 otherwise stand in any order.
-
-So a constant of `impl Cipher for Aes` cannot use a type or a logic fn that
-asks for `Aes: Cipher`. It can stand outside the implementation. A default
-that gives `Self` to a bound by the trait itself would fail in every
-implementation that inherits it, so it is an error in the trait.
 
 ```
 const A: usize = B + 1;
 const B: usize = A;                                   // reject: const.eval.order (A needs B, B needs A)
 struct S { b: [u8; C] }
 const C: usize = size_of<S>();                        // reject: const.eval.order (C needs the size of S, which needs C)
+struct Node { next: Ptr<Node>, pad: [u8; PAD] }
+const PAD: usize = 64 - size_of<Ptr<Node>>();         // accept: the size of a pointer does not need PAD
 
 logic fn bad() -> @(0 != 0) { ZERO.ok }
 const ZERO: NonZero = NonZero { v: 0, ok: bad() };    // reject: const.eval.order (ZERO needs `bad`, which needs ZERO)
@@ -284,13 +286,14 @@ The value of a constant is kept in the read-only data of the program, and
 not repeated at each use. A use that reads a field or an element, borrows
 the constant with `&`, or calls a method that takes `&self` reads it there
 and copies nothing else. A constant whose value is one number, `bool` or
-`char` is written in the code instead. Nothing is said of the address: two
+`char` is written in the code instead where the constant is used by value.
+Nothing is said of the address: two
 borrows of a constant may give one address or two.
 
 `static.align` of RFC 0128 is revised to match, by which only a constant that
 is placed through a `Static<T>` counts: A program is not built if it reads a
-constant in place, by a borrow or a handle, whose type is aligned to more
-than a target guarantees for a static. Code can copy such a constant to a
+constant in place, by a borrow, a handle or a member table, whose type is
+aligned to more than a target guarantees for a static. Code can copy such a constant to a
 variable and borrow that.
 
 r[const.proof]
@@ -425,26 +428,29 @@ r[types.arg.const.hidden]
 In an instance ([gen.recursion](17-generic-declarations.md)) a type is
 *hidden* if only the running program knows it: a type introduced by taking a
 trait value apart, or a type parameter of a method in a trait value's member
-table. Code can use the value of a constant of a hidden type, which it reads
-from the table. What the compiler has to know cannot depend on it:
+table. A constant whose path mentions a hidden type is then known only when
+the program runs, and there is one thing that an instance can do with it: use
+its value, which it reads from the member table or computes. A constant of the
+hidden type itself, `S::LABEL`, lies in the program, so the instance can also
+borrow it and form a handle to it.
 
-- A program is not built if it has an instance that uses a type in which a
-  constant that mentions a hidden type is an array length or a const
-  argument. A type is used by a value, a parameter or a result of it, and as
-  a type argument, that of `size_of` among them. This is judged with the
-  instance's arguments in place, and with aliases, associated types and the
-  fields of declared types written out, also behind a pointer.
-- A program is not built if it has an instance that forms a handle to, or
-  returns a borrow of, a constant of a type that is made of a hidden type,
-  such as `Wrap<S>::ROW`. No compiled program holds that value. A constant of
-  the hidden type itself is in its table.
-- A method with a const parameter of its own cannot be called through a
-  trait value, and has no entry in a member table.
+A program is not built if it has an instance that needs such a constant for
+anything else. That is, for an array length or a const argument, for a borrow
+or a handle, or for an element of a constant of an unsized type. This is judged
+with the instance's arguments in place, for everything that the instance
+names: each type, with aliases, associated types and the fields of declared
+types written out; each function, method and trait with its arguments; and the
+type and the value of each constant.
+
+One body in a member table stands for all type arguments of a method. A method
+has no entry there if it has a const parameter of its own, or if that one body
+would break this rule. A program is not built if it has an instance that calls
+such a method on a hidden type.
 
 `gen.any.layout` is revised to match: with the body of a trait value type
 written out in the same way, no array length and no const argument in it is a
-constant that mentions a bound type name. The size of the type would depend
-on it.
+constant whose path mentions a bound type name. The size of the type would
+depend on it.
 
 ```
 type AnyCipher = Any<|C: Cipher| -> Box<C>>;
@@ -507,30 +513,28 @@ r[gen.compile.const]
 A function is compiled once for each value of the const parameters that it
 may use, in every kind of build. In the compiled function the parameter is
 that value. A function is also compiled once for each type given for a type
-parameter `C`, if a constant that mentions `C` is an array length or a const
-argument in a type that the function uses (`types.arg.const.hidden`), or in
-an instance that it needs. The compiler may use one compiled function for
-several values or types if a program cannot tell.
+parameter `C`, if it, or an instance that it needs, uses a constant whose path
+mentions `C` for anything that `types.arg.const.hidden` does not allow for a
+hidden type. The compiler may use one compiled function for several values or
+types if a program cannot tell.
 
 This revises `gen.compile` and `elab.dictionary`
 ([chapter 17](17-generic-declarations.md)), by which a development build
 compiles a generic function once, and adds these parameters to those that
 `gen.any.compile` compiles once for each argument.
 
-`gen.recursion`, revised for numbers: A number nests as a type does. One that
-is the value of a constant of a generic parameter nests one deeper than the
-deepest type or number in the constant's path. Any other number nests 1
-deep. A number that a program gets in several ways nests as deep as in the
-shallowest of them, wherever in the program that is. A type nests one deeper
-than its deepest part, its const arguments and lengths among the parts. The
-limit of 128 holds for numbers and types. A constant of an unknown type or of
-an unknown number, unless it has a known value, is an unknown number, and all
-unknown numbers count as the same one, which nests 1 deep. In a declared
-type, a constant of a generic parameter counts as larger than what its path
-names, as an associated type does.
+`gen.recursion`, revised for const arguments: A const argument, or an array
+length, may be the constant of a generic parameter, though it may still not be
+computed from one in any other way. It nests 1 deep. A constant that has no
+known value, since its path mentions an unknown type or value, counts as one
+unknown value, the same for all of them. A program is rejected if constants of
+generic parameters give one const parameter of a declaration, or the arrays of
+one element type, more than 1,000 different values. In a declared type such a constant counts as larger than what
+its path names, as an associated type does.
 
-So only finitely many instances stay within the limit: each depth adds
-finitely many types and numbers to those before it.
+So an instance has finitely many lists of arguments: its types nest at most
+128 deep, and each const parameter and each length in them has one of the
+values that the source writes or of at most 1,000 others.
 
 ```
 trait Next { const NEXT: usize; }
@@ -577,9 +581,8 @@ A constant declaration is well formed when `t` has type `T`, and `T` is
 has type `T` and content `t` with the arguments in the parameters' place.
 The logic sees through it like a definition and need not unfold it. A
 constant of an abstract implementation is an opaque term of type `Snap T`.
-Constants, statics, logic functions, implementations and types are admitted
-in one order. `t` and `T` name only what is admitted before. An
-implementation is admitted after its logical members, its constants and the
-evidence that it carries: for its supertraits and for the bounds on its
-associated types. Before that, no term uses it as evidence, but a term may
-name one of its members that is admitted (`const.eval.order`).
+Constants and statics are definitions like logic functions, and all of them
+are admitted in one order. `t` and `T` name only definitions admitted before.
+Where they name an implementation as evidence, that is each definition that
+can be reached from it (`const.eval.order`). An implementation is no step in
+this order, so implementations may refer to each other.

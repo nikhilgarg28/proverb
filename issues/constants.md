@@ -67,3 +67,15 @@ parameters, and says what a declaration uses. `main` refuses the first two when
 they are written with logic fns, and has no such bounds yet. The review also
 found lengths that hide behind a wrapper or a field, methods with a const
 parameter in a trait value, and borrows of constants aligned to more than 4096.
+
+### 2026-12-25, third review
+
+A third fresh review found one more way, a `where` clause on a trait, and that
+the rule refused implementations that name each other through an associated type,
+which is common in numeric code. `const.eval.order` listed what counts, and the
+list was wrong both times. It is now a definition: meeting a bound with an
+implementation uses each definition that can be reached from that
+implementation, and only a definition that uses itself is an error. For hidden
+types the rule now says the one thing that a constant can be used for, its
+value, in place of what it can not. Chains of numbers are limited by how many
+different ones there are, 1,000 for one const parameter.

@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that takes its proof through the bound of a generic implementation?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1); }\nstruct Wrap<T> { v: T }\nstruct Unit {}\nimpl<T: Claim> Claim for Wrap<T> { const HOLDS: @(0 == 1) = T::HOLDS; }\nlogic fn take<T: Claim>() -> @(0 == 1) { T::HOLDS }\nimpl Claim for Unit { const HOLDS: @(0 == 1) = take<Wrap<Unit>>(); }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

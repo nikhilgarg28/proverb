@@ -1,0 +1,20 @@
+{
+  "question": "Is a constant rejected that takes its proof through the `where` clause of a trait?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1); }\nstruct Pair<T> { a: T }\nstruct Unit {}\ntrait Holder where Pair<Self>: Claim {}\nimpl Holder for Unit {}\nlogic fn take<T: Holder>() -> @(0 == 1) { <Pair<T> as Claim>::HOLDS }\nimpl Claim for Pair<Unit> { const HOLDS: @(0 == 1) = take<Unit>(); }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

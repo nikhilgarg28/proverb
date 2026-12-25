@@ -87,9 +87,10 @@ constant, a size, a static, a logic fn or an implementation. This matters
 for proofs. Without it a constant could hold a proof that a logic fn takes
 from that same constant, and anything would be proved. The rule is the one
 for logic fns, where a constant counts as a logic fn without parameters, so
-there is one check and not two. It costs a little: a constant of
-`impl Cipher for Aes` cannot ask for the size of a type that itself needs
-`Aes: Cipher`, and has to stand outside.
+there is one check and not two. A constant of `impl Cipher for Aes` can
+therefore not take a proof from a logic fn that asks for `Aes: Cipher`. It can
+ask for the size of a type that does, since a size needs only the lengths in
+that type.
 
 In generic code nothing is known of `C::BLOCK` but its type. A default
 says nothing, since an `impl` may give another value. A trait that wants to
@@ -186,10 +187,8 @@ length in `needs`.
 
 The second is that a function could call itself with one constant after
 another, without end. RFC 0124 refuses types that nest more than 128 deep,
-and relied on there being no numbers computed from a parameter. A number that
-comes from a constant of a parameter now nests as a type does, so such a chain
-ends after at most 128 steps. A number that is also written elsewhere in the
-program nests 1 deep, so a chain that passes it can go on for longer.
+and relied on there being no numbers computed from a parameter. A program may
+now get at most 1,000 different values for one const parameter in this way.
 
 A function is checked once and compiled once for each value. In it `N` is a
 number, which is faster than an argument, and some refusals of RFC 0128
@@ -202,21 +201,21 @@ depend on it.
 | `const.item` | `litmus-packages/constants/module-table.accept.json`, `litmus-packages/constants/box.reject.json`, `litmus-packages/constants/unsized.accept.json`, `litmus-packages/constants/text-places.accept.json`, `litmus-packages/constants/text-reference.reject.json` |
 | `const.local` | `litmus-packages/constants/local.accept.json`, `litmus-packages/constants/local-static.accept.json`, `litmus-packages/constants/local-names-parameter.reject.json`, `litmus-packages/constants/local-names-generic.reject.json` |
 | `const.impl` | `litmus-packages/constants/impl-value.accept.json`, `litmus-packages/constants/impl-parameter.accept.json`, `litmus-packages/constants/impl-overflow.reject.json`, `litmus-packages/constants/impl-guarded.accept.json`, `litmus-packages/constants/impl-twice.reject.json`, `litmus-packages/constants/impl-variant.reject.json` |
-| `const.trait` | `litmus-packages/constants/trait-law.accept.json`, `litmus-packages/constants/trait-known.accept.json`, `litmus-packages/constants/trait-zero.accept.json`, `litmus-packages/constants/trait-no-limit.reject.json`, `litmus-packages/constants/trait-default-assumed.reject.json`, `litmus-packages/constants/trait-missing.reject.json`, `litmus-packages/constants/trait-own-first.accept.json`, `litmus-packages/constants/unsized-places.accept.json`, `litmus-packages/constants/hidden-type-value.accept.json`, `litmus-packages/constants/default-needs-its-trait.reject.json`, `litmus-packages/constants/law-in-initializer.accept.json` |
+| `const.trait` | `litmus-packages/constants/trait-law.accept.json`, `litmus-packages/constants/trait-known.accept.json`, `litmus-packages/constants/trait-zero.accept.json`, `litmus-packages/constants/trait-no-limit.reject.json`, `litmus-packages/constants/trait-default-assumed.reject.json`, `litmus-packages/constants/trait-missing.reject.json`, `litmus-packages/constants/trait-own-first.accept.json`, `litmus-packages/constants/unsized-places.accept.json`, `litmus-packages/constants/hidden-type-value.accept.json`, `litmus-packages/constants/default-size.accept.json`, `litmus-packages/constants/default-needs-its-trait.reject.json`, `litmus-packages/constants/law-in-initializer.accept.json` |
 | `gen.trait` | `litmus-packages/constants/trait-known.accept.json`, `litmus-packages/constants/trait-missing.reject.json` |
 | `syntax.item` | `litmus-packages/constants/trait-known.accept.json`, `litmus-packages/constants/no-value.reject.json` |
 | `const.logical.place` | `litmus-packages/constants/logical-places.accept.json`, `litmus-packages/constants/logical-in-code.reject.json` |
 | `const.expr` | `litmus-packages/constants/module-table.accept.json`, `litmus-packages/constants/forms.accept.json`, `litmus-packages/constants/calls.reject.json`, `litmus-packages/constants/match.reject.json`, `litmus-packages/constants/cfg-value.accept.json`, `litmus-packages/constants/law-in-initializer.accept.json` |
 | `const.eval.supplied` | `litmus-packages/constants/forms.accept.json`, `litmus-packages/constants/float-exact.accept.json`, `litmus-packages/constants/float-nan.reject.json`, `litmus-packages/constants/text-length.accept.json`, `litmus-packages/constants/user-operator.reject.json` |
 | `const.eval` | `litmus-packages/constants/impl-guarded.accept.json`, `litmus-packages/constants/overflow.reject.json`, `litmus-packages/constants/branch-not-taken.accept.json`, `litmus-packages/constants/value-too-large.reject.json`, `litmus-packages/constants/float-nan-parameter.reject.json` |
-| `const.eval.order` | `litmus-packages/constants/any-order.accept.json`, `litmus-packages/constants/cycle.reject.json`, `litmus-packages/constants/cycle-through-size.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json`, `litmus-packages/constants/cycle-through-static.reject.json`, `litmus-packages/constants/cycle-through-instance.reject.json`, `litmus-packages/constants/cycle-through-default.reject.json`, `litmus-packages/constants/members-any-order.accept.json`, `litmus-packages/constants/cycle-through-supertrait.reject.json`, `litmus-packages/constants/cycle-through-law.reject.json`, `litmus-packages/constants/cycle-through-associated-type.reject.json`, `litmus-packages/constants/default-needs-its-trait.reject.json` |
+| `const.eval.order` | `litmus-packages/constants/any-order.accept.json`, `litmus-packages/constants/cycle.reject.json`, `litmus-packages/constants/cycle-through-size.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json`, `litmus-packages/constants/cycle-through-static.reject.json`, `litmus-packages/constants/cycle-through-instance.reject.json`, `litmus-packages/constants/cycle-through-default.reject.json`, `litmus-packages/constants/members-any-order.accept.json`, `litmus-packages/constants/cycle-through-supertrait.reject.json`, `litmus-packages/constants/cycle-through-law.reject.json`, `litmus-packages/constants/cycle-through-associated-type.reject.json`, `litmus-packages/constants/default-size.accept.json`, `litmus-packages/constants/default-needs-its-trait.reject.json`, `litmus-packages/constants/cycle-through-where.reject.json`, `litmus-packages/constants/cycle-through-bound.reject.json`, `litmus-packages/constants/implementations-in-a-circle.accept.json`, `litmus-packages/constants/size-behind-pointer.accept.json` |
 | `const.target` | `litmus-packages/constants/usize-max.accept.json`, `litmus-packages/constants/usize-max-past.reject.json` |
 | `ops.float.exact` | `litmus-packages/constants/float-exact.accept.json`, `litmus-packages/constants/float-nan.reject.json` |
 | `const.use` | `litmus-packages/constants/impl-value.accept.json`, `litmus-packages/constants/usize-max.accept.json`, `litmus-packages/constants/contract.accept.json`, `litmus-packages/constants/contract-fails.reject.json`, `litmus-packages/constants/private-fields-whole.accept.json`, `litmus-packages/constants/private-fields-inside.reject.json`, `litmus-packages/constants/borrowed.accept.json` |
 | `const.compile` | `litmus-packages/constants/module-table.accept.json`, `litmus-packages/constants/compile-written.reject.json`, `litmus-packages/constants/borrowed.accept.json`, `litmus-packages/constants/aligned-borrow.reject.json` |
 | `const.proof` | `litmus-packages/constants/proof.accept.json`, `litmus-packages/constants/proof-false.reject.json` |
 | `types.class.literal` | `litmus-packages/constants/proof.accept.json` |
-| `const.unsized` | `litmus-packages/constants/unsized.accept.json`, `litmus-packages/constants/unsized-places.accept.json`, `litmus-packages/constants/unsized-as-handle.accept.json`, `litmus-packages/constants/unsized-moved.reject.json`, `litmus-packages/constants/text-compared.accept.json`, `litmus-packages/constants/unsized-unmarked.accept.json`, `litmus-packages/constants/unsized-mut.reject.json`, `litmus-packages/constants/unsized-renamed.accept.json` |
+| `const.unsized` | `litmus-packages/constants/unsized.accept.json`, `litmus-packages/constants/unsized-places.accept.json`, `litmus-packages/constants/unsized-as-handle.accept.json`, `litmus-packages/constants/unsized-moved.reject.json`, `litmus-packages/constants/text-compared.accept.json`, `litmus-packages/constants/unsized-unmarked.accept.json`, `litmus-packages/constants/unsized-mut.reject.json`, `litmus-packages/constants/hidden-type-unsized.reject.json`, `litmus-packages/constants/unsized-renamed.accept.json` |
 | `types.static.form` | `litmus-packages/constants/handle-of-parameter.accept.json`, `litmus-packages/constants/handle-of-expression.reject.json` |
 | `types.static.lend` | `litmus-packages/constants/text-places.accept.json`, `litmus-packages/constants/text-compared.accept.json`, `litmus-packages/constants/text-result.accept.json`, `litmus-packages/constants/text-type-unknown.reject.json` |
 | `values.modes.call-site` | `litmus-packages/constants/text-places.accept.json`, `litmus-packages/constants/text-type-unknown.reject.json` |
@@ -226,13 +225,13 @@ depend on it.
 | `types.param.const.value` | `litmus-packages/constants/parameter-places.accept.json`, `litmus-packages/constants/parameter-assigned.reject.json` |
 | `gen.trait.logical` | `litmus-packages/constants/parameter-places.accept.json` |
 | `types.arg.const` | `litmus-packages/constants/arguments.accept.json`, `litmus-packages/constants/argument-arithmetic.reject.json`, `litmus-packages/constants/argument-type.reject.json`, `litmus-packages/constants/trait-constant-length.accept.json`, `litmus-packages/constants/numbers-that-end.accept.json` |
-| `types.arg.const.hidden` | `litmus-packages/constants/hidden-type-value.accept.json`, `litmus-packages/constants/hidden-type-length.reject.json`, `litmus-packages/constants/hidden-type-wrapped.reject.json`, `litmus-packages/constants/hidden-method-parameter.reject.json` |
+| `types.arg.const.hidden` | `litmus-packages/constants/hidden-type-value.accept.json`, `litmus-packages/constants/hidden-type-length.reject.json`, `litmus-packages/constants/hidden-type-argument.reject.json`, `litmus-packages/constants/hidden-type-unsized.reject.json`, `litmus-packages/constants/hidden-type-wrapped.reject.json`, `litmus-packages/constants/hidden-method-parameter.reject.json` |
 | `gen.any.layout` | `litmus-packages/constants/hidden-type-layout.reject.json`, `litmus-packages/constants/hidden-type-in-field.reject.json` |
 | `types.arg.const.same` | `litmus-packages/constants/argument-same.accept.json`, `litmus-packages/constants/argument-proved-equal.reject.json`, `litmus-packages/constants/trait-constant-length.accept.json`, `litmus-packages/constants/trait-constant-length-fixed.reject.json` |
 | `types.arg.const.infer` | `litmus-packages/constants/infer-from-result.accept.json`, `litmus-packages/constants/infer-nothing.reject.json` |
 | `types.array` | `litmus-packages/constants/length-constant.accept.json`, `litmus-packages/constants/length-not-usize.reject.json` |
 | `gen.const.once` | `litmus-packages/constants/checked-once-needs.accept.json`, `litmus-packages/constants/checked-once-unstated.reject.json` |
-| `gen.compile.const` | `litmus-packages/constants/compiled-per-value.accept.json` |
+| `gen.compile.const` | `litmus-packages/constants/compiled-per-value.accept.json`, `litmus-packages/constants/hidden-type-argument.reject.json` |
 | `gen.compile` | `litmus-packages/constants/compiled-per-value.accept.json` |
 | `elab.dictionary` | `litmus-packages/constants/compiled-per-value.accept.json` |
 | `gen.any.compile` | `litmus-packages/constants/hidden-type-length.reject.json` |
@@ -240,7 +239,7 @@ depend on it.
 | `gen.impl.const` | `litmus-packages/constants/impl-every-value.accept.json`, `litmus-packages/constants/impl-one-value.reject.json` |
 | `gen.impl.coherence` | `litmus-packages/constants/impl-overlap.reject.json` |
 | `core.syntax.const.item` | `litmus-packages/constants/core-order.accept.json` |
-| `core.check.const.item` | `litmus-packages/constants/core-order.accept.json`, `litmus-packages/constants/core-value-type.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json`, `litmus-packages/constants/members-any-order.accept.json`, `litmus-packages/constants/cycle-through-supertrait.reject.json` |
+| `core.check.const.item` | `litmus-packages/constants/core-order.accept.json`, `litmus-packages/constants/core-value-type.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json`, `litmus-packages/constants/members-any-order.accept.json`, `litmus-packages/constants/cycle-through-supertrait.reject.json`, `litmus-packages/constants/cycle-through-where.reject.json`, `litmus-packages/constants/implementations-in-a-circle.accept.json` |
 
 `const.compile` and `gen.compile.const` say where data lies and how often
 code is compiled, which no program can see. Their examples show that the
@@ -256,7 +255,7 @@ rule beside them in the table.
 |---|---|---|
 | `const.item`, `types.class.literal`, `types.static.form`, `text.lit.bare` | RFC 0052, chapter 15 | `str` and `[U]` may be the type of a constant; a proof is `Literal`; a const argument and a constant of a type parameter form handles; a bare literal also as a result and in a comparison |
 | `const.expr`, `const.eval`, `const.use` | Chapter 3, RFC 0121 | `if`, `size_of`, fields, elements, `len()`. RFC 0121 says that a constant's value has no control flow, and its decided case `litmus-packages/asm-code/cfg-if-in-a-constant.reject.json` expects that error. K1 decides otherwise, so that case becomes an accepted one. Changing it needs the owner's word, and is left to the build |
-| `gen.recursion` | RFC 0124 | Numbers nest as types do, so the limit of 128 also ends chains of numbers |
+| `gen.recursion` | RFC 0124 | A const argument may be a constant of a parameter, and gets at most 1,000 different values that way |
 | `static.align` | RFC 0128 | A constant that is borrowed counts too, not only one behind a `Static<T>` |
 | `gen.any.layout` | RFC 0012 | The body of a trait value type has no length that is a constant of a hidden type, also inside the types it names |
 | `gen.any.compile` | RFC 0012 | A parameter whose constant is a length is compiled once for each type, as one bounded `Closed` is; a method with a const parameter has no entry in a member table |

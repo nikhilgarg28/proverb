@@ -1,5 +1,5 @@
 {
-  "question": "Is a default rejected that asks for an implementation of its own trait?",
+  "question": "Is a default rejected that takes a proof from an implementation of its own trait?",
   "spec": [
     "const.eval.order",
     "const.trait"
@@ -8,10 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Cipher {\n    const BLOCK: usize;\n    const FRAME: usize = size_of<Frame<Self>>();\n}\nstruct Frame<C: Cipher> { b: [u8; C::BLOCK] }\nfn main() {}\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1) = take<Self>(); }\nlogic fn take<T: Claim>() -> @(0 == 1) { T::HOLDS }\nfn main() {}\n"
   },
   "error": {
     "path": "app/src/main.prvb",
