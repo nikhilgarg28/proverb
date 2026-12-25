@@ -1,7 +1,6 @@
 {
-  "question": "On x86-64, may an `asm fn` with a body take a label of the code that calls it?",
+  "question": "On x86-64, may an ordinary function take a label of the code that calls it?",
   "spec": [
-    "asm.fn",
     "asm.jump"
   ],
   "rfc": "0121",
@@ -9,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use foundation::arch::x86_64::{Label, Zero, jne};\nasm x86_64 fn leave(to: Label)\n    needs(z: Zero)\n{\n    jne(to);\n}\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::Label;\nfn leave(to: Label) {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

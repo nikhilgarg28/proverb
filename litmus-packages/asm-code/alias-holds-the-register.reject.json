@@ -2,7 +2,9 @@
   "question": "On x86-64, may `mul`, which changes `rdx`, be called while a shared alias holds `rdx`?",
   "spec": [
     "asm.reg",
-    "asm.fn.needs"
+    "asm.instr.needs",
+    "fn.contract.find",
+    "fn.contract.entries"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

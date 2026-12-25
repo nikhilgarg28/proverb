@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, does `mul` find `rax` under the name that an alias gives it?",
   "spec": [
-    "asm.fn.needs",
+    "asm.instr.needs",
     "fn.contract.only",
     "fn.contract.entries"
   ],

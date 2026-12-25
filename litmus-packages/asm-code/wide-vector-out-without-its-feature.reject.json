@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, must an `asm fn` leave a register with what its `gives` says?",
+  "question": "On x86-64, may a block give back 32 bytes of a vector register where nothing proves that the CPU has AVX?",
   "spec": [
-    "asm.fn"
+    "asm.block"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use foundation::arch::x86_64::Gpr;\nasm x86_64 fn f(d: &mut Gpr)\n    gives(@(matches!(final!(d), Set(_))))\n{\n}\n"
+    "app/src/lib.prvb": "fn f(x: [u64; 2]) -> [u64; 4] {\n    asm x86_64 [xmm0 = x] { xmm0.read<[u64; 4]>() }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cannot prove the function's guarantee"
+    "contains": "32 bytes of `xmm0` need `Has(Avx)`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

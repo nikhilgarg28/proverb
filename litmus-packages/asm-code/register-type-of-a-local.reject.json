@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a register's type stands only in the signature of an `asm fn` and in logical code"
+    "contains": "a register's type stands only in the signature of an instruction and in logical code"
   }
 }

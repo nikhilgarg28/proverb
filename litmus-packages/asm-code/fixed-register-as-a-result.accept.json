@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may `mulx` write one half of its result into `rdx`, which it also reads?",
   "spec": [
-    "asm.fn",
+    "asm.instr.params",
     "asm.operand.order"
   ],
   "rfc": "0121",

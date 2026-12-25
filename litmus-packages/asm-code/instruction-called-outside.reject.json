@@ -1,18 +1,18 @@
 {
-  "question": "May an ordinary function call an `asm fn`?",
+  "question": "On x86-64, may ordinary code call an instruction?",
   "spec": [
-    "asm.fn"
+    "asm.instr"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm x86_64 fn nothing() {}\nfn f() { nothing(); }\n"
+    "app/src/lib.prvb": "use foundation::arch::x86_64::nop;\nfn f() { nop(); }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "an `asm fn` is called only from asm code"
+    "contains": "`nop` is an instruction, and is called only in an `asm` block"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

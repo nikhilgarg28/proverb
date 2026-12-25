@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, may the signature of an `asm fn` use a register's type that the file does not import?",
+  "question": "On x86-64, may a logic fn use a register's type that the file does not import?",
   "spec": [
     "asm.arch",
     "asm.reg"
@@ -9,11 +9,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm x86_64 fn nothing(d: &mut Gpr) {}\n"
+    "app/src/lib.prvb": "logic fn same(a: Rax, b: Rax) -> Prop { a === b }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing named `Gpr` is in scope"
+    "contains": "nothing named `Rax` is in scope"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

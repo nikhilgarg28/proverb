@@ -2,7 +2,7 @@
   "question": "On x86-64, does a shift find its count in `rcx`, and leave what `rcx` holds known?",
   "spec": [
     "asm.reg.read",
-    "asm.fn.needs"
+    "asm.instr.needs"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

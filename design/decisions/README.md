@@ -15,11 +15,11 @@ when it is out of date.
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
-| [In asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
-| [Assembly code calls only `asm fn`s, never ordinary functions; logical code is allowed in it](asm-code-calls-only-asm-fns.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
+| [Asm code calls only instructions, never ordinary functions; logical code is allowed in it](asm-code-calls-only-instructions.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
+| [Asm code is only the inside of `asm` blocks, which call only marked instructions: there are no functions of asm code](asm-code-is-only-blocks.md) | 2026-12-25 02:10Z | `syntax.asm`, `asm.code`, `asm.instr`, `asm.instr.params` (proposed) | — |
 | [Asm code runs only the instructions that it names](asm-code-runs-what-it-names.md) | 2026-12-24 21:32Z | `asm.code` (proposed) | — |
 | [Control flow in asm code is labels and jumps, with no `if` and no loops](asm-control-flow-is-jumps.md) | 2026-12-24 23:29Z | `asm.jump`, `asm.label`, `asm.label.facts`, `asm.label.table` (proposed) | — |
-| [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
+| [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.instr.needs` (proposed) | — |
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
 | [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |

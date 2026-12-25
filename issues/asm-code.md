@@ -5,18 +5,20 @@
 - **Closed by:** the owner, 2026-12-25, accepting RFC 0121
 - **Blocks:** nothing
 - **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg`, `asm.reg.read`, `asm.reg.facts`,
-  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.input`,
-  `asm.block.facts`, `asm.fn.call`, `asm.fn.expand`, `asm.jump`, `asm.label`, `asm.label.facts`,
-  `asm.label.table`, `asm.label.align`, `asm.exact`, `asm.instr`
+  `asm.instr.params`, `asm.instr.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`,
+  `asm.input`, `asm.block.facts`, `asm.jump`, `asm.label`, `asm.label.facts`, `asm.label.table`,
+  `asm.label.align`, `asm.exact`, `asm.instr`
 
 ## Question
 
-How does a program say exactly which instructions run, and still prove what it does?
-[RFC 0121](../design/rfcs/0121-asm-code.md), accepted on 2026-12-25, adds asm blocks and `asm fn`s. In the discussion of
-2026-12-22 to 2026-12-24 the owner chose these:
+How does a program say exactly which instructions run, and still prove what it does? [RFC
+0121](../design/rfcs/0121-asm-code.md), accepted on 2026-12-25, adds asm blocks. In the discussion
+of 2026-12-22 to 2026-12-25 the owner chose these:
 
 - instructions are emitted exactly as written, and as many as possible are offered;
-- an instruction is an `asm fn`, and asm code calls nothing but `asm fn`s;
+- an instruction is a function that `foundation` marks as one, and asm code calls nothing else;
+- asm code is only ever the inside of a block. There are no functions of asm code. What several
+  places use is an ordinary function around a block;
 - `asm` is a keyword and needs no permission;
 - each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods
   that read it as a signed number, a pointer and so on;
@@ -36,7 +38,7 @@ How does a program say exactly which instructions run, and still prove what it d
   CPU's sum wraps round;
 - a contract of any function may speak of an address (choice A7). It asks for an aligned buffer with
   an ordinary logic fn, `aligned(xs.ptr(), 32)`;
-- in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
+
 - a block's inputs stand in brackets before it, `asm x86_64 [rax = x, rdi = xs.ptr()] { .. }`, and
   are ordinary expressions. Between the braces only instructions run that the program writes. So a
   store with `=` is an error there;
@@ -241,3 +243,22 @@ basics.
 The owner accepted RFC 0121, with the three defaults above as they stand. The label rule still needs
 its proof in the Lean model, which comes first in the build. RFC 0097 and RFC 0111, which it uses,
 were not accepted yet.
+
+The owner then asked how single instructions would be inline if a plain call of an `asm fn` is a
+real call, and why a flag for that is needed beside the hints. That led to the question: "Why do we
+even need ASM [functions]? What if we said that we only have ASM blocks in the language and they can
+only contain calls to functions with compiler [marked] intrinsic or something of the, or maybe
+instruction or something like that, and that's it. There's nothing else." An instruction has no body
+that could be called or put in place, so all of these questions were about functions of asm code.
+
+Two tests in C said what blocks alone cost. Vectors of 32 bytes pass from block to block without a
+move. A chain of eight additions modulo the P-256 prime takes 23 ns as one block and as eight
+inlined functions, and 96 ns where the functions are really called, since the numbers then go
+through memory. Shipped code mostly gives its helpers registers of their own choice, so large shared
+helpers are what is lost. The owner asked what a call costs and how shipped code makes it, and then
+agreed: "Yes please do".
+
+So `asm fn`, its calls, `inline` in asm code and `x30` in signatures are gone, and with them the
+rules `asm.fn`, `asm.fn.needs`, `asm.fn.call` and `asm.fn.expand`. What instructions need of them is
+in `asm.instr.params` and `asm.instr.needs`. Blocks take and give vectors of 32 and 64 bytes. The
+acceptance of 2026-12-25 was for the form before this change.

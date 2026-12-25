@@ -1,19 +1,18 @@
 {
-  "question": "On x86-64, is an `asm fn` for aarch64 that no `cfg` leaves out an error?",
+  "question": "On x86-64, may 32 bytes go into a vector register where nothing proves that the CPU has AVX?",
   "spec": [
-    "asm.arch",
-    "asm.fn"
+    "asm.input"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm aarch64 fn nothing() {}\n"
+    "app/src/lib.prvb": "fn f(x: [u64; 4]) {\n    asm x86_64 [xmm0 = x] { }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "this code is for aarch64, and this build is for x86_64"
+    "contains": "32 bytes in `xmm0` need `Has(Avx)`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

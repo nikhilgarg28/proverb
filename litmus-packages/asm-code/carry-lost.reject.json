@@ -2,7 +2,7 @@
   "question": "On x86-64, may `adc` read the carry after `xor`-style zeroing in between has set the flags?",
   "spec": [
     "asm.exact",
-    "asm.fn.needs"
+    "asm.instr.needs"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

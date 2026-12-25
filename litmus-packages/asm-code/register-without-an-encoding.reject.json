@@ -1,8 +1,7 @@
 {
   "question": "On x86-64, may `zero_xmm` clear `xmm16`, which its encoding cannot name?",
   "spec": [
-    "asm.operand.form",
-    "asm.fn.expand"
+    "asm.operand.form"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

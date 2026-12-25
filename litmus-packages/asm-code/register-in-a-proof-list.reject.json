@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may the registers that `mul` fixes be passed in the list after `#`?",
   "spec": [
-    "asm.fn.needs",
+    "asm.instr.needs",
     "fn.contract.explicit",
     "fn.contract.explicit.named"
   ],
