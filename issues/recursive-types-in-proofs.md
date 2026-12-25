@@ -1,7 +1,8 @@
 # Proofs about types that contain themselves
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0108 (PR #497)
 - **Blocks:** any fact about the value of a list or tree through `Box` or `Vec`
 - **Rules:** `types.snapshot.recursive`, `types.snapshot.recursive.held`, `types.snapshot.recursive.proof`, `types.snapshot.size`, `core.check.snapshot.inductive`, `core.check.snapshot.ptr`, `core.decl.inductive`, `types.logical.model.structural`
 
@@ -44,3 +45,10 @@ A fresh review of the second draft found that the identity of a type is not
 defined for every type, that dropping an index which a proof mentions leaves
 that proof without it, and that the rule about a container's proofs could be
 read two ways. The third draft answers these.
+
+### 2026-12-25
+The owner asked for a walk through the options and accepted "one new form for all
+types", which is the RFC as written, with the recommendation for each of Q1 to Q6
+([rfc-0108-accepted](../design/decisions/rfc-0108-accepted.md)). The build starts
+after `Box` and `Vec` land (PR #463). It was not measured on std yet, so Q2 comes
+back to the owner if std gets slower than its budget.

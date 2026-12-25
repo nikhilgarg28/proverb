@@ -1,6 +1,6 @@
 # RFC 0108: Proofs about types that contain themselves
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/recursive-types-in-proofs.md
 - **Supersedes:** none
 
@@ -22,12 +22,13 @@ can then read its fields, match on it, compare two of them, and describe the
 whole list with a recursive logic fn. It answers R6 of
 [recursive-logical-types](../../issues/recursive-logical-types.md), which
 [RFC 0031](0031-recursive-logical-types.md) left for the time when a runtime
-type could contain itself. The owner has not decided it.
+type could contain itself. The owner accepted it on 2026-12-25
+([rfc-0108-accepted](../decisions/rfc-0108-accepted.md)).
 
-Accepting it authorizes the rules of
+That authorizes the rules of
 [chapter 108](../../spec/108-proposed-recursive-types-in-proofs.md) and the
 revisions that chapter lists. One of them reopens part of R1 of RFC 0031:
-snapshots of runtime types would no longer keep their encoding as nested
+snapshots of runtime types will no longer keep their encoding as nested
 pairs. None of it is built. What was run is at the end.
 
 ## Motivation
@@ -290,9 +291,9 @@ types and allows `Box`. Creusot reads a Rust `Box<T>` as its contents.
 ## Unresolved questions
 
 [recursive-types-in-proofs](../../issues/recursive-types-in-proofs.md) has
-the options for each.
+the options for each. The owner accepted the recommendations.
 
-| | Question | Recommended |
+| | Question | Answer |
 |---|---|---|
 | Q1 | May proofs see inside a type that contains itself? | Yes |
 | Q2 | Does every snapshot become a named inductive type, or only these? | Every one |
@@ -301,7 +302,7 @@ the options for each.
 | Q5 | What is the model of a type that contains itself? | Its snapshot |
 | Q6 | May two types contain each other? | Later |
 
-Order of work, once accepted:
+Order of work, after `Box` and `Vec` land:
 
 1. Layouts computed from the fields (RFC 0112, accepted), then `Ptr` without
    a parameter.

@@ -1,7 +1,7 @@
 # 108. Proposed: proofs about types that contain themselves
 
-[Proposed RFC 0108](../design/rfcs/0108-recursive-types-in-proofs.md) proposes
-these rules. None is accepted or implemented. If the owner accepts them, the
+These rules are from [RFC 0108](../design/rfcs/0108-recursive-types-in-proofs.md),
+which the owner accepted on 2026-12-25. None is implemented yet. When they are, the
 `types.*` rules move to chapter 2 beside `types.logical.snapshot` and the
 `core.*` rules to chapter 13.
 
@@ -84,8 +84,8 @@ target is checked by the source types and is not part of the value.
 
 ## Existing rules this chapter would revise
 
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
+The owner accepted these revisions with the RFC. The rules named keep their text
+until each revision is built.
 
 | Rule | Revision |
 |---|---|
@@ -98,5 +98,5 @@ is opaque to proofs. The owner's decision of 2026-12-23, that proofs compute
 sizes from the fields, is recorded where that is built. This chapter needs
 only that a layout does not mention a snapshot type.
 [D108](../design/decisions/dependent-snapshot-products-in-core.md) describes
-the nested pairs of today, and would be superseded for structs, enums and
-unions.
+the nested pairs of today, and is superseded for structs, enums and unions
+when this is built.
