@@ -1,7 +1,6 @@
 // A function pointer type keeps the `needs` and `gives` of the function, and
 // a call through it finds, passes and binds them as a direct call does
 // (`fn.pointer.call`).
-use std::logical::Snap;
 use std::perm::{Abort, Fungible, Heap};
 
 #[derive(!Discard, Phantom)]
