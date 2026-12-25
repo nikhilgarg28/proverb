@@ -1,0 +1,20 @@
+{
+  "question": "Can a closure list a fact that nothing proves?",
+  "spec": [
+    "fn.capture.fact"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn apply(f: |u32| -> u32) -> u32 { f(1) }\n\nfn pick(xs: &[u32; 4], i: usize) -> u32 {\n    apply([&xs, i, @(i < 4)] |x| xs[i])\n}\n// reads past the end of `xs`\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}
