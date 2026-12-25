@@ -10471,6 +10471,21 @@ fn a_closure_that_asserts_borrows_abort() {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
+/// A proof by cases in a closure of a run-time function, of a goal that
+/// holds a proof itself, as `s[j]` does.
+#[test]
+fn a_closure_proves_a_goal_about_an_element_by_cases() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_cases\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-cases.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
 /// The key of a `using` block, a number and a logical parameter in the type
 /// of what a closure takes or holds.
 #[test]

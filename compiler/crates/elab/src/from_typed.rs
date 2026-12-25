@@ -15556,16 +15556,18 @@ impl<'a> Body<'a> {
         read: impl FnOnce(&Types<'a>, &mut logic::Scope) -> R<c::TmTree>,
     ) -> R<Read> {
         let parts = self.alias_parts();
-        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        let own = self.next_id;
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, own);
         s.parts = parts;
         s.entry = self.entry_params();
         s.prerequisites = Some(vec![]);
         s.stated = &self.stated;
-        let term = read(&self.tys, &mut s)?;
+        let mut term = read(&self.tys, &mut s)?;
         let openings = mem::take(&mut s.openings);
         let needs = s.prerequisites.take().unwrap_or_default();
         let (next, strategies) = s.numbered();
         self.numbered(next, strategies);
+        holes::set_apart(&mut term, own, &mut self.next_id);
         Ok(Read {
             term,
             openings,

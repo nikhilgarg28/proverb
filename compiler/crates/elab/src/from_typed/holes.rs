@@ -12,6 +12,7 @@ use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
+use std::collections::{BTreeMap, BTreeSet};
 
 // The IDs belong to elaboration. The checker treats them solely as keys
 // and checks every returned term. Current values and ordinary holes use
@@ -219,6 +220,97 @@ pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
         }
     }
     out
+}
+
+/// Number the proof holes of `t` ([`written`]) that share a number, from
+/// `next` on, so that those under the same binders share one and no others
+/// do. A goal is copied under binders, as into each branch of an `if` that
+/// proves it, and the proof found for one copy names the binders around it.
+/// Each copy has its goal, so that a proof is found for it where it stands.
+///
+/// A hole numbered below `own` came with the goal that `t` proves and is
+/// filled where that goal stands, so each one in `t` gets a new number.
+///
+/// An argument left open has no goal of its own. It keeps its number, which
+/// the type of the call has too.
+pub(super) fn set_apart(t: &mut c::TmTree, own: u32, next: &mut u32) {
+    #[derive(Default)]
+    struct Numbers {
+        /// Binders entered so far, which numbers the scope of each.
+        scopes: u32,
+        /// Whether a hole stands somewhere without its goal.
+        open: BTreeSet<u32>,
+        /// The scopes that a hole stands in, and its number in each.
+        of: BTreeMap<u32, BTreeMap<u32, u32>>,
+    }
+    fn go(
+        t: &mut c::TmTree,
+        at: u32,
+        n: &mut Numbers,
+        f: &mut dyn FnMut(&mut u32, u32, &mut Numbers),
+    ) {
+        let written = as_written(t).is_some();
+        let (outside, body): ([Option<&mut c::TmTree>; 2], _) = match t {
+            c::TmTree::LetE { ty, value, .. } if written => {
+                let mut hole = &mut **value;
+                while let c::TmTree::App { f, .. } = hole {
+                    hole = f;
+                }
+                if let c::TmTree::Hole { id } = hole {
+                    f(id, at, n);
+                }
+                ([Some(ty), None], None)
+            }
+            c::TmTree::Hole { id } => {
+                n.open.insert(*id);
+                return;
+            }
+            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+                ([Some(domain), None], Some(body))
+            }
+            c::TmTree::LetE { ty, value, body } => ([Some(ty), Some(value)], Some(body)),
+            c::TmTree::App { f, a } => ([Some(f), Some(a)], None),
+            c::TmTree::SetField { t, v, .. } => ([Some(t), Some(v)], None),
+            c::TmTree::Model { t, r } => ([Some(t), Some(r)], None),
+            c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => ([Some(t), None], None),
+            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
+                return values.iter_mut().for_each(|v| go(v, at, n, f));
+            }
+            c::TmTree::Cases { t, r, arms, .. } => {
+                arms.iter_mut().for_each(|arm| go(arm, at, n, f));
+                ([Some(t), Some(r)], None)
+            }
+            _ => return,
+        };
+        for t in outside.into_iter().flatten() {
+            go(t, at, n, f);
+        }
+        if let Some(body) = body {
+            n.scopes += 1;
+            go(body, n.scopes, n, f);
+        }
+    }
+    let mut n = Numbers::default();
+    go(t, 0, &mut n, &mut |id, at, n| {
+        n.of.entry(*id).or_default().insert(at, *id);
+    });
+    let open = std::mem::take(&mut n.open);
+    n.of.retain(|id, at| !open.contains(id) && (*id < own || at.len() > 1));
+    if n.of.is_empty() {
+        return;
+    }
+    for (id, at) in &mut n.of {
+        for number in at.values_mut().skip(usize::from(*id >= own)) {
+            *number = *next;
+            *next += 1;
+        }
+    }
+    n.scopes = 0;
+    go(t, 0, &mut n, &mut |id, at, n| {
+        if let Some(number) = n.of.get(id).and_then(|of| of.get(&at)) {
+            *id = *number;
+        }
+    });
 }
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
