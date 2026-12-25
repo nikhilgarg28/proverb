@@ -120,7 +120,8 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
 }
 
 /// The backend tells LLVM that a borrowed place is exclusive for the call.
-/// Core is what makes it so: no other argument may overlap the place.
+/// Core is what makes it so: no other argument may overlap the place. A copy of
+/// that place is no overlap, because the callee gets a pointer to the copy.
 #[test]
 fn llvm_borrows_are_exclusive_as_core_checks() {
     let source = |call: &str| {
@@ -153,12 +154,24 @@ pub fn main() -> u32 {{ kernel(7) }}"
         "{set}"
     );
 
-    for call in ["set(q, &p, &mut q)", "set(p, &q, &mut q)"] {
-        let target = Target::host();
-        let rejected = checked::with_program(&source(call), target, |_, _| ());
-        let error = format!("{:?}", rejected.unwrap_err());
-        assert!(error.contains("two places overlap"), "{call}: {error}");
-    }
+    let text = llvm_kernel(&source("set(q, &p, &mut q)"), false);
+    let call = text
+        .lines()
+        .find(|l| l.contains(" = call i32 @") && l.contains("(ptr %") && l.contains("readonly"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let passed: Vec<&str> = call
+        .split(['(', ')', ',', ' '])
+        .filter(|word| word.starts_with('%'))
+        .skip(1)
+        .collect();
+    let [old, from, to] = passed[..] else {
+        panic!("{call}")
+    };
+    assert!(old != to && from != to, "{call}");
+
+    let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
+    let error = format!("{:?}", rejected.unwrap_err());
+    assert!(error.contains("two places overlap"), "{error}");
 }
 
 /// A borrowed slice can be read in full, so a search may load elements after
