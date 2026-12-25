@@ -258,7 +258,7 @@ impl<'p> Cx<'p> {
                 name: name.clone(),
                 types: types
                     .iter()
-                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .map(|t| self.close_ev(t, s, evs, params, &[]))
                     .collect(),
                 indices: indices.clone(),
                 reqs: reqs

@@ -49,6 +49,8 @@ import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
+import Proverb.CoreSpec.Instances
+import Proverb.CoreSpec.InstanceLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
 import Proverb.TermStore

@@ -963,13 +963,12 @@ def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
   if mentionsParam ty then pure (.fnPtr (ps ++ [(.value, bytePtr)]) (.tuple []))
   else pure (.fnPtr ps (← rty P ty))
 
-/-- The deepest type argument that a function or a declared type may take,
-and the most types one may be made of. A generic function that calls itself
-at ever larger types, or a struct that holds itself so, asks for instances
-without end. The type checker rejects both (`gen.recursion`), but Core does
-not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles a
-type and nests it only once more. -/
-def argumentDepth : Nat := 64
+/-- The deepest type argument that a declared type may take, and the most
+types one may be made of. A struct that holds itself at ever larger types has
+no end. The type checker rejects it (`gen.recursion`), but Core does not, so
+erasure stops here. The depth alone is no bound: `(T, T)` doubles a type and
+nests it only once more. -/
+def argumentDepth : Nat := 128
 def argumentSize : Nat := 65536
 
 /-- What is left of `size` after taking the types that `t` is made of, or
@@ -988,7 +987,7 @@ def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
 def tooLarge (args : List Kernel.Ty) : Bool :=
   args.any fun t => (takeType argumentDepth argumentSize t).isNone
 
-/-- The error of a program that asks for instances at ever larger types. -/
+/-- The error of a program with a declared type at ever larger types. -/
 def everLarger (what : String) : String :=
   s!"{what}, so it cannot be compiled once per type"
 
@@ -4059,8 +4058,6 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
-        if tooLarge c.types then
-          throw (EraseError.of (everLarger s!"{inst.name} is called at ever larger types"))
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t, evs) in l.tables do
         let rt ← rty P t

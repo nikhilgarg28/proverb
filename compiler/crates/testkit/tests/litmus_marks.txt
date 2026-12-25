@@ -223,13 +223,14 @@ gen-param/field-of-parameter.reject.prvb:8 P0203: reported
 gen-recursion/address-grows.reject.prvb:9 P0237: reported
 gen-recursion/closure-in-generic-function.reject.prvb:9 P0237: not yet: this type
 gen-recursion/declared-type-grows.reject.prvb:6 P0237: reported
-gen-recursion/depth-limit.reject.prvb:27 P0237: wrong: reported on line 17
-gen-recursion/drop-grows.reject.prvb:11 P0237: wrong: accepted
+gen-recursion/depth-limit.reject.prvb:27 P0237: reported
+gen-recursion/drop-grows.reject.prvb:11 P0237: reported
 gen-recursion/endless-as-used.reject.prvb:14 P0237: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/grows-two-ways.reject.prvb:15 P0237: wrong: reported on line 13
 gen-recursion/grows-whatever-the-caller.reject.prvb:16 P0237: reported
 gen-recursion/implementation-for-all-types-grows.reject.prvb:15 P0237: reported
+gen-recursion/inherited-default-bound-by-array.reject.prvb:15 P0237: reported
 gen-recursion/inherited-default-grows.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported

@@ -1,0 +1,685 @@
+//! What the check reads of a program's declarations: types as shared types
+//! over the declaration's own type parameters, and nothing logical.
+use super::Follow;
+use super::types::{Head, Id, List, NONE, Size, Sym, Types};
+use crate::chapter13::{
+    self as c, AnyBinder, Callee, Intrinsic, Len, Operand, RVal, Stmt, Ty, TyParam, erase,
+};
+use crate::intern::FxSet;
+use std::sync::Arc;
+
+/// A bound: a trait, its arguments after the receiver, and the associated
+/// types it fixes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Bound {
+    pub r#trait: Sym,
+    pub args: List,
+    pub fixed: Arc<[(Sym, Id)]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Param {
+    pub name: Sym,
+    pub bounds: Arc<[Bound]>,
+    pub linear: bool,
+    pub copy: bool,
+}
+
+pub(super) type Params = Arc<[Param]>;
+
+/// Which function an instance is of: an index into `Kept::functions`.
+pub(super) type FnId = u32;
+
+/// What a body asks for, over the function's type parameters and the types
+/// that its body opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Need {
+    /// A call of a function, or its address.
+    Function(FnId, List),
+    /// A call of the member `name` of a trait at `args`, receiver first, and
+    /// at the member's own `types`.
+    Member {
+        r#trait: Sym,
+        args: List,
+        name: Sym,
+        types: List,
+    },
+    /// The end of a value of each type.
+    End(List),
+    /// A trait value of the type `ty` that hides `types`.
+    TraitValue { ty: Id, types: List },
+}
+
+/// A trait value type that a body takes apart, and the unknown types that
+/// stand for what it hides.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Opened {
+    pub ty: Id,
+    pub unknown: Box<[Id]>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Body {
+    pub opened: Vec<Opened>,
+    pub needs: Vec<Need>,
+}
+
+#[derive(Debug)]
+pub(super) struct Member {
+    pub name: Sym,
+    /// Its own type parameters, over the trait's and themselves.
+    pub params: Params,
+    pub runs: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct Trait {
+    /// `Self` meets the trait, so it meets each of these: the trait itself
+    /// and all its supertraits.
+    pub brings: Vec<Bound>,
+    pub params: usize,
+    pub members: Vec<Member>,
+    pub assocs: Vec<Sym>,
+    pub linear_assocs: Vec<Sym>,
+    pub copy_assocs: Vec<Sym>,
+    pub assoc_bounds: Vec<(Sym, Bound)>,
+    pub defaults: Vec<(Sym, Option<FnId>)>,
+}
+
+#[derive(Debug)]
+pub(super) struct Implementation {
+    pub params: Params,
+    /// The receiver, then the trait's arguments.
+    pub head: List,
+    pub assocs: Vec<(Sym, Id)>,
+    pub members: Vec<(Sym, Option<FnId>)>,
+}
+
+/// A struct, enum or union.
+#[derive(Debug, Default)]
+pub(super) struct Declared {
+    pub drop: Option<FnId>,
+    /// The types of its fields, each once.
+    pub fields: Vec<Id>,
+    pub linear: bool,
+    pub copy: bool,
+    pub plain: bool,
+    pub union: bool,
+}
+
+/// The binders of a trait value type: each binder's bounds, as a trait and
+/// the number of its arguments, and whether it is `?Discard`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, bool)>);
+
+/// The names of the type parameters that a type is written over, by
+/// position.
+struct Names<'a>(Vec<&'a str>);
+
+impl<'a> Names<'a> {
+    fn of(params: &'a [TyParam]) -> Self {
+        Names(params.iter().map(|p| p.name.as_str()).collect())
+    }
+}
+
+/// The type parameters that a trait's members are written over.
+fn lead(t: &c::TraitDecl) -> impl Iterator<Item = &str> {
+    std::iter::once("Self").chain(t.params.iter().map(String::as_str))
+}
+
+impl<'p> Follow<'p> {
+    fn list(&mut self, ts: &'p [Ty], names: &Names<'_>) -> List {
+        let ts: Vec<Id> = ts.iter().map(|t| self.ty(t, names)).collect();
+        self.kept.types.list(&ts)
+    }
+
+    /// The type or const parameter `name` where it is written.
+    fn parameter(&mut self, name: &str, names: &Names<'_>) -> Id {
+        let head = match c::any_binder_parts(name) {
+            Some((d, i)) => Head::Binder(d as u32, i as u32),
+            None => match names.0.iter().position(|n| n == name) {
+                Some(i) => Head::Param(i as u32),
+                // the check of the declaration refuses it
+                None => Head::Undefined(false),
+            },
+        };
+        self.kept.types.leaf(head)
+    }
+
+    fn ty(&mut self, t: &'p Ty, names: &Names<'_>) -> Id {
+        let types = &mut self.kept.types;
+        let leaf = |types: &mut Types, name: &str| {
+            let s = types.sym(name);
+            types.leaf(Head::Leaf(s))
+        };
+        let (head, parts) = match t {
+            Ty::Int {
+                width,
+                signed,
+                size,
+            } => {
+                let sign = if *signed { 'i' } else { 'u' };
+                return match size {
+                    true => leaf(types, &format!("{sign}size")),
+                    false => leaf(types, &format!("{sign}{width}")),
+                };
+            }
+            Ty::Float { width } => return leaf(types, &format!("f{width}")),
+            Ty::Bool => return leaf(types, "bool"),
+            Ty::Char => return leaf(types, "char"),
+            Ty::Str => return leaf(types, STR),
+            Ty::Never => return leaf(types, NEVER),
+            Ty::Logical { .. } => return leaf(types, "logical"),
+            Ty::Param { name }
+            | Ty::Const {
+                arg: Len::Param { name },
+            } => return self.parameter(name, names),
+            Ty::Const {
+                arg: Len::Lit { n },
+            } => return types.leaf(Head::Const(*n)),
+            Ty::Named { name, args, .. } => {
+                let s = types.sym(name);
+                (Head::Named(s), self.list(args, names))
+            }
+            Ty::Tuple { elems, .. } => (Head::Tuple, self.list(elems, names)),
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } => {
+                let (i, n) = (types.sym(r#trait), types.sym(name));
+                (Head::Assoc(i, n), self.list(args, names))
+            }
+            Ty::Array { elem, len } => {
+                let elem = self.ty(elem, names);
+                let len = match len {
+                    Len::Lit { n } => self.kept.types.leaf(Head::Const(*n)),
+                    Len::Param { name } => self.parameter(name, names),
+                };
+                (Head::Array, self.kept.types.list(&[elem, len]))
+            }
+            Ty::Slice { elem } => {
+                let elem = self.ty(elem, names);
+                (Head::Slice, self.kept.types.list(&[elem]))
+            }
+            Ty::Ptr { target } => {
+                let target = self.ty(target, names);
+                (Head::Ptr, self.kept.types.list(&[target]))
+            }
+            Ty::FnPtr { modes, params, ret } => {
+                let s = types.sym(&format!("fn {modes:?}"));
+                (Head::Fn(s), self.signature(params, ret, names))
+            }
+            Ty::ExternFn { params, ret } => {
+                let s = types.sym("extern fn");
+                (Head::Fn(s), self.signature(params, ret, names))
+            }
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                let form = self.binders(binders, logicals.len());
+                let mut parts = vec![];
+                for (_, args) in binders.iter().flat_map(|b| &b.0) {
+                    for t in args {
+                        parts.push(self.ty(t, names));
+                    }
+                }
+                parts.push(self.ty(body, names));
+                (Head::Any(form), self.kept.types.list(&parts))
+            }
+        };
+        self.kept.types.make(head, parts)
+    }
+
+    fn signature(&mut self, params: &'p [Ty], ret: &'p Ty, names: &Names<'_>) -> List {
+        let mut parts: Vec<Id> = params.iter().map(|t| self.ty(t, names)).collect();
+        parts.push(self.ty(ret, names));
+        self.kept.types.list(&parts)
+    }
+
+    /// The form of a trait value type, without the types it mentions.
+    fn binders(&mut self, binders: &'p [AnyBinder], logicals: usize) -> Sym {
+        let types = &mut self.kept.types;
+        let form = Binders(
+            binders
+                .iter()
+                .map(|(bounds, linear)| {
+                    let bounds = bounds.iter().map(|(i, args)| (types.sym(i), args.len()));
+                    (bounds.collect(), *linear)
+                })
+                .collect(),
+        );
+        let s = types.sym(&format!("any {logicals} {form:?}"));
+        self.kept.forms.entry(s).or_insert_with(|| Arc::new(form));
+        s
+    }
+
+    fn bound(&mut self, b: &'p c::Bound, names: &Names<'_>) -> Bound {
+        let args = self.list(&b.args, names);
+        let fixed = b
+            .bindings
+            .iter()
+            .map(|(n, t)| (self.kept.types.sym(n), self.ty(t, names)))
+            .collect();
+        Bound {
+            r#trait: self.kept.types.sym(&b.r#trait),
+            args,
+            fixed,
+        }
+    }
+
+    fn params(&mut self, params: &'p [TyParam], names: &Names<'_>) -> Params {
+        params
+            .iter()
+            .map(|p| Param {
+                name: self.kept.types.sym(&p.name),
+                bounds: p.bounds.iter().map(|b| self.bound(b, names)).collect(),
+                linear: p.maybe_linear,
+                copy: p.copy,
+            })
+            .collect()
+    }
+
+    pub(super) fn function_params(&mut self, sig: &'p c::FnSig) -> Params {
+        self.params(&sig.type_params, &Names::of(&sig.type_params))
+    }
+
+    /// What the body of `name` asks for, whether or not it can run.
+    pub(super) fn body(&mut self, name: &str, params: &'p [TyParam], body: &'p Stmt) -> Body {
+        let mut names = Names::of(params);
+        let mut out = Body::default();
+        let mut seen: FxSet<Need> = FxSet::default();
+        asks(body, |ask, _| match ask {
+            Ask::Opens { ty, types } => {
+                let ty = self.ty(ty, &names);
+                let unknown = types
+                    .iter()
+                    .map(|x| {
+                        let s = self.kept.types.sym(&format!("{name}'{x}"));
+                        self.kept.types.leaf(Head::Unknown(s, true))
+                    })
+                    .collect();
+                names.0.extend(types.iter().map(String::as_str));
+                out.opened.push(Opened { ty, unknown });
+            }
+            Ask::Needs(ask) => {
+                if let Some(need) = self.need(ask, &names)
+                    && seen.insert(need)
+                {
+                    out.needs.push(need);
+                }
+            }
+        });
+        out
+    }
+
+    /// Where the body `body` first asks for its need number `at`.
+    pub(super) fn place_of(
+        &mut self,
+        params: &'p [TyParam],
+        body: &'p Stmt,
+        at: usize,
+    ) -> Option<Vec<u32>> {
+        let mut names = Names::of(params);
+        let mut seen: FxSet<Need> = FxSet::default();
+        let mut found = None;
+        asks(body, |ask, path| match ask {
+            Ask::Opens { types, .. } => names.0.extend(types.iter().map(String::as_str)),
+            Ask::Needs(ask) => {
+                if found.is_none()
+                    && let Some(need) = self.need(ask, &names)
+                    && seen.insert(need)
+                    && seen.len() == at + 1
+                {
+                    found = Some(path.to_vec());
+                }
+            }
+        });
+        found
+    }
+
+    fn need(&mut self, ask: InstanceUse<'p>, names: &Names<'_>) -> Option<Need> {
+        Some(match ask {
+            InstanceUse::Call(target) => {
+                let types = &target.types;
+                match &target.callee {
+                    Callee::Fn { g } => match self.callable(g)? {
+                        Callable::Function(f) => Need::Function(f, self.list(types, names)),
+                        Callable::Drop => Need::End(self.list(types, names)),
+                    },
+                    Callee::Member {
+                        r#trait, args, m, ..
+                    } => Need::Member {
+                        r#trait: self.kept.types.sym(r#trait),
+                        args: self.list(args, names),
+                        name: self.kept.types.sym(m),
+                        types: self.list(types, names),
+                    },
+                }
+            }
+            InstanceUse::Address(g, types) => match self.callable(g)? {
+                Callable::Function(f) => Need::Function(f, self.list(types, names)),
+                Callable::Drop => return None,
+            },
+            InstanceUse::TraitValue(ty, types) => Need::TraitValue {
+                ty: self.ty(ty, names),
+                types: self.list(types, names),
+            },
+        })
+    }
+
+    pub(super) fn read_trait(&mut self, t: &'p c::TraitDecl) -> Trait {
+        let names = Names(lead(t).collect());
+        let own: Vec<Id> = (0..names.0.len() as u32)
+            .map(|i| self.kept.types.leaf(Head::Param(i)))
+            .collect();
+        // the trait, then breadth first its supertraits at their arguments
+        let mut brings = vec![Bound {
+            r#trait: self.kept.types.sym(&t.name),
+            args: self.kept.types.list(&own[1..]),
+            fixed: Arc::new([]),
+        }];
+        let mut next = 0;
+        while let Some(b) = brings.get(next).cloned() {
+            next += 1;
+            let args = self.kept.types.parts(b.args).clone();
+            let deep = |f: &Self, l| {
+                let parts = f.kept.types.parts(l);
+                parts
+                    .iter()
+                    .any(|&t| f.kept.types.node(t).depth > super::NESTING)
+            };
+            // a cycle of supertraits at ever larger arguments is refused
+            // with the declaration
+            if deep(self, b.args) {
+                continue;
+            }
+            let Some(d) = self.trait_named(b.r#trait) else {
+                continue;
+            };
+            let at: Vec<Id> = std::iter::once(own[0])
+                .chain(args.iter().copied())
+                .collect();
+            let of = Names(lead(d).collect());
+            for s in &d.supers {
+                let s = self.bound(s, &of);
+                let s = self.replace_bound(&s, &at);
+                if !brings.contains(&s) {
+                    brings.push(s);
+                }
+            }
+        }
+        let members = t
+            .members
+            .iter()
+            .map(|(m, sig)| {
+                let own = sig.type_params.iter().map(|p| p.name.as_str());
+                let names = Names(lead(t).chain(own).collect());
+                Member {
+                    name: self.kept.types.sym(m),
+                    params: self.params(&sig.type_params, &names),
+                    runs: !sig.erased,
+                }
+            })
+            .collect();
+        let assoc_bounds = t
+            .assoc_bounds
+            .iter()
+            .map(|(n, b)| (self.kept.types.sym(n), self.bound(b, &names)))
+            .collect();
+        let mut all = |ns: &[String]| ns.iter().map(|n| self.kept.types.sym(n)).collect();
+        Trait {
+            brings,
+            params: t.params.len(),
+            members,
+            assocs: all(&t.assocs),
+            linear_assocs: all(&t.maybe_linear_assocs),
+            copy_assocs: all(&t.copy_assocs),
+            assoc_bounds,
+            defaults: self.named(&t.defaults),
+        }
+    }
+
+    /// Each member with its function, if a program runs that as one.
+    fn named(&mut self, members: &[(String, String)]) -> Vec<(Sym, Option<FnId>)> {
+        members
+            .iter()
+            .map(|(m, g)| {
+                let f = match self.callable(g) {
+                    Some(Callable::Function(f)) => Some(f),
+                    Some(Callable::Drop) | None => None,
+                };
+                (self.kept.types.sym(m), f)
+            })
+            .collect()
+    }
+
+    /// The type `t` of a declaration with the type parameters `params`.
+    pub(super) fn over(&mut self, t: &'p Ty, params: &'p [TyParam]) -> Id {
+        self.ty(t, &Names::of(params))
+    }
+
+    pub(super) fn read_implementation(&mut self, i: &'p c::Impl) -> Implementation {
+        let names = Names::of(&i.type_params);
+        let head: Vec<Id> = std::iter::once(&i.ty)
+            .chain(&i.args)
+            .map(|t| self.ty(t, &names))
+            .collect();
+        Implementation {
+            params: self.params(&i.type_params, &names),
+            head: self.kept.types.list(&head),
+            assocs: i
+                .assoc_tys
+                .iter()
+                .map(|(n, t)| (self.kept.types.sym(n), self.ty(t, &names)))
+                .collect(),
+            members: self.named(&i.members),
+        }
+    }
+
+    /// The built-in implementation of the scope trait for tuples of `n`
+    /// scopes (`gen.scope.tuple`): each associated type is the tuple of the
+    /// parts', and each member calls the parts'.
+    pub(super) fn scope_of_tuples(&mut self, r#trait: Sym, n: usize) -> Implementation {
+        let types = &mut self.kept.types;
+        let parts: Vec<Id> = (0..n as u32).map(|i| types.leaf(Head::Param(i))).collect();
+        let scope = Bound {
+            r#trait,
+            args: NONE,
+            fixed: Arc::new([]),
+        };
+        let params: Params = (0..n)
+            .map(|i| Param {
+                name: types.sym(&format!("A{i}")),
+                bounds: Arc::new([scope.clone()]),
+                linear: false,
+                copy: false,
+            })
+            .collect();
+        let ty = types.of(Head::Tuple, &parts);
+        let head = types.list(&[ty]);
+        let assocs = match self.declared_trait(r#trait) {
+            Some(t) => t.assocs.clone(),
+            None => vec![],
+        };
+        let assocs = assocs
+            .into_iter()
+            .map(|a| {
+                let types = &mut self.kept.types;
+                let each: Vec<Id> = parts
+                    .iter()
+                    .map(|&t| types.of(Head::Assoc(r#trait, a), &[t]))
+                    .collect();
+                (a, types.of(Head::Tuple, &each))
+            })
+            .collect();
+        let member = |f: &mut Self, m: &str, parts: &mut dyn Iterator<Item = &Id>| {
+            let name = f.kept.types.sym(m);
+            let needs = parts
+                .map(|&t| Need::Member {
+                    r#trait,
+                    args: f.kept.types.list(&[t]),
+                    name,
+                    types: NONE,
+                })
+                .collect();
+            let function = f.kept.types.sym(&c::kernel::tuple_scope_name(n, m));
+            let body = Body {
+                opened: vec![],
+                needs,
+            };
+            (name, Some(f.built_in(function, params.clone(), body)))
+        };
+        let members = vec![
+            member(self, "enter", &mut parts.iter()),
+            member(self, "exit", &mut parts.iter().rev()),
+        ];
+        Implementation {
+            params,
+            head,
+            assocs,
+            members,
+        }
+    }
+
+    pub(super) fn read_declared(&mut self, d: Declaration<'p>) -> Declared {
+        let mut out = Declared::default();
+        let (params, drop) = match d {
+            Declaration::Struct(d) => {
+                (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                (&d.type_params, &d.drop)
+            }
+            Declaration::Enum(d) => {
+                (out.linear, out.copy, out.plain) = (d.linear, d.copy, d.plain);
+                out.union = d.union;
+                (&d.type_params, &d.drop)
+            }
+        };
+        let names = Names::of(params);
+        let mut field = |f: &mut Self, t: &'p Ty| {
+            let t = f.ty(t, &names);
+            if !out.fields.contains(&t) {
+                out.fields.push(t);
+            }
+        };
+        match d {
+            Declaration::Struct(d) => d.fields.iter().for_each(|(_, t)| field(self, t)),
+            Declaration::Enum(d) => {
+                let all = d.variants.iter().flat_map(|v| &v.1);
+                all.for_each(|t| field(self, t))
+            }
+        }
+        out.drop = drop.as_ref().and_then(|g| match self.callable(g)? {
+            Callable::Function(f) => Some(f),
+            Callable::Drop => None,
+        });
+        out
+    }
+}
+
+pub(super) const STR: &str = "str";
+pub(super) const NEVER: &str = "!";
+
+#[derive(Clone, Copy)]
+pub(super) enum Declaration<'p> {
+    Struct(&'p c::StructDecl),
+    Enum(&'p c::EnumDecl),
+}
+
+/// What a call of a function is: that function, or the end of a value. The
+/// other primitive operations need no instance, and calls of erased functions
+/// are removed.
+pub(super) enum Callable {
+    Function(FnId),
+    Drop,
+}
+
+impl Callable {
+    pub fn runs(sig: &c::FnSig) -> bool {
+        !sig.erased && sig.intrinsic.is_none()
+    }
+
+    pub fn ends(sig: &c::FnSig) -> bool {
+        !sig.erased && sig.intrinsic == Some(Intrinsic::Drop)
+    }
+}
+
+/// A direct or dispatched call, a function address that asks for an instance
+/// even if the resulting pointer is never invoked, or a trait value of a type
+/// with the types that it hides.
+pub enum InstanceUse<'a> {
+    Call(&'a c::Target),
+    Address(&'a str, &'a [Ty]),
+    TraitValue(&'a Ty, &'a [Ty]),
+}
+
+enum Ask<'a> {
+    Opens { ty: &'a Ty, types: &'a [String] },
+    Needs(InstanceUse<'a>),
+}
+
+/// The common inputs to the check of what a program needs and to ABI
+/// selection, with the statement that each stands in. Indices do not affect
+/// which runtime instance is needed for an address.
+pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, &[u32])) {
+    asks(body, |ask, path| {
+        if let Ask::Needs(ask) = ask {
+            visit(ask, path);
+        }
+    });
+}
+
+fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
+    erase::statements(body, |s, path| {
+        let mut needs = |u| visit(Ask::Needs(u), path);
+        if let Some(target) = erase::target(s) {
+            needs(InstanceUse::Call(target));
+        }
+        if let Stmt::Assign {
+            r: RVal::AnyMk { ty, witnesses, .. },
+            ..
+        } = s
+        {
+            needs(InstanceUse::TraitValue(ty, witnesses));
+        }
+        let mut address = |o: &'a Operand| {
+            if let Operand::FnAddr { g, types, .. } = o {
+                needs(InstanceUse::Address(g, types));
+            }
+        };
+        fn arguments<'b>(args: &'b [c::Arg], mut address: impl FnMut(&'b Operand)) {
+            for arg in args {
+                if let c::Arg::Val { o } = arg {
+                    address(o);
+                }
+            }
+        }
+        match s {
+            Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
+            Stmt::HoldCall { args, .. } => arguments(args, &mut address),
+            Stmt::Assign { r, .. } => match r {
+                RVal::Use { o }
+                | RVal::Repeated { o, .. }
+                | RVal::Replace { o, .. }
+                | RVal::Transport { o, .. }
+                | RVal::AnyMk { o, .. } => address(o),
+                RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
+                    if let RVal::CallPtr { o, .. } = r {
+                        address(o);
+                    }
+                    arguments(args, &mut address);
+                }
+                RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
+                RVal::Tuple { elems, .. }
+                | RVal::Array { elems, .. }
+                | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
+                RVal::Term { .. } | RVal::Len { .. } => {}
+            },
+            Stmt::OpenAny { ty, types, .. } => visit(Ask::Opens { ty, types }, path),
+            _ => {}
+        }
+    });
+}
