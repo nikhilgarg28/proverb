@@ -866,4 +866,7 @@ parameter and result has a form of `foreign.value` to `foreign.result`, that no
 parameter is `Phantom`, that every logical parameter of an exported function is a
 `ThreadId`, and that `needs` holds shared borrows of distinct roots, at most one of
 a `Current`, and, unless the function is exported, borrows of other sealed permissions, and
-nothing else".
+nothing else". Core does not know which structs are the roots. It admits as a root the borrow
+of any sealed `Phantom` struct that has no parameters and whose fields are all `()`:
+holding one says nothing that a proof could use. That the struct is one of the roots is
+checked with the types.
