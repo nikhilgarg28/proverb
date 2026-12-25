@@ -378,7 +378,8 @@ fn a_wider_value_cannot_refill_a_smaller_box() {
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
-    let (old, storage) = Box::new(42u32).into_parts();
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let (old, storage) = b.into_parts();
     let wider = storage.fill(42u64);
     let _new = wider.into_inner();
     old

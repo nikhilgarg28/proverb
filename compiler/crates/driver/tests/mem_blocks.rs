@@ -51,7 +51,7 @@ fn beside<T: Copy>(x: T) -> (T, u32, T) needs(&Heap) {
 }
 
 fn boxed() -> u32 needs(&Heap, &Abort) {
-    let mut b = Box::new(Beside { first: 1u32, page: MemBlock::new(), last: 2u32 });
+    let mut b: Box<Beside, Malloc> = Box::new(Beside { first: 1u32, page: MemBlock::new(), last: 2u32 }).or_abort();
     let r = using<a> &mut b.get_mut().page as p { through<a, 64, INLINE>(p, 4) };
     let b = b.into_inner();
     b.first.wrapping_add(b.last).wrapping_add(r)
@@ -106,7 +106,7 @@ fn beside<T: Copy>(x: T) -> (bool, T, T) {
 }
 
 fn boxed() -> bool needs(&Heap, &Abort) {
-    let mut b = Box::new(Beside { first: 1u8, page: MemBlock::new(), last: 2u8 });
+    let mut b: Box<Beside, Malloc> = Box::new(Beside { first: 1u8, page: MemBlock::new(), last: 2u8 }).or_abort();
     let on = on_a_page(&mut b.get_mut().page);
     let b = b.into_inner();
     on && b.first == 1 && b.last == 2
@@ -192,8 +192,14 @@ fn a_block_is_made_whole() {
 /// name of one, and a C declaration cannot take them for its own.
 #[test]
 fn a_block_goes_back_to_no_allocator() {
-    for origin in ["std::alloc::SYS", "AllocId::named(0)", "AllocId::named(1)"] {
-        let same = format!("fn same() -> @(INLINE === {origin}) {{ _ }}\nfn main() {{}}");
+    for origin in [
+        "std::alloc::SYS",
+        "AllocId::of<Malloc>()",
+        "AllocId::of<Pool>()",
+    ] {
+        let same = format!(
+            "struct Pool {{}}\nfn same() -> @(INLINE === {origin}) {{ _ }}\nfn main() {{}}"
+        );
         refused(&format!("{WORD}{same}"), "P0312", "");
     }
     for (origin, text) in [
