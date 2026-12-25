@@ -19,11 +19,6 @@ fn main() {
             for x in &data {
                 print!(" {}", x.0);
             }
-            print!(" {calls}");
-            data[lo..hi].fill(Parcel(42));
-            for x in &data {
-                print!(" {}", x.0);
-            }
             println!();
         }
     }
