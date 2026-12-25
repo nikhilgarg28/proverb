@@ -29,3 +29,9 @@ change, documented as the way to do it; yes, as a language feature.
 Raised while listing where Proverb departs from Rust for constructs with a
 close Rust analog. The owner asked whether escaping closures without
 `move` need to be supported. Nothing is decided.
+
+### 2026-12-25, a proposal
+
+[RFC 0133](../design/rfcs/0133-keeping-closures-that-borrow.md) (draft) lets
+a closure that borrows be kept in a struct while what it borrows is still
+there. The struct doesn't store the borrow, so `values.second-class` stays.
