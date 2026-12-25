@@ -2,7 +2,7 @@
 use foundation::logical::{trans, sym, List, head_or, head_cons};
 use std::mem::representation::{Encode, TotalDecode};
 use std::heap::{convert_at, Bytes, Grant, Slot, init, take, halves, whole, single, range};
-use std::alloc::{Allocator, System, Raw};
+use std::alloc::{Allocator, Raw};
 use std::perm::{Heap, Abort};
 use foundation::mem::{FULL, HALF, Loc, size_of, align_of, layout_align, layout_size, is_pow2, layout_align_is_pow2};
 
@@ -107,9 +107,9 @@ impl TestCell for u32 {
     }
 }
 
-fn exercise<T: TestCell + ?Discard>(x: T, a: Loc, n: Nat, block: Raw<a, n>, system: &mut System) -> u32
+fn exercise<T: TestCell + ?Discard>(x: T, a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
     needs(@(n > 0), @(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
-        @(block.ticket.issuer() === System::id()))
+        @(block.ticket.issuer() === Malloc::id()))
 {
     let Raw { ptr: raw, at, bytes, ticket, paired } = block;
     let (g, rest) = bytes.into_grant<T>();
@@ -123,7 +123,7 @@ fn exercise<T: TestCell + ?Discard>(x: T, a: Loc, n: Nat, block: Raw<a, n>, syst
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut system = System {};
+    let mut system = Malloc {};
     let size = size_of<u32>();
     let align = align_of<u32>();
     if size == 0 { return 3; }

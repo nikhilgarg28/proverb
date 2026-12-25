@@ -1,4 +1,4 @@
-fn total(prices: &Vec<u32>) -> u32 {
+fn total(prices: &Vec<u32, Malloc>) -> u32 {
     let mut count = 0;
     for p in prices { cuont += p; }
     cuont

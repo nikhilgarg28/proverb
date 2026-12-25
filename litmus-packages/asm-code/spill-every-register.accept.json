@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a block that uses every register it may still name parts of a variable in memory?",
+  "spec": [
+    "core.asm.mem.exact",
+    "core.asm.mem",
+    "asm.operand.memory"
+  ],
+  "rfc": "0142",
+  "issue": "issues/asm-memory-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, mov, mul};\nstruct Pair { a: u64, b: u64 }\nfn f(x: u64) -> (r: u64) {\n    let p = Pair { a: 1, b: 5 };\n    asm x86_64 [rax = x, rbx = 1, rcx = 2, rdx = 3, rsi = 4, rdi = 5, r8 = 6, r9 = 7, r10 = 8,\n        r11 = 9, r12 = 10, r13 = 11, r14 = 12]\n    {\n        mul(p.b);\n        mov(&mut r15, p.a);\n        add(&mut rax, r15);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

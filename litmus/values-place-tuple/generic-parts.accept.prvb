@@ -1,0 +1,46 @@
+//~ question: Can a generic function pass its own parameters on as one tuple of places?
+//~ spec: values.place.tuple
+
+trait Step {
+    type State;
+
+    fn step(state: &mut State, by: u32) -> u32;
+}
+
+struct Add {}
+
+impl Step for Add {
+    type State = u32;
+
+    fn step(state: &mut u32, by: u32) -> u32 {
+        state = state.wrapping_add(by);
+        state
+    }
+}
+
+struct Both<F, G> {
+    first: Option<F>,
+    second: Option<G>,
+}
+
+impl<F: Step, G: Step> Step for Both<F, G> {
+    type State = (F::State, G::State);
+
+    fn step(state: &mut (F::State, G::State), by: u32) -> u32 {
+        F::step(&mut state.0, by).wrapping_add(G::step(&mut state.1, by))
+    }
+}
+
+fn twice<F: Step>(state: &mut F::State) -> u32 {
+    F::step(&mut state, 1u32).wrapping_add(F::step(&mut state, 2u32))
+}
+
+fn both<F: Step, G: Step>(a: &mut F::State, b: &mut G::State) -> u32 {
+    twice<Both<F, G>>((&mut a, &mut b))
+}
+
+fn main() -> u32 {
+    let mut a = 1u32;
+    let mut b = 10u32;
+    both<Add, Add>(&mut a, &mut b)
+}

@@ -1461,7 +1461,9 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
 /// `t` one projection step on: `fst (mk x y)` is `x` and `snd (mk x y)` is
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
-/// conversion confirms).
+/// conversion confirms). So is a field read from a struct's snapshot written
+/// out, and case analysis on a snapshot type that mentions itself, each by its
+/// definition.
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1471,13 +1473,25 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
     if let Some(part) = ["PSigma.fst", "PSigma.snd"].iter().position(|p| *p == head) {
         return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2 + part]);
     }
-    let name = head.strip_suffix(".rec")?;
+    let decl = c::snaps::owner(head).and_then(|name| k.types().snap(name));
+    if let Some(d) = decl
+        && let Some(i) = d.read_by(st, head)
+    {
+        let params = d.params.len();
+        let whole = args.len() == params + 1 && inner == d.ctor("mk");
+        return whole.then(|| inner_args.get(params + i).copied()).flatten();
+    }
+    let cases = decl.filter(|d| d.cases_by(head)).map(|d| d.type_name());
+    let name = match &cases {
+        Some(name) => name,
+        None => head.strip_suffix(".rec")?,
+    };
     let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1
         || inner_args.len() < params
-        || recursive(ind, j)
+        || cases.is_none() && recursive(ind, j)
     {
         return None;
     }
@@ -1508,7 +1522,7 @@ fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: Sym) -> Option<Tm> {
 
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
 fn recursive(ind: &Inductive, j: usize) -> bool {
-    let mut ty = &ind.ctors[j].r#type;
+    let mut ty: &Term = &ind.ctors[j].r#type;
     while let Term::Pi { domain, body } = ty {
         let mut found = false;
         let _ = binding::visit(&c::tree::embed(domain), 0, &mut |u, _| {
