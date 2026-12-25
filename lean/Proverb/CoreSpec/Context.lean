@@ -618,6 +618,9 @@ structure Decls (Tm LT : Type) where
   phantom : CTy Tm LT → Prop := fun _ => False
   /-- The register a value of the type is in, in asm code (`asm.reg`). -/
   register : CTy Tm LT → Option Register := fun _ => none
+  /-- For the type of an instruction's operand in memory (`core.asm.mem`): the
+  type of what it holds, and the variant that says so. -/
+  memory : CTy Tm LT → Option (CTy Tm LT × String) := fun _ => none
   /-- A runtime type with its associated types replaced where they are
   known (`core.check.trait`): what `logic.transport` reads indices from. -/
   norm : CTy Tm LT → CTy Tm LT := id

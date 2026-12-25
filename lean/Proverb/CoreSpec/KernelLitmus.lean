@@ -4807,11 +4807,23 @@ def regDecl : EnumDecl :=
   { name := "Reg", typeParams := [{ name := "R" }, { name := "T" }]
     variants := [("Empty", []), ("Full", [.param "T"])]
     plain := true, copy := true, union := true, inRegister := true }
+/-- `union Mem<T> { Empty, Full(T) }`, an operand in memory. -/
+def memDecl : EnumDecl :=
+  { name := "Mem", typeParams := [{ name := "T", copy := true }]
+    variants := [("Empty", []), ("Full", [.param "T"])]
+    plain := true, copy := true, union := true, inMemory := true }
 /-- What a register holds. -/
 def word : Ty := .int 64 false false
 def wordVal (n : Int) : Const := .int n 64 false false
 /-- The register `r`, which holds a `u64` or nothing. -/
 def reg (r : String) : Ty := .named "Reg" [.named r [] [] [], word] [] []
+
+def memTy (T : Ty) : Ty := .named "Mem" [T] [] []
+def memFull (x : String) : KTy := slotIs (intTy 64 false) (v x) "Full" "Mem"
+/-- `x === Mem::Full(t)`. -/
+def memIs (x : String) (t : KTm) : KTm :=
+  let shape := slotShape (intTy 64 false) "Mem"
+  eq (.shapeTy shape) (v x) (.variant shape "Full" (.ofList [t]))
 
 /-- Instructions: `set d, s` puts `s` in any register, `flip d` needs what
 `d` holds, `nop` takes nothing, and `nopa` is one of another architecture.
@@ -4830,6 +4842,17 @@ def asmFns : List (String × Sig) :=
    ("set2", on "x86_64" "set2 {d}, {e}"
       { typeParams := [{ name := "R" }, { name := "Q" }]
         params := [("d", .mut, anyReg), ("e", .mut, .named "Reg" [.param "Q", word] [] [])] }),
+   ("store", on "x86_64" "store {d}, {s}"
+      { params := [("d", .mut, memTy word), ("s", .val, word)]
+        gives := [("h", .ty (memIs (finalName "d") (v "s")))] }),
+   ("storew", on "x86_64" "storew {d}"
+      { params := [("d", .mut, memTy (.int 32 false false))] }),
+   ("read", on "x86_64" "read {s}" { params := [("s", .shr, memTy word)] }),
+   ("bump", on "x86_64" "bump {d}"
+      { params := [("d", .mut, memTy word)], needs := [{ name := "h", ty := memFull "d" }] }),
+   ("store2", on "x86_64" "store2 {d}, {e}"
+      { params := [("d", .mut, memTy word), ("e", .mut, memTy word)] }),
+   ("plainread", { params := [("s", .val, word)] }),
    ("nop", on "x86_64" "nop" {}),
    ("jfull", { params := [("d", .shr, anyReg)], typeParams := [{ name := "R" }], ret := .owned .bool
                gives := [("p", .ty (.pi (.isBool (v "result") true) (match full "d" with | .ty A => A | _ => c "False")))]
@@ -4873,9 +4896,65 @@ def asmCases : List TraitCase :=
   let jfull (p h : String) (taken rest : S) : S := .branch (jfullCall p) h taken rest
   let jmp : RVal KTm KTy := .call { callee := .fn "jmp" } [] [] [] []
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
-    { name, enums := [regDecl], structs := registerDecls, sig := { ret := .owned word }, body, expect
+    { name, enums := [regDecl, memDecl], structs := registerDecls, sig := { ret := .owned word }, body, expect
       fns := [("pair_get", pairGetSig)] ++ asmFns }
-  [ case_ "a register set, changed in a block and read after it"
+  -- a variable `n`, which may have a value, around a block; `main` gives its
+  -- value back, and says that an operand in memory with it is `Full(1)`
+  let n (value : Bool) (rest : S) : S :=
+    start (.var "n" word (if value then .assign (loc "n") (.use (.const (wordVal 1))) rest else rest))
+  let retN (p : KTm) : S := .ret (.copy (loc "n")) [.term p]
+  let mem (m : Mode) (x : String) : Arg KTm KTy := .mem m (loc x)
+  let store (d s : Arg KTm KTy) (h : String) (rest : S) : S := call "store" [] [d, s] [] [h] rest
+  let isOne (body : S) (name expect : String) : TraitCase :=
+    { case_ name body expect with
+      sig := { ret := .owned word, gives := [("k", .ty (eq (.shapeTy (slotShape (intTy 64 false) "Mem"))
+        (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [v "result"]))
+        (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [intConst 1 64 false]))))] } }
+  let isFull : KTm := refl (c "Bool") (c "Bool.true")
+  let same : KTm := refl (.shapeTy (slotShape (intTy 64 false) "Mem"))
+    (.variant (slotShape (intTy 64 false) "Mem") "Full" (.ofList [intConst 1 64 false]))
+  let pair : Ty := .tuple [word, word]
+  [ isOne (n false (open_ (store (mem .mut "n") one "h" (close (retN (v "h"))))))
+      "a variable that an instruction gives its first value" "ok",
+    isOne (n true (open_ (nop (close (retN same))))) "a variable that no instruction writes" "ok",
+    isOne (n true (open_ (call "bump" [] [mem .mut "n"] [.term isFull] [] (close (retN same)))))
+      "what a variable held before an instruction wrote it" "core.check.join",
+    case_ "a variable read in memory" (n true (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), mem .val "n"] [] ["h"]
+      (call "read" [] [mem .shr "n"] [] [] (close done))))) "ok",
+    case_ "a variable with no value read in memory"
+      (n false (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), mem .val "n"] [] ["h"] (close done)))) "core.asm.mem",
+    case_ "a variable with no value lent in memory to be read"
+      (n false (open_ (call "read" [] [mem .shr "n"] [] [] (close done)))) "core.asm.mem",
+    case_ "a variable with no value for an instruction that needs one"
+      (n false (open_ (call "bump" [] [mem .mut "n"] [.term isFull] [] (close done)))) "core.check.call",
+    case_ "a variable that nothing wrote, read after a block"
+      (n false (open_ (nop (close (.ret (.copy (loc "n")) []))))) "core.check.copy",
+    case_ "a variable stored to itself"
+      (n true (open_ (store (mem .mut "n") (mem .val "n") "h" (close done)))) "ok",
+    case_ "two variables written by one instruction" (n true (.var "m" word
+      (open_ (call "store2" [] [mem .mut "n", mem .mut "m"] [] [] (close (.ret (.copy (loc "m")) [])))))) "ok",
+    case_ "one variable written twice by one instruction"
+      (n true (open_ (call "store2" [] [mem .mut "n", mem .mut "n"] [] [] (close done)))) "core.check.apart",
+    case_ "a part of a variable written in memory" (start (.var "p" pair
+      (.assign (loc "p") (.tuple [.const (wordVal 1), .const (wordVal 2)] none [])
+        (open_ (store (.mem .mut (.field (loc "p") "1")) one "h" (close (.ret (.copy (.field (loc "p") "1")) []))))))) "ok",
+    case_ "a place in memory of another size" (n true (open_ (call "storew" [] [mem .mut "n"] [] [] (close done))))
+      "core.check.call",
+    case_ "a place in memory for a register"
+      (n true (open_ (call "set" [nTy "Rax"] [mem .mut "n", one] [] ["h"] (close done)))) "core.asm.mem",
+    case_ "a register for a place in memory"
+      (n true (open_ (store (.mut (loc "rax")) one "h" (close done)))) "core.check.call",
+    case_ "a register of the block as a place in memory"
+      (n true (open_ (call "read" [] [mem .shr "rax"] [] [] (close done)))) "asm.operand",
+    case_ "a place in memory for an ordinary function"
+      (n true (call "plainread" [] [mem .val "n"] [] [] done)) "core.asm.mem",
+    { case_ "a borrowed place in memory with no address"
+        (start (open_ (call "read" [] [mem .shr "q"] [] [] (close done)))) "core.asm.mem" with
+      sig := { params := [("q", .shr, word)], ret := .owned word } },
+    case_ "a variable written in memory while it is held"
+      (n true (.hold "r" true (loc "n") [] (open_ (store (mem .mut "n") one "h" (close (.release "r" [] done))))))
+      "core.check.hold",
+    case_ "a register set, changed in a block and read after it"
       (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
     case_ "a register that goes in with a value"
       (start (.assign (loc "rax") (full "Rax") (.asm "x86_64" ["rax"] []

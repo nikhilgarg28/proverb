@@ -327,6 +327,13 @@ structure IRegister where
   changed : Bool
   deriving Inhabited
 
+/-- A place that the lines of an asm block read in memory, and may write
+(`core.asm.mem`). The line of an instruction has `{n}` for the place `n`. -/
+structure IMemory where
+  place : IPlace
+  written : Bool
+  deriving Inhabited
+
 inductive IStmt where
   | block (ss : List IStmt)
   | assign (p : IPlace) (v : IValue)
@@ -354,7 +361,7 @@ inductive IStmt where
   /-- An asm block (`asm.exact`): these lines of the architecture's
   assembler, each one instruction, and nothing else. It may change the
   flags whatever its lines are. -/
-  | asm (arch : String) (lines : List String) (registers : List IRegister)
+  | asm (arch : String) (lines : List String) (registers : List IRegister) (memory : List IMemory)
   | free (ptr : IOperand)
   deriving Inhabited
 
@@ -641,6 +648,8 @@ structure AsmBlock where
   child that has it. `none` in a chain that does not lead there. -/
   route : Option (List Nat)
   changed : List String := []
+  /-- The places in memory that the lines so far name. -/
+  memory : List IMemory := []
   /-- The locals whose storage ends in the block. It ends after the block's
   statement, since nothing but the instructions runs in the block. -/
   ended : List Nat := []
@@ -2199,6 +2208,7 @@ partial def sharedPlaces : PlaceL → LM (List IArg)
   | _ => throwE (unsupported "a non-concrete shared tuple leaf")
 
 def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
+  | .mem .. => throwE (unsupported "an operand in memory of a function")
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
     match ← operand P o with
@@ -3348,7 +3358,8 @@ def registerPayload (x : String) : LM IPlace := do
   pure path.ir
 
 /-- An operand as the assembler writes it: a register's name, or a constant
-in decimal (`asm.operand`). -/
+in decimal (`asm.operand`), or a place in memory by its number
+(`IMemory`). -/
 def asmOperand : Arg KTm KTy → LM String
   | .mut (.loc x) | .shr (.loc x) => do pure (← registerOf P x).name
   | .val (.const c) => do
@@ -3360,6 +3371,19 @@ def asmOperand : Arg KTm KTy → LM String
   | .val (.copy p) => do
     let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
     pure (← registerOf P x).name
+  | .mem m p => do
+    let .whole path _ ← place P p | throwE (unsupported "an operand in memory that is not whole")
+    let some b := (← getThe Fx).asm | throwE (unsupported "an operand in memory outside asm code")
+    let written := m == .mut
+    match b.memory.findIdx? (·.place == path.ir) with
+    | some n =>
+      let memory := b.memory.modify n fun e => { e with written := e.written || written }
+      modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+      pure s!"\{{n}}"
+    | none =>
+      let memory := b.memory ++ [{ place := path.ir, written }]
+      modifyThe Fx fun fx => { fx with asm := some { b with memory } }
+      pure s!"\{{b.memory.length}}"
   | _ => throwE (unsupported "an operand of an instruction")
 
 /-- The number of the label at place `n`, which the assembler reads as a
@@ -3372,6 +3396,8 @@ jump to the label `to`. -/
 def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (i : Instruction) (as : List (Arg KTm KTy))
     (to : Option String := none) : LM Unit := do
   let operands ← as.mapM (asmOperand P)
+  -- the operands may have named new places in memory
+  let b := { b with memory := ((← getThe Fx).asm.map AsmBlock.memory).getD [] }
   let target ← match i.jump, to with
     | some x, some l => do
       let some n := b.labels.lookup l | throwE (unsupported "a jump to a label of no block")
@@ -3442,7 +3468,7 @@ def endAsm (gone : List String) : LM Unit := do
     let output ← if changed && !gone.contains x then some <$> registerPayload P x else pure none
     if input.isSome || changed then
       registers := registers ++ [{ name := r.name, input, output, changed }]
-  emit (.asm b.arch (← asmLines b) registers)
+  emit (.asm b.arch (← asmLines b) registers b.memory)
   for l in b.ended.eraseDups do emit (.endE l)
   modifyThe Fx fun fx => { fx with asm := none }
 
@@ -4496,9 +4522,10 @@ partial def IStmt.json : IStmt → Json
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
   | .free o => tagged "free" o.json
   | .slotRelease o => tagged "slotRelease" o.json
-  | .asm arch lines registers => tagged "asm" (arr [toJson arch, toJson lines,
+  | .asm arch lines registers memory => tagged "asm" (arr [toJson arch, toJson lines,
       arr (registers.map fun r => arr [toJson r.name, (r.input.map IPlace.json).getD .null,
-        (r.output.map IPlace.json).getD .null, toJson r.changed])])
+        (r.output.map IPlace.json).getD .null, toJson r.changed]),
+      arr (memory.map fun m => arr [m.place.json, toJson m.written])])
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [

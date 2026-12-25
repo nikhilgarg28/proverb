@@ -96,13 +96,21 @@ def Place.registerRoot : Place Tm LT → Option String
   | .field p _ | .payload p _ => p.registerRoot
   | _ => none
 
+/-- The local whose memory a place is in, or is a part of, at an offset that
+is known when the program is compiled (`core.asm.mem`). -/
+def Place.frameRoot : Place Tm LT → Option String
+  | .loc x => some x
+  | .field p _ | .elem p (.const _) _ => p.frameRoot
+  | _ => none
+
 /-- An operand of an instruction names a register of the block, whole, or
-reads what it holds, or is a constant (`asm.operand`): none of these runs
-anything. -/
+reads what it holds, or is a constant, or a place in memory that is no
+register (`asm.operand`): none of these runs anything. -/
 def Arg.isAsmOperand (regs : List String) : Arg Tm LT → Bool
   | .mut (.loc x) | .shr (.loc x) => regs.contains x
   | .val (.copy p) => p.registerRoot.any regs.contains
   | .val (.const _) => true
+  | .mem _ p => p.frameRoot.any (!regs.contains ·)
   | _ => false
 
 /-- A call of a function with the signature `fs`, as a jump or not. -/

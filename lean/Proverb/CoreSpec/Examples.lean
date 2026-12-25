@@ -186,6 +186,7 @@ example : FnChecks toy decls mainSig useOnce := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.inMemory]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.loc rfl
@@ -241,7 +242,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ ha =>
   cases ha
@@ -261,7 +262,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ ha _ _ =>
+  cases hp with | intro hf _ _ _ _ _ ha _ _ =>
   simp [decls] at hf; subst hf
   cases ha with | val ho _ _ _ =>
   cases ho with | move hp0 _ _ _ _ _ =>
@@ -278,7 +279,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases h with | assign hpx _ _ hr _ hw h =>
   obtain ⟨rfl, _, _⟩ := hpx.loc_inv
   cases hr with | call hp _ _ _ hws hg0 _ hg =>
-  cases hp with | intro hf _ _ _ _ ha hl _ =>
+  cases hp with | intro hf _ _ _ _ _ ha hl _ =>
   simp [decls] at hf; subst hf
   cases ha with | shr _ _ _ ha =>
   cases ha
@@ -474,6 +475,7 @@ example : FnChecks toy decls pairSig takeApart := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.inMemory]
       · apply ArgsOk.val
         · apply OperandOk.move
           · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
@@ -597,6 +599,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
       · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
+      · simp [Arg.inMemory]
       · apply ArgsOk.mutElem (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
@@ -660,7 +663,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
   cases hr with | call hp _ _ _ _ _ _ _ =>
-  cases hp with | intro hf _ _ _ _ ha hl hap =>
+  cases hp with | intro hf _ _ _ _ _ ha hl hap =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ _ ha =>
   cases ha with | «mut» hp2 _ _ _ _ ha =>

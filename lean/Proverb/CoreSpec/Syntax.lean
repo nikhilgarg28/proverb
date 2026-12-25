@@ -227,6 +227,9 @@ inductive Arg (Tm LT : Type) where
   | group (ps : List (Place Tm LT)) (shape : List Nat)
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
+  /-- `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
+  instruction (`core.asm.mem`). -/
+  | mem (m : Mode) (p : Place Tm LT)
 
 /-- `a ::= t` (`core.syntax.places`): a logical argument is a term. A
 permission is an ordinary struct value passed as an argument (RFC 0080). -/

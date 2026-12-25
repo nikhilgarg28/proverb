@@ -857,7 +857,49 @@ def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm
           (lentTuple K (parts.map (·.2.1)) ls (K.var v)))
     pure (S2, σ2, ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws,
       parts.map (fun e => (e.1, Mode.mut)) ++ used, parts.map (fun e => (e.1, Mode.mut)) ++ held)
+  | .mem .val p :: as, (x, .val, P) :: ps, σ => do
+    let (_, T, c) ← memPlace p
+    let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
+    need (O.convTy S.logic [] T (K.substTy σ P)) (err "core.check.call" s!"the argument for {x} has another type")
+    args S as ps (σ.bind x t)
+  | .mem .shr p :: as, (x, .shr, P) :: ps, σ => do
+    let (rp, T, c) ← memPlace p
+    let .whole t := c | throw (err "core.asm.mem" s!"the place in memory given for {x} has no value")
+    let M := K.substTy σ P
+    let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
+    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
+    let (S2, σ2, ws, used, held) ← args S as ps (σ.bind x (K.variant M V [t]))
+    pure (S2, σ2, ws, (rp, .shr) :: used, (rp, .shr) :: held)
+  | .mem .mut p :: as, (x, .mut, P) :: ps, σ => do
+    let (rp, T, c) ← memPlace p
+    need (canWrite K S rp) (err "core.check.hold" s!"the place passed for {x} is held, or is not exclusive")
+    let M := K.substTy σ P
+    let some (U, V) := D.memory M | throw (err "core.asm.mem" s!"the parameter {x} takes no place in memory")
+    need (O.convTy S.logic [] T U) (err "core.check.call" s!"the argument for {x} has another type")
+    -- `MemBefore`
+    let (d, S1) ← match c with
+      | .whole t => pure (K.variant M V [t], S)
+      | .moved => do
+        let u ← fresh S
+        pure (K.var u, S.addLogic [(u, K.snap M)])
+      | _ => throw (err "core.asm.mem" s!"the place in memory given for {x} is open")
+    let v ← fresh S1
+    let (S2, σ2, ws, used, held) ←
+      args (S1.addLogic [(v, K.snap T)]) as ps
+        ((σ.bind x d).bind (finalName x) (K.variant M V [K.var v]))
+    pure (S2, σ2, (rp, K.var v) :: ws, (rp, .mut) :: used, (rp, .mut) :: held)
   | _, _, _ => throw (err "core.check.call" "the arguments do not match the parameters")
+where
+  /-- A place of the function's own that an instruction may name in memory. -/
+  memPlace (p : Place Tm LT) : M Tm LT (RPlace Tm × CTy Tm LT × Content Tm LT) := do
+    let (rp, T, c) ← place K D O S p
+    need (match rp.root with
+        | .loc x => (S.lookup x).any (·.access == .owned)
+        | .stat _ => false)
+      (err "core.asm.mem" "a place in memory that is not one of the function's own")
+    need (O.copy T && !T.unsized) (err "core.asm.mem" "a place in memory whose type is not Copy")
+    need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
+    pure (rp, T, c)
 
 /-- `LArgsOk`. -/
 def largs (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
@@ -908,6 +950,8 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.any.witness" "the term for a Closed parameter is not closed")
   need (fs.intrinsic != some .drop || f.types.all O.droppable)
     (err "core.ctx.drop" "no drop exists for the type")
+  need (fs.instruction.isSome || !as.any (·.inMemory))
+    (err "core.asm.mem" "a place in memory for a function that is no instruction")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
   apartAll K O S (if fs.instruction.isSome then held else used) us
@@ -1143,6 +1187,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, _, S1) ← operand K D O S o
     let .fnPtr ms Ts R := T | throw (err "core.check.call-pointer" "the operand is not a function pointer")
     need (ms.length == Ts.length) (err "core.check.call-pointer" "malformed function pointer type")
+    need (!as.any (·.inMemory))
+      (err "core.asm.mem" "a place in memory for a function that is no instruction")
     let (S2, _, ws, used, _) ← args K D O S1 as (pointerParams ms Ts) {}
     apartAll K O S1 used []
     let S3 ← writesAll K D O S2 ws

@@ -1261,6 +1261,9 @@ structure EnumDecl where
   /-- A register's type (`asm.reg`): in asm code a value is in the register
   that its first type argument names. -/
   inRegister : Bool := false
+  /-- The type of an operand in memory (`core.asm.mem`): a union of nothing
+  and of a value of its one type parameter. -/
+  inMemory : Bool := false
   /-- Declared `Phantom` (`types.class.phantom`): at most one variant, whose
   payloads are Phantom (`types.class.phantom`). -/
   phantom : Bool := false
@@ -4290,6 +4293,17 @@ def registerOf (P : Program) (T : Ty) : Option Register := do
   guard (P.enums.any fun d => d.name == n && d.inRegister)
   (← P.structs.find? (·.name == r)).register
 
+/-- What an operand in memory of the type holds, and the variant that says
+so (`core.asm.mem`). -/
+def memoryOf (P : Program) (T : Ty) : Option (Ty × String) := do
+  let .named n [U] [] _ := normTy P T | none
+  let d ← P.enums.find? (·.name == n)
+  guard (d.inMemory && d.union)
+  let [q] := d.typeParams | none
+  let [(_, []), (V, [.param x])] := d.variants | none
+  guard (x == q.name)
+  pure (U, V)
+
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f, _ => P.sigs.lookup f
@@ -4329,6 +4343,7 @@ def decls (P : Program) : Decls KTm KTy where
   sealedFrom T m := isSealedFrom P T m = true
   phantom T := isPhantom P T = true
   register := registerOf P
+  memory := memoryOf P
   norm := normTy P
 
 def oracle (P : Program) : Oracle KTm KTy where

@@ -111,6 +111,25 @@ def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
   let T := CTy.tuple (xs.map Prod.fst)
   (T, K.tuple T (xs.map Prod.snd))
 
+/-- The argument is a place in memory for an instruction (`core.asm.mem`). -/
+def Arg.inMemory : Arg Tm LT → Bool
+  | .mem .. => true
+  | _ => false
+
+/-- The place is one of the function's own, or a part of one, so the compiler
+knows where it is (`core.asm.mem`). -/
+def OnFrame (S : State Tm LT) (rp : RPlace Tm) : Prop :=
+  ∃ x l, rp.root = .loc x ∧ S.lookup x = some l ∧ l.access = .owned
+
+/-- What an operand in memory of type `M` holds before an instruction writes
+it, `d`, for a place with the content `c`: the variant `V` of the place's
+value, or, where it has none, a fresh `M` (`core.asm.mem`). `L` is the
+logical variable that takes. -/
+inductive MemBefore (S : State Tm LT) (M : CTy Tm LT) (V : String) :
+    Content Tm LT → Tm → List (String × LT) → Prop
+  | whole {t} : MemBefore S M V (.whole t) (K.variant M V [t]) []
+  | moved {u} : S.fresh u → MemBefore S M V .moved (K.var u) [(u, K.snap M)]
+
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
@@ -167,6 +186,32 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
         (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
+  /-- `core.asm.mem`: the instruction reads the place, which is no use of it
+  that outlasts the read. -/
+  | memRead {S S2 p rp x T P t as ps σ σ2 ws used held} :
+      PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
+      S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.mem .val p :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
+  /-- A place lent to an instruction as a value of a memory operand's type,
+  which holds the place's content. -/
+  | memShr {S S2 p rp x T P U V t as ps σ σ2 ws used held} :
+      PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
+      S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
+      ArgsOk S (.mem .shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
+        ((rp, .shr) :: held)
+  /-- A place that an instruction writes. It needs no value: then nothing is
+  known of what the operand holds before. After the call the place has a
+  value, and the operand holds it. -/
+  | memMut {S S2 p rp x T P U V c d L v as ps σ σ2 ws used held} :
+      PlaceOk K D S p rp T c → OnFrame S rp → D.copy T → T.unsized = false →
+      S.canWrite K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
+      MemBefore K S (K.substTy σ P) V c d L → (S.addLogic L).fresh v →
+      ArgsOk ((S.addLogic L).addLogic [(v, K.snap T)]) as ps
+        ((σ.bind x d).bind (finalName x) (K.variant (K.substTy σ P) V [K.var v])) S2 σ2 ws used held →
+      ArgsOk S (.mem .mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
+        ((rp, .mut) :: used) ((rp, .mut) :: held)
 
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
@@ -209,6 +254,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
+      (fs.instruction = none → ∀ a ∈ args, a.inMemory = false) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
       LArgsOk K S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic (if fs.instruction.isSome then held else used) us →
@@ -461,6 +507,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   nothing is given; no two arguments overlap unless both are `&`. -/
   | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
       OperandOk K D S o (.fnPtr ms Ts R) c S1 → ms.length = Ts.length →
+      (∀ a ∈ args, a.inMemory = false) →
       ArgsOk K D S1 args (pointerParams ms Ts) {} S2 σ ws used held →
       ApartAll K S1.logic used [] → WritesAll K D S2 ws S3 → S3.fresh r →
       RValOk S (.callPtr o args) R (K.var r) (S3.addLogic [(r, K.snap R)])
@@ -621,7 +668,7 @@ end
 
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
-  | .shr p | .mut p => p.noStatic
+  | .shr p | .mut p | .mem _ p => p.noStatic
   | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool

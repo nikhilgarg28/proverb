@@ -354,6 +354,7 @@ instance : ToJson EnumDecl where
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (if d.inRegister then [("inRegister", toJson true)] else []) ++
+    (if d.inMemory then [("inMemory", toJson true)] else []) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -372,6 +373,7 @@ instance : FromJson EnumDecl where
              linear := ← opt "linear" false
              union := ← opt "union" false
              inRegister := ← opt "inRegister" false
+             inMemory := ← opt "inMemory" false
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign

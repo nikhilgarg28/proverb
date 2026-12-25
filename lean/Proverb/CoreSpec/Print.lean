@@ -197,6 +197,9 @@ def arg : Arg KTm KTy → String
   | .group ps shape => "&" ++ (groupPlaces (fun xs => "(" ++ commas xs ++ ")") shape (ps.map place)).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
+  | .mem .val p => "mem " ++ place p
+  | .mem .shr p => "mem &" ++ place p
+  | .mem .mut p => "mem &mut " ++ place p
 
 def larg : LArg KTm KTy → String
   | .term t => term t
