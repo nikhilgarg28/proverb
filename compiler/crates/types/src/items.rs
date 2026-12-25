@@ -3731,6 +3731,9 @@ pub struct Merged {
 }
 
 impl Merged {
+    pub(crate) fn signatures(&self) -> &Sigs {
+        &self.sigs
+    }
     /// `sigs`, of every file of `resolved`, through those passes.
     pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
         let files = resolved.world.files.len();
@@ -5213,19 +5216,19 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
         let head = out.interner.global_kind(imp.self_ty);
-        let primitive = matches!(head, Kind::Std(..))
-            || matches!(
-                head,
-                Kind::Int(_)
-                    | Kind::Nat
-                    | Kind::LogicInt
-                    | Kind::Bool
-                    | Kind::Char
-                    | Kind::Float(_)
-                    | Kind::Str
-                    | Kind::Never
-            )
-            || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
+        let primitive = matches!(
+            head,
+            Kind::Int(_)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Std(..)
+        );
         let sequence = imp.interface.is_none() && matches!(head, Kind::Array(..) | Kind::Slice(_));
         if primitive || sequence || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
