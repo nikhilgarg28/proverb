@@ -1339,6 +1339,12 @@ pub fn omit_empty<T>(v: &[T]) -> bool {
     v.is_empty() && !as_ids()
 }
 
+/// Whether what follows from a program's declarations is left out when
+/// written, as [`omit_false`].
+pub fn omit_derived<T>(_: &T) -> bool {
+    !as_ids()
+}
+
 /// The id numbered `n` in the lent store, if it names a node of `sort`.
 fn stored_id(n: u32, sort: proverb_store::terms::Sort) -> Result<Id, String> {
     lent(|st| {

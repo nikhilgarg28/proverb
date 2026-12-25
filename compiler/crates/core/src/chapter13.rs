@@ -1722,9 +1722,10 @@ pub struct Program {
     pub definitions: LayeredVec<Definition>,
     /// The snapshot types of the structs, enums and unions that have one
     /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
-    /// proof kernel admits for each ([`snaps::SnapDecl`]). A program is
-    /// written without either, since they follow from its declarations.
-    #[serde(skip)]
+    /// proof kernel admits for each ([`snaps::SnapDecl`]). A stored library
+    /// has them. A portable program is written without, since they follow
+    /// from its declarations ([`Program::without_snapshots`]).
+    #[serde(default, skip_serializing_if = "terms::omit_derived")]
     pub snaps: LayeredVec<snaps::SnapDecl>,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
@@ -1846,6 +1847,40 @@ impl Program {
             Ok::<(), String>(())
         })?;
         Ok(out)
+    }
+
+    /// The program's own declarations ([`Self::declarations_after`] a
+    /// library whose last definition is `last`) without what follows from
+    /// them: its snapshot types, with the kernel's declarations for each.
+    /// [`Self::complete_after`] adds them again.
+    pub fn without_snapshots(mut self, last: Option<&str>) -> Program {
+        let names: std::collections::HashSet<String> = std::mem::take(self.snaps.make_mut())
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        let derived = |c: &str| snaps::owner(c).is_some_and(|n| names.contains(n));
+        // An inductive type placed after a definition that goes is placed
+        // after the last one before it that stays.
+        let mut stays = last.map(str::to_owned);
+        let mut moved = std::collections::HashMap::new();
+        self.definitions.retain(|d| {
+            let own = !derived(&d.name);
+            if own {
+                stays = Some(d.name.clone());
+            } else {
+                moved.insert(d.name.clone(), stays.clone());
+            }
+            own
+        });
+        let mut inductives = std::mem::take(self.inductives.make_mut());
+        inductives.retain(|i| !derived(&i.name));
+        for i in &mut inductives {
+            if let Some(to) = i.after.as_ref().and_then(|a| moved.get(a)) {
+                i.after = to.clone();
+            }
+        }
+        self.inductives = inductives.into();
+        self
     }
 
     /// Export only the program's own declarations. The consumer

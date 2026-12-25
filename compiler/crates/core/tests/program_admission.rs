@@ -19,9 +19,11 @@ fn read(st: &mut Store, value: Value) -> c::Program {
 fn rejected(value: Value, reason: &str) {
     let mut st = c::new_store();
     let p = read(&mut st, value).after(c::prelude());
-    let error = c::check::check_program(&mut st, &p)
-        .unwrap_err()
-        .to_string();
+    refused(&mut st, &p, reason);
+}
+
+fn refused(st: &mut Store, p: &c::Program, reason: &str) {
+    let error = c::check::check_program(st, p).unwrap_err().to_string();
     assert!(error.contains(reason), "{error}");
 }
 
@@ -156,12 +158,12 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
             assert_eq!(body[0], "main");
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            let mut st = c::new_store();
+            let p = read(&mut st, p).complete_after(&mut st, c::prelude());
             if target == width {
-                let mut st = c::new_store();
-                let p = read(&mut st, p).complete_after(&mut st, c::prelude());
                 c::check::check_program(&mut st, &p).unwrap();
             } else {
-                rejected(p, "core.check.assign");
+                refused(&mut st, &p, "core.check.assign");
             }
         }
     }

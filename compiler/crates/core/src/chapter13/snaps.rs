@@ -107,6 +107,11 @@ impl SnapDecl {
         }
     }
 
+    /// The names of the fields of variant `i`, in order.
+    pub fn fields_at(&self, st: &Store, i: usize) -> Vec<Sym> {
+        self.fields(st, i).into_iter().map(|e| e.0).collect()
+    }
+
     /// The place of the field that the kernel constant `c` reads
     /// ([`get_name`]); `None` when it reads none of this type.
     pub fn read_by(&self, st: &Store, c: &str) -> Option<usize> {

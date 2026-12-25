@@ -62,6 +62,17 @@ impl Env {
         Some((&d.type_params, &[]))
     }
 
+    /// Whether the fields of the run-time struct, enum or union `name`
+    /// mention it, themselves or through those of what they mention.
+    pub(super) fn contains_itself(&self, name: &str) -> bool {
+        let declared = c::Program {
+            structs: self.adts.0.clone(),
+            enums: self.adts.1.clone(),
+            ..Default::default()
+        };
+        c::founded::mentions_itself(&declared, name)
+    }
+
     /// The tree of the logical type or index term `t` that a field's type of
     /// the struct `owner` has.
     pub(super) fn written(&self, owner: &str, t: c::Tm) -> Option<&c::TmTree> {

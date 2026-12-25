@@ -6321,7 +6321,11 @@ impl Types<'_> {
         indices: Option<&[c::TmTree]>,
     ) -> R<c::ShapeTree> {
         let Some(snap) = self.env.snap_shapes.get(name) else {
-            return unsupported(node, "the snapshot type of this type");
+            let what = match self.env.contains_itself(name) {
+                true => "the snapshot type of a recursive type",
+                false => "the snapshot type of this type",
+            };
+            return unsupported(node, what);
         };
         let (types, logical) = self.env.core_params(name).unwrap_or_default();
         let mut terms = self.parameter_terms(types, args, models);
