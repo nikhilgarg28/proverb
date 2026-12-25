@@ -63,8 +63,12 @@ pub fn logical(w: u32) -> Tm {
 /// A length that is a const parameter is a parameter where `t` stands: those
 /// of a declaration on the way are replaced by its arguments.
 pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
-    let layout = of(d, DEPTH, t.clone())?;
-    Some(Rule(d.width()).term(layout))
+    let mut walk = Walk {
+        d,
+        found: Default::default(),
+    };
+    let layout = of(&mut walk, DEPTH, t.clone())?;
+    Some(Rule(walk.d.width()).term(layout))
 }
 
 /// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
@@ -321,16 +325,46 @@ impl Rule {
     }
 }
 
-fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
+/// One computation of a layout: what it reads, and the layouts it has found.
+struct Walk<'w, D> {
+    d: &'w mut D,
+    /// By the type and the depth left, for a type with arguments: one that
+    /// holds its argument twice would double the walk at each level. Two
+    /// types that differ only in their evidence are equal, and stand here
+    /// side by side.
+    found: crate::intern::FxMap<(Ty, u32), Vec<(Ty, Option<Layout>)>>,
+}
+
+fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
-    let rule = Rule(d.width());
-    let align = d.scalar_align();
+    let t = w.d.normal(t);
+    if !matches!(&t, Ty::Named { args, .. } if !args.is_empty()) {
+        return compute(w, depth, t);
+    }
+    let key = (t, depth);
+    if let Some(same) = w.found.get(&key) {
+        let same = super::exactly(|| same.iter().find(|(u, _)| *u == key.0));
+        if let Some((_, layout)) = same {
+            return layout.clone();
+        }
+    }
+    let layout = compute(w, depth, key.0.clone());
+    let t = key.0.clone();
+    let same = w.found.entry(key).or_default();
+    same.push((t, layout.clone()));
+    layout
+}
+
+/// The layout of `t`, whose associated types are resolved.
+fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
+    let rule = Rule(w.d.width());
+    let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
     // the run-time fields in order, at `at` where they are a declaration's;
     // a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
-        d: &mut D,
+        w: &mut Walk<'_, D>,
         depth: u32,
         ts: impl IntoIterator<Item = &'a Ty>,
         at: Option<At<'_>>,
@@ -341,17 +375,17 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             .map(|t| {
                 let t = match at {
                     None => t.clone(),
-                    Some((params, types, es)) => d.part(params, types, es, t),
+                    Some((params, types, es)) => w.d.part(params, types, es, t),
                 };
-                of(d, depth, t)
+                of(w, depth, t)
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Rule(d.width()).r#struct(ls))
+        Some(Rule(w.d.width()).r#struct(ls))
     }
-    Some(match d.normal(t) {
+    Some(match t {
         // a hidden type of a trait value around it has no layout here
         Ty::Param { name } if super::any_binder_depth(&name).is_some() => return None,
-        t @ (Ty::Param { .. } | Ty::Assoc { .. }) => Layout::Open(d.open(&t)?),
+        t @ (Ty::Param { .. } | Ty::Assoc { .. }) => Layout::Open(w.d.open(&t)?),
         Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => rule.word(),
         Ty::Int { width, .. } => rule.scalar(width, align.int(width)),
         Ty::Float { width } => rule.scalar(width, align.float(width)),
@@ -363,12 +397,12 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {
-            let l = of(d, depth, *elem)?;
+            let l = of(w, depth, *elem)?;
             rule.array(l, &len)
         }
-        Ty::Tuple { elems, .. } => fields(d, depth, &elems, None)?,
+        Ty::Tuple { elems, .. } => fields(w, depth, &elems, None)?,
         t @ Ty::Named { .. } => {
-            let phantom = d.phantom(&t);
+            let phantom = w.d.phantom(&t);
             let Ty::Named {
                 name,
                 args,
@@ -381,16 +415,16 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             let types = |ps: &[super::TyParam]| -> Vec<(String, Ty)> {
                 ps.iter().map(|q| q.name.clone()).zip(args).collect()
             };
-            if let Some(s) = d.r#struct(&name) {
+            if let Some(s) = w.d.r#struct(&name) {
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
-                let l = fields(d, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
+                let l = fields(w, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,
                 });
             }
-            let e = d.r#enum(&name)?;
+            let e = w.d.r#enum(&name)?;
             // a Phantom enum has no tag (`erase.phantom`)
             if phantom {
                 return Some(Layout::ZERO);
@@ -400,7 +434,7 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             let mut variants = e
                 .variants
                 .iter()
-                .map(|(_, ts)| fields(d, depth, ts, Some(at)))
+                .map(|(_, ts)| fields(w, depth, ts, Some(at)))
                 .collect::<Option<Vec<_>>>()?;
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");
@@ -427,7 +461,7 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
                     Some(typeid::spine(1, paths.collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?;
-            let body = of(d, depth, *body)?;
+            let body = of(w, depth, *body)?;
             let args = [typeid::spine(0, keys), rule.term(body)];
             Layout::Open(rule.call("Layout.package", args))
         }
