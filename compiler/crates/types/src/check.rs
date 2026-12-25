@@ -3992,13 +3992,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn finish(mut self) -> FnResult {
-        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
-            let expected = Exp {
-                ty: expected,
-                why: None,
-            };
-            self.expect(argument, ty, Some(&expected));
-        }
         self.take_call_defaults(None);
         // a number of logical code that nothing fixed is a `Nat`, or an
         // `Int` if it is negative
@@ -4023,6 +4016,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.vars[i].bound = Some(self.mk(default));
             *done = true;
+        }
+        // A number can be a part of the interface that fixes these.
+        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
+            let expected = Exp {
+                ty: expected,
+                why: None,
+            };
+            self.expect(argument, ty, Some(&expected));
         }
         // `_` stands for a proof, or for the proposition expected, as in
         // `assume!(_)` (`logic.hole`); where nothing says that a proof is
