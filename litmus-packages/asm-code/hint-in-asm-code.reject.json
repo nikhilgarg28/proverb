@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a hint stand in asm code?",
+  "spec": [
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, je, mov};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        cmp(rax, 0);\n        #[hint(unlikely)]\n        je('end);\n        mov(&mut rax, 1);\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "asm code takes no hint: its places are fixed"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
