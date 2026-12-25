@@ -1,7 +1,7 @@
 //! A decider computes (`logic.decide.computes`): neither its `bool` nor a
 //! logic fn that this calls uses `classical!`.
 
-use super::{Env, LogicDef, holes};
+use super::{Env, LogicDef};
 use proverb_core::chapter13::TmTree;
 use std::collections::BTreeSet;
 
@@ -32,7 +32,7 @@ impl<'e> Computes<'e> {
         let mut calls: Vec<(String, &LogicDef, Option<usize>)> = vec![];
         let (mut body, mut caller) = (value, None);
         for next in 0.. {
-            for name in holes::constants(body) {
+            for name in body.constants() {
                 if name == CLASSICAL {
                     let way = std::iter::successors(caller, |&i: &usize| calls[i].2);
                     let mut way: Vec<_> = way.map(|i| calls[i].0.clone()).collect();
@@ -56,7 +56,7 @@ impl<'e> Computes<'e> {
 /// Whether a call of the fn is a value: a proof or a proposition computes
 /// nothing.
 fn returns_value(def: &LogicDef) -> bool {
-    let mut ty = &def.ty;
+    let mut ty: &TmTree = &def.ty;
     while let TmTree::Pi { body, .. } = ty {
         ty = body;
     }
