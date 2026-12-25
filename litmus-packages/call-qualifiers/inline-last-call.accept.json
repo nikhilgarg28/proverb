@@ -1,0 +1,16 @@
+{
+  "question": "Does `inline` stand before a chain of method calls, for the last of them?",
+  "spec": [
+    "call.word"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\nstruct P { a: u64 }\nimpl P {\n    fn next(&self) -> P { P { a: self.a.wrapping_add(1) } }\n    fn get(&self) -> u64 { self.a }\n}\nfn f(p: &P) -> u64 { inline p.next().get() }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

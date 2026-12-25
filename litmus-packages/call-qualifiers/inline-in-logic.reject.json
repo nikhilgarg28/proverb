@@ -1,0 +1,20 @@
+{
+  "question": "May `inline` stand before a call in a contract?",
+  "spec": [
+    "call.word"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn twice(n: Nat) -> Nat { n + n }\nfn f(x: u64) gives(@(inline twice(x) === x + x)) { }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`inline` says how a call runs, and logical code does not run"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

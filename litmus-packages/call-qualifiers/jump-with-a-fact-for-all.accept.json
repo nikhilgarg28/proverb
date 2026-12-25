@@ -1,0 +1,17 @@
+{
+  "question": "May a fact about every result, proved before the jump, prove the contract of the function that jumps?",
+  "spec": [
+    "call.jump",
+    "fn.contract.return"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn g(x: u64) -> (r: u64) gives(@(r === x)) { x }\nfn f(x: u64, _all: @(forall |r: u64| r === x ==> r * 2 === x * 2)) -> (r: u64)\n    gives(@(r * 2 === x * 2))\n{\n    jump g(x)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "question": "May a statement follow a jump?",
+  "spec": [
+    "ops.reachable",
+    "call.jump"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn g(x: u64) -> u64 { x }\nfn f(x: u64) -> u64 { jump g(x); 1 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing after this `jump` runs"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

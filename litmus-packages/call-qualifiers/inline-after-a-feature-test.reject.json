@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, for the baseline CPU, may a function that needs AVX2 be inlined after a test for AVX2?",
+  "spec": [
+    "call.inline.features"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[cfg(target_arch = \"x86_64\")]\nuse foundation::arch::x86_64::{Avx2, Has, has_avx2, vpaddq};\n#[cfg(target_arch = \"x86_64\")]\nfn add4(x: [u64; 4], y: [u64; 4]) -> [u64; 4] needs(@Has(Avx2)) {\n    asm x86_64 [xmm0 = x, xmm1 = y] {\n        vpaddq<[u64; 4]>(&mut xmm0, xmm0, xmm1);\n        xmm0.read<[u64; 4]>()\n    }\n}\n#[cfg(target_arch = \"x86_64\")]\nfn f(x: [u64; 4], y: [u64; 4]) -> [u64; 4] {\n    if has_avx2() { inline add4(x, y) } else { x }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`add4` is compiled for AVX2 and `f` is not, so it cannot stand in `f`: call it without `inline`, or put this work in a function with `needs(@Has(Avx2))`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

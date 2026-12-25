@@ -1,0 +1,18 @@
+{
+  "question": "May functions pass control to each other by jumps, with a proof at each?",
+  "spec": [
+    "call.jump",
+    "call.jump.storage",
+    "ops.reachable"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn start(xs: &[u8], i: usize, words: u64) -> u64 needs(@(i <= xs.len())) {\n    if i >= xs.len() { return words; }\n    if xs[i] >= 97 { jump word(&xs, i + 1, words.wrapping_add(1)); }\n    jump start(&xs, i + 1, words)\n}\nfn word(xs: &[u8], i: usize, words: u64) -> u64 needs(@(i <= xs.len())) {\n    if i >= xs.len() { return words; }\n    if xs[i] == 32 { jump start(&xs, i + 1, words); }\n    jump word(&xs, i + 1, words)\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

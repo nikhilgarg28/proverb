@@ -1,0 +1,20 @@
+{
+  "question": "May a jump go to a C function?",
+  "spec": [
+    "call.known"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trusted \"C library\" extern fn labs(x: i64) -> i64;\nfn f(x: i64) -> i64 { jump labs(x) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`labs` is a C function, and only a function written in Proverb takes over the frame: use `return`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

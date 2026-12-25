@@ -1,0 +1,20 @@
+{
+  "question": "Is the contract of the function that a jump goes to proved?",
+  "spec": [
+    "call.jump"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn at(xs: &[u8], i: usize) -> u8 needs(@(i < xs.len())) { xs[i] }\nfn f(xs: &[u8], i: usize) -> u8 { jump at(&xs, i) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves `i < xs.len()`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

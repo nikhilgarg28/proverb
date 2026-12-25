@@ -1,0 +1,16 @@
+{
+  "question": "May a jump pass on what the function was lent, also by `&mut`?",
+  "spec": [
+    "call.jump.storage"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn put(x: &mut u64, n: u64) gives(@(final!(x) === n)) { x = n; }\nfn f(x: &mut u64) gives(@(final!(x) === 3)) { jump put(&mut x, 3) }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "May a closure jump?",
+  "spec": [
+    "call.jump.place"
+  ],
+  "rfc": "0126",
+  "issue": "issues/call-qualifiers.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn g(x: u64) -> u64 { x }\nfn run(h: |u64| -> u64) -> u64 { h(1) }\nfn f() -> u64 { run(|x| jump g(x)) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a closure does not `jump`: write `g(x)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
+  }
+}
