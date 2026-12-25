@@ -1,0 +1,29 @@
+// An application of a logic fn's own parameter, as `p(x)`, stands for what
+// the call passes for `p`. It finds a parameter only in an application with
+// that same head (`logic.call.infer.proposition`).
+use std::logical;
+
+logic fn pos(n: Nat) -> Prop { 0 < n }
+logic fn only<x: Nat>(p: Nat -> Prop, h: @(p(x))) -> @(p(x)) { h }
+
+// found by the equation: `p(x)` is not `pos(a + a)`
+logic fn moved(a: Nat, b: Nat, e: @(a === b), h: @(pos(a + a))) -> @(pos(b + a)) {
+    logical::subst(e, |n: Nat| pos(n + a), h)
+}
+
+// the same for a predicate that is a parameter of the caller
+logic fn at_first(q: (Nat, Nat) -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(q((a, a)))) -> @(q((b, a))) {
+    logical::subst(e, |n: Nat| q((n, a)), h)
+}
+
+// found: `p` is `pos` in this call
+logic fn same_head(a: Nat, h: @(pos(a))) -> @(pos(a)) {
+    only(pos, h)
+}
+
+// another head finds nothing, though both are applications
+logic fn other_head(a: Nat, h: @(pos(a))) -> @(pos(a)) {
+    only(|n: Nat| pos(n), h)
+}
+
+fn main() {}

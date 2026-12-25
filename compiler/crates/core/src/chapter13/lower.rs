@@ -323,6 +323,19 @@ impl Lower<'_> {
                     },
                 ))
             }
+            // Element reads carry their snapshot type explicitly. The
+            // kernel still checks the list, index and bound of the read.
+            View::App { f, .. }
+                if let View::App { f, .. } = st.tm_view(f)
+                    && let View::App { f, .. } = st.tm_view(f)
+                    && let View::App { f, a } = st.tm_view(f)
+                    && let View::Const { name, levels } = st.tm_view(f)
+                    && st.name(name) == "List.get"
+                    && st.items(levels).is_empty()
+                    && let View::ShapeTy { s } = st.tm_view(a) =>
+            {
+                Ok((s, At::HERE))
+            }
             View::SetField { t, .. } => self.shape_of(at, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
             // a case into a snapshot type, as a payload write states it

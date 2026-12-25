@@ -204,7 +204,7 @@ fn a_search_cannot_supply_the_proposition_as_its_own_jump_proof() {
             st: &mut Store,
             logic: &[(String, c::LogicalTy)],
             value: &c::Tm,
-        ) -> Option<(c::Tm, c::Tm)> {
+        ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
             FactSearch.stated(context, st, logic, value)
         }
 

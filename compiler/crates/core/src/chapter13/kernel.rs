@@ -58,6 +58,88 @@ pub fn evidence_for(type_params: &[TyParam], es: &[super::Ev]) -> Vec<(String, V
         .collect()
 }
 
+impl Len {
+    /// The parameter the length is, if it is one.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Self::Word { name, .. } | Self::Param { name } => Some(name),
+            Self::Lit { .. } => None,
+        }
+    }
+
+    /// The length with the parameters `s` names replaced (`Len.subst`).
+    /// An index that is no length leaves the name, which could then be
+    /// read as another variable of the scope the index is from, so
+    /// whoever puts indices in asks [`lens_given`] first.
+    fn subst(&self, st: &Store, s: &[(String, Tm)]) -> Self {
+        self.param()
+            .and_then(|x| lookup(s, x))
+            .and_then(|&t| self.at_index(st, t))
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// Decode a checked array index. A word literal is a bounded
+    /// natural, the value field of a PSigma constructor.
+    pub fn at_index(&self, st: &Store, t: Tm) -> Option<Self> {
+        if let Self::Word { width, .. } = self {
+            if let Some(x) = mk::as_var(st, t) {
+                return Some(Self::Word {
+                    name: x.to_owned(),
+                    width: *width,
+                });
+            }
+            let View::App { f, .. } = st.tm_view(t) else {
+                return None;
+            };
+            let View::App { f, a } = st.tm_view(f) else {
+                return None;
+            };
+            let View::App { f, .. } = st.tm_view(f) else {
+                return None;
+            };
+            let View::App { f, .. } = st.tm_view(f) else {
+                return None;
+            };
+            if mk::as_const(st, f)? != "PSigma.mk" {
+                return None;
+            }
+            let View::Nat { n } = st.tm_view(a) else {
+                return None;
+            };
+            let n: u64 = st.name(n).parse().ok()?;
+            return (*width == 64 || (*width == 32 && u32::try_from(n).is_ok()))
+                .then_some(Self::Lit { n });
+        }
+        match st.tm_view(t) {
+            View::Nat { n } => Some(Self::Lit {
+                n: st.name(n).parse().ok()?,
+            }),
+            View::Var { x } => Some(Self::Param {
+                name: st.name(x).to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Each array length in `tys` that is a parameter `s` names has an index
+/// there that is itself a length: a literal or a parameter
+/// (`core.syntax.types`, `lensGiven`).
+pub fn lens_given<'t>(
+    st: &Store,
+    s: &[(String, Tm)],
+    tys: impl IntoIterator<Item = &'t Ty>,
+) -> bool {
+    s.is_empty()
+        || tys.into_iter().all(|t| {
+            t.all_lens(&mut |n| {
+                n.param()
+                    .and_then(|x| lookup(s, x))
+                    .is_none_or(|&t| n.at_index(st, t).is_some())
+            })
+        })
+}
+
 impl Inst {
     /// The values of a struct's fields, or a tuple's components, for the
     /// names their siblings' types call them by ([`field_name`]).
@@ -644,8 +726,29 @@ pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
     apps(st, f, [l, r])
 }
 
-/// The list of a sequence's snapshot `x`.
+/// The two parts of a sequence's snapshot written as a pair.
+fn seq_pair(st: &Store, x: Tm) -> Option<(Tm, Tm)> {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let (f, h) = app(x)?;
+    let (f, l) = app(f)?;
+    let (f, _) = app(f)?;
+    let (f, _) = app(f)?;
+    match st.tm_view(f) {
+        View::Const { name, .. } if st.name(name) == "PSigma.mk" => Some((l, h)),
+        _ => None,
+    }
+}
+
+/// The list of a sequence's snapshot `x`: of a pair its first part, so that
+/// the content of a place written over and over holds each earlier one once
+/// and not once for every projection of it.
 pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((l, _)) = seq_pair(st, x) {
+        return l;
+    }
     let f = c(st, "PSigma.fst", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
@@ -653,6 +756,9 @@ pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
 
 /// The proof a sequence's snapshot `x` carries, of `R` at its list.
 pub fn seq_proof(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    if let Some((_, h)) = seq_pair(st, x) {
+        return h;
+    }
     let f = c(st, "PSigma.snd", &[1, 0]);
     let l = list_ty(st, e);
     apps(st, f, [l, r, x])
@@ -687,6 +793,42 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)
+}
+
+/// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
+/// the numeral `n` (`indexNumeral`).
+fn index_numeral(st: &Store, t: Tm) -> Tm {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let value = || {
+        let (f, pair) = app(t)?;
+        let (f, _) = app(f)?;
+        let (f, _) = app(f)?;
+        match st.tm_view(f) {
+            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
+            _ => None,
+        }
+    };
+    value().map_or(t, |(n, _)| n)
+}
+
+/// The range `lo..hi` covers an array of length `n` (`rangeCovers`,
+/// `core.check.element`): `lo` is the numeral 0 and `hi` is `n`, by their
+/// form.
+pub fn covers(st: &mut Store, lo: Tm, hi: Tm, n: Tm) -> bool {
+    index_numeral(st, lo) == mk::nat(st, 0) && index_numeral(st, hi) == index_numeral(st, n)
+}
+
+/// `fits (len xs)` from `had : len xs = n` and `f : fits n`, by the
+/// prelude's lemmas, so that the proof holds `xs` only in its length.
+fn whole_fits(st: &mut Store, max: Tm, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
+    let len = list_len(st, e, xs);
+    let of_eq = c(st, "Nat.le_of_eq'", &[]);
+    let le = apps(st, of_eq, [len, n, had]);
+    let trans = c(st, "Nat.le_trans", &[]);
+    apps(st, trans, [len, n, max, le, f])
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
@@ -1244,20 +1386,32 @@ impl Ty {
     }
 
     /// The type with type parameters replaced and the terms in it substituted.
-    /// The type with type parameters replaced, its terms as they are.
+    /// The type with type parameters replaced, its terms and array lengths
+    /// as they are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
         if types.is_empty() {
             return self.clone();
         }
-        let one = |t: &Ty| Box::new(t.subst_types(types));
-        let all = |ts: &[Ty]| ts.iter().map(|t| t.subst_types(types)).collect::<Vec<_>>();
+        self.subst_types_lens(types, &Len::clone)
+    }
+
+    /// The type with type parameters replaced and `ln` applied to its array
+    /// lengths, its terms as they are. A type put in for a parameter is the
+    /// caller's own, so nothing in it is replaced.
+    pub fn subst_types_lens(&self, types: &[(String, Ty)], ln: &dyn Fn(&Len) -> Len) -> Ty {
+        let one = |t: &Ty| Box::new(t.subst_types_lens(types, ln));
+        let all = |ts: &[Ty]| {
+            ts.iter()
+                .map(|t| t.subst_types_lens(types, ln))
+                .collect::<Vec<_>>()
+        };
         match self {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(target),
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
-                len: len.clone(),
+                len: ln(len),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
@@ -1319,6 +1473,33 @@ impl Ty {
         }
     }
 
+    /// `p` holds of every array length the type mentions, at every depth
+    /// (`CTy.lens`).
+    pub fn all_lens(&self, p: &mut dyn FnMut(&Len) -> bool) -> bool {
+        match self {
+            Ty::Array { elem, len } => p(len) && elem.all_lens(p),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.all_lens(p),
+            Ty::Tuple { elems: ts, .. }
+            | Ty::Named { args: ts, .. }
+            | Ty::Assoc { args: ts, .. } => ts.iter().all(|t| t.all_lens(p)),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                params.iter().all(|t| t.all_lens(p)) && ret.all_lens(p)
+            }
+            Ty::Any { binders, body, .. } => {
+                binders
+                    .iter()
+                    .flat_map(|b| &b.0)
+                    .flat_map(|e| &e.1)
+                    .all(|t| t.all_lens(p))
+                    && body.all_lens(p)
+            }
+            _ => true,
+        }
+    }
+
+    /// The type with type parameters replaced, and the terms and array
+    /// lengths in it substituted. A type put in for a parameter is the
+    /// caller's own, so nothing in it is replaced.
     pub fn subst(&self, st: &mut Store, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
         if s.is_empty() {
             return self.subst_types(types);
@@ -1335,7 +1516,7 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.clone(),
+                len: len.subst(st, s),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
@@ -2272,6 +2453,30 @@ pub fn unify_tys(vars: &[String], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty
     Some(())
 }
 
+/// Match the length of a direct receiver against the implementation's
+/// Nat binder. Other array lengths remain rigid (Kernel.arrayReceiver).
+fn array_receiver(m: &super::Impl, actual: Option<&Ty>) -> Ty {
+    if let (
+        Ty::Array {
+            elem,
+            len: Len::Word { width, .. },
+        },
+        Some(Ty::Array { len, .. }),
+    ) = (&m.ty, actual)
+        && match len {
+            Len::Lit { n } => *width == 64 || (*width == 32 && u32::try_from(*n).is_ok()),
+            Len::Word { width: v, .. } => width == v,
+            _ => false,
+        }
+    {
+        return Ty::Array {
+            elem: elem.clone(),
+            len: len.clone(),
+        };
+    }
+    m.ty.clone()
+}
+
 /// Two implementations of one trait could apply to one type: their heads,
 /// with the parameters of each renamed apart, unify (`Kernel.Impl.overlaps`).
 pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
@@ -2301,8 +2506,20 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
             .chain(m.args.iter().cloned())
             .collect()
     };
-    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst_types(&ren)).collect();
-    unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
+    let (mut ih, mut jh) = (head(i), head(j));
+    if matches!(
+        &i.ty,
+        Ty::Array {
+            len: Len::Word { .. },
+            ..
+        }
+    ) {
+        ih[0] = array_receiver(i, Some(&j.ty));
+    } else {
+        jh[0] = array_receiver(j, Some(&i.ty));
+    }
+    let jh: Vec<Ty> = jh.iter().map(|t| t.subst_types(&ren)).collect();
+    unify_tys(&vars, &mut vec![], &ih, &jh).is_some()
 }
 
 /// Types for type parameters.
@@ -2375,6 +2592,21 @@ pub fn impl_indices(
     idx: Option<&[Tm]>,
 ) -> Option<Vec<(String, Tm)>> {
     let mut pairs = vec![];
+    if let (
+        Ty::Array {
+            len: Len::Word { name, width },
+            ..
+        },
+        Some(Ty::Array { len, .. }),
+    ) = (&m.ty, ts.first())
+    {
+        let actual = match len {
+            Len::Lit { n } => int_const(st, u128::from(*n).into(), *width, false),
+            Len::Word { name, .. } => mk::var(st, name),
+            _ => return None,
+        };
+        pairs.push((mk::var(st, name), actual));
+    }
     for (p, t) in std::iter::once(&m.ty).chain(&m.args).zip(ts) {
         index_pairs(p, t, &mut pairs);
     }
@@ -3061,6 +3293,9 @@ impl<'p> Impls<'p, '_> {
             .zip(types.iter().cloned())
             .collect();
         iota.extend(assoc_iota(&m, n, own));
+        if !lens_given(st, &iota, [d]) {
+            return None;
+        }
         let evs = evidence_for(&m.type_params, reqs);
         Some(self.subst_ty_ev(st, &sigma, &iota, &evs, &m.type_params, d))
     }
@@ -3280,6 +3515,15 @@ impl<'p> Impls<'p, '_> {
                     .map(|(x, _)| x.clone())
                     .zip(idx.iter().copied())
                     .collect();
+                // an index standing for an array's length is itself a length
+                let bounds = m.type_params.iter().flat_map(|q| &q.bounds);
+                let written = std::iter::once(&m.ty)
+                    .chain(&m.args)
+                    .chain(m.assoc_tys.iter().map(|a| &a.1))
+                    .chain(bounds.flat_map(Bound::types));
+                if !lens_given(st, &iota, written) {
+                    return false;
+                }
                 // a projection of one of the implementation's parameters is
                 // read by the evidence for that parameter's bound
                 let evs = evidence_for(&m.type_params, reqs);
@@ -3309,7 +3553,10 @@ impl<'p> Impls<'p, '_> {
                 let ts: Vec<Ty> = std::iter::once(t.clone())
                     .chain(args.iter().cloned())
                     .collect();
-                if impl_indices(st, &m, &ts, Some(&b.indices)).is_none() {
+                let Some(taken) = impl_indices(st, &m, &ts, Some(&b.indices)) else {
+                    return false;
+                };
+                if !iota.iter().all(|(x, u)| lookup(&taken, x) == Some(u)) {
                     return false;
                 }
                 let mut req_bounds = vec![];
@@ -3953,6 +4200,10 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let sig = lookup(&t.members, m)?;
+        let given = index_names(&t.indices, idx);
+        if !lens_given(st, &given, sig.types()) {
+            return None;
+        }
         // that the receiver implements the trait is the call's first piece
         // of evidence (`core.check.evidence`); every implementation names a
         // function for `m` or the trait a default (`core.check.trait`)
@@ -3960,7 +4211,7 @@ impl<'p> Kernel<'p> {
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
         let lead = lead(st, t);
         let evs = vec![("Self".to_string(), this.into_iter().cloned().collect())];
-        Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx), &evs))
+        Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
 
     /// A trait member call's receiver and trait arguments meet the bounds
@@ -4371,8 +4622,15 @@ impl<'p> Kernel<'p> {
         es: &[super::Ev],
         siblings: Siblings,
     ) -> Option<Vec<(String, Ty)>> {
+        let mut iota: Vec<(String, Tm)> = d
+            .indices
+            .iter()
+            .cloned()
+            .zip(indices.iter().cloned())
+            .collect();
         let fits = indices.len() == d.indices.len()
             && types.len() == d.type_params.len()
+            && lens_given(st, &iota, d.fields.iter().map(|f| &f.1))
             && self.bounds_met_by(st, &d.type_params, types, es);
         if !fits {
             return None;
@@ -4391,12 +4649,6 @@ impl<'p> Kernel<'p> {
             let m = (images.model)(st, t);
             s.push((model_name(a), m));
         }
-        let mut iota: Vec<(String, Tm)> = d
-            .indices
-            .iter()
-            .cloned()
-            .zip(indices.iter().cloned())
-            .collect();
         s.extend(iota.iter().cloned());
         let mut fields = Vec::with_capacity(d.fields.len());
         for (f, t) in &d.fields {
@@ -4816,6 +5068,11 @@ impl<'p> Kernel<'p> {
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
     fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
+        if let Ty::Tuple { elems, proofs } = ty {
+            return fuel != 0
+                && proofs.is_empty()
+                && elems.iter().any(|u| self.has_own_arg(fuel - 1, u));
+        }
         let Ty::Named { name, args, .. } = ty else {
             return false;
         };
@@ -4829,6 +5086,27 @@ impl<'p> Kernel<'p> {
     }
 
     fn composed_model(&self, st: &mut Store, fuel: u32, ty: &Ty) -> Option<Tm> {
+        // Tuple fields retain their own models under generic wrappers, too.
+        if let Ty::Tuple { elems, proofs } = ty {
+            if !proofs.is_empty() || !elems.iter().any(|u| self.has_own_arg(FUEL, u)) {
+                return None;
+            }
+            let domain = self.shape_of_ty(st, ty)?;
+            let domain = mk::shape_ty(st, domain);
+            let model = self.model_of_ty(st, ty)?;
+            let View::ShapeTy { s } = st.tm_view(model) else {
+                return None;
+            };
+            let x = mk::bound(st, 0);
+            let mut parts = vec![];
+            for (i, u) in elems.iter().enumerate() {
+                let f = self.model_fn_fuel(st, fuel, u);
+                let at = mk::field(st, x, &i.to_string());
+                parts.push(app(st, f, at));
+            }
+            let body = mk::record(st, s, &parts);
+            return Some(mk::lam(st, domain, body));
+        }
         let Ty::Named {
             name,
             args,
@@ -4965,6 +5243,11 @@ impl<'p> Kernel<'p> {
                 let v = mk::var(st, &model_fn_name(&assoc_name(a, &key, &name)));
                 return mk::apps(st, v, indices);
             }
+            normalized @ Ty::Tuple { .. } if fuel > 0 => {
+                if let Some(f) = self.composed_model(st, fuel - 1, &normalized) {
+                    return f;
+                }
+            }
             // a struct's own model: its definition at the type arguments'
             // logical variables, applied to the snapshot
             // (`types.logical.model.replace`)
@@ -5076,8 +5359,12 @@ impl<'p> Kernel<'p> {
     /// in a context is asked with these before it.
     pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
+        // Bounds can mention later parameters, as in T: IndexMut<I>.
+        // Bind all carriers before lowering any dictionary type.
         for a in &self.scope {
             out.extend(type_var_context(st, &a.name));
+        }
+        for a in &self.scope {
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -5787,6 +6074,25 @@ impl<'p> Kernel<'p> {
     pub fn part_written(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj) -> Tm {
         match j {
             RProj::Elem(_) => mk::bound(st, 0),
+            RProj::Range(lo, hi) => {
+                let Some((e, r, _, _)) = self.seq_parts(st, ty) else {
+                    return mk::unrepresented(st, "a range of a non-sequence");
+                };
+                // RProj omits the proof that hi fits usize. Re-cap the
+                // prefix at usize::MAX as in Kernel.withPart, so nested
+                // writes have a well-typed old subview.
+                let l = seq_list(st, e, r, *t);
+                let top = mk::nat(st, self.usize_max());
+                let take = c(st, "List.take", &[]);
+                let prefix = apps(st, take, [e, *hi, l]);
+                let capped = apps(st, take, [e, top, prefix]);
+                let drop = c(st, "List.drop", &[]);
+                let sub = apps(st, drop, [e, *lo, capped]);
+                let bound = c(st, "List.range_le", &[]);
+                let h = apps(st, bound, [e, *lo, top, prefix]);
+                let sr = slice_range(st, self.usize(), e);
+                seq_mk(st, e, sr, sub, h)
+            }
             RProj::Payload(v) => match self.payload_shape(st, ty, v) {
                 Some((_, ps)) => {
                     let n = record_fields(st, ps).len();
@@ -5865,13 +6171,41 @@ impl<'p> Kernel<'p> {
                 let family = mk::lam(st, r, body);
                 mk::cases(st, s, *t, family, 1, &arms)
             }
-            _ => mk::unrepresented(st, "a range with a part replaced"),
+            RProj::Range(lo, hi) => match self.seq_parts(st, ty) {
+                Some((e, r, l, _)) => {
+                    let parent = seq_list(st, e, r, *t);
+                    let sr = slice_range(st, self.usize(), e);
+                    let xs = seq_list(st, e, sr, inner);
+                    let splice = c(st, "List.splice", &[]);
+                    let ys = apps(st, splice, [e, parent, *lo, *hi, xs]);
+                    let keeps = c(st, "List.splice_keeps", &[]);
+                    let h = seq_proof(st, e, r, *t);
+                    let h = apps(st, keeps, [e, l, parent, *lo, *hi, xs, h]);
+                    seq_mk(st, e, r, ys, h)
+                }
+                None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
+            },
+            RProj::Any => mk::unrepresented(st, "the payload of a trait value"),
         }
     }
 
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
+            (
+                Ty::Array {
+                    len: Len::Word { name, .. },
+                    ..
+                },
+                _,
+            ) => mk::var(st, name),
+            (
+                Ty::Array {
+                    len: Len::Lit { n },
+                    ..
+                },
+                _,
+            ) => int_const(st, u128::from(*n).into(), self.usize(), false),
             (Ty::Slice { .. } | Ty::Str, Some((e, r, _, _))) => {
                 match int_parts(self.usize(), false) {
                     Ok((domain, range)) => {
@@ -5928,8 +6262,16 @@ impl<'p> Kernel<'p> {
     /// given `f`, a proof that `hi` fits `usize`.
     pub fn range(&self, st: &mut Store, ty: &Ty, t: &Tm, lo: &Tm, hi: &Tm, f: Tm) -> Tm {
         match self.seq_parts(st, ty) {
-            Some((e, r, _, _)) => {
+            Some((e, r, _, n)) => {
                 let xs = seq_list(st, e, r, *t);
+                // a range of the whole array has the array's own list
+                if let Some(n) = n.filter(|n| covers(st, *lo, *hi, *n)) {
+                    let had = seq_proof(st, e, r, *t);
+                    let max = mk::nat(st, self.usize_max());
+                    let h = whole_fits(st, max, e, xs, n, had, f);
+                    let sr = slice_range(st, self.usize(), e);
+                    return seq_mk(st, e, sr, xs, h);
+                }
                 let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
                 let taken = apps(st, take, [e, *hi, xs]);
                 let sub = apps(st, drop, [e, *lo, taken]);
@@ -5973,6 +6315,7 @@ impl<'p> Kernel<'p> {
         match n {
             Len::Lit { n } => mk::nat(st, n),
             Len::Param { name } => mk::var(st, name),
+            Len::Word { name, width } => int_model(st, *width, false, name),
         }
     }
 
