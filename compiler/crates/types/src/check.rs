@@ -4179,10 +4179,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        let incomplete = self.diags.iter().any(|(_, d)| !d.is_warning());
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
         let mut call_contracts: Vec<Vec<Ty>> = Vec::with_capacity(calls.len());
-        for (node, fid, arguments) in &mut calls {
+        for (_, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
             }
@@ -4196,6 +4197,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.open_known.extend(open);
                 }
             }
+        }
+        // a variable's own type says more than a later call that needs it
+        self.undetermined_locals();
+        for (node, fid, arguments) in &mut calls {
+            let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
             if self.cx.locals {
                 let values = self.call_values.get(node).cloned().unwrap_or_default();
@@ -4223,7 +4229,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             // what a call leaves open makes its bounds unknown too
-            if self.undetermined_types(span, callee, arguments) {
+            if self.undetermined_types(span, callee, arguments, incomplete) {
                 continue;
             }
             self.closed_arguments(span, callee, arguments);
@@ -4449,7 +4455,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
-        self.undetermined_locals();
         // An opening is checked only after the ordinary call's evidence
         // is available, even for clients that do not retain typed bodies.
         for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
@@ -10129,8 +10134,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Reports a type argument of a run-time call that nothing in the
     /// function fixes (`gen.infer.known`). A logic call's is left to
-    /// elaboration, which reads it from the proofs given.
-    fn undetermined_types(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) -> bool {
+    /// elaboration, which reads it from the proofs given. In a function
+    /// with another error, `incomplete`, that error may be the reason.
+    fn undetermined_types(
+        &mut self,
+        span: Span,
+        callee: &FnSig,
+        arguments: &[Ty],
+        incomplete: bool,
+    ) -> bool {
         if callee.logic || self.f.logic {
             return false;
         }
@@ -10141,11 +10153,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if open.is_empty() {
             return false;
         }
-        // the first call that needs a type reports it
+        // the variable, or the first call, that needs a type reports it
         if open.iter().all(|(_, t)| self.open_known.contains(t)) {
             return true;
         }
         self.open_known.extend(open.iter().map(|(_, t)| *t));
+        if incomplete {
+            return true;
+        }
         let names: Vec<String> = open.iter().map(|(g, _)| format!("`{}`", g.name)).collect();
         let result = self.tys.subst(callee.ret, arguments);
         let result = self.final_type(result);
@@ -10168,15 +10183,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "The call's result is `{shown}`. State that type in full where the value is bound, with each `_` filled in."
             ))
         } else {
-            d.help(format!("write the type in the call, as in `{}<..>`", callee.name))
+            d.help(format!(
+                "write the type in the call, as in `{}<..>`",
+                callee.name
+            ))
         };
         self.report(d);
         true
     }
 
-    /// Reports the variables whose types inference left open where no call
-    /// did, as in `let v = None;` (`gen.infer.known`): the first for each
-    /// open part. A function with an error may be missing what fixes one.
+    /// Reports the variables whose types inference left open, as in
+    /// `let v = None;` (`gen.infer.known`): the first for each open part.
+    /// A function with an error may be missing what fixes one.
     fn undetermined_locals(&mut self) {
         if self.f.logic || self.diags.iter().any(|(_, d)| !d.is_warning()) {
             return;

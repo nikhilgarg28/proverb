@@ -609,7 +609,8 @@ mod tests {
             .expect_err("the client used a hidden equation");
         assert_eq!(stop.diagnostic.unwrap().0.code, 312);
 
-        let same = text.replace("Issuer::Direct(SYS)", "<Malloc as Allocator>::id()")
+        let same = text
+            .replace("Issuer::Direct(SYS)", "<Malloc as Allocator>::id()")
             .replace("Issuer, SYS", "Issuer");
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));

@@ -6248,6 +6248,17 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     for (g, t) in callee.generics.toList.zip arguments.toList do
       if callee.logic || g.kind == .logical then
         openKnown := openParts (← zonk t) ++ openKnown
+  -- another error may be the reason a type is open
+  let incomplete := !(← get).errorNodes.isEmpty
+  -- a variable's own type says more than a later call that needs it
+  if !s.logic && !incomplete then
+    let sorted := (← get).locals.toList.mergeSort (·.1 ≤ ·.1)
+    for (d, l) in sorted do
+      let t ← resolvedType l.ty
+      if t matches .var _ then continue
+      let open_ := openParts t
+      if open_.any (!openKnown.contains ·) then report "P0334" d
+      openKnown := open_ ++ openKnown
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
@@ -6257,7 +6268,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         | .var i => if g.kind == .type then some i else none
         | _ => none
       if !open_.isEmpty then
-        if open_.any (!openKnown.contains ·) then report "P0334" n
+        if !incomplete && open_.any (!openKnown.contains ·) then report "P0334" n
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
@@ -6297,16 +6308,6 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       let p ← resolvedType (e.projection.subst actual)
       let v ← resolvedType (e.value.subst actual)
       if !(← unify p v) then report "P0225" n
-  -- a variable whose type no call left open, as in `let v = None;`; a
-  -- function with an error may be missing what fixes one
-  if !s.logic && (← get).errorNodes.isEmpty then
-    let sorted := (← get).locals.toList.mergeSort (·.1 ≤ ·.1)
-    for (d, l) in sorted do
-      let t ← resolvedType l.ty
-      if t matches .var _ then continue
-      let open_ := openParts t
-      if open_.any (!openKnown.contains ·) then report "P0334" d
-      openKnown := open_ ++ openKnown
 
 /-- Whether a value of a type may be used without being named: a proof,
 which search may use (`names.unused`). -/
