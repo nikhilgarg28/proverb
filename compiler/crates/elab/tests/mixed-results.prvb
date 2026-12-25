@@ -8,7 +8,7 @@ use std::perm::Fungible;
 struct Ticket {}
 
 impl Fungible for Ticket {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
