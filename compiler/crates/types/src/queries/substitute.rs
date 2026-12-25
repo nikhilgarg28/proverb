@@ -12,7 +12,7 @@ impl Substitution {
         match t {
             Term::Var(n) => self.indices.get(n).cloned().unwrap_or_else(|| t.clone()),
             Term::Part(j, k) => Term::Part(*j, Box::new(self.term(k))),
-            Term::Scope(..) => t.clone(),
+            Term::Length(_) | Term::Scope(..) => t.clone(),
         }
     }
     pub fn ty(&self, t: &Ty) -> Ty {
@@ -32,7 +32,7 @@ impl Substitution {
                 js.iter().map(|t| self.term(t)).collect(),
             ),
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), *n),
+            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), self.term(n)),
             Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u))),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter().map(|(m, t)| (*m, self.ty(t))).collect(),

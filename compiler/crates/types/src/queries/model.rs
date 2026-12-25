@@ -5,6 +5,7 @@ use proverb_resolve::ItemId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Term {
+    Length(u64),
     Var(String),
     Scope(u32, ItemId),
     /// Part `j` of a tuple key, as the compiler's tuple scope reads its
@@ -27,7 +28,7 @@ pub enum Ty {
     Unit,
     Named(String),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, u64),
+    Array(Box<Ty>, Term),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),

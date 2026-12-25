@@ -722,7 +722,7 @@ fn context(root: &Path, id: &str) -> bool {
         };
         println!("  model:    {model_line}");
         let compiler_line = if rule.id == "logic.prop.forall" {
-            "logical source elaboration handles represented carriers, contextual proof closures and explicit applications; proof-domain quantifiers remain unsupported (compiler/crates/core/PROOF_KERNEL.md)"
+            "logical source elaboration handles represented carriers, contextual proof closures and explicit applications; dependent proof binders are supported, constant proof domains still need source provenance (compiler/crates/core/PROOF_KERNEL.md)"
         } else if model.contains_key(&rule.id) && rule.id.starts_with("core.") {
             "the core checker implements it and is compared with the model (cargo xtask diff-core); source-stage coverage is recorded separately"
         } else {

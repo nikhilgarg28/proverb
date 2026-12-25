@@ -40,7 +40,9 @@ or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
 width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. Aggregate
+guard before LLVM `udiv`; checked core already requires that fact. A struct
+whose entire storage is one scalar moves through a typed load and store, so
+a pointer stays a pointer even through nested wrappers. Other aggregate
 copies use `memmove`, including overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
@@ -53,8 +55,14 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
   foreign function carries no such promise.
+- A parameter borrowed by `&mut` is also `writable`, except a slice. A value
+  comes back to the place in any case (`values.modes.meaning`), so LLVM may
+  write there where the body doesn't. A loop that counts through a borrow only
+  for some elements then keeps the count in a register and uses SIMD.
 - Every element of a borrowed slice parameter is `dereferenceable`, so that a
   search may load several elements before it knows that it needs them all.
+  Only a function that runs a loop, or calls one that does, says so. Inlined
+  into a loop, the statement would keep LLVM from vectorizing a search.
   This needs LLVM 23: LLVM 19 accepts only a constant size there.
   LLVM 23 uses it only where it cannot see how the slice was cut out of a
   larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.

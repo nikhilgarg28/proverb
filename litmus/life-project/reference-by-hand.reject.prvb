@@ -1,0 +1,10 @@
+//~ question: May a program build a reference with a lifetime of its choice?
+//~ spec: life.project, mod.std.trusted.checked, life.rules, mod.std.trusted
+//~ rfc: 0105
+
+use std::lifetime::{Lifetime, Ref};
+
+fn relabel<k: Lifetime, j: Lifetime>(r: Ref<j, u32>) -> Ref<k, u32> {
+    Ref { pointer: r.pointer, captured: r.captured } //~ error[P0204]: `pointer` is private
+}
+//~ if-run: the result could be read after the lifetime `j` had ended

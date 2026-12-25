@@ -3,7 +3,7 @@
   "paths": [
     "contract_perms::Asserted"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 33,
   "tys": [],
@@ -29,7 +29,7 @@
     "contract_perms::Assurance",
     "std::perm::Fungible"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 9,
   "tys": [],
@@ -65,9 +65,11 @@
     "contract_perms::impl#172a317f0e2dc9f333a2763a315dbf2737a1364a40543879717fc1dce24fad4f",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
-    "std::perm::Abort"
+    "std::perm::Abort",
+    "std::perm::Fungible",
+    "std::perm::impl#a7218084f72c6371326826ffa2c3a8acc0cfc9d0e8232c53bc6f906a6a0e93bd"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 41,
   "tys": [
@@ -90,6 +92,23 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "assoc_impls": [
+        [
+          "Token",
+          [
+            [
+              4,
+              {
+                "impl": {
+                  "path": 5,
+                  "args": [],
+                  "impls": []
+                }
+              }
+            ]
+          ]
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
@@ -111,7 +130,7 @@
     "contract_perms::guarded",
     "contract_perms::Assurance"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 61,
   "tys": [
@@ -222,7 +241,7 @@
     "contract_perms::Asserted",
     "contract_perms::impl#172a317f0e2dc9f333a2763a315dbf2737a1364a40543879717fc1dce24fad4f"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 109,
   "tys": [
@@ -353,7 +372,7 @@
   "paths": [
     "contract_perms::halve"
   ],
-  "file": 27,
+  "file": 34,
   "module": "contract_perms",
   "node": 156,
   "tys": [

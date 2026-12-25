@@ -165,10 +165,12 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -184,11 +186,13 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -243,9 +247,8 @@ impl Ty {
     pub fn any_name(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
         let all = |ts: &[Ty]| ts.iter().any(|t| t.any_name(st, p));
         match self {
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                t.any_name(st, p)
-            }
+            Ty::Array { elem, len } => len.param().is_some_and(p) || elem.any_name(st, p),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.any_name(st, p),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, p))
@@ -392,12 +395,14 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{name}<{}>", list(args, holes)?)),
         Ty::Assoc {
             r#trait,
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
         Ty::FnPtr { modes, params, ret } => {
             let ps = params
@@ -698,7 +703,24 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     }
 }
 
+impl super::Bound {
+    /// The types the bound mentions (`Bound.tys`).
+    pub(super) fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.args.iter().chain(self.bindings.iter().map(|b| &b.1))
+    }
+}
+
 impl FnSig {
+    /// The types a call replaces the generic parameters in: those of the
+    /// parameters' bounds, then [`Self::signature_types`].
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.type_params
+            .iter()
+            .flat_map(|q| &q.bounds)
+            .flat_map(super::Bound::types)
+            .chain(self.signature_types())
+    }
+
     /// Parameter types followed by the owned result or each place result.
     pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {

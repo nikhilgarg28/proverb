@@ -8,6 +8,7 @@ namespace Reference.Unfolding
 
 inductive Receiver where
   | declaration (id : Nat)
+  | structuralModel (id : Nat)
   | primitive (id : Nat)
   | tuple (arity : Nat)
   deriving BEq, Inhabited, Lean.ToJson, Lean.FromJson

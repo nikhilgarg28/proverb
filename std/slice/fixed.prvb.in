@@ -1,0 +1,33 @@
+fn fixed_case<n: Nat>(
+    lo: usize,
+    hi: usize,
+    first: u32,
+    p: u32,
+    q: u32,
+    r: u32,
+    s: u32,
+    t: u32,
+) -> bool
+    needs(@(lo + n === hi), @(hi <= 5))
+{
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    {
+        let piece = &fixed_view<u32, n>(&a[..], lo, hi);
+        let checked = &as_fixed<u32, n>(&piece);
+        if checked.len() == 0 {
+            if first != 0 {
+                return false;
+            }
+        } else {
+            if checked[0] != first {
+                return false;
+            }
+        }
+    }
+    {
+        let piece = &mut fixed_view_mut<u32, n>(&mut a[..], lo, hi);
+        let checked = &mut as_fixed_mut<u32, n>(&mut piece);
+        fill(&mut checked, 37u32);
+    }
+    a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
+}

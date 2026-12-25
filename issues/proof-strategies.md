@@ -129,3 +129,44 @@ review:
 | Values of run-time code in an error | A value that the program does not name there is shown as what it is defined as, or as `_`: `xs[_] < 10`. A fact that says nothing of a named value is left out. Naming the variable that holds the value (`xs[i] < 10`) is still to build |
 | A proof in a term, such as that `i` is in range in `xs[i]` | Which proof it is does not matter to any step. Where a step replaces `i`, the proof goes along |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
+
+### 2026-12-24, converting the compiler's test programs
+
+Still to build: a strategy as an argument of a proof. `logic.prove.due` lets
+`prove!(_) by f` stand wherever a hole may, but the type checker refuses it
+there with P0270, "no proof is due here":
+
+```proverb
+fn f(h: @(forall |i: Nat| i < 5 ==> i < 9)) {
+    let k: @(3 < 9) = h(3, prove!(_) by linear);
+}
+```
+
+`h(3, _)` works. Until this does, bind the premise with `let` first.
+
+### 2026-12-24, structs and tuples in a strategy
+
+A step failed on most goals that read a field of a run-time struct or of a
+tuple. Core reads a field by its name from a variable, and a step puts a call
+where a variable was, as in `same(p).len`. Now the steps work on structs as the
+kernel has them, nested pairs and projections of any term, and what they leave
+to `check` and to the errors is written with the field names again.
+
+The model of a run-time struct or enum, `ModelOf<S>`, is written out in the
+same way. So `search` also proves a goal about an enum in a field from what is
+known of the field, such as `pen_grey(p) === 0` from
+`p.shade === Shade::Plain`.
+
+What stays open, all of it about finding a proof, so no program is wrongly
+accepted:
+
+- `search` doesn't open a call under a field inside arithmetic. With
+  `h: @(pair(a, b).0 + 1 === n)`, `g.search(names!(pair))` doesn't prove
+  `a + 1 === n`, and `g.learn(names!(pair)).check()` does. A logical struct
+  behaves the same.
+- `search` takes the values for a `forall` from calls, so
+  `forall |p: Span| p.from === n`, which has none, is not used. `h(p)` works.
+- `search` doesn't try the values of a `bool` or an enum parameter: from
+  `p(true)` and `p(false)` it doesn't find `p(b)`. An `if b` around two proofs
+  works.
+- An error writes a field of a logical struct as `match p { .. }`.

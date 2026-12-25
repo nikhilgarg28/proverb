@@ -72,6 +72,12 @@ pub struct TypedDecl {
     /// first-use order. Only the expression itself licenses proof transport.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened_bodies: Vec<PathId>,
+    /// For each instance in `tys` of a struct or enum whose type parameters
+    /// have trait bounds, what meets each bound, in the order of the
+    /// parameters and then of the bounds on each, where this declaration
+    /// writes it (`core.check.instance`, `core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
     /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
     /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
     /// `check` finds every proof whose node has no entry.
@@ -257,6 +263,15 @@ pub struct FnAttrs {
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
 }
+
+/// The language items of the only functions that build a `Ref` or a `RefMut`
+/// from its fields (`mod.std.trusted.checked`). Type checking holds every
+/// other function to that.
+pub const PROJECTIONS: [&str; 3] = [
+    "lifetime.project_ref",
+    "lifetime.project_mut",
+    "lifetime.split_mut",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
@@ -445,7 +460,14 @@ pub struct AssocValue {
     pub indices: Vec<LocalId>,
     pub locals: Vec<LocalDecl>,
     pub value: TyId,
+    /// What meets each bound the trait declares on it, as in
+    /// [`ImplDecl::assoc_impls`], over the indices as the value is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<TraitMet>,
 }
+
+/// A bound's trait and what meets it, none where that is structural.
+pub type TraitMet = (PathId, Option<ImplRef>);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
@@ -467,9 +489,25 @@ pub struct ImplDecl {
     /// What meets each supertrait with logical members of the implemented
     /// trait at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary takes it too (`core.check.trait`). Those the trait
+    /// declares come first, in its order; one trait may be there at
+    /// several arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
+    /// What meets each bound the implemented trait declares on each of its
+    /// associated types without indices, at the type this implementation gives it: each
+    /// such associated type with each bound's trait and evidence, in the
+    /// trait's order, none where what meets it is structural (a permission
+    /// class, say) and has no evidence (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assoc_impls: Vec<(String, Vec<TraitMet>)>,
+    /// For each member whose default asks more of an associated type and
+    /// which this implementation gives its own function: what meets the
+    /// trait of each projection a hidden type parameter `$whereN` of the
+    /// member is fixed to, by N, where its receiver is not `Self`
+    /// (`core.check.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_impls: Vec<(String, Vec<(u32, ImplRef)>)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -598,9 +636,13 @@ pub enum ImplRef {
     /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
     /// trait has `Ord` as a supertrait).
     Bound(TraitRef, TyId),
-    /// One the compiler provides: a tuple's classes, a tuple scope
-    /// (RFC 0030), a closure type's trait (RFC 0024).
-    Builtin { r#trait: PathId, ty: TyId },
+    /// The one the compiler provides for a tuple of scopes
+    /// (`gen.scope.tuple`), with what meets the trait at each component.
+    Builtin {
+        r#trait: PathId,
+        elems: Vec<TyId>,
+        impls: Vec<ImplRef>,
+    },
 }
 
 /// A called function or trait member, with every argument the source left
@@ -756,6 +798,14 @@ pub enum ExprKind {
         end: Option<Box<Expr>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<PrimProof>,
+    },
+    /// A logical update of one element, or a bounded overwrite of
+    /// `start..end`. Both preserve the original sequence length.
+    SequenceWrite {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        value: Box<Expr>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
@@ -1092,6 +1142,8 @@ pub enum ExprKind {
     /// connective of such; `true` exactly when `p` holds.
     Decide(Box<Expr>),
     Model(Box<Expr>),
+    /// A `Nat` where run-time code takes an `Int`: that `Int`.
+    ToInt(Box<Expr>),
     Snap(Box<Expr>),
     /// `final!(x)`: the model of what `x` holds when its exclusive borrow
     /// ends.
@@ -1175,6 +1227,33 @@ pub enum PrimOp {
     Ge,
     Not,
     Neg,
+}
+
+impl PrimOp {
+    /// The operation of logic on the models of two numbers that this one is
+    /// on the numbers. `!` is none: it is another operation on a `bool`.
+    pub fn in_logic(self) -> Option<LogicOp> {
+        Some(match self {
+            PrimOp::Add => LogicOp::Add,
+            PrimOp::Sub => LogicOp::Sub,
+            PrimOp::Mul => LogicOp::Mul,
+            PrimOp::Div => LogicOp::Div,
+            PrimOp::Rem => LogicOp::Rem,
+            PrimOp::Shl => LogicOp::Shl,
+            PrimOp::Shr => LogicOp::Shr,
+            PrimOp::BitAnd => LogicOp::BitAnd,
+            PrimOp::BitOr => LogicOp::BitOr,
+            PrimOp::BitXor => LogicOp::BitXor,
+            PrimOp::Eq => LogicOp::Eq,
+            PrimOp::Ne => LogicOp::Ne,
+            PrimOp::Lt => LogicOp::Lt,
+            PrimOp::Le => LogicOp::Le,
+            PrimOp::Gt => LogicOp::Gt,
+            PrimOp::Ge => LogicOp::Ge,
+            PrimOp::Neg => LogicOp::Neg,
+            PrimOp::Not => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1397,6 +1476,7 @@ pub enum IntTy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {
+    Word(String),
     Lit(u64),
     Param(String),
 }
@@ -1451,6 +1531,7 @@ mod tests {
             node: NodeId(3),
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
+            type_impls: vec![],
             kind: DeclKind::Fn(FnDecl {
                 wheres: vec![],
                 type_params: vec![],

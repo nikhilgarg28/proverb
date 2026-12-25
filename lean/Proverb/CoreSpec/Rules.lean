@@ -46,7 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
-  | fnAddr {S g Ts is} : OperandUses S (.fnAddr g Ts is) []
+  | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -59,6 +59,53 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
       PartsOk excl S qs rps Ts ts →
       PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
+/-- How a place passed by `&mut` is written after the call
+(`core.check.call.part`): the place that gets the fresh content, its type,
+and what the argument then holds, given that content. -/
+structure Lent (Tm LT : Type) where
+  place : RPlace Tm
+  ty : CTy Tm LT
+  final : Tm → Tm
+  /-- The place is an array that the argument, a range, covers. -/
+  whole : Bool := false
+
+/-- `p` is a range that covers the array at `rp`, of type `T`, and `f v` is
+its content where the array's is `v` (`core.check.element`). -/
+inductive Covers : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → (Tm → Tm) → Prop
+  | intro {S p rp U U' l t n o1 o2 w z lo hi pr} :
+      PlaceOk K D S p rp (.array U l) (.whole t) → K.elems (.array U l) t = some (U', n) →
+      OperandOk K D S o1 (.int w false z) lo S → OperandOk K D S o2 (.int w false z) hi S →
+      K.covers (K.indexModel w lo) (K.indexModel w hi) n = true →
+      Covers S (.range p o1 o2 pr) rp (.array U l)
+        (fun v => K.range (.array U l) v (K.indexModel w lo) (K.indexModel w hi) (K.indexFits w hi))
+
+/-- The write of a place `p`, resolved to `rp` of type `T`, passed by
+`&mut` (`core.check.call.part`): a range that covers an array gives the
+array a fresh content, and any other place gets one of its own type. -/
+inductive LentOk (S : State Tm LT) (p : Place Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) :
+    Lent Tm LT → Prop
+  | whole {ra A f} : Covers K D S p ra A f →
+      LentOk S p rp T { place := ra, ty := A, final := f, whole := true }
+  | part : (∀ ra A f, ¬ Covers K D S p ra A f) →
+      LentOk S p rp T { place := rp, ty := T, final := id }
+
+/-- The writes of the parts of a tuple of places passed by `&mut`. -/
+inductive LentsOk (S : State Tm LT) : List (Place Tm LT) → List (RPlace Tm) → List (CTy Tm LT) →
+    List (Lent Tm LT) → Prop
+  | nil : LentsOk S [] [] [] []
+  | cons {p rp T l ps rps Ts ls} : LentOk K D S p rp T l → LentsOk S ps rps Ts ls →
+      LentsOk S (p :: ps) (rp :: rps) (T :: Ts) (l :: ls)
+
+/-- The fresh content of part `i` of a tuple of places, a component of the
+tuple's `v`. -/
+def lentPart (v : Tm) (i : Nat) : Tm := K.part v (.field (toString i))
+
+/-- The final content of a tuple of places of types `Ts` whose parts'
+fresh contents are the components of `v`: `v`, unless a part covers an
+array, when it is the tuple of what the parts hold. -/
+def lentTuple (Ts : List (CTy Tm LT)) (ls : List (Lent Tm LT)) (v : Tm) : Tm :=
+  if ls.any (·.whole) then K.tuple (.tuple Ts) (ls.mapIdx fun i l => l.final (lentPart K v i)) else v
+
 def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
   let T := CTy.tuple (xs.map Prod.fst)
   (T, K.tuple T (xs.map Prod.snd))
@@ -66,8 +113,8 @@ def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
-call, bound to `final x`; the write of that variable to the place is
-returned, to be done when the call returns or the hold of an accessor call
+call, bound to `final x`, or, where the place covers an array, for the
+array's (`LentOk`); the write of that variable to the place is returned, to be done when the call returns or the hold of an accessor call
 is released. Every place used is returned for the overlap check, and,
 apart, the places passed by `&` or `&mut`: those an accessor call keeps
 held until its release. An operand passed by value is read or moved at the
@@ -85,12 +132,12 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
         ((rp, .shr) :: held)
-  | mut {S S2 p rp x T P t v as ps σ σ2 ws used held} :
+  | mut {S S2 p rp x T P t v l as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → S.canWrite K rp → K.convTy S.logic [] T (K.substTy σ P) →
-      S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap T)]) as ps ((σ.bind x t).bind (finalName x) (K.var v))
-        S2 σ2 ws used held →
-      ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
+      LentOk K D S p rp T l → S.fresh v →
+      ArgsOk (S.addLogic [(v, K.snap l.ty)]) as ps
+        ((σ.bind x t).bind (finalName x) (l.final (K.var v))) S2 σ2 ws used held →
+      ArgsOk S (.mut p :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((l.place, K.var v) :: ws)
         ((rp, .mut) :: used) ((rp, .mut) :: held)
   /-- `core.check.place-tuple`: each part is read as a `&` argument; the
   tuple's type and content are its parts'. -/
@@ -108,14 +155,16 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
-  holds component `i` of the tuple's fresh content. -/
-  | muts {S S2 qs rps Ts ts x P v as ps σ σ2 ws used held} :
+  holds component `i` of the tuple's fresh content, or, where it covers an
+  array, the array does. -/
+  | muts {S S2 qs rps Ts ts ls x P v as ps σ σ2 ws used held} :
       PartsOk K D true S qs rps Ts ts →
-      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → S.fresh v →
-      ArgsOk (S.addLogic [(v, K.snap (.tuple Ts))]) as ps
-        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (K.var v)) S2 σ2 ws used held →
+      K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) → LentsOk K D S qs rps Ts ls → S.fresh v →
+      ArgsOk (S.addLogic [(v, K.snap (.tuple (ls.map (·.ty))))]) as ps
+        ((σ.bind x (K.tuple (.tuple Ts) ts)).bind (finalName x) (lentTuple K Ts ls (K.var v)))
+        S2 σ2 ws used held →
       ArgsOk S (.muts qs :: as) ((x, .mut, P) :: ps) σ S2 σ2
-        (rps.mapIdx (fun i rp => (rp, K.part (K.var v) (.field (toString i)))) ++ ws)
+        (ls.mapIdx (fun i l => (l.place, lentPart K (K.var v) i)) ++ ws)
         (rps.map (·, .mut) ++ used) (rps.map (·, .mut) ++ held)
 
 /-- The logical arguments of a call against its `needs` block
@@ -152,7 +201,7 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → Prop
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
-      D.sig f.callee = some fs →
+      D.sig f.callee f.evidence = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
@@ -387,7 +436,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
   | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x h l R r w binds us σ σ1 σ' ws used} :
-      D.sig f.callee = some fs → D.scopeExit f.callee = true →
+      D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
       h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
@@ -468,16 +517,19 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the binder is `?Discard`; each logical witness has its binder's type; the
   witnesses hide no open name the type does not mention. The result has a
   fresh content. -/
-  | anyMk {S S1 T binders ls body Cs ts o U u x} :
+  | anyMk {S S1 T binders ls body Cs ts evs o U u x} :
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
-      (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
+      -- one piece of evidence for each bound of each binder, proving it
+      evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
+      (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
+        D.proves p.2 p.1.1 p.1.2) →
       (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
       S1.fresh x →
-      RValOk S (.anyMk T Cs ts o) T (K.var x) (S1.addLogic [(x, K.snap T)])
+      RValOk S (.anyMk T Cs ts evs o) T (K.var x) (S1.addLogic [(x, K.snap T)])
 
 /-! ## Holds -/
 
@@ -578,7 +630,7 @@ address, no call through a pointer, and a call only of an erased function
 inductive ErasedRVal : RVal Tm LT → Prop
   | use {o} : o.noStatic = true → ErasedRVal (.use o)
   | call {f args largs xs us fs} :
-      D.sig f.callee = some fs → fs.erased = true →
+      D.sig f.callee f.evidence = some fs → fs.erased = true →
       (∀ a ∈ args, a.noStatic = true) → (∀ a ∈ largs, a.noStatic = true) →
       ErasedRVal (.call f args largs xs us)
   | struct {T fs ts} : (∀ e ∈ fs, e.2.noStatic = true) → ErasedRVal (.struct T fs ts)
@@ -698,6 +750,24 @@ inductive RootedAll : State Tm LT → List (RPlace Tm × Mode) → List String �
       RootedAll S (e :: rest) (hs1 ++ hs2)
 end
 
+/-- Accessor results have no explicit apart argument. For two ranges of
+the same parent, an identical evaluated endpoint witnesses one side of
+`hi₁ ≤ lo₂ ∨ hi₂ ≤ lo₁` by reflexivity. Both ranges must already be in
+bounds. Compare the entire parent path, including any earlier ranges. -/
+def RPlace.adjacentRanges (a b : RPlace Tm) : Bool :=
+  match a.path.reverse, b.path.reverse with
+  | .range l h :: p, .range l' h' :: q =>
+    decide (a.root = b.root ∧ p = q ∧ (h = l' ∨ h' = l))
+  | _, _ => false
+
+/-- An element and a half-open range of exactly the same parent.
+Either endpoint can witness that these checked loans are apart. -/
+def RPlace.elementRange (a b : RPlace Tm) : Option (Tm × Tm × Tm) :=
+  match a.path.reverse, b.path.reverse with
+  | .elem i :: p, .range lo hi :: q | .range lo hi :: q, .elem i :: p =>
+    if a.root = b.root ∧ p = q then some (i, lo, hi) else none
+  | _, _ => none
+
 /-- The places `return places` yields against the declared components: each
 is whole, of the declared type, and rooted for its mode. A place in the
 payload of an open trait value has a type that mentions no opened name, and
@@ -716,7 +786,12 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
         l.content.sharedOpenOn rp.path = false) →
       (if ex then S.canWrite K rp else S.canRead K rp) →
       Yields S ps cs ts rps hs →
-      (∀ q ∈ rps, ex = true ∨ q.2 = true → ¬ Overlaps K rp q.1) →
+      (∀ q ∈ rps, ex = true ∨ q.2 = true →
+        PlaceSep K rp q.1 .disjoint ∨ rp.adjacentRanges q.1 = true ∨
+        (∃ P x, x ∈ S.logic ∧ K.hasType S.logic (K.var x.1) P ∧
+          (PlaceSep K rp q.1 (.given P) ∨ PlaceSep K q.1 rp (.given P))) ∨
+        (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
+          (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/
@@ -1079,7 +1154,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   the place, whose content is new after it, and the place is held by `&mut`
   until the exit (`core.check.enter.exclusive`). -/
   | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
-      D.sig f.callee = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
+      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →

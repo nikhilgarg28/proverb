@@ -44,3 +44,13 @@ limited to the caller's scope and to what `types.param.index` allows,
 ordinary argument types as a source before proofs, a mismatch never an
 error by itself, `logic.eq.use` listed as revised, and eight new examples.
 Q1 and Q3 stay open.
+
+### 2026-12-24, project thread "Build proof strategies"
+
+The build matched an application of a parameter, as `p(x)` in
+`logical::subst`, against any other application. So
+`subst(e, |n: Nat| pos(n + a), h)` with `h: @(pos(a + a))` took `a + a` for
+`x`, and the call was refused (P0312). The rule already says that such an
+application matches only one with the same written head, after the call's
+arguments are put in. The type checker now does that, and `e` finds `x` and
+`y` there. Recorded in `types/tests/ui/proof-argument-predicates`.

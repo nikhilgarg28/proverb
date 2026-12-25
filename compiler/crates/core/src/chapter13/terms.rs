@@ -891,6 +891,24 @@ fn any_var_in(
     found
 }
 
+/// Each variable of `t`, once per occurrence, left to right, and the
+/// number of constants it writes, each occurrence counted (`KTm.vars`,
+/// `KTm.constCount`). Unlike [`any_var`], a part the term shares is walked
+/// each time it occurs.
+pub fn name_occurrences(st: &Store, t: TmId, out: &mut Vec<String>) -> usize {
+    fn go(st: &Store, id: Id, out: &mut Vec<String>, consts: &mut usize) {
+        let n = st.node(id);
+        match n.tag {
+            tag::VAR => out.push(st.name(Sym(n.ops[0])).to_string()),
+            tag::CONSTANT => *consts += 1,
+            _ => st.children(id, &mut |c| go(st, c, out, consts)),
+        }
+    }
+    let mut consts = 0;
+    go(st, t.0, out, &mut consts);
+    consts
+}
+
 /// `t` rebuilt from its parts, each part `p` replaced by `f(st, p,
 /// under)`, `under` whether `p` is the body of a binder of `t` (a `Lam`,
 /// `Pi` or `LetE` body). The parts are visited left to right; the first
@@ -1566,6 +1584,37 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 1000);
+    }
+
+    /// A hole keeps its request under a new number, while filling it takes
+    /// the request away.
+    #[test]
+    fn a_renumbered_hole_keeps_its_request() {
+        let app = |f: Tm, a: Tm| Tm::App {
+            f: Box::new(f),
+            a: Box::new(a),
+        };
+        let hole = |id| Tm::Hole { id };
+        let step = || Tm::Const {
+            name: "step".into(),
+            levels: vec![],
+        };
+        // hole 1 asked of `step`, whose own proof is hole 2, beside hole 3
+        let asked = |outer, inner| app(hole(outer), app(step(), hole(inner)));
+        let t = app(app(step(), asked(1, 2)), hole(3));
+        let ids = [(1, 11), (2, 12)];
+        assert_eq!(t.renumber(&ids), app(app(step(), asked(11, 12)), hole(3)));
+        // a hole that keeps its number still has its request read
+        assert_eq!(
+            t.renumber(&[(2, 12)]),
+            app(app(step(), asked(1, 12)), hole(3))
+        );
+        assert_eq!(
+            t.fill(&[(1, hole(11))]),
+            app(app(step(), hole(11)), hole(3))
+        );
+        let now = |id| Tm::Now { id, x: "x".into() };
+        assert_eq!(now(1).renumber(&ids), now(11));
     }
 
     #[test]
