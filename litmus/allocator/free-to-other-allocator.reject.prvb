@@ -4,10 +4,10 @@
 
 use foundation::logical::Nat;
 use foundation::mem::Loc;
-use std::alloc::{Allocator, Raw, System};
+use std::alloc::{Allocator, Raw};
 
 fn swap<A: Allocator, a: Loc, n: Nat>(other: &mut A, r: Raw<a, n>)
-    needs(@(n > 0 && r.ticket.issuer() === System::id()))
+    needs(@(n > 0 && r.ticket.issuer() === Malloc::id()))
 {
     other.free(r) //~ error[P0312]: cannot prove
 }

@@ -1,0 +1,14 @@
+{
+  "question": "Does `using<k>` name the one lifetime of three lent places?",
+  "spec": [
+    "ops.using.period.key",
+    "ops.using.period.one"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nfn largest<k: Lifetime>(a: Ref<k, u32>, b: Ref<k, u32>, c: Ref<k, u32>) -> u32 needs(&Alive<k>) {\n    let ab = if a.get() < b.get() { b } else { a };\n    let abc = if ab.get() < c.get() { c } else { ab };\n    abc.get()\n}\n\nfn total(a: u32, b: u32, c: u32) -> u32 {\n    using<k> (a.lend(), b.lend(), c.lend()) as (x, y, z) {\n        largest<k>(x, y, z)\n    }\n}\n\n// total(3, 42, 5) => 42\n"
+  }
+}

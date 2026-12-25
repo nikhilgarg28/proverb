@@ -1650,6 +1650,9 @@ impl Kernel {
         if let Some(reduced) = self.reduce_recursor(head, &name, &args)? {
             return Ok(Some(reduced));
         }
+        if let Some(reduced) = self.reduce_projection(&name, &args)? {
+            return Ok(Some(reduced));
+        }
         // Constructor numerals share one canonical representation.
         // Whether a sum or a product is one is read off its operands. It is
         // not reduced to find out: that would take a frame per unit of `n`
@@ -2328,6 +2331,16 @@ impl Kernel {
             let bt = self.known_type(b)?;
             return self.equal(at, bt);
         }
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(same) = self.structure_eta(x, y)? {
+                return Ok(same);
+            }
+        }
+        let head = self.head(at_reduced);
+        if matches!(self.node(head), Node::Constant(n, _) if self.is_unit(&n)) {
+            let bt = self.known_type(b)?;
+            return self.equal(at, bt);
+        }
         // The eta rule for the fixed dependent-pair record. Check the
         // complete record type before comparing its dependent projections.
         let (a_head, a_fields) = self.spine(a);
@@ -2948,18 +2961,24 @@ impl CheckedLogicEnv {
     /// been declared together before the definitions admitted so far: those
     /// that follow no definition are admitted now, the others after theirs
     /// ([`Self::admit_following`]). One that rests on a definition admitted
-    /// so far is refused, since it would not come where it is declared. An
-    /// error leaves the environment not to be used again.
+    /// so far comes where it is declared only after the last of them; before
+    /// it is refused. An error leaves the environment not to be used again.
     pub(crate) fn declare(&mut self, more: impl IntoIterator<Item = Inductive>) -> Result<()> {
         self.own();
         let declared = self.inductives.len();
         let inductives = Arc::make_mut(&mut self.inductives);
         inductives.extend(more);
         let more = &inductives[declared..];
-        if let Some(i) = more.iter().find(|i| self.kernel.rests_on_definition(i)) {
+        let last = self.definitions.last().map(|d| d.name.as_str());
+        let here = |i: &Inductive| last.is_some() && i.after.as_deref() == last;
+        if let Some(i) = (more.iter()).find(|i| !here(i) && self.kernel.rests_on_definition(i)) {
             return Err(format!("{} rests on a definition before it", i.name));
         }
-        self.kernel.admit_inductives_after(more, None)
+        self.kernel.admit_inductives_after(more, None)?;
+        match last {
+            Some(_) => self.kernel.admit_inductives_after(more, last),
+            None => Ok(()),
+        }
     }
     /// Admit the inductive declarations that follow the definition admitted
     /// last. [`Self::admit`] does both; a caller that says which of them
