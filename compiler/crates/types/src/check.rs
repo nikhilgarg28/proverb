@@ -9761,7 +9761,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let due = self.cx.reader.node(f.file, due);
             if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
                 let mut here = vec![None; open.len()];
-                self.match_proposition(f, due, stated, &open, &mut here);
+                self.match_proposition(f, args, due, stated, &open, &mut here);
                 // a term that mentions a variable bound inside the
                 // proposition is not in scope at the call
                 for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
@@ -9906,13 +9906,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// Matches `due`, in `f`'s file, against `stated`, in this one
-    /// (`logic.call.infer.proposition`): part by part, as written. Where
-    /// `due` names one of `f`'s `open` logical parameters, the term at
-    /// that place is found for it, the first time. At a place where the
-    /// two differ, nothing beneath is found.
+    /// (`logic.call.infer.proposition`): part by part, as written, with
+    /// the call's `args` put in for `f`'s parameters. Where `due` names
+    /// one of `f`'s `open` logical parameters, the term at that place is
+    /// found for it, the first time. At a place where the two differ,
+    /// nothing beneath is found.
     fn match_proposition(
         &self,
         f: &FnSig,
+        args: &[Node<'r>],
         due: Node<'r>,
         stated: Node<'r>,
         open: &[bool],
@@ -9977,9 +9979,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if due.is_token() && due.text(dt) != stated.text(st) {
             return;
         }
+        // an application of a parameter is one of what the call passes for it
+        if due.kind() == K::CallExpr
+            && let [seg] = segments(unparen(ds[0]))[..]
+            && let Some(Def::Local(l)) = reader.def(f.file, seg.index())
+            && let Some(j) = f.params.iter().position(|p| p.decl == l.decl)
+            && !args.get(j).is_some_and(|&a| self.same_term(a, ss[0]))
+        {
+            return;
+        }
         for (d, s) in ds.into_iter().zip(ss) {
             if !d.is_token() {
-                self.match_proposition(f, d, s, open, found);
+                self.match_proposition(f, args, d, s, open, found);
             }
         }
     }
