@@ -6771,7 +6771,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0334", "P0263", "P0333", "P0332", "P0331", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0288", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0335", "P0263", "P0333", "P0332", "P0331", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0288", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8056,7 +8056,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for (fi, code, pos) in objectErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push (code, w.files[fi]!.src.line pos) }
   for (fi, pos) in ownErrors w do
-    out := out.modify fi fun r => { r with errors := r.errors.push ("P0334", w.files[fi]!.src.line pos) }
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0335", w.files[fi]!.src.line pos) }
   for (fi, pos) in externNameErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0331", w.files[fi]!.src.line pos) }
   -- The standard library's own declarations are checked in a case of

@@ -60,7 +60,7 @@ pub(crate) fn may_stand_for(sigs: &Sigs, self_ty: Ty, param: u32) -> bool {
     }
 }
 
-/// P0334 for an `Own`, written in `file` with the type arguments `args`, of
+/// P0335 for an `Own`, written in `file` with the type arguments `args`, of
 /// a type that no import declares (`foreign.own`). std has its members, over
 /// any type.
 pub(crate) fn own_argument(

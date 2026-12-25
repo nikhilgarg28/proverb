@@ -213,7 +213,7 @@ def objectErrors (w : World) : Array (Nat × String × Nat) := Id.run do
   return out
 
 /-- An `Own` of a type that no import declares, wherever it is written outside
-std (`foreign.own`, P0334). -/
+std (`foreign.own`, P0335). -/
 def ownErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for (tf, fi) in w.files.zipIdx do

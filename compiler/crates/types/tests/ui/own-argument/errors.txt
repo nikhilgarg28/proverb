@@ -1,4 +1,4 @@
-error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Session` is a Proverb type
   --> app/main.prvb:32:11
    |
 32 |     s: Own<Session>,
@@ -6,7 +6,7 @@ error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb typ
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:45:19
    |
 45 | fn number(_a: &Own<u32>) {}
@@ -14,7 +14,7 @@ error[P0334]: `Own` takes a type that an `import` declares
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Session` is a Proverb type
   --> app/main.prvb:47:20
    |
 47 | fn session(_a: &Own<Session>) {}
@@ -22,7 +22,7 @@ error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb typ
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` holds what foreign code made, and `Own` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Own` is a Proverb type
   --> app/main.prvb:49:18
    |
 49 | fn twice(_a: &Own<Own<list>>) {}
@@ -30,7 +30,7 @@ error[P0334]: `Own` holds what foreign code made, and `Own` is a Proverb type
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:51:19
    |
 51 | fn behind(_a: &Own<Ptr<list>>) {}
@@ -38,7 +38,7 @@ error[P0334]: `Own` takes a type that an `import` declares
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:53:19
    |
 53 | fn any<T>(_a: &Own<T>) {}
