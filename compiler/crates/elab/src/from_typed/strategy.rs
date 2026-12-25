@@ -381,7 +381,7 @@ pub(super) fn prove(
         fresh: l.len(),
         tried: None,
     };
-    let due = host.due(l, want);
+    let due = host.due(l.clone(), want);
     if let Some((step, reason)) = direct {
         host.tried = Some((step, due));
         let (want, mut e) = host.left(due);
@@ -391,6 +391,8 @@ pub(super) fn prove(
     }
     match host.found(due, strategy) {
         Ok(proof) => {
+            // the steps write out each struct and model that they read
+            let proof = host.logic.named(&l, proof);
             debug_assert!(
                 host.proves(due, proof),
                 "a step made a proof of something else: {:?}",
