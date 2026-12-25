@@ -3781,6 +3781,15 @@ fn trait_methods_of_primitive_types_require_lexical_access() {
             text(&ambiguous)
         );
     }
+    // `Type::name` prefers a trait in scope, and needs none
+    let path = "fn read(d: u64) -> u32 { u64::n(&d) }";
+    success(check(&format!("use crate::values::A as _; {path}")));
+    let unimported = check(path);
+    assert!(
+        text(&unimported).contains("2 methods named `n`"),
+        "{}",
+        text(&unimported)
+    );
 }
 
 #[test]

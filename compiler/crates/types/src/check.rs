@@ -10568,6 +10568,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let mut found = match self.methods_in_scope(&candidates, at, receiver) {
             Ok(found) => found,
+            // Only a dot call needs the trait in scope. `u8::truncate(x)`
+            // reaches any trait that can be named here.
+            Err(_) if associated => candidates
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    self.supplying_trait(c)
+                        .is_none_or(|id| self.trait_nameable(id))
+                })
+                .collect(),
             Err(id) => {
                 self.trait_not_in_scope(id, name, at);
                 return Method::Missing;
