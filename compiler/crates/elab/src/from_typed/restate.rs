@@ -185,7 +185,7 @@ pub(super) fn instantiate(
     tys: &super::Types<'_>,
     f: &t::FnDecl,
     names: &[String],
-    st: &super::Store,
+    st: &mut super::Store,
     sig: &c::FnSig,
     calls: &Calls<Input>,
     opened: &mut Sites,
@@ -212,7 +212,8 @@ pub(super) fn instantiate(
     let result = Term::Var {
         x: sig.result.clone(),
     };
-    let parts = tys.result_part_terms(f, &result);
+    let layout = tys.accessor_parts(st, f)?;
+    let parts = tys.result_part_terms(f, names, &layout, &sig.result);
     // The implementation's own parameters come first in each of its members:
     // here a run-time function's, whose types are read as their models.
     let types: Vec<_> = tys

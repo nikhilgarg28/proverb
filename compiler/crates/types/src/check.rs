@@ -14,6 +14,7 @@ mod by;
 pub(crate) mod chain;
 mod decided;
 pub(crate) use decided::decider_site;
+mod mixed;
 mod patterns;
 mod pointers;
 pub(crate) mod props;
@@ -851,6 +852,14 @@ struct Fcx<'c, 'r> {
     /// The value whose outputs the `let` being checked names: the calls and
     /// types in it are kept for [`Self::bind_given_outputs`].
     named_value: Option<Span>,
+    /// Each checked call whose result has places beside other parts, with
+    /// the parts' modes (`fn.accessor.mixed`).
+    mixed_calls: FastMap<u32, &'r [Mode]>,
+    /// The calls about to be checked whose results are taken apart where
+    /// they stand.
+    taken_apart: Vec<u32>,
+    /// The pattern that takes a mixed result apart, with the parts' modes.
+    mixed_pattern: Option<(u32, &'r [Mode])>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
@@ -1124,7 +1133,6 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
-    fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -1226,6 +1234,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
+            mixed_calls: FastMap::default(),
+            taken_apart: Vec::new(),
+            mixed_pattern: None,
             for_iterator: None,
             mutable_place: None,
             reference_fields: Vec::new(),
@@ -2836,39 +2847,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
-    }
-
-    /// A result is a value or a place, or a tuple all of one of them
-    /// (`fn.accessor.one`).
-    fn result_modes(&mut self, decl: Node<'r>) {
-        let Some(result) = decl.child(K::Ret) else {
-            return;
-        };
-        let parts: Vec<Node<'r>> = match (result.child(K::NamedRet), result.child(K::TupleType)) {
-            (Some(named), _) => named
-                .children()
-                .filter(|c| c.kind() == K::Param)
-                .filter_map(|p| p.children().find(|c| is_type_node(c.kind())))
-                .collect(),
-            (None, Some(tuple)) => tuple.children().filter(|c| !c.is_token()).collect(),
-            (None, None) => return,
-        };
-        let places = parts.iter().filter(|p| p.kind() == K::RefType).count();
-        if places == 0 || places == parts.len() {
-            return;
-        }
-        let Some(place) = parts.iter().find(|p| p.kind() == K::RefType) else {
-            return;
-        };
-        self.report(
-            Diagnostic::new(
-                codes::BORROW_AS_VALUE,
-                "a function returns values or places, not both",
-                place.span(),
-                "a place, beside a value",
-            )
-            .help("return the value from a second function, or the part by value"),
-        );
     }
 
     /// The logical code of the signature: each proposition, with the
@@ -5459,6 +5437,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(e, found, Some(&exp));
                     return found;
                 }
+                // each part ends with the statement
+                if s.child(K::Semi).is_some() {
+                    self.takes_apart(e);
+                }
                 self.check(e, None)
             }
             K::RewriteStmt => self.rewrite_stmt(s),
@@ -5890,6 +5872,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ) {
             self.stated.insert(name.index(), proof.index());
         }
+        if let (Some(p), Some(e)) = (pat, init)
+            && matches!(p.kind(), K::TuplePat | K::WildPat)
+        {
+            self.takes_apart(e);
+        }
         // `let x = &p;` names a place
         let (ty, mode, diverges) = if let Some(init) = init
             && init.kind() == K::RefExpr
@@ -5979,6 +5966,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(p) = pat {
             let of = std::mem::replace(&mut self.matched, init);
+            let mixed = init.and_then(|e| self.mixed_parts(e));
+            self.mixed_pattern = mixed.map(|modes| (p.index(), modes));
             self.pattern(p, ty, mode);
             self.matched = of;
             if mode != Mode::Val
@@ -5987,7 +5976,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 local.origin = Origin::Alias;
             }
-            self.require_consumed_kept(init, mode, p, ty);
+            match mixed {
+                // the owned parts are the caller's, whatever holds the places
+                Some(modes) => {
+                    let owned = self.owned_parts(ty, modes);
+                    self.require_kept(p, owned, true);
+                }
+                None => self.require_consumed_kept(init, mode, p, ty),
+            }
             if otherwise.is_some() {
                 self.require_refutable(p, ty, "the `else` of this `let`");
             } else {
@@ -6677,6 +6673,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
             K::PathExpr => true,
             // a part of a value is a value (`values.place.fresh`)
+            K::FieldExpr if let Some(place) = self.selects_place(e) => place,
             K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
@@ -6931,6 +6928,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if result && self.f.ret_mode == Mode::Mut && n.kind() == K::IndexExpr {
             self.mutable_place = Some(n.index());
         }
+        let parts = result && !giving && !self.f.ret_places.is_empty();
+        if parts {
+            self.takes_apart(n);
+        }
         let t = self.check_inner(n, exp);
         self.mutable_place = outer_place;
         let mut t = self.resolved_type(t);
@@ -6964,6 +6965,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::CastExpr
             )
             && !matches!(self.kind(t), Kind::Error | Kind::Never)
+            && !(parts && self.yielded_parts(n))
         {
             self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
         }
@@ -7126,7 +7128,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && self.f.ret_places.len() == parts.len();
                 let mut tys = Vec::with_capacity(parts.len());
                 for (i, (part, e)) in parts.into_iter().zip(&expected).enumerate() {
-                    tys.push(if places {
+                    tys.push(if places && self.f.ret_places[i] != Mode::Val {
                         self.yielded_component(part, e.as_ref(), self.f.ret_places[i])
                     } else {
                         let found = self.check(part, e.as_ref());
@@ -10171,6 +10173,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // and the names of `let y # (..) = f(..)`
             self.calls.push((n.index(), fid, targs.clone()));
         }
+        self.mixed_call(n, f);
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
         // stays `Component`: that part of this same value
@@ -11617,6 +11620,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .children()
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| matches!(c.kind(), K::Ident | K::Int));
+        if name_tok.is_some_and(|t| t.kind() == K::Int) {
+            self.takes_apart(base);
+        }
         let bty = self.check_place(base, None, self.mutable_place == Some(n.index()));
         let Some(name_tok) = name_tok else {
             return self.unknown();
@@ -14033,20 +14039,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let before = subs.iter().take_while(|s| s.kind() != K::RestPat).count();
                         let after = subs.len().saturating_sub(before + usize::from(rest));
+                        // an owned part of a mixed result is bound as a value
+                        // (`fn.accessor.mixed`)
+                        let mixed = (self.mixed_pattern.take_if(|(at, _)| *at == p.index()))
+                            .map_or(&[][..], |(_, modes)| modes);
                         for (i, s) in subs.iter().enumerate() {
                             if s.kind() == K::RestPat {
                                 continue;
                             }
-                            let part = if i < before {
-                                parts.get(i)
+                            let k = if i < before {
+                                Some(i)
                             } else {
-                                parts
-                                    .len()
-                                    .checked_sub(after - (i - before - 1))
-                                    .and_then(|k| parts.get(k))
+                                parts.len().checked_sub(after - (i - before - 1))
                             };
-                            let part = part.copied().unwrap_or_else(|| self.unknown());
-                            self.pattern(*s, part, mode);
+                            let part = k.and_then(|k| parts.get(k)).copied();
+                            let part = part.unwrap_or_else(|| self.unknown());
+                            let held = match k.and_then(|k| mixed.get(k)) {
+                                Some(Mode::Val) => Mode::Val,
+                                _ => mode,
+                            };
+                            self.pattern(*s, part, held);
                         }
                     }
                     Kind::Var(_) if !rest => {

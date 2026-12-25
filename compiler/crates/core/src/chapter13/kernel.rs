@@ -493,7 +493,7 @@ fn captured(
     out
 }
 
-pub(super) fn is_final(x: &str) -> bool {
+pub fn is_final(x: &str) -> bool {
     x.starts_with("final ")
 }
 

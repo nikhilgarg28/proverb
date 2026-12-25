@@ -729,6 +729,9 @@ struct Emit<'a> {
     /// In an accessor's body, the expressions whose place it yields: each
     /// is emitted as the place, not read (`fn.accessor`).
     yields: HashSet<u32>,
+    /// The mode of each part of what the accessor being emitted yields, if
+    /// it has several (`fn.accessor.one`).
+    ret_places: &'a [Mode],
     exit_entries: Vec<t::Entry>,
     /// A run-time function's declaration, whose results `v # (p)` pass
     /// its `gives` (`fn.contract.return`).
@@ -878,6 +881,7 @@ impl<'a> Emit<'a> {
             continued: Vec::new(),
             exit_tail: None,
             yields: HashSet::default(),
+            ret_places: &[],
             exit_entries: Vec::new(),
             given_tys: Vec::new(),
             returning: None,
@@ -1923,9 +1927,9 @@ impl<'a> Emit<'a> {
         if ret_mode != t::Mode::Val
             && let Some(block) = decl.child(K::Block)
         {
-            let places = !f.ret_places.is_empty();
-            yielded(block, places, &mut self.yields);
-            returned(block, places, &mut self.yields);
+            self.ret_places = &f.ret_places;
+            yielded(block, &f.ret_places, &mut self.yields);
+            returned(block, &f.ret_places, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
@@ -2032,7 +2036,13 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             ret_mode,
-            ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
+            // the logical results are not among the parts of `ret`
+            ret_places: if result_parts.is_empty() && !logical_results.is_empty() {
+                Vec::new()
+            } else {
+                let parts = f.ret_places.iter().skip(logical_results.len());
+                parts.map(|m| mode(*m)).collect()
+            },
             result,
             result_parts,
             logical_results,
@@ -2199,7 +2209,9 @@ impl<'a> Emit<'a> {
             .iter()
             .filter(|(_, _, ty)| ty.is_some_and(|t| t.kind() == K::ProofType))
             .count();
-        let given = !f.logic && proofs == 1 && params.len() > 1;
+        // The parts of a result with a place in it are bound one by one,
+        // whatever their number (`fn.accessor.mixed`).
+        let given = !f.logic && (proofs == 1 && params.len() > 1 || f.mixed_result());
         if let Some(list) = list
             && list.kind() == K::NamedRet
             && !named
@@ -5769,7 +5781,7 @@ impl<'a> Emit<'a> {
         };
         // Evidence wraps the yielded place without reading it by value.
         if self.yields.contains(&n.index()) {
-            yielded(v, true, &mut self.yields);
+            yielded(v, self.ret_places, &mut self.yields);
         }
         let value = self.value(v)?;
         let ty = value.ty;
@@ -8154,10 +8166,10 @@ fn fully_named(p: &t::Pat) -> bool {
 
 /// The expressions whose value is the value of `n`: through blocks'
 /// tails, parentheses and the branches of `if` and `match`.
-/// The places an accessor's body yields; `places` where its result is a
-/// tuple of places, whose components a tuple expression yields one by one
-/// (`fn.accessor.one`).
-fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
+/// The places an accessor's body yields. `parts` has the mode of each part
+/// of a result with several: a tuple expression yields its places one by
+/// one, and its owned parts are values (`fn.accessor.mixed`).
+fn yielded<'a>(n: Node<'a>, parts: &[Mode], out: &mut HashSet<u32>) {
     fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
         n.children().find(|c| !c.is_token())
     }
@@ -8169,36 +8181,39 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
             match last.kind() {
                 K::ExprStmt if last.child(K::Semi).is_none() => {
                     if let Some(e) = inner(last) {
-                        yielded(e, places, out);
+                        yielded(e, parts, out);
                     }
                 }
-                k if is_expr(k) => yielded(last, places, out),
+                k if is_expr(k) => yielded(last, parts, out),
                 _ => {}
             }
         }
         K::ParenExpr => {
             if let Some(e) = inner(n) {
-                yielded(e, places, out);
+                yielded(e, parts, out);
             }
         }
         K::IfExpr => {
             for c in n.children() {
                 if matches!(c.kind(), K::Block | K::IfExpr) {
-                    yielded(c, places, out);
+                    yielded(c, parts, out);
                 }
             }
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
                 if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
-                    yielded(body, places, out);
+                    yielded(body, parts, out);
                 }
             }
         }
-        K::TupleExpr if places => {
+        K::TupleExpr if !parts.is_empty() => {
             out.insert(n.index());
-            for c in n.children().filter(|c| is_expr(c.kind())) {
-                out.insert(c.index());
+            let written = n.children().filter(|c| is_expr(c.kind()));
+            for (c, mode) in written.zip(parts) {
+                if *mode != Mode::Val {
+                    out.insert(c.index());
+                }
             }
         }
         _ => {
@@ -8208,16 +8223,16 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
 }
 
 /// The value of each `return` in `n`, outside closures: what it yields.
-fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
+fn returned(n: Node<'_>, parts: &[Mode], out: &mut HashSet<u32>) {
     for c in n.children() {
         match c.kind() {
             K::ClosureExpr => {}
             K::ReturnExpr => {
                 if let Some(v) = c.children().find(|c| !c.is_token()) {
-                    yielded(v, places, out);
+                    yielded(v, parts, out);
                 }
             }
-            _ => returned(c, places, out),
+            _ => returned(c, parts, out),
         }
     }
 }

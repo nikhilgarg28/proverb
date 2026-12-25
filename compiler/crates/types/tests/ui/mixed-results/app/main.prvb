@@ -1,0 +1,174 @@
+// A result list with places and owned values (`fn.accessor.mixed`).
+use std::logical::Snap;
+use std::perm::Fungible;
+
+#[derive(!Discard, Phantom)]
+struct Ticket {}
+
+impl Fungible for Ticket {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+        _
+    }
+}
+
+struct Pair {
+    x: u32,
+    y: u32,
+}
+
+fn open(p: &mut Pair, t: Ticket) -> (x: &mut u32, t: Ticket) {
+    (p.x, t)
+}
+
+fn first(p: &Pair) -> (&u32, u32) {
+    (p.x, p.y)
+}
+
+fn three(p: &mut Pair) -> (k: u32, x: &mut u32, y: &mut u32) {
+    (1, p.x, p.y)
+}
+
+// Taken apart where it is called.
+fn named(p: &mut Pair, t: Ticket) -> Ticket {
+    let (x, u) = &mut open(&mut p, t);
+    x = 1;
+    u
+}
+
+fn copied(p: &mut Pair, t: Ticket) -> Ticket {
+    let (_x, u) = open(&mut p, t);
+    u
+}
+
+fn one_part(p: &mut Pair) -> u32 {
+    three(&mut p).1 = 2;
+    first(&p);
+    let _ = first(&p);
+    (first(&p)).0 + first(&p).1
+}
+
+// An accessor may return such a call as its own result.
+fn again(p: &mut Pair, t: Ticket) -> (x: &mut u32, t: Ticket) {
+    open(&mut p, t)
+}
+
+fn shared(p: &mut Pair, c: bool) -> (k: u32, x: &u32, y: &u32) {
+    if c {
+        return three(&mut p);
+    }
+    let k = 3;
+    (k, p.y, p.x)
+}
+
+// Not kept whole.
+fn kept(p: &Pair) {
+    let _r = first(&p);
+}
+
+fn typed(p: &Pair) {
+    let _r: (u32, u32) = first(&p);
+}
+
+fn passed(p: &Pair) {
+    take(first(&p));
+}
+
+fn take(_r: (u32, u32)) {}
+
+fn stored(p: &Pair) -> Option<(u32, u32)> {
+    Some(first(&p))
+}
+
+fn matched(p: &Pair) -> u32 {
+    match first(&p) {
+        (a, _) => a,
+    }
+}
+
+fn returned(p: &Pair) -> (u32, u32) {
+    first(&p)
+}
+
+fn ends_a_block(p: &Pair) {
+    let (_a, _b) = {
+        first(&p)
+    };
+}
+
+// An owned part is a value, and a place is none.
+fn assigned(p: &mut Pair) {
+    three(&mut p).0 = 2;
+}
+
+fn borrowed(p: &mut Pair) {
+    let _k = &mut three(&mut p).0;
+}
+
+fn dropped(p: &mut Pair, t: Ticket) {
+    let (_x, _) = &mut open(&mut p, t);
+}
+
+fn dropped_place(p: &mut Pair, t: Ticket) -> Ticket {
+    let (_, u) = &mut open(&mut p, t);
+    u
+}
+
+fn changed(p: &Pair) {
+    let (x, k) = &first(&p);
+    x = k;
+}
+
+// The parts of what is returned.
+fn other_order(p: &Pair) -> (u32, &u32) {
+    first(&p)
+}
+
+fn weaker(p: &mut Pair) -> (k: u32, x: &mut u32, y: &mut u32) {
+    third(&mut p)
+}
+
+fn third(p: &mut Pair) -> (k: u32, x: &mut u32, y: &u32) {
+    (1, p.x, p.y)
+}
+
+fn whole(_p: &Pair) -> (&u32, u32) {
+    let r = (1, 2);
+    r
+}
+
+fn no_place(_p: &Pair) -> (&u32, u32) {
+    (1, 2)
+}
+
+fn short(p: &Pair) -> (&u32, u32) {
+    (p.x, p.y, 1)
+}
+
+// The modes of a trait's member are its implementations' too.
+trait Cells {
+    fn cell(&self) -> (r: &u32, was: u32);
+
+    fn other(&self) -> (r: &u32, was: u32);
+}
+
+impl Cells for Pair {
+    fn cell(&self) -> (r: &u32, was: u32) {
+        (self.x, 1)
+    }
+
+    fn other(&self) -> (r: u32, was: u32) {
+        (self.x, 1)
+    }
+}
+
+fn through<C: Cells>(c: &C) -> u32 {
+    let (r, was) = &c.cell();
+    let _kept = c.cell();
+    r + was
+}
+
+logic fn in_logic(p: Snap<Pair>) -> (&Nat, Nat) {
+    (1, 2)
+}
+
+fn main() {}

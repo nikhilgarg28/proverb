@@ -1,0 +1,191 @@
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:65:14
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+65 |     let _r = first(&p);
+   |              ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:69:26
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+69 |     let _r: (u32, u32) = first(&p);
+   |                          ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:73:10
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+73 |     take(first(&p));
+   |          ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:79:10
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+79 |     Some(first(&p))
+   |          ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:83:11
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+83 |     match first(&p) {
+   |           ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:89:5
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+89 |     first(&p)
+   |     ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0211]: the result of `first` holds a place, so it is not kept whole
+  --> app/main.prvb:94:9
+   |
+23 | fn first(p: &Pair) -> (&u32, u32) {
+   |                       ----------- a place among its parts
+...
+94 |         first(&p)
+   |         ^^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = first(..);`
+
+error[P0220]: only a place can be assigned
+   --> app/main.prvb:100:5
+    |
+ 27 | fn three(p: &mut Pair) -> (k: u32, x: &mut u32, y: &mut u32) {
+    |                           ---------------------------------- returned by value
+...
+100 |     three(&mut p).0 = 2;
+    |     ^^^^^^^^^^^^^^^ not a place
+    |
+    = `three` returns a value; a call is a place only if the function returns by `&mut`
+
+error[P0220]: only a place can be named by `let x = &..`
+   --> app/main.prvb:104:19
+    |
+104 |     let _k = &mut three(&mut p).0;
+    |                   ^^^^^^^^^^^^^^^ a value, not a place
+    |
+    = `let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`
+help: bind the value
+    |
+104 |     let _k = three(&mut p).0;
+
+error[P0245]: the `Ticket` is linear, and the pattern would drop it
+   --> app/main.prvb:108:14
+    |
+108 |     let (_x, _) = &mut open(&mut p, t);
+    |              ^ left unbound here
+    |
+    = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
+help: bind it and use it, or match by `&` to leave it in place
+
+error[P0210]: `x` is held by `&`, so `x` cannot be assigned
+   --> app/main.prvb:118:5
+    |
+117 |     let (x, k) = &first(&p);
+    |          - bound by a `match` on a borrow by `&`
+118 |     x = k;
+    |     ^ assigned here
+help: match on `&mut ..` to change it
+
+error[P0202]: `other_order` returns places and values in other parts than this
+   --> app/main.prvb:123:5
+    |
+ 23 | fn first(p: &Pair) -> (&u32, u32) {
+    |                       ----------- what `first` returns
+...
+123 |     first(&p)
+    |     ^^^^^^^^^ not the same parts
+help: return a tuple with each part written out
+
+error[P0202]: `weaker` returns places and values in other parts than this
+   --> app/main.prvb:127:5
+    |
+127 |     third(&mut p)
+    |     ^^^^^^^^^^^^^ not the same parts
+...
+130 | fn third(p: &mut Pair) -> (k: u32, x: &mut u32, y: &u32) {
+    |                           ------------------------------ what `third` returns
+help: return a tuple with each part written out
+
+error[P0202]: `whole` returns places and values in other parts than this
+   --> app/main.prvb:136:5
+    |
+136 |     r
+    |     ^ not the same parts
+help: return a tuple with each part written out
+
+error[P0220]: only a place can be borrowed
+   --> app/main.prvb:140:6
+    |
+140 |     (1, 2)
+    |      ^ a value, not a place
+    |
+    = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+
+error[P0200]: expected `(u32, u32)`, found `(u32, u32, {integer})`
+   --> app/main.prvb:144:5
+    |
+143 | fn short(p: &Pair) -> (&u32, u32) {
+    |                       ----------- the function returns `(u32, u32)`
+144 |     (p.x, p.y, 1)
+    |     ^^^^^^^^^^^^^ this is `(u32, u32, {integer})`
+
+error[P0202]: `other` returns by value here, and by `&` in `Cells`
+   --> app/main.prvb:159:24
+    |
+151 |     fn other(&self) -> (r: &u32, was: u32);
+    |        ----- declared here
+...
+159 |     fn other(&self) -> (r: u32, was: u32) {
+    |                        ^^^^^^^^^^^^^^^^^^ differs from the trait's declaration
+    |
+    = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+
+error[P0211]: the result of `cell` holds a place, so it is not kept whole
+   --> app/main.prvb:166:17
+    |
+149 |     fn cell(&self) -> (r: &u32, was: u32);
+    |                       ------------------- a place among its parts
+...
+166 |     let _kept = c.cell();
+    |                 ^^^^^^^^ taken as one value here
+help: take it apart where it is called: `let (r0, r1) = cell(..);`
+
+warning[W0002]: the parameter `p` is never used
+   --> app/main.prvb:170:19
+    |
+170 | logic fn in_logic(p: Snap<Pair>) -> (&Nat, Nat) {
+    |                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+    |
+170 | logic fn in_logic(_p: Snap<Pair>) -> (&Nat, Nat) {
+
+error[P0220]: only a place can be borrowed
+   --> app/main.prvb:171:6
+    |
+171 |     (1, 2)
+    |      ^ a value, not a place
+    |
+    = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
+

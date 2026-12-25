@@ -627,6 +627,10 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "pointer-contracts",
             include_str!("../../elab/tests/pointer-contracts.prvb"),
         ),
+        (
+            "mixed-results",
+            include_str!("../../elab/tests/mixed-results.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));

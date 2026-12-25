@@ -1786,13 +1786,13 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
         let (m, ty) := modeTy w sc t
         params := params.push { name := f.text tok, decl := tok, mode := m, ty, mutable := f.has p "Mut" }
-  -- a tuple whose every component is a place is a tuple of places
-  -- (`fn.accessor.one`): each component keeps its own mode, and the
-  -- result is borrowed `&mut` only when every component is
+  -- a tuple with a place in it is an accessor's result
+  -- (`fn.accessor.mixed`): each component keeps its own mode, and the
+  -- result is borrowed `&mut` only when every place is
   let places (values : List (Mode × Ty)) : Mode × Ty × List Mode :=
     let modes := values.map Prod.fst
-    if values.length > 1 && modes.all (· != .val) then
-      (if modes.all (· == .mut) then .mut else .shr, .tuple (values.map Prod.snd), modes)
+    if values.length > 1 && modes.any (· != .val) then
+      (if modes.all (· != .shr) then .mut else .shr, .tuple (values.map Prod.snd), modes)
     else (.val, .tuple (values.map Prod.snd), [])
   let (retMode, ret, retPlaces) := match f.child n "Ret" with
     | none => (Mode.val, unit, [])
@@ -1809,7 +1809,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
       | none => match (f.nodes r)[0]? with
         | some t =>
           let parts := (f.nodes t).toList
-          if f.kind t == "TupleType" && parts.length > 1 && parts.all (f.kind · == "RefType") then
+          if f.kind t == "TupleType" && parts.length > 1 && parts.any (f.kind · == "RefType") then
             places (parts.map (modeTy w sc ·))
           else let (m, ty) := modeTy w sc t; (m, ty, [])
         | none => (.val, unit, [])

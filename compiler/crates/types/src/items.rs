@@ -321,9 +321,10 @@ pub struct FnSig {
     pub ret: Ty,
     /// `-> &T` and `-> &mut T` make the function an accessor
     pub ret_mode: Mode,
-    /// the mode of each component of a result that is a tuple of places
-    /// (`fn.accessor.one`); `ret_mode` is `&mut` only when every component
-    /// is. Empty for any other result.
+    /// the mode of each component of a result with several, one of them a
+    /// place (`fn.accessor.one`, `fn.accessor.mixed`): `Val` for an owned
+    /// one. `ret_mode` is `&mut` only when every place is. Empty for any
+    /// other result.
     #[serde(default)]
     pub ret_places: Vec<Mode>,
     /// where the result type is written
@@ -406,6 +407,12 @@ pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
 }
 
 impl FnSig {
+    /// Whether the result has a place beside parts that are none
+    /// (`fn.accessor.mixed`).
+    pub(crate) fn mixed_result(&self) -> bool {
+        self.ret_places.contains(&Mode::Val)
+    }
+
     /// The non-proof entries in `gives`, with their slot in the
     /// instantiated contract. Entry.position includes preceding proofs.
     pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {
@@ -3308,12 +3315,12 @@ pub(crate) fn result_names(decl: Node<'_>) -> Vec<u32> {
         .collect()
 }
 
-/// The modes of a result of several components: a tuple of places when
-/// every component is a place (`fn.accessor.one`), borrowed `&mut` only
-/// when every component is; otherwise an owned tuple.
+/// The modes of a result of several components. One with a place among
+/// them is an accessor's (`fn.accessor.mixed`), borrowed `&mut` only when
+/// every place is; otherwise the result is an owned tuple.
 fn tuple_of_places(modes: &[Mode]) -> (Mode, Vec<Mode>) {
-    if modes.len() > 1 && modes.iter().all(|m| *m != Mode::Val) {
-        let mode = if modes.iter().all(|m| *m == Mode::Mut) {
+    if modes.len() > 1 && modes.iter().any(|m| *m != Mode::Val) {
+        let mode = if modes.iter().all(|m| *m != Mode::Shr) {
             Mode::Mut
         } else {
             Mode::Shr
@@ -5242,14 +5249,15 @@ fn function(
                 }
             }
             None => match r.children().find(|c| is_type_node(c.kind())) {
-                // `-> (&mut A, &mut B)`: a tuple of places (`fn.accessor.one`)
+                // `-> (&mut A, &mut B)`: a tuple with a place in it
+                // (`fn.accessor.one`, `fn.accessor.mixed`)
                 Some(tnode)
                     if tnode.kind() == K::TupleType
                         && tnode.children().filter(|c| !c.is_token()).count() > 1
                         && tnode
                             .children()
                             .filter(|c| !c.is_token())
-                            .all(|c| c.kind() == K::RefType) =>
+                            .any(|c| c.kind() == K::RefType) =>
                 {
                     let (modes, tys): (Vec<Mode>, Vec<Ty>) = tnode
                         .children()

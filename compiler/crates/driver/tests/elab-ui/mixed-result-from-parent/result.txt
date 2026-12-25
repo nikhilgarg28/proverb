@@ -1,0 +1,8 @@
+exit: 1
+error[P0306]: a mutable argument is missing a value when this function returns
+  --> app/main.prvb:22:5
+   |
+22 |     (s.x, s.t)
+   |     ^^^^^^^^^^ here
+help: Replace the moved value on every path before returning to the caller.
+

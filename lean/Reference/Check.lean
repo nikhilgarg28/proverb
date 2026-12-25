@@ -65,6 +65,13 @@ structure BSt where
   exprs : Array (Nat × Ty) := #[]
   /-- Selected call modes in an accessor body, used when it yields a place. -/
   resultModes : Std.HashMap Nat Mode := {}
+  /-- The calls whose result, a place beside other parts, is taken apart
+  where they stand (`fn.accessor.mixed`). -/
+  apart : List Nat := []
+  /-- The modes of the parts of each call's result of that kind. -/
+  mixedCalls : Std.HashMap Nat (List Mode) := {}
+  /-- The pattern that takes such a result apart, with the parts' modes. -/
+  mixedPattern : Option (Nat × List Mode) := none
   /-- Literal and negation checks wait for all uses to fix inferred types. -/
   literals : Array (Nat × Ty × Nat × Bool) := #[]
   /-- Each runtime comparison: its key, the comparison or chain it is a
@@ -1865,8 +1872,44 @@ def traitArguments (w : World) (sc : TyScope) (key : String) (qualifier : Nat)
   return some arguments
 
 
-def rememberCallMode (n : Nat) (mode : Mode) : B Unit := do
-  modify fun st => {st with resultModes := st.resultModes.insert n mode}
+/-- The call that `e` is, perhaps with entries passed to it or in
+parentheses. -/
+partial def callIn (f : SFile) (e : Nat) : Nat :=
+  if ["WithPerms", "ParenExpr"].contains (f.kind e) then
+    match (f.nodes e)[0]? with
+    | some inner => callIn f inner
+    | none => e
+  else e
+
+/-- The call `e` is, perhaps after `&` or `&mut`. -/
+def borrowedCall (f : SFile) (e : Nat) : Nat :=
+  callIn f (if f.kind e == "RefExpr" then ((f.nodes e)[0]?).getD e else e)
+
+/-- `e` stands where the parts of its result are taken apart. -/
+def takesApart (e : Nat) : B Unit := do
+  let call := borrowedCall (← file) e
+  modify fun st => { st with apart := call :: st.apart }
+
+/-- The modes of the parts of what the call `e` returns, if one is a place
+and another is not. -/
+def mixedParts (e : Nat) : B (Option (List Mode)) := do
+  return (← get).mixedCalls[borrowedCall (← file) e]?
+
+/-- Whether the part that `e.i` selects from such a result is a place. -/
+def selectsPlace (e : Nat) : B (Option Bool) := do
+  let f ← file
+  let some base := (f.nodes e)[0]? | return none
+  let some modes ← mixedParts base | return none
+  let some part := (f.child e "Int").bind (f.text · |>.toNat?) | return none
+  return some (modes[part]? != some .val)
+
+/-- The mode of what the call `n` of `s` returns. A result with a place
+among other parts is not kept whole (`fn.accessor.mixed`). -/
+def rememberCall (n : Nat) (s : FnSig) : B Unit := do
+  modify fun st => { st with resultModes := st.resultModes.insert n s.retMode }
+  if s.retPlaces.contains .val && !(← get).mixedCalls.contains n then
+    modify fun st => { st with mixedCalls := st.mixedCalls.insert n s.retPlaces }
+    if !(← get).apart.contains n then report "P0211" n
 
 /-- `T::Name<{e}, p, ..>`: the terms that index an associated type with
 logical parameters (`gen.assoc`), each a block or a bare name. -/
@@ -2156,6 +2199,7 @@ mutual
 partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
   modify fun s => { s with result := false }
+  if res && !(← read).sig.retPlaces.isEmpty then takesApart n
   let t ← exprInner n exp res
   let t ← resolvedType t
   -- in logical code, `unreachable(p)` is a value of the type expected
@@ -2166,12 +2210,25 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   if res && (← read).sig.retMode != .val && t != .never && t != .error then
     if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
         "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr"].contains ((← file).kind n) then
-      checkYieldedPlace n ((← read).sig.retMode == .mut)
+      unless ← yieldedParts n do checkYieldedPlace n ((← read).sig.retMode == .mut)
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
     if let some e := exp then let _ ← unify e .unknown
   record n t
   return t
+
+/-- `n`, no tuple, ends the body of an accessor whose result has several
+parts: a call yields them if its own parts are the same ones
+(`fn.accessor.mixed`). False where every part is a place. -/
+partial def yieldedParts (n : Nat) : B Bool := do
+  let own := (← read).sig.retPlaces
+  let call := callIn (← file) n
+  let given := (((← get).calls.find? (·.1 == call)).map (·.2.retPlaces)).getD []
+  if !own.contains .val && !given.contains .val then return false
+  let same := given.length == own.length &&
+    (given.zip own).all fun (g, o) => g == o || (g == .mut && o == .shr)
+  if !same then report "P0202" n
+  return true
 
 /-- An expression in the place of the function's result, or not. -/
 partial def exprR (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
@@ -2261,7 +2318,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         | _ => parts.toList.map (fun _ => none)
       let mut ts := #[]
       for ((p, e), m) in (parts.toList.zip expParts).zip modes do
-        ts := ts.push (← yieldedComponent p e m)
+        ts := ts.push (← if m == .val then expr p e else yieldedComponent p e m)
       let t := Ty.tuple ts.toList
       expect n t exp
       return t
@@ -3281,6 +3338,7 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if last && !semi then
         value ← exprR e exp res
       else
+        if semi then takesApart e
         let t ← expr e none
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
         if (← shallow t) == .never then diverges := true
@@ -3311,6 +3369,8 @@ partial def letStmt (n : Nat) : B Bool := do
   let mut t := Ty.unknown
   let mut mode := Mode.val
   let mut diverges := false
+  if let (some p, some e) := (pat, init) then
+    if ["TuplePat", "WildPat"].contains (f.kind p) then takesApart e
   match init with
   | some e =>
     if f.kind e == "RefExpr" then
@@ -3343,12 +3403,19 @@ partial def letStmt (n : Nat) : B Bool := do
     | _ => report "P0200" (((f.children b).back?).getD b)
   if let some p := pat then
     let matched := (← get).matched
-    modify fun s => { s with matched := init }
+    let mixed ← match init with
+      | some e => mixedParts e
+      | none => pure none
+    modify fun s => { s with matched := init, mixedPattern := mixed.map (p, ·) }
     pattern p t mode
     modify fun s => { s with matched }
     if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), f.child p "Ident") then
       if f.kind p == "IdentPat" then modify fun s => { s with stated := s.stated.insert tok a }
-    if mode == .val then requireConsumedKept init .val p t
+    match mixed, ← shallow t with
+    -- the owned parts are the caller's, whatever holds the places
+    | some modes, .tuple ts =>
+      requireKept p (.tuple ((ts.zip modes).map fun (t, m) => if m == .val then t else unit)) true
+    | _, _ => if mode == .val then requireConsumedKept init .val p t
     if otherwise.isSome then requireRefutable p t else requireIrrefutable p t
     -- `let x;` is given its value later
     if init.isNone then
@@ -4311,7 +4378,9 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
       | .unresolved => return some none
       | _ => return none
     | none => return none
-  | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
+  | "FieldExpr" | "IndexExpr" =>
+    if f.kind n == "FieldExpr" && (← selectsPlace n) == some false then return none
+    placeRoot (f.nodes n)[0]!
   | "ParenExpr" | "WithPerms" | "ByExpr" => placeRoot (f.nodes n)[0]!
   | "PrefixExpr" => return some none
   -- what a method call selects is known once it is checked
@@ -4379,6 +4448,8 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
   | "PathExpr" => return true
   -- a part of a value is a value (`values.place.fresh`)
   | "FieldExpr" | "IndexExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
+    if f.kind e == "FieldExpr" then
+      if let some place ← selectsPlace e then return place
     match (f.nodes e)[0]? with
     | some i => isPlaceExpr i
     | none => return false
@@ -4573,7 +4644,7 @@ partial def illegalRuntimeCall (n : Nat) (s : FnSig) : B Bool := do
 
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
-  rememberCallMode n s.retMode
+  rememberCall n s
   modify fun st => { st with calls := (n, s) :: st.calls }
   if ← illegalRuntimeCall n s then return .unknown
   let vs ← callTypes n s
@@ -5145,7 +5216,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   let f ← file
   let w := (← read).w
   let sig := w.fns[choice.1]!
-  rememberCallMode n sig.retMode
+  rememberCall n sig
   modify fun st => { st with calls := (n, sig) :: st.calls }
   let tok := (f.child n "Ident").getD n
   checkVisibility sig.vis sig.visFile tok
@@ -5228,7 +5299,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       return .error
     let (i,bound) := candidates[0]!
     let sig := w.fns[i]!
-    rememberCallMode n sig.retMode
+    rememberCall n sig
     modify fun st => { st with calls := (n, sig) :: st.calls }
     checkVisibility sig.vis sig.visFile tok
     if sig.receiver.isNone then
@@ -5327,6 +5398,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
 partial def fieldOf (n : Nat) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
+  if (f.child n "Int").isSome then takesApart recv
   let rt ← expr recv none
   let rt ← resolvedType rt
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
@@ -5673,7 +5745,13 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     match ← shallow t with
     | .tuple ts =>
       if ts.length != subs.size then report "P0200" n
-      for (p, u) in subs.toList.zip ts do pattern p u mode
+      -- an owned part of a mixed result is bound as a value
+      -- (`fn.accessor.mixed`)
+      let modes := match (← get).mixedPattern with
+        | some (at_, modes) => if at_ == n then modes else []
+        | none => []
+      for ((p, u), i) in (subs.toList.zip ts).zipIdx do
+        pattern p u (if modes[i]? == some .val then .val else mode)
     | .var _ =>
       let parts ← subs.mapM (fun _ => fresh)
       let _ ← unify t (.tuple parts.toList)
@@ -6458,17 +6536,6 @@ partial def impliedWhereBounds : B Unit := do
       else implied := implied.push app
   modify fun st => { st with implied }
 
-/-- The first place of a result that has both places and values: a result is
-one or the other, or a tuple all of one of them (`fn.accessor.one`). -/
-def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
-  let result ← f.child decl "Ret"
-  let parts ← match f.child result "NamedRet" with
-    | some named => some (((f.nodes named).filter (f.kind · == "Param")).filterMap fun p =>
-        (f.nodes p).find? (isType <| f.kind ·))
-    | none => (f.child result "TupleType").map f.nodes
-  if parts.all (f.kind · == "RefType") then none
-  parts.find? (f.kind · == "RefType")
-
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -6483,8 +6550,6 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
-  if let some place := mixedResult f s.node then
-    return .ok { errors := #[("P0211", f.line place)] }
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
