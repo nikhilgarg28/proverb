@@ -5,13 +5,13 @@
 use std::logical::List;
 
 #[derive(Logical)]
-enum Expr { Lit(Nat), Block(List<Stmt>) }
+enum Expr { Lit(Nat), Block(List<Statement>) }
 
 #[derive(Logical)]
-enum Stmt { Skip, Let(Expr) }
+enum Statement { Skip, Let(Expr) }
 
 logic fn small() -> Expr {
-    Expr::Block(List::Cons(Stmt::Let(Expr::Lit(1)), List::Cons(Stmt::Skip, List::Nil)))
+    Expr::Block(List::Cons(Statement::Let(Expr::Lit(1)), List::Cons(Statement::Skip, List::Nil)))
 }
 
 fn main() {}

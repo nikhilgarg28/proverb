@@ -7,17 +7,17 @@ use library::exprs::Expr;
 use std::boxed::Box;
 
 #[derive(!Discard)]
-pub struct Stmt { pub line: u32, pub value: Option<Box<Expr>> }
+pub struct Statement { pub line: u32, pub value: Option<Box<Expr>> }
 
-pub fn blank(line: u32) -> (s: Stmt) gives(@(s.line === line), @(s.value === None)) {
-    Stmt { line, value: None }
+pub fn blank(line: u32) -> (s: Statement) gives(@(s.line === line), @(s.value === None)) {
+    Statement { line, value: None }
 }
 // file: library/exprs/expr.prvb
-use library::stmts::Stmt;
+use library::stmts::Statement;
 use std::boxed::Box;
 
 #[derive(!Discard)]
-pub struct Expr { pub value: u32, pub before: Option<Box<Stmt>> }
+pub struct Expr { pub value: u32, pub before: Option<Box<Statement>> }
 
 pub fn plain(value: u32) -> (e: Expr) gives(@(e.value === value), @(e.before === None)) {
     Expr { value, before: None }

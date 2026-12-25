@@ -1,7 +1,7 @@
 # Can types that contain each other have snapshots, and logic fns call each other?
 
 **Question.** [RFC 0127](../../design/rfcs/0127-types-that-contain-each-other.md)
-wants `Expr` and `Stmt` to contain each other through `Box` and `Vec`, in the
+wants `Expr` and `Statement` to contain each other through `Box` and `Vec`, in the
 form that [RFC 0108](../../design/rfcs/0108-recursive-types-in-proofs.md)
 gives snapshots. Does Lean's kernel admit that? Can logic fns that call each
 other be reduced to recursion on fuel, as one measured logic fn is today? What

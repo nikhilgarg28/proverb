@@ -68,17 +68,17 @@ opaque globalId : Nat
 def exprL : Layout := ⟨24, 8⟩
 def stmtL : Layout := ⟨16, 8⟩
 
--- enum Expr { Lit(u32), Add(Box<Expr>, Box<Expr>), Block(Vec<Stmt>, Box<Expr>) }
--- enum Stmt { Skip, Let(Box<Expr>), If(Box<Expr>, Option<Box<Stmt>>) }
+-- enum Expr { Lit(u32), Add(Box<Expr>, Box<Expr>), Block(Vec<Statement>, Box<Expr>) }
+-- enum Statement { Skip, Let(Box<Expr>), If(Box<Expr>, Option<Box<Statement>>) }
 mutual
 inductive Expr
   | lit (n : Nat)
   | add (a b : Box Expr exprL globalId)
-  | block (ss : Vec Stmt stmtL globalId) (e : Box Expr exprL globalId)
-inductive Stmt
+  | block (ss : Vec Statement stmtL globalId) (e : Box Expr exprL globalId)
+inductive Statement
   | skip
   | lett (e : Box Expr exprL globalId)
-  | ite (e : Box Expr exprL globalId) (s : Opt (Box Stmt stmtL globalId))
+  | ite (e : Box Expr exprL globalId) (s : Opt (Box Statement stmtL globalId))
 end
 #print axioms Expr.rec
 
@@ -90,8 +90,8 @@ end
 mutual
 inductive GExpr (A : Type) (a : Layout)
   | lit (x : A)
-  | run (s : Box (GStmt A a) stmtL globalId)
-inductive GStmt (A : Type) (a : Layout)
+  | run (s : Box (GStatement A a) stmtL globalId)
+inductive GStatement (A : Type) (a : Layout)
   | skip
   | eval (e : Box (GExpr A a) exprL globalId)
 end
@@ -184,18 +184,18 @@ theorem Box.smaller {T s i} (h : T → Nat) (b : Box T s i) : h b.value < b.size
 mutual
 def GExpr.size {A a} : GExpr A a → Nat
   | .lit _ => 1
-  | .run s => 1 + (1 + 1 + (1 + (1 + GStmt.size s.cell.state.value) + 1) + 1 + 1)
-def GStmt.size {A a} : GStmt A a → Nat
+  | .run s => 1 + (1 + 1 + (1 + (1 + GStatement.size s.cell.state.value) + 1) + 1 + 1)
+def GStatement.size {A a} : GStatement A a → Nat
   | .skip => 1
   | .eval e => 1 + (1 + 1 + (1 + (1 + GExpr.size e.cell.state.value) + 1) + 1 + 1)
 end
-theorem size_eq_run {A a} (s : Box (GStmt A a) stmtL globalId) :
-    (GExpr.run s).size = 1 + s.size_by GStmt.size := by rw [GExpr.size]; rfl
-example {A a} (s : Box (GStmt A a) stmtL globalId) : s.value.size < (GExpr.run s).size := by
-  have := size_eq_run s; have := Box.smaller GStmt.size s; omega
+theorem size_eq_run {A a} (s : Box (GStatement A a) stmtL globalId) :
+    (GExpr.run s).size = 1 + s.size_by GStatement.size := by rw [GExpr.size]; rfl
+example {A a} (s : Box (GStatement A a) stmtL globalId) : s.value.size < (GExpr.run s).size := by
+  have := size_eq_run s; have := Box.smaller GStatement.size s; omega
 #print axioms size_eq_run
 
 -- A type held in a member of a generic group: the whole group of the
 -- container joins the block, in its own order, at the first mention of one.
-inductive Dir2 | mk (tag : Nat) (of : Box (GStmt Dir2 exprL) stmtL globalId)
+inductive Dir2 | mk (tag : Nat) (of : Box (GStatement Dir2 exprL) stmtL globalId)
 #check @Dir2.rec

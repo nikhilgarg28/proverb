@@ -9,15 +9,15 @@
 Syntax trees are types that contain each other:
 
 ```proverb
-enum Expr { Lit(u32), Add(Box<Expr>, Box<Expr>), Block(Box<Stmt>, Box<Expr>) }
-enum Stmt { Skip, Let(Box<Expr>) }
+enum Expr { Lit(u32), Add(Box<Expr>, Box<Expr>), Block(Box<Statement>, Box<Expr>) }
+enum Statement { Skip, Let(Box<Expr>) }
 ```
 
 [RFC 0108](0108-recursive-types-in-proofs.md) lets proofs see inside a type
 that contains itself, and leaves these out (its Q6).
 [RFC 0031](0031-recursive-logical-types.md) leaves them out for logical types.
 This RFC adds both. It also lets logic fns call each other, because a function
-over `Expr` needs one over `Stmt` that calls it back.
+over `Expr` needs one over `Statement` that calls it back.
 
 Accepting it authorizes the rules of
 [chapter 127](../../spec/127-proposed-types-in-groups.md) and the revisions that
@@ -41,10 +41,10 @@ the compiler finds it:
 
 ```proverb
 #[derive(!Discard)]
-struct Stmt { line: u32, value: Option<Box<Expr>> }
+struct Statement { line: u32, value: Option<Box<Expr>> }
 
-fn empty(line: u32) -> (s: Stmt) gives(@(s.line === line), @(s.value === None)) {
-    Stmt { line, value: None }
+fn empty(line: u32) -> (s: Statement) gives(@(s.line === line), @(s.value === None)) {
+    Statement { line, value: None }
 }
 ```
 
@@ -61,12 +61,12 @@ Members have the same type parameters and pass them on unchanged (Q2):
 struct Dir<T> { tag: T, first: Option<Box<Entry<T>>> }
 struct Entry<T> { tag: T, dir: Dir<T>, next: Option<Box<Entry<T>>> }   // allowed
 
-enum Expr<A: Logical> { Lit(A), Block(Stmt<A, Nat>) }                  // error
-enum Stmt<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) }
+enum Expr<A: Logical> { Lit(A), Block(Statement<A, Nat>) }                  // error
+enum Statement<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) }
 ```
 
-A pair of an `Expr` and a `Stmt` in a field is no problem: `(Expr, Stmt)` and
-`Option<Box<Stmt>>` use members as arguments, and are not members.
+A pair of an `Expr` and a `Statement` in a field is no problem: `(Expr, Statement)` and
+`Option<Box<Statement>>` use members as arguments, and are not members.
 
 A runtime struct may have logical fields, so a logical type and a runtime type
 could contain each other. That stays an error. A logical type that contains
@@ -87,19 +87,19 @@ logic fn literals(e: Snap<Expr>) -> Nat {
         },
         Expr::Block(s, b) => {
             let whole = Expr::size_eq_Block(s, b);
-            let first = Box::smaller(s, Stmt::size);
+            let first = Box::smaller(s, Statement::size);
             let rest = Box::smaller(b, Expr::size);
             literals_in(Box::value(s)) + literals(Box::value(b))
         },
     }
 }
 
-#[decreases(Stmt::size(s))]
-logic fn literals_in(s: Snap<Stmt>) -> Nat {
+#[decreases(Statement::size(s))]
+logic fn literals_in(s: Snap<Statement>) -> Nat {
     match s {
-        Stmt::Skip => 0,
-        Stmt::Let(e) => {
-            let whole = Stmt::size_eq_Let(e);
+        Statement::Skip => 0,
+        Statement::Let(e) => {
+            let whole = Statement::size_eq_Let(e);
             let part = Box::smaller(e, Expr::size);
             literals(Box::value(e))
         },
@@ -110,12 +110,12 @@ logic fn literals_in(s: Snap<Stmt>) -> Nat {
 Each function has a measure, and each call has a smaller one: the callee's
 measure at the arguments is less than the caller's own (Q3). The two measures
 may be different expressions. The sizes of a group fit together, since the
-size of a `Block` counts the `Stmt` in it. Where one function passes its whole
+size of a `Block` counts the `Statement` in it. Where one function passes its whole
 argument on to the other, the usual step is a measure such as `2 * n + 1` for
 the first and `2 * n` for the second.
 
 The same rule gives induction over a group. A lemma about `Expr` and a lemma
-about `Stmt` that use each other are two such logic fns that return proofs.
+about `Statement` that use each other are two such logic fns that return proofs.
 
 One thing is refused that may surprise:
 
@@ -154,7 +154,7 @@ recursion on a number that bounds the measure, the *fuel*
 on one fuel, which gives all its functions together:
 
 ```text
-fuel : (k : Nat) -> ((e : Expr) -> size e < k -> Nat) × ((s : Stmt) -> size s < k -> Nat)
+fuel : (k : Nat) -> ((e : Expr) -> size e < k -> Nat) × ((s : Statement) -> size s < k -> Nat)
 ```
 
 `literals` is the first part at `size e + 1`, and `literals_in` the second.
@@ -212,13 +212,13 @@ which is its rule for the induction principle without the hypotheses.
 
 | Rule | Examples |
 |---|---|
-| `types.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/across-files.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/logical-through-list.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb` |
+| `types.group` | `litmus/types-groups/expr-and-statement.accept.prvb`, `litmus/types-groups/across-files.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/logical-through-list.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb` |
 | `types.group.params` | `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/other-parameters.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
-| `types.group.snapshot` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb`, `litmus/types-groups/proof-about-other-member.reject.prvb`, `litmus/types-groups/proof-names-other-member.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
+| `types.group.snapshot` | `litmus/types-groups/expr-and-statement.accept.prvb`, `litmus/types-groups/generic-group.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb`, `litmus/types-groups/through-associated-type.accept.prvb`, `litmus/types-groups/proof-about-other-member.reject.prvb`, `litmus/types-groups/proof-names-other-member.reject.prvb`, `litmus/types-groups/other-arguments.reject.prvb` |
 | `types.group.logical` | `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/logical-through-list.accept.prvb`, `litmus/types-groups/logical-proof-about-other.reject.prvb`, `litmus/types-groups/logical-function-of-other.reject.prvb`, `litmus/types-groups/runtime-and-logical.reject.prvb` |
 | `types.group.size` | `litmus/types-groups/literals-of-syntax.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb` |
 | `logic.fn.total.group` | `litmus/types-groups/even-and-odd.accept.prvb`, `litmus/types-groups/literals-of-syntax.accept.prvb`, `litmus/types-groups/logical-group.accept.prvb`, `litmus/types-groups/calls-without-measure.reject.prvb`, `litmus/types-groups/calls-not-smaller.reject.prvb`, `litmus/types-groups/calls-at-other-type.reject.prvb`, `litmus/types-groups/member-as-value.reject.prvb`, `litmus/types-groups/signature-names-member.reject.prvb`, `litmus/types-groups/signature-reaches-member.reject.prvb` |
-| `core.decl.inductive.group` | `litmus/types-groups/expr-and-stmt.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb` |
+| `core.decl.inductive.group` | `litmus/types-groups/expr-and-statement.accept.prvb`, `litmus/types-groups/held-in-a-group.accept.prvb` |
 | `core.decl.inductive.cases` | `litmus/types-groups/literals-of-syntax.accept.prvb` |
 
 `types.group` only says what a group is, and `types.group.size` what a size is,

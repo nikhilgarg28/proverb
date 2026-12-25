@@ -10,11 +10,11 @@ use std::proof::Goal;
 enum Expr {
     Lit(u32),
     Add(Box<Expr>, Box<Expr>),
-    Block(Box<Stmt>, Box<Expr>),
+    Block(Box<Statement>, Box<Expr>),
 }
 
 #[derive(!Discard)]
-enum Stmt {
+enum Statement {
     Skip,
     Let(Box<Expr>),
 }
@@ -31,19 +31,19 @@ logic fn literals(e: Snap<Expr>) -> Nat {
         },
         Expr::Block(s, b) => {
             let whole = Expr::size_eq_Block(s, b);
-            let first = Box::smaller(s, Stmt::size);
+            let first = Box::smaller(s, Statement::size);
             let rest = Box::smaller(b, Expr::size);
             literals_in(Box::value(s)) + literals(Box::value(b))
         },
     }
 }
 
-#[decreases(Stmt::size(s))]
-logic fn literals_in(s: Snap<Stmt>) -> Nat {
+#[decreases(Statement::size(s))]
+logic fn literals_in(s: Snap<Statement>) -> Nat {
     match s {
-        Stmt::Skip => 0,
-        Stmt::Let(e) => {
-            let whole = Stmt::size_eq_Let(e);
+        Statement::Skip => 0,
+        Statement::Let(e) => {
+            let whole = Statement::size_eq_Let(e);
             let part = Box::smaller(e, Expr::size);
             literals(Box::value(e))
         },

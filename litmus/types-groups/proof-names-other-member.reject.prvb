@@ -6,12 +6,12 @@ use std::boxed::Box;
 use std::logical::Snap;
 
 #[derive(!Discard)]
-enum Expr { Lit(u32), Let(Box<Stmt>) }
+enum Expr { Lit(u32), Let(Box<Statement>) }
 
 #[derive(!Discard)]
-struct Stmt {
+struct Statement {
     line: u32,
-    ok: @(forall |e: Snap<Expr>| e === e), //~ error[P0291]: `ok` is about `Expr`, which contains `Stmt`
+    ok: @(forall |e: Snap<Expr>| e === e), //~ error[P0291]: `ok` is about `Expr`, which contains `Statement`
 }
 
 fn main() {}

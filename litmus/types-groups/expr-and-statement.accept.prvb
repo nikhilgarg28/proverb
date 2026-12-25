@@ -7,17 +7,17 @@ use std::boxed::Box;
 #[derive(!Discard)]
 enum Expr {
     Lit(u32),
-    Block(Box<Stmt>, Box<Expr>),
+    Block(Box<Statement>, Box<Expr>),
 }
 
 #[derive(!Discard)]
-struct Stmt {
+struct Statement {
     line: u32,
     value: Option<Box<Expr>>,
 }
 
-fn empty(line: u32) -> (s: Stmt) gives(@(s.line === line), @(s.value === None)) {
-    Stmt { line, value: None }
+fn empty(line: u32) -> (s: Statement) gives(@(s.line === line), @(s.value === None)) {
+    Statement { line, value: None }
 }
 
 fn literal(x: u32) -> (e: Expr) gives(@(e === Expr::Lit(x))) {

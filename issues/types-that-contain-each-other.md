@@ -7,7 +7,7 @@
 
 ## Question
 
-`Expr` holds a `Stmt` and `Stmt` holds an `Expr`. RFC 0108 (its Q6) left
+`Expr` holds a `Statement` and `Statement` holds an `Expr`. RFC 0108 (its Q6) left
 such types for a later RFC.
 [RFC 0127](../design/rfcs/0127-types-that-contain-each-other.md) proposes it.
 

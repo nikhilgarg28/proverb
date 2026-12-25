@@ -6,13 +6,13 @@ use std::boxed::Box;
 
 trait Syntax { type Child; }
 struct Tree {}
-impl Syntax for Tree { type Child = Stmt; }
+impl Syntax for Tree { type Child = Statement; }
 
 #[derive(!Discard)]
 struct Expr { value: u32, body: Option<Box<<Tree as Syntax>::Child>> }
 
 #[derive(!Discard)]
-struct Stmt { line: u32, of: Option<Box<Expr>> }
+struct Statement { line: u32, of: Option<Box<Expr>> }
 
 fn plain(value: u32) -> (e: Expr) gives(@(e.value === value), @(e.body === None)) {
     Expr { value, body: None }

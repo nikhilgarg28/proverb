@@ -3,9 +3,9 @@
 //~ rfc: 0127
 
 #[derive(Logical)]
-enum Expr<A: Logical> { Lit(A), Block(Stmt<A, Nat>) } //~ error[P0239]: `Expr` and `Stmt` contain each other and have different parameters
+enum Expr<A: Logical> { Lit(A), Block(Statement<A, Nat>) } //~ error[P0239]: `Expr` and `Statement` contain each other and have different parameters
 
 #[derive(Logical)]
-enum Stmt<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) } //~ error[P0239]: `Stmt` and `Expr` contain each other and have different parameters
+enum Statement<A: Logical, L: Logical> { Skip(L), Let(Expr<A>) } //~ error[P0239]: `Statement` and `Expr` contain each other and have different parameters
 
 fn main() {}
