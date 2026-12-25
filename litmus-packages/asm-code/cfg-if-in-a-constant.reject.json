@@ -1,0 +1,18 @@
+{
+  "question": "May the value of a constant be an `if` on `cfg!`?",
+  "spec": [
+    "cfg.placement",
+    "const.expr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const SIZE: u32 = if cfg!(debug_assertions) { 4 } else { 8 };\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a constant's value has no control flow"
+  }
+}

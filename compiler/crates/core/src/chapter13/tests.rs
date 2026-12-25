@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1013;
+const CORPUS_SIZE: usize = 1063;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -53,8 +53,13 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_value(json.clone()))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(to_json(&mut st, &fixture), json, "{}", path.display());
-        let kind = if fixture.accept { "accept" } else { "reject" };
-        assert!(path.to_string_lossy().ends_with(&format!(".{kind}.json")));
+        // `check` is for the accepted programs that erasure cannot lower yet
+        let kinds: &[&str] = match fixture.accept {
+            true => &[".accept.json", ".check.json"],
+            false => &[".reject.json"],
+        };
+        let name = path.to_string_lossy();
+        assert!(kinds.iter().any(|kind| name.ends_with(kind)), "{name}");
         assert_eq!(
             fixture.accept,
             fixture.error.is_none(),
@@ -219,7 +224,11 @@ fn check_corpus(parallel: bool) {
                 fixture.name
             );
         }
-        if !same_error(fixture.error.as_ref(), verdict.as_ref().err()) {
+        // The instances of an accepted program are followed after this check;
+        // `generics::instances` compares those verdicts.
+        let model = fixture.error.as_ref();
+        let model = model.filter(|e| e.rule != super::error::Rule::GenRecursion);
+        if !same_error(model, verdict.as_ref().err()) {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
                 fixture.name, fixture.error, verdict
