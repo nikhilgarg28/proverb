@@ -7003,6 +7003,7 @@ impl Types<'_> {
             _ => None,
         };
         s.goal = annotation.clone();
+        let inferred = annotation.is_none() && matches!(self.d.ty(e.ty), t::Ty::Proof(_));
         let mut value = self.term(e, s)?;
         let ty = match (annotation, self.d.ty(e.ty)) {
             (Some(goal), _) => {
@@ -7027,9 +7028,15 @@ impl Types<'_> {
             let v = evaluated(&value, s);
             s.let_values.push((s.binders.len(), v));
         }
+        // What a name without a written type proves is what its value proves.
+        let known = s.inferred.len();
+        if inferred {
+            s.inferred.push((*local, s.binders.len(), ty.clone()));
+        }
         let body = s.under(Some(*local), |s| {
             self.logic_stmts(rest, tail, expect.as_ref(), s)
         });
+        s.inferred.truncate(known);
         if defines {
             s.let_values.pop();
         }
