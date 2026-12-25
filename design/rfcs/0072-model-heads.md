@@ -88,8 +88,8 @@ impl Tag for ModelOf<bool> { .. }                      // rejected: not a struct
 
 | Rule | Examples |
 |---|---|
-| `core.check.impl.founded` | `litmus/gen-impl/model-head.accept.prvb`, `litmus/gen-impl/model-head-arguments.accept.prvb`, `litmus/gen-impl/model-head-written-model.reject.prvb`, `litmus/gen-impl/model-head-parameter.reject.prvb` |
-| `gen.impl.coherence` | `litmus/gen-impl/model-head.accept.prvb`, `litmus/gen-impl/model-head-arguments.accept.prvb`, `litmus/gen-impl/model-head-overlap.reject.prvb` |
+| `core.check.impl.founded` | `litmus/gen-impl/model-head.accept.prvb`, `litmus/gen-impl/model-head-arguments.accept.prvb`, `litmus/gen-impl/model-head-trait-argument.accept.prvb`, `litmus/gen-impl/model-head-written-model.reject.prvb`, `litmus/gen-impl/model-head-parameter.reject.prvb` |
+| `gen.impl.coherence` | `litmus/gen-impl/model-head.accept.prvb`, `litmus/gen-impl/model-head-arguments.accept.prvb`, `litmus/gen-impl/model-head-trait-argument.accept.prvb`, `litmus/gen-impl/model-head-missing.reject.prvb`, `litmus/gen-impl/model-head-overlap.reject.prvb` |
 | `mod.coherence.orphan` | `litmus/gen-impl/model-head-local.accept.prvb`, `litmus/gen-impl/model-head-foreign.reject.prvb` |
 
 ## Interactions
@@ -127,12 +127,8 @@ enum here is that inductive, reached through its run-time type's name.
 None. M3 replaces what was agreed on 2026-12-13, distinct type parameters
 only.
 
-What has been run: a local trial of the general rule on the compiler of
-2026-12-24, not part of this change. With it, the five examples that only
-write heads gave the outcomes above. The two that also call such an
-implementation (`model-head.accept`, `model-head-arguments.accept`) had
-their heads accepted and stopped at the call, whose implementation the
-solver does not find yet.
+What has been run: the build of this RFC, which follows in its own PR. On
+it all nine examples have the outcomes above.
 
 Implementation sequence (build PRs, after acceptance):
 

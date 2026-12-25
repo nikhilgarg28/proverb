@@ -1,0 +1,16 @@
+//~ question: May a structural model be an argument of the implemented trait?
+//~ spec: core.check.impl.founded, gen.impl.coherence
+//~ rfc: 0072
+
+use std::logical::{ModelOf, Sum};
+
+pub struct Mine { n: u8 }
+
+// told apart by the trait argument, by the receiver, or by both
+impl Sum for ModelOf<Mine> { type Output = Nat; logic fn sum(a: Self, b: Self) -> Nat { a.n + b.n } }
+impl Sum<Nat> for ModelOf<Mine> { type Output = Nat; logic fn sum(a: Self, b: Nat) -> Nat { a.n + b } }
+impl Sum<ModelOf<Mine>> for Prop { type Output = Nat; logic fn sum(a: Self, b: ModelOf<Mine>) -> Nat { b.n } }
+
+logic fn both(a: ModelOf<Mine>, b: ModelOf<Mine>) -> Nat { a + b }
+logic fn right(a: ModelOf<Mine>, b: Nat) -> Nat { a + b }
+logic fn left(a: Prop, b: ModelOf<Mine>) -> Nat { a + b }
