@@ -1,0 +1,65 @@
+// An implementation restates the contract of an accessor with places, values
+// and proofs in its result, the last one given when the access ends.
+use std::logical::ModelOf;
+
+pub struct Pair {
+    pub a: u32,
+    pub b: u32,
+}
+
+pub trait Halves {
+    logic fn ok(w: ModelOf<Pair>) -> Prop;
+
+    logic fn kept(n: u32) -> Prop;
+
+    fn halves(self, whole: &mut Pair) -> (
+        k: Nat,
+        a: &mut u32,
+        n: u32,
+        small: @(n < 5),
+        h: @(final!(whole).a === final!(a)),
+    )
+        needs(@(Self::ok(whole)))
+        gives(@(Self::kept(n)));
+}
+
+#[derive(Copy)]
+pub struct Both {}
+
+impl Halves for Both {
+    logic fn ok(w: ModelOf<Pair>) -> Prop {
+        w.a === w.a
+    }
+
+    logic fn kept(n: u32) -> Prop {
+        n === 3
+    }
+
+    fn halves(self, whole: &mut Pair) -> (
+        k: Nat,
+        a: &mut u32,
+        n: u32,
+        small: @(n < 5),
+        h: @(final!(whole).a === final!(a)),
+    )
+        needs(@(whole.a === whole.a))
+        gives(@(n === 3))
+    {
+        (4, whole.a, 3, _, _) # (_)
+    }
+}
+
+fn set(b: Both, p: &mut Pair) gives(@(final!(p).a === 5)) {
+    let (_k, a, n, small, _h) = &mut b.halves(&mut p);
+    prove!(n < 5) by small;
+    a = 5;
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1u32, b: 2u32 };
+    set(Both {}, &mut p);
+    if p.a != 5 {
+        return 1;
+    }
+    42
+}
