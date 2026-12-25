@@ -1,7 +1,8 @@
 {
   "question": "Does a write count that only a branch on `false` reaches?",
   "spec": [
-    "elab.loop.writes"
+    "elab.loop.writes",
+    "elab.join"
   ],
   "rfc": "0132",
   "issue": "issues/loop-forgets-writes-that-leave.md",

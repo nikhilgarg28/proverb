@@ -11,9 +11,8 @@ are of: `'rows: while .. { .. break 'rows; .. }`. A labeled `break` proves
 the `gives` of the loop it names, and a labeled `continue` proves that
 loop's kept bindings again. RFC 0040 left labels out and said a labeled
 `break` would do the first. A plain block may be named too, and `break`
-with its label leaves it early. The RFC also makes a loop forget only the
-facts that a path back to its top invalidates, which a labeled `continue`
-needs in practice.
+with its label leaves it early. RFC 0132, proposed, says which facts
+a loop forgets, which a labeled `continue` needs in practice.
 
 A label is a point in the code, and a loop or block is a construct with an
 end. So a label may have a `needs`, which every way to the point brings,
@@ -198,35 +197,12 @@ better in three cases:
 
 ### What a loop forgets
 
-Today a loop forgets every fact about a place its body writes anywhere,
-even on a path that never comes back to its top. A labeled `continue` out
-of a `while` meets this at once, since it has to advance the outer
-counter first:
-
-```
-'rows: while i < 10 {
-    let mut j = 0;
-    while j < 5 {
-        if v[i] == j { i = i + 1; continue 'rows; }
-        j = j + 1;
-    }
-    i = i + 1;
-}
-```
-
-`v[i]` is rejected today, because the inner loop "writes `i`", although
-`i < 10` holds on every pass. The same happens with `return` in place of
-`continue 'rows`. Under `elab.loop.writes` only paths back to the top
-count, and at an exit also the way from the top to that exit. The `else`
-block of a loop and the code after it gain the same facts, which revises a
-sentence of `ops.loop.gives`. A merge after an `if` or a `match` already
-works this way: an arm that returns forgets nothing after it. The core
-needs no change, since it compares a loop's places only at the jumps that
-reach its head.
-
-This rule says which paths count. Which places a write to a part of a
-local counts for is `core.check.loop`'s to say, and is being changed
-separately, so that a loop forgets only the fields it writes.
+A labeled `continue` has to advance the outer counter first, `i = i + 1;
+continue 'rows;`. Today that makes the inner loop forget `i < n`, though the
+path never comes back to its top. `return` meets the same. RFC 0132, proposed,
+counts only the writes on a path back to the top, and a `continue` of an outer
+loop is a path that leaves. This RFC was to hold that rule, and needs it to be
+of use.
 
 ## Rules
 
@@ -238,11 +214,10 @@ separately, so that a loop forgets only the fields it writes.
 | `ops.loop.label.distinct` | `litmus-packages/loop-labels/repeated-beside.accept.json`, `litmus-packages/loop-labels/closure-own-label.accept.json`, `litmus-packages/loop-labels/repeated-inside.reject.json`, `litmus-packages/loop-labels/block-repeats-label.reject.json` |
 | `ops.loop.label.unused` | `litmus-packages/loop-labels/unused-label.accept.json` |
 | `ops.loop.label.break` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/break-value-and-proof.accept.json`, `litmus-packages/loop-labels/break-gives-hole.accept.json`, `litmus-packages/loop-labels/break-skips-else.accept.json`, `litmus-packages/loop-labels/break-gives-unproved.reject.json`, `litmus-packages/loop-labels/break-value-type.reject.json`, `litmus-packages/loop-labels/inner-never-finishes.reject.json`, `litmus-packages/loop-labels/try-crossed.accept.json` |
-| `ops.loop.label.continue` | `litmus-packages/loop-labels/continue-kept.accept.json`, `litmus-packages/loop-labels/continue-for.accept.json`, `litmus-packages/loop-labels/using-crossed.accept.json`, `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/continue-kept-stale.reject.json`, `litmus-packages/loop-labels/continue-leaks.reject.json` |
+| `ops.loop.label.continue` | `litmus-packages/loop-labels/continue-kept.accept.json`, `litmus-packages/loop-labels/continue-for.accept.json`, `litmus-packages/loop-labels/using-crossed.accept.json`, `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/continue-kept-stale.reject.json`, `litmus-packages/loop-labels/continue-leaks.reject.json`, `litmus-packages/loop-labels/write-then-leave.accept.json`, `litmus-packages/loop-labels/write-in-earlier-pass.reject.json` |
 | `ops.block.label` | `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/block-inside-loop.accept.json`, `litmus-packages/loop-labels/block-kept.accept.json`, `litmus-packages/loop-labels/block-write-then-return.accept.json`, `litmus-packages/loop-labels/block-never-ends.accept.json`, `litmus-packages/loop-labels/block-continue.reject.json`, `litmus-packages/loop-labels/block-break-value.accept.json`, `litmus-packages/loop-labels/block-value.accept.json`, `litmus-packages/loop-labels/block-value-types.reject.json`, `litmus-packages/loop-labels/block-break-without-value.reject.json`, `litmus-packages/loop-labels/block-value-fact.accept.json`, `litmus-packages/loop-labels/block-value-fact-lost.reject.json`, `litmus-packages/loop-labels/block-value-operand.accept.json`, `litmus-packages/loop-labels/block-fact-lost.reject.json`, `litmus-packages/loop-labels/block-leaks.reject.json`, `litmus-packages/loop-labels/block-never-ends.reject.json`, `litmus-packages/loop-labels/block-moved-on-one-path.accept.json`, `litmus-packages/loop-labels/block-field-moved.accept.json`, `litmus-packages/loop-labels/inside-try.accept.json`, `litmus-packages/loop-labels/block-moved-then-used.reject.json`, `litmus-packages/loop-labels/block-kept-stale.reject.json` |
 | `ops.block.gives` | `litmus-packages/loop-labels/block-gives-tail-call.accept.json`, `litmus-packages/loop-labels/block-gives-tail-call.reject.json`, `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-tail.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
 | `ops.label.needs` | `litmus-packages/loop-labels/needs-loop.accept.json`, `litmus-packages/loop-labels/needs-continue-proof.accept.json`, `litmus-packages/loop-labels/needs-end-finds-proof.accept.json`, `litmus-packages/loop-labels/needs-outer-fact.accept.json`, `litmus-packages/loop-labels/needs-in-branches.accept.json`, `litmus-packages/loop-labels/needs-and-gives.accept.json`, `litmus-packages/loop-labels/needs-for.accept.json`, `litmus-packages/loop-labels/needs-permission.accept.json`, `litmus-packages/loop-labels/needs-permission-same.accept.json`, `litmus-packages/loop-labels/needs-permission-index.reject.json`, `litmus-packages/loop-labels/needs-condition-writes.reject.json`, `litmus-packages/loop-labels/needs-name-in-gives.reject.json`, `litmus-packages/loop-labels/needs-entry-unproved.reject.json`, `litmus-packages/loop-labels/needs-end-unproved.reject.json`, `litmus-packages/loop-labels/needs-plain-continue.reject.json`, `litmus-packages/loop-labels/needs-after-loop.reject.json`, `litmus-packages/loop-labels/needs-name-after-loop.reject.json`, `litmus-packages/loop-labels/needs-for-item.reject.json`, `litmus-packages/loop-labels/needs-run-time-type.reject.json`, `litmus-packages/loop-labels/continue-entries-without-needs.reject.json` |
-| `elab.loop.writes` | `litmus-packages/loop-labels/write-then-leave.accept.json`, `litmus-packages/loop-labels/write-then-return.accept.json`, `litmus-packages/loop-labels/write-then-repeat.reject.json`, `litmus-packages/loop-labels/write-in-earlier-pass.reject.json`, `litmus-packages/loop-labels/write-then-leave-else.accept.json`, `litmus-packages/loop-labels/write-then-break.reject.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json` |
 | `ops.reachable` | `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/while-else-never-ends.reject.json` |
 
 The row of `ops.reachable` is for its revised text.
@@ -259,7 +234,7 @@ changed when the RFC is accepted.
 | Area | Effect |
 |---|---|
 | Types and interfaces | A `loop` that no `break` is of has type `!`, even when it holds a `break` of an outer loop. A labeled block has the type of its value, or `!` where nothing arrives at its end. |
-| Contracts, logic and proofs | A labeled `break` proves the `gives` of its loop, a labeled `continue` its kept bindings. The end of a labeled block is a merge as after an `if`. A loop forgets fewer facts (`elab.loop.writes`). |
+| Contracts, logic and proofs | A labeled `break` proves the `gives` of its loop, a labeled `continue` its kept bindings. The end of a labeled block is a merge as after an `if`. Which facts a loop forgets is RFC 0132's. |
 | Ownership and permissions | Scopes between the jump and its loop or block end as at a `return`; `using` scopes are exited. The end of a labeled block merges moved values as an `if` does (`values.open.join`). |
 | `try` blocks (RFC 0002) | A labeled jump may leave a `try` block, as an unlabeled one may, and wraps nothing. A `?` inside a labeled block goes to the `try` block around it. |
 | Erasure and runtime behavior | One jump. Nothing is stored or tested, unless an entry of a `needs` has a type that is not erased, which is held as a parameter is. |

@@ -80,7 +80,7 @@ rule can speak of the top alone.
 | Rule | Examples |
 |---|---|
 | `elab.loop.writes` | `litmus-packages/loop-writes/break-after-write.accept.json`, `litmus-packages/loop-writes/break-exit.reject.json`, `litmus-packages/loop-writes/condition-writes.reject.json`, `litmus-packages/loop-writes/continue-after-write.reject.json`, `litmus-packages/loop-writes/else-after-write.accept.json`, `litmus-packages/loop-writes/else-writes.reject.json`, `litmus-packages/loop-writes/false-branch.reject.json`, `litmus-packages/loop-writes/for-head-writes.reject.json`, `litmus-packages/loop-writes/for-return.accept.json`, `litmus-packages/loop-writes/inner-loop-writes.reject.json`, `litmus-packages/loop-writes/kept-binding-on-leaving-path.reject.json`, `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-writes/loan-in-loop.reject.json`, `litmus-packages/loop-writes/never-repeats.accept.json`, `litmus-packages/loop-writes/repeat-after-write.reject.json`, `litmus-packages/loop-writes/return-after-write.accept.json` |
-| `elab.join` | `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json` |
+| `elab.join` | `litmus-packages/loop-writes/leave-inside-if.accept.json`, `litmus-packages/loop-writes/leave-inside-match.accept.json`, `litmus-packages/loop-writes/false-branch.reject.json` |
 
 Chapter 132 also states how `ops.loop.gives`, `elab.join` and
 `logic.facts.loop-exit` read. Their text is changed when this RFC is accepted.
@@ -98,7 +98,7 @@ Chapter 132 also states how `ops.loop.gives`, `elab.join` and
 | Diagnostics | Fewer errors. No new one. |
 | Trust model and Lean model | The core takes the list of places from the elaborator and compares all others at each jump to a merge, to the top and to the exit (`core.check.join`, `core.check.loop`). A list that is too short is never trusted: the program is rejected, or the place is unavailable there. |
 | RFC 0125 (accepted, not merged) | It says which places a write counts for, a field and not the whole struct. This RFC says which paths count. The two are independent, and change the same code. |
-| RFC 0097 (proposed) | A `break` or `continue` of an outer loop leaves the inner one, so it needs no further rule. |
+| RFC 0097 (proposed) | A `break` or `continue` of an outer loop leaves the inner one, so it needs no further rule. RFC 0097 held this rule before, and now refers here. |
 
 ## Alternatives
 
