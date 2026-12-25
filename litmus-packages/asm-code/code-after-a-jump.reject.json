@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "this statement is never reached"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

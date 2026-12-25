@@ -1782,10 +1782,27 @@ partial def visit (n : Nat) : M Unit := do
             seen := seen.push name
             if (← lookup name tok (quiet := true)).isSome then report "P0101" tok
             declare name (.loc tok "register")
+        -- the labels are in scope in all of the block (`asm.label`)
+        let mut labels : Array String := #[]
+        for l in f.nodes body do
+          if f.kind l == "LabelStmt" then
+            if let some tok := f.child l "Label" then
+              let name := f.text tok
+              if labels.contains name then report "P0101" tok
+              else
+                labels := labels.push name
+                declare name (.loc tok "label")
         modify fun s => { s with asmCode := some arch }
         visit body
         modify fun s => { s with asmCode := outer.asmCode }
       pop
+  | "LabelStmt" =>
+    if let some needs := f.child n "Needs" then contract needs "held"
+  | "LabelExpr" =>
+    if let some tok := f.child n "Label" then
+      match ← lookupLocal (f.text tok) with
+      | some d => use tok d
+      | none => report "P0100" tok; use tok .unresolved
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then

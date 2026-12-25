@@ -47,6 +47,8 @@ pub enum LocalKind {
     /// (`asm.reg`). Its first mention in the block stands for its
     /// declaration.
     Register,
+    /// a label of asm code (`asm.label`), named with its `'`
+    Label,
 }
 
 impl LocalKind {
@@ -64,6 +66,7 @@ impl LocalKind {
             LocalKind::SelfValue => "`self`",
             LocalKind::Binder | LocalKind::Hidden => "hidden type",
             LocalKind::Register => "register",
+            LocalKind::Label => "label",
         }
     }
 }
@@ -1683,7 +1686,13 @@ impl<'w> R<'w> {
                     // the locals in scope now; what else is in scope is the
                     // same throughout the file, and is looked at only if
                     // the error needs it
-                    let near = self.nearest(text, self.locals.iter().map(|(n, _)| *n));
+                    let near = self.nearest(
+                        text,
+                        self.locals
+                            .iter()
+                            .filter(|(_, l)| l.kind != LocalKind::Label)
+                            .map(|(n, _)| *n),
+                    );
                     let gone = self
                         .gone
                         .iter()
@@ -3860,6 +3869,7 @@ impl<'w> R<'w> {
         }
         if let Some(body) = n.child(Kind::Block) {
             self.register_names(arch, scope, body);
+            self.label_names(body);
             let outside = self.asm_code.replace(arch);
             self.walk(body);
             self.asm_code = outside;
@@ -3955,6 +3965,72 @@ impl<'w> R<'w> {
             self.register_taken(name, text);
             self.bind(name, LocalKind::Register);
         }
+    }
+
+    /// Bind the labels of a block. They are in scope in all of its asm code
+    /// and distinct, and something names each (`asm.label`).
+    fn label_names(&mut self, body: Node<'w>) {
+        let scope = self.locals.len();
+        let labels = body.children().filter(|c| c.kind() == Kind::LabelStmt);
+        for (label, name) in labels.filter_map(|l| Some((l, l.child(Kind::Label)?))) {
+            let text = self.text(name);
+            if let Some((_, earlier)) = self.locals[scope..].iter().find(|(n, _)| *n == text) {
+                let first = self.f.parsed.tree.node(earlier.decl).span();
+                self.error(
+                    Diagnostic::new(
+                        codes::DECLARED_TWICE,
+                        format!("`{text}` names another place in this block"),
+                        name.span(),
+                        "a second label of this name",
+                    )
+                    .also(first, "the first"),
+                );
+                continue;
+            }
+            self.bind(name, LocalKind::Label);
+            let used = text.starts_with("'_")
+                || label.child(Kind::Needs).is_some()
+                || (body.index()..body.end_index())
+                    .map(|i| self.f.parsed.tree.node(i))
+                    .any(|n| n.kind() == Kind::LabelExpr && self.text(n) == text);
+            if !used {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNUSED_LABEL,
+                        format!("no jump goes to `{text}`"),
+                        name.span(),
+                        "unused label",
+                    )
+                    .fix(
+                        "begin its name with `_`",
+                        name.span(),
+                        format!("'_{}", &text[1..]),
+                    ),
+                );
+            }
+        }
+    }
+
+    /// `'next` as the argument of a jump: a label of the same block.
+    fn label_named(&mut self, n: Node<'w>) {
+        let Some(name) = n.child(Kind::Label) else {
+            return;
+        };
+        let text = self.text(name);
+        let found = self.locals.iter().rev().find(|(n, _)| *n == text);
+        let def = match found {
+            Some((_, label)) => Def::Local(*label),
+            None => {
+                self.error(Diagnostic::new(
+                    codes::UNRESOLVED,
+                    format!("this block has no label `{text}`"),
+                    name.span(),
+                    "a jump goes to a label of its own block",
+                ));
+                Def::Unresolved
+            }
+        };
+        self.used(name, def);
     }
 
     fn register_taken(&mut self, name: Node<'w>, text: &'w str) {
@@ -4151,6 +4227,12 @@ impl<'w> R<'w> {
                 }
             }
             Kind::AsmExpr => self.asm_block(n),
+            Kind::LabelStmt => {
+                if let Some(needs) = n.child(Kind::Needs) {
+                    self.contract(needs);
+                }
+            }
+            Kind::LabelExpr => self.label_named(n),
             Kind::StructExpr => {
                 for c in n.children() {
                     if c.kind() == Kind::PathExpr {

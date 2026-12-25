@@ -48,3 +48,19 @@ fn a_plain_name_outside(rax: u64) -> u64 {
     asm x86_64 [r9 = rax] { adc(&mut r9, 1); }
     rax
 }
+
+fn labels(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        mov('end, 'missing);
+    'spare:
+    '_quiet:
+    'end:
+        mov(&mut rcx, rax);
+    'end: needs(h: @(rcx === rax), @(h === h))
+        rcx.get()
+    }
+}
+
+fn label_of_another_block(x: u64) {
+    asm x86_64 [rax = x] { mov('end, rax); }
+}

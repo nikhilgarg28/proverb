@@ -100,4 +100,38 @@ error[P0100]: nothing named `add` is in scope
    |
 44 |     asm x86_64 [rax = x] { add(&mut rax, 1); flags.carry.get(); rax.get() }
    |                            ^^^ not found
+help: the module `foundation::arch::x86_64` declares a function `add`: import it
+   |
+ 1 | use foundation::arch::x86_64::{add};
+   | use foundation::arch::x86_64::{adc, mov};
+
+error[P0100]: this block has no label `'missing`
+  --> app/main.prvb:54:19
+   |
+54 |         mov('end, 'missing);
+   |                   ^^^^^^^^ a jump goes to a label of its own block
+
+warning[W0007]: no jump goes to `'spare`
+  --> app/main.prvb:55:5
+   |
+55 |     'spare:
+   |     ^^^^^^ unused label
+help: begin its name with `_`
+   |
+55 |     '_spare:
+
+error[P0101]: `'end` names another place in this block
+  --> app/main.prvb:59:5
+   |
+57 |     'end:
+   |     ---- the first
+...
+59 |     'end: needs(h: @(rcx === rax), @(h === h))
+   |     ^^^^ a second label of this name
+
+error[P0100]: this block has no label `'end`
+  --> app/main.prvb:65:32
+   |
+65 |     asm x86_64 [rax = x] { mov('end, rax); }
+   |                                ^^^^ a jump goes to a label of its own block
 
