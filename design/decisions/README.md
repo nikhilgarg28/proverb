@@ -10,6 +10,7 @@ when it is out of date.
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
+| [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
@@ -24,6 +25,7 @@ when it is out of date.
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.instr.needs` (proposed) | — |
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
+| [Asm code has its own labels, with named entries and a warning when unused](asm-labels-stand-alone.md) | 2026-12-25 05:46Z | `syntax.asm.label`, `asm.label`, `asm.label.facts`, `asm.block` | — |
 | [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
 | [All that asm code is made of is in `foundation`, not `std`, and only `foundation` declares instructions for now](asm-library-in-foundation.md) | 2026-12-25 00:10Z | `asm.arch`, `asm.instr` (proposed); `mod.std.trusted` | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
@@ -35,6 +37,7 @@ when it is out of date.
 | [In asm code a register is a place with its bare name](asm-registers-have-bare-names.md) | 2026-12-24 19:02Z | `asm.reg` (proposed) | — |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
+| [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
@@ -163,6 +166,8 @@ when it is out of date.
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [Agent, on Nikhil's deferral: the key of a `using` block may leave it as a part of a dependent tuple, whose type does not name it; what is held at the key does not](key-leaves-block-in-a-tuple.md) | 2026-12-23 | `fn.result.logical`, `ops.using.key` | — |
+| [A label is a point with an optional `needs`, a loop or block has an optional `gives`, and asm labels follow the same rules](labels-are-points-with-needs.md) | 2026-12-25 03:48Z, 04:00Z | `ops.label.needs`, `ops.block.gives`, `ops.loop.label.unused` (proposed), `asm.label`, `logic.kept` | — |
+| [A plain block may take a label, and `break` with it leaves the block](labels-on-plain-blocks.md) (superseded by [blocks-give-values](blocks-give-values.md), for "None take arguments" only) | 2026-12-24 20:40Z | `ops.block.label` (proposed) | — |
 | [Language subset end to end first; then every change as a vertical slice parser → Core; `str` in Core; `Seq` a plain std type](language-subset-end-to-end-first.md) | 2026-12-09 | plan | D10 |
 | [The large search is one of the steps, and the order in which it tries things is not promised across compiler versions](large-search-is-a-step-with-no-promised-order.md) | 2026-12-23 06:48Z | `logic.strategy.search` (RFC 0101, S6) | — |
 | [Every stage has a full Lean model and an independent differential test; no internal terms in errors (CI banned words); per-declaration parallelism](lean-model-and-differential-test-per-stage.md) | 2026-12-09 | all | D11 |
@@ -213,6 +218,7 @@ when it is out of date.
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
+| [Labels in ordinary code wait, and only asm labels are built now](ordinary-labels-later.md) | 2026-12-25 05:36Z | the rules of chapter 97 (proposed), `asm.label` | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |

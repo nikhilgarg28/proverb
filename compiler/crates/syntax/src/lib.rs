@@ -183,12 +183,26 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
     path.children().next().filter(|t| t.kind() == Kind::Const)
 }
 
-/// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
-/// whose argument parses as an expression, so the only `Attr` with a node
-/// among its children; the others hold tokens alone.
+/// The measure of `#[decreases(e)]` (`logic.fn.total`), an expression.
+/// Other attributes hold tokens alone, or a `Decidable`.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
-    attr.children().find(|c| !c.is_token())
+    attr.children()
+        .find(|c| !c.is_token() && c.kind() != Kind::Decidable)
+}
+
+/// The `#[decidable]` of a function (`logic.decide.fn`).
+pub fn decidable(function: Node<'_>) -> Option<Node<'_>> {
+    function
+        .children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|attr| attr.child(Kind::Decidable))
+}
+
+/// The proof that `#[decidable(p)]` names (`logic.decide.fn.proof`), of
+/// the attribute's `Decidable`.
+pub fn decidable_proof(decidable: Node<'_>) -> Option<Node<'_>> {
+    decidable.children().find(|c| !c.is_token())
 }

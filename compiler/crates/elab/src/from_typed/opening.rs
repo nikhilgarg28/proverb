@@ -86,10 +86,14 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
 }
 
 /// The logical struct or enum (or model) whose inductive type is `name`.
-fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
+pub(super) fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
+    // most are named by their path, a model by its type's
+    let path = name.strip_suffix(".model").unwrap_or(name);
     env.logical_adts
-        .values()
-        .chain(env.models.values())
+        .get(path)
+        .into_iter()
+        .chain(env.models.get(path))
+        .chain(env.logical_adts.values())
         .find(|a| a.name == name)
 }
 

@@ -420,6 +420,9 @@ struct Kernel {
     // Definition environments extend immutably; admitted names never change.
     contexts: Memo<(ContextId, Id, Option<Id>), ContextId>,
     inferred: Memo<(ContextId, Id, bool), Id>,
+    /// The types [`Kernel::known_type`] read, keyed as `inferred` is. A
+    /// term here was not checked, so `infer` never takes its answer here.
+    known_types: Memo<(ContextId, Id, bool), Id>,
     normalized: Memo<(ContextId, Id), Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
@@ -462,6 +465,7 @@ impl Kernel {
         self.primitive_types.mark();
         self.contexts.mark();
         self.inferred.mark();
+        self.known_types.mark();
         self.normalized.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
@@ -491,6 +495,7 @@ impl Kernel {
         self.primitive_types.back();
         self.contexts.back();
         self.inferred.back();
+        self.known_types.back();
         self.normalized.back();
         self.comparison_normalized.back();
         self.compared.back();
@@ -527,6 +532,7 @@ impl Kernel {
         self.primitive_types.forget_past(nodes);
         self.contexts.forget_past(nodes);
         self.inferred.forget_past(nodes);
+        self.known_types.forget_past(nodes);
         self.normalized.forget_past(nodes);
         self.comparison_normalized.forget_past(nodes);
         self.compared.forget_past(nodes);
@@ -1671,16 +1677,41 @@ impl Kernel {
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
-        let ty = self.infer_uncached(context, e)?;
+        let ty = self.type_uncached(context, e, true)?;
         self.inferred.insert(key, ty);
         Ok(ty)
     }
-    /// The type of an application. Each argument is checked against its
-    /// parameter's type, left to right, and the arguments are put into the
-    /// types that follow in one pass each: putting in one argument at a
-    /// time would rewrite the rest of the function's type once for every
-    /// argument before it.
-    fn infer_app(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+    /// The type of `e`, which is known to have one in `context`: `infer`
+    /// without its checks. No argument, annotation or `let` value is
+    /// compared with the type it is to have, so a large proof given to a
+    /// function is not read. Of a term that has no type, the answer means
+    /// nothing.
+    fn known_type(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        let key = (self.context_of(context, &[e]), e, self.preserve_definitions);
+        if let Some(&ty) = self.inferred.get(&key) {
+            return Ok(ty);
+        }
+        if let Some(&ty) = self.known_types.get(&key) {
+            return Ok(ty);
+        }
+        let ty = self.type_uncached(context, e, false)?;
+        self.known_types.insert(key, ty);
+        Ok(ty)
+    }
+    /// [`Self::infer`] or, not to `check`, [`Self::known_type`].
+    fn type_of(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
+        if check {
+            self.infer(context, e)
+        } else {
+            self.known_type(context, e)
+        }
+    }
+    /// The type of an application. To `check` it, each argument's type is
+    /// compared with its parameter's, left to right. The arguments are put
+    /// into the types that follow in one pass each: putting in one argument
+    /// at a time would rewrite the rest of the function's type once for
+    /// every argument before it.
+    fn type_of_app(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
         // from the longest application under `e` whose type is known
         let mut args = vec![];
         let mut head = e;
@@ -1689,14 +1720,14 @@ impl Kernel {
             head = f;
             let scope = self.context_of(context, &[head]);
             let key = (scope, head, self.preserve_definitions);
-            if self.inferred.contains_key(&key) {
+            if self.inferred.contains_key(&key) || !check && self.known_types.contains_key(&key) {
                 break;
             }
         }
         args.reverse();
         // the function's type, under the parameters of `args[put..i]`, whose
         // number is `list`
-        let mut ft = self.infer(context, head)?;
+        let mut ft = self.type_of(context, head, check)?;
         let mut put = 0;
         let mut list = Values::NONE;
         for (i, &a) in args.iter().enumerate() {
@@ -1709,15 +1740,17 @@ impl Kernel {
             let Node::Pi(domain, body) = self.node(ft) else {
                 return Err("application of a non-function".into());
             };
-            let domain = self.put_values(domain, &args[put..i], list, 0)?;
-            let at = self.infer(context, a)?;
-            if !self.equal(context, at, domain)? {
-                // which kind of argument, for the diagnostic only
-                return Err(if self.sort_of(context, domain)? == 0 {
-                    WRONG_PROOF.into()
-                } else {
-                    WRONG_ARGUMENT.into()
-                });
+            if check {
+                let domain = self.put_values(domain, &args[put..i], list, 0)?;
+                let at = self.infer(context, a)?;
+                if !self.equal(context, at, domain)? {
+                    // which kind of argument, for the diagnostic only
+                    return Err(if self.sort_of(context, domain)? == 0 {
+                        WRONG_PROOF.into()
+                    } else {
+                        WRONG_ARGUMENT.into()
+                    });
+                }
             }
             ft = body;
             list = self.values.push(list, a);
@@ -1725,7 +1758,7 @@ impl Kernel {
         self.put_values(ft, &args[put..], list, 0)
     }
 
-    fn infer_uncached(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+    fn type_uncached(&mut self, context: &mut Context, e: Id, check: bool) -> Result<Id> {
         let out = match self.node(e) {
             Node::Sort(u) => self.intern(Node::Sort(
                 u.checked_add(1).ok_or("universe level overflow")?,
@@ -1745,18 +1778,20 @@ impl Kernel {
                 }
             }
             Node::Nat(_) => self.constant("Nat"),
-            Node::App(..) => self.infer_app(context, e)?,
+            Node::App(..) => self.type_of_app(context, e, check)?,
             Node::Lam(domain, body) => {
-                self.sort_of(context, domain)?;
+                if check {
+                    self.sort_of(context, domain)?;
+                }
                 self.bind(context, domain);
-                let bt = self.infer(context, body)?;
+                let bt = self.type_of(context, body, check)?;
                 context.pop();
                 self.intern(Node::Pi(domain, bt))
             }
             Node::Pi(domain, body) => {
-                let u = self.sort_of(context, domain)?;
+                let u = self.sort_at(context, domain, check)?;
                 self.bind(context, domain);
-                let v = self.sort_of(context, body)?;
+                let v = self.sort_at(context, body, check)?;
                 context.pop();
                 self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
             }
@@ -1773,23 +1808,25 @@ impl Kernel {
                     let Node::Let(ty, value, body) = self.node(e) else {
                         break Ok(e);
                     };
-                    let checked = self.sort_of(context, ty).and_then(|_| {
-                        let vt = self.infer(context, value)?;
-                        if self.equal(context, vt, ty)? {
-                            Ok(())
-                        } else {
-                            context.mismatched_let = Some(e);
-                            Err("let value does not have its annotated type".into())
+                    if check {
+                        let checked = self.sort_of(context, ty).and_then(|_| {
+                            let vt = self.infer(context, value)?;
+                            if self.equal(context, vt, ty)? {
+                                Ok(())
+                            } else {
+                                context.mismatched_let = Some(e);
+                                Err("let value does not have its annotated type".into())
+                            }
+                        });
+                        if let Err(m) = checked {
+                            break Err(m);
                         }
-                    });
-                    if let Err(m) = checked {
-                        break Err(m);
                     }
                     self.bind_let(context, ty, value);
                     values.push(value);
                     e = body;
                 };
-                let bt = body.and_then(|b| self.infer(context, b));
+                let bt = body.and_then(|b| self.type_of(context, b, check));
                 for _ in &values {
                     context.pop();
                 }
@@ -1799,7 +1836,11 @@ impl Kernel {
         Ok(out)
     }
     fn sort_of(&mut self, context: &mut Context, e: Id) -> Result<u32> {
-        let ty = self.infer(context, e)?;
+        self.sort_at(context, e, true)
+    }
+    /// The universe of the type `e`, checked as [`Self::type_of`] does.
+    fn sort_at(&mut self, context: &mut Context, e: Id, check: bool) -> Result<u32> {
+        let ty = self.type_of(context, e, check)?;
         let ty = self.whnf(context, ty)?;
         match self.node(ty) {
             Node::Sort(u) => Ok(u),
@@ -1869,6 +1910,11 @@ impl Kernel {
         self.instantiate(body, &[arg]).map(Some)
     }
 
+    /// Whether `a` and `b`, which each have a type in `context`, are equal.
+    /// A caller checks them first: here their types are only read
+    /// ([`Self::known_type`]). Reduction keeps a term's type, and the parts
+    /// of a term that has one have one too, so the same holds of every pair
+    /// that is compared on the way.
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
@@ -2012,16 +2058,16 @@ impl Kernel {
         }
         // Proof irrelevance only after establishing that both values have the
         // same proposition as their type. Prop itself is not a proposition.
-        let at = self.infer(context, a)?;
-        if self.sort_of(context, at)? == 0 {
-            let bt = self.infer(context, b)?;
+        let at = self.known_type(context, a)?;
+        if self.sort_at(context, at, false)? == 0 {
+            let bt = self.known_type(context, b)?;
             if self.equal(context, at, bt)? {
                 return Ok(true);
             }
         }
         let at_reduced = self.whnf(context, at)?;
         if matches!(self.node(at_reduced), Node::Constant(n, _) if n == "PUnit") {
-            let bt = self.infer(context, b)?;
+            let bt = self.known_type(context, b)?;
             return self.equal(context, at, bt);
         }
         // The eta rule for the fixed dependent-pair record. Check the
@@ -2033,7 +2079,7 @@ impl Kernel {
         let b_pair = matches!(self.node(b_head),Node::Constant(n,_) if n == "PSigma.mk")
             && b_fields.len() == 4;
         if a_pair {
-            let bt = self.infer(context, b)?;
+            let bt = self.known_type(context, b)?;
             if !self.equal(context, at, bt)? {
                 return Ok(false);
             }
@@ -2053,7 +2099,7 @@ impl Kernel {
         }
         // Function eta, with a fresh binder and capture-avoiding lifting.
         if let Node::Lam(domain, body) = na {
-            let bt = self.infer(context, b)?;
+            let bt = self.known_type(context, b)?;
             let bt = self.whnf(context, bt)?;
             if let Node::Pi(other, _) = self.node(bt) {
                 if !self.equal(context, domain, other)? {
@@ -2618,6 +2664,7 @@ impl CheckedLogicEnv {
             kernel.primitive_types = k.primitive_types.clone();
             kernel.contexts = k.contexts.clone();
             kernel.inferred = k.inferred.clone();
+            kernel.known_types = k.known_types.clone();
             kernel.normalized = k.normalized.clone();
             kernel.comparison_normalized = k.comparison_normalized.clone();
             kernel.compared = k.compared.clone();
@@ -3211,10 +3258,7 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| {
             k.infer(c, target)?;
             for (i, &u) in candidates.iter().enumerate() {
-                if k.infer(c, u).is_err() {
-                    continue;
-                }
-                if k.equal(c, u, target).unwrap_or(false) {
+                if checked_equal(k, c, u, target) {
                     return Ok(Some(i));
                 }
             }
@@ -3467,14 +3511,21 @@ fn first_equal(
         let Ok(c) = k.input(c) else {
             continue;
         };
-        if k.infer(context, c).is_err() {
-            continue;
-        }
-        if k.equal(context, c, target).unwrap_or(false) {
+        if checked_equal(k, context, c, target) {
             return Ok(Some(i));
         }
     }
     Ok(None)
+}
+
+/// Whether `candidate` type checks and equals `target`, which does. What a
+/// failed check left bound is let go, so the next candidate is asked about
+/// in the same context.
+fn checked_equal(k: &mut Kernel, context: &mut Context, candidate: Id, target: Id) -> bool {
+    let bound = context.entries.len();
+    let same = (k.infer(context, candidate)).and_then(|_| k.equal(context, candidate, target));
+    context.truncate(bound);
+    same.unwrap_or(false)
 }
 
 /// The head normal form of an open term, unfolding no named definition.
@@ -4225,6 +4276,126 @@ mod let_tests {
             let same = k.equal(&mut Context::default(), named, five).unwrap();
             assert_eq!(same, expected);
         }
+    }
+
+    /// The type read off a term that has one is the type found by checking.
+    #[test]
+    fn a_type_read_is_the_type_checked() {
+        let mut read = 0;
+        for (name, request, _) in corpus::requests(500) {
+            if !request.definitions.is_empty() || !request.inductives.is_empty() {
+                continue;
+            }
+            let [mut checks, mut reads] = [Kernel::default(), Kernel::default()];
+            let Ok(e) = checks.input(&request.term) else {
+                continue;
+            };
+            let Ok(ty) = checks.infer(&mut Context::default(), e) else {
+                continue;
+            };
+            let e = reads.input(&request.term).unwrap();
+            let known = reads.known_type(&mut Context::default(), e).unwrap();
+            assert_eq!(reads.output(known), checks.output(ty), "{name}");
+            read += 1;
+        }
+        assert!(read > 500, "{read} types were read");
+    }
+
+    /// Reading a term's type is not checking the term: it is refused as
+    /// before afterwards, whatever is wrong with it.
+    #[test]
+    fn a_type_read_leaves_the_term_unchecked() {
+        let app = |f: Term, x: Term| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(x),
+        };
+        let wrong = || app(c("Nat.succ"), c("Bool.true"));
+        let lam = |domain, body| Term::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        let pi = |domain, body| Term::Pi {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        let five = || Term::Nat { value: "5".into() };
+        // `Nat`, by a function that takes no `Bool`
+        let wrong_type = || app(lam(c("Nat"), c("Nat")), c("Bool.true"));
+        for term in [
+            wrong(),
+            app(c("Nat.succ"), wrong()),
+            app(app(c("Nat.add"), c("Bool.true")), five()),
+            app(lam(c("Nat"), wrong()), five()),
+            lam(c("Nat"), wrong()),
+            lam(five(), b(0)),
+            lam(wrong_type(), b(0)),
+            pi(wrong_type(), c("Nat")),
+            pi(c("Nat"), wrong_type()),
+            let_(c("Nat"), c("Bool.true"), b(0)),
+            let_(five(), five(), b(0)),
+            let_(c("Nat"), five(), wrong()),
+        ] {
+            let mut k = Kernel::default();
+            let e = k.input(&term).unwrap();
+            let context = &mut Context::default();
+            if let Node::App(f, _) = k.node(e) {
+                assert!(k.known_type(context, f).is_ok(), "{term:?}");
+            }
+            for _ in 0..2 {
+                assert!(k.known_type(context, e).is_ok(), "{term:?}");
+                assert!(k.infer(context, e).is_err(), "{term:?}");
+                context.truncate(0);
+            }
+        }
+    }
+
+    /// A candidate refused under a binder of its own does not change what
+    /// the variables of the next one mean.
+    #[test]
+    fn a_refused_candidate_leaves_the_context_as_it_was() {
+        let five = Term::Nat { value: "5".into() };
+        let refused = Term::Lam {
+            domain: Box::new(c("Bool")),
+            body: Box::new(Term::App {
+                r#fn: Box::new(c("Nat.succ")),
+                arg: Box::new(b(0)),
+            }),
+        };
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let entries = [(c("Nat"), Some(five.clone()))];
+        let candidates = [refused, b(0)];
+        let found = env.first_equal_under(&entries, &five, &candidates);
+        assert_eq!(found.unwrap(), Some(1));
+        env.set_telescope(0, &entries).unwrap();
+        let target = env.input_here(&five).unwrap();
+        let ids = candidates.map(|t| env.input_here(&t).unwrap());
+        let found = env.first_equal_ids_here(target, &ids);
+        assert_eq!(found.unwrap(), Some(1));
+    }
+
+    /// Comparing two terms that are checked checks nothing again: not a
+    /// variable's value, which holds the proofs of all the variables before.
+    #[test]
+    fn a_comparison_checks_nothing() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let succ = k.constant("Nat.succ");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let x = k.intern(Node::Bound(0));
+        for _ in 0..4 {
+            let value = k.app(succ, x);
+            k.infer(&mut context, value).unwrap();
+            k.bind_let(&mut context, nat, value);
+        }
+        let first = k.intern(Node::Bound(4));
+        for e in [x, first] {
+            k.infer(&mut context, e).unwrap();
+        }
+        let checked = k.inferred.len();
+        assert!(!k.equal(&mut context, x, first).unwrap());
+        assert_eq!(k.inferred.len(), checked);
+        assert!(!k.known_types.is_empty());
     }
 
     /// `let T: Type = Nat; let x: T = 5; x`: the value of `T` is unfolded

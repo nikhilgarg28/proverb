@@ -206,10 +206,11 @@ fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) ->
     }
 }
 
-/// Whether the request of a hole of `t` names the constant `name`: the
-/// hole's strategy names it or runs it.
-pub(super) fn requests(t: &SharedTm, name: &str) -> bool {
+/// The names of the constants in the requests of `t`'s holes: what their
+/// strategies name and run.
+pub(super) fn requested(t: &SharedTm) -> std::collections::BTreeSet<String> {
     t.read(|st, t| {
+        let mut out = std::collections::BTreeSet::new();
         let mut seen = std::collections::HashSet::new();
         let mut todo = vec![c::terms::TmId(t)];
         while let Some(t) = todo.pop() {
@@ -218,17 +219,16 @@ pub(super) fn requests(t: &SharedTm, name: &str) -> bool {
             }
             match hole_at(st, t) {
                 Some((_, goal, hole)) => {
-                    if c::terms::constants(st, hole.0).contains(name) {
-                        return true;
-                    }
+                    let names = c::terms::constants(st, hole.0);
+                    out.extend(names.into_iter().map(str::to_owned));
                     todo.push(goal);
                 }
                 None => st.children(t.0, &mut |part| todo.push(c::terms::TmId(part))),
             }
         }
-        false
+        out
     })
-    .unwrap_or(false)
+    .unwrap_or_default()
 }
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
@@ -502,6 +502,20 @@ pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
     out
 }
 
+/// [`fill`], for a value with the marks that a decider reads
+/// ([`super::deciding`]).
+pub(super) fn fill_marked(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: c::Tm,
+    parameters: &[String],
+) -> Result<c::Tm, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.marked = true;
+    walk.term(st, t)
+}
+
 /// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
@@ -551,6 +565,9 @@ struct Walk<'a, 'p> {
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
     written: Vec<(String, String)>,
+    /// Whether the term has marks, which a binder's type in the context is
+    /// without.
+    marked: bool,
     /// Where the proof of each hole is recorded, for a caller that keeps
     /// them.
     answers: Option<&'a mut Vec<(u32, c::Tm)>>,
@@ -575,6 +592,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             open: vec![],
             parameters: &[],
             written: vec![],
+            marked: false,
             answers: None,
         };
         walk.read_quotients(st, t);
@@ -746,7 +764,11 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
-        let mut domain = search::prop(self.opened(st, ty));
+        let mut ty = self.opened(st, ty);
+        if self.marked {
+            ty = super::deciding::unmarked(st, ty);
+        }
+        let mut domain = search::entry(st, ty);
         if let Some(value) = value {
             domain = c::LogicalTy::Defined {
                 r#type: std::sync::Arc::new(domain),
