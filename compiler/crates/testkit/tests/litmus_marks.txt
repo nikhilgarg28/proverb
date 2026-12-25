@@ -166,7 +166,7 @@ fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: `#` en
 fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: reported
 fn-contract/two-mutable-outputs-order-variant-2.reject.prvb:14 P0312: reported
-fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: not yet: `final!` outside the signature that borrows the place
+fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: reported
 fn-contract/unit-empty-contracts-variant-2.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-5.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-6.reject.prvb:6 P0312: reported

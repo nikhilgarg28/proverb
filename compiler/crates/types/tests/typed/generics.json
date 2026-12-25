@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 22,
   "tys": [
@@ -39,7 +39,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 35,
   "tys": [
@@ -84,7 +84,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 1,
   "tys": [],
@@ -106,12 +106,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#54b7b8cebea9ea6f83b6474c37fd2e010b5cefd32c7b8bb192e500420d756e75",
+    "generics::impl#efd5298da52796effaafcd584380fb294f9e360edad6ab58850cfd7a7dd8a9fe",
     "generics::Show",
     "generics::A",
-    "generics::impl#54b7b8cebea9ea6f83b6474c37fd2e010b5cefd32c7b8bb192e500420d756e75::show"
+    "generics::impl#efd5298da52796effaafcd584380fb294f9e360edad6ab58850cfd7a7dd8a9fe::show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 53,
   "tys": [
@@ -145,12 +145,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#26790c789f413a7996e948dc27e33e92ba0fa63bff42902d262ec22a43d616ef",
+    "generics::impl#421fee09af0b4fcdbaef4ab401369a3a7eef17c3582bb399560f7e85c919c799",
     "generics::Show",
     "generics::W",
-    "generics::impl#26790c789f413a7996e948dc27e33e92ba0fa63bff42902d262ec22a43d616ef::show"
+    "generics::impl#421fee09af0b4fcdbaef4ab401369a3a7eef17c3582bb399560f7e85c919c799::show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 89,
   "tys": [
@@ -205,7 +205,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 6,
   "tys": [
@@ -266,10 +266,10 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#54b7b8cebea9ea6f83b6474c37fd2e010b5cefd32c7b8bb192e500420d756e75::show",
+    "generics::impl#efd5298da52796effaafcd584380fb294f9e360edad6ab58850cfd7a7dd8a9fe::show",
     "generics::A"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 64,
   "tys": [
@@ -353,12 +353,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#26790c789f413a7996e948dc27e33e92ba0fa63bff42902d262ec22a43d616ef::show",
+    "generics::impl#421fee09af0b4fcdbaef4ab401369a3a7eef17c3582bb399560f7e85c919c799::show",
     "generics::Show",
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 117,
   "tys": [
@@ -515,7 +515,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 152,
   "tys": [
@@ -631,7 +631,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 195,
   "tys": [
@@ -806,10 +806,10 @@
     "generics::A",
     "generics::W",
     "generics::twice",
-    "generics::impl#26790c789f413a7996e948dc27e33e92ba0fa63bff42902d262ec22a43d616ef",
-    "generics::impl#54b7b8cebea9ea6f83b6474c37fd2e010b5cefd32c7b8bb192e500420d756e75"
+    "generics::impl#421fee09af0b4fcdbaef4ab401369a3a7eef17c3582bb399560f7e85c919c799",
+    "generics::impl#efd5298da52796effaafcd584380fb294f9e360edad6ab58850cfd7a7dd8a9fe"
   ],
-  "file": 59,
+  "file": 62,
   "module": "generics",
   "node": 255,
   "tys": [
