@@ -2902,7 +2902,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::concrete());
     }
-    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
+    use proverb_core::generics::instances::{InstanceUse, instance_uses};
     // The built-in tuple scope's body is in no table.
     let built = match cx.fn_id(name) {
         Some(_) => None,
@@ -2926,6 +2926,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             InstanceUse::Lends(target, parts) => {
                 concrete |= lends_dynamic_parts(cx, target, &parts);
             }
+            InstanceUse::TraitValue(..) => {}
         }
     }
     if concrete {

@@ -191,6 +191,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
+    /// How many functions the program begins with that were translated when
+    /// its library was made. A program has them only where it reaches them.
+    prebuilt: usize,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -300,6 +303,7 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
+            prebuilt: 0,
         };
         for decl in &p.statics {
             let storage = match &decl.init {

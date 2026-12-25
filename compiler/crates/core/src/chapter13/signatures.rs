@@ -294,17 +294,20 @@ impl Signatures {
         }
         changes
     }
-    pub(crate) fn select_clients(&self, f: impl Fn(&Named) -> bool) -> Self {
+    /// This table with no more than the library's rows.
+    pub(crate) fn library(&self) -> Self {
         Self {
             image: self.image.clone(),
-            local: self.local.select_clients(f),
+            local: self.local.frozen_prefix(),
         }
     }
-    pub(crate) fn matches_clients(&self, other: &Self, f: impl Fn(&Named) -> bool) -> bool {
-        self.same(other) && exactly(|| self.local.matches_clients(&other.local, f))
+    /// Whether both have the same library, by identity.
+    pub(crate) fn same_library(&self, other: &Self) -> bool {
+        self.same(other) && Arc::ptr_eq(self.local.layers().0, other.local.layers().0)
     }
-    pub(crate) fn has_clients(&self) -> bool {
-        self.local.layers().1.next().is_some()
+    /// How many rows the library has.
+    pub(crate) fn library_len(&self) -> usize {
+        self.offset() + self.local.layers().0.len()
     }
     pub(super) fn after(self, first: &Self) -> Self {
         if self.image.is_some() {

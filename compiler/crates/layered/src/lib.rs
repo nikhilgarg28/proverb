@@ -589,28 +589,6 @@ impl<T: Clone> LayeredVec<T> {
         (&self.base, self.own.iter())
     }
 
-    /// Hold the frozen layer by identity and copy only selected client
-    /// rows. A different frozen layer conservatively misses even if equal.
-    pub fn select_clients(&self, select: impl Fn(&T) -> bool) -> Self {
-        Self {
-            base: self.base.clone(),
-            own: Layer::new(Tail::Dense(
-                self.own.iter().filter(|row| select(row)).cloned().collect(),
-            )),
-        }
-    }
-
-    pub fn matches_clients(&self, current: &Self, select: impl Fn(&T) -> bool) -> bool
-    where
-        T: Eq,
-    {
-        Arc::ptr_eq(&self.base, &current.base)
-            && self
-                .own
-                .iter()
-                .eq(current.own.iter().filter(|row| select(row)))
-    }
-
     /// Retain just the frozen layer for identity comparisons. The client
     /// rows can live in their consumer's own admitted representation.
     pub fn frozen_prefix(&self) -> Self {
@@ -1080,7 +1058,6 @@ mod tests {
         l.freeze();
         check(&l);
         check(&before);
-        check(&before.select_clients(|r| r.0 == 1));
         check(&before.frozen_prefix());
     }
 

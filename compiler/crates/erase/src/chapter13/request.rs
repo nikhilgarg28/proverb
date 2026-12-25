@@ -66,6 +66,13 @@ impl<'p> Erasure<'p> {
         Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
+    /// Take from a library that was translated when it was made only what
+    /// the program reaches.
+    pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
+        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
+        self
+    }
+
     /// Live checking supplies the changes of an edit. Return names whose
     /// sharing constraints changed, including unedited callers that depend
     /// on a shared callee.

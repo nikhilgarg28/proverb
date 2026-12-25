@@ -259,11 +259,12 @@ jobs:
         run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
-      - name: Chapter 13 erasure, and C (sanitized), Cranelift and LLVM execution, against the model
+      - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
-          (cd lean && lake build core-erase core-run)
+          (cd lean && lake build core-instances core-erase core-run)
           cd compiler
+          cargo xtask lean-compare instances
           cargo xtask lean-compare erase
           cargo xtask diff-run
       - name: Random chapter 13 programs, run by the model and by every backend, and planted checker mistakes

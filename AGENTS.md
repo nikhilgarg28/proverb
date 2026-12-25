@@ -231,6 +231,7 @@ cargo xtask pr-check --base origin/main
 cargo xtask diff-run              # litmus-chapter13 mains: chapter 13 erasure + C, Cranelift and LLVM against Lean's run (needs `lake build core-run`, LLVM 23 or 19)
 cargo xtask diff-run --fuzz 200    # the same for random chapter 13 programs from lean/Proverb/CoreSpec/Fuzz.lean, plus a mutant of each the compiler's checker must reject with the model's error (needs `lake build export core-run`)
 cargo xtask lean-compare erase    # litmus-chapter13: chapter 13 erasure against Lean's Erase model, as canonical IR JSON (needs `lake build core-erase`)
+cargo xtask lean-compare instances # litmus-chapter13, and source programs after std: the instances each function has (`gen.recursion`) against Lean's Instances model (needs `lake build core-instances`); --only <text>, --verbose
 cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
 cargo xtask lean-compare types    # type checking against its Lean reference, likewise
