@@ -1,0 +1,16 @@
+{
+  "question": "Do two places that one `using` lends have the same lifetime?",
+  "spec": [
+    "ops.using.period",
+    "ops.using.period.one",
+    "life.block",
+    "core.check.period"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nfn add<k: Lifetime>(from: Ref<k, u32>, to: &mut RefMut<k, u32>) needs(&Alive<k>) {\n    let n = &mut to.deref_mut();\n    n = n.wrapping_add(from.get());\n}\n\nfn total(a: u32, b: u32) -> u32 {\n    let mut sum = b;\n    using (a.lend(), sum.lend_mut()) as (x, mut y) {\n        add(x, &mut y);\n    }\n    sum\n}\n\n// total(40, 2) => 42\n"
+  }
+}

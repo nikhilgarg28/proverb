@@ -1,0 +1,17 @@
+{
+  "question": "May a type be a scope with its own key and one with a shared key?",
+  "spec": [
+    "ops.using.period"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{During, Lifetime, Ref, Scope, Alive};\nuse std::logical::ModelOf;\n\nstruct Both { n: u32 }\n\nimpl Scope for Both {\n    type Key = Nat;\n    type Inside<c: Nat> = u32;\n    type Held<c: Nat> = ();\n    logic fn entered<c: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }\n    fn enter(&self) -> (c: Nat, x: u32) gives((), @(x === self.n)) { (0, self.n) }\n    fn exit<c: Nat>(&self) needs(()) {}\n}\n\nimpl During for Both {\n    type Key = Lifetime;\n    type Inside<k: Lifetime> = u32;\n    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }\n    fn enter<k: Lifetime>(&self) -> (x: u32) needs(&Alive<k>) gives(@(x === self.n)) { self.n }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`During`"
+  }
+}

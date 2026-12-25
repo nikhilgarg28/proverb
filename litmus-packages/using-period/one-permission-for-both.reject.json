@@ -1,0 +1,17 @@
+{
+  "question": "May one reference be read while the block's permission is given away for the other?",
+  "spec": [
+    "ops.using.period.one"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nfn hold_it<k: Lifetime>(n: u32) -> (r: u32) needs(a: Alive<k>) gives(Alive<k>) { n # (a) }\nfn take_it<k: Lifetime>() -> Alive<k> needs(a: Alive<k>) { a }\n\nfn total(a: u32, b: u32) -> u32 {\n    using<k> (a.lend(), b.lend()) as (x, y) {\n        let held = take_it<k>();\n        let n = y.get();\n        hold_it<k>(n) # (held)\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Alive"
+  }
+}

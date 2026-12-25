@@ -1,0 +1,14 @@
+{
+  "question": "May a program define a key type that several scopes of a block share?",
+  "spec": [
+    "ops.using.period",
+    "ops.using.period.only"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{During, Period};\nuse std::logical::ModelOf;\nuse std::marker::{Copy, Logical};\nuse std::perm::Fungible;\n\n#[derive(Logical, Copy)]\nstruct Session { id: Nat }\n\n#[derive(!Discard)]\nstruct Open<s: Session> { _seal: () }\n\nimpl<s: Session> Fungible for Open<s> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nimpl Period for Session {\n    type Held<s: Session> = Open<s>;\n    fn begin() -> (s: Session) gives(Open<s>) { (Session { id: 0 }) # (Open { _seal: () }) }\n    fn end<s: Session>() needs(o: Open<s>) { let Open { _seal: _ } = o; }\n}\n\nstruct Table { rows: u32 }\n\nimpl During for Table {\n    type Key = Session;\n    type Inside<s: Session> = u32;\n    logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }\n    fn enter<s: Session>(&self) -> (x: u32) needs(&Open<s>) gives(@(x === self.rows)) { self.rows }\n}\n\nfn total(a: &Table, b: &Table) -> u32 {\n    using<s> (a, b) as (x, y) { x.wrapping_add(y) }\n}\n"
+  }
+}

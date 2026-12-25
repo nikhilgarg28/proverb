@@ -45,4 +45,10 @@ simpler ways to reach the same goal.
 
 A review by a separate agent compared nine designs and chose option 1, with one
 change: a closure with `needs` may also be passed to a function that only calls it. The RFC now says that. It
-also led to option 4. The choice is still the owner's.
+also led to option 4.
+
+### 2026-12-25, decided
+
+The owner chose option 1, with the block after the closure's parameters
+([decision](../design/decisions/rfc-0133-accepted.md)). The issue stays open
+until it is built.

@@ -1,6 +1,6 @@
 # RFC 0133: Closures that say what they need
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/stored-closures-and-permissions.md
 - **Supersedes:** none
 
@@ -92,7 +92,8 @@ that runs it.
 
 `needs` can't name a borrowed `n: u32`, because it matters which `u32` it is.
 Data is lent first, and the closure owns the handle. Without the `needs` block this
-runs today. Each variable that is lent has its own key:
+runs today. Each variable that is lent has its own key, which
+[RFC 0145](0145-one-lifetime-per-block.md) proposes to change:
 
 ```proverb-loose
 using<(j, k)> (limit.lend(), n.lend_mut()) as (l, mut r) {
@@ -214,11 +215,8 @@ as it stands. If RFC 0137 is accepted, `Abort` can be owned by a closure,
 
 ## Unresolved questions
 
-1. Whether the block is worth writing, or the compiler keeps inferring it for
-   closures that are stored ([issue](../../issues/stored-closures-and-permissions.md)).
-   I recommend the block. It blocks the last step of RFC 0123.
-2. Whether it is written after the parameters or in the list. I recommend
-   after the parameters, because that is where a function has it.
+None. The owner accepted this RFC on 2026-12-25, with the block after the
+parameters ([decision](../decisions/rfc-0133-accepted.md)).
 
 Build order: the Lean reference and the compiler accept the block and check
 it against the body. Then RFC 0123's last step removes the inference, and
