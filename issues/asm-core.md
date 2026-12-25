@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** the owner's choice of A on a decision card, 2026-12-25
 - **Blocks:** the core and elaboration steps of the build of RFC 0121
 - **Rules:** `asm.exact`, `asm.code`, `asm.reg`
 
