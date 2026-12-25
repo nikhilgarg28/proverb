@@ -314,14 +314,16 @@ int main(int argc, char **argv) {
   at_least(bytes, 3, 3);
   odd_names(bytes, 3, 0, 0, bytes, 3);
   if (argc > 1 && !strcmp(argv[1], "short")) at_least(bytes, 3, 4);
-  if (argc > 1 && !strcmp(argv[1], "long")) sum(bytes, (size_t)UINT32_MAX + 1);
+  if (argc > 1 && !strcmp(argv[1], "long")) sum(bytes, (size_t)PTRDIFF_MAX + 1);
+  if (argc > 1 && !strcmp(argv[1], "wide")) lower_by_four(items, (size_t)PTRDIFF_MAX / 2 + 1, &count);
   return 0;
 }
 "#,
         );
         for (how, why) in [
             ("short", "proverb: explicit abort"),
-            ("long", "proverb: a slice from foreign code has more"),
+            ("long", "proverb: a slice from foreign code has more bytes"),
+            ("wide", "proverb: a slice from foreign code has more bytes"),
         ] {
             let out = build.command("./caller", &[how], how, false);
             let text = String::from_utf8_lossy(&out.stderr);

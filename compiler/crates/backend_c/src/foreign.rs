@@ -248,14 +248,17 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
                 && let Type::Slice(element) = p.types[ty.0]
             {
                 // C may pass null for an empty slice (`foreign.borrow.empty`),
-                // and no Proverb pointer is null. A slice stores a length of
-                // 32 bits (`issues/target-width-slice-lengths.md`).
+                // and no Proverb pointer is null.
                 let (slice, elements) = (c_type(ty), not_null(element, x));
-                writeln!(
-                    out,
-                    "  if ({x}_len > UINT32_MAX) pv_abort(\"a slice from foreign code has more than 4294967295 elements\");\n  {slice} {x}_slice = {{{elements}, (uint32_t){x}_len}};"
-                )
-                .unwrap();
+                if !p.zero_sized(element) {
+                    writeln!(
+                        out,
+                        "  if ({x}_len > PTRDIFF_MAX / sizeof({})) pv_abort(\"a slice from foreign code has more bytes than any object can\");",
+                        c_type(element)
+                    )
+                    .unwrap();
+                }
+                writeln!(out, "  {slice} {x}_slice = {{{elements}, {x}_len}};").unwrap();
             }
         }
         let args = f
