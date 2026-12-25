@@ -7452,9 +7452,9 @@ fn bound_ok(p: &Program) -> Chk<()> {
 /// constructors by position: each arm's name is the source's
 /// (`Kernel.isDisjunction`).
 fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
-    use super::tree::{apps, bound, c, lower_closed, pi};
+    use super::tree::{apps, bound, c, lower_under, pi};
     let prop = || TT::Sort { u: 0 };
-    let over = |body| lower_closed(&pi(prop(), pi(prop(), body)));
+    let over = |body| lower_under(&[], &pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
     let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
     let [left, right] = &d.ctors[..] else {
@@ -8787,6 +8787,9 @@ fn check_local(
         let locate = |key: &[u8; 32], offset| positions.get(key, offset);
         let jobs = &jobs;
         let shared = &parent;
+        // Each worker copies the admitted logic once. Its cached
+        // judgments and telescope never leave its own term store.
+        let logic = k.shared();
         let result = schedule.ordered_with_index(
             first + jobs.len(),
             |i| match i.checked_sub(first) {
@@ -8798,11 +8801,9 @@ fn check_local(
             },
             Some(&locate),
             || {
-                // Fork the admitted logic once per worker. What it caches
-                // never leaves its own term store.
-                let logic = k.worker();
+                let worker = logic.worker();
                 move || {
-                    let mut kernel = logic();
+                    let mut kernel = worker();
                     if tracking {
                         kernel.record_reads();
                     }
