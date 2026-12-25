@@ -1164,12 +1164,10 @@ fn check() {
     #[test]
     fn only_a_copied_argument_is_read_before_a_call_takes_its_place() {
         use c::error::Rule::{CheckApart, CheckHold, ElabHole};
-        const DECLS: &str = "struct Token { n: u32 }
-        fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { to = n; }
+        const DECLS: &str = "fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { to = n; }
         fn add(to: &mut u32, n: u32) needs(@(n < 100)) gives(@(final!(to) === n + 1)) { to = n + 1; }
         fn copy(to: &mut u32, from: &u32) { to = from; }
         fn both(a: &mut u32, b: &mut u32) {}
-        fn replace(to: &mut Token, with: Token) { to = with; }
         ";
         let check = |body: &str| check_example(&format!("{DECLS}{body}"));
         let grown = |n: u32| {
@@ -1184,13 +1182,34 @@ fn check() {
         for (body, rule) in [
             ("fn f(n: &mut u32) { copy(&mut n, &n); }", CheckApart),
             ("fn f(n: &mut u32) { both(&mut n, &mut n); }", CheckApart),
-            ("fn f(mut t: Token) { replace(&mut t, t); }", CheckApart),
             (
                 "fn f(mut n: u32) { let a = &mut n; put(&mut a, n); a = 1; }",
                 CheckHold,
             ),
         ] {
             assert_eq!(check(body).unwrap_err().rule, rule, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_call_cannot_borrow_what_another_argument_moves() {
+        use c::error::Cause::{PartlyMoved, UnavailableMove};
+        const DECLS: &str = "struct Token { n: u32 }
+        struct Pair { a: Token, b: Token, n: u32 }
+        fn lend(t: &mut Token, with: Token) {}
+        fn show(t: &Token, with: Token) {}
+        fn lend_pair(p: &mut Pair, with: Token) {}
+        fn show_pair(p: &Pair, with: Token) {}
+        ";
+        let check = |body: &str| check_example(&format!("{DECLS}{body}"));
+        check("fn f(mut p: Pair) { lend(&mut p.a, p.b); }").unwrap();
+        for (body, cause) in [
+            ("fn f(mut t: Token) { lend(&mut t, t); }", UnavailableMove),
+            ("fn f(t: Token) { show(&t, t); }", UnavailableMove),
+            ("fn f(mut p: Pair) { lend_pair(&mut p, p.a); }", PartlyMoved),
+            ("fn f(p: Pair) { show_pair(&p, p.a); }", PartlyMoved),
+        ] {
+            assert_eq!(check(body).unwrap_err().cause, Some(cause), "{body}");
         }
     }
 

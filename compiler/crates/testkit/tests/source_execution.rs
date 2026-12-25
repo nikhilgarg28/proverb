@@ -419,6 +419,11 @@ fn a_match_on_two_enums_proves_each_answer() {
 }
 
 #[test]
+fn a_derived_eq_on_an_enum_tells_its_variants_apart() {
+    assert_source_returns_42(include_str!("source-runs/derived-enum-equality.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
