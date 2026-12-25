@@ -1,0 +1,17 @@
+{
+  "question": "Can a closure list, by its type, a permission that has no name?",
+  "spec": [
+    "fn.capture.by-type",
+    "syntax.capture.entry"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Alive;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: &u32) -> bool {\n    let mut ok = false;\n    using<k> limit.lend() as r {\n        ok = both([r, &Alive<k>] |x| x < r.get());\n    }\n    ok\n}\n\n// below(5) => true\n// below(2) => false\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
+  }
+}

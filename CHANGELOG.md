@@ -5,11 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
-### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+### Closures list everything they use (RFC 0123, accepted, not built)
 
-- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
-  value, also one that runs, if the proposition has one arm without witnesses
-  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
+- The list in front of a run-time closure names the permissions and facts that
+  its body uses, as well as the values
+  ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
+  took its permissions from what the body needed.
+- An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
 
 ### Labels in asm code (RFC 0130, accepted, not built)
 
@@ -31,6 +35,12 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
 ## 2026-12-24
 
