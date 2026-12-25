@@ -1259,6 +1259,8 @@ impl Tree {
 }
 
 impl<'t> Node<'t> {
+    /// Where this element is in its tree. With `Tree::node` it is a way to
+    /// keep hold of an element without borrowing the tree.
     #[inline]
     pub fn index(self) -> u32 {
         self.index + self.bias
@@ -1271,6 +1273,7 @@ impl<'t> Node<'t> {
     }
 
     /// Exclusive address bound. Functions have dense ranges even inside an impl.
+    #[inline]
     pub fn end_index(self) -> u32 {
         if self.index == 0
             && let Some(slots) = &self.tree.slots
@@ -1522,6 +1525,7 @@ impl<'t> Node<'t> {
     }
 
     /// The first child of a kind.
+    #[inline]
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
         let rows = &self.tree.elems.rows;
         if self.tree.slots.is_some() || rows.is_empty() {

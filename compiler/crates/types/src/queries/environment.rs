@@ -19,6 +19,8 @@ pub struct Scope {
 pub struct Classes {
     pub copy: bool,
     pub discard: bool,
+    /// Dropping it runs nothing (`values.drop.union`).
+    pub plain: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -164,6 +166,33 @@ impl<'p> Environment<'p> {
         }
         candidates
     }
+    /// `Typed` by the type's structure (`logic.typeid`), as the type checker
+    /// decides it (`Sigs::typed_parts`): no logical indices, no function
+    /// pointers, and every type argument `Typed` in turn.
+    fn typed_evidence(&mut self, a: &TraitApplication) -> Result<Evidence<'p>> {
+        let parts: Vec<&Ty> = match &a.receiver {
+            Ty::Atom(kind) if !kind.logical() => vec![],
+            Ty::Ptr(t) | Ty::Slice(t) => vec![t],
+            Ty::Array(t, n) => vec![t, n],
+            Ty::Apply(Data::Tuple, types, _) => types.iter().collect(),
+            Ty::Apply(Data::Item(id), types, indices)
+                if indices.is_empty()
+                    && self.catalog.data(*id).is_some_and(|d| d.indices.is_empty()) =>
+            {
+                types.iter().collect()
+            }
+            // a parameter has one by a bound alone, which was looked for
+            // already with its supertraits (`Corp: Typed`)
+            _ => return Err("the receiver has no type key".into()),
+        };
+        for part in parts {
+            self.evidence(&TraitApplication {
+                receiver: part.clone(),
+                ..a.clone()
+            })?;
+        }
+        Ok(Evidence::Bound)
+    }
     pub fn bound_evidence(&self, goal: &TraitApplication) -> bool {
         if self.direct_bound_evidence(goal, self.scope.bounds.clone()) {
             return true;
@@ -239,6 +268,9 @@ impl<'p> Environment<'p> {
                     this.evidence(part)?;
                 }
                 return Ok(Evidence::Components);
+            }
+            if this.interface(a.interface)?.typed {
+                return this.typed_evidence(&a);
             }
             let (d, m) = matching::select(this.catalog.candidates(&a), &a)?;
             if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
@@ -325,7 +357,9 @@ impl<'p> Environment<'p> {
                 });
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.normalize(u)?)),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.normalize(u)?), n.clone()),
+            Ty::Array(u, n) => {
+                Ty::Array(Box::new(self.normalize(u)?), Box::new(self.normalize(n)?))
+            }
             Ty::Slice(u) => Ty::Slice(Box::new(self.normalize(u)?)),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter()
@@ -343,6 +377,7 @@ impl<'p> Environment<'p> {
         const PLAIN: Classes = Classes {
             copy: true,
             discard: true,
+            plain: true,
         };
         self.query(Query::Classes(t.clone()), |this| {
             let ty = this.normalize(t)?;
@@ -352,6 +387,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: p.copy,
                         discard: p.discard,
+                        plain: p.copy,
                     }
                 }
                 Ty::Assoc(id, _, _, _, member, _) => {
@@ -359,6 +395,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: a.copy,
                         discard: a.discard,
+                        plain: a.copy,
                     }
                 }
                 Ty::Atom(_) | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => PLAIN,
@@ -371,6 +408,7 @@ impl<'p> Environment<'p> {
                         let part = this.classes(t)?;
                         c.copy &= part.copy;
                         c.discard &= part.discard;
+                        c.plain &= part.plain;
                     }
                     c
                 }
@@ -380,11 +418,16 @@ impl<'p> Environment<'p> {
                     let mut c = Classes {
                         copy: d.copy,
                         discard: d.discard,
+                        plain: d.discard && !d.drops,
                     };
                     for f in &d.fields {
                         let f = this.classes(&subst.ty(f))?;
                         c.copy &= f.copy;
                         c.discard &= d.drops || f.discard;
+                        c.plain &= f.plain;
+                    }
+                    if d.union {
+                        c.discard = c.plain;
                     }
                     c
                 }
@@ -451,7 +494,11 @@ impl<'p> Environment<'p> {
                 }
                 self.evidence(&a)?;
             }
-            Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.well_formed(u)?,
+            Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(u)?,
+            Ty::Array(u, n) => {
+                self.well_formed(u)?;
+                self.well_formed(n)?;
+            }
             Ty::FnPtr(ps, r) => {
                 for (_, t) in ps {
                     self.well_formed(t)?;
@@ -518,6 +565,7 @@ mod tests {
                 id: SHOW,
                 fungible: false,
                 scope: false,
+                typed: false,
                 parameters: vec![],
                 indices: vec![Param::At(0)],
                 bounds: vec![],

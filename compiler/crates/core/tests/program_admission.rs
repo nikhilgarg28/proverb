@@ -1223,7 +1223,7 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
 }
 
 #[test]
-fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
+fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_bodies() {
     use proverb_core::proof_kernel::{Inductive, Term};
 
     let mut fixture: Value = serde_json::from_str(include_str!(
@@ -1253,13 +1253,9 @@ fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
         let mut st = Store::over_sealed(parent.clone());
         let mut session = c::check::FillingSession::new(Intro, Some(&library));
         session.check_and_fill(&mut st, &mut p.clone(), 1).unwrap();
-        session.admission_work().primitive_reuse
+        session.admission_work().primitives
     };
-    let (hits, checked) = work(&client);
-    assert_eq!(hits, 0);
-    assert!(checked > 0);
-    assert_eq!(work(&client), (checked, 0));
-    assert_eq!(work(&other), (0, checked));
+    assert_eq!((work(&client), work(&other)), (0, 0));
     let mut sibling = Store::over_sealed(parent);
     let compare = |p: &c::Program, st: &mut Store| {
         let fresh = c::check::check_program(st, p).unwrap_err();
@@ -1428,4 +1424,73 @@ fn functions_come_go_and_change_beside_kept_results() {
     // Each session starts with a whole check.
     assert_eq!(sparse, accepted - 12);
     assert!(accepted > 200 && rejected > 50, "{accepted} {rejected}");
+}
+
+/// A logical type admitted after a definition is reused only while that
+/// definition stands (`core.syntax.decls`): neither an edit in a session
+/// nor the logic elaboration leaves keeps a type whose constructor no
+/// longer has a type.
+#[test]
+fn an_edit_before_a_logical_type_admits_the_type_again() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::{Ctor, Definition, Inductive, Term};
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, r#type, value| Definition {
+        name: name.into(),
+        r#type,
+        value: term(value).into(),
+        opaque_body: false,
+    };
+    let sort = Term::Sort { level: 1 };
+    let carrier = define("carrier", sort.clone(), "Bool");
+    let no_type = define("carrier", term("Bool"), "Bool.true");
+    let last = define("last", term("Bool"), "Bool.true");
+    let other = define("last", term("Bool"), "Bool.false");
+    let before = c::prelude().definitions.len() + 1;
+    let program = |defs: [&Definition; 2]| {
+        let mut p = local.clone();
+        p.definitions.extend(defs.into_iter().cloned());
+        // `struct Holder { x: carrier }`
+        let named = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        p.inductives.push(Inductive {
+            after: Some("carrier".into()),
+            name: "Holder".into(),
+            params: 0,
+            r#type: sort.clone(),
+            ctors: vec![Ctor {
+                name: "Holder.mk".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(named("carrier")),
+                    body: Box::new(named("Holder")),
+                },
+            }],
+        });
+        p.after(c::prelude())
+    };
+    let good = program([&carrier, &last]);
+    let bad = program([&no_type, &last]);
+    let expected = c::check::check_program(&mut st, &bad).unwrap_err();
+
+    let mut session = c::check::Session::default();
+    session.check(&mut st, &good, 2).unwrap();
+    // an edit after the type reuses what is before it
+    session
+        .check(&mut st, &program([&carrier, &other]), 2)
+        .unwrap();
+    assert_eq!(session.definition_reuse(), (before, 1));
+    assert_eq!(session.check(&mut st, &bad, 2).unwrap_err(), expected);
+
+    let logic = c::kernel::Admission::new_after(&mut st, &good, c::prelude()).logic();
+    let mut check = |p: &c::Program| {
+        c::check::check_and_fill_library(&mut st, &mut p.clone(), &Intro, 1, Some(logic.fork()))
+            .map(|_| ())
+    };
+    assert_eq!(check(&bad).unwrap_err(), expected);
+    check(&good).unwrap();
 }

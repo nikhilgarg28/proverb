@@ -1461,14 +1461,6 @@ For full replay under `--verify-incremental`, no batch is allowed. Beyond
 the existing replay budget, allow Jitter one lookup that tells whether
 this compiler stored any object.
 
-On the fresh two-module method edit the two targets have identical
-logical declarations. `primitive-bound` counts library and client
-conversions for proved operations. Require the production target to
-check a nonempty set and the test target to reuse exactly that set.
-Core's program admission tests also change an inductive declaration,
-add a primitive with a wrong obligation and attach a body to a library
-primitive. An unchanged live environment can bypass this pass entirely.
-
 On the first request with a prepared frontend, `library-syntax` reports
 the total number of mapped syntax rows. Its `decoded` field counts rows
 expanded into full file arrays by bulk access. It excludes validation

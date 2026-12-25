@@ -2,7 +2,7 @@
 //! types: each after those that it uses. Later stages know a row by its
 //! place, so an edit moves only the rows that must move, and those that
 //! fill the places that others leave.
-use super::super::{constants, inductive_constants, props};
+use super::super::{constants, inductive_uses, props};
 use super::*;
 use proverb_core::proof_kernel::{Definition, Inductive};
 use std::collections::BTreeSet;
@@ -95,7 +95,7 @@ impl Admission {
             self.uses(id, used);
         }
         for (i, &id) in inductives.iter().zip(&rows.1) {
-            self.uses(id, inductive_constants(i));
+            self.uses(id, inductive_uses(i));
         }
         rows
     }

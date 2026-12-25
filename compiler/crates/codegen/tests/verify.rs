@@ -17,6 +17,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -113,6 +114,12 @@ fn diagnoses_type_tables_and_layout_cycles() {
     );
     rejected(|p| p.functions[0].result = TypeId(99), "unknown type");
     rejected(|p| p.functions[0].locals[0].ty = TypeId(99), "unknown type");
+    for of in [Operand::SizeOf, Operand::AlignOf, Operand::IsPointer] {
+        rejected(
+            |p| p.functions[0].statements[0] = Stmt::Return(of(TypeId(99))),
+            "unknown type",
+        );
+    }
     rejected(
         |p| p.type_exports.push(("Alias".into(), Some(TypeId(99)))),
         "unknown type",
@@ -146,6 +153,17 @@ fn diagnoses_statement_graph_and_loop_scope() {
 }
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
+    statement(Stmt::Free(Operand::U32(0)), "needs a pointer");
+    statement(
+        Stmt::Assign(Place::local(LocalId(0)), Value::IsNull(Operand::U32(0))),
+        "needs a pointer",
+    );
+    for pointer in [Value::EmptyPtr, Value::NullPtr] {
+        statement(
+            Stmt::Assign(Place::local(LocalId(0)), pointer),
+            "an empty or null pointer requires an object pointer destination",
+        );
+    }
     statement(
         Stmt::Assign(
             Place::local(LocalId(1)),

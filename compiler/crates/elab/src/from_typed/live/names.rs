@@ -95,18 +95,21 @@ impl<'a> Tree<'a> {
     }
 
     /// The names under which others find what this declaration says: its own
-    /// and those of what it declares itself to be about. A static says
-    /// nothing: a body that names it has its type, and reads its value only
-    /// when Core checks it.
-    fn says(&self) -> impl Iterator<Item = &'a str> {
+    /// and those of what it declares itself to be about. What meets a bound
+    /// of a type that a snapshot's type names is found by the receiver
+    /// ([`Env::field_witnesses`]).
+    fn says(&self, env: &Env) -> impl Iterator<Item = &'a str> {
         let d = &**self.decl;
         let path = |&id: &t::PathId| d.path_of(id);
         let (members, other) = match &d.kind {
             t::DeclKind::Trait(tr) => (&tr.members[..], None),
             t::DeclKind::Impl(i) => {
-                let models = (i.r#trait.as_ref()).is_some_and(|tr| path(&tr.r#trait) == MODEL);
+                let about = (i.r#trait.as_ref()).is_some_and(|tr| {
+                    let tr = path(&tr.r#trait);
+                    tr == MODEL || i.type_params.is_empty() && env.interfaces.contains_key(tr)
+                });
                 let target = match d.ty(i.self_ty) {
-                    t::Ty::Adt { path, .. } if models => Some(path),
+                    t::Ty::Adt { path, .. } if about => Some(path),
                     _ => None,
                 };
                 (&i.members[..], target)
@@ -115,16 +118,17 @@ impl<'a> Tree<'a> {
             t::DeclKind::Enum(e) => (&[][..], e.drop.as_ref()),
             _ => (&[][..], None),
         };
-        let own = !matches!(d.kind, t::DeclKind::Static { .. });
-        own.then(|| self.path())
-            .into_iter()
+        std::iter::once(self.path())
             .chain(members.iter().map(move |(_, member)| path(member)))
             .chain(other.map(path))
     }
 
-    /// Whether its callers know of it only what a view says under its name.
+    /// Whether the bodies that name it know of it only what a view says under its name.
     fn callable(&self) -> bool {
-        matches!(self.decl.kind, t::DeclKind::Fn(_))
+        matches!(
+            self.decl.kind,
+            t::DeclKind::Fn(_) | t::DeclKind::Static { .. }
+        )
     }
 }
 
@@ -238,6 +242,7 @@ impl Names {
     /// ones, `now`.
     pub fn reach<'a>(
         &self,
+        env: &Env,
         trees: &Trees<'a>,
         before: &[Tree<'_>],
         now: &[(Key, Tree<'a>)],
@@ -252,12 +257,12 @@ impl Names {
             }
         };
         for tree in before {
-            tree.says().for_each(|name| say(&mut reach.names, name));
+            tree.says(env).for_each(|name| say(&mut reach.names, name));
         }
         for (key, tree) in now {
             again.insert(*key);
             reach.again.push(*key);
-            tree.says().for_each(|name| say(&mut reach.names, name));
+            tree.says(env).for_each(|name| say(&mut reach.names, name));
         }
         // A logic fn that some declaration opens, or none any more, says
         // more or less.
@@ -290,7 +295,7 @@ impl Names {
                 if tree.path() == name || matches!(tree.mentions(&name), Some(Part::Header)) {
                     again.insert(*key);
                     reach.again.push(*key);
-                    tree.says().for_each(|name| say(&mut reach.names, name));
+                    tree.says(env).for_each(|name| say(&mut reach.names, name));
                 }
             }
         }

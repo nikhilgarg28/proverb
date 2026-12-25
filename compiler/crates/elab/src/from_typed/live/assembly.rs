@@ -754,14 +754,14 @@ impl Snapshot {
             let old: Vec<_> = old.filter_map(|key| trees.before(key)).collect();
             let new = edits.declared.iter();
             let new = new.filter_map(|key| Some((*key, trees.get(key)?)));
-            reach = names.reach(&trees, &old, &new.collect::<Vec<_>>());
+            reach = names.reach(&self.env, &trees, &old, &new.collect::<Vec<_>>());
         }
         let again: HashSet<&Identity> = reach.again.iter().collect();
         for key in again.iter().copied().chain(&edits.gone) {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                rows.bound.is_empty().then_some(())?;
+                (rows.bound.is_empty() && !rows.shared).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -792,7 +792,13 @@ impl Snapshot {
         // Declarations are elaborated over the terms of their environment.
         let terms = decls.iter().any(|d| match &d.kind {
             t::DeclKind::Fn(f) => described(d, f),
-            kind => matches!(kind, t::DeclKind::Struct(_) | t::DeclKind::Enum(_)),
+            kind => matches!(
+                kind,
+                t::DeclKind::Struct(_)
+                    | t::DeclKind::Enum(_)
+                    | t::DeclKind::Trait(_)
+                    | t::DeclKind::Static { .. }
+            ),
         });
         if terms {
             let sealed = std::mem::take(st).seal();
@@ -837,6 +843,7 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
+                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -883,7 +890,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:

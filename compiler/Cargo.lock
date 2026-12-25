@@ -1218,6 +1218,7 @@ dependencies = [
  "postcard",
  "proverb-layered",
  "proverb-store",
+ "proverb-target",
  "proverb-work",
  "serde",
  "serde_json",
@@ -1415,6 +1416,7 @@ dependencies = [
  "proverb-target",
  "proverb-types",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

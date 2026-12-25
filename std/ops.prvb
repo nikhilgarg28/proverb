@@ -1,7 +1,6 @@
 // Operations the library provides.
 
 use std::logical::{
-    False,
     ModelOf,
     Widen,
     widen,
@@ -19,11 +18,9 @@ use std::logical::{
 };
 use std::perm::{Abort, Fungible};
 
-// Eliminating the supplied proof leaves no returning path (logic.unreachable).
-#[attr(Lang { item: "unreachable" })]
-pub fn unreachable(p: @False) -> ! {
-    match p {}
-}
+// `unreachable` is declared in `foundation`, whose own proofs use it
+// (RFC 0085 `mod.foundation.basics`).
+pub use foundation::ops::unreachable;
 
 // Ends the process abnormally (`perm.root`): the one way a program stops
 // other than returning from its entry.

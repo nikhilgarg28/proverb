@@ -17,22 +17,21 @@ pub enum Param {
     /// The key of the `using` block at a node, when that key is of a
     /// logical type that is not opaque.
     Key(u32),
-    /// a numeral written as a logical argument
-    Numeral(u64),
     /// an index argument that is no term here, which is only itself
     Unnamed(crate::ty::Ty),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Term {
-    /// the length of an array type
-    Length(u64),
     Var(Param),
     /// A lending scope's key, of an opaque logical type.
     Scope(u32, ItemId),
     /// A component of a tuple's key, what the scope at that component is
     /// entered at (`gen.scope.tuple`).
     Part(usize, Box<Term>),
+    /// a named logical constant
+    Constant(ItemId),
+    Number(u64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -57,10 +56,11 @@ pub enum Ty {
     /// a trait's associated type, by its member token, with the terms its
     /// own logical parameters stand for
     Assoc(ItemId, Box<Ty>, Vec<Ty>, Vec<Term>, u32, Vec<Term>),
-    /// a primitive type: a kind that holds no other type
+    /// a primitive type, or a const argument: a kind that holds no other type
     Atom(Kind),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, Term),
+    /// its length stands as a type argument does
+    Array(Box<Ty>, Box<Ty>),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
@@ -126,6 +126,9 @@ pub struct TraitDecl {
     pub indices: Vec<Param>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
+    /// `Typed` (`logic.typeid`): met by a type's structure, not by
+    /// implementations.
+    pub typed: bool,
 }
 impl TraitDecl {
     /// Whether the compiler implements it for a tuple of two or more types
@@ -164,4 +167,7 @@ pub struct DataDecl {
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
+    /// No tag says which field it holds (`types.union`), so it is `Discard`
+    /// only where each has no cleanup (`values.drop.union`).
+    pub union: bool,
 }

@@ -197,13 +197,35 @@ pub enum Mode {
     Mut,
 }
 
-/// The length of an array type: a literal or a const parameter.
+/// A const argument (`core.syntax.const`), which is also what the length of
+/// an array type is: a number, or a const parameter by its name. Every const
+/// parameter is a `usize`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
-    Word { name: String, width: u32 },
     Lit { n: u64 },
     Param { name: String },
+}
+
+impl Len {
+    /// The argument with const parameters replaced (`Len.subst`).
+    pub fn subst(&self, types: &[(String, Ty)]) -> Len {
+        match self {
+            Len::Param { name } => match types.iter().find(|(a, _)| a == name) {
+                Some((_, Ty::Const { arg })) => arg.clone(),
+                _ => self.clone(),
+            },
+            Len::Lit { .. } => self.clone(),
+        }
+    }
+
+    /// The const parameter it is.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Len::Param { name } => Some(name),
+            Len::Lit { .. } => None,
+        }
+    }
 }
 
 /// `T` of `core.syntax.types`.
@@ -276,6 +298,12 @@ pub enum Ty {
     Never,
     Param {
         name: String,
+    },
+    /// A const argument among the arguments of a declaration
+    /// (`core.syntax.const`). It is the type of nothing: it stands only
+    /// where the declaration has a const parameter.
+    Const {
+        arg: Len,
     },
     /// A logical type in a field or parameter position.
     Logical {
@@ -478,6 +506,10 @@ pub enum Operand {
     Const {
         c: Const,
     },
+    /// The value of a const parameter, a `usize` (`core.syntax.const`).
+    Param {
+        n: String,
+    },
     FnAddr {
         g: String,
         types: Vec<Ty>,
@@ -673,7 +705,7 @@ pub enum RVal {
     },
     Repeated {
         o: Operand,
-        n: u64,
+        n: Len,
     },
     Len {
         p: Place,
@@ -1131,6 +1163,10 @@ impl<'de> Deserialize<'de> for Bound {
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
+    /// `const name: usize`, whose argument is a number (`core.syntax.const`).
+    /// It has no bounds and none of the marks below.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub r#const: bool,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
@@ -1143,6 +1179,29 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+}
+
+impl TyParam {
+    /// The parameter as an argument: what its declaration is applied to at
+    /// its own parameters (`TyParam.arg`).
+    pub fn arg(&self) -> Ty {
+        let name = self.name.clone();
+        match self.r#const {
+            true => Ty::Const {
+                arg: Len::Param { name },
+            },
+            false => Ty::Param { name },
+        }
+    }
+}
+
+/// Each argument is of its parameter's kind: a const one for a const
+/// parameter, a type for any other (`core.check.const`, `kindsMatch`).
+pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
+    params
+        .iter()
+        .zip(args)
+        .all(|(q, t)| q.r#const == matches!(t, Ty::Const { .. }))
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -1244,9 +1303,9 @@ pub enum OpMode {
 /// - `write_bytes<T>(dst: Ptr<T>, b: u8, n: usize)` sets every byte of `n`
 ///   `T`s to `b`;
 /// - `via<T, P>(p: Ptr<T>, c: &P) -> &T` and `via_mut<T, P>(p: Ptr<T>,
-///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.via`).
+///   c: &mut P) -> &mut T` yield the place at `p` (`ptr.borrow`).
 ///
-/// The core checks the runtime shape only; the contract is `foundation`'s
+/// Core checks the runtime shape only. The contract is `foundation`'s
 /// declaration's, which the Lean machine model justifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1257,12 +1316,26 @@ pub enum MemOp {
     Copy,
     Move,
     WriteBytes,
+    Offset,
+    PtrCast,
     Via,
     ViaMut,
     /// `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`):
     /// constants of the target, opaque to proofs (D167).
     SizeOf,
     AlignOf,
+    /// A fresh block of no bytes, and a fresh block from the system and
+    /// back. Giving a block to a Corp and taking it back have no run-time
+    /// part, so they are not operations.
+    FreshEmpty,
+    ReserveSystem,
+    ReturnSystem,
+    /// The bytes of a mem block, and back (`mem.block`). Both take
+    /// the block by `&mut`: entering gives the address of that place, whose
+    /// bytes are uninitialized from then on, and leaving has no run-time
+    /// part.
+    EnterInline,
+    LeaveInline,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1447,6 +1520,30 @@ pub struct StructDecl {
     /// (`core.check.sealed`).
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub sealed: Option<String>,
+    /// Declared `#[repr(align(n))]` (`layout.repr.align`): its values are
+    /// aligned to `n`, where that is a [`proverb_target::alignment`] and they would be
+    /// aligned to less. A const parameter may stand for `n`.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub align: Option<Len>,
+}
+
+impl StructDecl {
+    /// The number that the struct is declared aligned to, at the type
+    /// arguments `types`, where it is known.
+    pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
+        match self.align.as_ref()?.subst(types) {
+            Len::Lit { n } => Some(n),
+            Len::Param { .. } => None,
+        }
+    }
+
+    /// The alignment in bytes that the struct is declared with, at the type
+    /// arguments `types`: that number if it is a
+    /// [`proverb_target::alignment`]. No program is built with a value of
+    /// the type if it is not.
+    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+        self.align_number(types).and_then(proverb_target::alignment)
+    }
 }
 
 /// A struct's own model: its model type, a term over the logical
@@ -1618,8 +1715,11 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[serde(rename_all = "camelCase")]
 pub struct Program {
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
+    /// How the target aligns scalars (`Kernel.ScalarAlign`).
+    #[serde(default, skip_serializing_if = "terms::omit_natural")]
+    pub scalar_align: proverb_target::ScalarAlign,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -1756,6 +1856,7 @@ impl Program {
         }
         Some(Program {
             pointer_width: self.pointer_width,
+            scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self.definitions.suffix(base.definitions.len()),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
@@ -1799,6 +1900,7 @@ impl Program {
     pub fn share_clients(&mut self) {
         let Program {
             pointer_width: _,
+            scalar_align: _,
             inductives,
             definitions,
             structs,
@@ -1833,7 +1935,10 @@ impl Program {
     pub(super) fn extends_library(&self, base: &Program) -> bool {
         let keeps = |mine: &Option<String>, base: &Option<String>| base.is_none() || mine == base;
         let extends = || {
-            (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+            // a base that names no width, as the prelude, is for every target
+            (base.pointer_width.is_none()
+                || (self.pointer_width == base.pointer_width
+                    && self.scalar_align == base.scalar_align))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
                 && self.inductives.starts_with(&base.inductives)
@@ -1869,6 +1974,7 @@ impl Program {
     pub fn after(self, prelude: &Program) -> Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
+            scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             structs: self.structs.after(&prelude.structs),
@@ -2053,6 +2159,7 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
@@ -2062,6 +2169,7 @@ mod functions;
 pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
+pub mod layout;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;
@@ -2071,6 +2179,7 @@ pub mod print;
 mod retyped;
 pub mod terms;
 pub mod tree;
+pub mod typeid;
 
 #[cfg(test)]
 mod tests;

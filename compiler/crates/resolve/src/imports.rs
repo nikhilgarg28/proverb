@@ -783,6 +783,20 @@ impl<'w> Direct<'w> {
                 audience,
             });
         }
+        // a standard crate's re-export, where it is loaded without its
+        // module roots (RFC 0085 `mod.foundation.basics`); with them, the
+        // index binds it
+        if !any
+            && !world.organized_modules.contains_key(&self.module)
+            && let Some(&def) = world.reexports.get(&(self.module, self.name.to_string()))
+            && crate::resolve::in_namespace(world, def, ty)
+        {
+            any = true;
+            found(Binding {
+                def,
+                audience: Audience::Public,
+            });
+        }
         if !any
             && let Some(def) = world.std_by_rule(self.module, self.name)
             && crate::resolve::in_namespace(world, def, ty)

@@ -31,6 +31,8 @@ struct Terms<'a> {
 struct Measure<'a> {
     size: usize,
     params: Vec<&'a str>,
+    /// the const parameters, whose arguments have no size
+    consts: Vec<&'a str>,
     associated: bool,
 }
 
@@ -44,9 +46,16 @@ impl<'a> Measure<'a> {
     fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
         if let Ty::Logical { ty } = t {
             let before = self.params.len();
-            let params = terms.params.iter().map(|q| q.name.as_str());
+            let params = terms.params.iter().filter(|q| !q.r#const);
+            let params = params.map(|q| q.name.as_str());
             self.size += logical_names(terms.st, params, ty, &mut self.params);
             self.size += self.params.len() - before;
+            return;
+        }
+        if let Ty::Const { arg } | Ty::Array { len: arg, .. } = t {
+            self.consts.extend(arg.param());
+        }
+        if matches!(t, Ty::Const { .. }) {
             return;
         }
         self.size += 1;
@@ -75,6 +84,7 @@ impl<'a> Measure<'a> {
 
     fn parameters_in(&self, other: &Self) -> bool {
         self.params.iter().all(|a| other.params.contains(a))
+            && self.consts.iter().all(|a| other.consts.contains(a))
     }
 
     fn no_more_than(&self, other: &Self) -> bool {
@@ -178,7 +188,7 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
                     Measure {
                         size: 1,
                         params: vec![&q.name],
-                        associated: false,
+                        ..Measure::default()
                     },
                     &b.args,
                 );
@@ -443,6 +453,104 @@ fn held_of(decls: &[InlineDecl<'_>]) -> Held {
         }
     }
     held
+}
+
+/// The structs and enums a type mentions, in every position.
+fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+            mentioned(t, out);
+        }
+        Ty::Any { body, .. } => mentioned(body, out),
+        _ => {}
+    }
+}
+
+/// The structs and enums whose values a value of the type holds, in its
+/// fields' types as they are written: not what a pointer points at
+/// (`heldBy`).
+pub fn held_by<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| held_by(t, out));
+        }
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| held_by(t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => held_by(elem, out),
+        _ => {}
+    }
+}
+
+/// Whether a value of the type holds one of an associated type, whose
+/// struct or enum the type as it is written does not name
+/// (`holdsProjection`).
+fn holds_projection(t: &Ty) -> bool {
+    match t {
+        Ty::Assoc { .. } => true,
+        Ty::Named { args: ts, .. } | Ty::Tuple { elems: ts, .. } => ts.iter().any(holds_projection),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => holds_projection(elem),
+        _ => false,
+    }
+}
+
+/// Whether `found` holds of the type of a field of the struct or enum
+/// `name`, or of one of a declaration that these fields name, themselves or
+/// through its own. `names` says what a field's type names
+/// (`Program.reached`).
+fn reaches<'p>(
+    p: &'p Program,
+    name: &'p str,
+    names: impl Fn(&'p Ty, &mut Vec<&'p str>),
+    found: impl Fn(&'p Ty) -> bool,
+) -> bool {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut next = vec![name];
+    while let Some(n) = next.pop() {
+        let fields: Vec<&Ty> = if let Some(d) = declared(&p.structs, n) {
+            d.fields.iter().map(|f| &f.1).collect()
+        } else if let Some(d) = declared(&p.enums, n) {
+            d.variants.iter().flat_map(|v| &v.1).collect()
+        } else {
+            vec![]
+        };
+        if fields.iter().any(|t| found(t)) {
+            return true;
+        }
+        let mut here = vec![];
+        fields.into_iter().for_each(|t| names(t, &mut here));
+        next.extend(here.into_iter().filter(|n| seen.insert(n)));
+    }
+    false
+}
+
+/// Whether the fields of the struct or enum `name` mention it, themselves
+/// or through the fields of the declarations they mention
+/// (`Program.mentionsItself`).
+pub(super) fn mentions_itself(p: &Program, name: &str) -> bool {
+    reaches(p, name, mentioned, |t| {
+        let mut here = vec![];
+        mentioned(t, &mut here);
+        here.contains(&name)
+    })
+}
+
+/// Whether the struct or enum `name` has its own model or may hold a value
+/// of a struct that has one (`Program.holdsOwn`).
+pub(super) fn declares_own(p: &Program, name: &str) -> bool {
+    let own = |n: &str| declared(&p.structs, n).is_some_and(|d| d.own.is_some());
+    let holds = |t: &'_ Ty| {
+        let mut here = vec![];
+        held_by(t, &mut here);
+        holds_projection(t) || here.into_iter().any(own)
+    };
+    own(name) || p.structs.iter().any(|d| d.own.is_some()) && reaches(p, name, held_by, holds)
 }
 
 /// `types.decl.finite`: no struct or enum holds a value of its own type

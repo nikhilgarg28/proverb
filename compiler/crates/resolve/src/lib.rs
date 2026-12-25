@@ -204,6 +204,9 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
+        // nor its files' imports of a trait no name used, which type
+        // checking would report
+        resolved.trait_imports.retain(|t| t.within.is_some());
         StdPrefix {
             identity: std::sync::Arc::new(()),
             resolved,

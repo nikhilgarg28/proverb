@@ -66,26 +66,31 @@ said! {
         bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
         impl_members: BTreeMap<String, String>,
-        member_indices: Vec<String>,
-        witness_snapshots: Vec<String>,
-        index_slots: Vec<Option<IndexSlot>>,
+        impl_indices: Vec<ImplIndex>,
+        runtime_params: Vec<String>,
         param_indices: Vec<Option<ParamIndices>>,
-        dependent_results: (Vec<String>, c::Ty),
+        dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
         source_logic: bool,
-        law_calls: restate::Calls<c::TmTree>,
+        law_calls: (String, String, restate::Calls<c::TmTree>),
         runtime_calls: restate::Calls<restate::Input>,
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
+        assoc_terms: Vec<(String, [c::TmTree; 4])>,
+        field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
         logic_generics: Vec<LogicGeneric>,
         trait_assocs: Vec<String>,
+        indexed_assocs: Vec<String>,
+        refused_supers: String,
         copy_assocs: Vec<String>,
         logical_assocs: Vec<String>,
         logical_fields: Vec<(String, c::TmTree)>,
+        logical_args: Vec<(c::Tm, c::TmTree)>,
         own_models: OwnModel,
         props: props::PropInfo,
         decided_by: String,
+        statics: Static,
     }
     sets {
         perms,
@@ -97,18 +102,27 @@ said! {
         logic_decls,
         restated,
         own_model_fns,
+        own_holders,
+        large_types,
+        semantic_access,
+        semantic_traits,
         decidable,
     }
-    // The ordered rows, and what only language items say, which no session
-    // follows.
+    // The ordered rows, what goes with `field_keys`, and what only language
+    // items say, which no session follows.
     rest {
         pointer_width,
+        scalar_align,
+        field_witnesses,
+        awaited,
+        lifted_models,
+        funext_fn,
+        memory_bound,
         adts,
         model_inductives,
         pow_fn,
         decidable_eq,
         list_get,
-        slice_snapshots,
         fungible,
         scope_trait,
         scope_trait_mut,
@@ -159,6 +173,9 @@ impl Env {
         let mut models = HashSet::new();
         let said = names.iter().map(|name| {
             let said = self.take(name);
+            if let Some(key) = &said.field_keys {
+                self.field_witnesses.remove(key);
+            }
             if said.models.is_some() {
                 models.insert(model_name(name));
             }
@@ -181,6 +198,9 @@ impl Env {
     /// Say again what [`Env::withdraw`] took back.
     pub(super) fn restore(&mut self, withdrawn: Withdrawn) {
         for (name, said) in withdrawn.said {
+            if let Some(key) = &said.field_keys {
+                self.field_witnesses.insert(key.clone(), name.clone());
+            }
             self.put(name, said);
         }
         self.adts.0.extend(withdrawn.structs);

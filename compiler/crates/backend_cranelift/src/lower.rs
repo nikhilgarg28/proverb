@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_INLINE_BYTES: u32 = 16;
 
+/// The alignment of a frame, and so of any stack slot in it.
+const FRAME_ALIGN: u32 = 16;
+
 /// Read every chunk before returning the first write, including for
 /// overlapping places. Cranelift's small-copy helpers can import libc
 /// even for a five-byte record. Use exact-width, unaligned accesses so
@@ -50,17 +53,34 @@ impl Lower<'_, '_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.shared.type_ids[&t]
     }
+    /// The address of a value with no bytes.
+    fn no_bytes(&mut self) -> ir::Value {
+        let at = proverb_codegen::native_layout::no_bytes_address(self.shared.p);
+        self.b.ins().iconst(types::I64, at.cast_signed())
+    }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
-        if self.shared.layouts[t.0].size == 0 {
-            return Ok(self.b.ins().iconst(types::I64, 0));
+        let layout = &self.shared.layouts[t.0];
+        if layout.size == 0 {
+            return Ok(self.no_bytes());
         }
-        let size = crate::layout::align(self.shared.layouts[t.0].size, 8)?;
+        // A slot is aligned to no more than the frame. A value aligned to
+        // more is placed inside a larger slot, by its address.
+        let align = layout.align.max(8);
+        let slack = align.saturating_sub(FRAME_ALIGN);
+        let size = crate::layout::align(layout.size, 8)?
+            .checked_add(slack)
+            .ok_or("native layout overflow")?;
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             size,
-            3,
+            align.min(FRAME_ALIGN).ilog2() as u8,
         ));
-        Ok(self.b.ins().stack_addr(types::I64, slot, 0))
+        let at = self.b.ins().stack_addr(types::I64, slot, 0);
+        if slack == 0 {
+            return Ok(at);
+        }
+        let up = self.b.ins().iadd_imm_s(at, i64::from(slack));
+        Ok(self.b.ins().band_imm_s(up, -i64::from(align)))
     }
     fn offset(&mut self, base: ir::Value, offset: u32) -> ir::Value {
         if offset == 0 {
@@ -133,6 +153,19 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
+    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
+        let flags = MemFlagsData::new();
+        let Some(null) = self.shared.layouts[ty.0].null else {
+            return self.b.ins().load(types::I32, flags, ptr, 0);
+        };
+        let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
+        let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
+        let (null, full) = (null as i64, 1 - null as i64);
+        let null = self.b.ins().iconst(types::I32, null);
+        let full = self.b.ins().iconst(types::I32, full);
+        self.b.ins().select(is_null, null, full)
+    }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
         let (mut base, mut ty) = match place.root {
@@ -183,7 +216,7 @@ impl Lower<'_, '_> {
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics.get(id) {
             Some(&(id, colocated)) => self.data_address(id, colocated),
-            None => self.b.ins().iconst(types::I64, 0),
+            None => self.no_bytes(),
         }
     }
     fn index(&mut self, ix: Index) -> ir::Value {
@@ -216,7 +249,7 @@ impl Lower<'_, '_> {
         };
         let stride = self.shared.layouts[t.0].size;
         if stride == 0 {
-            return (self.b.ins().iconst(types::I64, 0), t);
+            return (self.no_bytes(), t);
         }
         let ix = self.index(ix);
         let stride = self.b.ins().iconst(types::I64, i64::from(stride));
@@ -637,6 +670,13 @@ impl Lower<'_, '_> {
             Operand::Bool(b) => Value {
                 ty: self.type_id(Type::Bool),
                 value: self.b.ins().iconst(types::I8, i64::from(b)),
+            },
+            Operand::IsPointer(t) => Value {
+                ty: self.type_id(Type::Bool),
+                value: self
+                    .b
+                    .ins()
+                    .iconst(types::I8, i64::from(self.shared.p.is_pointer(t))),
             },
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
@@ -1148,8 +1188,9 @@ impl Lower<'_, '_> {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
-                // a union stores no tag (`types.union`)
-                if !self.shared.p.enums[*e].untagged {
+                // a union stores no tag (`types.union`), and the zeroed
+                // pointer of a nullable enum is already null
+                if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
                     let tag = self.b.ins().iconst(types::I32, *variant as i64);
                     self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 }
@@ -1183,16 +1224,14 @@ impl Lower<'_, '_> {
                 let align = self.operand(align).value;
                 let (base, top) = self.slot_stack();
                 let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
-                let bump = self.b.ins().iadd(mark, align);
+                // Aligned by its address, whatever the base is aligned to.
+                let bump = self.b.ins().iadd(base, mark);
+                let bump = self.b.ins().iadd(bump, align);
                 let bump = self.b.ins().iadd_imm_s(bump, -1);
                 let mask = self.b.ins().ineg(align);
-                let at = self.b.ins().band(bump, mask);
+                let place = self.b.ins().band(bump, mask);
+                let at = self.b.ins().isub(place, base);
                 let bytes = proverb_erase::SLOT_STACK_BYTES as i64;
-                let big = self.b.ins().icmp_imm_u(
-                    IntCC::UnsignedGreaterThan,
-                    align,
-                    proverb_erase::SLOT_ALIGN as i64,
-                );
                 let past = self
                     .b
                     .ins()
@@ -1200,17 +1239,60 @@ impl Lower<'_, '_> {
                 let limit = self.b.ins().iconst(types::I64, bytes);
                 let room = self.b.ins().isub(limit, at);
                 let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, size, room);
-                let bad = self.b.ins().bor(big, past);
-                let bad = self.b.ins().bor(bad, over);
+                let bad = self.b.ins().bor(past, over);
                 let ok = self.b.ins().bxor_imm_u(bad, 1);
                 self.require(ok, 14);
                 let end = self.b.ins().iadd(at, size);
                 self.b.ins().store(MemFlagsData::new(), end, top, 0);
                 Value {
                     ty: expected,
-                    value: self.b.ins().iadd(base, at),
+                    value: place,
                 }
             }
+            proverb_erase::Value::IsNull(o) => {
+                let p = self.operand(o).value;
+                Value {
+                    ty: expected,
+                    value: self.b.ins().icmp_imm_s(IntCC::Equal, p, 0),
+                }
+            }
+            proverb_erase::Value::TryAlloc(size, align) => {
+                let imports = self
+                    .shared
+                    .imports
+                    .ok_or("system allocation requires the AOT runtime")?;
+                let size = self.operand(size).value;
+                let align = self.operand(align).value;
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(align, word);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
+                let sum = self.b.ins().iadd(size, mask);
+                let keep = self.b.ins().bnot(mask);
+                let n = self.b.ins().band(sum, keep);
+                // Rounding a positive byte count past usize::MAX gives zero.
+                let fits = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
+                let alloc = self.b.create_block();
+                let done = self.b.create_block();
+                let ptr = self.b.append_block_param(done, types::I64);
+                let null = self.b.ins().iconst(types::I64, 0);
+                self.b.ins().brif(fits, alloc, &[], done, &[null.into()]);
+                self.b.switch_to_block(alloc);
+                let p = self.raw_call(&imports.aligned_alloc, &[align, n])[0];
+                self.b.ins().jump(done, &[p.into()]);
+                self.b.switch_to_block(done);
+                Value {
+                    ty: expected,
+                    value: ptr,
+                }
+            }
+            proverb_erase::Value::EmptyPtr => Value {
+                ty: expected,
+                value: self.no_bytes(),
+            },
+            proverb_erase::Value::NullPtr => Value {
+                ty: expected,
+                value: self.b.ins().iconst(types::I64, 0),
+            },
             proverb_erase::Value::SlotMark => {
                 let (_, top) = self.slot_stack();
                 Value {
@@ -1232,6 +1314,14 @@ impl Lower<'_, '_> {
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::Free(o) => {
+                let imports = self
+                    .shared
+                    .imports
+                    .ok_or("system free requires the AOT runtime")?;
+                let p = self.operand(o).value;
+                self.raw_call(&imports.free, &[p]);
+            }
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let (_, top) = self.slot_stack();
@@ -1241,7 +1331,7 @@ impl Lower<'_, '_> {
                 let dst = self.operand(dst).value;
                 let src = self.operand(src).value;
                 let n = self.operand(n).value;
-                // A zero-sized generic value can have a null address.
+                // A zero-sized generic value has an address of no object.
                 // libc memcpy requires valid pointers even for length zero.
                 let copy = self.b.create_block();
                 let done = self.b.create_block();
@@ -1325,7 +1415,7 @@ impl Lower<'_, '_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.b.ins().load(types::I32, MemFlagsData::new(), saved, 0);
+                let tag = self.variant(saved, ty);
                 let join = self.b.create_block();
                 let invalid = self.b.create_block();
                 let blocks = arms
@@ -1353,7 +1443,7 @@ impl Lower<'_, '_> {
                             Value {
                                 ty: field,
                                 value: if self.shared.layouts[t.0].size == 0 {
-                                    self.b.ins().iconst(types::I64, 0)
+                                    self.no_bytes()
                                 } else {
                                     ptr
                                 },
@@ -1474,11 +1564,30 @@ impl Lower<'_, '_> {
                 );
                 self.operand(&Operand::Unit)
             }
-            Binding::External(_) => self.call(
-                &self.shared.imports.expect("AOT runtime").external[&id],
-                self.f.result,
-                &args,
-            )?,
+            Binding::External(_) => {
+                let p = self.shared.p;
+                // What C sees of a value starts at the value's address.
+                let args = args
+                    .iter()
+                    .zip(&self.f.params)
+                    .map(|(&arg, param)| match p.c_value(arg.ty) {
+                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
+                            self.load(arg.value, seen)
+                        }
+                        _ => arg,
+                    })
+                    .collect::<Vec<_>>();
+                let decl = &self.shared.imports.expect("AOT runtime").external[&id];
+                let (path, seen) = p.c_value(self.f.result);
+                let value = self.call(decl, seen, &args)?;
+                if path.is_empty() {
+                    value
+                } else {
+                    let ptr = self.stack(self.f.result)?;
+                    self.store(ptr, value);
+                    self.load(ptr, self.f.result)
+                }
+            }
         };
         self.return_(value)
     }

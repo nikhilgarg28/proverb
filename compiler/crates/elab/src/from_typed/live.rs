@@ -56,10 +56,10 @@ impl ElaborationCache {
         target: proverb_target::Target,
         cache: Option<(&dyn proverb_types::replay::SourceCache, bool)>,
     ) -> (Exported, proverb_types::SourceReuse) {
-        let old = self
-            .previous
-            .as_ref()
-            .filter(|old| old.env.pointer_width == target.pointer_width.bits());
+        let old = self.previous.as_ref().filter(|old| {
+            old.env.pointer_width == target.pointer_width.bits()
+                && old.env.scalar_align == target.scalar_align
+        });
         let slots = OnceLock::new();
         let (checked, reuse) = proverb_types::ExportRequests {
             ready: &|slot, tree| {
@@ -314,7 +314,7 @@ fn same_runtime_header(
     }
     macro_rules! compare {
         ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
-            let t::TypedDecl { kind, paths, tys, terms, strategies, $($field),+ } = a;
+            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, $($field),+ } = a;
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
@@ -328,12 +328,13 @@ fn same_runtime_header(
                 && prefix(terms,&b.terms,signature.map(|s|s.terms))
                 && prefix(strategies,&b.strategies,signature.map(|s|s.strategies))
                 && prefix(locals,&g.locals,signature.map(|s|s.locals))
+                && prefix(type_impls,&b.type_impls,signature.map(|s|s.type_impls))
                 && a.opened_bodies.iter().chain(a.langs.iter().map(|(p,_)|p))
                     .all(|&p| a.path_of(p) == b.path_of(p))
         }};
     }
     compare!(
-        path, file, module, node, lang, langs, opened_bodies, type_impls;
+        path, file, module, node, lang, langs, opened_bodies;
         type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
         result, result_parts, logical_results, gives, decreases, decidable, attrs,
     )
@@ -396,6 +397,7 @@ pub(super) enum Read {
     Definition(String),
     Gives(String),
     Proofs(String),
+    Static(String),
 }
 
 type Dependencies = std::collections::BTreeSet<Read>;
@@ -482,6 +484,7 @@ impl Snapshot {
         let source = std::mem::replace(&mut old.source_logic, env.source_logic.clone());
         let gives = std::mem::replace(&mut old.gives, env.gives.clone());
         let proofs = std::mem::replace(&mut old.fn_proofs, env.fn_proofs.clone());
+        let statics = std::mem::replace(&mut old.statics, env.statics.clone());
         if c::exactly(|| old != env) {
             return None;
         }
@@ -498,6 +501,7 @@ impl Snapshot {
                 }
                 Read::Gives(name) => gives.get(name) == env.gives.get(name),
                 Read::Proofs(name) => proofs.get(name) == env.fn_proofs.get(name),
+                Read::Static(name) => statics.get(name) == env.statics.get(name),
             })
         });
         Some(self)
@@ -751,7 +755,7 @@ mod tests {
         let independent = Arc::new((*first).clone());
         let mut cache = ElaborationCache::default();
         let mut st = c::new_store();
-        let env = Env::empty(target.pointer_width.bits());
+        let env = Env::on(target);
         for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
             deliver(
                 &mut st,
@@ -809,6 +813,7 @@ mod tests {
             tys: original.tys.len(),
             terms: original.terms.len(),
             locals: f.locals.len(),
+            type_impls: original.type_impls.len(),
             strategies: original.strategies.len(),
         });
         let suffix = t::PathId(original.paths.len() as u32);
@@ -1030,7 +1035,7 @@ mod tests {
             &mut st,
             &original,
             exported,
-            &Env::empty(target.pointer_width.bits()),
+            &Env::on(target),
             c::prelude(),
             1.into(),
             Some(&mut cache),
@@ -1081,7 +1086,7 @@ mod tests {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
         let prefix = TypesPrefix::new(&std, 1);
-        let env = Env::empty(target.pointer_width.bits());
+        let env = Env::on(target);
         let mut st = c::new_store();
         let mut cache = ElaborationCache::default();
         for (value, callee, workers) in [(1, "a", 1), (2, "b", 1), (3, "a", 4)] {
@@ -1233,6 +1238,50 @@ mod tests {
             // The session keeps `a` before `b` when the source swaps them.
             cache.place(c::prelude(), &mut program, &mut origins);
             assert_eq!(actual, (program, origins));
+        }
+    }
+
+    /// A contract that names a static says its value, so its function is
+    /// elaborated again when the value changes. One that only loads the
+    /// static is not, nor is a caller, whose proof is found later.
+    #[test]
+    fn a_changed_static_reaches_only_what_reads_its_value() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let env = Env::on(target);
+        let mut st = c::new_store();
+        let mut cache = ElaborationCache::default();
+        for (limit, counts) in [(3, (0, 6)), (4, (4, 2)), (4, (6, 0))] {
+            let text = format!(
+                "static LIMIT: u32 = {limit}u32;
+                 static OTHER: u32 = 1u32;
+                 fn aside() -> u32 {{ OTHER }}
+                 fn load() -> u32 {{ LIMIT }}
+                 fn small(x: u32) -> u32 needs(@(x < LIMIT)) {{ x }}
+                 fn caller() -> u32 {{ small(2u32) }}"
+            );
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            let mut check = |cache| {
+                let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+                assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+                let prelude = c::prelude();
+                chapter13_program_parallel(
+                    &mut st,
+                    &resolved,
+                    checked,
+                    &env,
+                    prelude,
+                    1.into(),
+                    cache,
+                )
+                .unwrap()
+            };
+            let warm = check(Some(&mut cache));
+            assert_eq!(warm, check(None), "{limit}");
+            assert_eq!(cache.counts(), counts, "{limit}");
         }
     }
 }

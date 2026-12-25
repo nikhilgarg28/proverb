@@ -127,7 +127,8 @@ impl<'a> Declarations<'a> {
         }
         let n = world.file(f.file).parsed.tree.node(f.node);
         let error = match n.child(K::Block) {
-            None if !world.is_spec_block(f.file) => Diagnostic::new(
+            // a logical constant's body is its initializer (`const.logical`)
+            None if !world.is_spec_block(f.file) && n.kind() != K::ConstItem => Diagnostic::new(
                 Code(115),
                 "a function declaration needs an implementation",
                 f.name_span,
@@ -216,6 +217,15 @@ impl<'a> Declarations<'a> {
             .values
             .iter()
             .filter(|(id, _)| !world.beside_std(world.item(**id).file))
+            // a logical constant is checked as the logic fn it is
+            // (`const.logical`), and has nothing to emit
+            .filter(|(id, _)| {
+                !checked
+                    .sigs
+                    .fn_of_item
+                    .get(id)
+                    .is_some_and(|f| checked.sigs.fns[f.0 as usize].logic)
+            })
             .peekable();
         if values.peek().is_some() {
             let foreign = crate::foreign::Values::new(&checked.sigs);

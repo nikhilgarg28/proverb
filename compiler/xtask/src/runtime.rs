@@ -79,7 +79,7 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
     use crate::chapter13_corpus::Model;
     use proverb_erase::chapter13 as ch13;
     let (mut ran, mut skipped, mut bad, mut through_shared) = (0, 0, 0, 0);
-    let (mut blocked, mut attempts) = (0, 0);
+    let (mut blocked, mut refused, mut attempts, mut elsewhere) = (0, 0, 0, 0);
     Model::Run.visit(corpus, bytes, None, |path, name, v, checked| {
         let want = v["outcome"]
             .as_str()
@@ -104,8 +104,9 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
             return Ok(());
         }
         // Compare each policy, even when the resulting programs agree.
-        // A matching refusal still fails this runtime gate, but no backend
-        // was attempted. Report the missing policy once at erasure.
+        // A matching refusal still fails this runtime gate, unless a rule
+        // says that the program is not built, but no backend was attempted.
+        // Report the missing policy once at erasure.
         let mut policies: Vec<(&str, proverb_erase::Program)> = vec![];
         let keys = ["erased", "erasedShared", "erasedThreshold"];
         for ((policy, _, _, what), key) in
@@ -114,9 +115,13 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
             let erased = v[key]
                 .as_str()
                 .ok_or_else(|| format!("core-run: missing {key} outcome for {name}"))?;
-            let result = ch13::erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1);
+            let result = ch13::erase_with(checked, checked.target(), policy, 1);
             let ir = match result {
                 Ok(ir) => ir,
+                Err(e) if e.refusal().is_some() && erased == format!("not erased: {e}") => {
+                    refused += 1;
+                    continue;
+                }
                 Err(e) => {
                     blocked += 1;
                     if erased == format!("not erased: {e}") {
@@ -141,6 +146,11 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
                 through_shared += 1;
             }
             policies.push((what, ir));
+        }
+        // The model runs any target's program, this machine only its own.
+        if checked.target() != proverb_target::Target::LITTLE_64 {
+            elsewhere += 1;
+            return Ok(());
         }
         if !policies.is_empty() {
             ran += 1;
@@ -179,7 +189,7 @@ fn compare_runs(corpus: &Path, bytes: &[u8]) -> Result<bool, String> {
         Ok(())
     })?;
     println!(
-        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {attempts} backend runs, {skipped} skipped, {blocked} policies blocked at erasure, {bad} disagreements"
+        "chapter 13 runtime: {ran} programs compared with the Lean run ({through_shared} also through shared generic bodies), {attempts} backend runs, {elsewhere} for another target compared only with the model's erasure, {skipped} skipped, {refused} policies refused by a rule, {blocked} blocked at erasure, {bad} disagreements"
     );
     Ok(bad == 0 && blocked == 0 && ran > 0)
 }

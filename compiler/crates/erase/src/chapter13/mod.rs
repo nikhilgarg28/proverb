@@ -58,6 +58,19 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+/// The error of a program with a run-time type `t`, declared aligned to a
+/// number `n` that is no alignment (`layout.repr.align`).
+fn misaligned(t: &ty::RTy, n: u64) -> Error {
+    Error {
+        kind: ErrorKind::Refused,
+        function: None,
+        message: format!(
+            "`{t}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+        ),
+        path: vec![],
+    }
+}
+
 fn rejected(e: c::error::CoreError) -> Error {
     Error {
         kind: ErrorKind::Rejected,
@@ -169,6 +182,20 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
@@ -194,6 +221,8 @@ pub(crate) struct Cx<'p> {
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
     prebuilt: usize,
+    /// [`Cx::may_misalign`], once it is asked for.
+    may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -288,6 +317,23 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The number that a struct type is declared aligned to
+    /// (`Kernel.Program.alignNumber`).
+    fn align_number(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = declared(&self.p.structs, name)?;
+        d.align.as_ref()?;
+        d.align_number(&ty::bind(&d.type_params, args).ok()?)
+    }
+
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        self.align_number(t).and_then(proverb_target::alignment)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -304,6 +350,7 @@ impl<'p> Cx<'p> {
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
             prebuilt: 0,
+            may_misalign: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -505,7 +552,7 @@ impl Instance {
         match &*self.key {
             InstanceKey::Thunk { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
-            | InstanceKey::SharedNamedGlue(name) => each(name),
+            | InstanceKey::SharedNamedGlue(name, _) => each(name),
             // Their types are among those of the instance.
             InstanceKey::Function { .. }
             | InstanceKey::Shared(_)
@@ -544,7 +591,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(Name),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
 }
 
@@ -705,8 +753,8 @@ pub(crate) fn own_bound(cx: &Cx<'_>, b: &c::Bound, scope: &[c::TyParam]) -> c::B
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,

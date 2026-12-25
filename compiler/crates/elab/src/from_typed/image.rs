@@ -77,6 +77,10 @@ impl<V: Clone + DeserializeOwned> Table<V> {
     pub(super) fn insert(&mut self, key: String, value: V) {
         self.local.insert(key, value);
     }
+    /// An entry that no stored image holds, to change.
+    pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut V> {
+        self.local.get_mut(key)
+    }
     /// Take back an entry that no stored image holds.
     pub(super) fn remove(&mut self, key: &str) -> Option<V> {
         self.local.remove(key)
