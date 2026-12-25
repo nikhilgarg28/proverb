@@ -972,8 +972,8 @@ foreign function does, or lists what a program trusts.
 
 ## Unresolved questions
 
-I1 to I13 are in [the issue](../../issues/foreign-boundary.md). The owner has answered all
-but I13, the class `Send`. The text follows the recommendation there.
+I1 to I13 are in [the issue](../../issues/foreign-boundary.md). The owner has answered
+them all. None waits.
 
 **What has been run.** No compiler reads this syntax. The accepted examples were
 checked with the compiler of pull request 472 (`f6fb53b60`), with foreign code replaced by ordinary functions

@@ -28,7 +28,7 @@ be added on top by an RFC of its own.
 | I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, except where an object has to stay on one thread. A foreign object has to unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)); I12 says how |
 | I11 | How does text that ends in a zero byte cross? | **Decided 2026-12-23:** as `&CStr`, a library type, in both directions ([decision](../design/decisions/c-strings-cross-as-cstr.md)). This replaces `[u8]` with a `c_string` proof, which works for imports only |
 | I12 | How does code say that something has to stay on its thread? | **Decided 2026-12-23:** with a right, `Here<t>`, that the code which runs there borrows, and with no class of types such as `Send` or `Sync`. A foreign object that is declared without `trusted` is tied to its thread ([decision](../design/decisions/thread-bound-code-borrows-here.md)) |
-| I13 | What keeps a loan of a `Here` from reaching another thread through generic code? | A class `Send` that every type has but `Here`, and every type parameter unless it is marked `?Send`. Over the same class under another name, and over no class, with `&mut Here<t>` on each function that hands work to other threads |
+| I13 | What keeps a loan of a `Here` from reaching another thread through generic code? | **Decided 2026-12-25:** a class `Send` that every type has but `Here` and what holds one, and every type parameter unless it is marked `?Send`; no `Sync` ([decision](../design/decisions/send-is-a-default-that-only-here-lacks.md)) |
 
 ## Log
 
@@ -151,3 +151,9 @@ it, and reported 10 findings on declarations and clarity. Two let a declaration 
 thread could be named in a callback alone. Both are refused now. Closure parameters, the
 model of a permission and structs with callbacks got the rules they lacked, and a hidden
 type of a trait value needs no mark. These answers were checked by their author only.
+
+### 2026-12-25, project thread "Design concurrency for Proverb"
+
+I13 decided (07:54Z), over `Send` alone as in Rust, without `Here`, and over no class,
+with `&mut Here<t>` on each function that starts threads. The design of threads (RFC
+0134) builds on `foreign.thread` as this RFC states it.
