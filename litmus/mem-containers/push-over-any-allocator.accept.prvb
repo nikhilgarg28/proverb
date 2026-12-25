@@ -1,0 +1,20 @@
+//~ question: May generic code push onto a vector over any allocator, and end the program when memory runs out?
+//~ spec: mem.alloc.abort, mem.alloc.failure
+//~ rfc: 0143
+
+use std::alloc::Allocator;
+use std::perm::{Abort, Heap};
+fn fill<A: ?Discard + Allocator>(v: &mut Vec<u32, A>) needs(&Heap, &Abort, &mut A) {
+    v.push(40);
+    v.push(2);
+}
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    fill(&mut v);
+    let mut n: u32 = 0;
+    if let Some(x) = v.pop() { n = x; }
+    if let Some(x) = v.pop() { n = n.wrapping_add(x); }
+    v.clear();
+    v.deinit();
+    n
+}
