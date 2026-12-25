@@ -573,8 +573,10 @@ fn has_holes(st: &Store, t: Tm) -> bool {
 /// A term for each hole of `t`, written where a term of type `a` is
 /// wanted. A call written at its type (`let x: T = f(..); x`) whose
 /// logical arguments are holes finds them by matching `T` with the type
-/// wanted (first-order, no unfolding); each proof hole, written at its
-/// goal outside any binder, is then the search's at that goal.
+/// wanted (first-order, no unfolding). Such an argument is a hole of the
+/// call too: one of `T` alone is a proof inside a proposition that is
+/// stated, as the bounds of `xs[j]` in `prove!(P) by h`. Each proof hole
+/// is then the search's at its goal.
 fn complete_holes(
     search: &ProofSearch,
     k: &c::kernel::Kernel<'_>,
@@ -590,7 +592,13 @@ fn complete_holes(
         && has_holes(st, ty)
     {
         let name = |id: u32| format!("?hole{id}");
-        let metas: Vec<u32> = ty.holes(st).into_iter().map(|(i, _)| i).collect();
+        let of_call = value.holes(st);
+        let metas: Vec<u32> = ty
+            .holes(st)
+            .into_iter()
+            .map(|(i, _)| i)
+            .filter(|i| of_call.iter().any(|(j, _)| j == i))
+            .collect();
         let as_vars: Vec<(u32, Tm)> = metas.iter().map(|i| (*i, mk::var(st, &name(*i)))).collect();
         let pattern = ty.fill(st, &as_vars);
         let mut solved: Vec<(String, Option<Tm>)> =
