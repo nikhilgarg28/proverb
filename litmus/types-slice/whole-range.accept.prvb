@@ -1,0 +1,30 @@
+//~ question: Is a fact about `s[..]` a fact about the slice `s`?
+//~ spec: types.slice, core.check.element
+
+fn check(s: &mut [u32], some: &mut bool)
+    gives(@(final!(s) === s), @(final!(some) ==> 0 < final!(s).len()))
+{
+    some = 0 < s.len();
+}
+
+fn first(s: &[u32]) -> u32 needs(@(0 < s.len())) { s[0] }
+
+fn again(s: &mut [u32]) -> u32 {
+    let mut some = false;
+    check(&mut s[..], &mut some);
+    if some { first(&s[..]) } else { 0 }
+}
+
+fn nested(s: &mut [u32]) -> u32 {
+    let v = &mut s[..];
+    let mut some = false;
+    check(&mut v[..][..], &mut some);
+    if some { first(&v) } else { 0 }
+}
+
+fn array() -> (u32, u32) {
+    let mut a = [5u32, 6u32];
+    (again(&mut a[..]), nested(&mut a[1..]))
+}
+
+//~ run: array() => (5, 6)

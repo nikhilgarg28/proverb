@@ -1,0 +1,16 @@
+//~ question: Must the premise of a `forall` a call returns hold where it is applied?
+//~ spec: logic.prop.forall, logic.hole
+
+fn below(n: usize)
+    gives(@(forall |j: Nat| j < n ==> j < n + 1))
+{
+    let h: @(forall |j: Nat| j < n ==> j < n + 1) = |_j, _b| _;
+    () # (h)
+}
+
+fn at(n: usize, i: usize)
+    needs(@(i <= n))
+{
+    let () # (h) = below(n);
+    let _missing: @(i < n + 1) = h(i, _); //~ error[P0312]: cannot prove `i < n`
+}

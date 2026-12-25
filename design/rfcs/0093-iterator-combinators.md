@@ -271,7 +271,7 @@ None. See the [step table](../../spec/93-proposed-iterator-combinators.md#steppi
 ### Permissions and arithmetic
 
 The build uses `?Discard + Fungible` on `Iterator::Needs`.
-An implicit Discard constraint would exclude [Alive](../../std/lifetime.prvb).
+An implicit Discard constraint would exclude [Alive](../../std/lifetime/api.prvb).
 Audit generic clients that currently rely on discarding an owned
 `I::Needs`. Add an explicit Discard bound there if needed. No change to
 `Iterator::Item` is proposed. Inputs that cannot be discarded need a

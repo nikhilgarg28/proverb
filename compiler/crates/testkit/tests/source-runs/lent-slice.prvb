@@ -1,0 +1,75 @@
+//~ exit 42
+// A place held as a descriptor, the address of its data and a length, outlives
+// the function that made the descriptor: a slice, text, and the view that
+// `lend` makes of a slice. `noise` writes over what a returned function left on
+// the stack.
+use std::lifetime::{Lend, LendMut, Lending, LendingMut};
+
+fn tail(xs: &[u32], n: usize) -> (r: &[u32]) needs(@(n <= xs.len())) {
+    let t = &xs[n..];
+    t
+}
+
+fn view(xs: &[u32], n: usize) -> (v: &Lending<[u32]>) needs(@(n <= xs.len())) {
+    let t = &xs[n..];
+    t.lend()
+}
+
+fn view_mut(xs: &mut [u32], n: usize) -> (v: &mut LendingMut<[u32]>) needs(@(n <= xs.len())) {
+    let mut t = &mut xs[n..];
+    t.lend_mut()
+}
+
+fn view_twice(xs: &[u32], n: usize) -> (v: &Lending<Lending<[u32]>>) needs(@(n <= xs.len())) {
+    let t = &xs[n..];
+    let u = &t.lend();
+    u.lend()
+}
+
+fn text() -> (s: &str) { "hello" }
+
+fn noise(a: u64) -> u64 {
+    let t = [a, a, a, a, a, a, a, a];
+    t[3].wrapping_add(t[5])
+}
+
+fn total(xs: &[u32]) -> u32 {
+    let mut s = 0u32;
+    for i in 0..xs.len() { s = s.wrapping_add(xs[i]); }
+    s
+}
+
+fn main() -> u32 {
+    let mut xs = [1u32, 2, 3, 4, 5, 6];
+    {
+        let r = &tail(&xs[..], 2);
+        if noise(7) != 14 { return 1; }
+        if total(&r) != 18 { return 2; }
+    }
+    {
+        let v = &view(&xs[..], 3);
+        if noise(7) != 14 { return 3; }
+        let mut s = 0u32;
+        using v as r { for x in r.iter() { s = s.wrapping_add(x.get()); } }
+        if s != 15 { return 4; }
+    }
+    {
+        let mut v = &mut view_mut(&mut xs[..], 4);
+        if noise(7) != 14 { return 5; }
+        using v as r { for x in r.iter_mut() { let mut x = x; x.deref_mut() = 100; } }
+    }
+    if total(&xs[..]) != 210 { return 6; }
+    {
+        let v = &view_twice(&xs[..], 5);
+        if noise(7) != 14 { return 7; }
+        let mut s = 0u32;
+        using v as outer {
+            using outer.deref() as r { for x in r.iter() { s = s.wrapping_add(x.get()); } }
+        }
+        if s != 100 { return 8; }
+    }
+    let t = &text();
+    if noise(7) != 14 { return 9; }
+    if t.len() != 5 { return 10; }
+    42
+}

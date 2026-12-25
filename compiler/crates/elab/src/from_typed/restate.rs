@@ -437,9 +437,10 @@ pub(super) fn runtime(
     opened: &Sites,
 ) -> super::R<Adapter> {
     use c::{Arg, Mode, Operand, Place, Stmt};
-    let c::FnResult::Owned { ty } = &sig.ret else {
-        return super::unsupported(node, "an accessor with a restated contract");
-    };
+    let accessor = matches!(sig.ret, c::FnResult::Places { .. });
+    if accessor && sig.gives.len() != f.gives.len() {
+        return super::unsupported(node, "a restated accessor with a value beside its place");
+    }
     let local = |x: &str| Place::Loc { x: x.to_owned() };
     let operand = |x: &str, ty| {
         if env.classes(&sig.type_params).copy(ty) {
@@ -475,24 +476,42 @@ pub(super) fn runtime(
         });
     }
     // The result's type may name the logical results, by the names the
-    // call below binds them to.
+    // call below binds them to. An accessor's place has no type of its own.
     let named: Vec<_> = sig.gives[..sig.results]
         .iter()
         .enumerate()
         .map(|(i, (x, _))| (x.clone(), c::tree::id(st, &Term::Var { x: given(i) })))
         .collect();
-    let returned = ty.subst(st, &[], &named);
+    let returned = match &sig.ret {
+        c::FnResult::Owned { ty } => Some(ty.subst(st, &[], &named)),
+        c::FnResult::Places { .. } => None,
+    };
     let mut contract = sig.clone();
     let mut binds = vec![];
     let mut gives = vec![];
     let mut casts = vec![];
     // The wrapper declares the result and assigns the call before
     // converting proofs. Only converted guarantees emit a let.
-    let mut statements = vec![None, None];
+    let mut statements = if accessor {
+        vec![None]
+    } else {
+        vec![None, None]
+    };
     for (i, (x, a)) in contract.gives.iter_mut().enumerate() {
         let c::LogicalTy::Ty { r#type } = a else {
             return super::unsupported(node, "a restated contract returning a permission");
         };
+        // HoldCall only names immediate evidence. RetPlaces unwinds the
+        // loan first, so release facts are available at that return.
+        if accessor && f.gives[i].at_release {
+            if opened.contains_key(&Slot::Give(i)) {
+                return super::unsupported(node, "a restated release predicate");
+            }
+            gives.push(c::LArg::Term {
+                t: c::tree::id(st, &Term::Hole { id: i as u32 }),
+            });
+            continue;
+        }
         let var = given(binds.len());
         let proof = Term::Var { x: var.clone() };
         let goal = c::tree::tree(st, *r#type);
@@ -543,40 +562,47 @@ pub(super) fn runtime(
         });
     }
     let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
-    let call = c::RVal::Call {
-        f: c::Target {
-            callee: c::Callee::Fn { g: path.into() },
-            types: sig
-                .type_params
-                .iter()
-                .map(|p| c::Ty::Param {
-                    name: p.name.clone(),
+    let target = c::Target {
+        callee: c::Callee::Fn { g: path.into() },
+        types: sig
+            .type_params
+            .iter()
+            .map(|p| c::Ty::Param {
+                name: p.name.clone(),
+            })
+            .collect(),
+        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        // each bound by itself (`core.check.evidence`)
+        evidence: sig
+            .type_params
+            .iter()
+            .flat_map(|p| {
+                (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                    recv: c::Ty::Param {
+                        name: p.name.clone(),
+                    },
+                    k,
+                    via: vec![],
                 })
-                .collect(),
-            indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
-            // each bound by itself (`core.check.evidence`)
-            evidence: sig
-                .type_params
-                .iter()
-                .flat_map(|p| {
-                    (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                        recv: c::Ty::Param {
-                            name: p.name.clone(),
-                        },
-                        k,
-                        via: vec![],
-                    })
-                })
-                .collect(),
-        },
-        args,
-        binds,
-        apart: vec![],
-        largs,
+            })
+            .collect(),
     };
-    let mut rest = Stmt::Ret {
-        o: operand(result, &returned),
-        gives,
+    // Several places are bound together, as a tuple of them.
+    let yielded = match &sig.ret {
+        c::FnResult::Places { components } if components.len() > 1 => (0..components.len())
+            .map(|i| Place::Field {
+                p: Box::new(local(result)),
+                f: i.to_string(),
+            })
+            .collect(),
+        _ => vec![local(result)],
+    };
+    let mut rest = match &returned {
+        None => Stmt::RetPlaces { ps: yielded, gives },
+        Some(ty) => Stmt::Ret {
+            o: operand(result, ty),
+            gives,
+        },
     };
     for (x, ty, value) in casts.into_iter().rev() {
         rest = Stmt::LetE {
@@ -586,14 +612,33 @@ pub(super) fn runtime(
             rest: Box::new(rest),
         };
     }
-    let body = Stmt::Var {
-        x: result.into(),
-        ty: returned,
-        rest: Box::new(Stmt::Assign {
-            p: local(result),
-            r: call,
+    let body = match returned {
+        // Keep the concrete call held through the return. Core checks
+        // the origin and transfers its restoration obligations.
+        None => Stmt::HoldCall {
+            x: result.into(),
+            f: target,
+            args,
+            binds,
+            apart: vec![],
+            largs,
             rest: Box::new(rest),
-        }),
+        },
+        Some(ty) => Stmt::Var {
+            x: result.into(),
+            ty,
+            rest: Box::new(Stmt::Assign {
+                p: local(result),
+                r: c::RVal::Call {
+                    f: target,
+                    args,
+                    binds,
+                    apart: vec![],
+                    largs,
+                },
+                rest: Box::new(rest),
+            }),
+        },
     };
     Ok(Adapter {
         sig: contract,

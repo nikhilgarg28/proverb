@@ -393,7 +393,7 @@ pub struct World {
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
-    pub lang: HashMap<String, ItemId>,
+    pub lang: FastMap<String, ItemId>,
     /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
     /// file that holds each block's items.
     pub spec_blocks: HashMap<FileId, SpecBlockAt>,
@@ -754,8 +754,8 @@ impl World {
     }
 
     /// The declarations of `std` marked as language items, by name.
-    fn find_lang_items(&self) -> HashMap<String, ItemId> {
-        let mut lang = HashMap::new();
+    fn find_lang_items(&self) -> FastMap<String, ItemId> {
+        let mut lang = FastMap::default();
         for (i, item) in self.items.iter().enumerate() {
             if !self.in_std(item.module) {
                 continue;
@@ -776,9 +776,14 @@ impl World {
 
     /// The logical comparison trait identified by a standard library declaration.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
-        ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"]
-            .into_iter()
-            .find(|name| self.is_lang(id, name))
+        [
+            "logic.partial_equiv",
+            "logic.equiv",
+            "logic.exact_equiv",
+            "logic.total_order",
+        ]
+        .into_iter()
+        .find(|name| self.is_lang(id, name))
     }
 
     pub fn is_model_relation(&self, id: ItemId) -> bool {

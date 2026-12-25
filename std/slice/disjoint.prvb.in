@@ -1,0 +1,91 @@
+fn paint_parts(s: &mut [u32], kind: usize, i: usize, j: usize, k: usize, l: usize) -> bool {
+    let n = s.len();
+    if kind == 0 {
+        if i >= n {
+            return false;
+        }
+        let (a, x, b) = &mut split_element_mut(&mut s, i);
+        fill(&mut a, 11);
+        x = 13;
+        fill(&mut b, 17);
+    } else if kind == 1 {
+        if i > j {
+            return false;
+        }
+        if j > n {
+            return false;
+        }
+        let (a, b, c) = &mut split_around_mut(&mut s, i, j);
+        fill(&mut a, 11);
+        fill(&mut b, 13);
+        fill(&mut c, 17);
+    } else if kind == 2 {
+        if i >= n || j >= n || i == j {
+            return false;
+        }
+        let (x, y) = &mut get_two_mut(&mut s, i, j);
+        x = 11;
+        y = 13;
+    } else if kind == 3 {
+        if i >= n || j >= n || k >= n {
+            return false;
+        }
+        if i == j || i == k || j == k {
+            return false;
+        }
+        let (x, y, z) = &mut get_three_mut(&mut s, i, j, k);
+        x = 11;
+        y = 13;
+        z = 17;
+    } else if kind == 4 {
+        if i > j || j > n || k > l || l > n {
+            return false;
+        }
+        let _gap = if j <= k {
+            prove!(j <= k || l <= i)
+        } else {
+            if l > i {
+                return false;
+            }
+            prove!(j <= k || l <= i)
+        };
+        let (a, b) = &mut get_two_ranges_mut(&mut s, i, j, k, l);
+        fill(&mut a, 11);
+        fill(&mut b, 13);
+    } else {
+        if i >= n || j > k || k > n {
+            return false;
+        }
+        let _gap = if i < j {
+            prove!(i < j || k <= i)
+        } else {
+            if k > i {
+                return false;
+            }
+            prove!(i < j || k <= i)
+        };
+        let (x, a) = &mut get_element_range_mut(&mut s, i, j, k);
+        x = 11;
+        fill(&mut a, 13);
+    }
+    true
+}
+
+fn separate(
+    kind: usize,
+    i: usize,
+    j: usize,
+    k: usize,
+    l: usize,
+    p: u32,
+    q: u32,
+    r: u32,
+    t: u32,
+    u: u32,
+) -> bool {
+    let mut data = [91u32, 3u32, 5u32, 7u32, 93u32];
+    if !paint_parts(&mut data[1..4], kind, i, j, k, l) {
+        return false;
+    }
+    data[0] == p && data[1] == q && data[2] == r && data[3] == t && data[4] == u
+}

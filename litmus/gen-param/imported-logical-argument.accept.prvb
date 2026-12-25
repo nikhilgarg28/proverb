@@ -1,0 +1,15 @@
+//~ question: Is a local logical value a call's argument where the parameter's logical type is imported in a list?
+//~ spec: gen.param.scope
+
+use std::logical::{List, snapshots};
+
+fn step<T: ?Discard, before: List<Snap<T>>>(s: &[T]) -> usize
+    needs(@(before === snapshots<T>(snap!(s))))
+{
+    s.len()
+}
+
+fn count(s: &[u32]) -> usize {
+    let before: List<Snap<u32>> = snapshots<u32>(snap!(s));
+    step<u32, before>(&s)
+}
