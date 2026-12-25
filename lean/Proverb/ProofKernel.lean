@@ -42,9 +42,10 @@ structure Ctor where
 
 /-- An inductive declaration: a logical type or a declared proposition.
 
-A logical type is in `Type`, with no indices: its type is a Pi type over its
-`params` parameters ending in `Type` (RFC 0031). Its recursor `T.rec` has one
-universe parameter, the motive's.
+A logical type is in `Type`, or in `Type 1` for a record over types, with no
+indices: its type is a Pi type over its `params` parameters ending in that
+universe (RFC 0031). Its recursor `T.rec` has one universe parameter, the
+motive's.
 
 A declared proposition is in `Prop`: its type is a Pi type over its `params`
 parameters, then its indices, ending in `Prop` (RFC 0070). Its recursor
@@ -169,8 +170,8 @@ private def withClassical (initial : Environment) : Except String Environment :=
       (mkApp2 (const ``decide_eq_true) p decidable)) .default }) none)
 
 /-- Whether an inductive's type is a declared proposition's: past its
-parameters, any indices, then `Prop`. A logical type's is `Type` right after
-its parameters; anything else is not admitted. -/
+parameters, any indices, then `Prop`. A logical type's is `Type` or `Type 1`
+right after its parameters; anything else is not admitted. -/
 private def isProposition (i : Inductive) : Except String Bool := do
   let rec past : Nat → Term → Except String Term
     | 0, t => pure t
@@ -180,7 +181,7 @@ private def isProposition (i : Inductive) : Except String Bool := do
     | .pi _ b => result b
     | t => t
   let rest ← past i.params i.type
-  if rest == .sort 1 then return false
+  if rest == .sort 1 || rest == .sort 2 then return false
   if result rest == .sort 0 then return true
   throw s!"{i.name} is neither a type without indices nor a proposition"
 
@@ -188,6 +189,38 @@ private def isProposition (i : Inductive) : Except String Bool := do
 private structure Admitted where
   env : Environment
   names : Names := {}
+
+/-! ### Function extensionality (`logic.funext`)
+
+Use Lean's theorem for ordinary maps and for maps from a small index to
+semantic records. Neither instance adds a new axiom. -/
+
+private def mapExtType (u : Nat) : Term :=
+  let eq := fun ty a b => Term.app (.app (.app (.constant "Eq" [u]) ty) a) b
+  .pi (.sort 1) (.pi (.sort u) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
+    (.pi (.pi (.bound 3) (eq (.bound 3) (.app (.bound 2) (.bound 0)) (.app (.bound 1) (.bound 0))))
+      (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1))))))
+
+def funextType : Term := mapExtType 1
+def semanticFunextType : Term := mapExtType 2
+
+private def Admitted.addMapExt (A : Admitted) (name : String) (u : Nat) : Except String Admitted := do
+  let ty ← expression A.names (mapExtType u)
+  let body := mkAppN (.const ``funext [level 1, level u])
+    #[.bvar 4, .lam `x (.bvar 4) (.bvar 4) .default, .bvar 2, .bvar 1, .bvar 0]
+  -- the binders' types, read off the admitted type
+  let rec lams : Expr → Nat → Expr → Expr
+    | .forallE n d b bi, k + 1, v => .lam n d (lams b k v) bi
+    | _, _, v => v
+  let value := lams ty 5 body
+  let decl := Declaration.thmDecl { name := declName name, levelParams := [], type := ty, value }
+  match A.env.addDeclCore 0 0 decl none with
+  | .ok env => return { env, names := { A.names with
+      known := A.names.known ++ [name], taken := A.names.taken ++ [name] } }
+  | .error _ => throw "the kernel's `funext` is not admitted"
+
+private def Admitted.start (initial : Environment) : Except String Admitted := do
+  (← ({ env := initial } : Admitted).addMapExt "funext" 1).addMapExt "semanticFunext" 2
 
 /-- Adds an inductive declaration, checked by Lean's kernel: its name, its
 constructors and `T.rec`, but of a reserved type only its name may be used. -/
@@ -256,7 +289,8 @@ private def admitted (initial : Environment) (inductives : List Inductive)
       unless definitions.any (·.name == d) do
         throw ("", s!"the logical types are not admitted: {i.name} follows no definition {d}")
   let env ← (withClassical initial).mapError fun e => ("", e)
-  let mut A ← add { env } none
+  let start ← (Admitted.start env).mapError fun e => ("", e)
+  let mut A ← add start none
   for d in definitions do
     A ← (A.addDefinition d).mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
     A ← add A (some d.name)

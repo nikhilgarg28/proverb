@@ -1,0 +1,135 @@
+//~ exit 42
+use foundation::logical::{trans, sym, List, head_or, head_cons};
+use std::mem::representation::{Encode, TotalDecode};
+use std::heap::{convert_at, Bytes, Grant, Slot, init, take, halves, whole, single, range};
+use std::alloc::{Allocator, System, Raw};
+use std::perm::{Heap, Abort};
+use foundation::mem::{FULL, HALF, Loc, size_of, align_of, layout_align, layout_size, is_pow2, layout_align_is_pow2};
+
+logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+logic fn initialized(s: Snap<Slot<u32>>, t: Snap<Slot<u32>>, e: @(s === t),
+    h: @(matches!(t, Slot::Init(_)))) -> @(matches!(s, Slot::Init(_)))
+{
+    rewrite s => t by e;
+    h
+}
+
+logic fn same_slot(s: Snap<Slot<u32>>, t: Snap<Slot<u32>>,
+    e: @(List::Cons(s, List::Nil) === List::Cons(t, List::Nil))) -> @(s === t)
+{
+    let same: @(head_or(List::Cons(s, List::Nil), s) === head_or(List::Cons(t, List::Nil), s)) = {
+        rewrite List::Cons(s, List::Nil) => List::Cons(t, List::Nil) by e;
+        _
+    };
+    rewrite head_or(List::Cons(s, List::Nil), s) => s by head_cons(s, List::Nil, s);
+    rewrite head_or(List::Cons(t, List::Nil), s) => t by head_cons(t, List::Nil, s);
+    _
+}
+
+fn read<a: Loc>(ptr: Ptr<u32>, g: &Grant<u32, a, HALF>) -> u32
+    needs(@(ptr.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+{
+    let value = g.get(ptr);
+    value
+}
+
+fn use_cell<a: Loc>(p: Ptr<u32>, g: Grant<u32, a, FULL>) -> (sum: u32, restored: Grant<u32, a, FULL>)
+    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+    gives(@(restored.slot() === g.slot()))
+{
+    let before = snap!(g);
+    let (l, r) = halves(g);
+    let left_ok = initialized(Grant::slot(snap!(l)), Grant::slot(before), _, _);
+    let right_ok = initialized(Grant::slot(snap!(r)), Grant::slot(before), _, _);
+    let x = read(p, &l) # (_, left_ok);
+    let y = read(p, &r) # (_, right_ok);
+    let original = snap!(r);
+    let run = range(r);
+    let row = snap!(run);
+    let forward: @(row.slots() === List::Cons(original.slot(), List::Nil)) = _;
+    let right = single(run);
+    let after = snap!(right);
+    let backward: @(List::Cons(after.slot(), List::Nil) === row.slots()) = _;
+    let same = same_slot(Grant::slot(after), Grant::slot(original), trans(backward, forward));
+    let old_r: @(original.slot() === before.slot()) = _;
+    let restored_r: @(after.slot() === before.slot()) = trans(same, old_r);
+    let old_l: @(l.slot() === before.slot()) = _;
+    let agree: @(after.slot() === l.slot()) = trans(restored_r, sym(old_l));
+    let grant = whole(right, l) # (agree);
+    let combined: @(grant.slot() === after.slot()) = _;
+    let restored: @(grant.slot() === before.slot()) = trans(combined, restored_r);
+    (x.wrapping_add(y), grant)
+}
+
+logic fn present<T: ?Discard>(slot: Snap<Slot<T>>, x: Snap<T>, at: @(slot === Slot::Init(x)))
+    -> @(matches!(slot, Slot::Init(_)))
+{
+    rewrite slot => Slot::Init(x) by at;
+    _
+}
+
+trait TestCell {
+    fn test_cell<a: Loc>(self, p: Ptr<Self>, g: Grant<Self, a, FULL>)
+        -> (answer: u32, returned: Grant<Self, a, FULL>)
+        needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
+        gives(@(returned.slot() === Slot::Uninit));
+}
+
+impl TestCell for u32 {
+    fn test_cell<a: Loc>(self, p: Ptr<Self>, g: Grant<Self, a, FULL>)
+        -> (answer: u32, returned: Grant<Self, a, FULL>)
+        needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
+        gives(@(returned.slot() === Slot::Uninit))
+    {
+        let addr: @(p.loc() === a) = _;
+        let width: @(layout_size<u32>() === layout_size<f32>()) = _;
+        let alignment: @(layout_align<u32>() === layout_align<f32>()) = _;
+        let bits = self;
+        let old = snap!(bits);
+        let full = init(p, g, bits);
+        let start = snap!(full);
+        let placed: @(start.slot() === Slot::Init(old)) = _;
+        let ready = present<u32>(Grant::slot(start), old, placed);
+        let (result, grant) = use_cell(p, full) # (_, ready);
+        let restored: @(grant.slot() === start.slot()) = _;
+        let basis: @(grant.slot() === Slot::Init(old)) = trans(restored, placed);
+        let legal = f32::accepts_all(u32::encoded(old));
+        let (q, v, converted) = convert_at<u32, u32, f32>(a, grant, p, old) # (addr, basis, legal, width, alignment);
+        let live = present<f32>(Grant::slot(snap!(converted)), v, _);
+        let (x, empty) = take(q, converted) # (_, live);
+        let back = empty.retype_empty<u32>() # (_, sym(width), sym(alignment));
+        let answer = if x.to_bits() == bits { result } else { 2 };
+        (answer, back)
+    }
+}
+
+fn exercise<T: TestCell + ?Discard>(x: T, a: Loc, n: Nat, block: Raw<a, n>, system: &mut System) -> u32
+    needs(@(n > 0), @(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
+        @(block.ticket.issuer() === System::id()))
+{
+    let Raw { ptr: raw, at, bytes, ticket, paired } = block;
+    let (g, rest) = bytes.into_grant<T>();
+    let p: Ptr<T> = raw.cast();
+    let cast: @(p.loc() === raw.loc()) = _;
+    let addr: @(p.loc() === a) = trans(cast, at);
+    let (answer, empty) = x.test_cell(p, g);
+    let returned = Bytes::from_grant(empty, rest);
+    system.free(Raw { ptr: raw, at, bytes: returned, ticket, paired: _ });
+    answer
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = System {};
+    let size = size_of<u32>();
+    let align = align_of<u32>();
+    if size == 0 { return 3; }
+    let ok = power(align, layout_align<u32>(), _, layout_align_is_pow2<u32>());
+    match system.alloc(size, align) {
+        Some((a, n, block, facts)) => exercise(21u32, a, n, block, &mut system),
+        None => 1,
+    }
+}

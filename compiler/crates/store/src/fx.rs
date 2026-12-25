@@ -44,9 +44,43 @@ impl Hasher for FxHasher {
         self.add(i as u64);
     }
     #[inline]
+    fn write_isize(&mut self, i: isize) {
+        self.add(i as u64);
+    }
+    /// A table picks a slot by the low bits, and a multiply carries nothing
+    /// down to them: a word's high half would not count. The high bits
+    /// depend on every bit, so they go low, as in rustc-hash 2.
+    #[inline]
     fn finish(&self) -> u64 {
-        self.hash
+        self.hash.rotate_left(26)
     }
 }
 
 pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terms::Node;
+    use std::collections::HashSet;
+    use std::hash::BuildHasher;
+
+    /// Nodes that differ in one operand only, as one function applied to
+    /// many arguments, spread over the low bits.
+    #[test]
+    fn each_operand_reaches_the_low_bits() {
+        let slot = |n: Node| BuildHasherDefault::<FxHasher>::default().hash_one(n) & 0xfff;
+        for operand in 0..3 {
+            let slots: HashSet<u64> = (0..4096)
+                .map(|i| {
+                    let mut ops = [7, 7, 7];
+                    ops[operand] = i;
+                    slot(Node { tag: 3, ops })
+                })
+                .collect();
+            // Random slots would be about 2,589 different ones. Without the
+            // rotation the second operand reaches 32.
+            assert!(slots.len() > 1000, "operand {operand}: {}", slots.len());
+        }
+    }
+}

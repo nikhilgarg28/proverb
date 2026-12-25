@@ -1,0 +1,40 @@
+//~ exit 42
+// The fifth push grows an already populated allocation. All five
+// elements own other allocations. No Global is supplied by the caller.
+use foundation::logical;
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<Box<u32>> = Vec::new();
+    v.push(Box::new(42u32));
+    v.push(Box::new(2u32));
+    v.push(Box::new(3u32));
+    v.push(Box::new(4u32));
+    v.push(Box::new(5u32));
+    let outer: Box<Vec<Box<u32>>> = Box::new(v);
+    drain(outer.into_inner())
+}
+
+trait ReadWord {
+    fn read_word(self) -> u32;
+}
+
+impl ReadWord for Box<u32> {
+    fn read_word(self) -> u32 { self.into_inner() }
+}
+
+fn drain<T: ReadWord + ?Discard>(boxes: Vec<T>) -> u32 {
+    let mut moved = boxes;
+    let mut last = 0u32;
+    loop {
+        if moved.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(moved)), _);
+            moved.deinit();
+            return last;
+        }
+        match moved.pop() {
+            Some(b) => { last = b.read_word(); }
+            None => {}
+        }
+    }
+}
