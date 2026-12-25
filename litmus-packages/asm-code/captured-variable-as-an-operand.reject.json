@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a block in a closure use a captured variable as an operand?",
+  "spec": [
+    "asm.input"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::add;\nfn f(y: u64) -> u64 {\n    let g = |x: u64| -> u64 { asm x86_64 [rax = x] { add(&mut rax, y); rax.get() } };\n    g(2)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`y` is captured by this closure, and no operand: give it to the block as an input"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

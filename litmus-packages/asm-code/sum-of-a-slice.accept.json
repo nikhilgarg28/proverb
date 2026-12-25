@@ -1,0 +1,27 @@
+{
+  "question": "On x86-64, does a loop over a slice prove each load in bounds from what its label asks for?",
+  "spec": [
+    "asm.mem.right",
+    "asm.mem.address",
+    "builtin.syntax",
+    "syntax.expr.builtin",
+    "types.ptr",
+    "mem.model",
+    "logic.hole.linear.facts",
+    "mem.no-local-ptr",
+    "asm.proof",
+    "asm.reg.facts",
+    "asm.label.facts",
+    "asm.jump"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, dec, jne, lea, mov};\nfn sum(xs: &[u64]) -> u64\n    needs(@(0 < xs.len()))\n{\n    asm x86_64 [rdi = xs.ptr(), rcx = xs.len() as u64] {\n        mov(&mut rax, 0);\n        let mut i: Nat = 0;\n    'next: needs(@(rdi === Set(xs.ptr().addr() + 8 * i)), @(matches!(rax, Set(_))),\n                 @(matches!(rcx, Set(_))), @(rcx.get() + i === xs.len()), @(i < xs.len()))\n        add(&mut rax, rdi.mem(&xs[i]));\n        lea(&mut rdi, rdi.at(8));\n        dec(&mut rcx);\n        i = i + 1;\n        jne('next);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

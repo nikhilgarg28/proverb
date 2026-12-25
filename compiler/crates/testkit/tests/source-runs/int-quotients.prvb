@@ -1,0 +1,42 @@
+//~ exit 42
+//! `/` and `%` on `Int`, which a subtraction in a proof gives, by a positive
+//! numeral (`logic.hole.linear.facts`): the remainder is within the divisor
+//! and the dividend is the quotient's multiple and the remainder.
+
+/// The last whole block of eight before `n`.
+fn before(n: u64) -> (r: u64) needs(@(0 < n)) gives(@(r === (n - 1) / 8), @(r * 8 < n)) {
+    prove!((n - 1) % 8 < 8);
+    prove!((n - 1) / 8 * 8 <= n - 1);
+    (n - 1) / 8
+}
+
+/// Two addresses with aligned distance and base.
+fn aligned(at: u64, base: u64) -> u64 needs(@(base <= at), @((at - base) % 8 === 0), @(base % 8 === 0)) {
+    prove!(at % 8 === 0);
+    at / 8
+}
+
+/// A distance and the difference that it is.
+fn distance(from: u64, to: u64, d: u64) -> u64 needs(@(to === from + d)) {
+    prove!(d % 16 === (to - from) % 16);
+    d % 16
+}
+
+/// Rounding toward zero, on both sides of it.
+fn signed(x: i64) -> (r: i64) gives(@(-8 < r), @(r < 8)) {
+    x % 8
+}
+
+fn tenth(x: i64) -> (r: i64) needs(@(100 <= x)) gives(@(10 <= r), @(r * 10 < x + 10)) {
+    x / 10
+}
+
+logic fn whole(z: Int) -> @(z === z / 8 * 8 + z % 8) { _ }
+
+fn main() -> u32 {
+    if before(17) == 2 && aligned(48, 16) == 6 && distance(5, 40, 35) == 3 && signed(-13) == -5 && tenth(123) == 12 {
+        42
+    } else {
+        0
+    }
+}

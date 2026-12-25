@@ -1,5 +1,6 @@
 mod callbacks;
 use crate::{build_options::Options, timings::Timings};
+use proverb_core::generics::instances::{self, Instances};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
 use std::path::{Path, PathBuf};
 
@@ -641,7 +642,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
-    growth: proverb_core::generics::chapter13::GrowthSession,
+    instances: Instances,
     // TypedDecl owns its local terms. The cache rechecks the target
     // context, numbered namespace and dependencies even after a reset.
     pub(super) bodies: crate::cache::SessionBodies,
@@ -653,13 +654,15 @@ pub struct FrontendSession {
 /// resulting program only after the complete frontend succeeds. If a
 /// later target fails while this one is pending, the empty slot forces
 /// a fresh store (and invalidates the old session through its lineage).
+/// Without a session, `batch` holds the instances that the targets loaded
+/// before this one need.
 pub fn load_in(
     options: &Options,
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
     mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
-    sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
+    batch: Option<&mut Instances>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -967,9 +970,13 @@ pub fn load_in(
         Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
     };
     let mut fresh = None;
-    let (terms, mut replay, growth_session) = match session {
-        Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration), Some(&mut s.growth)),
-        None => (&mut fresh, None, None),
+    let (terms, mut replay, instances) = match session {
+        Some((_, s)) => (
+            &mut s.terms,
+            Some(&mut s.elaboration),
+            Some(&mut s.instances),
+        ),
+        None => (&mut fresh, None, batch),
     };
     let st = terms.get_or_insert_with(|| {
         library
@@ -1091,34 +1098,36 @@ pub fn load_in(
             "fresh": cache.early(), "environment_reused": cache.environment_reused()
         }));
     }
-    // The language rejects unbounded instantiation even for an
-    // unreachable function or a profile using shared bodies.
-    let tracked = growth_session.is_some() || sibling.is_some();
-    let (growth, reused) = timings.measure("generic-growth", || match (growth_session, sibling) {
-        (Some(session), peer) => session.check_with(&program, peer),
-        (None, Some(batch)) => batch.check(&program),
-        (None, None) => (
-            proverb_core::generics::chapter13::growing_call(&program),
-            false,
-        ),
+    // The language rejects a program that needs a function at endless
+    // types, even if nothing calls it or a profile shares its body.
+    let followed = match &library {
+        Some(_) => instances::Library::Checked,
+        None => instances::Library::Follow,
+    };
+    let tracked = instances.is_some();
+    let found = timings.measure("generic-growth", || match instances {
+        Some(kept) => kept.check(&program, followed),
+        None => Instances::default().check(&program, followed),
     });
     if tracked {
+        let reused = found.kept && found.followed == 0;
         timings.reuse(
             "finite-instantiation",
             usize::from(reused),
             usize::from(!reused),
         );
     }
-    if reused
+    if found.kept
         && options.verify_incremental
         && timings.measure("verify-growth", || {
-            proverb_core::generics::chapter13::growing_call(&program).is_some()
+            let fresh = Instances::default().check(&program, followed);
+            fresh.too_deep.is_some()
         })
     {
         return Err(Failure::mismatch("generic growth"));
     }
-    if let Some(growth) = growth {
-        let (file, d) = proverb_elab::diagnostics::growth(growth, &origins, &resolved)?;
+    if let Some(found) = &found.too_deep {
+        let (file, d) = proverb_elab::diagnostics::too_deep(found, &origins, &resolved)?;
         report_source(&resolved, file as usize, &d, options.json);
         return Err(Failure::reported());
     }

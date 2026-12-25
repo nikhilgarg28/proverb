@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, is a fact about a logical variable lost after a block that assigns it?",
+  "spec": [
+    "asm.block",
+    "asm.proof"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() {\n    let mut i: Nat = 0;\n    asm x86_64 { i = i + 1; }\n    prove!(i === 0);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,6 +1,9 @@
 //! Source regression tests use the installed prefix just like the driver.
+use proverb_core::chapter13::Program;
+use proverb_core::generics::instances::{Instances, Library};
 use proverb_erase::chapter13::Checked13;
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+use proverb_store::terms::Store;
 use proverb_target::Target;
 
 pub fn with_program<R>(
@@ -69,7 +72,7 @@ fn with_resolved<I, R>(
         inspect(checked, main, info)
     })
     .map_err(|e| match e {
-        Rejection::Growth(d) => match *d {
+        Rejection::Instances(d) => match *d {
             Ok((_, d)) => d.message,
             Err(e) => e.message,
         },
@@ -78,8 +81,27 @@ fn with_resolved<I, R>(
     })
 }
 
+/// The Core program of a single-file source program, std before it, in its
+/// store: elaborated, but not checked.
+pub fn elaborated(source: &str, target: Target) -> Result<(Store, Program), String> {
+    let prefix = proverb_sysroot::prefix(target);
+    let sources = PackageSource::from_example(source);
+    let parsed = parse_all(&sources, 1);
+    let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
+    if resolved.errors() != 0 {
+        return Err(resolved.render());
+    }
+    let typed = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    if typed.errors() != 0 {
+        return Err(typed.render(&resolved));
+    }
+    let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}"))?;
+    let (store, program, _) = elaborate(&lib, &resolved, typed, 1).map_err(|e| e.why)?;
+    Ok((store, program))
+}
+
 pub(crate) enum Rejection {
-    Growth(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
+    Instances(Box<Result<(u32, proverb_syntax::Diagnostic), proverb_elab::diagnostics::Failure>>),
     Elaboration(Box<proverb_elab::from_source::Stop>),
     Core(
         Box<proverb_core::chapter13::error::CoreError>,
@@ -104,17 +126,8 @@ pub(crate) fn verify<R>(
         .and_then(|item| typed.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(resolved, &typed.sigs, id));
     let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
-    let mut store = lib.new_store();
-    let (mut program, origins) = proverb_elab::from_source::chapter13_program_parallel(
-        &mut store,
-        resolved,
-        typed,
-        &lib.env,
-        &lib.program,
-        workers.into(),
-        None,
-    )
-    .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
+    let (mut store, mut program, origins) = elaborate(&lib, resolved, typed, workers)
+        .map_err(|e| Rejection::Elaboration(Box::new(e)))?;
     // When `main` takes roots, the host calls an entry that has `start`
     // grant them (RFC 0080 D7), as the driver adds it; it is checked with
     // the rest, and `host_root` names it.
@@ -132,9 +145,10 @@ pub(crate) fn verify<R>(
         program.fns.push((entry.clone(), sig));
         program.bodies.push((entry, body));
     }
-    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&program) {
-        return Err(Rejection::Growth(Box::new(
-            proverb_elab::diagnostics::growth(growth, &origins, resolved),
+    let instances = Instances::default().check(&program, Library::Checked);
+    if let Some(found) = instances.too_deep {
+        return Err(Rejection::Instances(Box::new(
+            proverb_elab::diagnostics::too_deep(&found, &origins, resolved),
         )));
     }
     let checked = Checked13::filling_parallel(
@@ -146,6 +160,28 @@ pub(crate) fn verify<R>(
     )
     .map_err(|e| Rejection::Core(Box::new(e), origins))?;
     Ok(inspect(checked))
+}
+
+fn elaborate(
+    lib: &proverb_sysroot::Library,
+    resolved: &proverb_resolve::Resolved,
+    typed: proverb_types::Checked,
+    workers: usize,
+) -> Result<
+    (Store, Program, Vec<proverb_elab::from_typed::FnOrigins>),
+    proverb_elab::from_source::Stop,
+> {
+    let mut store = lib.new_store();
+    let (program, origins) = proverb_elab::from_source::chapter13_program_parallel(
+        &mut store,
+        resolved,
+        typed,
+        &lib.env,
+        &lib.program,
+        workers.into(),
+        None,
+    )?;
+    Ok((store, program, origins))
 }
 
 /// The function the host calls for `main` (a Core name): the host entry

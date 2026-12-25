@@ -417,6 +417,29 @@ fn a_loop_to_a_computed_end_indexes_a_slice() {
 }
 
 #[test]
+fn a_flag_known_by_another_name_decides_what_it_means() {
+    assert_source_returns_42(include_str!("source-runs/flag-through-a-result.prvb"));
+}
+
+/// The flag's other value says nothing, and neither does another flag.
+#[test]
+fn a_flag_known_by_another_name_decides_nothing_else() {
+    const FNS: &str = "fn dec(x: u32) -> (r: u32, q: bool) needs(@(0 < x)) \
+        gives(@(r + 1 === x), @(!q ==> r !== 0)) { (x - 1, x == 1) }\n\
+        fn same(b: bool) -> (r: bool) gives(@(r === b)) { b }\n";
+    for body in [
+        "let (r, q) = dec(n); if same(q) { prove!(0 < r); }",
+        "let (r, q) = dec(n); if same(q) { return; } prove!(q === true);",
+        "let (r, q) = dec(n); if same(c) { return; } prove!(0 < r);",
+    ] {
+        let source = format!("{FNS}fn f(n: u32, c: bool) needs(@(0 < n)) {{ {body} }}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{body}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn a_tuple_type_names_a_local() {
     assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
 }
@@ -477,6 +500,31 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) } \
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
+}
+
+#[test]
+fn a_quotient_of_a_difference_has_the_facts_of_one() {
+    assert_source_returns_42(include_str!("source-runs/int-quotients.prvb"));
+}
+
+/// `/` on `Int` rounds toward zero, so a remainder can be negative. Nothing
+/// is known of one by a divisor that is no positive numeral.
+#[test]
+fn a_quotient_of_an_int_has_no_other_facts() {
+    for source in [
+        "logic fn f(z: Int) -> @(0 <= z % 8) { _ }",
+        "logic fn f(z: Int) -> @(z / 8 * 8 <= z) { _ }",
+        "logic fn f(z: Int, h: @(-7 === z)) -> @(z / 2 === -4) { _ }",
+        "logic fn f(z: Int, m: Int) -> @(z % m < m) { _ }",
+        "logic fn f(z: Int) -> @(z % 0 < 1) { _ }",
+        "logic fn f(z: Int) -> @(z % -8 < 8) { _ }",
+        "fn f(n: u64) needs(@(0 < n)) { prove!((n - 1) % 8 < 7); }",
+        "fn f(a: u64, b: u64) needs(@(b <= a), @((a - b) % 8 === 0)) { prove!(a % 8 === 0); }",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
 }
 
 /// `rem_once` agrees with `%` below twice the divisor, on every unsigned

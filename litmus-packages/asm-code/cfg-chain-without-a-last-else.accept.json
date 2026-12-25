@@ -1,0 +1,13 @@
+{
+  "question": "May the last branch of a chain over `cfg!` give the value, where the chain has no last `else`?",
+  "spec": [
+    "cfg.helpers"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: u32) -> u32 {\n    if cfg!(false) { missing() } else if cfg!(true) { x }\n}\n"
+  }
+}

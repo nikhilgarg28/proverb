@@ -321,7 +321,7 @@ impl Build<'_> {
     }
     /// The types that the payloads of an enum are built from, from the last
     /// variant to the first, each once.
-    fn enum_types(&mut self, variants: &[Vec<Id>]) -> Result<EnumTypes> {
+    pub fn enum_types(&mut self, variants: Vec<Vec<Id>>) -> Result<EnumTypes> {
         let (never, family) = self.no_variant();
         let mut rest = vec![self.call("PSigma", &[0, 1], [never, family])];
         let mut parts = Vec::with_capacity(variants.len());
@@ -335,27 +335,30 @@ impl Build<'_> {
         }
         parts.reverse();
         rest.reverse();
-        Ok(EnumTypes { parts, rest })
+        Ok(EnumTypes {
+            variants,
+            parts,
+            rest,
+        })
     }
-    pub fn enum_payload_type(&mut self, variants: &[Vec<Id>]) -> Result<Id> {
-        Ok(self.enum_types(variants)?.rest[0])
-    }
+    /// The payload of variant `index` made of `values`.
     pub fn enum_payload_value(
         &mut self,
-        variants: &[Vec<Id>],
+        types: &EnumTypes,
         index: usize,
         values: &[Id],
     ) -> Result<Id> {
-        let fields = variants.get(index).ok_or("enum model: unknown variant")?;
-        let types = self.enum_types(variants)?;
+        let fields = (types.variants.get(index)).ok_or("enum model: unknown variant")?;
         let (bool_, unit_type) = (self.c("Bool", &[]), self.c("PUnit", &[1]));
         let families = self.families(fields, unit_type)?;
         let unit = self.c("PUnit.unit", &[1]);
         let mut value = self.product_value(fields, &families, values, unit)?;
-        let mut tag = self.c("Bool.false", &[]);
+        // a pair for each variant up to this one
+        let mk = self.call("PSigma.mk", &[1, 1], [bool_]);
+        let (mut tag, before) = (self.c("Bool.false", &[]), self.c("Bool.true", &[]));
         for &(_, tags) in types.parts[..=index].iter().rev() {
-            value = self.call("PSigma.mk", &[1, 1], [bool_, tags, tag, value]);
-            tag = self.c("Bool.true", &[]);
+            value = self.apps(mk, [tags, tag, value]);
+            tag = before;
         }
         Ok(value)
     }
@@ -391,22 +394,16 @@ impl Build<'_> {
     /// case's by the eta rules of pairs and of the unit.
     pub fn enum_cases(
         &mut self,
-        variants: &[Vec<Id>],
+        types: &EnumTypes,
         family: Id,
         level: u32,
         arms: &[Id],
         value: Id,
     ) -> Result<Id> {
-        if variants.len() != arms.len() {
+        if types.variants.len() != arms.len() {
             return Err("enum cases: the arms and the variants differ in number".into());
         }
-        let types = self.enum_types(variants)?;
-        let cases = Cases {
-            variants,
-            types,
-            arms,
-            level,
-        };
+        let cases = Cases { types, arms, level };
         self.enum_cases_from(&cases, 0, family, value)
     }
 
@@ -415,7 +412,7 @@ impl Build<'_> {
     /// `cases` holds was built outside those `n` binders.
     fn enum_cases_from(&mut self, cases: &Cases, n: usize, family: Id, value: Id) -> Result<Id> {
         let level = cases.level;
-        let Some(fields) = cases.variants.get(n) else {
+        let Some(fields) = cases.types.variants.get(n) else {
             let goal = self.st.app(family, value);
             let (never, none) = self.no_variant();
             let absurd = self.call("PSigma.fst", &[0, 1], [never, none, value]);
@@ -460,7 +457,9 @@ impl Build<'_> {
 
 /// What the nested pairs of an enum's payload are made of
 /// ([`Build::enum_types`]).
-struct EnumTypes {
+pub struct EnumTypes {
+    /// The types of each variant's fields.
+    variants: Vec<Vec<Id>>,
     /// For each variant, the product of its fields, and the family that
     /// takes a tag to that product or to `rest` after the variant.
     parts: Vec<(Id, Id)>,
@@ -469,11 +468,17 @@ struct EnumTypes {
     rest: Vec<Id>,
 }
 
+impl EnumTypes {
+    /// The type of the enum's payloads.
+    pub fn payload(&self) -> Id {
+        self.rest[0]
+    }
+}
+
 /// The parts of a case analysis that stay the same from one variant to the
 /// next ([`Build::enum_cases`]).
 struct Cases<'a> {
-    variants: &'a [Vec<Id>],
-    types: EnumTypes,
+    types: &'a EnumTypes,
     arms: &'a [Id],
     level: u32,
 }

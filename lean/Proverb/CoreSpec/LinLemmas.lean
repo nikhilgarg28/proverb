@@ -615,6 +615,34 @@ theorem mul_neg_r (k : Nat) (a : Int) : intNeg (intMul a (Int.ofNat k)) = Nat.mu
   | ofNat n => exact Eq.refl _
   | negSucc n => exact (negOfNat_neg _).trans (mul_comm' _ _)
 
+/-- `0 / k` is `0`, also for `k = 0`. -/
+theorem zero_div' (k : Nat) : natDiv 0 k = 0 := le_antisymm' _ _ (div_le 0 k) (zero_le' _)
+
+theorem zero_mod' (k : Nat) : natMod 0 k = 0 := le_antisymm' _ _ (mod_le 0 k) (zero_le' _)
+
+/-- `a / k` for a natural `k`: rounding toward zero, it divides each part
+of `a`. -/
+theorem tdiv_pos (k : Nat) (a : Int) : intPos (intTdiv' a (Int.ofNat k)) = natDiv (intPos a) k := by
+  cases a with
+  | ofNat n => exact Eq.refl _
+  | negSucc n => exact (negOfNat_pos _).trans (zero_div' k).symm
+
+theorem tdiv_neg (k : Nat) (a : Int) : intNeg (intTdiv' a (Int.ofNat k)) = natDiv (intNeg a) k := by
+  cases a with
+  | ofNat n => exact (zero_div' k).symm
+  | negSucc n => exact negOfNat_neg _
+
+/-- `a % k` for a natural `k`, the remainder of each part of `a`. -/
+theorem tmod_pos (k : Nat) (a : Int) : intPos (intTmod' a (Int.ofNat k)) = natMod (intPos a) k := by
+  cases a with
+  | ofNat n => exact Eq.refl _
+  | negSucc n => exact (negOfNat_pos _).trans (zero_mod' k).symm
+
+theorem tmod_neg (k : Nat) (a : Int) : intNeg (intTmod' a (Int.ofNat k)) = natMod (intNeg a) k := by
+  cases a with
+  | ofNat n => exact (zero_mod' k).symm
+  | negSucc n => exact negOfNat_neg _
+
 /-- A signed integer's bound (`core.ty.int`): its magnitude, `n` for both
 `ofNat n` and `negSucc n`, at most `k`. -/
 theorem mag_pos (x : Int) (k : Nat)
@@ -642,8 +670,9 @@ theorem mag_neg (x : Int) (k : Nat)
   "Lin.pn_lt", pn_lt; "Lin.eq_pn", eq_pn; "Lin.pn_eq", pn_eq; "Lin.not_le_pn", not_le_pn;
   "Lin.not_lt_pn", not_lt_pn; "Lin.ne_pn", ne_pn; "Lin.subNatNat_pn", subNatNat_pn; "Lin.add_pn", add_pn;
   "Lin.sub_pn", sub_pn; "Lin.negate_pos", negate_pos; "Lin.negate_neg", negate_neg; "Lin.mul_pos", mul_pos;
-  "Lin.mul_neg", mul_neg; "Lin.mul_pos_r", mul_pos_r; "Lin.mul_neg_r", mul_neg_r; "Lin.mag_pos", mag_pos;
-  "Lin.mag_neg", mag_neg]
+  "Lin.mul_neg", mul_neg; "Lin.mul_pos_r", mul_pos_r; "Lin.mul_neg_r", mul_neg_r;
+  "Lin.tdiv_pos", tdiv_pos; "Lin.tdiv_neg", tdiv_neg; "Lin.tmod_pos", tmod_pos; "Lin.tmod_neg", tmod_neg;
+  "Lin.mag_pos", mag_pos; "Lin.mag_neg", mag_neg]
 
 /-- The exported definitions and lemmas, each after the constants it uses. -/
 def definitions : List ProofKernel.Definition := Exported.parse exported

@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a way into a label leave a kept binding that no longer speaks of what the register holds?",
+  "spec": [
+    "asm.label.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{dec, jne, mov};\nfn f(n: u64) -> u64 {\n    asm x86_64 [rax = 0, rcx = n] {\n        let mut nought: @(rax === Set(0)) = _;\n    'a: needs(@(matches!(rcx, Set(_))))\n        nought = _;\n        mov(&mut rax, 7);\n        dec(&mut rcx);\n        jne('a);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`nought` is a proof about what `rax` held before: assign it again before this jump"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

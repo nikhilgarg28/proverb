@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, does a float go into a vector register and come back?",
+  "spec": [
+    "asm.input",
+    "asm.reg.read"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn same(x: f64) -> (r: f64)\n    gives(@(r === x))\n{\n    asm x86_64 [xmm3 = x] { xmm3.f64() }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

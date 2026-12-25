@@ -1,0 +1,16 @@
+{
+  "question": "On x86-64, may a register that holds a number be read as a `bool` where it is proved to be 0 or 1?",
+  "spec": [
+    "asm.reg.read"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn truth(x: u8) -> bool\n    needs(@(x < 2))\n{\n    asm x86_64 [rax = x as u64] { rax.bool() }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

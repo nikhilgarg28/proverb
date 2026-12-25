@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, is a way into a label refused where what it asks for does not hold?",
+  "spec": [
+    "asm.label.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, dec, jmp, jne};\nfn twice_less_two(n: u64) -> (r: u64)\n    needs(@(0 < n), @(n < 1000000))\n    gives(@(r + 2 === 2 * n))\n{\n    asm x86_64 [rax = 0, rcx = n] {\n        jmp('test);\n    'top: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(0 < rcx.get()),\n                @(rax.get() + 2 * rcx.get() + 2 === 2 * n))\n        add(&mut rax, 3);\n    'test: needs(@(matches!(rax, Set(_))), @(matches!(rcx, Set(_))), @(0 < rcx.get()),\n                 @(rax.get() + 2 * rcx.get() === 2 * n))\n        dec(&mut rcx);\n        jne('top);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
