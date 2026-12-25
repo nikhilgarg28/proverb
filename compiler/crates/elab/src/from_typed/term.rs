@@ -427,6 +427,15 @@ pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Optio
     Some(out)
 }
 
+/// `t` with each current value written as that of its place, whichever read
+/// of the place it is.
+pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
+    let reads: Vec<(u32, Tm)> = (t.holes(st).into_iter())
+        .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
+        .collect();
+    t.fill(st, &reads)
+}
+
 /// `t` occurs in `u`, where [`abstract_term`] would replace it.
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
