@@ -104,7 +104,7 @@ pub(super) fn elsewhere(t: &TmTree) -> TmTree {
 /// Whether an equation in `t` is decided by an implementation, or a call by
 /// the decider that its fn's proof states: what only a mark tells.
 pub(super) fn has_evidence(t: &TmTree) -> bool {
-    super::holes::constants(t).contains(BY)
+    t.constants().contains(BY)
 }
 
 fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
@@ -225,11 +225,12 @@ pub(super) fn decider_name(path: &str) -> String {
     format!("{path}.decide")
 }
 
-/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`.
+/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`, and
+/// a proof in the signature of `f` as `f`.
 pub(super) fn shown(path: &str) -> String {
     match path.strip_suffix(".decide") {
         Some(f) => format!("decide!({f}(..))"),
-        None => path.to_string(),
+        None => super::holes::signature_of(path).to_string(),
     }
 }
 

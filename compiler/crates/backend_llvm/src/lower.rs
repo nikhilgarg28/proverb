@@ -1,7 +1,7 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::abi::{Abi, Pass, scalar};
+use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
     native_layout::{Layout, align},
@@ -32,26 +32,6 @@ struct Lower<'a> {
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
 }
-/// An aggregate value is an address. Preserve the pointer type through a
-/// move when the complete storage is one scalar, even inside nested wrappers.
-/// Leave padded values, slices and multi-field records to memmove.
-fn wrapped_scalar(p: &Program, layouts: &[Layout], mut ty: TypeId) -> Option<String> {
-    while let Type::Struct(id) = p.types[ty.0] {
-        let layout = &layouts[ty.0];
-        let mut fields = p.structs[id]
-            .fields
-            .iter()
-            .zip(&layout.fields)
-            .filter(|(field, _)| layouts[field.ty.0].size != 0);
-        let (field, offset) = fields.next()?;
-        if *offset != 0 || fields.next().is_some() || layouts[field.ty.0].size != layout.size {
-            return None;
-        }
-        ty = field.ty;
-    }
-    scalar(p, ty)
-}
-
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -120,6 +100,15 @@ impl Lower<'_> {
             },
         }
     }
+    /// The length of the slice whose address and length are at `p`.
+    fn length(&mut self, p: &str, slice: TypeId) -> String {
+        let at = self.offset(p, 8);
+        let range = match length_end(self.p, self.layouts, slice) {
+            Some(end) => format!(", !range !{{i64 0, i64 {end}}}"),
+            None => String::new(),
+        };
+        self.expr(format!("load i64, ptr {at}, align 1{range}"))
+    }
     fn store(&mut self, p: &str, v: &Val) {
         let size = self.layouts[v.ty.0].size;
         if size == 0 {
@@ -127,10 +116,26 @@ impl Lower<'_> {
         }
         if let Some(s) = scalar(self.p, v.ty) {
             self.ins(format!("store {s} {}, ptr {p}, align 1", v.v));
-        } else if let Some(s) = wrapped_scalar(self.p, self.layouts, v.ty) {
-            // Load before storing so overlapping source and destination work.
-            let x = self.expr(format!("load {s}, ptr {}, align 1", v.v));
-            self.ins(format!("store {s} {x}, ptr {p}, align 1"));
+        } else if let Pass::Words(words) = small(self.p, self.layouts, v.ty) {
+            // Move the pieces that calls move, so that no copy cuts a pointer
+            // in half. Load them all before storing any, since the source and
+            // the destination may overlap.
+            let mut moves = vec![];
+            for Word { at, ty, pieces } in &words {
+                let whole = [(0, ty.clone())];
+                let parts = pieces
+                    .iter()
+                    .map(|(start, n)| (*start, format!("i{}", n * 8)));
+                for (start, ty) in whole.into_iter().filter(|_| pieces.is_empty()).chain(parts) {
+                    let from = self.offset(&v.v, at + start);
+                    let x = self.expr(format!("load {ty}, ptr {from}, align 1"));
+                    moves.push((at + start, ty, x));
+                }
+            }
+            for (at, ty, x) in moves {
+                let to = self.offset(p, at);
+                self.ins(format!("store {ty} {x}, ptr {to}, align 1"));
+            }
         } else {
             self.ins(format!(
                 "call void @llvm.memmove.p0.p0.i64(ptr {p}, ptr {}, i64 {size}, i1 false)",
@@ -347,6 +352,44 @@ impl Lower<'_> {
             })
             .collect()
     }
+    /// The words of a small value, each read whole. Every byte that means
+    /// nothing is zero or left unwritten, never part of a `poison` number,
+    /// which would spoil the rest of its word: a new value starts as zeros, and
+    /// what is stored in it is what core proved.
+    fn words(&mut self, v: &Val, words: &[Word]) -> Vec<String> {
+        let mut read = vec![];
+        for Word { at, ty, pieces } in words {
+            if pieces.is_empty() {
+                let from = self.offset(&v.v, *at);
+                read.push(self.expr(format!("load {ty}, ptr {from}, align 1")));
+                continue;
+            }
+            let mut word = String::from("0");
+            for (start, size) in pieces {
+                let from = self.offset(&v.v, at + start);
+                let piece = self.expr(format!("load i{}, ptr {from}, align 1", size * 8));
+                let piece = self.expr(format!("zext i{} {piece} to {ty}", size * 8));
+                let piece = self.expr(format!("shl {ty} {piece}, {}", start * 8));
+                word = self.expr(format!("or {ty} {word}, {piece}"));
+            }
+            read.push(word);
+        }
+        read
+    }
+    fn store_words(&mut self, to: &str, words: &[Word], values: &[String]) {
+        for (Word { at, ty, pieces }, v) in words.iter().zip(values) {
+            if pieces.is_empty() {
+                let to = self.offset(to, *at);
+                self.ins(format!("store {ty} {v}, ptr {to}, align 8"));
+            }
+            for (start, size) in pieces {
+                let to = self.offset(to, at + start);
+                let piece = self.expr(format!("lshr {ty} {v}, {}", start * 8));
+                let piece = self.expr(format!("trunc {ty} {piece} to i{}", size * 8));
+                self.ins(format!("store i{} {piece}, ptr {to}, align 1", size * 8));
+            }
+        }
+    }
     fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
@@ -362,11 +405,11 @@ impl Lower<'_> {
                     self.store(&ptr, v);
                     args.push(ptr);
                 }
-                Pass::Slice => {
+                Pass::Slice(_) => {
                     args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
-                    let len = self.offset(&v.v, 8);
-                    args.push(self.expr(format!("load i32, ptr {len}, align 1")));
+                    args.push(self.length(&v.v, v.ty));
                 }
+                Pass::Words(words) => args.extend(self.words(v, words)),
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -377,13 +420,26 @@ impl Lower<'_> {
             .map(|(t, v)| format!("{t} {v}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let call = format!("call {} {name}({args})", abi.ret());
+        let call = format!("call {}{} {name}({args})", abi.convention(), abi.ret());
         let v = if abi.ret() == "void" {
             self.ins(call);
             out.unwrap_or_else(|| "null".into())
         } else {
             let returned = self.expr(call);
-            if let Pass::Chunks(n) = abi.result {
+            if let Pass::Words(words) = &abi.result {
+                let ptr = self.stack(result);
+                let values = match &words[..] {
+                    [_] => vec![returned],
+                    _ => (0..words.len())
+                        .map(|i| {
+                            let all = together(words);
+                            self.expr(format!("extractvalue {all} {returned}, {i}"))
+                        })
+                        .collect(),
+                };
+                self.store_words(&ptr, words, &values);
+                ptr
+            } else if let Pass::Chunks(n) = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -409,6 +465,22 @@ impl Lower<'_> {
                 self.ins("ret void");
             }
             Pass::Scalar(t) => self.ins(format!("ret {t} {}", v.v)),
+            Pass::Words(words) => {
+                let values = self.words(&v, &words);
+                let all = together(&words);
+                let result = match &values[..] {
+                    [value] => value.clone(),
+                    _ => {
+                        let mut result = String::from("poison");
+                        for (i, (Word { ty, .. }, v)) in words.iter().zip(&values).enumerate() {
+                            result =
+                                self.expr(format!("insertvalue {all} {result}, {ty} {v}, {i}"));
+                        }
+                        result
+                    }
+                };
+                self.ins(format!("ret {all} {result}"));
+            }
             Pass::Chunks(n) => {
                 let chunks = self.chunks(&v, n);
                 if n == 1 {
@@ -425,7 +497,7 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) | Pass::Slice => unreachable!(),
+            Pass::Stack(_) | Pass::Slice(_) => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -854,29 +926,20 @@ impl Lower<'_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let n = self.expr(format!("sub i64 {b}, {a}"));
-                let n = self.expr(format!("trunc i64 {n} to i32"));
                 let ptr = self.stack(expected);
                 self.ins(format!("store ptr {base}, ptr {ptr}, align 8"));
                 let len = self.offset(&ptr, 8);
-                self.ins(format!("store i32 {n}, ptr {len}, align 4"));
+                self.ins(format!("store i64 {n}, ptr {len}, align 8"));
                 Val {
                     ty: expected,
                     v: ptr,
                 }
             }
-            Value::Len(p, bits) => {
+            Value::Len(p, _) => {
                 let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
-                    Type::Slice(_) => {
-                        let p = self.offset(&address, 8);
-                        let len = self.expr(format!("load i32, ptr {p}, align 4"));
-                        if *bits == 64 {
-                            self.expr(format!("zext i32 {len} to i64"))
-                        } else {
-                            len
-                        }
-                    }
+                    Type::Slice(_) => self.length(&address, ty),
                     _ => unreachable!(),
                 };
                 Val { ty: expected, v }
@@ -1111,13 +1174,13 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                let place = if matches!(pass, Pass::Slice) {
+                let place = if matches!(pass, Pass::Slice(_)) {
                     // The descriptor's address stays in this function: erasure
                     // returns a slice, and what is around one, by value.
                     self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
                     let len = self.offset(&ptr, 8);
                     next += 1;
-                    self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
+                    self.ins(format!("store i64 %a{next}, ptr {len}, align 8"));
                     ptr
                 } else {
                     format!("%a{next}")
@@ -1125,7 +1188,7 @@ impl Lower<'_> {
                 if self.readable
                     && let Type::Slice(element) = self.p.types[ty.0]
                 {
-                    self.readable(&place, element);
+                    self.readable(&place, ty, element);
                 }
                 self.locals[a.local.0] = place;
                 next += 1;
@@ -1142,6 +1205,13 @@ impl Lower<'_> {
                     );
                     next += 1;
                 }
+                Pass::Words(words) => {
+                    let values: Vec<_> = (next..next + words.len())
+                        .map(|i| format!("%a{i}"))
+                        .collect();
+                    self.store_words(&ptr, &words, &values);
+                    next += words.len();
+                }
                 Pass::Chunks(n) => {
                     for i in 0..n {
                         let p = self.offset(&ptr, i as u32 * 8);
@@ -1149,7 +1219,7 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void | Pass::Slice => unreachable!(),
+                Pass::Void | Pass::Slice(_) => unreachable!(),
             }
         }
     }
@@ -1160,15 +1230,13 @@ impl Lower<'_> {
     /// has no use for it, and once inlined into the loop of its caller it
     /// would repeat the statement in every iteration. LLVM takes that for a
     /// write, and does not vectorize a loop that writes and can stop early.
-    fn readable(&mut self, slice: &str, element: TypeId) {
+    fn readable(&mut self, slice: &str, ty: TypeId, element: TypeId) {
         let size = self.layouts[element.0].size;
         if size == 0 {
             return;
         }
         let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
-        let len = self.offset(slice, 8);
-        let len = self.expr(format!("load i32, ptr {len}, align 4"));
-        let len = self.expr(format!("zext i32 {len} to i64"));
+        let len = self.length(slice, ty);
         let bytes = self.expr(format!("mul nuw nsw i64 {len}, {size}"));
         self.ins(format!(
             "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr {elements}, i64 {bytes}) ]"
@@ -1184,7 +1252,8 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {}{} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
+            self.abi.convention(),
             self.abi.ret(),
             self.allocas,
             self.body
@@ -1321,62 +1390,4 @@ pub(crate) fn function(
         text.push_str(&l.finish(&name, linkage));
     }
     Ok(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proverb_codegen::native_layout::layouts;
-
-    #[test]
-    fn scalar_moves_preserve_wrapped_pointers_and_skip_aggregates() {
-        fn record(fields: &[usize]) -> Struct {
-            Struct {
-                name: "Wrapper".into(),
-                linkage: Linkage::Internal,
-                copy: true,
-                discard: true,
-                has_erased_fields: false,
-                align: None,
-                fields: fields
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &ty)| Field {
-                        name: format!("field{i}"),
-                        ty: TypeId(ty),
-                    })
-                    .collect(),
-            }
-        }
-        let p = Program {
-            types: vec![
-                Type::Unit,
-                Type::Pointer(TypeId(0)),
-                Type::Struct(0),
-                Type::Struct(1),
-                Type::Struct(2),
-                Type::Struct(3),
-                Type::Slice(TypeId(0)),
-                Type::Struct(4),
-            ],
-            structs: vec![
-                record(&[0, 1]),
-                record(&[2, 0]),
-                record(&[1, 1]),
-                record(&[0]),
-                record(&[6]),
-            ],
-            ..Program::default()
-        };
-        let mut layout = layouts(&p).unwrap();
-        assert_eq!(
-            wrapped_scalar(&p, &layout, TypeId(3)).as_deref(),
-            Some("ptr")
-        );
-        for ty in [4, 5, 7] {
-            assert_eq!(wrapped_scalar(&p, &layout, TypeId(ty)), None);
-        }
-        layout[3].size += 8;
-        assert_eq!(wrapped_scalar(&p, &layout, TypeId(3)), None);
-    }
 }

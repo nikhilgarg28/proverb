@@ -1002,7 +1002,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    fill_check(&p).expect("a plain scrutinee merges at the join");
+    fill_check(&p.after(c::prelude())).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -2824,7 +2824,7 @@ fn a_logic_if_on_a_decided_proposition_tests_its_decider() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
 }
 
 /// `fn g(a: u32) -> u32 needs h: @(f(4) === 8) { a }`, calling the logic
@@ -2895,7 +2895,6 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
             )),
         })
         .unwrap()
-        .into()
     );
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let want = k::eq(
@@ -2922,9 +2921,7 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
         .expect("defined");
     assert_eq!(
         d.value,
-        c::tree::lower_closed(&c::tree::c("pow2", &[]))
-            .unwrap()
-            .into()
+        c::tree::lower_closed(&c::tree::c("pow2", &[])).unwrap()
     );
     let unknown = [logic_fn("app::mystery", Some("mystery"))];
     let e = elab_program(&env(&unknown), &unknown).unwrap_err();
@@ -3203,25 +3200,25 @@ fn logical_types_are_inductive_types() {
             Inductive {
                 name: "app::Credits".into(),
                 params: 0,
-                r#type: s1(),
+                r#type: s1().into(),
                 ctors: vec![Ctor {
                     name: "app::Credits.mk".into(),
-                    r#type: pi(ty("Nat"), ty("app::Credits")),
+                    r#type: pi(ty("Nat"), ty("app::Credits")).into(),
                 }],
                 after: None,
             },
             Inductive {
                 name: "app::Opt".into(),
                 params: 1,
-                r#type: pi(s1(), s1()),
+                r#type: pi(s1(), s1()).into(),
                 ctors: vec![
                     Ctor {
                         name: "app::Opt.None".into(),
-                        r#type: pi(s1(), opt_at(0)),
+                        r#type: pi(s1(), opt_at(0)).into(),
                     },
                     Ctor {
                         name: "app::Opt.Some".into(),
-                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))),
+                        r#type: pi(s1(), pi(Term::Bound { index: 0 }, opt_at(1))).into(),
                     },
                 ],
                 after: None,
@@ -3326,7 +3323,7 @@ fn a_logical_field_is_its_recursors_projection() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
     let made = k::app(k::c("app::Credits.mk", &[]), k::nat(4));
     let want = k::eq(
@@ -3411,7 +3408,7 @@ fn a_logic_match_is_the_recursor() {
             ],
         )),
     };
-    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
 }
 
 /// `#[derive(Logical)] enum Nats { Nil, Cons(Nat, Nats) }` and
@@ -3507,7 +3504,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
 }
 
 /// `struct Account { bal: u32, credits: Credits }` with `Credits` logical,
@@ -3725,7 +3722,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
             ],
         ),
     );
-    assert_eq!(d.value, k::lower_closed(&value).unwrap().into());
+    assert_eq!(d.value, k::lower_closed(&value).unwrap());
 }
 
 /// `fn k() -> i32 { prove!(<goal>); 0 }`, the goal built over literals.
@@ -4001,7 +3998,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         name: "lib::Holding".into(),
         c_abi: false,
         type_params: vec![param("S", c::Bound::new("Charter")), param("K", issuer)],
-        indices: vec!["x".into()],
+        indices: vec![("x".into(), c::LogicalTy::None)],
         fields: vec![("_seal".into(), c::Ty::unit())],
         proofs: vec![],
         plain: true,

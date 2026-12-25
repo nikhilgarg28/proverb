@@ -191,7 +191,7 @@ pub(crate) struct Cx<'p> {
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
-    pub(crate) constraints: body::Constraints,
+    constraints: Sharing,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
@@ -206,7 +206,33 @@ pub(crate) struct RuntimeStatic<'p> {
     pub(crate) storage: ty::RTy,
 }
 
+// Retained revisions need reverse edges for future invalidation. A
+// projection is immutable and can discover the same fixed point one
+// reachable component at a time. Its graph is never used for replay.
+enum Sharing {
+    Complete(body::Constraints),
+    Projected(std::sync::Mutex<body::Constraints>),
+}
+impl Sharing {
+    fn into_complete(self) -> body::Constraints {
+        match self {
+            Self::Complete(graph) => graph,
+            Self::Projected(_) => unreachable!("a projected graph cannot be published"),
+        }
+    }
+}
+
 impl<'p> Cx<'p> {
+    fn forced(&self, name: &str) -> bool {
+        match &self.constraints {
+            Sharing::Complete(graph) => graph.contains(name),
+            Sharing::Projected(graph) => graph
+                .lock()
+                .expect("sharing constraints")
+                .demand(self, name),
+        }
+    }
+
     /// A function's signature: declared, or the built-in tuple scope's
     /// (`Kernel.Program.sigOf`).
     pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
@@ -298,7 +324,7 @@ impl<'p> Cx<'p> {
             functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
-            constraints: Default::default(),
+            constraints: Sharing::Complete(Default::default()),
             may_misalign: Default::default(),
         };
         for decl in &p.statics {
@@ -660,7 +686,7 @@ pub enum Compile {
 
 /// Which instances of generic functions are specialized and which go
 /// through their function's shared body (issues/witness-table-dictionaries.md,
-/// P1). The choice is made per generic function from the program alone, so
+/// P1). The choice is made from the program and the type arguments alone, so
 /// it is the same on every thread and for every thread count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Specialization {
@@ -675,11 +701,14 @@ pub enum Specialization {
 }
 
 impl Specialization {
-    /// How an instance of the generic function `name` is compiled.
+    /// How an instance of a generic function is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
-    /// the policy.
-    pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
-        if cx.constraints.contains(name) {
+    /// the policy. So is an instance at a slice, text, or a struct around
+    /// one: a shared body holds a place of its parameter's type as one
+    /// address, and such a place is an address and a length.
+    pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
+        let name = inst.name.as_str();
+        if cx.forced(name) || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true)) {
             return Compile::Specialized;
         }
         match self {
