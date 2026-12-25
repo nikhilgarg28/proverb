@@ -154,7 +154,9 @@ Two decided examples change, in the builds that change the compiler:
   rules of their own to learn.
 - **Hand entries on only when a `let` names them.** An unnamed permission would then be lost in
   every block, and not only where branches differ.
-- **Require branches to agree.** This would refuse programs whose branches give different facts.
+- **Require branches to agree.** This is what the types of returned tuples do. It would refuse programs whose
+  branches give different facts, and those that drop a permission in one branch on purpose. The owner chose
+  to drop it ([decision](../decisions/differing-branches-drop-permissions.md)).
 - **Contracts on pointer and closure types.** They would be sugar as well, and can be added later. A
   pointer could then also state a proof about its parameters, which needs a richer pointer type.
 - **Return a place and a value through two functions,** as P0211 suggests today. The two calls then
