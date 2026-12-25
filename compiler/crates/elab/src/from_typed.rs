@@ -4972,7 +4972,6 @@ pub(crate) fn elaborate_program_over(
             c::tree::lower_closed_at(st, env.type_decls(), term)
                 .or_else(|_| unsupported(at.1, "a restated logical member"))
         };
-        sites.insert(name.clone(), at);
         p.definitions.push(proverb_core::proof_kernel::Definition {
             name,
             r#type: lower(&adapter.0)?,
