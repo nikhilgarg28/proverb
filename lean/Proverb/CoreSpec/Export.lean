@@ -142,17 +142,22 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
-/-- A type parameter not bounded `Phantom` is written without the field,
-so programs that do not use Phantom keep their form. -/
+/-- A type parameter not bounded `Phantom` is written without the field, as
+is one that is not a const parameter, so programs that use neither keep
+their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
-    | .obj kvs => .obj (if q.phantom then kvs else kvs.erase "phantom")
+    | .obj kvs =>
+      let kvs := if q.phantom then kvs else kvs.erase "phantom"
+      .obj (if q.const then kvs else kvs.erase "const")
     | j => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTyParam.fromJson?
-        (.obj (if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)))
+    | .obj kvs =>
+      let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
+        if kvs.contains k then kvs else kvs.insert k (.bool false)
+      instFromJsonTyParam.fromJson? (.obj (default (default kvs "phantom") "const"))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -316,6 +321,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.align.isSome then kvs else kvs.erase "align"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -325,6 +331,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -356,10 +363,13 @@ instance : FromJson EnumDecl where
              union := ← opt "union" false
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
+deriving instance ToJson, FromJson for ScalarAlign
 
 /-- A program without the kernel's environment. -/
 structure Exported where
   pointerWidth? : Option Nat := none
+  /-- Written where some scalar is not aligned to its size. -/
+  scalarAlign? : Option ScalarAlign := none
   inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
@@ -377,13 +387,15 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { pointerWidth? := P.pointerWidth?, inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
+  { pointerWidth? := P.pointerWidth?, scalarAlign? := if P.scalarAlign == {} then none else some P.scalarAlign
+    inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
     scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, pointerWidth? := E.pointerWidth?, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
+  { env, pointerWidth? := E.pointerWidth?, scalarAlign := E.scalarAlign?.getD {}
+    inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
     scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut }
@@ -399,6 +411,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
     pointerWidth? := E.pointerWidth?
+    scalarAlign? := E.scalarAlign?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs
@@ -416,7 +429,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
-  { inductives := prelude.inductives ++ E.inductives
+  { pointerWidth? := E.pointerWidth?, scalarAlign? := E.scalarAlign?
+    inductives := prelude.inductives ++ E.inductives
     definitions := prelude.definitions ++ E.definitions
     structs := prelude.structs ++ E.structs
     enums := prelude.enums ++ E.enums

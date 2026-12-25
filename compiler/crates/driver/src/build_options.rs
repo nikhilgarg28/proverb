@@ -243,8 +243,7 @@ impl Options {
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
-                    result.target.pointer_width = width;
-                    result.target.c = proverb_target::CModel::pointer_sized(width);
+                    result.target = proverb_target::Target::new(width, result.target.endian);
                 }
                 "--endian" => {
                     result.target_given = true;

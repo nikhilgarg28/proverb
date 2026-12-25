@@ -1,0 +1,27 @@
+//~ exit 42
+// A raw pointer is its own logical value (`types.logical.model.structural`):
+// `ModelOf<Ptr<T>>` has the pointer's location, and compares with `===`.
+use foundation::mem::Loc;
+use std::logical::ModelOf;
+
+fn step(p: Ptr<u8>, a: Loc) -> (q: Ptr<u8>)
+    needs(@(p.loc() === a))
+    gives(@(q === p), @(q.loc() === a))
+{
+    p
+}
+
+logic fn same_start(
+    x: ModelOf<Ptr<u8>>,
+    y: ModelOf<Ptr<u8>>,
+    a: Loc,
+    h: @(y === x),
+    s: @(x.loc() === a),
+) -> @(y.loc() === a) {
+    rewrite y => x by h;
+    s
+}
+
+fn main() -> u32 {
+    42
+}
