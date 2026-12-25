@@ -92,6 +92,7 @@ gen-trait/required-member-no-default.reject.prvb: P0225
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
+gen-trait/supertrait-type-from-its-impl.reject.prvb: P0200
 impl-evidence/logical-head-growing-bound.reject.prvb: P0236
 impl-evidence/missing-implementation.reject.prvb: P0225
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
