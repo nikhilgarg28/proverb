@@ -124,9 +124,10 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         Type::Slice(t) => {
             writeln!(
                 out,
-                "struct pv_a{} {{ {} *data; uint32_t len; }};",
+                "struct pv_a{} {{ {} *data; uint{}_t len; }};",
                 ty.0,
-                c_type(t)
+                c_type(t),
+                p.pointer_bits()
             )
             .unwrap();
         }
