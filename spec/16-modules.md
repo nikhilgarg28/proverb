@@ -459,10 +459,20 @@ written `{ .. }` is an error.
 
 r[mod.std.trusted]
 A function of `std` may be a trusted declaration: it has no body, and its
-contract is assumed. Every such declaration is one of the trusted rules of
+whole contract is assumed. Every such declaration is one of the trusted rules of
 the trust model ([design/TRUST.md](../design/TRUST.md)): the share rules,
 the memory primitives and the lifetime rules. Outside `std`, only an
 imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
 RFC 0011 also permits a source function in any package to mark its checked
 body with `trusted "reason"` and introduce explicit proof assumptions at
 the sites allowed by [trust.assume.local](11-trust-and-c.md).
+
+r[mod.std.trusted.checked]
+Three functions of `std::lifetime` are trusted and have a body:
+`project_ref`, `project_mut` and `split_mut`
+([life.project, life.split](10-lifetimes.md#selecting-a-part)). The body is
+checked as any body is. They assume no proof ([trust.assume.local](11-trust-and-c.md))
+and call no C function, so their contracts are proved. The mark allows them
+one thing, to build a `Ref` or a `RefMut` from its fields. No other function
+that runs builds one or changes a field of one, whether or not it is marked
+`trusted`, within `std::lifetime` or outside it.
