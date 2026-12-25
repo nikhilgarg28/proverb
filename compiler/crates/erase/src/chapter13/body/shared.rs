@@ -3011,7 +3011,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
-    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
+    use proverb_core::generics::instances::{InstanceUse, instance_uses};
     let mut targets = vec![];
     let mut concrete = false;
     instance_uses(&body, |request, _| match request {
@@ -3019,6 +3019,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+        InstanceUse::TraitValue(..) => {}
     });
     if concrete || lends_dynamic_parts(cx, &body) {
         return Some(Requirement::Concrete);

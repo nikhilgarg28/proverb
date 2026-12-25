@@ -1,0 +1,11 @@
+//~ question: Is a decidable fn closed to a proof that does not open it?
+//~ spec: logic.decide.fn, logic.decide.known
+
+#[decidable]
+logic fn even(n: Nat) -> Prop { n % 2 === 0 }
+
+logic fn odd(n: Nat, h: @(decide!(even(n)) === false)) -> @(n % 2 === 1) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
