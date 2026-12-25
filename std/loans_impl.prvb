@@ -1,0 +1,1032 @@
+use std::proof::Goal;
+
+logic fn both(a: Book, b: Book) -> Book {
+    match a {
+        Book::Nothing => b,
+        Book::Whole(_x) => match b {
+            Book::Nothing => a,
+            _ => Book::Bad,
+        },
+        Book::Bad => Book::Bad,
+    }
+}
+
+logic fn both_comm(a: Book, b: Book) -> @(both(a, b) === both(b, a)) {
+    match a {
+        Book::Nothing => match b {
+            Book::Nothing => _,
+            Book::Whole(_y) => _,
+            Book::Bad => _,
+        },
+        Book::Whole(_x) => match b {
+            Book::Nothing => _,
+            Book::Whole(_y) => _,
+            Book::Bad => _,
+        },
+        Book::Bad => match b {
+            Book::Nothing => _,
+            Book::Whole(_y) => _,
+            Book::Bad => _,
+        },
+    }
+}
+
+logic fn both_assoc(a: Book, b: Book, c: Book) -> @(both(both(a, b), c) === both(a, both(b, c))) {
+    match a {
+        Book::Nothing => _,
+        Book::Bad => _,
+        Book::Whole(_x) => match b {
+            Book::Nothing => _,
+            Book::Bad => _,
+            Book::Whole(_y) => match c {
+                Book::Nothing => _,
+                Book::Whole(_z) => _,
+                Book::Bad => _,
+            },
+        },
+    }
+}
+
+logic fn both_none(a: Book) -> @(both(a, Book::Nothing) === a) {
+    match a {
+        Book::Nothing => _,
+        Book::Whole(_x) => _,
+        Book::Bad => _,
+    }
+}
+
+logic fn beside(a: Entry, b: Entry) -> Entry {
+    match a {
+        Entry::Nothing => b,
+        Entry::Is(_x) => match b {
+            Entry::Nothing => a,
+            _ => Entry::Bad,
+        },
+        Entry::Bad => Entry::Bad,
+    }
+}
+
+logic fn beside_comm(a: Entry, b: Entry) -> @(beside(a, b) === beside(b, a)) {
+    match a {
+        Entry::Nothing => match b {
+            Entry::Nothing => _,
+            Entry::Is(_y) => _,
+            Entry::Bad => _,
+        },
+        Entry::Is(_x) => match b {
+            Entry::Nothing => _,
+            Entry::Is(_y) => _,
+            Entry::Bad => _,
+        },
+        Entry::Bad => match b {
+            Entry::Nothing => _,
+            Entry::Is(_y) => _,
+            Entry::Bad => _,
+        },
+    }
+}
+
+logic fn beside_assoc(a: Entry, b: Entry, c: Entry) -> @(
+    beside(beside(a, b), c) === beside(a, beside(b, c))
+) {
+    match a {
+        Entry::Nothing => _,
+        Entry::Bad => _,
+        Entry::Is(_x) => match b {
+            Entry::Nothing => _,
+            Entry::Bad => _,
+            Entry::Is(_y) => match c {
+                Entry::Nothing => _,
+                Entry::Is(_z) => _,
+                Entry::Bad => _,
+            },
+        },
+    }
+}
+
+logic fn beside_none(a: Entry) -> @(beside(a, Entry::Nothing) === a) {
+    match a {
+        Entry::Nothing => _,
+        Entry::Is(_x) => _,
+        Entry::Bad => _,
+    }
+}
+
+// The entry at `i` is what the book says, if both are there.
+logic fn agrees(b: Book, i: Nat, e: Entry) -> Prop {
+    match e {
+        Entry::Nothing => true === true,
+        Entry::Is(x) => match b {
+            Book::Whole(out) => out(i) === Option::Some(x),
+            _ => true === true,
+        },
+        Entry::Bad => true === false,
+    }
+}
+
+logic fn agrees_part(b: Book, c: Book, i: Nat, e: Entry, f: Entry) -> @(
+    both(b, c) !== Book::Bad ==> agrees(both(b, c), i, beside(e, f)) ==> agrees(b, i, e)
+) {
+    match e {
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+        Entry::Is(_x) => match b {
+            Book::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+            Book::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+            Book::Whole(_out) => match c {
+                Book::Nothing => match f {
+                    Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                    Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                    Entry::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                },
+                Book::Whole(_o) => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                Book::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+            },
+        },
+    }
+}
+
+logic fn made(
+    b: Book,
+    c: Book,
+    e: Nat -> Entry,
+    f: Nat -> Entry,
+    x: @(b === c),
+    y: @(e === f),
+) -> @(Loans { book: b, entry: e } === Loans { book: c, entry: f }) {
+    _
+}
+
+logic fn whole_of(x: Loans) -> @(Loans { book: x.book, entry: x.entry } === x) {
+    match x {
+        Loans { book: _b, entry: _e } => _,
+    }
+}
+
+// Two stakes are one if they have the same book and the same entries.
+logic fn same_loans(
+    x: Loans,
+    y: Loans,
+    b: @(x.book === y.book),
+    e: @(forall |i: Nat| (x.entry)(i) === (y.entry)(i)),
+) -> @(x === y) {
+    let m: @(Loans { book: x.book, entry: x.entry } === Loans { book: y.book, entry: y.entry }) =
+        made(x.book, y.book, x.entry, y.entry, b, funext(x.entry, y.entry, e));
+    prove!(_) by |g: Goal| g.learn(names!(whole_of)).check()
+}
+
+logic fn merge(x: Loans, y: Loans) -> Loans {
+    Loans { book: both(x.book, y.book), entry: |i: Nat| beside((x.entry)(i), (y.entry)(i)) }
+}
+
+logic fn merge_book(x: Loans, y: Loans) -> @(merge(x, y).book === both(x.book, y.book)) {
+    _
+}
+
+logic fn merge_entry(x: Loans, y: Loans, i: Nat) -> @(
+    (merge(x, y).entry)(i) === beside((x.entry)(i), (y.entry)(i))
+) {
+    _
+}
+
+logic fn book_left(x: Loans, y: Loans, z: Loans) -> @(
+    merge(merge(x, y), z).book === both(both(x.book, y.book), z.book)
+) {
+    _
+}
+
+logic fn book_right(x: Loans, y: Loans, z: Loans) -> @(
+    merge(x, merge(y, z)).book === both(x.book, both(y.book, z.book))
+) {
+    _
+}
+
+logic fn nothing() -> Loans {
+    Loans { book: Book::Nothing, entry: |_i: Nat| Entry::Nothing }
+}
+
+logic fn nothing_book() -> @(nothing().book === Book::Nothing) {
+    _
+}
+
+logic fn nothing_entry(i: Nat) -> @((nothing().entry)(i) === Entry::Nothing) {
+    _
+}
+
+logic fn merge_comm(x: Loans, y: Loans) -> @(merge(x, y) === merge(y, x)) {
+    same_loans(
+        merge(x, y),
+        merge(y, x),
+        {
+            both_comm(x.book, y.book)
+        },
+        |i: Nat| {
+            beside_comm((x.entry)(i), (y.entry)(i))
+        },
+    )
+}
+
+logic fn merge_assoc(x: Loans, y: Loans, z: Loans) -> @(
+    merge(merge(x, y), z) === merge(x, merge(y, z))
+) {
+    same_loans(
+        merge(merge(x, y), z),
+        merge(x, merge(y, z)),
+        {
+            both_assoc(x.book, y.book, z.book)
+        },
+        |i: Nat| {
+            beside_assoc((x.entry)(i), (y.entry)(i), (z.entry)(i))
+        },
+    )
+}
+
+logic fn merge_nothing(x: Loans) -> @(merge(x, nothing()) === x) {
+    same_loans(
+        merge(x, nothing()),
+        x,
+        {
+            both_none(x.book)
+        },
+        |i: Nat| {
+            beside_none((x.entry)(i))
+        },
+    )
+}
+
+logic fn sound(x: Loans) -> Prop {
+    x.book !== Book::Bad && (forall |i: Nat| agrees(x.book, i, (x.entry)(i)))
+}
+
+logic fn sound_of(
+    x: Loans,
+    b: @(x.book !== Book::Bad),
+    e: @(forall |i: Nat| agrees(x.book, i, (x.entry)(i))),
+) -> @(sound(x)) {
+    _
+}
+
+logic fn sound_book(x: Loans) -> @(sound(x) ==> x.book !== Book::Bad) {
+    _
+}
+
+logic fn sound_entry(x: Loans, i: Nat) -> @(sound(x) ==> agrees(x.book, i, (x.entry)(i))) {
+    prove!(_) by |g: Goal| g.search(names!(sound))
+}
+
+logic fn both_bad(b: Book, c: Book) -> @(both(b, c) !== Book::Bad ==> b !== Book::Bad) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn sound_part(x: Loans, y: Loans, v: @(sound(merge(x, y)))) -> @(sound(x)) {
+    let b: @(both(x.book, y.book) !== Book::Bad) = {
+        sound_book(merge(x, y))(v)
+    };
+    sound_of(
+        x,
+        both_bad(x.book, y.book)(b),
+        |i: Nat| {
+            let e: @(agrees(both(x.book, y.book), i, beside((x.entry)(i), (y.entry)(i)))) = {
+                sound_entry(merge(x, y), i)(v)
+            };
+            agrees_part(x.book, y.book, i, (x.entry)(i), (y.entry)(i))(b)(e)
+        },
+    )
+}
+
+logic fn agrees_nothing(b: Book, i: Nat) -> @(agrees(b, i, Entry::Nothing)) {
+    _
+}
+
+logic fn sound_nothing() -> @(sound(nothing())) {
+    sound_of(
+        nothing(),
+        {
+            let known = nothing_book();
+            |e: @(Book::Nothing === Book::Bad)| unreachable(
+                prove!(_) by |g: Goal| g.search(names!()),
+            )
+        },
+        |i: Nat| {
+            agrees_nothing(Book::Nothing, i)
+        },
+    )
+}
+
+impl Charter for Loans {
+    logic fn empty() -> Loans {
+        nothing()
+    }
+
+    logic fn join(x: Loans, y: Loans) -> Loans {
+        merge(x, y)
+    }
+
+    logic fn valid(x: Loans) -> Prop {
+        sound(x)
+    }
+
+    logic fn comm(x: Loans, y: Loans) -> @(Self::join(x, y) === Self::join(y, x)) {
+        merge_comm(x, y)
+    }
+
+    logic fn assoc(x: Loans, y: Loans, z: Loans) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        merge_assoc(x, y, z)
+    }
+
+    logic fn unit(x: Loans) -> @(Self::join(x, Self::empty()) === x) {
+        merge_nothing(x)
+    }
+
+    logic fn valid_part(x: Loans, y: Loans, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    ) {
+        sound_part(x, y, v)
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        sound_nothing()
+    }
+}
+
+// The allocator's stake: `out(i)` is the loan with serial number `i`, if it
+// is out.
+logic fn book(out: Nat -> Option<Span>) -> Loans {
+    Loans { book: Book::Whole(out), entry: |_i: Nat| Entry::Nothing }
+}
+
+// A receipt's stake: loan `i` is `x`.
+logic fn loan(i: Nat, x: Span) -> Loans {
+    Loans {
+        book: Book::Nothing,
+        entry: |j: Nat| if decide!(j === i) {
+            Entry::Is(x)
+        } else {
+            Entry::Nothing
+        },
+    }
+}
+
+logic fn loan_entry(i: Nat, x: Span, j: Nat) -> @(
+    (loan(i, x).entry)(j)
+        === if decide!(j === i) {
+            Entry::Is(x)
+        } else {
+            Entry::Nothing
+        }
+) {
+    _
+}
+
+logic fn loan_same(i: Nat, x: Span) -> @((loan(i, x).entry)(i) === Entry::Is(x)) {
+    prove!(_) by |g: Goal| g.search(names!(loan_entry, eq_decide))
+}
+
+logic fn loan_other(i: Nat, x: Span, j: Nat, d: @(j !== i)) -> @(
+    (loan(i, x).entry)(j) === Entry::Nothing
+) {
+    prove!(_) by |g: Goal| g.open(names!(loan_entry, ne_decide)).check()
+}
+
+// An entry fits what the book says at its number.
+logic fn fits(o: Option<Span>, e: Entry) -> Prop {
+    match e {
+        Entry::Nothing => true === true,
+        Entry::Is(x) => o === Option::Some(x),
+        Entry::Bad => true === false,
+    }
+}
+
+logic fn agrees_whole(out: Nat -> Option<Span>, i: Nat, e: Entry) -> @(
+    agrees(Book::Whole(out), i, e) === fits(out(i), e)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// What the rest of the world can hold beside an open book.
+logic fn beside_book(out: Nat -> Option<Span>, f: Loans) -> Prop {
+    f.book === Book::Nothing && (forall |j: Nat| fits(out(j), (f.entry)(j)))
+}
+
+logic fn book_book(out: Nat -> Option<Span>, f: Loans) -> @(
+    merge(book(out), f).book === both(Book::Whole(out), f.book)
+) {
+    merge_book(unfold!(book(out)), f)
+}
+
+logic fn book_entry(out: Nat -> Option<Span>, f: Loans, j: Nat) -> @(
+    (merge(book(out), f).entry)(j) === (f.entry)(j)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn both_whole(out: Nat -> Option<Span>, b: Book) -> @(
+    both(Book::Whole(out), b) !== Book::Bad ==> b === Book::Nothing
+) {
+    match b {
+        Book::Nothing => _,
+        Book::Whole(_o) => |_h| unreachable(_),
+        Book::Bad => |_h| unreachable(_),
+    }
+}
+
+logic fn whole_alone(out: Nat -> Option<Span>, b: Book, h: @(b === Book::Nothing)) -> @(
+    both(Book::Whole(out), b) === Book::Whole(out)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn beside_of(out: Nat -> Option<Span>, f: Loans, v: @(sound(merge(book(out), f)))) -> @(
+    beside_book(out, f)
+) {
+    let one: @(both(Book::Whole(out), f.book) !== Book::Bad) = {
+        sound_book(merge(book(out), f))(v)
+    };
+    let b: @(f.book === Book::Nothing) = both_whole(out, f.book)(one);
+    let e: @(forall |j: Nat| fits(out(j), (f.entry)(j))) =
+        |j: Nat| {
+            let found = sound_entry(merge(book(out), f), j)(v);
+            prove!(_)
+                by |g: Goal| g.learn(names!(agrees_whole, book_entry, book_book, whole_alone))
+                    .check()
+        };
+    _
+}
+
+logic fn beside_ok(
+    out: Nat -> Option<Span>,
+    f: Loans,
+    b: @(f.book === Book::Nothing),
+    e: @(forall |j: Nat| fits(out(j), (f.entry)(j))),
+) -> @(sound(merge(book(out), f))) {
+    let whole: @(merge(book(out), f).book === Book::Whole(out)) =
+        trans(book_book(out, f), whole_alone(out, f.book, b));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// An entry that fits nothing out is no entry, so a new loan can take its
+// number.
+logic fn lend_point(x: Span, e: Entry) -> @(
+    fits(Option::None, e) ==> fits(Option::Some(x), beside(Entry::Is(x), e))
+) {
+    match e {
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
+        Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
+    }
+}
+
+// Beside a loan's receipt nothing else has an entry at its number.
+logic fn settle_point(o: Option<Span>, p: Option<Span>, x: Span, e: Entry) -> @(
+    fits(o, beside(Entry::Is(x), e)) ==> fits(p, e)
+) {
+    match e {
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
+        Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
+    }
+}
+
+logic fn fits_is(o: Option<Span>, x: Span) -> @(fits(o, Entry::Is(x)) ==> o === Option::Some(x)) {
+    |h| h
+}
+
+logic fn beside_book_book(out: Nat -> Option<Span>, f: Loans) -> @(
+    beside_book(out, f) ==> f.book === Book::Nothing
+) {
+    _
+}
+
+logic fn beside_book_fits(out: Nat -> Option<Span>, f: Loans, j: Nat) -> @(
+    beside_book(out, f) ==> fits(out(j), (f.entry)(j))
+) {
+    prove!(_) by |g: Goal| g.search(names!(beside_book))
+}
+
+logic fn loan_book(i: Nat, x: Span) -> @(loan(i, x).book === Book::Nothing) {
+    _
+}
+
+// The rest's book beside a receipt is the rest's own.
+logic fn loan_rest_book(i: Nat, x: Span, f: Loans) -> @(merge(loan(i, x), f).book === f.book) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn loan_rest_same(i: Nat, x: Span, f: Loans) -> @(
+    (merge(loan(i, x), f).entry)(i) === beside(Entry::Is(x), (f.entry)(i))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(merge_entry, loan, loan_same)).check()
+}
+
+logic fn loan_rest_other(i: Nat, x: Span, f: Loans, j: Nat, d: @(j !== i)) -> @(
+    (merge(loan(i, x), f).entry)(j) === (f.entry)(j)
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(merge_entry, loan, loan_other)).check()
+}
+
+// Lending keeps the ledger sound beside anything else.
+logic fn lend_frame(
+    out: Nat -> Option<Span>,
+    next: Nat -> Option<Span>,
+    i: Nat,
+    x: Span,
+    free: @(out(i) === Option::None),
+    add: @(next(i) === Option::Some(x)),
+    keep: @(forall |j: Nat| j !== i ==> next(j) === out(j)),
+    f: Loans,
+    v: @(sound(merge(book(out), f))),
+) -> @(sound(merge(merge(book(next), loan(i, x)), f))) {
+    let r: @(beside_book(out, f)) = beside_of(out, f, v);
+    beside_ok(
+        next,
+        merge(loan(i, x), f),
+        trans(loan_rest_book(i, x, f), beside_book_book(out, f)(r)),
+        |j: Nat| if decide!(j === i) {
+            let h: @(fits(Option::None, (f.entry)(i))) = {
+                let found = beside_book_fits(out, f, i)(r);
+                prove!(_) by |g: Goal| g.search(names!())
+            };
+            let found = lend_point(x, (f.entry)(i))(h);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_same))
+        } else {
+            let found = beside_book_fits(out, f, j)(r);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_other))
+        },
+    )
+}
+
+// So does a loan that comes back.
+logic fn settle_frame(
+    out: Nat -> Option<Span>,
+    next: Nat -> Option<Span>,
+    i: Nat,
+    x: Span,
+    keep: @(forall |j: Nat| j !== i ==> next(j) === out(j)),
+    f: Loans,
+    v: @(sound(merge(merge(book(out), loan(i, x)), f))),
+) -> @(sound(merge(book(next), f))) {
+    let w: @(sound(merge(book(out), merge(loan(i, x), f)))) = {
+        v
+    };
+    let r: @(beside_book(out, merge(loan(i, x), f))) = beside_of(out, merge(loan(i, x), f), w);
+    beside_ok(
+        next,
+        f,
+        trans(sym(loan_rest_book(i, x, f)), beside_book_book(out, merge(loan(i, x), f))(r)),
+        |j: Nat| if decide!(j === i) {
+            let h: @(fits(out(i), beside(Entry::Is(x), (f.entry)(i)))) = {
+                let found = beside_book_fits(out, merge(loan(i, x), f), i)(r);
+                prove!(_) by |g: Goal| g.learn(names!(loan_rest_same)).check()
+            };
+            let found = settle_point(out(i), next(i), x, (f.entry)(i))(h);
+            prove!(_) by |g: Goal| g.search(names!())
+        } else {
+            let found = beside_book_fits(out, merge(loan(i, x), f), j)(r);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_other))
+        },
+    )
+}
+
+// The book knows every loan whose receipt is around.
+logic fn known_point(
+    out: Nat -> Option<Span>,
+    i: Nat,
+    x: Span,
+    v: @(sound(merge(book(out), loan(i, x)))),
+) -> @(out(i) === Option::Some(x)) {
+    let r: @(beside_book(out, loan(i, x))) = beside_of(out, loan(i, x), v);
+    let h: @(fits(out(i), Entry::Is(x))) = {
+        let found = beside_book_fits(out, loan(i, x), i)(r);
+        prove!(_) by |g: Goal| g.search(names!(loan_same))
+    };
+    fits_is(out(i), x)(h)
+}
+
+logic fn sound_same(x: Loans, y: Loans, e: @(x === y), s: @(sound(x))) -> @(sound(y)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn book_sound(out: Nat -> Option<Span>) -> @(<Loans as Charter>::valid(book(out))) {
+    prove!(_) by |g: Goal| g.simplify(names!(nothing_entry, Loans::valid_is, book)).check()
+}
+
+logic fn fits_nothing(o: Option<Span>) -> @(fits(o, Entry::Nothing)) {
+    _
+}
+
+impl Loans {
+    logic fn valid_is(x: Loans) -> @(<Loans as Charter>::valid(x) === sound(x)) {
+        prove!(<Loans as Charter>::valid(x) === unfold!(<Loans as Charter>::valid(x)))
+    }
+
+    logic fn join_is(x: Loans, y: Loans) -> @(<Loans as Charter>::join(x, y) === merge(x, y)) {
+        prove!(<Loans as Charter>::join(x, y) === unfold!(<Loans as Charter>::join(x, y)))
+    }
+
+    // `lend_frame`, as `Share::update` asks for it.
+    logic fn lends(
+        out: Nat -> Option<Span>,
+        next: Nat -> Option<Span>,
+        i: Nat,
+        x: Span,
+        free: @(out(i) === Option::None),
+        add: @(next(i) === Option::Some(x)),
+        keep: @(forall |j: Nat| j !== i ==> next(j) === out(j)),
+        f: Loans,
+        v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out), f))),
+    ) -> @(
+        <Loans as Charter>::valid(
+            <Loans as Charter>::join(<Loans as Charter>::join(book(next), loan(i, x)), f),
+        )
+    ) {
+        let w: @(sound(merge(book(out), f))) = {
+            v
+        };
+        lend_frame(out, next, i, x, free, add, keep, f, w)
+    }
+
+    logic fn settles(
+        out: Nat -> Option<Span>,
+        next: Nat -> Option<Span>,
+        i: Nat,
+        x: Span,
+        keep: @(forall |j: Nat| j !== i ==> next(j) === out(j)),
+        f: Loans,
+        v: @(
+            <Loans as Charter>::valid(
+                <Loans as Charter>::join(<Loans as Charter>::join(book(out), loan(i, x)), f),
+            )
+        ),
+    ) -> @(<Loans as Charter>::valid(<Loans as Charter>::join(book(next), f))) {
+        let w: @(sound(merge(merge(book(out), loan(i, x)), f))) = {
+            v
+        };
+        settle_frame(out, next, i, x, keep, f, w)
+    }
+
+    logic fn knows(
+        out: Nat -> Option<Span>,
+        i: Nat,
+        x: Span,
+        v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out), loan(i, x)))),
+    ) -> @(out(i) === Option::Some(x)) {
+        let w: @(sound(merge(book(out), loan(i, x)))) = {
+            v
+        };
+        known_point(out, i, x, w)
+    }
+}
+
+// Nothing is out.
+logic fn none() -> Out {
+    Out { at: |_i: Nat| Option::None }
+}
+
+logic fn ledger(out: Out) -> Loans {
+    book(out.at)
+}
+
+logic fn ledger_is(out: Out) -> @(ledger(out) === book(out.at)) {
+    prove!(ledger(out) === unfold!(ledger(out)))
+}
+
+logic fn ledger_sound(out: Out) -> @(<Loans as Charter>::valid(ledger(out))) {
+    book_sound(out.at)
+}
+
+// The step from the book `old` to the book `mine` and the entry `yours`.
+logic fn ledger_lends(
+    out: Out,
+    next: Out,
+    i: Nat,
+    x: Span,
+    old: Loans,
+    mine: Loans,
+    yours: Loans,
+    old_is: @(old === ledger(out)),
+    mine_is: @(mine === ledger(next)),
+    yours_is: @(yours === loan(i, x)),
+    free: @((out.at)(i) === Option::None),
+    add: @((next.at)(i) === Option::Some(x)),
+    keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+) -> @(
+    forall |f: Loans|
+        <Loans as Charter>::valid(<Loans as Charter>::join(old, f))
+            ==> <Loans as Charter>::valid(
+                <Loans as Charter>::join(<Loans as Charter>::join(mine, yours), f),
+            )
+) {
+    let known = trans(old_is, ledger_is(out));
+    let known2 = trans(mine_is, ledger_is(next));
+    let found: @(
+        forall |f: Loans|
+            <Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), f))
+                ==> <Loans as Charter>::valid(
+                    <Loans as Charter>::join(
+                        <Loans as Charter>::join(book(next.at), loan(i, x)),
+                        f,
+                    ),
+                )
+    ) =
+        |f: Loans| |
+            v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), f))),
+        | Loans::lends(out.at, next.at, i, x, free, add, keep, f, v);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The step from the book and an entry back to the book alone.
+logic fn ledger_settles(
+    out: Out,
+    next: Out,
+    i: Nat,
+    x: Span,
+    mine: Loans,
+    yours: Loans,
+    both: Loans,
+    back: Loans,
+    mine_is: @(mine === ledger(out)),
+    yours_is: @(yours === loan(i, x)),
+    both_is: @(both === <Loans as Charter>::join(mine, yours)),
+    back_is: @(back === ledger(next)),
+    keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+) -> @(
+    forall |f: Loans|
+        <Loans as Charter>::valid(<Loans as Charter>::join(both, f))
+            ==> <Loans as Charter>::valid(<Loans as Charter>::join(back, f))
+) {
+    let known = trans(mine_is, ledger_is(out));
+    let known2 = trans(back_is, ledger_is(next));
+    let found: @(
+        forall |f: Loans|
+            <Loans as Charter>::valid(
+                <Loans as Charter>::join((<Loans as Charter>::join(book(out.at), loan(i, x))), f),
+            )
+                ==> <Loans as Charter>::valid(<Loans as Charter>::join(book(next.at), f))
+    ) =
+        |f: Loans| |
+            v: @(
+                <Loans as Charter>::valid(
+                    <Loans as Charter>::join(<Loans as Charter>::join(book(out.at), loan(i, x)), f),
+                )
+            ),
+        | Loans::settles(out.at, next.at, i, x, keep, f, v);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The book and an entry are never the same claim.
+logic fn apart(
+    out: Out,
+    i: Nat,
+    x: Span,
+    mine: Loans,
+    yours: Loans,
+    mine_is: @(mine === ledger(out)),
+    yours_is: @(yours === loan(i, x)),
+) -> @(mine !== yours) {
+    prove!(_) by |g: Goal| g.learn(names!(ledger_is, book, loan)).check()
+}
+
+logic fn ledger_knows(
+    out: Out,
+    i: Nat,
+    x: Span,
+    mine: Loans,
+    yours: Loans,
+    mine_is: @(mine === ledger(out)),
+    yours_is: @(yours === loan(i, x)),
+    v: @(<Loans as Charter>::valid(<Loans as Charter>::join(mine, yours))),
+) -> @((out.at)(i) === Option::Some(x)) {
+    let w: @(
+        <Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), loan(i, x)))
+    ) = prove!(_) by |g: Goal| g.search(names!(ledger_is));
+    Loans::knows(out.at, i, x, w)
+}
+
+// The join of two claims at one ledger, and that they fit together. By
+// value, because a claim whose index is computed cannot be borrowed yet.
+#[attr(Erase)]
+fn fit_together<k: Asset<Loans>, x: Loans, y: Loans>(
+    a: Share<Loans, k, x>,
+    b: Share<Loans, k, y>,
+    apart: @(x !== y),
+) -> (j: Loans, both: Share<Loans, k, j>)
+    gives(
+        @(j === <Loans as Charter>::join(x, y)),
+        @(<Loans as Charter>::valid(<Loans as Charter>::join(x, y))),
+    )
+{
+    let fit = Share::validate_two(&a, &b, apart);
+    let (j, whole, both) = Share::join(a, b);
+    (j, both)
+}
+
+struct Ledger<k: Asset<Loans>, out: Out> {
+    stake: Loans,
+    is: @(stake === ledger(out)),
+    share: Share<Loans, k, stake>,
+}
+
+// The entry for loan `i`, with the parts of the loan apart.
+logic fn lent(i: Nat, at: Loc, len: Nat, align: Nat) -> Loans {
+    loan(i, whole_loan(at, len, align))
+}
+
+logic fn lent_is(i: Nat, at: Loc, len: Nat, align: Nat) -> @(
+    lent(i, at, len, align) === loan(i, whole_loan(at, len, align))
+) {
+    prove!(lent(i, at, len, align) === unfold!(lent(i, at, len, align)))
+}
+
+logic fn whole_loan(at: Loc, len: Nat, align: Nat) -> Span {
+    Span { at: at, len: len, align: align }
+}
+
+// The two ways to write what the book says of a loan.
+logic fn says_whole(o: Option<Span>, at: Loc, len: Nat, align: Nat) -> @(
+    (
+        o === Option::Some(Span { at: at, len: len, align: align })
+            ==> o === Option::Some(whole_loan(at, len, align))
+    )
+        && (
+            o === Option::Some(whole_loan(at, len, align))
+                ==> o === Option::Some(Span { at: at, len: len, align: align })
+        )
+) {
+    _
+}
+
+struct Lent<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat> {
+    share: Share<
+        Loans,
+        k,
+        {
+            lent(i, at, len, align)
+        },
+    >,
+}
+
+#[attr(Erase)]
+fn open() -> (k: Asset<Loans>, out: Out, book: Ledger<k, out>) gives(@(out === none())) {
+    let out: Out = none();
+    let stake: Loans = ledger(out);
+    let (k, share) = Share::create(stake, ledger_sound(out));
+    let book: Ledger<k, out> = Ledger { stake, is: _, share };
+    (k, out, book)
+}
+
+impl<k: Asset<Loans>, out: Out> Ledger<k, out> {
+    #[attr(Erase)]
+    fn lend<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(
+        self,
+        free: @((out.at)(i) === Option::None),
+        add: @((next.at)(i) === Option::Some(Span { at: at, len: len, align: align })),
+        keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+    ) -> (book: Ledger<k, next>, entry: Lent<k, i, at, len, align>) {
+        let Ledger { stake, is, share } = self;
+        let x: Span = whole_loan(at, len, align);
+        let mine: Loans = ledger(next);
+        let yours: Loans = lent(i, at, len, align);
+        let says = says_whole((next.at)(i), at, len, align);
+        let enter: @((next.at)(i) === Option::Some(x)) = _;
+        let both =
+            Share::update(
+                share,
+                <Loans as Charter>::join(mine, yours),
+                ledger_lends(
+                    out,
+                    next,
+                    i,
+                    x,
+                    stake,
+                    mine,
+                    yours,
+                    is,
+                    _,
+                    lent_is(i, at, len, align),
+                    free,
+                    enter,
+                    keep,
+                ),
+            );
+        let (book, entry) = Share::split(mine, yours, both) # { whole: _ };
+        (Ledger { stake: mine, is: _, share: book }, Lent { share: entry })
+    }
+
+    #[attr(Erase)]
+    fn settle<next: Out, i: Nat, at: Loc, len: Nat, align: Nat>(
+        self,
+        entry: Lent<k, i, at, len, align>,
+        keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)),
+    ) -> (book: Ledger<k, next>)
+        gives(@((out.at)(i) === Option::Some(Span { at: at, len: len, align: align })))
+    {
+        let Ledger { stake: mine, is: book_is, share: book } = self;
+        let Lent { share: loaned } = entry;
+        let x: Span = whole_loan(at, len, align);
+        let yours: Loans = lent(i, at, len, align);
+        let loan_is: @(yours === loan(i, x)) = lent_is(i, at, len, align);
+        let (j, both) = fit_together(book, loaned, apart(out, i, x, mine, yours, book_is, loan_is));
+        let known = ledger_knows(out, i, x, mine, yours, book_is, loan_is, _);
+        let says = says_whole((out.at)(i), at, len, align);
+        let stake: Loans = ledger(next);
+        let back =
+            Share::update(
+                both,
+                stake,
+                ledger_settles(
+                    out,
+                    next,
+                    i,
+                    x,
+                    mine,
+                    yours,
+                    j,
+                    stake,
+                    book_is,
+                    loan_is,
+                    _,
+                    _,
+                    keep,
+                ),
+            );
+        Ledger { stake, is: _, share: back }
+    }
+}
+
+// Only loan 0 is out, and it is `x`.
+logic fn sole(x: Span) -> Out {
+    Out {
+        at: |i: Nat| if decide!(i === 0) {
+            Option::Some(x)
+        } else {
+            Option::None
+        },
+    }
+}
+
+#[attr(Erase)]
+fn unclaimed<at: Loc, len: Nat, align: Nat>() -> (
+    k: Asset<Loans>,
+    i: Nat,
+    entry: Lent<k, i, at, len, align>,
+) {
+    let (k, out, book) = open();
+    let nothing: @(out === none()) = _;
+    let x: Span = whole_loan(at, len, align);
+    let next: Out = sole(x);
+    let i: Nat = 0;
+    let (_book, entry) =
+        book
+            .lend<
+                {
+                    next
+                },
+                {
+                    i
+                },
+                {
+                    at
+                },
+                {
+                    len
+                },
+                {
+                    align
+                },
+            >(none_at(out, i, nothing), sole_same(x), sole_other(x, out, nothing));
+    (k, i, entry)
+}
+
+logic fn none_at(out: Out, i: Nat, e: @(out === none())) -> @((out.at)(i) === Option::None) {
+    _
+}
+
+logic fn sole_at(x: Span, i: Nat) -> @(
+    (sole(x).at)(i)
+        === if decide!(i === 0) {
+            Option::Some(x)
+        } else {
+            Option::None
+        }
+) {
+    _
+}
+
+logic fn sole_same(x: Span) -> @((sole(x).at)(0) === Option::Some(x)) {
+    _
+}
+
+logic fn sole_other(x: Span, out: Out, e: @(out === none())) -> @(
+    forall |j: Nat| j !== 0 ==> (sole(x).at)(j) === (out.at)(j)
+) {
+    prove!(_) by |g: Goal| g.search(names!(none_at, sole_at, ne_decide))
+}
+
+#[attr(Erase)]
+fn abandon<k: Asset<Loans>, i: Nat, at: Loc, len: Nat, align: Nat>(
+    entry: Lent<k, i, at, len, align>,
+) {
+    let Lent { share: _share } = entry;
+}
