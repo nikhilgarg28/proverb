@@ -31,7 +31,7 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
         Ty::Assoc(..) => return None,
         Ty::Atom(_) => vec![],
         Ty::Apply(_, ts, _) => ts.iter().collect(),
-        Ty::Ptr(u) | Ty::Slice(u) => vec![u],
+        Ty::Ptr(u) | Ty::Slice(u) => vec![&**u],
         Ty::FnPtr(ps, r) => std::iter::once(r.as_ref())
             .chain(ps.iter().map(|(_, t)| t))
             .collect(),

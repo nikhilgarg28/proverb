@@ -21,12 +21,11 @@
 //! bounds what can be read today.
 
 pub(crate) mod bodies;
+pub use crate::intern::Name;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
 pub use bodies::{Bodies, BodyRow, Reading, SharedBody, Uses};
-mod shared;
-pub use crate::intern::Name;
-pub use shared::List;
+pub use proverb_layered::List;
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;

@@ -1,4 +1,5 @@
 use super::model::*;
+use std::convert::Infallible;
 
 /// What the parameters of one declaration stand for. A declaration has few,
 /// so they are searched in order.
@@ -57,49 +58,36 @@ impl Substitution {
         subst.types.insert(Param::Own, a.receiver.clone());
         subst
     }
-    pub fn term(&self, t: &Term) -> Term {
-        match t {
-            Term::Var(p) => self.indices.get(*p).cloned().unwrap_or_else(|| t.clone()),
-            Term::Part(j, k) => Term::Part(*j, Box::new(self.term(k))),
-            Term::Length(_) | Term::Scope(..) => t.clone(),
-        }
-    }
     pub fn ty(&self, t: &Ty) -> Ty {
-        match t {
-            Ty::Param(p) => self.types.get(*p).cloned().unwrap_or_else(|| t.clone()),
-            Ty::Apply(data, ts, is) => Ty::Apply(
-                *data,
-                ts.iter().map(|t| self.ty(t)).collect(),
-                is.iter().map(|t| self.term(t)).collect(),
-            ),
-            Ty::Assoc(id, s, ts, is, member, own) => Ty::Assoc(
-                *id,
-                Box::new(self.ty(s)),
-                ts.iter().map(|t| self.ty(t)).collect(),
-                is.iter().map(|t| self.term(t)).collect(),
-                *member,
-                own.iter().map(|t| self.term(t)).collect(),
-            ),
-            Ty::Atom(_) => t.clone(),
-            Ty::Ptr(u) => Ty::Ptr(Box::new(self.ty(u))),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.ty(u)), self.term(n)),
-            Ty::Slice(u) => Ty::Slice(Box::new(self.ty(u))),
-            Ty::FnPtr(ps, r) => Ty::FnPtr(
-                ps.iter().map(|(m, t)| (*m, self.ty(t))).collect(),
-                Box::new(self.ty(r)),
-            ),
-            Ty::ExternFn(ps, r) => Ty::ExternFn(
-                ps.iter().map(|t| self.ty(t)).collect(),
-                Box::new(self.ty(r)),
-            ),
-        }
+        let mut this = self;
+        let Ok(new) = Change::ty(&mut this, t);
+        new.unwrap_or_else(|| t.clone())
     }
     pub fn application(&self, a: &TraitApplication) -> TraitApplication {
+        let mut this = self;
+        let Ok(types) = this.types(&a.types);
         TraitApplication {
             interface: a.interface,
             receiver: self.ty(&a.receiver),
-            types: a.types.iter().map(|t| self.ty(t)).collect(),
-            indices: a.indices.iter().map(|t| self.term(t)).collect(),
+            types: types.unwrap_or_else(|| a.types.clone()),
+            indices: this.terms(&a.indices).unwrap_or_else(|| a.indices.clone()),
+        }
+    }
+}
+
+impl Change for &Substitution {
+    type Error = Infallible;
+    fn ty(&mut self, t: &Ty) -> Result<Option<Ty>, Infallible> {
+        match t {
+            Ty::Param(p) => Ok(self.types.get(*p).cloned()),
+            _ => self.parts(t),
+        }
+    }
+    fn term(&mut self, t: &Term) -> Option<Term> {
+        match t {
+            Term::Var(p) => self.indices.get(*p).cloned(),
+            Term::Part(j, k) => Some(Term::Part(*j, Box::new(Change::term(self, k)?))),
+            Term::Length(_) | Term::Scope(..) => None,
         }
     }
 }

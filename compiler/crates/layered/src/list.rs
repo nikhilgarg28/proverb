@@ -1,4 +1,4 @@
-//! Parts of types that many of them share.
+//! Short lists that many values share.
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;

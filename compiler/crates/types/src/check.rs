@@ -4676,7 +4676,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         let mut out = Vec::with_capacity(required.len());
         for (goal, pick) in required.iter().zip(picked) {
-            let id = match pick {
+            let (id, chosen) = match pick {
                 crate::queries::Picked::Bound => {
                     out.push(CallImpl::Bound(TraitApplication {
                         interface: goal.interface,
@@ -4685,8 +4685,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }));
                     continue;
                 }
-                crate::queries::Picked::Impl(id) => *id,
-                crate::queries::Picked::Builtin => {
+                crate::queries::Picked::Impl(id, nested) => (*id, nested.as_deref()),
+                crate::queries::Picked::Builtin(met) => {
                     let goal = TraitApplication {
                         interface: goal.interface,
                         receiver: self.final_type(goal.receiver),
@@ -4705,7 +4705,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             arguments: goal.arguments.clone(),
                         })
                         .collect();
-                    let nested = self.nested_impls((self.f.file, &[]), &[], &parts, depth)?;
+                    let nested = self.call_impls(&parts, met, depth + 1)?;
                     out.push(CallImpl::Builtin { goal, nested });
                     continue;
                 }
@@ -4785,7 +4785,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            let nested = self.nested_impls((imp.file, &imp.generics), &args, &own, depth)?;
+            let nested = match chosen {
+                Some(chosen) => self.call_impls(&own, chosen, depth + 1)?,
+                None => self.nested_impls((imp.file, &imp.generics), &args, &own, depth)?,
+            };
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
@@ -4865,7 +4868,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (None, _) => self.generic_head(&candidates, &goal)?,
                 _ => return None,
             };
-            picked.push(crate::queries::Picked::Impl(i));
+            picked.push(crate::queries::Picked::Impl(i, None));
         }
         Some(picked)
     }
