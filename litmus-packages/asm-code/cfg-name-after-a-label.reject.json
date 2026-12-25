@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, is stack data in scope after a label that was declared in the braces of an `if cfg!`?",
+  "spec": [
+    "asm.label.facts",
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, je, mov, mov_mem};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        if cfg!(target_arch = \"x86_64\") {\n            let mut s: u64;\n            mov_mem(&mut s, 1);\n            cmp(rax, 0);\n            je('end);\n        }\n        mov(&mut rax, 1);\n    'end:\n        mov(&mut rcx, s);\n        rcx.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no `s` is in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
