@@ -22,6 +22,7 @@ use crate::proof_kernel::{Inductive, stored};
 use crate::runtime_model::{self, ModelOrigin};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Info, Store, Sym};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The type declarations of a program: what lowering reads of it
@@ -73,6 +74,44 @@ pub struct Memo {
     ctors: FxMap<Tm, Rc<CtorsAt>>,
     /// The field values an [`At`] reads a shape at.
     fills: Vec<Rc<Vec<Tm>>>,
+    /// Lowered terms and shapes that read nothing from around them: the same
+    /// in every scope of one program in one store. An enum's snapshot type
+    /// grows with its variants, and each arm of a `match` in run-time code
+    /// has a scope of its own that names them again.
+    closed: Rc<RefCell<FxMap<Id, Tm>>>,
+}
+
+impl Memo {
+    /// An empty memo for another scope, with what `self` holds of closed
+    /// parts.
+    pub fn beside(&self) -> Memo {
+        Memo {
+            closed: Rc::clone(&self.closed),
+            ..Memo::default()
+        }
+    }
+
+    /// What the part `t`, which says `info` of itself, became in `ctx`.
+    fn part(&self, t: Id, ctx: Ctx, info: Info) -> Option<Tm> {
+        if closed(info) {
+            return self.closed.borrow().get(&t).copied();
+        }
+        self.parts.get(&(t, ctx)).copied()
+    }
+
+    fn keep(&mut self, t: Id, ctx: Ctx, info: Info, lowered: Tm) {
+        if closed(info) {
+            self.closed.borrow_mut().insert(t, lowered);
+        } else {
+            self.parts.insert((t, ctx), lowered);
+        }
+    }
+}
+
+/// Whether a part with this information is closed: it names no variable and
+/// mentions no binder around it.
+fn closed(info: Info) -> bool {
+    info.closed() && !info.has_var()
 }
 
 /// `t` lowered to a kernel term, in `st`.
@@ -556,8 +595,9 @@ impl Lo<'_> {
         {
             return self.tm(ctx, r#type);
         }
-        let ctx = self.seen(ctx, self.st.info(s.0));
-        if let Some(&t) = self.memo.parts.get(&(s.0, ctx)) {
+        let info = self.st.info(s.0);
+        let ctx = self.seen(ctx, info);
+        if let Some(t) = self.memo.part(s.0, ctx, info) {
             return Ok(t);
         }
         let t = match self.st.shape_view(s) {
@@ -578,7 +618,7 @@ impl Lo<'_> {
                 }
             }
         };
-        self.memo.parts.insert((s.0, ctx), t);
+        self.memo.keep(s.0, ctx, info, t);
         Ok(t)
     }
 
@@ -628,11 +668,11 @@ impl Lo<'_> {
             return Ok(t);
         }
         let ctx = self.seen(ctx, info);
-        if let Some(&r) = self.memo.parts.get(&(t.0, ctx)) {
+        if let Some(r) = self.memo.part(t.0, ctx, info) {
             return Ok(r);
         }
         let r = self.lower(ctx, t)?;
-        self.memo.parts.insert((t.0, ctx), r);
+        self.memo.keep(t.0, ctx, info, r);
         Ok(r)
     }
 
@@ -1351,5 +1391,41 @@ mod tests {
             assert_eq!(kept, alone(st, &names, t), "{t:?}");
         }
         assert!(lowered > 1000, "lowered {lowered}, refused {refused}");
+    }
+
+    /// A closed type is lowered once for every scope that names it, to the
+    /// term it has alone.
+    #[test]
+    fn a_closed_type_is_lowered_once() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let nat_shape = mk::scalar(st, nat);
+        let none = mk::record_shape(st, "E.None", &[]);
+        let some = mk::record_shape(st, "E.Some", &[("0".into(), nat_shape)]);
+        let shape = mk::enum_shape(st, "E", &[("None".into(), none), ("Some".into(), some)]);
+        let snapshot = LogicalTy::Snap { s: shape };
+        let program = Program::default();
+        let first = Memo::default();
+        let mut kept = vec![];
+        for names in [&["x"][..], &["x", "y"], &["y", "x", "z"]] {
+            let names: Vec<String> = names.iter().map(|x| x.to_string()).collect();
+            let l: Vec<_> = (names.iter())
+                .map(|x| (x.clone(), snapshot.clone()))
+                .collect();
+            let scope = &Scope {
+                types: program.types(),
+                l: &l,
+                names: &names,
+            };
+            let memo = &mut first.beside();
+            let ty = lower_ty_id(st, scope, memo, &snapshot).unwrap();
+            let alone = lower_ty_id(st, scope, &mut Memo::default(), &snapshot).unwrap();
+            assert_eq!(ty, alone);
+            kept.push(first.closed.borrow().len());
+        }
+        assert!(
+            kept[0] > 0 && kept.iter().all(|n| *n == kept[0]),
+            "{kept:?}"
+        );
     }
 }
