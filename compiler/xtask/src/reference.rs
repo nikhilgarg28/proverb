@@ -814,8 +814,9 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     }
 }
 
-/// How many programs are resolved and given to the reference at once.
-const CHUNK: usize = 256;
+/// How many programs are resolved and given to the reference at once: each
+/// takes about 40 MB.
+const CHUNK: usize = 128;
 
 fn compare_target(
     root: &Path,
@@ -842,23 +843,10 @@ fn compare_target(
         cases.retain(|c| c.name.contains(f));
     }
     if stage == Stage::Types {
-        let mut matrix = Vec::with_capacity(cases.len());
-        for c in cases {
-            {
-                let bits = pointer_bits;
-                let mut c = c;
-                c.name.push_str(&format!("@{bits}"));
-                c.pointer_bits = bits;
-                // Include the selected std sources in the serialized input too.
-                let target = proverb_target::Target {
-                    pointer_width: proverb_target::PointerWidth::from_bits(bits).unwrap(),
-                    ..proverb_target::Target::host()
-                };
-                c.packages = proverb_resolve::with_std_for_target(c.packages, target);
-                matrix.push(c);
-            }
+        for c in &mut cases {
+            c.name.push_str(&format!("@{pointer_bits}"));
+            c.pointer_bits = pointer_bits;
         }
-        cases = matrix;
     }
     let dir = root.join("compiler/target/lean-compare");
     let _ = fs::create_dir_all(&dir);
@@ -870,16 +858,33 @@ fn compare_target(
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    // A few hundred programs at a time: a resolved program holds its own
+    // Some of the programs at a time: a resolved program holds its own
     // copy of the standard library, so the whole corpus at once takes
     // more memory than a CI machine has.
-    let all = cases;
-    for cases in all.chunks(CHUNK) {
+    let compared = cases.len();
+    let mut rest = cases.into_iter();
+    loop {
+        let mut cases: Vec<Case> = rest.by_ref().take(CHUNK).collect();
+        if cases.is_empty() {
+            break;
+        }
+        if stage == Stage::Types {
+            // Include the selected std sources in the serialized input too,
+            // of these programs alone: each gets its own copy.
+            let target = proverb_target::Target {
+                pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
+                ..proverb_target::Target::host()
+            };
+            for c in &mut cases {
+                let packages = std::mem::take(&mut c.packages);
+                c.packages = proverb_resolve::with_std_for_target(packages, target);
+            }
+        }
         // each case resolved once, by the compiler
         let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
             proverb_resolve::resolve(cases[i].packages.clone())
         });
-        if let Err(e) = fs::write(&inp, input(cases, &resolved, stage).to_string()) {
+        if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
             eprintln!("error: cannot write {}: {e}", inp.display());
             return false;
         }
@@ -1000,8 +1005,8 @@ fn compare_target(
     println!(
         "{}: {} programs, {} compared ({uses} {}, {errors} errors), {bad_cases} disagree",
         stage.name(),
-        all.len(),
-        all.len() - skipped,
+        compared,
+        compared - skipped,
         match stage {
             Stage::Resolve => "names",
             Stage::Types => "types",
@@ -1034,7 +1039,7 @@ mod tests {
             .world
             .files
             .iter()
-            .find(|f| f.expansion.is_some())
+            .find(|f| f.expansion.is_some() && f.text.starts_with(source))
             .expect("the fixture should expand an implementation");
         let cases = [Case {
             name: "derived".into(),

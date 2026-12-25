@@ -386,7 +386,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "repr" | "attr" => {
+            "test" | "path" | "decreases" | "decidable" | "repr" | "attr" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -461,7 +461,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases`, `repr` and `attr`",
+                         `decreases`, `decidable`, `repr` and `attr`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -668,8 +668,8 @@ impl Selector<'_> {
                     }
                     // `#[decreases(e)]` keeps its measure as the parser
                     // read it, an expression over the parameters
-                    // (`logic.fn.total`), and `#[repr(align(e))]` its
-                    // alignment (`layout.repr.align`)
+                    // (`logic.fn.total`), `#[decidable(p)]` its name, and
+                    // `#[repr(align(e))]` its alignment (`layout.repr.align`)
                     if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
                         if child.child(Kind::ReprAlign).is_some()
                             && std::mem::replace(&mut saw_repr, true)

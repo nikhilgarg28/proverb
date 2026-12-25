@@ -184,6 +184,15 @@ def useParts (f : SFile) (it : Nat) : UseParts := Id.run do
 
 end SFile
 
+/-- The relations on models that a derive writes, by their language items
+(`gen.derive.model.relations`, `gen.derive.decidable-eq`). -/
+def modelRelations : List String := 
+  ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.decidable_eq"]
+
+/-- The traits of the standard library that a type implements for its own
+model, by their language items. -/
+def ownModelTraits : List String := modelRelations ++ ["logic.total_order"]
+
 /-- The byte offsets at which lines start. -/
 def lineStarts (b : ByteArray) : Array Nat := Id.run do
   let mut out := #[0]

@@ -368,6 +368,20 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+    /// `#[decidable]`: calls of the function have a decider
+    /// (`logic.decide.fn`).
+    #[serde(default)]
+    pub decidable: Option<Decidable>,
+}
+
+/// What the decider of a `#[decidable]` function is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Decidable {
+    /// The compiler writes it from the function's body.
+    Body,
+    /// It is the one that the proof `p` of `#[decidable(p)]` states, where
+    /// `p` names an item.
+    By(Option<ItemId>),
 }
 
 // Each distinct projected receiver is one implicit type argument. The
@@ -2207,17 +2221,18 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// then the predicates of its `where` clause, whatever their receiver
     /// (`gen.trait.assoc-bound`).
     fn bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
+        self.bounds_within(None, decl)
+    }
+
+    /// The bounds of `decl` with those of `outer`, the implementation whose
+    /// member it is: they hold in its members (`gen.impl.conditional`).
+    fn bounds_within(&mut self, outer: Option<Node<'r>>, decl: Node<'r>) -> Vec<TraitApplication> {
         let mut out = vec![];
         for (i, p) in self.generics.iter().enumerate() {
             let receiver = self.interner.mk(Kind::Param(i as u32));
             out.extend(self.requirements(receiver, &p.bound_nodes));
         }
-        for predicate in decl
-            .child(K::WhereClause)
-            .into_iter()
-            .flat_map(|w| w.children())
-            .filter(|w| w.kind() == K::WherePred)
-        {
+        for predicate in outer.into_iter().chain([decl]).flat_map(where_predicates) {
             let Some(receiver) = predicate.children().find(|c| is_type_node(c.kind())) else {
                 continue;
             };
@@ -4653,6 +4668,7 @@ fn collect_file(
                 filled: Vec::new(),
                 restated_by: None,
                 restates: None,
+                decidable: None,
             });
         }
     }
@@ -5300,8 +5316,10 @@ fn implementation(
 
 /// The associated constant `name` of the type `base` names, `usize::MAX`:
 /// one an implementation with no trait for that type declares, and that
-/// implementation. Only an implementation with no parameters is looked in,
-/// so the constant's declared type is its type wherever it is named.
+/// implementation. Only an implementation with no parameters, for a type
+/// with no arguments, is looked in: so the constant's declared type is its
+/// type wherever it is named, and which implementation is meant does not
+/// depend on arguments.
 pub(crate) fn associated_const(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -5309,7 +5327,9 @@ pub(crate) fn associated_const(
     name: &str,
 ) -> Option<(ImplId, usize)> {
     sigs.impls.iter().enumerate().find_map(|(i, imp)| {
-        if imp.interface.is_some() || !imp.generics.is_empty() {
+        let applied = matches!(sigs.interner.global_kind(imp.self_ty),
+            Kind::Adt(_, args) if !sigs.interner.global_list(args).is_empty());
+        if imp.interface.is_some() || !imp.generics.is_empty() || applied {
             return None;
         }
         let k = imp.consts.iter().position(|(n, _, _)| n == name)?;
@@ -5370,6 +5390,14 @@ fn logical_tys<S: Store>(
         .collect()
 }
 
+/// The predicates of `decl`'s `where` clause.
+fn where_predicates(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    decl.child(K::WhereClause)
+        .into_iter()
+        .flat_map(|w| w.children())
+        .filter(|w| w.kind() == K::WherePred)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn function(
     reader: &Reader<'_>,
@@ -5383,6 +5411,7 @@ fn function(
     trait_context: Option<TraitApplication>,
 ) -> FnId {
     let text = reader.text(file);
+    let implementation = owner.map(|i| reader.node(file, sigs.impls[i.0 as usize].node));
     let mut generics = read_generics(reader, file, n, outer);
     // the parameters a `needs` or `gives` entry mentions
     let tree = reader.tree(file);
@@ -5500,7 +5529,7 @@ fn function(
     }
     // Result projections can also inherit from a where predicate.
     // Lower the predicates once all value parameters are in scope.
-    let bounds = lower.bounds(n);
+    let bounds = lower.bounds_within(implementation, n);
     if n.child(K::WhereClause).is_some() {
         lower.extra_bounds = &bounds;
     }
@@ -5595,11 +5624,10 @@ fn function(
         },
     };
     let mut projected_copy = Vec::new();
-    for pred in n
-        .child(K::WhereClause)
+    for pred in implementation
         .into_iter()
-        .flat_map(|w| w.children())
-        .filter(|p| p.kind() == K::WherePred)
+        .chain([n])
+        .flat_map(where_predicates)
     {
         if let Some(receiver) = pred.children().find(|c| is_type_node(c.kind()))
             && pred
@@ -5730,6 +5758,17 @@ fn function(
         filled,
         restated_by: None,
         restates: None,
+        decidable: proverb_syntax::decidable(n).map(|d| match proverb_syntax::decidable_proof(d) {
+            None => Decidable::Body,
+            Some(p) => {
+                Decidable::By(last_segment(p).and_then(
+                    |name| match reader.def(file, name.index()) {
+                        Some(Def::Item(id)) => Some(id),
+                        _ => None,
+                    },
+                ))
+            }
+        }),
     });
     id
 }

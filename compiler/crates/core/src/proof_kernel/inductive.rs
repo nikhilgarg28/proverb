@@ -510,7 +510,7 @@ impl Kernel {
             self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
             self.inferred.clear();
-            self.types.clear();
+            self.known_types.clear();
             self.compared.clear();
         })?;
         for (k, c) in ctors.iter().enumerate() {
