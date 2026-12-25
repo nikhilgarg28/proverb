@@ -120,8 +120,17 @@ impl Report<'_> {
     }
 }
 
-pub(crate) fn report(world: &World, files: &mut [FileNames]) {
-    if world.spec_blocks.is_empty() {
+/// Every rule on the spec blocks of the crates being resolved.
+///
+/// The files before `done_files` belong to the resolved library, which
+/// reported on its own specs. No spec has its implementation in another
+/// crate, so a client without specs has nothing to check.
+pub(crate) fn report(world: &World, files: &mut [FileNames], done_files: usize) {
+    if world
+        .spec_blocks
+        .keys()
+        .all(|f| (f.0 as usize) < done_files)
+    {
         return;
     }
     let inside: HashSet<FileId> = (0..world.files.len() as u32)
