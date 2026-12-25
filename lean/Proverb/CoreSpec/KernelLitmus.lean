@@ -3168,6 +3168,73 @@ def clearCases : List TraitCase :=
     yieldBesideCall "an accessor yields a place another accessor yields and a place its argument is apart from"
       "b" "ok" ]
 
+/-- `struct Tag<; a: Nat> { b: bool }`. -/
+def tagStruct : StructDecl :=
+  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
+
+/-- `fn open(p: &mut Pair, n: bool) -> (&mut bool, bool; pf: @(<value> = n))
+{ return places (p.a; copy n; refl) }`, and callers that read the value after
+the release: a value beside a place belongs to the caller at the call
+(`core.check.accessor`, `core.check.return`). -/
+def besideCases : List TraitCase :=
+  let value := v (valueName "result")
+  let openSig : Sig :=
+    { params := [("p", .mut, pair), ("n", .val, .bool)], ret := .places [(true, .bool)] (some .bool)
+      gives := [("pf", .ty (eq boolTy value (v "n")))] }
+  let refl (x : String) : LArg KTm KTy := .term (apps (c "Eq.refl" [1]) [boolTy, v x])
+  let pa := Place.field (loc "p") "a"
+  let define (name : String) (o : Option (Operand KTm KTy)) (expect : String) (sig := openSig)
+      (proof := refl "n") : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig)], sig, body := .retPlaces [pa] [proof] o, expect }
+  let mainSig : Sig :=
+    { params := [("p", .mut, pair), ("y", .val, .bool)], ret := .owned .bool
+      gives := [("pf", .ty (eq boolTy (v "result") (v "y")))] }
+  let call (name : String) (own : Option String) (expect : String) (rest : S) (sig := openSig) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("open", sig)], sig := mainSig, expect
+      body := .holdCall "h" { callee := .fn "open" } [.mut (loc "p"), .val (.copy (loc "y"))] [] ["pf"] []
+        rest own }
+  let read (x : String) : S := .ret (.copy (loc x)) [.term (v "pf")]
+  -- a value whose type names what the place holds, or a logical result
+  let tag (k : KTm) : Ty := .named "Tag" [] [k] []
+  let taggedSig (k : KTm) : Sig :=
+    { params := [("t", .shr, .bool)], ret := .places [(false, .bool)] (some (tag k))
+      gives := [("k", .ty (c "Nat"))], results := 1 }
+  let tagged (name : String) (declared want : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig), ("open", taggedSig declared)], structs := [tagStruct]
+      sig := { params := [("b", .shr, .bool)], ret := .owned .bool }
+      body := .holdCall "h" { callee := .fn "open" } [.shr (loc "b")] [] ["n"] []
+        (.var "u" (tag want) <| .assign (loc "u") (.use (.move (loc "w"))) <|
+          .release "h" [] (retBool true)) (some "w")
+      expect }
+  [ define "an accessor returns a value beside its place" (some (.copy (loc "n"))) "ok",
+    define "an accessor's value is not the one its fact says" (some (.copy pa)) "core.check.join",
+    define "an accessor returns no value where its signature has one" none "core.check.return",
+    define "an accessor returns a value its signature does not have" (some (.copy (loc "n"))) "core.check.return"
+      (sig := { openSig with ret := .places [(true, .bool)], gives := [("pf", .ty (eq boolTy (v "n") (v "n")))] }),
+    define "an accessor returns a value of another type" (some (.const .unit)) "core.check.return",
+    { name := "an accessor's value moved out of what its place borrows", fns := [("pair_get", pairGetSig)]
+      structs := [tagStruct]
+      sig := { params := [("p", .mut, .tuple [.bool, tag (.nat 0)])]
+               ret := .places [(true, .bool)] (some (tag (.nat 0))) }
+      body := .unpack (loc "p") <| .retPlaces [.field (loc "p") "0"] [] (some (.move (.field (loc "p") "1")))
+      expect := "core.check.join" },
+    call "a value beside a place outlives the hold" (some "w") "ok"
+      (.clear (loc "h") <| .assign (loc "h") (.use (.const (.bool true))) <| .release "h" [] <| read "w"),
+    call "a value beside a place used while the place is held" (some "w") "ok"
+      (.assign (loc "h") (.use (.copy (loc "w"))) <| .release "h" [] <| read "w") |> fun t =>
+        { t with body := match t.body with
+          | .holdCall x f as ls ys us s o => .holdCall x f as ls ys us (.clear (loc "h") s) o
+          | s => s },
+    call "a hold that does not bind the value beside the place" none "core.check.accessor"
+      (.release "h" [] <| read "y"),
+    call "a hold that gives the value the place's name" (some "h") "core.check.accessor"
+      (.release "h" [] <| read "y"),
+    call "the type of a value beside a place names a final content" (some "w") "core.check.accessor-def"
+      (.release "h" [] <| read "y")
+      (sig := { openSig with ret := .places [(true, .bool)] (some (tag (v (finalName "p")))) }),
+    tagged "the type of a value beside a place names a logical result" (v "k") (v "n") "ok",
+    tagged "a value beside a place at another logical result" (v "k") (.nat 0) "core.check.assign" ]
+
 structure Case where
   name : String
   sig : Sig
@@ -3286,10 +3353,6 @@ def tupleCases : List Case := heldYieldCases ++ [
     tupleMainSig (v "y"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "core.check.join"⟩]
 
 /-! ## Logical results (`core.check.call`) -/
-
-/-- `struct Tag<; a: Nat> { b: bool }`. -/
-def tagStruct : StructDecl :=
-  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
 
 /-- `fn fresh_tag() -> (k: Nat; Tag<; k>)`, trusted: its logical result `k`
 is bound before the result, whose type names it. -/
@@ -4801,6 +4864,7 @@ def programs (base : Program) : List (String × Program) :=
   signatureNameCases.map (fun t => (s!"signature names, {t.name}", traitProgram P t)) ++
   exclusiveScopeCases.map (fun t => (s!"exclusive scopes, {t.name}", traitProgram P t)) ++
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
+  besideCases.map (fun t => (s!"values beside places, {t.name}", traitProgram P t)) ++
   fieldNameCases.map (fun t => (s!"field names, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++

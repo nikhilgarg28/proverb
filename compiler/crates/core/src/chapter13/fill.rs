@@ -340,8 +340,9 @@ impl Stmt {
                     largs(gives, m);
                     return;
                 }
-                Stmt::RetPlaces { ps, gives } => {
+                Stmt::RetPlaces { ps, gives, value } => {
                     ps.iter_mut().for_each(|p| p.map(m));
+                    value.iter_mut().for_each(|o| o.map(m));
                     largs(gives, m);
                     return;
                 }

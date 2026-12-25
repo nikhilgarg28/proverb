@@ -1529,12 +1529,17 @@ impl Fx<'_, '_> {
             self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
             return Ok(true);
         }
-        let FnResult::Places { components: decl } = &sig.ret else {
+        // a value beside places keeps a function from being shared
+        let FnResult::Places {
+            components: decl,
+            value: None,
+        } = &sig.ret
+        else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
         let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
         let (closed, call_args) = self.shared_fn_args(sig, &types, &evs, args)?;
-        let FnResult::Places { components } = &closed.ret else {
+        let FnResult::Places { components, .. } = &closed.ret else {
             unreachable!("closing keeps a result's form")
         };
         let rt = shared_places_rty(self.cx, decl)?;
@@ -1924,7 +1929,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         }
         FnResult::Owned { .. } => (None, result_rty(cx, &sig.ret)?),
         // An accessor: a pointer per place, a byte pointer where generic.
-        FnResult::Places { components } => (None, shared_places_rty(cx, components)?),
+        FnResult::Places { components, .. } => (None, shared_places_rty(cx, components)?),
     };
     let mark = fx.new_local("mark", u64t);
     fx.shared = Some(Shared {
@@ -2465,7 +2470,12 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let result_rt = result_rty(cx, &closed.ret)?;
     let callee = fx.shared_callee(&inst.name);
     let ret_value = match (&sig.ret, &closed.ret) {
-        (FnResult::Places { components: decl }, FnResult::Places { components }) => {
+        (
+            FnResult::Places {
+                components: decl, ..
+            },
+            FnResult::Places { components, .. },
+        ) => {
             // An accessor: the shared body's pointers, typed at this
             // instance's types.
             let r = fx.temp(shared_places_rty(cx, decl)?);
@@ -3304,11 +3314,13 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     }) {
         return Some(Requirement::Concrete);
     }
-    // A shared adapter expects pointers, not descriptors by value.
-    if let FnResult::Places { components } = &sig.ret
-        && components
-            .iter()
-            .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
+    // A shared adapter expects pointers, not descriptors by value, nor a
+    // value beside the pointers.
+    if let FnResult::Places { components, value } = &sig.ret
+        && (value.is_some()
+            || components
+                .iter()
+                .any(|(_, t)| cx.descriptor(t).unwrap_or(true)))
     {
         return Some(Requirement::Concrete);
     }

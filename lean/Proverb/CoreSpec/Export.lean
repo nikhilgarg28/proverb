@@ -142,6 +142,34 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
+/-- The `value` of a result, a return or a hold that yields places is left
+out where there is none, so other programs keep their form: `put` puts one
+back throughout a form being read. -/
+partial def besidePlaces (put : Bool) : Lean.Json → Lean.Json
+  | .arr xs => .arr (xs.map (besidePlaces put))
+  | .obj kvs =>
+    let kvs : Std.TreeMap.Raw String Lean.Json compare := kvs.foldl (init := kvs) fun acc k v => acc.insert k (besidePlaces put v)
+    .obj <| ["places", "retPlaces", "holdCall"].foldl (init := kvs) fun kvs ctor =>
+      match kvs.get? ctor with
+      | some (.obj fs) =>
+        let fs := if put then (if fs.contains "value" then fs else fs.insert "value" .null)
+          else (if fs.get? "value" == some .null then fs.erase "value" else fs)
+        kvs.insert ctor (.obj fs)
+      | _ => kvs
+  | j => j
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Result Tm L) where
+  toJson r := besidePlaces false (instToJsonResult.toJson r)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Result Tm L) where
+  fromJson? j := instFromJsonResult.fromJson? (besidePlaces true j)
+
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Stmt Tm L) where
+  toJson s := besidePlaces false (instToJsonStmt.toJson s)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Stmt Tm L) where
+  fromJson? j := instFromJsonStmt.fromJson? (besidePlaces true j)
+
 /-- A type parameter not bounded `Phantom` is written without the field, as
 is one that is not a const parameter, so programs that use neither keep
 their form. -/

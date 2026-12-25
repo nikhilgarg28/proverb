@@ -914,6 +914,8 @@ pub enum Stmt {
     RetPlaces {
         ps: Vec<Place>,
         gives: Vec<LArg>,
+        #[serde(default, skip_serializing_if = "terms::omit_none")]
+        value: Option<Operand>,
     },
     /// `absurd t`: `t` proves `False`, so no run reaches this point
     /// (`core.check.absurd`, `logic.unreachable`).
@@ -953,6 +955,9 @@ pub enum Stmt {
         binds: Vec<String>,
         apart: Vec<Tm>,
         rest: Box<Stmt>,
+        /// The local that owns the value returned beside the places.
+        #[serde(default, skip_serializing_if = "terms::omit_none")]
+        value: Option<String>,
     },
     Release {
         x: String,
@@ -1201,12 +1206,18 @@ pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
 }
 
 /// An owned result, or the places an accessor yields with their modes
-/// (`true` is `&mut`).
+/// (`true` is `&mut`) and the type of the value it returns beside them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum FnResult {
-    Owned { ty: Ty },
-    Places { components: Vec<(bool, Ty)> },
+    Owned {
+        ty: Ty,
+    },
+    Places {
+        components: Vec<(bool, Ty)>,
+        #[serde(default, skip_serializing_if = "terms::omit_none")]
+        value: Option<Ty>,
+    },
 }
 
 /// The one signature of a function (`core.syntax.functions`).

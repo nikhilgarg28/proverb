@@ -22,7 +22,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup};
+use super::kernel::{EnumAt, Inst, Kernel, covers, field_name, final_name, lookup, value_name};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -3816,16 +3816,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(())
     }
 
-    /// The result type of a `return` with its logical results' terms
-    /// substituted, and the gives with those terms checked once, holes
-    /// filled (`core.check.logical-results`).
+    /// The terms of a `return`'s logical results, which its result type may
+    /// name, and the gives with those terms checked once, holes filled
+    /// (`core.check.logical-results`).
     fn logical_results(
         &mut self,
         sig: &FnSig,
         s: &State,
-        r: &Ty,
         gives: &[LArg],
-    ) -> Chk<(Ty, Vec<LArg>)> {
+    ) -> Chk<(Inst, Vec<LArg>)> {
         let k = self.k;
         let n = sig.results;
         need!(
@@ -3843,12 +3842,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             out.push(LArg::Term { t });
         }
         out.extend(gives[n..].iter().cloned());
-        let r = if n == 0 {
-            r.clone()
-        } else {
-            k.subst_ty(self.st, &inst, r)
-        };
-        Ok((r, out))
+        Ok((inst, out))
     }
 
     /// `Discardable`, for a place let go of here. A value declared
@@ -4565,7 +4559,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (t, v, s1) = self.operand(s, o)?;
                 // the logical results come first, and the result's type
                 // names them (`core.check.logical-results`)
-                let (r, gives) = self.logical_results(sig, &s1, r, gives)?;
+                let (named, gives) = self.logical_results(sig, &s1, gives)?;
+                let r = if sig.results == 0 {
+                    r.clone()
+                } else {
+                    k.subst_ty(self.st, &named, r)
+                };
                 self.require_type(&s1.logic, &t, &r, Rule::CheckReturn, || {
                     "the result has another type".into()
                 })?;
@@ -4599,11 +4598,53 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 self.leaves(sig, &s1, inst0, gives).map(|()| None)
             }
-            Stmt::RetPlaces { ps, gives } => {
-                let FnResult::Places { components: cs } = &sig.ret else {
+            Stmt::RetPlaces { ps, gives, value } => {
+                let FnResult::Places {
+                    components: cs,
+                    value: beside,
+                } = &sig.ret
+                else {
                     fail!(Rule::CheckReturn, "return places is only for an accessor")
                 };
+                // the value is moved out before the places are checked to be
+                // whole
+                let (own, s) = match value {
+                    Some(o) => {
+                        let (t, v, s) = self.operand(s, o)?;
+                        (Some((t, v)), s)
+                    }
+                    None => (None, s),
+                };
+                // the logical results come before the places, whose types
+                // may name them
+                let (named, gives) = self.logical_results(sig, &s, gives)?;
+                let gives = &gives[..];
+                let mut cs = Cow::Borrowed(cs);
+                if sig.results > 0 {
+                    for (_, t) in cs.to_mut() {
+                        *t = k.subst_ty(self.st, &named, t);
+                    }
+                }
+                let cs = &cs[..];
                 let (ts, rps, hs) = self.yields(sig, &s, ps, cs)?;
+                let tuple_ty = Ty::tuple(cs.iter().map(|c| c.1.clone()).collect());
+                let result = self.result_term(&tuple_ty, ts.clone());
+                let mut terms = vec![];
+                match (own, beside) {
+                    (None, None) => {}
+                    (Some((t, v)), Some(r)) => {
+                        // its type may name what the places hold
+                        let r = k.subst_ty(self.st, &named.bind(&sig.result, result), r);
+                        self.require_type(&s.logic, &t, &r, Rule::CheckReturn, || {
+                            "the value beside the places has another type".into()
+                        })?;
+                        terms.push((value_name(&sig.result), v));
+                    }
+                    _ => fail!(
+                        Rule::CheckReturn,
+                        "the value beside the places is not the signature's"
+                    ),
+                }
                 need!(
                     s.holds.iter().all(|h| hs.contains(&h.name)),
                     Rule::CheckHoldExit,
@@ -4686,13 +4727,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                     }
                 }
-                let tuple_ty = Ty::tuple(cs.iter().map(|c| c.1.clone()).collect());
+                terms.extend([
+                    (final_name(&sig.result), self.result_term(&tuple_ty, finals)),
+                    (sig.result.clone(), result),
+                ]);
                 let inst0 = Inst {
                     types: vec![],
-                    terms: vec![
-                        (final_name(&sig.result), self.result_term(&tuple_ty, finals)),
-                        (sig.result.clone(), self.result_term(&tuple_ty, ts)),
-                    ],
+                    terms,
                     params: vec![],
                     evidence: vec![],
                 };
@@ -4814,6 +4855,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 binds,
                 apart,
                 rest,
+                value: own,
             } => {
                 let (fs, inst, s2, ws, used) = self.passes(s, f, args, largs, apart)?;
                 need!(
@@ -4822,9 +4864,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
-                let FnResult::Places { components: cs } = &fs.ret else {
+                let FnResult::Places {
+                    components: cs,
+                    value: beside,
+                } = &fs.ret
+                else {
                     fail!(Rule::CheckAccessor, "the function does not yield places")
                 };
+                need!(
+                    own.is_some() == beside.is_some(),
+                    Rule::CheckAccessor,
+                    "the hold does not bind the value beside the places"
+                );
                 need!(
                     !cs.is_empty(),
                     Rule::CheckAccessor,
@@ -4835,6 +4886,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckAccessor,
                     "the name {x} is not fresh"
                 );
+                need!(
+                    own.iter().all(|v| !s2.has_name(v) && v != x),
+                    Rule::CheckAccessor,
+                    "the name of the value beside the places is not fresh"
+                );
+                // the logical results first, which the types of the places
+                // may name
+                let n = fs.results.min(fs.gives.len());
+                let bn = n.min(binds.len());
+                let (s2, inst) = self.gives(s2, inst, &binds[..bn], &fs.gives[..n])?;
                 let es = self.fresh_names(&s2, cs.len())?;
                 need!(!es.contains(x), Rule::Ctx, "the name {x} is taken");
                 let snaps: Vec<(String, LogicalTy)> = es
@@ -4845,24 +4906,53 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         (e.clone(), k.snap(self.st, &u))
                     })
                     .collect();
-                let s2b = s2.add_logic(snaps);
+                let mut s2b = s2.add_logic(snaps);
                 let ty = self.yielded_local(&inst, cs, &es).ty;
                 let vs = es.iter().map(|e| var(self.st, e)).collect();
                 let result = self.result_term(&ty, vs);
-                let (finals, plain): (Vec<_>, Vec<_>) = fs
-                    .gives
+                let mut inst2 = inst.bind(&fs.result, result);
+                // the value's type may name what the places hold
+                let mut owned = None;
+                if let (Some(v), Some(t)) = (own, beside) {
+                    let ty = k.subst_ty(self.st, &inst2, t);
+                    need!(
+                        !ty.unsized_(),
+                        Rule::CtxUnsized,
+                        "a local of an unsized type"
+                    );
+                    let e = self.fresh(&s2b)?;
+                    need!(e != *x && e != *v, Rule::Ctx, "the name {e} is taken");
+                    s2b.logic.push((e.clone(), k.snap(self.st, &ty)));
+                    let content = var(self.st, &e);
+                    inst2 = inst2.bind(&value_name(&fs.result), content);
+                    owned = Some((
+                        v.clone(),
+                        Local {
+                            ty,
+                            access: Access::Owned,
+                            content: Content::Whole(content),
+                        },
+                    ));
+                }
+                let (finals, plain): (Vec<_>, Vec<_>) = fs.gives[n..]
                     .iter()
                     .cloned()
                     .partition(|g| k.mentions_final(self.st, &g.1));
-                let (mut s3, inst2) =
-                    self.gives(s2b, inst.bind(&fs.result, result), binds, &plain)?;
+                let (s3, inst2) = self.gives(s2b, inst2, &binds[bn..], &plain)?;
                 need!(
-                    !binds.contains(x),
+                    !binds.contains(x) && own.iter().all(|v| !binds.contains(v)),
                     Rule::CheckAccessor,
                     "the name {x} is bound twice"
                 );
+                let closed = binds
+                    .iter()
+                    .zip(&fs.gives[..n])
+                    .filter(|(_, g)| fs.closed.contains(&g.0))
+                    .map(|(x, _)| x.clone());
+                let mut s3 = s3.close(closed);
                 s3.locals
                     .push((x.clone(), self.yielded_local(&inst, cs, &es)));
+                s3.locals.extend(owned);
                 s3.holds.push(Hold {
                     held: used.into_iter().filter(|e| e.1 != Mode::Val).collect(),
                     kind: HoldKind::Accessor {
@@ -5757,6 +5847,15 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         .map_err(|e| e.or_decl(impl_owner(i)))
 }
 
+/// The type of what an accessor's result names in `gives`: the place's, or
+/// a tuple of the places'.
+fn yielded_ty(components: &[(bool, Ty)]) -> Ty {
+    match components {
+        [(_, ty)] => ty.clone(),
+        _ => Ty::tuple(components.iter().map(|(_, ty)| ty.clone()).collect()),
+    }
+}
+
 /// A signature's logical entries match another's (`core.check.trait`,
 /// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
 /// the `gives` entries pairwise, each convertible to the other's under what
@@ -5828,8 +5927,17 @@ fn entries_convert(
             bind(st, &mut rename, &other.result, &sig.result);
             l.push((sig.result.clone(), k.snap(st, ty)));
         }
-        (FnResult::Places { components: cs }, FnResult::Places { components: ds }) => {
-            if cs.len() != ds.len() {
+        (
+            FnResult::Places {
+                components: cs,
+                value,
+            },
+            FnResult::Places {
+                components: ds,
+                value: other_value,
+            },
+        ) => {
+            if cs.len() != ds.len() || value.is_some() != other_value.is_some() {
                 return Err(Cause::TraitSignature);
             }
             for ((b, t), (c, u)) in cs.iter().zip(ds) {
@@ -5840,17 +5948,25 @@ fn entries_convert(
             }
             // A body binds the first and last snapshots of the places it
             // returns: one place's as they are, several as a tuple.
-            let ty = match cs.as_slice() {
-                [(_, ty)] => ty.clone(),
-                _ => Ty::tuple(cs.iter().map(|(_, ty)| ty.clone()).collect()),
-            };
-            let snap = k.snap(st, &ty);
+            let held = k.snap(st, &yielded_ty(cs));
             let end = super::kernel::final_name(&sig.result);
             let theirs = super::kernel::final_name(&other.result);
             bind(st, &mut rename, &other.result, &sig.result);
             bind(st, &mut rename, &theirs, &end);
-            l.push((sig.result.clone(), snap.clone()));
-            l.push((end, snap));
+            l.push((sig.result.clone(), held.clone()));
+            l.push((end, held.clone()));
+            if let (Some(t), Some(u)) = (value, other_value) {
+                // the value's type also names what the places hold
+                under.push((sig.result.clone(), held));
+                bind(st, &mut named, &other.result, &sig.result);
+                let u = u.subst(st, &[], &named);
+                if !k.conv_ty(st, &under, t, &u) {
+                    return Err(Cause::TraitSignature);
+                }
+                let name = value_name(&sig.result);
+                bind(st, &mut rename, &value_name(&other.result), &name);
+                l.push((name, k.snap(st, t)));
+            }
         }
         _ => return Err(Cause::TraitSignature),
     }
@@ -5936,7 +6052,7 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
     let tps: Vec<&str> = sig.type_params.iter().map(|t| t.name.as_str()).collect();
     let ps: Vec<(Mode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
     let place = |mutable: bool, t: &str| {
-        matches!(&sig.ret, FnResult::Places { components }
+        matches!(&sig.ret, FnResult::Places { components, value: None }
             if matches!(components.as_slice(), [(m, r)] if *m == mutable && is_param(r, t)))
     };
     if sig.erased || sig.c_abi {
@@ -8207,6 +8323,14 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
     let k = k.scoped(sig.type_params.clone());
     let mut logic = entry_logic(&k, st, sig);
     logic.extend(sig.gives.iter().take(sig.results).cloned());
+    // the value beside the places may name what they hold
+    let places = match &sig.ret {
+        FnResult::Places { components, .. } => {
+            logic.push((sig.result.clone(), k.snap(st, &yielded_ty(components))));
+            components.len()
+        }
+        FnResult::Owned { .. } => 0,
+    };
     let sort = LogicalTy::Ty {
         r#type: mk::sort(st, 1),
     };
@@ -8218,7 +8342,8 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
             let n = sig.generic.len() + i;
             (&logic[..n], logic[n].1.clone())
         } else {
-            (&logic[..], k.snap(st, t))
+            let named = usize::from(places > 0 && i < sig.params.len() + places);
+            (&logic[..logic.len() - named], k.snap(st, t))
         };
         if let LogicalTy::Snap { s } = snap {
             let image = mk::shape_ty(st, s);
@@ -8342,6 +8467,16 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
             return Err(
                 CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
             );
+        }
+        // the caller owns the value before it has written the places
+        if let FnResult::Places { value: Some(t), .. } = &sig.ret
+            && t.any_name(st, &super::kernel::is_final)
+        {
+            return Err(CoreError::new(
+                Rule::CheckAccessorDef,
+                "the type of the value beside the places mentions a final content",
+            )
+            .in_decl(name));
         }
     }
     for d in &p.statics {

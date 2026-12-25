@@ -158,17 +158,18 @@ def rvalNeeds : RVal KTm KTy → List Need
 /-- What a body asks for, whether or not it can run. -/
 partial def needs : Stmt KTm KTy → List Need
   | .assign _ r s => rvalNeeds r ++ needs s
-  | .holdCall _ f args _ _ _ s => .call f :: args.flatMap argNeeds ++ needs s
+  | .holdCall _ f args _ _ _ s _ => .call f :: args.flatMap argNeeds ++ needs s
   | .enter _ f _ _ _ s => .call f :: needs s
   | .case o _ arms => operandNeeds o ++ arms.flatMap (needs ·.2.2)
   | .casePlace _ _ _ arms => arms.flatMap (needs ·.2)
   | .selectVal o _ _ _ _ s => operandNeeds o ++ needs s
   | .ret o _ => operandNeeds o
+  | .retPlaces _ _ o => o.toList.flatMap operandNeeds
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .openAny _ _ _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => needs s
-  | .jump .. | .continue .. | .break .. | .retPlaces .. | .absurd .. => []
+  | .jump .. | .continue .. | .break .. | .absurd .. => []
 
 /-! ## What an instance needs -/
 

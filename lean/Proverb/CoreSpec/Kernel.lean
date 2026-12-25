@@ -4046,7 +4046,7 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
-      | .places cs => .places (cs.map fun c => (c.1, ty c.2))
+      | .places cs v => .places (cs.map fun c => (c.1, ty c.2)) (v.map ty)
     result := rename sig.result
     gives := sig.gives.map fun e => (rename e.1, lt e.2)
     closed := sig.closed.map rename }
@@ -4503,10 +4503,25 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless convTyIn P under T (ty U named) do return false
     L := L ++ [(sig.result, K.snap T)]
     rename := (other.result, .var sig.result) :: rename
-  | .places cs, .places ds =>
+  | .places cs v, .places ds w =>
     unless cs.length == ds.length &&
         (cs.zip ds).all (fun e => e.1.1 == e.2.1 && convTyIn P under e.1.2 (ty e.2.2 named)) do
       return false
+    let held := K.snap (match cs with
+      | [(_, t)] => t
+      | _ => .tuple (cs.map (·.2)) [])
+    match v, w with
+    | some U, some V =>
+      -- the value's type also names what the places hold
+      unless convTyIn P (under ++ [(sig.result, held)]) U
+          (ty V ((other.result, .var sig.result) :: named)) do return false
+      L := L ++ [(valueName sig.result, K.snap U)]
+      rename := (valueName other.result, .var (valueName sig.result)) :: rename
+    | none, none => pure ()
+    | _, _ => return false
+    L := L ++ [(sig.result, held), (finalName sig.result, held)]
+    rename := (finalName other.result, .var (finalName sig.result)) ::
+      (other.result, .var sig.result) :: rename
   | _, _ => return false
   for (q, r) in sig.params.zip other.params do
     if q.2.1 == .mut then
@@ -4920,7 +4935,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTys s
-  | .holdCall _ f args _ _ _ s => targetTys f ++ argsTys args ++ stmtTys s
+  | .holdCall _ f args _ _ _ s _ => targetTys f ++ argsTys args ++ stmtTys s
   | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .ret o _ => operandTys o
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
@@ -4936,7 +4951,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .endE _ s | .clear _ s => stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
+  | .holdCall x _ _ _ xs _ s v => x :: v.toList ++ xs ++ stmtNames s
   | .enter v _ _ key xs s => v :: key :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
@@ -4964,7 +4979,7 @@ def Program.names (P : Program) : List (String × List String) :=
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
   sig.params.map (·.2.2) ++ match sig.ret with
     | .owned R => [R]
-    | .places cs => cs.map (·.2)
+    | .places cs v => cs.map (·.2) ++ v.toList
 
 /-- The program with the kernel's constant for each trait value type it
 writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
@@ -5138,7 +5153,13 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
     if dependentTuple t then
       if let .snap s := K.snap t then
         let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
-                   else L ++ sig.gives.take sig.results
+                   else L ++ sig.gives.take sig.results ++ match sig.ret with
+                     -- the value beside the places may name what they hold
+                     | .places cs _ => if i < sig.params.length + cs.length then [] else
+                       [(sig.result, K.snap (match cs with
+                         | [(_, T)] => T
+                         | _ => .tuple (cs.map (·.2)) []))]
+                     | .owned _ => []
         unless accepted (Kernel.check P ctx (.shapeTy s) (.ty (.sort 1))) do
           throw { decl := name, rule := "types.tuple.dependent"
                   detail := "the dependent tuple's snapshot is ill-typed at its listed proof positions" }
@@ -5278,6 +5299,11 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
+    -- the caller owns the value before it has written the places
+    if let .places _ (some T) := sig.ret then
+      if T.mentions "" (·.anyVar isFinal) (·.anyVar isFinal) then
+        throw { decl := name, rule := "core.check.accessor-def"
+                detail := "the type of the value beside the places mentions a final content" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

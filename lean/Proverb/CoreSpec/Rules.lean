@@ -689,7 +689,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
-  | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
+  | .holdCall _ f _ _ _ _ s _ => f.callee :: s.callees
   | .enter _ f _ _ _ s => f.callee :: s.callees
   | .case _ _ arms => arms.flatMap fun a => a.2.2.callees
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.callees
@@ -705,7 +705,7 @@ declarations answer for as for its own type parameters (`Decls`,
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s _ | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
@@ -794,6 +794,15 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
         (∃ i lo hi, rp.elementRange q.1 = some (i, lo, hi) ∧
           (K.same S.logic i hi ∨ ∃ j, K.nextIndex i = some j ∧ K.same S.logic j lo))) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
+
+/-- The value an accessor returns beside its places (`core.check.return`):
+moved out of the state as any operand is, of the declared type. Its name in
+`gives` is bound to it. -/
+inductive ReturnsBeside (res : String) : State Tm LT → Option (Operand Tm LT) → Option (CTy Tm LT) →
+    State Tm LT → List (String × Tm) → Prop
+  | none {S} : ReturnsBeside res S none none S []
+  | some {S S1 o T R t} : OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
+      ReturnsBeside res S (some o) (some R) S1 [(valueName res, t)]
 
 /-! ## Statements -/
 
@@ -1081,9 +1090,19 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   caller. A trait value place may be left open under a returned borrow
   (`core.any.exit`): the release closes it, and none is open after it. The `gives` arguments are checked at the final contents: each
   `&mut` component gets a fresh variable, the holds are released as the
-  caller will release them, and `final x` is then the content of `x`. -/
-  | retPlaces {J S S1 S2 ps cs ts rps hs fvs gives σ} :
-      sig.ret = .places cs → Yields K D sig S ps cs ts rps hs →
+  caller will release them, and `final x` is then the content of `x`. The
+  value returned beside the places is moved out first, so a place it is
+  taken from is not whole; its type may name the logical results and, by the
+  result's name, what the places hold. -/
+  | retPlaces {J S0 S S1 S2 ps o cs0 cs value ts rps hs fvs gives σ ρ r own} :
+      sig.ret = .places cs0 value →
+      sig.results ≤ gives.length → sig.results ≤ sig.gives.length →
+      (∀ a ∈ gives.take sig.results, ∃ t, a = .term t) →
+      ρ = resultsInst (sig.gives.take sig.results) gives →
+      cs = (if sig.results = 0 then cs0 else cs0.map fun c => (c.1, K.substTy ρ c.2)) →
+      r = resultTerm K (.tuple (cs.map (·.2))) ts →
+      ReturnsBeside K D sig.result S0 o (value.map (K.substTy (ρ.bind sig.result r))) S own →
+      Yields K D sig S ps cs ts rps hs →
       (∀ h ∈ S.holds, h.name ∈ hs) →
       (∀ e ∈ S.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S.locals, e.2.access = .owned → e.2.content.hasAnyOpen = false) →
@@ -1094,11 +1113,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Unwinds K D S1 S2 →
       ListedWhole K S2 (mutParams sig) {} σ →
       JumpArgsOk K S2
-        ((σ.bind sig.result (resultTerm K (.tuple (cs.map (·.2))) ts)).bind (finalName sig.result)
-          (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)))
+        (own.foldl (fun σ e => σ.bind e.1 e.2)
+          ((σ.bind sig.result r).bind (finalName sig.result)
+            (resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1))))
         gives sig.gives →
       ClosedGives K S2 sig.closed gives sig.gives →
-      Checks J S (.retPlaces ps gives)
+      Checks J S0 (.retPlaces ps gives o)
   /-- `core.check.absurd`: a path that ends in a proof of `False`. -/
   | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
@@ -1125,24 +1145,36 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J S (.hold x ex p us s)
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
-  mention `final` are bound now. -/
-  | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used cs es s} :
-      Passes K D S f args largs us fs σ S2 ws used →
-      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .places cs → cs ≠ [] →
-      es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
-      GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
-        (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
-        (fs.gives.filter fun g => !K.mentionsFinal g.2) S3 σ' →
-      x ∉ ys →
+  mention `final` are bound now, the logical results first. `v` is a new
+  local that owns the value returned beside the places, and no part of the
+  hold; its type may name the contents of the places. -/
+  | holdCall {J S S1 S2 S3 x v f args largs ys us fs σ0 σ1 σ σ' ws used cs value es s}
+      {owned : List (String × String × CTy Tm LT)} :
+      Passes K D S f args largs us fs σ0 S1 ws used →
+      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .places cs value → cs ≠ [] →
+      GivesOk K S1 σ0 (ys.take fs.results) (fs.gives.take fs.results) S2 σ1 →
+      es.length = cs.length →
+      σ = σ1.bind fs.result (resultTerm K (yieldedLocal K σ1 cs es).ty (es.map K.var)) →
+      -- `owned`: the local, the variable of its content, and its type
+      owned.map (·.1) = v.toList → owned.map (·.2.2) = value.toList.map (K.substTy σ) →
+      (∀ e ∈ owned, e.2.2.unsized = false) →
+      (x :: v.toList ++ es ++ owned.map (·.2.1)).Nodup →
+      (∀ e ∈ x :: v.toList ++ es ++ owned.map (·.2.1), S2.fresh e) →
+      GivesOk K (S2.addLogic (((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))) ++
+          owned.map fun e => (e.2.1, K.snap e.2.2)))
+        (owned.foldl (fun σ e => σ.bind (valueName fs.result) (K.var e.2.1)) σ) (ys.drop fs.results)
+        ((fs.gives.drop fs.results).filter fun g => !K.mentionsFinal g.2) S3 σ' →
+      (∀ y ∈ x :: v.toList, y ∉ ys) →
       Checks J
-        { S3 with
-          locals := S3.locals ++ [(x, yieldedLocal K σ cs es)]
+        { S3.close (closedBinds fs.closed ys (fs.gives.take fs.results)) with
+          locals := S3.locals ++ (x, yieldedLocal K σ cs es) ::
+            owned.map fun e => (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
           holds := S3.holds ++
             [{ name := x
                held := used.filter (·.2 ≠ .val)
                kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
         s →
-      Checks J S (.holdCall x f args largs ys us s)
+      Checks J S (.holdCall x f args largs ys us s v)
   /-- `core.check.release`. -/
   | release {J S S1 x zs s} :
       Releases K D S x zs S1 → Checks J S1 s →

@@ -8083,10 +8083,14 @@ impl Types<'_> {
                     for (m, part) in f.ret_places.iter().zip(parts) {
                         components.push((*m == t::Mode::Mut, self.ty(st, node, part)?));
                     }
-                    c::FnResult::Places { components }
+                    c::FnResult::Places {
+                        components,
+                        value: None,
+                    }
                 }
                 m => c::FnResult::Places {
                     components: vec![(m == t::Mode::Mut, self.ty(st, node, f.ret)?)],
+                    value: None,
                 },
             },
             result,
@@ -8901,6 +8905,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                         binds,
                         apart: vec![],
                         rest,
+                        value: None,
                     },
                     vec![],
                     chain,
@@ -10425,7 +10430,7 @@ impl<'a> Body<'a> {
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
             mutable_results: match &sig.ret {
-                c::FnResult::Places { components } => components.iter().filter(|c| c.0).count(),
+                c::FnResult::Places { components, .. } => components.iter().filter(|c| c.0).count(),
                 _ => 0,
             },
             places: f.ret_places.len(),
@@ -10730,7 +10735,14 @@ impl<'a> Body<'a> {
         let entries = self.giving.take().unwrap_or_default();
         let gives = self.return_entries(entries)?;
         self.drop_all()?;
-        self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
+        self.end_with(
+            c::Stmt::RetPlaces {
+                ps,
+                gives,
+                value: None,
+            },
+            vec![],
+        );
         Ok(())
     }
 

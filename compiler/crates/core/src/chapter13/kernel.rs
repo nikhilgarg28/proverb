@@ -417,7 +417,7 @@ fn captured(
     out
 }
 
-fn is_final(x: &str) -> bool {
+pub(super) fn is_final(x: &str) -> bool {
     x.starts_with("final ")
 }
 
@@ -429,9 +429,16 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name.
+/// The name the value an accessor returns beside places has in `gives`,
+/// where `result` names what the places hold.
+pub fn value_name(result: &str) -> String {
+    format!("value {result}")
+}
+
+/// A name kept for what [`final_name`], [`field_name`] and [`value_name`]
+/// name.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ")
+    is_final(x) || x.starts_with("field ") || x.starts_with("value ")
 }
 
 pub use super::terms::mk::{app, apps, c};
@@ -4599,8 +4606,9 @@ impl<'p> Kernel<'p> {
         }
         out.ret = match &sig.ret {
             super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(st, t) },
-            super::FnResult::Places { components } => super::FnResult::Places {
+            super::FnResult::Places { components, value } => super::FnResult::Places {
                 components: components.iter().map(|(b, t)| (*b, ty(st, t))).collect(),
+                value: value.as_ref().map(|t| ty(st, t)),
             },
         };
         out.gives = sig
