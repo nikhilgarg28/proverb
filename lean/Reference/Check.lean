@@ -6204,7 +6204,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
           let declared ← bounds
           let assumed := Founded.assume w tb s declared.toList #[]
           pure (Founded.holdsWith (Queries.instanceClasses w (← scope) declared)
-            w tb s assumed {goal with receiver} 257)
+            w tb s assumed {goal with receiver})
       unless direct do unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do

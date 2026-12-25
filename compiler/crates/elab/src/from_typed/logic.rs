@@ -3232,9 +3232,11 @@ impl Types<'_> {
             ) else {
                 return unsupported(node, "a generic implementation of this form");
             };
+            // a bound on a parameter's model names that model as `w` does
+            let domain = domain.subst(&named);
             ty = pi(domain.clone(), t);
             value = c::TmTree::Lam {
-                domain: Box::new(domain.clone()),
+                domain: Box::new(domain),
                 body: Box::new(v),
             };
         }
