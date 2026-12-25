@@ -242,6 +242,11 @@ pub(crate) fn check_chapter13<'p>(
     timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    if options.core {
+        // loading follows the instances of a source program
+        crate::core_io::follow_instances(checked.program(), source.library_kernel.is_some())
+            .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    }
     finish_chapter13_check(source, loaded, options, &checked)?;
     Ok(checked)
 }
@@ -365,11 +370,11 @@ fn build(
     }
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
-        let failure = Failure::new(
+        let (code, help) = e.refusal().unwrap_or((
             proverb_elab::codes::NOT_YET.0,
-            e.message,
             proverb_elab::codes::NOT_YET_HELP,
-        );
+        ));
+        let failure = Failure::new(code, e.message, help);
         loaded.report_chapter13(
             source,
             e.function.as_deref(),

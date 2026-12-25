@@ -831,7 +831,7 @@ the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
 each group of four edits. Group rows by `predicate_index` and mode.
 Sum `chapter13-check` and `generic-growth` separately across the two
 targets. Check `admitted-definition` for the length of the retained
-prefix and `finite-instantiation` for reuse of the unchanged graph.
+prefix and `finite-instantiation` for reuse of the unchanged instances.
 
 To measure reuse of the generic growth check, change a literal passed
 to a generic function while keeping its type and call target fixed.

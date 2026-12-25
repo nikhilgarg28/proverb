@@ -2,7 +2,7 @@ use std::logical::{List, project, project_length, snapshots, project_read, proje
 use std::proof::Goal;
 
 impl<k: Lifetime> Fungible for Alive<k> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }

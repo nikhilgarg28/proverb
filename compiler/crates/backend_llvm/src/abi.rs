@@ -1,4 +1,4 @@
-use proverb_codegen::native_layout::Layout;
+use proverb_codegen::native_layout::{self, Layout, WordKind, words};
 use proverb_erase::*;
 
 pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<String> {
@@ -12,11 +12,26 @@ pub(crate) fn scalar(p: &Program, t: TypeId) -> Option<String> {
         _ => None,
     }
 }
+/// How Proverb functions call each other. `extern` ones use C's convention.
+pub(crate) const CONVENTION: &str = "swiftcc ";
+/// A register's worth of a value: where it is, and LLVM's type of it.
+#[derive(Clone)]
+pub(crate) struct Word {
+    pub at: u32,
+    pub ty: String,
+    /// The pieces to access it in, as their places in the word and their sizes
+    /// in bytes, or none for all at once.
+    pub pieces: Vec<(u32, u32)>,
+}
 #[derive(Clone)]
 pub(crate) enum Pass {
     Void,
     Scalar(String),
     Pointer,
+    /// A borrowed slice: the address of its elements, then its length.
+    Slice,
+    /// A small value between Proverb functions.
+    Words(Vec<Word>),
     Chunks(usize),
     Stack(u32),
 }
@@ -29,6 +44,42 @@ pub(crate) struct Abi {
     pub align: u32,
     arg_ext: Vec<String>,
     ret_ext: &'static str,
+}
+/// The words of a value that travels between Proverb functions, if it is small.
+fn small(p: &Program, layouts: &[Layout], t: TypeId) -> Pass {
+    words(p, layouts, t).map_or(Pass::Pointer, |words| {
+        let ty = |kind| match kind {
+            WordKind::Address => "ptr".into(),
+            WordKind::Bytes(n) => format!("i{}", n * 8),
+            WordKind::Vector { lanes, bytes } => format!("<{lanes} x i{}>", bytes * 8),
+        };
+        let word = |w: native_layout::Word| Word {
+            at: w.at,
+            ty: ty(w.kind),
+            pieces: match w.kind {
+                WordKind::Bytes(n) if !w.cuts.is_empty() => {
+                    let starts = std::iter::once(0).chain(w.cuts.iter().copied());
+                    let ends = w.cuts.iter().copied().chain([n]);
+                    starts
+                        .zip(ends)
+                        .map(|(from, to)| (from, to - from))
+                        .collect()
+                }
+                _ => vec![],
+            },
+        };
+        Pass::Words(words.into_iter().map(word).collect())
+    })
+}
+/// LLVM's type of a result of these words.
+pub(crate) fn together(words: &[Word]) -> String {
+    match words {
+        [word] => word.ty.clone(),
+        _ => {
+            let types: Vec<_> = words.iter().map(|w| w.ty.as_str()).collect();
+            format!("{{ {} }}", types.join(", "))
+        }
+    }
 }
 impl Abi {
     pub fn new(
@@ -65,8 +116,13 @@ impl Abi {
             Pass::Scalar(s)
         } else if foreign && size <= 16 {
             Pass::Chunks(size.div_ceil(8) as usize)
-        } else {
+        } else if foreign {
             Pass::Pointer
+        } else {
+            small(p, layouts, result)
+        };
+        let borrowed_slice = |mode, t: TypeId| {
+            !foreign && mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_))
         };
         let mut gprs = usize::from(matches!(result, Pass::Pointer));
         let args: Vec<Pass> = params
@@ -74,6 +130,9 @@ impl Abi {
             .map(|&(mode, t)| {
                 if p.zero_sized(t) {
                     return Pass::Void;
+                }
+                if borrowed_slice(mode, t) {
+                    return Pass::Slice;
                 }
                 if mode != Mode::Value || scalar(p, t).is_some() {
                     gprs = (gprs + 1).min(6);
@@ -84,7 +143,7 @@ impl Abi {
                     });
                 }
                 if !foreign {
-                    return Pass::Pointer;
+                    return small(p, layouts, t);
                 }
                 let size = layouts[t.0].size;
                 let n = size.div_ceil(8) as usize;
@@ -98,26 +157,25 @@ impl Abi {
             .collect();
         // Core keeps a borrowed place exclusive for the whole call: nothing
         // else reaches it while `&mut` holds it, and nothing writes to it
-        // while `&` does (`values.exclusive`, `core.check.call`). A value comes
-        // back to a `&mut` place whether or not the body writes one
+        // while `&` does (`values.exclusive`, `core.check.call`). A slice's
+        // place is its elements: LLVM learns that they do not overlap those of
+        // another argument only from a parameter that is their address. A value
+        // comes back to a `&mut` place whether or not the body writes one
         // (`values.modes.meaning`), so LLVM may write there where the body
-        // doesn't. A slice's size isn't known here, and its parameter points
-        // to its address and length, which nobody writes.
+        // doesn't. A slice's size isn't known here.
         let arg_ext = params
             .iter()
             .map(|&(mode, t)| match mode {
                 Mode::Value => extension(t).to_string(),
                 _ if foreign => String::new(),
+                Mode::Shared if borrowed_slice(mode, t) => "noalias readonly".into(),
+                Mode::Mutable if borrowed_slice(mode, t) => "noalias".into(),
                 Mode::Shared => {
                     let size = layouts[t.0].size;
                     format!("noalias readonly dereferenceable({size})")
                 }
                 Mode::Mutable => {
-                    let writable = match p.types[t.0] {
-                        Type::Slice(_) => "",
-                        _ => "writable ",
-                    };
-                    format!("noalias {writable}dereferenceable({})", layouts[t.0].size)
+                    format!("noalias writable dereferenceable({})", layouts[t.0].size)
                 }
             })
             .collect();
@@ -131,16 +189,22 @@ impl Abi {
             ret_ext,
         }
     }
+    /// A function of the C ABI passes a parameter or result as the value C
+    /// sees for it (`Program::c_value`).
     pub fn function(p: &Program, layouts: &[Layout], id: usize, foreign: bool) -> Self {
         let f = &p.functions[id];
+        let passed = |mode: Mode, t: TypeId| match mode {
+            Mode::Value if foreign => p.c_value(t).1,
+            _ => t,
+        };
         let mut abi = Self::new(
             p,
             layouts,
             &f.params
                 .iter()
-                .map(|a| (a.mode, f.locals[a.local.0].ty))
+                .map(|a| (a.mode, passed(a.mode, f.locals[a.local.0].ty)))
                 .collect::<Vec<_>>(),
-            f.result,
+            passed(Mode::Value, f.result),
             foreign,
         );
         if !foreign {
@@ -154,11 +218,17 @@ impl Abi {
         }
         abi
     }
+    /// The convention of the function, with a space after it. On x86-64
+    /// `swiftcc` returns four words in registers, and the C convention three.
+    pub fn convention(&self) -> &'static str {
+        if self.foreign { "" } else { CONVENTION }
+    }
     pub fn ret(&self) -> String {
         match &self.result {
             Pass::Scalar(s) => format!("{}{s}", self.ret_ext),
             Pass::Chunks(1) => "i64".into(),
             Pass::Chunks(2) => "{ i64, i64 }".into(),
+            Pass::Words(words) => together(words),
             Pass::Void | Pass::Pointer => "void".into(),
             _ => unreachable!(),
         }
@@ -177,6 +247,8 @@ impl Abi {
                 Pass::Void => (),
                 Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
                 Pass::Pointer => ps.push("ptr".into()),
+                Pass::Slice => ps.extend([format!("ptr {ext}"), "i32".into()]),
+                Pass::Words(words) => ps.extend(words.iter().map(|w| w.ty.clone())),
                 Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
             }

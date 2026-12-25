@@ -93,6 +93,45 @@ pub(super) fn eq_parts(st: &Store, t: Tm) -> Option<[Tm; 3]> {
     eq_at(st, t).and_then(|(u, args)| (u == 1).then_some(args))
 }
 
+/// The type `ty` that an equation is at, in the universe `level`: 1 for the
+/// data of a program, 2 for logical data that holds types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct At {
+    pub(super) ty: Tm,
+    pub(super) level: u32,
+}
+
+impl At {
+    /// A type of data.
+    pub(super) fn data(ty: Tm) -> At {
+        At { ty, level: 1 }
+    }
+
+    /// `x = y`.
+    pub(super) fn eq(self, st: &mut Store, x: Tm, y: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq" @[level] ty x y])
+    }
+
+    /// The proof of `x = x`.
+    pub(super) fn refl(self, st: &mut Store, x: Tm) -> Tm {
+        let At { ty, level } = self;
+        tm!(st, ["Eq.refl" @[level] ty x])
+    }
+
+    /// The equation `h : t = v`.
+    pub(super) fn along(self, t: Tm, v: Tm, h: Tm) -> Along {
+        let At { ty, level } = self;
+        Along { level, ty, t, v, h }
+    }
+}
+
+/// `Eq.{u} A a b`, an equation of values: `A` at `u`, `a` and `b`.
+pub(super) fn equation(st: &Store, t: Tm) -> Option<(At, Tm, Tm)> {
+    let (level, [ty, a, b]) = eq_at(st, t)?;
+    (level != 0).then_some((At { ty, level }, a, b))
+}
+
 /// `P` and `Q` of `(_: P) -> Q`, `Q` under the binder.
 pub(super) fn pi(st: &Store, t: Tm) -> Option<(Tm, Tm)> {
     match st.tm_view(t) {
@@ -293,16 +332,18 @@ pub(super) fn abstract_var(st: &mut Store, t: Tm, x: &str, depth: u32) -> Option
     abstract_term(st, t, x, depth)
 }
 
+/// Whether `target` is seen to occur nowhere in `id` without a look
+/// inside: a term's parts are made before it, and what they hold it holds.
+pub(super) fn lacks(st: &Store, id: Id, target: Tm) -> bool {
+    id.0 < target.0.0 || !st.info(id).may_hold(st.info(target.0))
+}
+
 /// `t` with each occurrence of `target`, a term with no loose binder,
 /// replaced by the bound variable `depth` binders outside `t`.
 pub(super) fn abstract_term(st: &mut Store, t: Tm, target: Tm, depth: u32) -> Option<Tm> {
-    bind(
-        st,
-        t,
-        // a term's parts are made before it: an older one has it nowhere
-        &|_, id| id.0 < target.0.0,
-        &|_, u| (u == target).then_some(depth),
-    )
+    bind(st, t, &|st, id| lacks(st, id, target), &|_, u| {
+        (u == target).then_some(depth)
+    })
 }
 
 /// `t` under the binders of `names`, outermost first: each name bound.
@@ -389,15 +430,14 @@ pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Optio
 /// `t` occurs in `u`, where [`abstract_term`] would replace it.
 pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
     let (mut found, mut left) = (false, false);
-    let target = t.0.0;
     fn go(st: &Store, id: Id, depth: u32, w: &mut Walk<'_>) {
-        if *w.left || id.0 < w.target && !st.info(id).has_now() {
+        if *w.left || lacks(st, id, w.target) && !st.info(id).has_now() {
             return;
         }
         if w.seen.insert((id, depth), ()).is_some() {
             return;
         }
-        if id.0 == w.target {
+        if id == w.target.0 {
             // a bound variable replaced by itself is no occurrence
             *w.found |= st.tm_view(Tm::from(id)) != (View::Bound { i: depth });
             return;
@@ -412,7 +452,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
         });
     }
     struct Walk<'a> {
-        target: u32,
+        target: Tm,
         /// Whether the target is a bound variable, so that depth matters.
         binders: bool,
         found: &'a mut bool,
@@ -420,7 +460,7 @@ pub(super) fn occurs(st: &Store, t: Tm, u: Tm) -> bool {
         seen: FxMap<(Id, u32), ()>,
     }
     let mut w = Walk {
-        target,
+        target: t,
         binders: matches!(st.tm_view(t), View::Bound { .. }),
         found: &mut found,
         left: &mut left,
@@ -739,5 +779,29 @@ mod tests {
             let u = c::tree::id(st, &shape(target.clone(), T::Bound { i }));
             assert_eq!(occurs(st, bound, u), found);
         }
+    }
+
+    /// A part with no variable is kept for a target that has one, also where
+    /// it was made after the target.
+    #[test]
+    fn a_part_without_the_target_is_kept() {
+        let st = &mut c::new_store();
+        let [x, f] = ["x", "f"].map(|x| mk::var(st, x));
+        let target = tm!(st, [f x]);
+        let one = mk::nat(st, 1);
+        let plain = tm!(st, ["Nat.add" one one]);
+        assert!(plain.0.0 > target.0.0 && lacks(st, plain.0, target));
+        let t = tm!(st, [fun plain ["g" plain [f x] {0}]]);
+        assert!(!lacks(st, t.0, target));
+        assert_eq!(
+            abstract_term(st, t, target, 0),
+            Some(tm!(st, [fun plain ["g" plain {1} {0}]]))
+        );
+        assert!(occurs(st, target, t) && !occurs(st, target, plain));
+        // a target with no variable is looked for in every part
+        assert_eq!(
+            abstract_term(st, plain, one, 0),
+            Some(tm!(st, ["Nat.add" {0} {0}]))
+        );
     }
 }

@@ -712,7 +712,9 @@ impl<'w> R<'w> {
             self.missing.truncate(save.2);
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
-                Def::Builtin(i) => ["Nat", "Int", "Prop", "Set"].contains(&BUILTIN[i as usize].0),
+                Def::Builtin(i) => {
+                    ["Nat", "Int", "Prop", "Set", "Seq", "Snap"].contains(&BUILTIN[i as usize].0)
+                }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
@@ -1287,6 +1289,14 @@ impl<'w> R<'w> {
         {
             definitions[0] = Some(Def::Module(child));
         }
+        // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+        if let Some(&definition) = self.w.reexports.get(&(module, text.to_string())) {
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if self.in_namespace(definition, ty) {
+                    slot.get_or_insert(definition);
+                }
+            }
+        }
         if definitions.iter().any(Option::is_none)
             && let Some(definition) = self.w.std_by_rule(module, text)
         {
@@ -1406,6 +1416,13 @@ impl<'w> R<'w> {
                 return Def::Module(child);
             }
             if let Some(def) = self.w.std_by_rule(module, text)
+                && self.in_namespace(def, self.type_namespace)
+            {
+                self.used(name, def);
+                return def;
+            }
+            // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+            if let Some(&def) = self.w.reexports.get(&(module, text.to_string()))
                 && self.in_namespace(def, self.type_namespace)
             {
                 self.used(name, def);
@@ -2422,34 +2439,13 @@ impl<'w> R<'w> {
             .filter(|l| l.kind == LocalKind::Generic)
     }
 
+    /// What a pattern that is one name matches: a constant or a variant
+    /// without payload. `None` if the name binds (`mod.names.pattern`).
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
-        let outer = if self
-            .locals
-            .iter()
-            .any(|(n, l)| *n == text && !l.type_namespace)
-        {
-            None
-        } else {
-            self.imports
-                .iter()
-                .find(|i| i.name == text && self.in_namespace(i.def, false))
-                .map(|i| i.def)
-                .or_else(|| {
-                    self.w
-                        .module(self.f.module)
-                        .names
-                        .get(text)
-                        .and_then(|ids| {
-                            ids.iter().find(|id| {
-                                self.w.visible(self.w.item(**id), self.id)
-                                    && self.in_namespace(Def::Item(**id), false)
-                            })
-                        })
-                        .map(|id| Def::Item(*id))
-                })
-                .or_else(|| self.w.prelude.get(text).copied())
-        };
+        let outer = self
+            .existing(text, false)
+            .filter(|def| !matches!(def, Def::Local(_)));
         let invalid = match outer {
             Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
             Some(Def::Variant(id, i)) => !self.w.unit_variant(id, i),
@@ -2473,12 +2469,15 @@ impl<'w> R<'w> {
                 }
                 Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
                 Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
+                // an ambiguous name, or one whose import failed
+                Some(Def::Unresolved) => true,
                 _ => false,
             };
-        match (matched, outer) {
-            (true, Some(def)) => Some(def),
-            _ => None,
-        }
+        // the lookup of a use also counts the imports it goes through
+        let types = std::mem::replace(&mut self.type_namespace, false);
+        let def = matched.then(|| self.lookup(name));
+        self.type_namespace = types;
+        def
     }
 
     /// `if c { a } else { b }` and `while c { a }`. The `let` links of `c`
@@ -3135,7 +3134,13 @@ impl<'w> R<'w> {
                         self.walk(m);
                     }
                 }
-                Kind::Attr if proverb_syntax::decreases_measure(c).is_some() => {}
+                Kind::Attr => {
+                    // the fn `#[decidable(p)]` names (`logic.decide.fn.proof`)
+                    let decidable = c.child(Kind::Decidable);
+                    if let Some(p) = decidable.and_then(proverb_syntax::decidable_proof) {
+                        self.walk(p);
+                    }
+                }
                 Kind::Ret => {
                     if let Some(named) = c.child(Kind::NamedRet) {
                         let scope = self.locals.len();
@@ -3194,9 +3199,17 @@ impl<'w> R<'w> {
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
+        if let Some(generics) = n.child(Kind::Generics) {
+            self.generics(generics);
+        }
+        // `#[repr(align(e))]` is over the struct's const parameters
+        // (`layout.repr.align`)
+        if let Some(align) = proverb_syntax::declared_align(n) {
+            self.walk(align);
+        }
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {}
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();

@@ -1,24 +1,17 @@
-23: this type
-14: a call whose implementations the compiler could not find
+11: a call whose implementations the compiler could not find
 10: a bound with a logical argument
-5: a call the compiler could not resolve to a function
-4: a declaration with a logical or const parameter
+9: this type
 4: a result part a later one names, after a part it does not
 4: an operator on a type that is not primitive
 3: a permission argument other than a local
-3: a value whose model the compiler does not compute
-3: an index that is not a parameter in scope
-3: this logical expression (BangExpr)
 3: this static initializer
+2: a declaration with a logical parameter
+2: a value whose model the compiler does not compute
 2: an `extern fn` pointer type
-2: deriving `DecidableEq` for `Color`
-2: this name as a value
-1: a call with a different number of arguments
+1: a call the compiler could not resolve to a function
 1: a permission field without checked indices
 1: a permission the compiler could not type
+1: a range of a value that is not an array or slice
 1: an assignment to something that is not a local or field
-1: deriving `DecidableEq` for `Shape`
-1: deriving `DecidableEq` for `Small`
-1: deriving `DecidableEq` for `Tree`
-1: deriving `Model(derive(DecidableEq))` for `Tagged`
 1: this expression (ClosureExpr)
+1: this name as a value
