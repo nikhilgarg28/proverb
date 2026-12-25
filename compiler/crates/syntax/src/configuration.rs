@@ -386,7 +386,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "attr" => {
+            "test" | "path" | "decreases" | "decidable" | "attr" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -440,7 +440,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases` and `attr`",
+                         `decreases`, `decidable` and `attr`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -646,8 +646,8 @@ impl Selector<'_> {
                     }
                     // `#[decreases(e)]` keeps its measure as the parser
                     // read it, an expression over the parameters
-                    // (`logic.fn.total`)
-                    if self.elems.len() > start && crate::decreases_measure(child).is_some() {
+                    // (`logic.fn.total`), and `#[decidable(p)]` its name
+                    if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
                         self.elems.truncate(start);
                         self.node(child, selected, Some(node.kind()), parent);
                     }

@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: the term does not have the expected logical type
+ --> app/main.prvb:5:9
+  |
+5 |     let _p: @(x === 3) = kept;
+  |         ^^ here
+help: Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.
+
