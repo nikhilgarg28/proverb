@@ -47,7 +47,7 @@ fn local_loans() needs(Abort) {
     let mut n = 38u32;
     {
         let tick =
-            [& step, & mut n] || {
+            [&step, &mut n] || {
                 n = n.wrapping_add(step);
             };
         tick();
@@ -89,14 +89,14 @@ fn twice(f: ||) {
 impl Counter {
     fn increment(&mut self) {
         twice(
-            [& mut self] || {
+            [&mut self] || {
                 self.value = self.value.wrapping_add(1u32);
             },
         );
     }
 
     fn read(&self) -> u32 {
-        let get = [& self] || self.value;
+        let get = [&self] || self.value;
         get()
     }
 
@@ -146,7 +146,7 @@ fn forward_local_loans() needs(Abort) {
     let step = 2u32;
     {
         let tick =
-            [step, & mut n] || {
+            [step, &mut n] || {
                 n = n.wrapping_add(step);
             };
         twice(tick);
