@@ -6856,7 +6856,6 @@ impl Types<'_> {
     /// from its arguments `args` with their own `shapes`
     /// (`Self::parameter_terms`). What an argument has none of here is left
     /// out, and a field that uses it is refused.
-    #[expect(clippy::too_many_arguments)]
     fn field_arguments(
         &self,
         node: t::NodeId,
@@ -6975,7 +6974,6 @@ impl Types<'_> {
     /// `u` that is the innermost bound variable (`Self::model_of`), where it
     /// is known: a struct or enum with a type parameter's value inside takes
     /// a conversion that is not written yet.
-    #[expect(clippy::too_many_arguments)]
     fn core_model_of(
         &self,
         node: t::NodeId,
@@ -6994,7 +6992,6 @@ impl Types<'_> {
 
     /// [`Self::core_model_of`] the snapshot `at` of a value of the type `u`,
     /// whose model has the type `model`.
-    #[expect(clippy::too_many_arguments)]
     fn core_model_at(
         &self,
         node: t::NodeId,

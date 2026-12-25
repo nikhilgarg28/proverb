@@ -51,10 +51,7 @@ impl Held<'_> {
 impl Env {
     /// The type and logical parameters of the run-time struct, enum or union
     /// `name`, as Core declares it.
-    pub(super) fn core_params(
-        &self,
-        name: &str,
-    ) -> Option<(&[c::TyParam], &[(String, c::LogicalTy)])> {
+    pub(super) fn core_params(&self, name: &str) -> Option<c::kernel::LogicalParams<'_>> {
         if let Some(d) = self.adts.0.iter().find(|d| d.name == name) {
             return Some((&d.type_params, &d.indices));
         }

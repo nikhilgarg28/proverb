@@ -2821,6 +2821,8 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
 pub type TySubst = Vec<(String, Ty)>;
 /// Terms for logical variables.
 pub type TmSubst = Vec<(String, Tm)>;
+/// The type and logical parameters of a declaration.
+pub type LogicalParams<'p> = (&'p [TyParam], &'p [(String, LogicalTy)]);
 
 /// A trait's index names paired with the terms a use gives them.
 pub fn index_names(indices: &[(String, LogicalTy)], terms: &[Tm]) -> Vec<(String, Tm)> {
@@ -5547,7 +5549,7 @@ impl<'p> Kernel<'p> {
     }
 
     /// The type and logical parameters of the struct or enum `name`.
-    fn logical_params(&self, name: &str) -> Option<(&'p [TyParam], &'p [(String, LogicalTy)])> {
+    fn logical_params(&self, name: &str) -> Option<LogicalParams<'p>> {
         if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
             return Some((&d.type_params, &d.indices));
         }

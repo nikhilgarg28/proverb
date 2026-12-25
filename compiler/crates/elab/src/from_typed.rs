@@ -5836,7 +5836,7 @@ fn admit_measured(
     let mut defs = vec![proverb_core::proof_kernel::Definition {
         name: fuel::body_name(name),
         r#type: lower(st, &fuel::body_type(shape))?,
-        value: functional.clone().into(),
+        value: functional.clone(),
         opaque_body: false,
     }];
     for f in fuel::definitions(name, shape) {
@@ -13514,9 +13514,7 @@ impl<'a> Body<'a> {
         }
         let scope = self.scope_id(&head.place);
         let shape = self.tys.snapshot_shape(node, scope).ok()?;
-        let Some(fields) = self.tys.env.fields_of(&shape) else {
-            return None;
-        };
+        let fields = self.tys.env.fields_of(&shape)?;
         let (c::TmTree::Const { name, levels }, mut args) = applied(before)? else {
             return None;
         };
