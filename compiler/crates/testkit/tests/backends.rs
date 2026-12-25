@@ -127,10 +127,10 @@ fn llvm_borrows_are_exclusive_as_core_checks() {
     let source = |call: &str| {
         format!(
             "#[derive(Copy)]
-struct Six {{ a: u32, b: u32, c: u32, d: u32, e: u32, f: u32 }}
-fn set(old: Six, from: &Six, to: &mut Six) -> u32 {{ to.a = old.b; from.a }}
+struct Ten {{ a: u32, b: u32, c: u32, d: u32, e: u32, rest: [u32; 5] }}
+fn set(old: Ten, from: &Ten, to: &mut Ten) -> u32 {{ to.a = old.b; from.a }}
 pub fn kernel(n: u32) -> u32 {{
-    let p = Six {{ a: n, b: 1, c: 2, d: 3, e: 4, f: 5 }};
+    let p = Ten {{ a: n, b: 1, c: 2, d: 3, e: 4, rest: [5; 5] }};
     let mut q = p;
     {call}
 }}
@@ -140,24 +140,26 @@ pub fn main() -> u32 {{ kernel(7) }}"
     let text = llvm_kernel(&source("set(p, &p, &mut q)"), false);
     let set = text
         .lines()
-        .find(|l| l.starts_with("define internal i32") && l.contains("readonly"))
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("readonly"))
         .unwrap_or_else(|| panic!("{text}"));
     let params: Vec<&str> = set.split("ptr").skip(1).collect();
     assert_eq!(params.len(), 3, "{set}");
     assert!(!params[0].contains("noalias"), "{set}");
     assert!(
-        params[1].contains("noalias readonly dereferenceable(24)"),
+        params[1].contains("noalias readonly dereferenceable(40)"),
         "{set}"
     );
     assert!(
-        params[2].contains("noalias writable dereferenceable(24)"),
+        params[2].contains("noalias writable dereferenceable(40)"),
         "{set}"
     );
 
     let text = llvm_kernel(&source("set(q, &p, &mut q)"), false);
     let call = text
         .lines()
-        .find(|l| l.contains(" = call i32 @") && l.contains("(ptr %") && l.contains("readonly"))
+        .find(|l| {
+            l.contains(" = call swiftcc i32 @") && l.contains("(ptr %") && l.contains("readonly")
+        })
         .unwrap_or_else(|| panic!("{text}"));
     let passed: Vec<&str> = call
         .split(['(', ')', ',', ' '])
@@ -172,6 +174,79 @@ pub fn main() -> u32 {{ kernel(7) }}"
     let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
     let error = format!("{:?}", rejected.unwrap_err());
     assert!(error.contains("two places overlap"), "{error}");
+}
+
+/// A value of up to four words travels as its words, and a larger one by
+/// address, both ways. An array of small numbers uses vector registers.
+#[test]
+fn llvm_small_values_travel_in_registers() {
+    let text = llvm_kernel(
+        "#[derive(Copy)]
+struct Four { a: u64, b: u64, c: u64, d: u64 }
+#[derive(Copy)]
+struct Five { a: Four, b: u8 }
+struct Held { at: fn(u32) -> u32, tag: [u8; 3] }
+enum Part { No, Yes(u32) }
+fn turn(x: Four, y: [u8; 11]) -> Four { Four { a: x.b, b: x.c, c: x.d, d: y[10] as u64 } }
+fn widen(x: Four, p: Part) -> Five {
+    Five { a: x, b: match p { Part::No => 1, Part::Yes(_) => 2 } }
+}
+fn part(n: u32) -> Part { if n == 0 { Part::No } else { Part::Yes(n) } }
+fn held(x: Held) -> Held { Held { at: x.at, tag: [x.tag[2], x.tag[0], x.tag[1]] } }
+fn same(n: u32) -> u32 { n }
+fn first(x: Five) -> u64 { x.a.a }
+fn apply(f: fn(Four, [u8; 11]) -> Four, x: Four) -> Four { f(x, [3; 11]) }
+pub fn kernel(n: u32) -> u32 {
+    let x = apply(turn, Four { a: n as u64, b: 1, c: 2, d: 3 });
+    let h = held(Held { at: same, tag: [1, 2, 3] });
+    if first(widen(x, part(n))) == 1 { 7 } else { (h.at)(h.tag[0] as u32) }
+}
+pub fn main() -> u32 { kernel(7) }",
+        false,
+    );
+    let four = "{ i64, i64, i64, i64 }";
+    for signature in [
+        format!("{four} @pv_f0(i64 %a0, i64 %a1, i64 %a2, i64 %a3, <11 x i8> %a4)"),
+        "void @pv_f0(ptr %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5)".into(),
+        "i64 @pv_f0(i32 %a0)".into(),
+        "{ ptr, i64 } @pv_f0(ptr %a0, i64 %a1)".into(),
+        "i64 @pv_f0(ptr %a0)".into(),
+        format!("{four} @pv_f0(ptr %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4)"),
+    ] {
+        let (result, params) = signature.split_once("@pv_f0").unwrap();
+        let start = format!("define internal swiftcc {result}@pv_f");
+        let found = text.lines().any(|l| {
+            l.strip_prefix(&start).is_some_and(|l| {
+                l.trim_start_matches(|c: char| c.is_ascii_digit())
+                    .starts_with(params)
+            })
+        });
+        assert!(found, "{signature}\n{text}");
+    }
+    // The call through a pointer agrees with the function it reaches.
+    assert!(text.contains(&format!("call swiftcc {four} %")), "{text}");
+}
+
+/// The payload of `Two` starts inside the first word and ends in the second.
+/// Its fields and the words agree on where to cut, so that LLVM can take the
+/// value apart once the calls are inlined.
+#[test]
+fn llvm_keeps_an_inlined_enum_out_of_memory() {
+    let text = llvm_kernel(
+        "#[derive(Copy)]
+struct Pair { x: u32, y: u32 }
+enum Shape { Dot, One(Pair), Two(u32, u32) }
+fn shape(n: u32) -> Shape {
+    if n == 0 { Shape::Dot } else if n == 1 { Shape::Two(n, 3) } else { Shape::One(Pair { x: 4, y: n }) }
+}
+fn size(s: Shape) -> u32 {
+    match s { Shape::Dot => 0, Shape::One(p) => p.x ^ p.y, Shape::Two(a, b) => a ^ b }
+}
+pub fn kernel(n: u32) -> u32 { size(shape(n)) }
+pub fn main() -> u32 { kernel(7) }",
+        true,
+    );
+    assert!(!text.contains("alloca"), "{text}");
 }
 
 /// A borrowed slice is passed as the address of its elements, which carries
@@ -207,7 +282,7 @@ pub fn main() -> u32 { kernel(7) }",
     );
     let swap = text
         .lines()
-        .find(|l| l.starts_with("define internal void") && l.contains("i64 %a6"))
+        .find(|l| l.starts_with("define internal swiftcc void") && l.contains("i64 %a6"))
         .unwrap_or_else(|| panic!("{text}"));
     let slice = |facts: &str, i: usize| format!("ptr {facts} %a{i}, i32 %a{}", i + 1);
     let params = [
@@ -345,16 +420,17 @@ fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
         // `limited` is never called, so no value has to meet its `needs`.
         let text = llvm_text(
             &format!(
-                "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
+                "pub fn limited(n: {ty}, m: u32, mark: u128) -> {ty} needs({needs}) {{ n }}
 pub fn kernel(n: u32) -> u32 {{ n }}
 pub fn main() -> u32 {{ kernel(7) }}"
             ),
             &["kernel", "limited"],
             false,
         );
+        // `mark` tells it from the functions of std that have a range
         let found: Vec<&str> = text
             .lines()
-            .filter(|l| l.starts_with("define") && l.contains(" range("))
+            .filter(|l| l.starts_with("define") && l.contains("i128 %") && l.contains(" range("))
             .collect();
         match range {
             Some(range) => assert!(

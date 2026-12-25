@@ -72,12 +72,12 @@ geo/solid/volume.prvb:
   20:10 Phantom = built-in std::marker::Phantom
   21:22 Nat = built-in std::logical::Nat
   23:17 u32 = built-in std::prim::u32
-  27:26 Option = enum std::option::Option
+  27:26 Option = enum foundation::option::Option
   27:33 Unit = associated name at 26:10
   30:6 Solid = trait geo::solid::Solid
   30:16 Box3 = struct geo::solid::Box3
   31:17 u32 = built-in std::prim::u32
-  32:26 Option = enum std::option::Option
+  32:26 Option = enum foundation::option::Option
   32:33 Unit = associated name at 31:10
-  32:41 Some = variant std::option::Option::Some
+  32:41 Some = variant foundation::option::Option::Some
   32:46 self = `self` at 32:17

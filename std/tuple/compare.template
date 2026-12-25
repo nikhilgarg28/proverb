@@ -108,20 +108,6 @@ logic fn last_decides<P: TotalOrder + Copy, L: TotalOrder + Copy>(
     }
 }
 
-// Equality of a longer tuple: the first difference decides, and after an
-// equal prefix the last component does.
-logic fn first_differs(r: bool, p: Prop, q: Prop, h: @(r <==> p), no: @(!(r === true))) -> @(
-    false <==> p && q
-) {
-    _
-}
-
-logic fn last_agrees(
-    r: bool, s: bool, p: Prop, q: Prop, h: @(r <==> p), yes: @(r), k: @(s <==> q)
-) -> @(s <==> p && q) {
-    _
-}
-
 //#each
 // The model of a tuple whose components are lent one by one.
 logic fn models_{n}<{logical}>({fields}) -> ({types}) {
@@ -130,28 +116,6 @@ logic fn models_{n}<{logical}>({fields}) -> ({types}) {
 
 logic fn same_{n}<{eq_bounds}>({model_values}) -> Prop {
     {eq}
-}
-
-fn equals_{n}<{eq_bounds}>({params}) -> (r: bool)
-    gives(@(r <==> {eq}))
-{
-    let first # h = {equals};
-    if same: first {
-        let last # k = a{last}.eq(&b{last});
-        let decided = last_agrees(
-            first, last, {prefix_same},
-            <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
-            h, same, k
-        );
-        return last # (decided);
-    } else {
-        let decided = first_differs(
-            first, {prefix_same},
-            <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
-            h, same
-        );
-        return false # (decided);
-    }
 }
 
 fn compare_{n}<{bounds}>({params}) -> (r: Ordering)

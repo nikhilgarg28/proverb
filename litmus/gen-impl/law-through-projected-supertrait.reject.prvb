@@ -1,0 +1,15 @@
+//~ question: May an implementation bounded on an associated type give a law that the type's own law uses?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Claim { logic fn holds() -> @(0 === 1); }
+trait Sub: Claim {}
+trait Family { type Out; }
+struct Unit {}
+struct Other {}
+struct Wrap<F> { family: F }
+impl Sub for Unit {}
+impl Family for Other { type Out = Unit; }
+impl<F: Family> Claim for Wrap<F> where F::Out: Sub {
+    logic fn holds() -> @(0 === 1) { <F::Out as Claim>::holds() }
+}
+impl Claim for Unit { logic fn holds() -> @(0 === 1) { <Wrap<Other> as Claim>::holds() } } //~ error[P0326]: `holds` depends on itself
