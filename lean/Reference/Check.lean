@@ -44,7 +44,8 @@ structure Local where
 structure BCx where
   /-- Source evidence for projections when an unrelated implementation
   uses requirements outside the generic query language. -/
-  project : Array TraitApplication → String → String → Ty → Option Ty := fun _ _ _ _ => none
+  project : Array TraitApplication → String → String → Ty → List Ty → Option Ty :=
+    fun _ _ _ _ _ => none
   /-- Only the immediate target of unfold! gets the opening diagnostic. -/
   opening : Option Nat := none
   /-- The call immediately under a written contract and its wrapper. -/
@@ -248,6 +249,20 @@ private partial def containsAssociated : Ty → Bool
   | .arrow a b => containsAssociated a || containsAssociated b
   | .fnPtr ps r _ => ps.any containsAssociated || containsAssociated r
   | _ => false
+
+/-- Each projection in a type replaced by the value `project` gives it, the
+innermost first: `ModelOf<<[T] as Index<usize>>::Output>` is `ModelOf<T>`. -/
+partial def selectedProjections (project : String → String → Ty → List Ty → Option Ty) : Ty → Ty
+  | .assoc key member (receiver :: arguments) =>
+    let receiver := selectedProjections project receiver
+    let arguments := arguments.map (selectedProjections project)
+    (project key member receiver arguments).getD (.assoc key member (receiver :: arguments))
+  | .adt key ts => .adt key (ts.map (selectedProjections project))
+  | .tuple ts => .tuple (ts.map (selectedProjections project))
+  | .ptr t => .ptr (selectedProjections project t)
+  | .slice t => .slice (selectedProjections project t)
+  | .array t n => .array (selectedProjections project t) n
+  | t => t
 
 /-- The value an implementation gives its associated member `member`, read
 in the implementation's scope. -/
@@ -457,15 +472,13 @@ partial def projectionsResolved (t : Ty) : B Ty := do
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
   match Queries.normalize cx.w (← scope) (← bounds) t with
   | .ok r => return equalitiesApplied (← equalities) r
-  | .error reason =>
+  | .error _ =>
+    -- The query reads every implementation of each trait it meets, and one
+    -- that it cannot represent stops it. The search with a count reads only
+    -- those of the projection's own trait.
     let t := directProjection cx.w cx.sig 65 t
-    -- the value a generic implementation gives, where the search with a
-    -- count answers the query
-    if reason != Queries.implementationRequirements then return t
-    if let .assoc key member [receiver] := t then
-      if (← scope).generics.all (·.kind == .type) then
-        return (cx.project (← bounds) key member receiver).getD t
-    return t
+    if (← scope).generics.any (!·.kind matches .type | .const) then return t
+    return directProjection cx.w cx.sig 65 (selectedProjections (cx.project (← bounds)) t)
 end
 
 /-- Whether two types agree, binding variables so that they do. A type
@@ -3556,7 +3569,7 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
     -- The source fallback can still decide an absent implementation
     -- when the receiver and its transitive field types are representable.
     -- Encoding just the head misses unsupported dependencies inside it.
-    if let some t := cx.project available key member receiver then return .ok (some t)
+    if let some t := cx.project available key member receiver [] then return .ok (some t)
     let .ok _ := Queries.build cx.w [receiver] sc available | return .error reason
     return .ok none
 
@@ -6216,18 +6229,19 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
 /-- Resolve a projection from declared bounds or the unique applicable
 implementation. Keep the head substitution when reading the definition. -/
 def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
-    (available : Array TraitApplication) (key member : String) (receiver : Ty) : Option Ty := do
+    (available : Array TraitApplication) (key member : String) (receiver : Ty)
+    (arguments : List Ty) : Option Ty := do
   let mut roots := available
   if let .assoc owner name args := receiver then
     roots := roots ++ (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
   let assumed := assume w tb s roots.toList #[]
-  if assumed.contains {key, receiver} then return .assoc key member [receiver]
+  if assumed.contains {key, receiver, arguments := arguments.toArray} then
+    return .assoc key member (receiver :: arguments)
   let classes := Queries.instanceClasses w sc available
   let mut found := none
   for ix in tb.byTrait.getD key #[] do
     let inst := w.instances[ix]!
-    if !inst.application.arguments.isEmpty then continue
-    let some args := instanceArguments w tb s 129 ix [receiver] | continue
+    let some args := instanceArguments w tb s 129 ix (receiver :: arguments) | continue
     if !classes inst args || !tb.bounds[ix]!.all (fun b =>
         holdsWith classes w tb s assumed (substApp args b)) then continue
     if found.isSome then return ← none
@@ -6322,6 +6336,15 @@ partial def holeTypeHasError : Ty → Bool
   | .any bs body => bs.any holeTypeHasError || holeTypeHasError body
   | _ => false
 
+/-- The parts of a type that inference left open (`gen.infer.known`). -/
+partial def openParts : Ty → List Nat
+  | .var i => [i]
+  | .tuple ts | .adt _ ts => ts.flatMap openParts
+  | .slice t | .ptr t | .snap t | .lent t _ => openParts t
+  | .array a b | .arrow a b => openParts a ++ openParts b
+  | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
+  | _ => []
+
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
 def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
@@ -6402,9 +6425,37 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         report "P0207" n
   for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
+  -- the open types already reported, or left to elaboration, which reads a
+  -- logical argument, and any argument of a logic call, from the proofs
+  -- given (`gen.infer.known`)
+  let mut openKnown : List Nat := []
+  for (_, callee, arguments) in (← get).requirements do
+    for (g, t) in callee.generics.toList.zip arguments.toList do
+      if callee.logic || g.kind == .logical then
+        openKnown := openParts (← zonk t) ++ openKnown
+  -- another error may be the reason a type is open
+  let incomplete := !(← get).errorNodes.isEmpty
+  -- a variable's own type says more than a later call that needs it
+  if !s.logic && !incomplete then
+    let sorted := (← get).locals.toList.mergeSort (·.1 ≤ ·.1)
+    for (d, l) in sorted do
+      let t ← resolvedType l.ty
+      if t matches .var _ then continue
+      let open_ := openParts t
+      if open_.any (!openKnown.contains ·) then report "P0334" d
+      openKnown := open_ ++ openKnown
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
     let actual ← arguments.mapM zonk
+    if !callee.logic && !s.logic then
+      let open_ := (callee.generics.toList.zip actual.toList).filterMap fun (g, t) =>
+        match t with
+        | .var i => if g.kind == .type then some i else none
+        | _ => none
+      if !open_.isEmpty then
+        if !incomplete && open_.any (!openKnown.contains ·) then report "P0334" n
+        openKnown := open_ ++ openKnown
+        continue
     closedArguments n callee actual
     if let some hasEvidence ← relationEvidence w tb s callee actual then
       unless hasEvidence do
@@ -6577,7 +6628,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
         if let some mode := unitNeed f item then
-          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := mode == .mut, origin := .exempt } }
+          modify fun st => { st with locals := st.locals.insert name { ty := .tuple [], mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt } }
           continue
         if (proofAnnotation f item).isSome then
           modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
@@ -6587,7 +6638,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         if f.has item "If" then continue
         let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
         let (mode, ty) := modeTy w sc written
-        let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
+        let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
     -- Resolution restricts named output proofs to later guarantees.
     if let some gives := f.child s.node "Gives" then
@@ -6784,7 +6835,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0288", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0288", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -7706,12 +7757,7 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
       -- same bounds as the member being checked.
       let sc : TyScope := {file := own.file, generics := own.generics,
                            selfTy := own.owner, traitContext := own.traitContext}
-      let rec project : Ty → Ty
-        | .adt key ts => .adt key (ts.map project)
-        | .tuple ts => .tuple (ts.map project)
-        | .assoc key name [receiver] =>
-          (Founded.project w tb sc own own.bounds key name receiver).getD (.assoc key name [receiver])
-        | t => t
+      let project := selectedProjections (Founded.project w tb sc own own.bounds)
       let same (a b : Ty) : Bool :=
         let a := directProjection w own 65 a
         let b := directProjection w own 65 (b.subst args)

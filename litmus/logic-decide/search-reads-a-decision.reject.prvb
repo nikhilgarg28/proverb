@@ -1,0 +1,13 @@
+//~ question: Does `g.search` open a decidable fn that it was not given?
+//~ spec: logic.decide.known, logic.strategy.search
+
+use std::proof::Goal;
+
+#[decidable]
+logic fn even(n: Nat) -> Prop { n % 2 === 0 }
+
+logic fn closed(n: Nat, h: @(n % 2 === 0)) -> @((if decide!(even(n)) { 1 } else { 0 }) === 1) {
+    prove!(_) by |g: Goal| g.search(names!()) //~ error[P0312]: the strategy found no proof
+}
+
+fn main() {}

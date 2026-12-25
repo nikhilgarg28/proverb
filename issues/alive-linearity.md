@@ -16,7 +16,7 @@ fn lose<k: Lifetime>() needs(owned: Alive(k)) {}
 logic fn lose_step<k: Lifetime>() needs(owned: Alive(k)) {}
 ```
 
-Before 2dcacfd2 the [declaration](../std/lifetime.prvb) and [chapter 10](../spec/10-lifetimes.md)
+Before 2dcacfd2 the [declaration](../std/lifetime/api.prvb) and [chapter 10](../spec/10-lifetimes.md)
 omitted `#[derive(!Discard)]` on `Alive`. [Chapter 8](../spec/08-permissions.md)
 allows a move-only permission to be discarded by default. But
 [P0311](../diagnostics/P0311.md), [RFC 0052](../design/rfcs/0052-static-data.md)
