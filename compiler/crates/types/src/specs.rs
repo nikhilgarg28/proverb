@@ -32,6 +32,8 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
     for (i, f) in sigs.fns.iter().enumerate() {
+        // The shared prefix has already paired its declarations. Writing
+        // those pairs again would copy all its frozen signatures.
         if !sigs.done(f.file)
             && let Some(&spec) = world.completions.get(&(f.file, f.node))
         {
@@ -292,12 +294,8 @@ fn incomplete_declarations(
                 continue;
             };
             if !matches!(
-                crate::items::std_name(reader.def(item.file, name.index())),
-                Some((
-                    "size_of" | "align_of",
-                    proverb_resolve::names::Standing::Function,
-                    _
-                ))
+                reader.def(item.file, name.index()),
+                Some(Def::Item(id)) if crate::check::is_layout_fn(world, id)
             ) {
                 continue;
             }

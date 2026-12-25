@@ -1,5 +1,5 @@
-//~ question: Does a pure fungible implementation prove that snapshots are equal, and is it rejected when `Only` is written as `Only, Other` and `match a { Marker::Only => match b { Marker::Only => _ } }` is written as `_`?
-//~ spec: perm.fungible, types.logical.snapshot
+//~ question: Does an implementation of Fungible for a logical type prove its law from the type's own logical proof, and is it rejected when `Only` is written as `Only, Other` and the proof as `_`?
+//~ spec: perm.fungible, perm.fungible.held
 //~ rfc: 0080
 
 use std::perm::Fungible;
@@ -8,23 +8,18 @@ use std::perm::Fungible;
 enum Marker { Only, Other }
 
 impl Fungible for Marker {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
-        _ //~ error[P0312]: no fact in scope proves what this needs
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _ //~ error[P0312]: cannot prove the function's guarantee at this return
     }
 }
 
-logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
-    -> @(a === b)
-{
-    T::same(a, b)
+fn compare<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
+    T::same(&a, &b)
 }
 
-logic fn witness(m: Marker) -> @(m === m) {
-    let known = <Marker as Fungible>::same(snap!(m), snap!(m));
-    compare<Marker>(snap!(m), snap!(m))
+fn witness(m: &Marker) -> @(snap!(m) === snap!(m)) {
+    let known = <Marker as Fungible>::same(&m, &m);
+    compare<Marker>(&m, &m)
 }
 
-fn main() -> u32 {
-    prove(Marker::Only === Marker::Only) by witness(Marker::Only);
-    42
-}
+fn main() -> u32 { 42 }
