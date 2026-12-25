@@ -10493,6 +10493,77 @@ fn logical_constants_in_claim_indices_and_proofs() {
     }
 }
 
+// `const.use`: a contract and a logic fn read a run-time constant as its value.
+#[test]
+fn contracts_name_run_time_constants() {
+    let accepted = "\
+const LIMIT: u32 = 100;
+const SAME: u32 = LIMIT;
+const LOW: i32 = -5;
+const ON: bool = true;
+const SEP: char = ',';
+const PRIMES: [u32; 3] = [2, 3, 5];
+const PAIR: (u32, bool) = (3, true);
+
+#[derive(Literal)]
+struct Size { width: u32, open: bool }
+#[derive(Literal)]
+enum Shape { Empty, Square(u32) }
+const DOOR: Size = Size { width: 90, open: false };
+const TILE: Shape = Shape::Square(4);
+
+logic fn room(x: u32) -> Nat { LIMIT + x }
+
+fn below(x: u32) -> (r: u32) needs(@(x < LIMIT)) gives(@(r <= LIMIT && r < SAME)) { x }
+fn above(x: i32) needs(@(x > LOW)) {}
+fn next(x: usize) -> (r: usize) needs(@(x < usize::MAX)) gives(@(r === x + 1)) { x + 1 }
+fn on() -> (r: bool) gives(@(r === ON)) { ON }
+fn sep() -> (r: char) gives(@(r === SEP)) { SEP }
+fn primes() -> (r: [u32; 3]) gives(@(r === PRIMES)) { PRIMES }
+fn first() -> (r: u32) gives(@(r === PAIR.0)) { PAIR.0 }
+fn door() -> (r: Size) gives(@(r === DOOR)) { DOOR }
+fn narrow(x: u32) -> (r: u32) needs(@(x < DOOR.width)) gives(@(r === x)) { x }
+fn tile() -> (r: Shape) gives(@(r === TILE)) { TILE }
+
+fn main() -> u32 {
+    let a = below(99);
+    let h: @(a < 100) = _;
+    let e = prove!(room(1) === unfold!(room(1)));
+    let of: @(room(1) === 101) = _;
+    above(-4);
+    let d = door();
+    let same: @(d.width === DOOR.width) = _;
+    let w: @(d.width === 90) = _;
+    if on() && sep() == ',' && next(6) == 7 && first() == 3 { narrow(89) - 89 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("below(99)", "below(100)"),
+        ("above(-4)", "above(-5)"),
+        ("next(6)", "next(usize::MAX)"),
+        ("{ ON }", "{ false }"),
+        ("{ SEP }", "{ ';' }"),
+        ("{ PRIMES }", "{ [2, 3, 7] }"),
+        ("{ PAIR.0 }", "{ 4 }"),
+        ("{ DOOR }", "{ Size { width: 90, open: true } }"),
+        ("narrow(89)", "narrow(90)"),
+        ("{ TILE }", "{ Shape::Empty }"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", &accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn ordinary_methods_and_explicit_lending_are_independent() {
     let w = Workspace::new();
