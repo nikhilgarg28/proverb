@@ -15,3 +15,9 @@ pub use std::text;
 struct Twice { x: u32 }
 
 fn f() -> u32 { let export = 1; export }
+
+use "stdlib.h" { fn abs(x: i32) -> i32; }
+
+pub import c "stdlib.h" { fn abs(x: i32) -> i32; }
+
+import c { fn abs(x: i32) -> i32; }

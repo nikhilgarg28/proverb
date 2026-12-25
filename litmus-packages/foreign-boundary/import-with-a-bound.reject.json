@@ -10,9 +10,6 @@
     "app/src/each.h": "void thrice(void *ctx, void (*f)(void *));\n",
     "app/src/lib.prvb": "import c \"each.h\" {\n    trusted \"calls f with ctx three times\"\n    fn thrice<C: Clone>(ctx: &mut C, f: extern fn(&mut C));\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "C cannot use a bound"

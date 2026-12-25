@@ -247,7 +247,7 @@ def atImplMod : P Bool := do
 
 def atItemStart : P Bool := do
   return (← atAny itemStart)
-    || (← atAny ["Type", "Const", "Extern", "OldInterface", "OldImport"])
+    || (← atAny ["Type", "Const", "Extern", "OldInterface", "Import"])
     || (← atAttribute)
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
@@ -256,7 +256,7 @@ def atItemStart : P Bool := do
 
 def atItemInBlock : P Bool := do
   return (← atAny ["Fn", "Trusted", "Struct", "Enum", "Union", "Trait", "Impl", "Use",
-      "Static", "Const", "Pub", "OldInterface", "OldImport"])
+      "Static", "Const", "Pub", "OldInterface", "Import"])
     || ((← at_ "Logic") && (← nth 1) == "Fn")
 
 /-- Whether attributes stand here, and a declaration after them. -/
@@ -279,7 +279,7 @@ partial def attributePrecedesItem : P Bool := do
   | some off =>
     let k ← nth off
     return off != 0 && (itemStart.contains k
-      || ["Type", "Const", "Extern", "OldInterface", "OldImport"].contains k)
+      || ["Type", "Const", "Extern", "OldInterface", "Import"].contains k)
 
 def anchored : P Bool := do
   return ((← at_ "ColonColon") && (← nth 1) == "Ident")
@@ -539,9 +539,14 @@ partial def item : P Unit := do
     bump
   let kind ← match ← nth 0 with
     | "Use" =>
-      if vis && (← nth 1) == "Str" then expected
-      useItem
-    | "OldImport" | "OldInterface" => fail OLD_SPELLING (← tok 0).start
+      if (← nth 1) == "Str" then fail OLD_SPELLING (← tok 0).start else useItem
+    | "Import" =>
+      if (← nth 1) == "Ident" && ["Str", "LBrace"].contains (← nth 2) then
+        if vis then expected
+        bump
+        foreignBlock
+      else fail OLD_SPELLING (← tok 0).start
+    | "OldInterface" => fail OLD_SPELLING (← tok 0).start
     | "Trusted" | "Logic" | "Extern" | "Fn" => function
     | "Struct" => structure_
     | "Enum" | "Union" => enumeration
@@ -653,12 +658,15 @@ partial def deriveArgs : P Unit := do
   expect "RParen"
   discard <| close m "DeriveArgs"
 
+/-- `import c "x.h" { .. }`, from its language on (`mod.import`). -/
+partial def foreignBlock : P String := do
+  expect "Ident"
+  expect "Str"
+  if ← at_ "LBrace" then discard itemList else expected
+  return "ForeignBlock"
+
 partial def useItem : P String := do
   bump
-  if ← at_ "Str" then
-    bump
-    if ← at_ "LBrace" then discard itemList else expected
-    return "ForeignBlock"
   useTree 0 false
   expectAfter "Semi"
   return "UseItem"

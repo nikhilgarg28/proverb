@@ -1,6 +1,6 @@
 //! Each C import block checked against its header (`trust.import.check`).
 //!
-//! The declarations of a `use "x.h" { .. }` block are complete in
+//! The declarations of a `import c "x.h" { .. }` block are complete in
 //! themselves; the header only confirms them. For each header the loader
 //! writes one C translation unit, a probe, that includes the header and
 //! states each declaration: a function is required to be declared and

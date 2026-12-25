@@ -11,9 +11,6 @@
     "app/src/pool.h": "#include <stdint.h>\nvoid pool_run(uint32_t n, const void *ctx, void (*work)(const void *, uint32_t));\n",
     "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\nimport c \"pool.h\" {\n    trusted \"calls work with ctx and each number below n, on several threads at once, and returns when all are done\"\n    fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32));\n}\n\nextern fn count<C: ?Discard>(ctx: &C, row: u32) { }\n\npub fn all<t: ThreadId>() needs(h: &Current<t>) { pool_run(4, &h, count) }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`Current<t>` is not `Send`, and `C` is not marked `?Send`"

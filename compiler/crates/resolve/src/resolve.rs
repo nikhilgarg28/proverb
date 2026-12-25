@@ -2921,7 +2921,26 @@ impl<'w> R<'w> {
 
     // ---- declarations --------------------------------------------------
 
+    /// The language of an `import` is one that the compiler has a provider
+    /// for (`mod.import.language`).
+    fn provider(&mut self, language: Node<'w>) {
+        let name = language.text(&self.f.text);
+        if name != "c" {
+            self.error(Diagnostic::new(
+                codes::NO_PROVIDER,
+                format!("no provider for `{name}`; this compiler has `c`"),
+                language.span(),
+                "a language this compiler cannot import from",
+            ));
+        }
+    }
+
     fn header(&mut self, header: Node<'w>, site: DeclarationSite) {
+        if header.kind() == Kind::ForeignBlock
+            && let Some(language) = header.child(Kind::Ident)
+        {
+            self.provider(language);
+        }
         let Some(list) = header.child(Kind::ItemList) else {
             return;
         };
@@ -3264,7 +3283,7 @@ impl<'w> R<'w> {
                 codes::CONST_MARK,
                 "`const` marks a pointer type only in a C import block",
                 mark.span(),
-                "outside a `use \"..\" { .. }` block",
+                "outside an `import c` block",
             ));
         } else if !matches!(def, Def::Builtin(i) if crate::names::BUILTIN[i as usize].0 == "Ptr") {
             self.error(Diagnostic::new(

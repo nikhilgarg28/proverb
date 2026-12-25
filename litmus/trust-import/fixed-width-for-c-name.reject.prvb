@@ -2,7 +2,7 @@
 //~ spec: trust.import.types
 //~ rfc: 0079
 
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "C standard: llabs" fn llabs(n: i64) -> i64; //~ error[P0909]: `llabs` does not have this prototype in `stdlib.h`
 }
 

@@ -61,7 +61,7 @@ def prelude : List (String × String) :=
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130", "P0133"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -900,6 +900,13 @@ def probe (segs : Array Nat) (ty : Bool) : M Def := do
   set saved
   return d
 
+/-- The language of an `import` is `c`, the one there is a provider for
+(`mod.import.language`). -/
+def provider (block : Nat) : M Unit := do
+  let f := (← read).f
+  if let some language := f.child block "Ident" then
+    if f.text language != "c" then report "P0133" language
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
@@ -1461,6 +1468,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.kind x == "Eq" then modify fun s => { s with signature := none }
       else if !f.isToken x then visit x
   | "ForeignBlock" =>
+    provider n
     if let some list := f.child n "ItemList" then
       for decl in fileDecls f list do
         if itemKinds.contains (f.kind decl) || f.kind decl == "ImplItem" then
@@ -1943,6 +1951,7 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
     imports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then
+        provider c
         if let some l := f.child c "ItemList" then
           for d in fileDecls f l do
             if itemKinds.contains (f.kind d) || f.kind d == "ImplItem" then item d .header

@@ -80,7 +80,7 @@ fn grammar_examples_cover_clean_syntax() {
         .collect();
     assert_eq!(
         missing,
-        [Unknown, Eof, Export, OldImport, OldInterface, Error],
+        [Unknown, Eof, Export, OldInterface, Error],
         "add a formatted example for each uncovered kind to syntax/GRAMMAR.md"
     );
 }

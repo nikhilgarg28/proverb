@@ -1,0 +1,18 @@
+error[P0133]: no provider for `fortran`; this compiler has `c`
+ --> app/main.prvb:1:8
+  |
+1 | import fortran "blas.h" {
+  |        ^^^^^^^ a language this compiler cannot import from
+
+error[P0133]: no provider for `cpp`; this compiler has `c`
+ --> app/main.prvb:7:12
+  |
+7 |     import cpp "vector" {
+  |            ^^^ a language this compiler cannot import from
+
+error[P0115]: move this trusted C import to module scope so its binding can be checked
+ --> app/main.prvb:8:9
+  |
+8 |         trusted "the size" fn size() -> i32;
+  |         ^^^^^^^^^^^^^^^^^^ trusted declaration
+

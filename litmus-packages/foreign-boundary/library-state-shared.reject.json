@@ -10,9 +10,6 @@
     "app/src/seed.h": "#include <stdlib.h>\n",
     "app/src/lib.prvb": "use std::ffi::c_int;\nuse std::perm::Fungible;\n\n#[derive(Phantom, !Discard)]\npub struct Seed { _seal: () }\n\nimpl Fungible for Seed {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }\n}\n\nimport c \"seed.h\" {\n    trusted \"C standard rand; only code that has Seed uses the state it keeps\"\n    fn rand() -> c_int needs(&mut Seed);\n}\n\npub fn roll() -> bool needs(&Seed) { rand() > 100 }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "no local of type `Seed` is in scope"

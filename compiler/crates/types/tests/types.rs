@@ -1042,7 +1042,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
