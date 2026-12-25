@@ -4271,6 +4271,7 @@ impl Types<'_> {
             return out;
         };
         let runtime = self.env.runtime_params.get(path);
+        let used = self.env.used_params.get(path);
         for g in generics {
             let a = &g.name;
             if g.r#const {
@@ -4280,7 +4281,7 @@ impl Types<'_> {
             // an implementation's run-time parameter: its four variables
             // (`Env::runtime_params`)
             if runtime.is_some_and(|r| r.contains(a)) {
-                out.extend(type_vars(a));
+                out.extend(super::used_params::taken(used, a, type_vars(a)));
                 continue;
             }
             out.push(k::model_name(a));
@@ -9214,6 +9215,7 @@ impl Types<'_> {
         // snapshot type, model type, model function and layout
         // (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(path);
+        let used = self.env.used_params.get(path);
         let mut out = vec![];
         for (i, (u, g)) in callee.types.iter().zip(generics.iter()).enumerate() {
             if g.r#const || runtime.is_some_and(|r| r.contains(&g.name)) {
@@ -9223,7 +9225,8 @@ impl Types<'_> {
                         "a call that leaves an implementation's parameter to be found",
                     );
                 }
-                out.extend(self.arg_terms(node, *u)?);
+                let terms = self.arg_terms(node, *u)?;
+                out.extend(super::used_params::taken(used, &g.name, terms));
                 continue;
             }
             out.push(match self.d.ty(*u) {
@@ -9407,6 +9410,7 @@ impl Types<'_> {
         // an implementation's run-time parameters: each one's four
         // variables (`Env::runtime_params`)
         let runtime = self.env.runtime_params.get(self.d.path_of(self.d.path));
+        let used = self.env.used_params.get(self.d.path_of(self.d.path));
         let is_runtime = |q: &t::TyParam| runtime.is_some_and(|r| r.contains(&q.name));
         let var = |x: String| c::TmTree::Var { x };
         let mut out: Vec<(String, c::TmTree)> = vec![];
@@ -9414,7 +9418,8 @@ impl Types<'_> {
             if q.r#const {
                 out.extend(const_var_binders(self.env.pointer_width, &q.name));
             } else if is_runtime(q) {
-                out.extend(type_var_binders(self.env.pointer_width, &q.name));
+                let vars = type_var_binders(self.env.pointer_width, &q.name);
+                out.extend(super::used_params::taken(used, &q.name, vars));
             } else {
                 out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
             }
