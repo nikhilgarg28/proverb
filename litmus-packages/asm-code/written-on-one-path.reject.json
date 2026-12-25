@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may a register be read after a label when one way in has not written it?",
+  "spec": [
+    "asm.label.facts",
+    "asm.reg.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, jne, mov};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rcx = x] {\n        cmp(rcx, 0);\n        jne('end);\n        mov(&mut rax, 1);\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that `rax` is `Set`: the way in from `jne('end)` does not write it"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
