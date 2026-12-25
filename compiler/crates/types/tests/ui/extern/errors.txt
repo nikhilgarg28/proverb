@@ -1,77 +1,94 @@
+warning[W0002]: the parameter `text` is never used
+  --> accepted/main.prvb:19:18
+   |
+19 | extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+   |                  ^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+19 | extern fn slices(_text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+
+warning[W0002]: the parameter `bytes` is never used
+  --> accepted/main.prvb:19:30
+   |
+19 | extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+   |                              ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+19 | extern fn slices(text: &str, _bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+
+warning[W0002]: the parameter `pairs` is never used
+  --> accepted/main.prvb:19:44
+   |
+19 | extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+   |                                            ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+19 | extern fn slices(text: &str, bytes: &[u8], _pairs: &mut [Pair]) -> char { 'a' }
+
 error[P0221]: `missing_opt_in` cannot have an extern interface
- --> rejected/main.prvb:3:29
+ --> rejected/main.prvb:4:29
   |
-3 | extern fn missing_opt_in(x: Ordinary) { }
+4 | extern fn missing_opt_in(x: Ordinary) { }
   | ------ C ABI requested here
-  |                             ^^^^^^^^ parameter `x`: type `Ordinary` is not declared `extern`
+  |                             ^^^^^^^^ parameter `x`: `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `proof_input` cannot have an extern interface
- --> rejected/main.prvb:4:26
+ --> rejected/main.prvb:5:26
   |
-4 | extern fn proof_input(p: @(true)) { }
+5 | extern fn proof_input(p: @(true)) { }
   | ------ C ABI requested here
-  |                          ^^^^^^^ parameter `p`: this type has no admitted extern value representation
+  |                          ^^^^^^^ parameter `p`: `@(..)` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `even_true_needs` cannot have an extern interface
- --> rejected/main.prvb:5:42
+ --> rejected/main.prvb:6:48
   |
-5 | extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
+6 | extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
   | ------ C ABI requested here
-  |                                          ^^^^^^^^^^^^^^ defined extern functions cannot have a nonempty needs block
+  |                                                ^^^^^^^ foreign code cannot give a proof, so test the condition in the body
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
-
-error[P0221]: `borrowed` cannot have an extern interface
- --> rejected/main.prvb:6:32
-  |
-6 | pub(pkg) extern fn borrowed(x: &u32) { }
-  |          ------ C ABI requested here
-  |                                ^^^^ parameter `x` must be passed by value
-  |
-  = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `generic` cannot have an extern interface
  --> rejected/main.prvb:7:1
   |
 7 | extern fn generic<T>(x: T) { }
-  | ^^^^^^ defined extern functions cannot have generic parameters
+  | ^^^^^^ an exported function has no type parameters
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `unit_input` cannot have an extern interface
  --> rejected/main.prvb:8:25
   |
 8 | extern fn unit_input(x: ()) { }
   | ------ C ABI requested here
-  |                         ^^ parameter `x`: this type has no admitted extern value representation
+  |                         ^^ parameter `x`: `()` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `tuple_result` cannot have an extern interface
  --> rejected/main.prvb:9:29
   |
 9 | extern fn tuple_result() -> (u32, bool) { (1, true) }
   | ------ C ABI requested here
-  |                             ^^^^^^^^^^^ result: this type has no admitted extern value representation
+  |                             ^^^^^^^^^^^ result: `(u32, bool)` cannot cross to foreign code
   |
   = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0222]: `MissingInnerOptIn` cannot have an extern interface
   --> rejected/main.prvb:11:15
    |
 11 | extern struct MissingInnerOptIn { inner: Ordinary }
-   |               ^^^^^^^^^^^^^^^^^ field `inner`: type `Ordinary` is not declared `extern`
+   |               ^^^^^^^^^^^^^^^^^ field `inner`: `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
@@ -125,7 +142,7 @@ error[P0222]: `BadAlias` cannot have an extern interface
   --> rejected/main.prvb:21:13
    |
 21 | extern type BadAlias = (u32, bool);
-   |             ^^^^^^^^ this type has no admitted extern value representation
+   |             ^^^^^^^^ `(u32, bool)` cannot cross to foreign code
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
@@ -134,7 +151,7 @@ error[P0222]: `OrdinaryAlias` cannot have an extern interface
   --> rejected/main.prvb:22:13
    |
 22 | extern type OrdinaryAlias = Ordinary;
-   |             ^^^^^^^^^^^^^ type `Ordinary` is not declared `extern`
+   |             ^^^^^^^^^^^^^ `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
    |
    = extern type declarations are validated even when private or unused
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
@@ -158,31 +175,100 @@ error[P0222]: `Fact` cannot have an extern interface
 help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
 
 error[P0221]: `borrow` cannot have an extern interface
-  --> rejected/main.prvb:27:14
+  --> rejected/main.prvb:27:17
    |
-27 | impl Plain { extern fn borrow(&self) -> u32 { self.value } }
-   |              ^^^^^^ extern receiver must be passed by value
+27 | impl Ordinary { extern fn borrow(&self) -> u32 { self.x } }
+   |                 ^^^^^^ receiver: `Ordinary` cannot cross to foreign code by value: it is not declared `extern`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `wide` cannot have an extern interface
+  --> rejected/main.prvb:28:19
+   |
+28 | extern fn wide(x: u128) { }
+   | ------ C ABI requested here
+   |                   ^^^^ parameter `x`: `u128` cannot cross to foreign code
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `objects` cannot have an extern interface
+  --> rejected/main.prvb:29:22
+   |
+29 | extern fn objects(x: &[Ordinary]) { }
+   | ------ C ABI requested here
+   |                      ^^^^^^^^^^^ parameter `x`: the elements of a slice that crosses are plain values, and `Ordinary` is not one
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `text_to_change` cannot have an extern interface
+  --> rejected/main.prvb:30:29
+   |
+30 | extern fn text_to_change(x: &mut str) { }
+   | ------ C ABI requested here
+   |                             ^^^^^^^^ parameter `x`: a text crosses only behind `&`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `right_as_parameter` cannot have an extern interface
+  --> rejected/main.prvb:31:33
+   |
+31 | extern fn right_as_parameter(a: &Abort) { }
+   | ------ C ABI requested here
+   |                                 ^^^^^^ parameter `a`: `Abort` has no counterpart in C; list it in `needs`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `root_to_change` cannot have an extern interface
+  --> rejected/main.prvb:32:34
+   |
+32 | extern fn root_to_change() needs(&mut Abort) { }
+   | ------ C ABI requested here
+   |                                  ^^^^^^^^^^ a defined extern function borrows a root with `&`
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `root_twice` cannot have an extern interface
+  --> rejected/main.prvb:33:38
+   |
+33 | extern fn root_twice() needs(&Abort, &Abort) { }
+   | ------ C ABI requested here
+   |                                      ^^^^^^ each root is listed at most once
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
+
+error[P0221]: `first` cannot have an extern interface
+  --> rejected/main.prvb:34:1
+   |
+34 | extern fn first(x: &[u8]) -> &[u8] { &x }
+   | ^^^^^^ an extern function cannot return a borrow yet
+   |
+   = the rule applies to every defined extern function; no validation checks are inserted
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `elided_needs` cannot have an extern interface
-  --> rejected/main.prvb:28:43
+  --> rejected/main.prvb:35:43
    |
-28 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
+35 | pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 
 error[P0221]: `elided_gives` cannot have an extern interface
-  --> rejected/main.prvb:29:43
+  --> rejected/main.prvb:36:43
    |
-29 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
+36 | pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }
    |     ------ C ABI requested here
    |                                           ^^^^^^^^^ extern contracts cannot contain `..`
    |
    = the rule applies to every defined extern function; no validation checks are inserted
-help: use admitted extern input and result types, and establish required facts inside the boundary function
+help: C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function
 

@@ -189,6 +189,13 @@ impl Function {
         )
     }
 }
+/// A parameter of an exported function as its source declares it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportParam {
+    pub name: String,
+    /// A `str`, whose bytes C calls `char` (`foreign.borrow`).
+    pub text: bool,
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
@@ -196,6 +203,10 @@ pub struct Program {
     pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
+    /// What the C header writes for the parameters of an exported function,
+    /// by its C name. Nothing but the header depends on it.
+    #[serde(default)]
+    pub export_params: std::collections::BTreeMap<String, Vec<ExportParam>>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,

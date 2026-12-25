@@ -1,11 +1,18 @@
 //! Foreign wrappers contain only ABI adaptation, never synthesized validation.
 use super::*;
+use std::collections::BTreeSet;
 
 fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
-        Type::U32 => "uint32_t".into(),
+        Type::U32 | Type::Char => "uint32_t".into(),
+        Type::Integer { bits, signed } => {
+            format!("{}int{bits}_t", if signed { "" } else { "u" })
+        }
         Type::Bool => "bool".into(),
         Type::Unit => "void".into(),
+        Type::Pointer(to) if crosses(p, to) => format!("{} *", abi_type(p, to)),
+        // C does not see what it points to
+        Type::Pointer(_) => "void *".into(),
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
                 n.clone()
@@ -16,11 +23,86 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         _ => unreachable!("core checked the foreign signature"),
     }
 }
-fn signature(p: &Program, f: &Function, name: &str) -> String {
+/// A type that has a C type of its own in the header.
+fn crosses(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::Integer { bits, .. } => bits <= 64,
+        Type::Struct(s) => !p.structs[s].linkage.is_internal(),
+        _ => false,
+    }
+}
+/// How the definition calls a parameter.
+fn local(a: &Param) -> String {
+    format!("pv_l{}", a.local.0)
+}
+/// How the header calls each parameter of an exported function: as its
+/// source does, with `_` behind a name that is taken (`foreign.names`).
+fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
+    let mut taken = BTreeSet::new();
+    let declared = p.export_params.get(symbol);
+    let slice = |a: &Param| matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
+    f.params
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            // C reserves names that start with `_`
+            let mut name = declared
+                .and_then(|d| d.get(i))
+                .map_or("", |d| d.name.trim_start_matches('_'))
+                .to_string();
+            if name.is_empty() {
+                name = format!("arg{i}");
+            }
+            let free = |name: &str, taken: &BTreeSet<String>| {
+                proverb_codegen::c_identifier(name)
+                    && !taken.contains(name)
+                    && !(slice(a) && taken.contains(&format!("{name}_len")))
+            };
+            while !free(&name, &taken) {
+                name.push('_');
+            }
+            if slice(a) {
+                taken.insert(format!("{name}_len"));
+            }
+            taken.insert(name.clone());
+            name
+        })
+        .collect()
+}
+/// The C prototype (`foreign.value`, `foreign.borrow`), its parameters called
+/// `names`.
+fn signature(p: &Program, f: &Function, name: &str, names: &[String]) -> String {
+    let declared = p.export_params.get(name);
     let args = f
         .params
         .iter()
-        .map(|a| format!("{} pv_l{}", abi_type(p, f.locals[a.local.0].ty), a.local.0))
+        .zip(names)
+        .enumerate()
+        .map(|(i, (a, x))| {
+            let ty = f.locals[a.local.0].ty;
+            let (star, lent) = match a.mode {
+                Mode::Value => ("", ""),
+                Mode::Shared => ("*", "const "),
+                Mode::Mutable => ("*", ""),
+            };
+            match p.types[ty.0] {
+                Type::Slice(element) if a.mode != Mode::Value => {
+                    let text = declared.is_some_and(|d| d.get(i).is_some_and(|d| d.text));
+                    let element = if text {
+                        "char".into()
+                    } else {
+                        abi_type(p, element)
+                    };
+                    format!("{lent}{element} {star}{x}, size_t {x}_len")
+                }
+                // `const` after a pointer type is the pointer's own
+                Type::Pointer(_) if a.mode == Mode::Shared => {
+                    format!("{} const *{x}", abi_type(p, ty))
+                }
+                _ => format!("{lent}{} {star}{x}", abi_type(p, ty)),
+            }
+        })
         .collect::<Vec<_>>();
     format!(
         "{} {name}({})",
@@ -59,11 +141,36 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             Linkage::Export(n) => ("", n.clone()),
             _ => ("static inline ", format!("pv_c{id}")),
         };
-        writeln!(out, "{prefix}{} {{", signature(p, f, &name)).unwrap();
+        let names: Vec<_> = f.params.iter().map(local).collect();
+        writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names)).unwrap();
+        for (a, x) in f.params.iter().zip(&names) {
+            let ty = f.locals[a.local.0].ty;
+            if a.mode != Mode::Value
+                && let Type::Slice(element) = p.types[ty.0]
+            {
+                // C may pass null for an empty slice (`foreign.borrow.empty`),
+                // and no Proverb pointer is null. A slice stores a length of
+                // 32 bits (`issues/target-width-slice-lengths.md`).
+                let (slice, element) = (c_type(ty), c_type(element));
+                writeln!(
+                    out,
+                    "  if ({x}_len > UINT32_MAX) pv_abort(\"a slice from foreign code has more than 4294967295 elements\");\n  {slice} {x}_slice = {{{x} ? ({element} *){x} : ({element} *)_Alignof({element}), (uint32_t){x}_len}};"
+                )
+                .unwrap();
+            }
+        }
         let args = f
             .params
             .iter()
-            .map(|a| format!("pv_l{}", a.local.0))
+            .zip(&names)
+            .map(|(a, x)| {
+                let ty = f.locals[a.local.0].ty;
+                match (a.mode, &p.types[ty.0]) {
+                    (Mode::Value, _) => x.clone(),
+                    (_, Type::Slice(_)) => format!("&{x}_slice"),
+                    _ => format!("({} *){x}", c_type(ty)),
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         if p.types[f.result.0] == Type::Unit {
@@ -79,10 +186,14 @@ fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
         return;
     }
     used[t.0] = true;
-    if let Type::Struct(s) = p.types[t.0] {
-        for f in &p.structs[s].fields {
-            mark(p, f.ty, used);
+    match p.types[t.0] {
+        Type::Struct(s) => {
+            for f in &p.structs[s].fields {
+                mark(p, f.ty, used);
+            }
         }
+        Type::Pointer(to) if crosses(p, to) => mark(p, to, used),
+        _ => {}
     }
 }
 fn tag(p: &Program) -> Option<u64> {
@@ -165,7 +276,11 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     for f in &p.functions {
         if matches!(f.linkage, Linkage::Export(_)) {
             for a in &f.params {
-                mark(p, f.locals[a.local.0].ty, &mut used);
+                let ty = f.locals[a.local.0].ty;
+                match p.types[ty.0] {
+                    Type::Slice(element) => mark(p, element, &mut used),
+                    _ => mark(p, ty, &mut used),
+                }
             }
             if p.types[f.result.0] != Type::Unit {
                 mark(p, f.result, &mut used);
@@ -176,8 +291,9 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
         mark(p, ty.expect("backend validated alias target"), &mut used);
     }
     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
-    let mut out =
-        format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stdbool.h>\n");
+    let mut out = format!(
+        "#ifndef {guard}\n#define {guard}\n#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n"
+    );
     crate::target_assertions(p, &mut out);
     for (i, t) in p.types.iter().enumerate() {
         if used[i]
@@ -191,7 +307,10 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
             writeln!(
                 out,
                 "typedef {} {};",
-                representation(p, TypeId(i)),
+                match p.types[i] {
+                    Type::Pointer(to) if !crosses(p, to) => "void *".into(),
+                    _ => representation(p, TypeId(i)),
+                },
                 c_type(TypeId(i))
             )
             .unwrap();
@@ -208,7 +327,8 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     for f in &p.functions {
         if let Linkage::Export(name) = &f.linkage {
-            writeln!(out, "{};", signature(p, f, name)).unwrap();
+            let names = declared_names(p, f, name);
+            writeln!(out, "{};", signature(p, f, name, &names)).unwrap();
         }
     }
     out.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

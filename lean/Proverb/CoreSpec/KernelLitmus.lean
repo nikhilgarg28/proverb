@@ -3011,16 +3011,50 @@ def foreignCases : List TraitCase :=
     fields := [("left", .bool), ("right", .bool)] }
   let wire : Ty := .named "Wire" [] [] []
   let externalSig : Sig := { params := [("arg", .val, wire)], ret := .owned .bool, cAbi := true }
-  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign") : TraitCase :=
-    { name, sig := freshMainSig, body := retBool true, structs := [record],
+  let u8 : Ty := .int 8 false false
+  -- rights of `std`, `Rights` and one with something to claim
+  let right (name : String) (fields : List (String × Ty)) : StructDecl :=
+    { name, fields, plain := true, phantom := true, sealed := some "std" }
+  let rights : List StructDecl :=
+    [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
+     { right "Open" [("_open", .tuple [])] with sealed := none },
+     right "Claim" [("claim", .logical (.ty (c "False")))]]
+  let named (name : String) : Ty := .named name [] [] []
+  let taking (ps : List (Mode × Ty)) : Sig :=
+    { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
+  let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign")
+      (ends : S := retBool true) : TraitCase :=
+    { name, sig := freshMainSig, body := retBool true, structs := record :: rights,
       fns := [("pair_get", pairGetSig), ("external", sig)],
-      bodies := [("pair_get", pairGetBody), ("external", retBool true)], expect }
+      bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
   [ case_ "copyable external struct" externalSig pair "ok",
     case_ "plain struct without external declaration" externalSig { pair with cAbi := false },
     case_ "logical field in an external struct" externalSig
       { pair with fields := pair.fields ++ [("hidden", .logical (.ty boolTy))] },
     case_ "caller obligation" { externalSig with needs := [{ name := "proof", ty := .ty (c "True") }] },
-    case_ "borrowed parameter" { externalSig with params := [("arg", .shr, .bool)] },
+    case_ "borrowed plain values" (taking [(.shr, .bool), (.mut, u8), (.shr, wire)]) pair "ok",
+    case_ "borrowed slices and a text"
+      (taking [(.shr, .slice u8), (.mut, .slice u8), (.shr, .slice wire), (.shr, .str)]) pair "ok",
+    case_ "a text lent to be changed" (taking [(.mut, .str)]),
+    case_ "a slice by value" (taking [(.val, .slice u8)]),
+    case_ "a slice of what C cannot see" (taking [(.shr, .slice (.tuple [.bool]))]),
+    case_ "a borrow of what C cannot see" (taking [(.shr, .tuple [.bool])]),
+    case_ "a slice of slices" (taking [(.shr, .slice (.slice u8))]),
+    case_ "characters and pointers" (taking [(.val, .char), (.val, .ptr wire), (.shr, .ptr u8)])
+      pair "ok",
+    case_ "a 128-bit integer" (taking [(.val, .int 128 false false)]),
+    case_ "lent rights" (taking [(.shr, .slice u8), (.shr, named "Abort"), (.shr, named "Heap")])
+      pair "ok",
+    case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
+    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
+    case_ "a right given away" (taking [(.val, named "Abort")]),
+    case_ "a right that anyone can build" (taking [(.shr, named "Open")]),
+    case_ "a right that holds a claim" (taking [(.shr, named "Claim")]),
+    case_ "a fact about what a borrow holds at the end"
+      { externalSig with
+        params := [("arg", .mut, .bool)],
+        gives := [("kept", .ty (apps (c "Eq" [1]) [boolTy, v (finalName "arg"), v "arg"]))] }
+      pair "ok" (.ret (.const (.bool true)) [.term (refl boolTy (v "arg"))]),
     case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
     case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
     case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]

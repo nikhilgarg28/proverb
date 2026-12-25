@@ -393,7 +393,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
             "P0221",
-            "nonempty needs block",
+            "foreign code cannot give a proof",
         ),
         (
             "pub extern fn f(x: u32) -> u32 needs(..) { x }",

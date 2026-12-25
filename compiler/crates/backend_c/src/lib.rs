@@ -995,11 +995,12 @@ pub fn emit_executable_prepared(
 }
 
 /// A C translation unit may be compiled later, so check the assumptions there.
+/// C++ reads the same lines from the header, so they are written `static_assert`.
 pub(crate) fn target_assertions(p: &Program, out: &mut String) {
     if let Some(t) = p.target {
         writeln!(
             out,
-            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            "#include <assert.h>\n#include <limits.h>\nstatic_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\nstatic_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
             t.pointer_width.bits()
         )
         .unwrap();

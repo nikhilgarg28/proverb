@@ -1,3 +1,5 @@
+use std::mem::Ptr;
+use std::perm::{Abort, Heap};
 #[derive(Copy)]
 pub extern struct Pair { pub x: u32, pub flag: bool }
 #[derive(Copy)]
@@ -12,3 +14,8 @@ pub extern fn nothing() { }
 pub extern fn with_fact(x: u32) -> u32 gives(@(true)) { x }
 fn ordinary(x: @(true)) { }
 impl Pair { extern fn take(self) -> u32 { self.x } }
+impl Pair { extern fn look(&self) -> u32 { self.x } }
+pub(pkg) extern fn borrowed(x: &u32, y: &mut Pair) { y.x = x; }
+extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
+extern fn address(at: Ptr<u128>) -> Ptr<u128> { at }
+extern fn roots() needs(&Abort, &Heap) { }

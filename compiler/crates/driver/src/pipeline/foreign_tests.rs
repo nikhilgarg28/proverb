@@ -220,6 +220,139 @@ fn check_named_exports(backend: &str) {
     assert!(!header.contains("private_callback") && !header.contains("pv_c"));
 }
 
+/// What a C caller lends (`foreign.borrow`, `foreign.roots`): slices, texts,
+/// single values and roots, with arguments in registers and on the stack.
+const LENT: &str = r#"
+use std::mem::Ptr;
+use std::perm::{Abort, Heap};
+
+#[derive(Copy)]
+pub extern struct Point { x: i64, y: u8, tag: char }
+
+pub extern fn sum(data: &[u8]) -> u32 {
+    let mut total = 0u32;
+    let mut i = 0usize;
+    while i < data.len() {
+        total = total.wrapping_add(data[i] as u32);
+        i += 1;
+    }
+    total
+}
+pub extern fn lower_by_four(items: &mut [i16], count: &mut u32) {
+    let mut i = 0usize;
+    while i < items.len() {
+        items[i] = items[i].wrapping_sub(4);
+        i += 1;
+    }
+    count = 7;
+}
+pub extern fn last_y(all: &[Point]) -> u8 {
+    if all.len() == 0 { return 255; }
+    all[all.len() - 1].y
+}
+pub extern fn tag_of(p: &Point) -> char { p.tag }
+pub extern fn move_to(p: &mut Point, x: i64) { p.x = x; }
+pub extern fn text_length(name: &str) -> usize { name.len() }
+pub extern fn widths(a: u8, b: i8, c: u16, d: i16, e: u64, f: i64, g: usize, h: isize) -> i64 {
+    if a == 200 && b == -5 && c == 60000 && d == -300 && e == 5000000000 && f == -5000000000 && g == 3 && h == -3 { 1 } else { 0 }
+}
+// the first slice takes the last two registers, and the second is on the stack
+pub extern fn late(a: u32, b: u32, c: u32, d: u32, x: &[u32], y: &[u32]) -> u32 {
+    if x.len() == 1 && y.len() == 2 { y[1] } else { 0 }
+}
+// one register is left, which a slice may use for its address alone
+pub extern fn split(a: u32, b: u32, c: u32, d: u32, e: u32, x: &[u32], f: u32) -> u32 {
+    if x.len() == 2 && f == 9 { x[1] } else { 0 }
+}
+pub extern fn same(p: Ptr<Point>) -> Ptr<Point> { p }
+pub extern fn at_least(t: &[u8], n: usize) needs(&Heap, &Abort) { assert(t.len() >= n); }
+extern fn unnamed(_t: &[u8], int: u8) { }
+pub extern fn odd_names(_t: &[u8], int: u8, x_len: u8, x: &[u8]) { }
+pub extern fn again(data: &[u8]) -> u32 { sum(&data) }
+"#;
+
+#[test]
+fn c_callers_lend_slices_texts_values_and_roots() {
+    let ir = compile(LENT, 1);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend != "c" {
+            build.native_library(&ir, backend == "llvm");
+        } else {
+            build.library(&ir);
+        }
+        build.caller(
+            r#"#include "library.h"
+#include <string.h>
+int main(int argc, char **argv) {
+  const uint8_t bytes[] = {1, 2, 250};
+  if (sum(bytes, 3) != 253 || sum(NULL, 0) != 0 || sum(bytes, 0) != 0 || again(bytes, 2) != 3) return 1;
+  int16_t items[] = {3, -4, 5};
+  uint32_t count = 0;
+  lower_by_four(items, 2, &count);
+  if (items[0] != -1 || items[1] != -8 || items[2] != 5 || count != 7) return 2;
+  Point ps[] = {{.x = 1, .y = 2, .tag = 'a'}, {.x = 3, .y = 4, .tag = 0x1F600}};
+  if (last_y(ps, 2) != 4 || last_y(NULL, 0) != 255 || tag_of(&ps[1]) != 0x1F600) return 3;
+  move_to(&ps[0], -9);
+  if (ps[0].x != -9 || ps[0].y != 2 || same(ps) != ps) return 4;
+  if (text_length("four", 4) != 4) return 5;
+  if (widths(200, -5, 60000, -300, 5000000000u, -5000000000, 3, -3) != 1) return 6;
+  const uint32_t one[] = {10}, two[] = {20, 21};
+  if (late(1, 2, 3, 4, one, 1, two, 2) != 21) return 7;
+  if (split(1, 2, 3, 4, 5, two, 2, 9) != 21) return 8;
+  at_least(bytes, 3, 3);
+  odd_names(bytes, 3, 0, 0, bytes, 3);
+  if (argc > 1 && !strcmp(argv[1], "short")) at_least(bytes, 3, 4);
+  if (argc > 1 && !strcmp(argv[1], "long")) sum(bytes, (size_t)UINT32_MAX + 1);
+  return 0;
+}
+"#,
+        );
+        for (how, why) in [
+            ("short", "proverb: explicit abort"),
+            ("long", "proverb: a slice from foreign code has more"),
+        ] {
+            let out = build.command("./caller", &[how], how, false);
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(text.contains(why), "{backend} {how}: {text}");
+        }
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        for line in [
+            "uint32_t sum(const uint8_t *data, size_t data_len);",
+            "void lower_by_four(int16_t *items, size_t items_len, uint32_t *count);",
+            "uint8_t last_y(const Point *all, size_t all_len);",
+            "void move_to(Point *p, int64_t x);",
+            "uint64_t text_length(const char *name, size_t name_len);",
+            "Point * same(Point * p);",
+            "void at_least(const uint8_t *t, size_t t_len, uint64_t n);",
+            "void odd_names(const uint8_t *t, size_t t_len, uint8_t int_, uint8_t x_len, const uint8_t *x_, size_t x__len);",
+        ] {
+            assert!(header.contains(line), "{line}\n{header}");
+        }
+        assert!(!header.contains("unnamed"));
+        for compiler in ["c", "c++"] {
+            let standard = if compiler == "c" {
+                "-std=c11"
+            } else {
+                "-std=c++17"
+            };
+            build.cc(
+                &[
+                    "-x",
+                    compiler,
+                    standard,
+                    "-Wall",
+                    "-Werror",
+                    "-fsyntax-only",
+                    "library.h",
+                ],
+                "header",
+                true,
+            );
+        }
+    }
+}
+
 #[test]
 fn standalone_types_aliases_and_private_nested_layouts_are_usable() {
     let build = Build::new();

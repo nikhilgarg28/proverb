@@ -217,8 +217,12 @@ fn foreign_interface(
     use proverb_elab::from_source::{ForeignDecl, foreign_declarations};
     let mut out = proverb_erase::chapter13::Foreign::default();
     foreign_declarations(resolved, sigs, |decl| match decl {
-        ForeignDecl::Function(path, name) => {
-            out.functions.insert(path, name);
+        ForeignDecl::Function(path, name, params) => {
+            let params = params
+                .into_iter()
+                .map(|(name, text)| proverb_erase::ExportParam { name, text })
+                .collect();
+            out.functions.insert(path, (name, params));
         }
         ForeignDecl::Struct(path, name) => out.structs.push((path, name)),
         ForeignDecl::Alias(name, ty) => out.aliases.push((name, ty)),

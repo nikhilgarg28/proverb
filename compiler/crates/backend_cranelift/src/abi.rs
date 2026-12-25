@@ -30,6 +30,9 @@ pub(crate) enum Pass {
     Pointer,
     /// SysV INTEGER eightbytes. All currently modelled runtime fields are integer class.
     Chunks(usize),
+    /// A borrowed slice in C: the address of its elements, then its length as
+    /// a `size_t` (`foreign.borrow`).
+    ForeignSlice,
     Stack(u32),
     Void,
 }
@@ -133,6 +136,8 @@ impl Abi {
             let t = f.locals[a.local.0].ty;
             let pass = if p.zero_sized(t) {
                 Pass::Void
+            } else if a.mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_)) {
+                Pass::ForeignSlice
             } else if a.mode != Mode::Value {
                 Pass::Scalar(types::I64)
             } else if aggregate(t) {
@@ -160,6 +165,10 @@ impl Abi {
                 Pass::Chunks(n) => {
                     sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
                     gprs += n;
+                }
+                Pass::ForeignSlice => {
+                    sig.params.extend([AbiParam::new(types::I64); 2]);
+                    gprs = (gprs + 2).min(6);
                 }
                 Pass::Stack(size) => sig.params.push(AbiParam::special(
                     types::I64,

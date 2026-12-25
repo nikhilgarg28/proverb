@@ -19,6 +19,9 @@ pub(crate) enum Pass {
     Pointer,
     /// A borrowed slice: the address of its elements, then its length.
     Slice,
+    /// A borrowed slice in C: the address of its elements, then its length as
+    /// a `size_t` (`foreign.borrow`).
+    ForeignSlice,
     Chunks(usize),
     Stack(u32),
 }
@@ -70,9 +73,8 @@ impl Abi {
         } else {
             Pass::Pointer
         };
-        let borrowed_slice = |mode, t: TypeId| {
-            !foreign && mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_))
-        };
+        let borrowed_slice =
+            |mode, t: TypeId| mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_));
         let mut gprs = usize::from(matches!(result, Pass::Pointer));
         let args: Vec<Pass> = params
             .iter()
@@ -81,7 +83,11 @@ impl Abi {
                     return Pass::Void;
                 }
                 if borrowed_slice(mode, t) {
-                    return Pass::Slice;
+                    if !foreign {
+                        return Pass::Slice;
+                    }
+                    gprs = (gprs + 2).min(6);
+                    return Pass::ForeignSlice;
                 }
                 if mode != Mode::Value || scalar(p, t).is_some() {
                     gprs = (gprs + 1).min(6);
@@ -185,6 +191,7 @@ impl Abi {
                 Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
                 Pass::Pointer => ps.push("ptr".into()),
                 Pass::Slice => ps.extend([format!("ptr {ext}"), "i32".into()]),
+                Pass::ForeignSlice => ps.extend(["ptr".into(), "i64".into()]),
                 Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
             }

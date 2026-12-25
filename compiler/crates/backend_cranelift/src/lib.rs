@@ -137,6 +137,7 @@ const MESSAGES: &[&str] = &[
     "proverb: integer shift overflow\n",
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
+    "proverb: a slice from foreign code has more than 4294967295 elements\n",
 ];
 
 /// The same diagnostics as the AOT abort path. The isolated process

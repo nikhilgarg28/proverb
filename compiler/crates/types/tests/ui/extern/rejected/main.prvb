@@ -1,9 +1,9 @@
+use std::perm::Abort;
 #[derive(Copy)]
 struct Ordinary { x: u32 }
 extern fn missing_opt_in(x: Ordinary) { }
 extern fn proof_input(p: @(true)) { }
 extern fn even_true_needs(x: u32) -> u32 needs(@(true)) { x }
-pub(pkg) extern fn borrowed(x: &u32) { }
 extern fn generic<T>(x: T) { }
 extern fn unit_input(x: ()) { }
 extern fn tuple_result() -> (u32, bool) { (1, true) }
@@ -24,6 +24,13 @@ extern type GenericAlias<T> = T;
 extern prop Fact;
 #[derive(Copy)]
 extern struct Plain { value: u32 }
-impl Plain { extern fn borrow(&self) -> u32 { self.value } }
+impl Ordinary { extern fn borrow(&self) -> u32 { self.x } }
+extern fn wide(x: u128) { }
+extern fn objects(x: &[Ordinary]) { }
+extern fn text_to_change(x: &mut str) { }
+extern fn right_as_parameter(a: &Abort) { }
+extern fn root_to_change() needs(&mut Abort) { }
+extern fn root_twice() needs(&Abort, &Abort) { }
+extern fn first(x: &[u8]) -> &[u8] { &x }
 pub extern fn elided_needs(x: u32) -> u32 needs(..) { x }
 pub extern fn elided_gives(x: u32) -> u32 gives(..) { x }

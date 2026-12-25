@@ -16,7 +16,9 @@ use crate::from_typed::{
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
 pub enum ForeignDecl {
-    Function(String, String),
+    /// Its path, its C name, and each parameter's name with whether it is a
+    /// `str`.
+    Function(String, String, Vec<(String, bool)>),
     Struct(String, Option<String>),
     Alias(String, c::Ty),
 }
@@ -59,9 +61,13 @@ pub fn foreign_declarations(
                     continue;
                 };
                 let f = &sigs.fns[fid.0 as usize];
+                let float = |ty| match kind(ty) {
+                    Kind::Slice(element) => matches!(kind(element), Kind::Float(_)),
+                    other => matches!(other, Kind::Float(_)),
+                };
                 if std::iter::once(f.ret)
                     .chain(f.params.iter().map(|p| p.ty))
-                    .any(|ty| matches!(kind(ty), Kind::Float(_)))
+                    .any(float)
                 {
                     return Err(unsupported(item.name_span, "extern signature"));
                 }
@@ -69,6 +75,15 @@ pub fn foreign_declarations(
                     emit(ForeignDecl::Function(
                         item_path(resolved, sigs, id),
                         item.name.clone(),
+                        f.receiver
+                            .iter()
+                            .map(|_| ("self".into(), false))
+                            .chain(
+                                f.params
+                                    .iter()
+                                    .map(|p| (p.name.clone(), matches!(kind(p.ty), Kind::Str))),
+                            )
+                            .collect(),
                     ));
                 }
             }

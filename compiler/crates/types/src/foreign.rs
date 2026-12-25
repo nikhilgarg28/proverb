@@ -1,7 +1,7 @@
 //! Structural admission for defined extern functions and explicitly extern types.
 use crate::codes;
-use crate::items::{AdtKind, FnSig, Mode, Reader, Sigs};
-use crate::ty::{FastMap, Kind, Ty};
+use crate::items::{AdtKind, FnSig, GenericKind, Mode, Reader, Sigs};
+use crate::ty::{FastMap, Kind, Std, Ty};
 use proverb_resolve::{FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
@@ -17,17 +17,19 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("use admitted extern input and result types, and establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, borrows and slices of these, and `&str`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
+    reader: Reader<'a>,
     sigs: &'a Sigs,
     // Visiting (None), or the cached first obstruction for the type.
     seen: FastMap<ItemId, Option<Result<(), String>>>,
 }
 impl<'a> Values<'a> {
-    pub(crate) fn new(sigs: &'a Sigs) -> Self {
+    pub(crate) fn new(reader: Reader<'a>, sigs: &'a Sigs) -> Self {
         let mut this = Self {
+            reader,
             sigs,
             seen: FastMap::default(),
         };
@@ -59,24 +61,75 @@ impl<'a> Values<'a> {
             .cloned()
             .unwrap_or_else(|| {
                 Err(match self.sigs.adts.get(&id) {
-                    Some(d) if !d.foreign => format!("type `{}` is not declared `extern`", d.name),
+                    Some(d) if !d.foreign => undeclared(&d.name),
                     _ => "unknown type".into(),
                 })
             })
     }
+    /// `foreign.value`: a value that crosses as itself.
     fn cached_value(&self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
             Kind::Adt(id, _) => self.cached_adt(id),
-            _ => Err("this type has no admitted extern value representation".into()),
+            _ => self.scalar(t),
         }
     }
     fn value(&mut self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
-            Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
             Kind::Adt(id, _) => self.adt(id),
-            _ => Err("this type has no admitted extern value representation".into()),
+            _ => self.scalar(t),
         }
+    }
+    /// Standard C has no 128-bit integer. A pointer is an address and no
+    /// right, whatever it points to.
+    fn scalar(&self, t: Ty) -> Result<(), String> {
+        match self.sigs.interner.global_kind(t) {
+            Kind::Int(i) if i.bits(self.sigs.target) <= 64 => Ok(()),
+            Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Std(Std::Ptr, _) => Ok(()),
+            _ => Err(format!("`{}` cannot cross to foreign code", self.show(t))),
+        }
+    }
+    fn show(&self, t: Ty) -> String {
+        crate::show(&self.reader, self.sigs, &[], t)
+    }
+    /// `foreign.borrow`, and `foreign.value.phantom` in every mode.
+    fn parameter(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let interner = &self.sigs.interner;
+        let kind = interner.global_kind(t);
+        if let Kind::Adt(id, _) = kind
+            && let Some(d) = self.sigs.adts.get(&id)
+            && d.phantom
+        {
+            return Err(format!(
+                "`{}` has no counterpart in C; list it in `needs`",
+                d.name
+            ));
+        }
+        match (mode, kind) {
+            (Mode::Shr, Kind::Str) => Ok(()),
+            (Mode::Mut, Kind::Str) => Err("a text crosses only behind `&`".into()),
+            (Mode::Shr | Mode::Mut, Kind::Slice(e)) => self.cached_value(e).map_err(|_| {
+                format!(
+                    "the elements of a slice that crosses are plain values, and `{}` is not one",
+                    self.show(e)
+                )
+            }),
+            _ => self.cached_value(t),
+        }
+    }
+    /// `foreign.roots`: foreign code lends the entries of `needs`.
+    fn right(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        let root = matches!(self.sigs.interner.global_kind(t), Kind::Adt(id, _)
+            if roots(&self.reader, self.sigs).any(|(root, _)| root == id));
+        if !root {
+            return Err(format!(
+                "foreign code can lend only roots, and `{}` is not one",
+                self.show(t)
+            ));
+        }
+        if mode != Mode::Shr {
+            return Err("a defined extern function borrows a root with `&`".into());
+        }
+        Ok(())
     }
     fn adt(&mut self, id: ItemId) -> Result<(), String> {
         if let Some(r) = self.seen.get(&id) {
@@ -90,7 +143,7 @@ impl<'a> Values<'a> {
         self.seen.insert(id, None);
         let result = (|| {
             if !d.foreign {
-                return Err(format!("type `{}` is not declared `extern`", d.name));
+                return Err(undeclared(&d.name));
             }
             if d.kind != AdtKind::Struct {
                 return Err("extern enum and union representations are not supported yet".into());
@@ -117,8 +170,19 @@ impl<'a> Values<'a> {
         result
     }
 }
-fn contract_has_entries(n: Node<'_>) -> bool {
-    n.children().any(|x| x.kind() == K::ContractItem)
+fn undeclared(name: &str) -> String {
+    format!("`{name}` cannot cross to foreign code by value: it is not declared `extern`")
+}
+/// The root permissions (`perm.root`) that the program's `std` declares.
+fn roots<'a>(
+    reader: &'a Reader<'_>,
+    sigs: &'a Sigs,
+) -> impl Iterator<Item = (ItemId, &'a crate::AdtSig)> {
+    let world = &reader.resolved().world;
+    ["root.abort", "root.heap", "root.globals"]
+        .into_iter()
+        .filter_map(|lang| world.lang_item(lang))
+        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
 }
 fn proof_gives(n: Node<'_>) -> bool {
     n.children()
@@ -146,19 +210,32 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 "logical functions have no runtime C ABI".into(),
             ));
         }
-        if !f.generics.is_empty() {
+        if let Some(first) = f.generics.first() {
             return Err((
                 keyword.span(),
-                "defined extern functions cannot have generic parameters".into(),
+                match first.kind {
+                    GenericKind::Logical => "an exported function has no logical parameters",
+                    _ => "an exported function has no type parameters",
+                }
+                .into(),
             ));
         }
-        if let Some(n) = decl.child(K::Needs)
-            && contract_has_entries(n)
-        {
-            return Err((
-                n.span(),
-                "defined extern functions cannot have a nonempty needs block".into(),
-            ));
+        let mut lent = vec![];
+        for need in &f.needs {
+            let entry = need.permission.map(|i| &f.contract_tys[i]);
+            let Some(entry) = entry.filter(|_| !need.conditional) else {
+                return Err((
+                    need.span,
+                    "foreign code cannot give a proof, so test the condition in the body".into(),
+                ));
+            };
+            values
+                .right(entry.mode, entry.ty)
+                .map_err(|why| (need.span, why))?;
+            if lent.contains(&entry.ty) {
+                return Err((need.span, "each root is listed at most once".into()));
+            }
+            lent.push(entry.ty);
         }
         if let Some(n) = decl.child(K::Gives)
             && !proof_gives(n)
@@ -171,16 +248,10 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
         if f.ret_mode != Mode::Val {
             return Err((
                 keyword.span(),
-                "extern inputs and results must be by value".into(),
+                "an extern function cannot return a borrow yet".into(),
             ));
         }
         if let Some((mode, _)) = f.receiver {
-            if mode != Mode::Val {
-                return Err((
-                    keyword.span(),
-                    "extern receiver must be passed by value".into(),
-                ));
-            }
             let Some(owner) = f.owner else {
                 return Err((
                     keyword.span(),
@@ -188,18 +259,12 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 ));
             };
             values
-                .cached_value(sigs.impls[owner.0 as usize].self_ty)
+                .parameter(mode, sigs.impls[owner.0 as usize].self_ty)
                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
-            if a.mode != Mode::Val {
-                return Err((
-                    a.span,
-                    format!("parameter `{}` must be passed by value", a.name),
-                ));
-            }
             values
-                .cached_value(a.ty)
+                .parameter(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
         let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
@@ -283,12 +348,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
 /// roots are `std::perm`'s sealed structs, and that module, which builds
 /// them for the entry, is trusted to (RFC 0080 D7, D19).
 pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    let world = &reader.resolved().world;
-    let roots: Vec<(ItemId, &crate::AdtSig)> = ["root.abort", "root.heap", "root.globals"]
-        .into_iter()
-        .filter_map(|lang| world.lang_item(lang))
-        .filter_map(|id| Some((id, sigs.adts.get(&id)?)))
-        .collect();
+    let roots: Vec<_> = roots(reader, sigs).collect();
     let mut errors = vec![];
     let mut held = FastMap::default();
     for f in &sigs.fns {

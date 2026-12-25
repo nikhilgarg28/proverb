@@ -1,5 +1,5 @@
 use super::*;
-fn identifier(s: &str) -> bool {
+pub fn identifier(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with("pv_")
         && !s.starts_with('_')
@@ -78,7 +78,8 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     // A recursive by-value occurrence has no finite layout.
     seen[ty.0] = Some(false);
     let result = match p.types[ty.0] {
-        Type::U32 | Type::Bool => true,
+        Type::U32 | Type::Bool | Type::Char | Type::Pointer(_) => true,
+        Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => {
             let d = &p.structs[s];
             !d.linkage.is_internal()
@@ -92,6 +93,14 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     };
     seen[ty.0] = Some(result);
     result
+}
+/// A parameter's form (`foreign.borrow`): a plain value, or a borrow of one
+/// or of a slice of them. A text is a slice of bytes here.
+fn crosses(p: &Program, mode: Mode, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+    match (mode, &p.types[ty.0]) {
+        (Mode::Shared | Mode::Mutable, Type::Slice(element)) => admitted(p, *element, seen),
+        _ => admitted(p, ty, seen),
+    }
 }
 pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     let mut values = vec![None; p.types.len()];
@@ -119,9 +128,11 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         // (`validate_binding`), and publishes nothing.
         if f.body.is_some()
             && !f.linkage.is_internal()
-            && (f.params.iter().any(|a| {
-                a.mode != Mode::Value || !admitted(p, f.locals[a.local.0].ty, &mut values)
-            }) || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))
+            && (f
+                .params
+                .iter()
+                .any(|a| !crosses(p, a.mode, f.locals[a.local.0].ty, &mut values))
+                || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))
         {
             return Err(format!(
                 "{}: extern signature is not a conservative C interface",

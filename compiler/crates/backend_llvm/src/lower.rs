@@ -346,6 +346,12 @@ impl Lower<'_> {
                     let len = self.offset(&v.v, 8);
                     args.push(self.expr(format!("load i32, ptr {len}, align 1")));
                 }
+                Pass::ForeignSlice => {
+                    args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
+                    let len = self.offset(&v.v, 8);
+                    let len = self.expr(format!("load i32, ptr {len}, align 1"));
+                    args.push(self.expr(format!("zext i32 {len} to i64")));
+                }
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -404,7 +410,7 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) | Pass::Slice => unreachable!(),
+            Pass::Stack(_) | Pass::Slice | Pass::ForeignSlice => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -1053,6 +1059,10 @@ impl Lower<'_> {
                     next += 1;
                     self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
                     ptr
+                } else if matches!(pass, Pass::ForeignSlice) {
+                    self.foreign_slice(&ptr, ty, next);
+                    next += 1;
+                    ptr
                 } else {
                     format!("%a{next}")
                 };
@@ -1083,9 +1093,30 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void | Pass::Slice => unreachable!(),
+                Pass::Void | Pass::Slice | Pass::ForeignSlice => unreachable!(),
             }
         }
+    }
+    /// The slice that C passes as the arguments `next` and `next + 1`. C may
+    /// pass null for an empty one (`foreign.borrow.empty`), and no Proverb
+    /// pointer is null. A slice stores a length of 32 bits
+    /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
+    fn foreign_slice(&mut self, slice: &str, ty: TypeId, next: usize) {
+        let Type::Slice(element) = self.p.types[ty.0] else {
+            unreachable!()
+        };
+        let len = next + 1;
+        let fits = self.expr(format!("icmp ule i64 %a{len}, {}", u32::MAX));
+        self.require(&fits, 15);
+        let null = self.expr(format!("icmp eq ptr %a{next}, null"));
+        let elements = self.expr(format!(
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr %a{next}",
+            self.layouts[element.0].align
+        ));
+        self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
+        let short = self.expr(format!("trunc i64 %a{len} to i32"));
+        let place = self.offset(slice, 8);
+        self.ins(format!("store i32 {short}, ptr {place}, align 4"));
     }
     /// Tells LLVM that every element of a borrowed slice can be read, so that
     /// it may load several elements before a loop knows it needs them all.

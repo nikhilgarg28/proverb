@@ -1203,12 +1203,21 @@ def FnChecks (body : Stmt Tm LT) : Prop :=
       closedVars := sig.closed
       module := sig.module } body
 
-/-- `core.check.foreign`: the conservative entry rules for a defined C-ABI
-function. Its types are complete, every parameter is by value, it has no
-logical parameters and no `needs`. -/
+/-- What foreign code may pass for one parameter: a plain value; a borrow of
+one, of a slice of them or of a text (`foreign.borrow`); or a right that its
+signature lists, always lent with `&` (`foreign.roots`). -/
+def ForeignParamOk : Mode → CTy Tm LT → Prop
+  | .val, T => D.complete T
+  | .mut, T => D.complete T ∨ ∃ E, T = .slice E ∧ D.complete E
+  | .shr, T => D.complete T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨ T = .str ∨ D.lendable T
+
+/-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
+no logical parameters and no `needs`: foreign code proves nothing. It lends
+each right at most once. -/
 def ForeignEntryOk : Prop :=
   sig.typeParams = [] ∧ sig.generic = [] ∧ sig.needs = [] ∧
-  (∀ q ∈ sig.params, q.2.1 = .val ∧ D.complete q.2.2) ∧
+  (∀ q ∈ sig.params, ForeignParamOk D q.2.1 q.2.2) ∧
+  sig.params.Pairwise (fun p q => D.lendable p.2.2 → p.2.2 ≠ q.2.2) ∧
   (∃ R, sig.ret = .owned R ∧ (R = .tuple [] ∨ D.complete R))
 
 end Proverb.CoreSpec

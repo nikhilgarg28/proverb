@@ -1,6 +1,7 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
 mod entry;
 mod foreign;
+pub use foreign::identifier as c_identifier;
 pub mod native_layout;
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;

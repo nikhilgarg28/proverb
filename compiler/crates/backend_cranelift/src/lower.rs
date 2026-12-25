@@ -785,6 +785,12 @@ impl Lower<'_, '_> {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::ForeignSlice => {
+                    let (flags, ptr) = (MemFlagsData::new(), value.value);
+                    args.push(self.b.ins().load(types::I64, flags, ptr, 0));
+                    let len = self.b.ins().load(types::I32, flags, ptr, 8);
+                    args.push(self.b.ins().uextend(types::I64, len));
+                }
                 Pass::Stack(_) => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
@@ -809,7 +815,7 @@ impl Lower<'_, '_> {
                 }
                 self.load(ptr, result)
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack(_) | Pass::ForeignSlice => unreachable!(),
         };
         Ok(value)
     }
@@ -822,10 +828,28 @@ impl Lower<'_, '_> {
             }
             Pass::Chunks(n) => self.chunks(value, n)?,
             Pass::Void => vec![],
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack(_) | Pass::ForeignSlice => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
+    }
+    /// The slice that C passes as an address and a length. C may pass null for
+    /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
+    /// A slice stores a length of 32 bits
+    /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
+    fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
+        let Type::Slice(element) = self.shared.p.types[ty.0] else {
+            unreachable!()
+        };
+        let most = self.b.ins().iconst(types::I64, i64::from(u32::MAX));
+        let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
+        self.require(fits, 15);
+        let align = i64::from(self.shared.layouts[element.0].align);
+        let aligned = self.b.ins().iconst(types::I64, align);
+        let elements = self.b.ins().select(elements, elements, aligned);
+        let len = self.b.ins().ireduce(types::I32, len);
+        self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
+        self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }
     fn arguments(&mut self) -> Vec<Value> {
         self.f
@@ -1532,6 +1556,11 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         }
         let ptr = lower.locals[a.local.0];
         let ty = f.locals[a.local.0].ty;
+        if matches!(pass, Pass::ForeignSlice) {
+            lower.foreign_slice(ptr, ty, params[next], params[next + 1]);
+            next += 2;
+            continue;
+        }
         if a.mode != Mode::Value {
             lower.locals[a.local.0] = params[next];
             next += 1;
@@ -1561,7 +1590,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 }
                 next += n;
             }
-            Pass::Void => unreachable!(),
+            Pass::Void | Pass::ForeignSlice => unreachable!(),
         }
     }
     match job.kind {

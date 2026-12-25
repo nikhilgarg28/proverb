@@ -127,7 +127,7 @@ pub fn declaration_errors(
         .filter(|(id, _)| !world.beside_std(world.item(**id).file))
         .peekable();
     if values.peek().is_some() {
-        let foreign = crate::foreign::Values::new(&checked.sigs);
+        let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), &checked.sigs);
         let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
         for (&id, &ty) in values {
             let item = world.item(id);
