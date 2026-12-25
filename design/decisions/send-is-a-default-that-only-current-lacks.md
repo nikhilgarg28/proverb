@@ -1,4 +1,4 @@
-# Every type has the class `Send` except `Here<t>` and what holds one; generic code that allows a `Here` says `?Send`, and there is no `Sync`
+# Every type has the class `Send` except `Current<t>` and what holds one; generic code that allows a `Current` says `?Send`, and there is no `Sync`
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-25 07:54Z

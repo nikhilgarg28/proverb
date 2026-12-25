@@ -8,13 +8,13 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/pool.h": "#include <stdint.h>\nvoid pool_run(uint32_t n, const void *ctx, void (*work)(const void *, uint32_t));\n",
-    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nimport c \"pool.h\" {\n    trusted \"calls work with ctx and each number below n, on several threads at once, and returns when all are done\"\n    fn pool_run<t: ThreadId, C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32) needs(&Here<t>));\n}\n"
+    "app/src/lib.prvb": "use std::thread::{Current, ThreadId};\n\nimport c \"pool.h\" {\n    trusted \"calls work with ctx and each number below n, on several threads at once, and returns when all are done\"\n    fn pool_run<t: ThreadId, C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32) needs(&Current<t>));\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "`import` of foreign code awaits the parser"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no parameter and no `Here` says which thread `t` is"
+    "contains": "no parameter and no `Current` says which thread `t` is"
   }
 }

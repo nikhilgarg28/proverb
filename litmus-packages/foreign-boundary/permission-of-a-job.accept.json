@@ -1,5 +1,5 @@
 {
-  "question": "May a trait let its implementations ask for a `Here`?",
+  "question": "May a trait let its implementations ask for a `Current`?",
   "spec": [
     "types.class.send"
   ],
@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::Fungible;\nuse std::thread::{Here, ThreadId};\n\npub trait Job {\n    type Needs: ?Discard + ?Send + Fungible;\n    fn run(&self) -> u32 needs(&Self::Needs);\n}\n\npub struct Draw<t: ThreadId> { rows: u32 }\nimpl<t: ThreadId> Job for Draw<t> {\n    type Needs = Here<t>;\n    fn run(&self) -> u32 needs(&Here<t>) { self.rows }\n}\n\npub fn run_here<J: Job>(j: &J) -> u32 needs(&J::Needs) { j.run() }\n"
+    "app/src/lib.prvb": "use std::perm::Fungible;\nuse std::thread::{Current, ThreadId};\n\npub trait Job {\n    type Needs: ?Discard + ?Send + Fungible;\n    fn run(&self) -> u32 needs(&Self::Needs);\n}\n\npub struct Draw<t: ThreadId> { rows: u32 }\nimpl<t: ThreadId> Job for Draw<t> {\n    type Needs = Current<t>;\n    fn run(&self) -> u32 needs(&Current<t>) { self.rows }\n}\n\npub fn run_here<J: Job>(j: &J) -> u32 needs(&J::Needs) { j.run() }\n"
   }
 }

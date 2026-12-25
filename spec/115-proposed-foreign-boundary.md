@@ -165,7 +165,7 @@ or enum that Proverb code declares, and that is neither a plain value nor
 `Phantom`. For a Proverb object, C sees `struct Name`, declared and never defined;
 nothing is promised about its layout. In the signature of an imported function, or
 of one that is exported by name, the type of a Proverb object has no parameters but
-logical ones of the type `ThreadId` (`foreign.thread.here`). It needs a name in C, which
+logical ones of the type `ThreadId` (`foreign.thread.current`). It needs a name in C, which
 leaves these out.
 
 r[foreign.object.foreign]
@@ -319,10 +319,10 @@ function, a shared borrow of each listed root exists for the length of the call.
 call from Proverb code is an ordinary call and discharges the block as any does.
 A root by `&mut` or by value, any other permission, and a proof are errors.
 
-The block may also borrow the `Here` of the thread that runs the call, with `&`
-(`foreign.thread.here`). A function that is exported by name may have logical parameters
+The block may also borrow the `Current` of the thread that runs the call, with `&`
+(`foreign.thread.current`). A function that is exported by name may have logical parameters
 of the type `ThreadId`, in angle brackets, and no others. Each occurs in the type of a
-parameter or in that `Here`, so that a call says which thread it is.
+parameter or in that `Current`, so that a call says which thread it is.
 
 A function that is not exported by name may also borrow sealed permissions, and may
 have logical parameters for their indices. Foreign code calls such
@@ -332,7 +332,7 @@ r[foreign.roots.import]
 A Proverb function that an imported function calls, through a pointer or by name,
 counts as part of what the imported function does. So a trusted declaration
 borrows every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)),
-and the `Here` of its thread if one needs it there.
+and the `Current` of its thread if one needs it there.
 It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
 borrow. It may list another permission. If the declaration has that in its own `needs`
@@ -349,8 +349,8 @@ import c "loop.h" {
     trusted "keeps ctx, and calls due with it and the timer from loop_run"
     fn timer_start<id: Nat, t: ThreadId, C>(
         of: &timer<id, t>, ctx: Box<C>,
-        due: extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Here<t>),
-    ) needs(&mut Timers<id>, &Here<t>);
+        due: extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Current<t>),
+    ) needs(&mut Timers<id>, &Current<t>);
     trusted "the timer is not due any more"
     fn timer_stop<id: Nat>(t: &timer<id>) needs(&mut Timers<id>);
     trusted "calls what is due, one after the other"
@@ -358,7 +358,7 @@ import c "loop.h" {
 }
 
 extern fn tick<id: Nat, t: ThreadId>(c: &mut Count, of: &timer<id, t>)
-    needs(&mut Timers<id>, &Here<t>)
+    needs(&mut Timers<id>, &Current<t>)
 {
     if c.left == 0 { timer_stop(&of); } else { c.left = c.left - 1; }
 }
@@ -382,25 +382,25 @@ function for which that is false asks for more:
 - with `&mut`, for what it must have alone, such as an object that it changes without a
   guard, or a permission for what its library keeps in its globals without one
   (`trust.import.state`);
-- for the `Here` of a thread, if it has to run on that one.
+- for the `Current` of a thread, if it has to run on that one.
 
-r[foreign.thread.here]
-`std::thread::Here<t>` is the right to do what has to be done on thread `t`, a logical
+r[foreign.thread.current]
+`std::thread::Current<t>` is the right to do what has to be done on thread `t`, a logical
 value of the type `std::thread::ThreadId`. Of two values of this type nothing is known,
-not even whether they are equal. `Here<t>` is a sealed permission (`perm.struct`). It is
+not even whether they are equal. `Current<t>` is a sealed permission (`perm.struct`). It is
 `Phantom` and `Fungible`, and not `Copy`, `Discard` or `Send` (`types.class.send`).
 
-Each thread has one `Here`, for a `t` that no other thread has while the program runs.
+Each thread has one `Current`, for a `t` that no other thread has while the program runs.
 What is entered from outside checked code borrows it: `main`, a test entry and a defined
-`extern fn` may have a logical parameter `t: ThreadId` and the entry `&Here<t>` in the
-`needs` block. `t` is then the thread that runs the call. A `Here` comes to exist in no
+`extern fn` may have a logical parameter `t: ThreadId` and the entry `&Current<t>` in the
+`needs` block. `t` is then the thread that runs the call. A `Current` comes to exist in no
 other way, so it is only ever lent, with `&`. A parameter, a result or an entry of a
 `needs` or `gives` block that has one by value or with `&mut` is an error, in a trusted
 declaration too.
 
 ```proverb
 use std::ffi::Own;
-use std::thread::{Here, ThreadId};
+use std::thread::{Current, ThreadId};
 
 import c "window.h" {
     pub struct window;                       // tied to its thread
@@ -412,14 +412,14 @@ import c "window.h" {
 pub struct Editor<t: ThreadId> { view: Own<window<t>>, lines: u32 }
 
 pub extern fn editor_lines<t: ThreadId>(e: &Editor<t>) -> u32 { e.lines }      // on any thread
-pub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Here<t>) {    // on thread t
+pub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Current<t>) {    // on thread t
     window_draw(&mut e.view.get_mut());
 }
 ```
 
 r[types.class.send]
 `Send` is the class of types whose values and loans may be used on every thread. Every
-type has it but `Here<t>`, a type with a part that lacks it, which is a field, a payload, a
+type has it but `Current<t>`, a type with a part that lacks it, which is a field, a payload, a
 component or an element, and the type of a closure that captures a value without it, also
 by borrow. The compiler works this out for each instantiation, and no declaration states
 it. `Snap<T>` and `ModelOf<T>` have it for every `T`.
@@ -442,11 +442,11 @@ called.
 r[foreign.thread.other]
 An imported function may call Proverb functions on other threads, with what it was given
 and, while it or a borrowed result of it has the loan, with what it was lent. It passes no
-`Here` there but that of the thread that runs the call. A type parameter of an import is
+`Current` there but that of the thread that runs the call. A type parameter of an import is
 not marked `?Send`, so nothing else that it passes leads to one.
 
 A call that comes from no imported function, as one of a kept callback may, passes no
-permission but the roots that the pointer type lists and the `Here` of the thread that
+permission but the roots that the pointer type lists and the `Current` of the thread that
 runs it.
 
 ```proverb
@@ -484,7 +484,7 @@ parameter does one of two things:
   such type, and nothing is added. Its `needs` block says whether it has to run on that
   thread.
 - It lists none, and leaves the arguments out. Then it gets a last logical parameter of
-  the type `ThreadId`, which has no name, as the argument of each such type. `&Here<..>`
+  the type `ThreadId`, which has no name, as the argument of each such type. `&Current<..>`
   of it is added as the last entry of the function's `needs` block.
 
 Nothing is added to a function pointer type, since a library may call a callback on a
@@ -492,9 +492,9 @@ thread of its own. A declaration whose callback runs on the thread of the object
 that thread and says so.
 
 A struct that is not a foreign object may do the first of the two as well, and has to if
-one of its fields is a function pointer that needs a `Here`. A foreign object may list a
+one of its fields is a function pointer that needs a `Current`. A foreign object may list a
 `ThreadId` only if it is `trusted`. Each `ThreadId` that an imported function lists occurs
-in the type of a parameter, outside every function pointer type, or in the `Here` that the
+in the type of a parameter, outside every function pointer type, or in the `Current` that the
 function borrows. Otherwise the caller could choose any thread for it.
 
 ```proverb
@@ -504,7 +504,7 @@ import c "loop.h" {
     fn loop_run(l: &main_loop);                              // on the thread of the loop
     trusted "keeps ctx and done for loop_run; a lock guards the queue"
     fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C>,
-                                 done: extern fn(Box<C>) needs(&Here<t>));   // on any
+                                 done: extern fn(Box<C>) needs(&Current<t>));   // on any
 }
 ```
 
@@ -559,7 +559,7 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    `foreign.frame.shared` allows. A `Box`, and an `Own` with no other owner, overlaps no
    other argument. The caller does not use what it passed as either afterwards.
 4. **Rights.** The program may do what the borrowed roots authorize. A sealed
-   permission other than a `Here` is one that the import from which the call comes has in its `needs`
+   permission other than a `Current` is one that the import from which the call comes has in its `needs`
    block, with the same arguments. So a kept callback is not called after an index in
    its permission has changed. While the call has a permission with `&mut`, nothing else
    uses what it stands for, and no other argument covers a part of that. An argument may
@@ -570,7 +570,7 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    to the memory, the object or what a right stands for is complete and visible before
    the call. A call stays on one thread until it returns. A logical parameter `t` of the
    type `ThreadId` is one thread for the whole call. It is the one that runs the call if
-   the function borrows `Here<t>`, and each object whose type has `t` was given out for
+   the function borrows `Current<t>`, and each object whose type has `t` was given out for
    it. What interrupts a thread, as a signal handler does, calls no Proverb function.
 
 The signature says which of these a function asks for, and nothing else in the
@@ -600,7 +600,7 @@ whatever its signature is. The function:
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
-- keeps to `foreign.thread`: unless it borrows a `Here`, it may be called on any thread,
+- keeps to `foreign.thread`: unless it borrows a `Current`, it may be called on any thread,
   and at the same time as any other call that has nothing which one of the two must have
   alone;
 - calls Proverb functions as `foreign.caller` says, and on another thread as
@@ -632,7 +632,7 @@ is true although
 The library itself keeps such changes apart from each other and from its other
 functions, on every thread on which the object may be used. For an object that is tied to
 its thread, that takes no guard unless a function is declared for it that asks for no
-`Here`.
+`Current`.
 
 Where this may be so, having one of them with `&mut` or by value is no sign that nobody
 else has what they share. In `foreign.frame`, `foreign.frame.kept` and
@@ -777,7 +777,7 @@ where `needs` is allowed only after `extern fn`. In `syntax.item`, `struct` may 
 `?Send` may stand wherever `?Discard` may, but not in the bound of a binder of `Any`, and
 in the list of bounds after the name of a trait (`types.class.send`).
 
-`mod.std.builtin`: `Send` joins the names declared in `std::marker`, and `Here` and
+`mod.std.builtin`: `Send` joins the names declared in `std::marker`, and `Current` and
 `ThreadId` are declared in `std::thread`. `mod.prelude`: `Send` joins the names of
 `std::marker`. `core.check.generic`: "Its Copy and Discard guarantees" becomes "Its Copy,
 Discard and Send guarantees". In `gen.any.construct` and `core.any.construct`, each type
@@ -790,7 +790,7 @@ result has a form of `foreign.value` to `foreign.result`".
 
 `trust.base`: "the trusted C declarations the program imports" gains ", with the
 frame of each, what foreign callers promise (`foreign.caller`), and that an entry is lent
-the `Here` of no thread but its own (`foreign.thread.here`)".
+the `Current` of no thread but its own (`foreign.thread.current`)".
 
 `trust.import.check` gains "with the allowances of `foreign.borrow.header`".
 
@@ -846,8 +846,8 @@ further content that no field shows."
 defined `extern fn` that foreign code calls has shared borrows of roots that
 foreign code is trusted to lend (`foreign.roots`)". "Its `needs` block may hold root
 permissions, by value, each at most once, and nothing else" gains ", except that it may
-borrow the `Here` of its thread (`foreign.thread.here`)".
-`test.permissions` gains: "It also lends the `Here` of the thread that runs the test".
+borrow the `Current` of its thread (`foreign.thread.current`)".
+`test.permissions` gains: "It also lends the `Current` of the thread that runs the test".
 
 `mach.model`: "Memory is sequential: one thread, no atomics" gains: ". The calls of a
 program that several threads enter share this memory. That each call may be judged as if
@@ -865,5 +865,5 @@ absence of logical parameters and nonempty `needs`" becomes "It checks that each
 parameter and result has a form of `foreign.value` to `foreign.result`, that no
 parameter is `Phantom`, that every logical parameter of an exported function is a
 `ThreadId`, and that `needs` holds shared borrows of distinct roots, at most one of
-a `Here`, and, unless the function is exported, borrows of other sealed permissions, and
+a `Current`, and, unless the function is exported, borrows of other sealed permissions, and
 nothing else".
