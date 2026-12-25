@@ -275,7 +275,10 @@ changed when the RFC is accepted.
 - **Kept bindings alone**, as the draft of 2026-12-24 had. Of the 104 kept
   bindings in the standard library and the examples, 73 are only ever
   assigned `_`. They say the same thing twice, once where they are declared
-  and once at each way back.
+  and once at each way back. In the standard library there are 72 of these.
+  With the assignment moved to the end of the loop's body, where a `needs`
+  proves it, the 54 that are not assigned inside a branch still check. The
+  other 18 need a `continue` in the branch, or stay kept bindings.
 - **`needs` on loop labels known after the loop.** A fact would then leave
   a loop without a `gives`, which RFC 0040 decided against.
 - **`continue` on a block.** It is `loop` written differently.
