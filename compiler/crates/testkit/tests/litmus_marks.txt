@@ -211,6 +211,8 @@ gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:8 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:24 P0312: reported
+gen-exact-equiv/option-law-cycle.reject.prvb:19 P0326: reported
+gen-exact-equiv/option-law-inexact.reject.prvb:6 P0225: reported
 gen-exact-equiv/refl-missing.reject.prvb:18 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:8 P0312: reported
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
@@ -223,6 +225,10 @@ gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb:23 P0312: reported
 gen-impl/impl-model-distinct-parameters.reject.prvb:26 P0200: stopped: P0907 on line 26
 gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: wrong: reports P0326
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
+gen-impl/law-through-associated-type-bound.reject.prvb:10 P0326: not yet: a bound on something other than a type parameter
+gen-impl/law-through-associated-type-supertrait.reject.prvb:12 P0326: not yet: a bound on something other than a type parameter
+gen-impl/law-through-projected-supertrait.reject.prvb:15 P0326: reported
+gen-impl/law-through-supertrait.reject.prvb:9 P0326: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:12 P0200: reported
 gen-impl/member-contract-matching-variant-3.reject.prvb:12 P0200: reported
 gen-impl/member-contract-matching.reject.prvb:12 P0200: reported
@@ -314,6 +320,8 @@ gen-trait/runtime-body-uses-trait-law-variant-2.reject.prvb:11 P0312: reported
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb:4 P0103: reported
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb:4 P0103: reported
 gen-trait/supertrait-bounds-generic-callers.reject.prvb:4 P0225: reported
+gen-trait/supertrait-type-from-its-impl.reject.prvb:15 P0200: reported
+gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
@@ -360,6 +368,7 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
 logic-call-infer/written-form-only.reject.prvb:11 P0281: reported
+logic-decide/a-named-decision.reject.prvb:4 P0312: reported
 logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
 logic-decide/branch-reads-its-proof.reject.prvb:14 P0312: reported
@@ -380,6 +389,7 @@ logic-decide/proof-needs-more-than-its-fn.reject.prvb:17 P0325: reported
 logic-decide/proof-of-something-else.reject.prvb:7 P0200: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
+logic-decide/recursion-on-the-right.reject.prvb:7 P0312: reported
 logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
 logic-decide/tuples.reject.prvb:5 P0312: reported
 logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
@@ -447,6 +457,8 @@ logic-facts/implicit-call-proofs-scope-variant-2.reject.prvb:13 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-3.reject.prvb:13 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-5.reject.prvb:13 P0312: reported
 logic-facts/late-captures-shadowing-variant-2.reject.prvb:6 P0200: reported
+logic-facts/left-side-in-a-body.reject.prvb:7 P0312: reported
+logic-facts/left-side-in-a-signature.reject.prvb:7 P0312: reported
 logic-facts/left-side-leaves-a-proof.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-10.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-11.reject.prvb:7 P0312: reported
@@ -463,6 +475,7 @@ logic-facts/repeated-joins-private-variant-3.reject.prvb:6 P0200: reported
 logic-facts/repeated-joins-private-variant-4.reject.prvb:6 P0312: reported
 logic-facts/repeated-joins-private.reject.prvb:6 P0312: reported
 logic-facts/return-guarantees-inner-blocks-variant-2.reject.prvb:11 P0312: reported
+logic-facts/right-side-of-a-fact.reject.prvb:7 P0312: reported
 logic-facts/shared-proof-statements-stale-variant-2.reject.prvb:7 P0200: reported
 logic-facts/shared-proof-statements-stale-variant-3.reject.prvb:7 P0312: reported
 logic-facts/shared-proof-statements-stale-variant-4.reject.prvb:7 P0312: reported
@@ -555,6 +568,7 @@ logic-kept/kept-proof-of-an-element-variant-2.reject.prvb:12 P0312: reported
 logic-kept/kept-proof-of-an-element-variant-3.reject.prvb:9 P0312: reported
 logic-kept/kept-proof-of-an-element.reject.prvb:9 P0200: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
+logic-kept/left-side-in-a-kept-proof.reject.prvb:9 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-4.reject.prvb:4 P0200: reported
@@ -648,6 +662,7 @@ machine/claim-write-other-field.reject.prvb:103 P0312: reported
 machine/claim-wrong-stake.reject.prvb:25 P0312: reported
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
+machine/corp-value-unowned.reject.prvb:126 P0312: wrong: reports P0203
 machine/free-while-init.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/grant-write-half.reject.prvb:14 P0200: reported
 machine/heap-claim-for-nothing.reject.prvb:25 P0203: reported
@@ -664,6 +679,8 @@ machine/size-over-limit.reject.prvb:9 P0312: reported
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0100 on line 5
 machine/store-only-live.reject.prvb:13 P0312: reported
 machine/store-over-linear.reject.prvb:11 P0312: reported
+machine/store-without-owner.reject.prvb:34 P0312: wrong: reports P0201
+machine/write-without-owner.reject.prvb:45 P0312: wrong: reports P0201
 mem-alloc/free-interior.reject.prvb:9 P0224: wrong: reports P0203
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: this type
@@ -680,6 +697,8 @@ mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
 mod-method/one-trait-ambiguous-arguments.reject.prvb:9 P0225: reported
 mod-method/one-trait-no-application.reject.prvb:9 P0225: reported
+mod-method/primitive-private-trait.reject.prvb:8 P0204: reported
+mod-method/tuple-trait-method.reject.prvb:8 P0203: reported
 mod-method/two-traits-still-clash.reject.prvb:11 P0219: reported
 mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
 mod-std/body-to-come-outside-std.reject.prvb:4 P0111: reported
@@ -791,6 +810,7 @@ ops-try/plain-operand.reject.prvb:5 P0225: reported
 ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
+ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: wrong: reported on line 12
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
@@ -1070,7 +1090,7 @@ type-numeric/signed-shift.reject.prvb:5 P0312: reported
 type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
 type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: the model of this expression
+type-numeric/target-proof.reject.prvb:6 P0312: reported
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
 type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
@@ -1234,6 +1254,7 @@ unfold-term/equations-not-implicit-variant-2.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit-variant-3.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit.reject.prvb:4 P0312: reported
 unfold-term/local-function-value-not-openable.reject.prvb:6 P0319: not yet: this name as a value
+unfold-term/measure-call-on-the-right.reject.prvb:10 P0312: reported
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported
 unfold-term/no-silent-open.reject.prvb:8 P0312: reported
 unfold-term/open-through-callee.reject.prvb:13 P0200: reported

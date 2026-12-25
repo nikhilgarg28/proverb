@@ -263,11 +263,10 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-    let more = Default::default();
+    let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+    e.extra = Some(&extra);
     e.owner = f.owner;
-    e.more = Some(&more);
-    e.pure_logic = f.logic;
     e.equalities = &f.equalities;
     e.assumed = &f.bounds;
     e.projected_copy = &f.projected_copy;
@@ -448,17 +447,18 @@ pub fn emit_impl(
         local: store.into_local(),
         ..header
     };
-    let more = Default::default();
+    let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.extra = Some(&extra);
     e.owner = Some(id);
-    e.more = Some(&more);
-    e.pure_logic = logic_impl(sigs, imp);
     e.equalities = &imp.equalities;
     e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
-    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
+    let (mut type_params, mut wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
+    let projections = crate::items::impl_projected(sigs, imp);
+    let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
     // a derived trait's one implementation: its functions are called
     // directly, as an inherent implementation's are (`gen.impl.no-blanket`)
     let r#trait = match &imp.interface {
@@ -627,46 +627,24 @@ pub fn emit_impl(
         members,
         assoc_values,
     });
+    for (id, name) in aliases {
+        e.tys[id.0 as usize] = t::Ty::Param(name);
+    }
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
 
-/// The type parameter that a bound on `receiver` is written on in the typed
-/// tree, by position. In a declaration of `logic` alone that is also `T` for
-/// `ModelOf<T>`, which is what `T` stands for there (`logic.model`).
-fn owner_param(
-    sigs: &Sigs,
-    view: &View<'_>,
-    receiver: crate::ty::Ty,
-    logic: bool,
-) -> Option<usize> {
-    match view.kind(receiver) {
-        Kind::Param(i) => Some(i as usize),
-        Kind::Associated(tr, _, args, _) if logic && Some(tr) == sigs.model_trait => {
-            match view.list(args) {
-                [of] => owner_param(sigs, view, *of, false),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// An implementation of a trait whose members are all logic fns.
-fn logic_impl(sigs: &Sigs, imp: &crate::items::ImplSig) -> bool {
-    let Some((Def::Item(id), _)) = &imp.interface else {
-        return false;
-    };
-    sigs.traits.get(id).is_some_and(|tr| {
-        !tr.methods.is_empty() && tr.methods.iter().all(|m| sigs.fns[m.0 as usize].logic)
-    })
-}
+/// The types found while a declaration is emitted, each addition holding
+/// those before it: what the view read stays readable.
+#[derive(Default)]
+struct Extra(std::cell::OnceCell<Box<(crate::ty::Interner, Extra)>>);
 
 struct Emit<'a> {
     owner: Option<crate::items::ImplId>,
-    /// The declaration is of logic alone, where a parameter stands for its
-    /// model: a bound on `ModelOf<T>` is one of `T`'s own ([`owner_param`]).
-    pure_logic: bool,
     projecting: Vec<Ty>,
+    /// Where the types found while emitting are kept.
+    extra: Option<&'a Extra>,
+    /// [`Emit::closed_projection`] of each projection asked for.
+    closed: FastMap<Ty, Option<Ty>>,
     resolved: &'a Resolved,
     sigs: &'a Sigs,
     body: &'a Body,
@@ -696,10 +674,6 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
-    /// Where the types the search for them makes are kept, those of the
-    /// signature and those of the body, for the view to read. `None` for a
-    /// declaration that records none.
-    more: Option<&'a [std::cell::OnceCell<crate::ty::Interner>; 2]>,
     /// What finds the proof at each node, where it is not `check`
     /// (`TypedDecl.strategies`).
     strategies: BTreeMap<t::NodeId, t::Strategy>,
@@ -849,8 +823,9 @@ impl<'a> Emit<'a> {
     ) -> Self {
         Emit {
             owner: None,
-            pure_logic: false,
             projecting: Vec::new(),
+            extra: None,
+            closed: FastMap::default(),
             resolved,
             sigs,
             body,
@@ -870,7 +845,6 @@ impl<'a> Emit<'a> {
             langs: Vec::new(),
             opened_bodies: Vec::new(),
             bounded: Vec::new(),
-            more: None,
             strategies: BTreeMap::new(),
             tys: Vec::new(),
             ty_index: FastMap::default(),
@@ -936,19 +910,50 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Read the types of `local`, which are the view's own and more.
+    fn read_more(&mut self, at: Node<'_>, local: crate::ty::Interner) -> R<()> {
+        let Some(extra) = self.extra else {
+            return unsupported(at, "a type found outside a declaration");
+        };
+        let next = extra.0.get_or_init(|| Box::new((local, Extra::default())));
+        self.view.local = &next.0;
+        self.extra = Some(&next.1);
+        Ok(())
+    }
+
+    /// The type the projection `ty` is by the implementations it goes
+    /// through, `u8` for `<Wrap<Bytes> as Source>::Item`, where that names
+    /// no associated type: elaboration then sees the classes the type
+    /// checker did. One that depends on a parameter is left to Core.
+    fn closed_projection(&mut self, at: Node<'_>, ty: Ty) -> R<Option<Ty>> {
+        if self.extra.is_none() {
+            return Ok(None);
+        }
+        if let Some(known) = self.closed.get(&ty) {
+            return Ok(*known);
+        }
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let found = crate::founded::closed_projection(self.sigs, &mut store, self.owner, ty);
+        if found.is_some() {
+            self.read_more(at, store.into_local())?;
+        }
+        self.closed.insert(ty, found);
+        Ok(found)
+    }
+
     /// What meets the bounds of each bounded struct or enum instance
     /// written since the last call, and the trait of each such projection
     /// (`TypedDecl.type_impls`, `core.check.evidence`): found under the
     /// declaration's bounds, in its types and the more the search makes,
-    /// which a cell of `more` holds and the view then reads. An instance
-    /// first written by that evidence itself has none recorded.
+    /// which the view then reads ([`Extra`]). An instance first written by
+    /// that evidence itself has none recorded.
     fn type_impls(&mut self, at: Node<'_>) -> R<()> {
         if self.bounded.is_empty() && self.projected.is_empty() {
             return Ok(());
         }
-        let Some(kept) = self.more.and_then(|m| m.iter().find(|m| m.get().is_none())) else {
+        if self.extra.is_none() {
             return Ok(());
-        };
+        }
         let bounded = std::mem::take(&mut self.bounded);
         let projected = std::mem::take(&mut self.projected);
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
@@ -978,7 +983,7 @@ impl<'a> Emit<'a> {
                 )
             })
             .collect();
-        self.view.local = kept.get_or_init(|| store.into_local());
+        self.read_more(at, store.into_local())?;
         for ((id, _, _), met) in bounded.iter().zip(found) {
             let id = *id;
             let mut refs = vec![];
@@ -1524,6 +1529,12 @@ impl<'a> Emit<'a> {
                     self.projecting.pop();
                     return result;
                 }
+                if args.is_none()
+                    && Some(item) != self.sigs.model_trait
+                    && let Some(value) = self.closed_projection(at, ty)?
+                {
+                    return self.ty_in(at, value, None);
+                }
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();
@@ -1837,76 +1848,32 @@ impl<'a> Emit<'a> {
             generic.push((local, None));
         }
         let (mut type_params, mut wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
-        let mut aliases = Vec::new();
-        for projection in crate::items::projected(self.sigs, f) {
-            let id = self.ty(decl, projection)?;
-            let t::Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                indices,
-            } = &self.tys[id.0 as usize]
-            else {
-                return unsupported(decl, "a bound on a concrete projection");
-            };
-            let Some((first, rest)) = args.split_first() else {
-                return unsupported(decl, "a projection without a receiver");
-            };
-            let nested = aliases.iter().position(|(id, _)| id == first);
-            let owner = if let Some(index) = nested {
-                let offset = type_params.len() - aliases.len();
-                &mut type_params[offset + index]
-            } else if let t::Ty::Param(owner) = &self.tys[first.0 as usize]
-                && let Some(param) = type_params.iter_mut().find(|p| &p.name == owner)
-            {
-                param
-            } else {
-                return unsupported(decl, "a projected bound without a parameter owner");
-            };
-            // An intermediate projection may carry the next trait bound
-            // on its declaration, instead of a separate where predicate.
-            let position = owner
-                .bounds
-                .iter()
-                .position(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty());
-            let source = match position {
-                Some(i) => &mut owner.bounds[i],
-                None if nested.is_some() => {
-                    owner.bounds.push(t::TraitRef {
-                        r#trait: *r#trait,
-                        args: rest.to_vec(),
-                        indices: vec![],
-                        bindings: vec![],
-                    });
-                    owner.bounds.last_mut().unwrap()
-                }
-                None => return unsupported(decl, "a projected bound without a direct owner bound"),
-            };
-            if !indices.is_empty() || source.bindings.iter().any(|(key, _)| key == name) {
-                return unsupported(decl, "an indexed or already fixed projected bound");
+        // the implementation's come first, after its own parameters: each
+        // of its functions takes the parameters it has
+        let of_impl = f.owner.map_or(0, |id| {
+            crate::items::impl_projected(self.sigs, &self.sigs.impls[id.0 as usize]).len()
+        });
+        let projections = crate::items::projected(self.sigs, f);
+        let declared = type_params.len();
+        let mut aliases = self.hide_projections(
+            decl,
+            &projections,
+            &f.projected_copy,
+            &mut type_params,
+            &mut wheres,
+        )?;
+        for (i, param) in type_params[declared..].iter_mut().enumerate() {
+            if let Some(own) = i.checked_sub(of_impl) {
+                param.name = format!("$where{own}");
+                aliases[i].1.clone_from(&param.name);
             }
-            source.bindings.push((name.clone(), id));
-            let param = format!("$where{}", aliases.len());
-            let mut bounds = Vec::new();
-            wheres.retain(|w| {
-                if w.ty == id {
-                    bounds.push(w.bound.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            type_params.push(t::TyParam {
-                name: param.clone(),
-                bounds,
-                default: None,
-                maybe_linear: false,
-                copy: f.projected_copy.contains(&projection),
-                logical: false,
-                r#const: false,
-            });
-            aliases.push((id, param));
         }
+        let inherited = f.generics[..f.inherited_generics]
+            .iter()
+            .filter(|g| g.kind != GenericKind::Logical)
+            .count();
+        type_params[inherited..declared + of_impl].rotate_right(of_impl);
+        let own = projections.len() - of_impl;
         // Overrides take the same trailing projection arguments as the
         // member. Their source signatures may already use concrete types.
         if let Some(owner) = f.owner
@@ -1918,7 +1885,7 @@ impl<'a> Emit<'a> {
                 .map(|id| &self.sigs.fns[id.0 as usize])
                 .find(|m| m.name == f.name)
         {
-            for i in aliases.len()..crate::items::projected(self.sigs, member).len() {
+            for i in own..crate::items::projected(self.sigs, member).len() {
                 type_params.push(t::TyParam {
                     name: format!("$where{i}"),
                     bounds: vec![],
@@ -2526,6 +2493,91 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
+    /// Turn each bound on an associated type, `I::Item: Show`, into one on
+    /// a hidden parameter that a binding fixes, `I: Source<Item = $impl0>`
+    /// with `$impl0: Show`, added after the declared parameters. Returns the
+    /// projections with the parameters that replace them.
+    fn hide_projections(
+        &mut self,
+        decl: Node<'_>,
+        projections: &[Ty],
+        copy: &[Ty],
+        type_params: &mut Vec<t::TyParam>,
+        wheres: &mut Vec<t::WhereBound>,
+    ) -> R<Vec<(t::TyId, String)>> {
+        let mut aliases = Vec::new();
+        for &projection in projections {
+            let id = self.ty(decl, projection)?;
+            let t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } = &self.tys[id.0 as usize]
+            else {
+                return unsupported(decl, "a bound on a concrete projection");
+            };
+            let Some((first, rest)) = args.split_first() else {
+                return unsupported(decl, "a projection without a receiver");
+            };
+            let nested = aliases.iter().position(|(id, _)| id == first);
+            let owner = if let Some(index) = nested {
+                let offset = type_params.len() - aliases.len();
+                &mut type_params[offset + index]
+            } else if let t::Ty::Param(owner) = &self.tys[first.0 as usize]
+                && let Some(param) = type_params.iter_mut().find(|p| &p.name == owner)
+            {
+                param
+            } else {
+                return unsupported(decl, "a projected bound without a parameter owner");
+            };
+            // An intermediate projection may carry the next trait bound
+            // on its declaration, instead of a separate where predicate.
+            let position = owner
+                .bounds
+                .iter()
+                .position(|b| b.r#trait == *r#trait && b.args == rest && b.indices.is_empty());
+            let source = match position {
+                Some(i) => &mut owner.bounds[i],
+                None if nested.is_some() => {
+                    owner.bounds.push(t::TraitRef {
+                        r#trait: *r#trait,
+                        args: rest.to_vec(),
+                        indices: vec![],
+                        bindings: vec![],
+                    });
+                    owner.bounds.last_mut().unwrap()
+                }
+                None => return unsupported(decl, "a projected bound without a direct owner bound"),
+            };
+            if !indices.is_empty() || source.bindings.iter().any(|(key, _)| key == name) {
+                return unsupported(decl, "an indexed or already fixed projected bound");
+            }
+            source.bindings.push((name.clone(), id));
+            let param = format!("$impl{}", aliases.len());
+            let mut bounds = Vec::new();
+            wheres.retain(|w| {
+                if w.ty == id {
+                    bounds.push(w.bound.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            type_params.push(t::TyParam {
+                name: param.clone(),
+                bounds,
+                default: None,
+                maybe_linear: false,
+                copy: copy.contains(&projection),
+                logical: false,
+                r#const: false,
+            });
+            aliases.push((id, param));
+        }
+        Ok(aliases)
+    }
+
     /// The type parameters in scope, each with the bounds whose receiver
     /// it is, in declaration order.
     fn type_params(
@@ -2569,7 +2621,7 @@ impl<'a> Emit<'a> {
             });
         }
         for b in bounds {
-            let Some(i) = owner_param(self.sigs, &self.view, b.receiver, self.pure_logic) else {
+            let Kind::Param(i) = self.view.kind(b.receiver) else {
                 let ty = self.ty(decl, b.receiver)?;
                 let bound = self.trait_ref(decl, b)?;
                 wheres.push(t::WhereBound { ty, bound });
@@ -2577,7 +2629,7 @@ impl<'a> Emit<'a> {
             };
             let r = self.trait_ref(decl, b)?;
             let Some(tp) = position
-                .get(i)
+                .get(i as usize)
                 .copied()
                 .flatten()
                 .and_then(|p| type_params.get_mut(p))
@@ -2673,33 +2725,32 @@ impl<'a> Emit<'a> {
     }
 
     /// What meets each of a declaration's `bounds`, given in their order,
-    /// as its typed tree lists them: by type parameter ([`owner_param`], of a
-    /// declaration of `logic` alone or not), the `projected` types a
-    /// function's bounds are on after those it declares, and each parameter's
-    /// in the order written (`Self::type_params`). A `where` clause can bound
-    /// an earlier parameter after a later one.
+    /// as its typed tree lists them: by type parameter, the `projected`
+    /// types a function's bounds are on after those it declares (the first
+    /// `of_impl` of them after the `inherited` parameters), and each
+    /// parameter's in the order written (`Self::type_params`). A `where`
+    /// clause can bound an earlier parameter after a later one.
     fn impl_refs<'c>(
         &mut self,
         at: Node<'_>,
         bounds: &[crate::items::TraitApplication],
-        logic: bool,
         projected: &[Ty],
+        (inherited, of_impl): (usize, usize),
         met: impl ExactSizeIterator<Item = &'c CallImpl>,
     ) -> R<Vec<t::ImplRef>> {
         if met.len() != bounds.len() {
             return unsupported(at, "a requirement met by none of the bounds declared");
         }
         let mut order: Vec<_> = bounds.iter().zip(met).collect();
-        let owner = |b: Ty| owner_param(self.sigs, &self.view, b, logic);
-        order.sort_by_key(|(b, _)| match owner(b.receiver) {
-            Some(i) => (0, i),
-            None => (
-                1,
-                projected
+        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
+            Kind::Param(i) => (if (i as usize) < inherited { 0 } else { 2 }, i as usize),
+            _ => {
+                let at = projected
                     .iter()
                     .position(|p| *p == b.receiver)
-                    .unwrap_or(projected.len()),
-            ),
+                    .unwrap_or(projected.len());
+                (if at < of_impl { 1 } else { 3 }, at)
+            }
         });
         order
             .into_iter()
@@ -2727,14 +2778,7 @@ impl<'a> Emit<'a> {
         Ok(match c {
             CallImpl::Bound(b) => {
                 let r = self.trait_ref(at, b)?;
-                let receiver = match owner_param(self.sigs, &self.view, b.receiver, self.pure_logic)
-                {
-                    Some(i) => {
-                        let name = self.generics[i].name.clone();
-                        self.intern(t::Ty::Param(name))
-                    }
-                    None => self.ty(at, b.receiver)?,
-                };
+                let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)
             }
             CallImpl::Builtin { goal, nested } => {
@@ -2753,11 +2797,9 @@ impl<'a> Emit<'a> {
             }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
-                let imp = &self.sigs.impls[id.0 as usize];
                 let crate::items::ImplSig {
                     generics, bounds, ..
-                } = imp;
-                let logic = logic_impl(self.sigs, imp);
+                } = &self.sigs.impls[id.0 as usize];
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2773,11 +2815,19 @@ impl<'a> Emit<'a> {
                         _ => types.push(self.ty(at, a)?),
                     }
                 }
+                let imp = &self.sigs.impls[id.0 as usize];
+                let projections = crate::items::impl_projected(self.sigs, imp);
                 t::ImplRef::Impl {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-                    impls: self.impl_refs(at, bounds, logic, &[], nested.iter())?,
+                    impls: self.impl_refs(
+                        at,
+                        bounds,
+                        &projections,
+                        (generics.len(), projections.len()),
+                        nested.iter(),
+                    )?,
                 }
             }
         })
@@ -2903,7 +2953,16 @@ impl<'a> Emit<'a> {
             });
         }
         let projected = crate::items::projected(self.sigs, sig);
-        let impls = self.impl_refs(n, &sig.bounds, sig.logic, &projected, found.iter())?;
+        let of_impl = sig.owner.map_or(0, |id| {
+            crate::items::impl_projected(self.sigs, &self.sigs.impls[id.0 as usize]).len()
+        });
+        let impls = self.impl_refs(
+            n,
+            &sig.bounds,
+            &projected,
+            (sig.inherited_generics, of_impl),
+            found.iter(),
+        )?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic
@@ -2962,6 +3021,16 @@ impl<'a> Emit<'a> {
                     at_release: false,
                 },
             ));
+        }
+        // the implementation's hidden parameters come after its own
+        // parameters, before the function's (`Self::function`)
+        if of_impl > 0 {
+            let inherited = sig.generics[..sig.inherited_generics]
+                .iter()
+                .filter(|g| g.kind == GenericKind::Type)
+                .count();
+            let own = types.len() + of_impl - projected.len();
+            types[inherited..own].rotate_right(of_impl);
         }
         Ok((
             sig,
@@ -3586,7 +3655,8 @@ impl<'a> Emit<'a> {
                     .ok_or_else(|| Unsupported::new(p.index(), "a binding with no name"))?;
                 match self.def_at(name) {
                     Some(Def::Variant(..)) => t::PatKind::Variant {
-                        variant: name.text(self.text).to_string(),
+                        // an import may give it another name
+                        variant: self.variant_of(p, ty)?.0,
                         fields: Vec::new(),
                     },
                     Some(Def::Item(id)) => t::PatKind::Lit(self.constant(p, id)?),
@@ -4451,7 +4521,10 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
-        if n.kind() == K::ClosureExpr && self.is_proof(n) {
+        if (n.kind() == K::ClosureExpr && self.is_proof(n))
+            || n.kind() == K::WitnessExpr
+            || self.matches_proof(n)
+        {
             let was = std::mem::replace(&mut self.logic, true);
             let e = self.term(n);
             self.logic = was;
@@ -7796,7 +7869,7 @@ pub fn emit_adt(
     let decl = file.parsed.tree.node(it.node);
     require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
-    let more = Default::default();
+    let extra = Extra::default();
     let mut e = Emit::new(
         resolved,
         sigs,
@@ -7804,7 +7877,7 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
-    e.more = Some(&more);
+    e.extra = Some(&extra);
     e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and

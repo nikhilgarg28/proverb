@@ -74,10 +74,10 @@ pub(super) fn head(st: &Store, mut t: Tm) -> Tm {
 /// The arguments of `t` where it is the constant `name`, at any universe
 /// levels, applied to `N` terms.
 pub(super) fn args_of<const N: usize>(st: &Store, t: Tm, name: &str) -> Option<[Tm; N]> {
-    match spine(st, t) {
-        Some((f, _, args)) if f == name => args.try_into().ok(),
-        _ => None,
+    if head_const(st, t) != Some(name) {
+        return None;
     }
+    mk::spine(st, t).1.try_into().ok()
 }
 
 /// `u`, `A`, `a` and `b` of `Eq.{u} A a b`.
@@ -425,6 +425,15 @@ pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Optio
         out = mk::let_e(st, ty, value, out);
     }
     Some(out)
+}
+
+/// `t` with each current value written as that of its place, whichever read
+/// of the place it is.
+pub(super) fn by_place(st: &mut Store, t: Tm) -> Tm {
+    let reads: Vec<(u32, Tm)> = (t.holes(st).into_iter())
+        .filter_map(|(id, x)| Some((id, mk::now(st, 0, &x?))))
+        .collect();
+    t.fill(st, &reads)
 }
 
 /// `t` occurs in `u`, where [`abstract_term`] would replace it.

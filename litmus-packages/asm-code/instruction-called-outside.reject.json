@@ -1,7 +1,9 @@
 {
   "question": "On x86-64, may ordinary code call an instruction?",
   "spec": [
-    "asm.instr"
+    "asm.instr",
+    "core.asm.syntax",
+    "core.asm.code"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
