@@ -10,6 +10,9 @@ with after admitting a library, so it doesn't depend on how that kernel got
 there: which worker checked a definition, or what it remembered from the one
 before. The declarations come in the order they were admitted, their terms in
 one stored store (`Proverb.TermStore`), and keep their sharing here.
+
+The judgements that checking function bodies rests on follow, each closed
+over its context. They define nothing.
 -/
 namespace Proverb.ProofLibrary
 open Lean Proverb.ProofKernel Proverb.ProofKernel.Store
@@ -31,6 +34,14 @@ structure Inductive where
   after : Option String
   deriving FromJson
 
+/-- What the compiler's kernel accepted while it checked `at`: a closed term
+at a closed type. An equality is its proof by reflexivity. -/
+structure Judgement where
+  «at» : String
+  term : Id
+  type : Id
+  deriving FromJson
+
 /-- As `ProofKernel.Definition`. -/
 structure Definition where
   name : String
@@ -46,21 +57,36 @@ structure Library where
   /-- Definitions that are wrong: each must be refused after all the others.
   They show that this check can fail. -/
   wrong : List Definition
+  judgements : Array Judgement
+  /-- The declarations with a judgement that may run out of time, and does. -/
+  unfinished : List String
   deriving FromJson
 
-/-- The expression of each term translated so far. A term that may be named
-once may always be, so an entry stays right as declarations are added. -/
-abbrev Translate := StateT (Std.HashMap Id Expr) (Except String)
+structure Seen where
+  /-- The expression of each term translated so far. A term that may be named
+  once may always be, so an entry stays right as declarations are added. -/
+  terms : Std.HashMap Id Expr := {}
+  /-- Each transparent definition by its type and value. -/
+  bodies : Std.HashMap (Expr × Expr) Expr := {}
+  /-- What stands for a definition: the first one with its type and value,
+  where that is another. Std has `Int.add` under several names. Lean would
+  unfold both to compare them, and a sum with `2 ^ 64` may then be counted
+  out. -/
+  same : Std.HashMap String Expr := {}
+
+abbrev Translate := StateT Seen (Except String)
 
 partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr := do
-  if let some e := (← get).get? id then return e
+  if let some e := (← get).terms.get? id then return e
   let some n := s.nodes[id]? | throw s!"the store has no term {id}"
   let sub (i : UInt32) := expression s names i.toNat
   let e ←
     if n.tag == tagSort then pure (.sort (level n.a.toNat))
     else if n.tag == tagBound then pure (.bvar n.a.toNat)
     else if n.tag == tagConstant then
-      names.constant s.names[n.a.toNat]! (s.lists[n.b.toNat]!.toList.map (·.toNat))
+      let name := s.names[n.a.toNat]!
+      if let some e := (← get).same.get? name then pure e
+      else names.constant name (s.lists[n.b.toNat]!.toList.map (·.toNat))
     else if n.tag == tagApp then return .app (← sub n.a) (← sub n.b)
     else if n.tag == tagLam then return .lam `x (← sub n.a) (← sub n.b) .default
     else if n.tag == tagPi then return .forallE `x (← sub n.a) (← sub n.b) .default
@@ -68,20 +94,22 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
       return .letE `x (← sub n.a) (← sub n.b) (← sub n.c) false
     else if n.tag == tagNat then natural s.names[n.a.toNat]!
     else throw s!"the term {id} is not a kernel term"
-  modify (·.insert id e)
+  modify fun s => { s with terms := s.terms.insert id e }
   return e
 
 /-- `e` with every `let` replaced by its body at its value. -/
-partial def inlineLets (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
+partial def inlineLetsM (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
   if let some r := (← get).get? e then return r
   let r ← match e with
-    | .app f a => return .app (← inlineLets f) (← inlineLets a)
-    | .lam x t b i => return .lam x (← inlineLets t) (← inlineLets b) i
-    | .forallE x t b i => return .forallE x (← inlineLets t) (← inlineLets b) i
-    | .letE _ _ v b _ => return (← inlineLets b).instantiate1 (← inlineLets v)
+    | .app f a => return .app (← inlineLetsM f) (← inlineLetsM a)
+    | .lam x t b i => return .lam x (← inlineLetsM t) (← inlineLetsM b) i
+    | .forallE x t b i => return .forallE x (← inlineLetsM t) (← inlineLetsM b) i
+    | .letE _ _ v b _ => return (← inlineLetsM b).instantiate1 (← inlineLetsM v)
     | e => pure e
   modify (·.insert e r)
   return r
+
+def inlineLets (e : Expr) : Expr := (inlineLetsM e).run' {}
 
 /-- One more than the height of anything `value` names: Lean's own order for
 unfolding, without which it unfolds the wrong side of a comparison first. -/
@@ -95,13 +123,14 @@ def height (env : Environment) (value : Expr) : UInt32 :=
 
 /-- The limit on one check, in Lean's heartbeats: well above what any
 definition of std takes. -/
-def limit : USize := 1000000
+def limit : USize := 2000000
 
-/-- `A.define`, limited. The heartbeats of a thread add up, so each check has
-its own thread. -/
-def limited (A : Admitted) (d : Definition) (type value : Expr) : Except String Admitted :=
-  (Task.spawn (prio := .dedicated) fun _ =>
-    A.define d.name type value d.opaqueBody (.regular (height A.env value)) limit).get
+/-- `A.define`, limited, as a task. The heartbeats of a thread add up, so
+each check has its own thread. -/
+def limited (A : Admitted) (name : String) (opaqueBody : Bool) (type value : Expr) :
+    Task (Except String Admitted) :=
+  Task.spawn (prio := .dedicated) fun _ =>
+    A.define name type value opaqueBody (.regular (height A.env value)) limit
 
 /-- Adds a definition. Lean's kernel compares two numerals at once only where
 no variable stands for one, and counts down from them otherwise. So a proof
@@ -110,11 +139,36 @@ its `let`s inlined, which is the same proof. -/
 def define (s : Store) (A : Admitted) (d : Definition) : Translate Admitted := do
   let type ← expression s A.names d.type
   let value ← expression s A.names d.value
-  match limited A d type value with
-  | .error e =>
-    if e != outOfTime then throw e
-    limited A d type ((inlineLets value).run' {})
-  | .ok A => return A
+  let B ← match (limited A d.name d.opaqueBody type value).get with
+    | .error e =>
+      if e != outOfTime then throw e
+      (limited A d.name d.opaqueBody (inlineLets type) (inlineLets value)).get
+    | .ok B => pure B
+  unless d.opaqueBody do
+    let e ← B.names.constant d.name []
+    modify fun s => match s.bodies.get? (type, value) with
+      | some first => { s with same := s.same.insert d.name first }
+      | none => { s with bodies := s.bodies.insert (type, value) e }
+  return B
+
+/-- How many judgements are checked at once. -/
+def together : Nat := 32
+
+/-- Every judgement checked, its `let`s inlined as in `define`, adding
+nothing. The result is the declarations with one that ran out of time. -/
+def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List String) := do
+  let mut slow : List String := []
+  for start in [0 : js.size : together] do
+    let here := js.extract start (start + together)
+    let tasks ← here.mapM fun j => do
+      let type ← expression s A.names j.type
+      let term ← expression s A.names j.term
+      return (j.at, limited A "judgement" true (inlineLets type) (inlineLets term))
+    for (at_, task) in tasks do
+      if let .error e := task.get then
+        if e != outOfTime then throw s!"a judgement of `{at_}`: {e}"
+        unless slow.contains at_ do slow := slow ++ [at_]
+  return slow
 
 def induct (s : Store) (reserved : List String) (A : Admitted) (i : Inductive) :
     Translate Admitted := do
@@ -123,13 +177,14 @@ def induct (s : Store) (reserved : List String) (A : Admitted) (i : Inductive) :
   A.induct reserved i.name i.params type ctors
 
 /-- Every declaration in order, as `ProofKernel.admitted` orders them, then
-that each wrong one is refused. An error names the declaration it is at. -/
+every judgement, then that each wrong declaration is refused. An error names
+the declaration it is at. -/
 def check (initial : Environment) (s : Store) (l : Library) : Except String Unit := do
   let mut after : Std.HashMap String (Array Inductive) := {}
   for i in l.inductives do
     after := after.alter (i.after.getD "") fun is => some ((is.getD #[]).push i)
   let mut A ← Admitted.start initial
-  let mut seen : Std.HashMap Id Expr := {}
+  let mut seen : Seen := {}
   let mut placed := 0
   for d in none :: l.definitions.map some do
     if let some d := d then
@@ -139,6 +194,11 @@ def check (initial : Environment) (s : Store) (l : Library) : Except String Unit
       placed := placed + 1
   unless placed == l.inductives.length do
     throw "an inductive declaration follows no definition"
+  let (slow, _) ← (judge s A l.judgements).run seen
+  let new := slow.filter (!l.unfinished.contains ·)
+  unless new.isEmpty do throw s!"{outOfTime} on a judgement of each of {new}"
+  let done := l.unfinished.filter (!slow.contains ·)
+  unless done.isEmpty do throw s!"listed as unfinished, but Lean finishes them: {done}"
   for d in l.wrong do
     match (define s A d).run seen with
     | .ok _ => throw s!"`{d.name}` is wrong and was accepted"

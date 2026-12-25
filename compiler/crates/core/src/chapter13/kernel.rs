@@ -4021,6 +4021,14 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
+    /// Names what the judgements asked next are for, where they are kept
+    /// ([`CheckedLogicEnv::record`]).
+    pub(super) fn checking(&self, name: &str) {
+        if let Ok(env) = &*self.env.borrow() {
+            env.recording(name);
+        }
+    }
+
     /// Fork only after global checks. Construct the non-Send telescope
     /// and scoped views on the worker that owns them.
     pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
