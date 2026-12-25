@@ -2757,9 +2757,14 @@ fn elaborate_with_reads(
                     locals: Some(&locals),
                     ..tys
                 };
-                let ty = over.ty(st, d.node, a.value)?;
+                let names: Vec<String> = locals.iter().map(|l| l.name.clone()).collect();
+                let mut s = logic::Scope::new(&a.indices, &[], &names);
+                let ty = over.ty_in(st, d.node, a.value, Some(&mut s))?;
                 assoc_evidence.push((a.name.clone(), bounds_met(&over, st, &a.met, Some(&ty))?));
                 assoc_tys.push((a.name.clone(), ty));
+                if a.indices.is_empty() {
+                    continue;
+                }
                 assoc_binders.push((
                     a.name.clone(),
                     a.indices
@@ -7745,6 +7750,21 @@ struct Reserved {
     entries: Vec<(t::LocalId, t::Mode)>,
     /// The roots of the places lent by a borrow or an ordinary argument.
     places: Vec<(String, t::Mode)>,
+}
+
+/// A tuple of places as `c::Arg::Group` has it.
+#[derive(Default)]
+struct Group {
+    ps: Vec<c::Place>,
+    shape: Vec<usize>,
+    proofs: Vec<Vec<c::Tm>>,
+}
+
+impl Group {
+    /// Whether every part is a place, so that `c::Arg::Shrs` has it.
+    fn is_flat(&self) -> bool {
+        self.shape.len() == self.ps.len() + 1 && self.proofs.is_empty()
+    }
 }
 
 /// The roots of the places a call's argument lends.
@@ -15199,13 +15219,20 @@ impl<'a> Body<'a> {
                         t::Mode::Val => return unsupported(e.node, "a borrow by value"),
                     }
                 }
-                t::ExprKind::PlaceTuple { mode, places } => {
-                    let ps = places
-                        .iter()
-                        .map(|p| self.place(p))
-                        .collect::<R<Vec<_>>>()?;
+                t::ExprKind::PlaceTuple { mode, parts } => {
+                    let mut group = Group::default();
+                    self.place_group(parts, &mut group)?;
+                    while group.proofs.last().is_some_and(Vec::is_empty) {
+                        group.proofs.pop();
+                    }
+                    let nested = !group.is_flat();
+                    let Group { ps, shape, proofs } = group;
                     match mode {
+                        t::Mode::Shr if nested => c::Arg::Group { ps, shape, proofs },
                         t::Mode::Shr => c::Arg::Shrs { ps },
+                        t::Mode::Mut if nested => {
+                            return unsupported(e.node, "a nested tuple of places by `&mut`");
+                        }
                         t::Mode::Mut => {
                             for p in &ps {
                                 if let Some(x) = root(p) {
@@ -15224,6 +15251,35 @@ impl<'a> Body<'a> {
         }
         self.reads_first(es, &mut args)?;
         Ok(args)
+    }
+
+    /// Add the tuple of places `parts` to `group`, after the tuples in it
+    /// (`core.check.place-tuple`).
+    fn place_group(&mut self, parts: &[t::Expr], group: &mut Group) -> R<()> {
+        let mut proofs = vec![];
+        let mut arity = 0;
+        for part in parts {
+            match &part.kind {
+                _ if t::is_evidence(&self.tys.d.tys, part.ty) => {
+                    proofs.push(self.logic_id(part)?);
+                    continue;
+                }
+                // Core's tuples of places have parts: a place of type `()`
+                t::ExprKind::PlaceTuple { parts, .. } if parts.is_empty() => {
+                    group.ps.push(self.unit_place());
+                    group.shape.push(0);
+                }
+                t::ExprKind::PlaceTuple { parts, .. } => self.place_group(parts, group)?,
+                _ => {
+                    group.ps.push(self.place(part)?);
+                    group.shape.push(0);
+                }
+            }
+            arity += 1;
+        }
+        group.shape.push(arity);
+        group.proofs.push(proofs);
+        Ok(())
     }
 
     /// Read each of the `args` that the call cannot read itself into a
