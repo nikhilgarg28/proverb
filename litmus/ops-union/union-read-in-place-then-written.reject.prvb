@@ -1,0 +1,19 @@
+//~ question: Does what a match on a union in place told still hold after the payload is written?
+//~ spec: ops.union, core.asm.select
+//~ rfc: 0140
+
+union Slot { Empty, Full(u32) }
+
+fn bump(s: &mut Slot) -> (old: u32)
+    needs(@(s === Slot::Full(3)))
+    gives(@(final!(s) === Slot::Full(old)))
+{
+    match s { //~ error[P0312]: no fact in scope proves what this needs
+        Slot::Full(v) => {
+            let old = v;
+            v = 4;
+            old
+        }
+        Slot::Empty => unreachable(_),
+    }
+}
