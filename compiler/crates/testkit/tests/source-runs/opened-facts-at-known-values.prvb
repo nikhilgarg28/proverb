@@ -1,3 +1,4 @@
+//~ exit 42
 enum Shape { Dot, Line(u64), Box(u64, u64) }
 
 // `matches!` binds the value it is about; the equation gives that value.
