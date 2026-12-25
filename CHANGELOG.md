@@ -30,6 +30,11 @@ only the current rules; the history lives here.
 - From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
   goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
 
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
+
 ### What `needs` and `gives` are
 
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
