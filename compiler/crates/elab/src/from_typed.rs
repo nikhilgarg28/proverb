@@ -4972,11 +4972,13 @@ pub(crate) fn elaborate_program_over(
         }
         Ok(())
     })?;
+    let mut restated_sites = vec![];
     for (at, name, adapter) in restated {
         let mut lower = |term| {
             c::tree::lower_closed_at(st, env.type_decls(), term)
                 .or_else(|_| unsupported(at.1, "a restated logical member"))
         };
+        restated_sites.push((name.clone(), at));
         p.definitions.push(proverb_core::proof_kernel::Definition {
             name,
             r#type: lower(&adapter.0)?,
@@ -5011,6 +5013,8 @@ pub(crate) fn elaborate_program_over(
     }
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, env, &p, &pending, &deciders, &propositions, &sites)?;
+    // A cycle is told through the definitions that the program writes.
+    sites.extend(restated_sites);
     let late = late_inductives(&p, &pending, &deciders, &propositions, base);
     let mut logic = None;
     if !p.snaps.is_empty()
