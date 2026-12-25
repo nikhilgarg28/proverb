@@ -130,41 +130,31 @@ pub fn in_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T 
         .collect()
 }
 
-/// Parse every file of the packages, in the order of the sources. The
-/// standard library the compiler was built with is parsed once in a
-/// process, and copied after that.
+/// Parse every file of the packages, in the order of the sources. A file of
+/// the standard library the compiler was built with is parsed once in a
+/// process, and copied after that. One whose text the caller has changed is
+/// parsed again, as a file that is one module.
 pub fn parse_all(sources: &[PackageSource], threads: usize) -> Vec<Parsed> {
-    let cached = |p: &PackageSource| match &p.layout {
-        package::Layout::Embedded(input) if input.source.files == p.files => Some(&input.parsed),
-        _ => None,
-    };
-    let texts: Vec<_> = sources
+    let files: Vec<_> = sources
         .iter()
-        .filter(|p| cached(p).is_none())
         .flat_map(|p| {
-            p.files
-                .iter()
-                .map(move |(_, text)| (text, matches!(p.layout, package::Layout::Embedded(_))))
+            let embedded = match &p.layout {
+                package::Layout::Embedded(input) => Some(input),
+                _ => None,
+            };
+            p.files.iter().enumerate().map(move |(i, file)| {
+                let cached = embedded
+                    .filter(|input| input.source.files.get(i) == Some(file))
+                    .map(|input| &input.parsed[i]);
+                (&file.1, embedded.is_some(), cached)
+            })
         })
         .collect();
-    let mut parsed = in_parallel(texts.len(), threads, |i| {
-        let (text, explicit) = texts[i];
-        if explicit {
-            proverb_syntax::parse_direct_captures(text)
-        } else {
-            proverb_syntax::parse(text)
-        }
+    in_parallel(files.len(), threads, |i| match files[i] {
+        (_, _, Some(parsed)) => parsed.clone(),
+        (text, true, None) => proverb_syntax::parse_direct_captures(text),
+        (text, false, None) => proverb_syntax::parse(text),
     })
-    .into_iter();
-    let mut out = Vec::new();
-    for p in sources {
-        if let Some(trees) = cached(p) {
-            out.extend(trees.iter().cloned());
-        } else {
-            out.extend(parsed.by_ref().take(p.files.len()));
-        }
-    }
-    out
 }
 
 /// Resolve packages whose files `parse_all` has parsed.

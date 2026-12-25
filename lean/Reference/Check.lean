@@ -4694,12 +4694,12 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
       let register ← expr g none
       let held := (← registerHolds register).getD .error
       expect g held (some t)
-      return held
+      return
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]
     if !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       let _ ← expr g (some .unknown)
-      return t
+      return
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
   let _ ← expr inner (some t)
