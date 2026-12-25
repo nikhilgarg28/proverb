@@ -1736,11 +1736,29 @@ fn subtractions(st: &Store, facts: &[Fact]) -> Vec<(Tm, Tm)> {
     out
 }
 
-/// `False` from the facts, splitting on `Nat` subtractions and on the `!=`
-/// facts it takes (at most `SPLITS` deep).
+/// `False` from the facts, splitting into cases (at most `SPLITS` deep)
+/// where they do not show it as they are: most proofs need no split, and
+/// each doubles the work.
 fn cases(
     st: &mut Store,
     facts: Vec<Fact>,
+    splits: usize,
+    fresh: &mut usize,
+    store: Option<&Plans>,
+    compact: bool,
+) -> Result<Tm, GaveUp> {
+    match Case::prepare(st, &facts, store) {
+        Ok(case) => case.proof(st, fresh, compact),
+        Err(stopped) => split(st, facts, stopped, splits, fresh, store, compact),
+    }
+}
+
+/// `False` from facts that do not show it as they are (`stopped`), by the
+/// cases of a `Nat` subtraction or else of a `!=` fact.
+fn split(
+    st: &mut Store,
+    facts: Vec<Fact>,
+    stopped: GaveUp,
     splits: usize,
     fresh: &mut usize,
     store: Option<&Plans>,
@@ -1758,11 +1776,6 @@ fn cases(
         .then_some((a, b, diff, sum))
     });
     let Some((a, b, diff, sum)) = open else {
-        // Most proofs need no `!=` fact, and each split doubles the work.
-        let stopped = match Case::prepare(st, &facts, store) {
-            Ok(case) => return case.proof(st, fresh, compact),
-            Err(stopped) => stopped,
-        };
         let Some((s, t, h)) = next_ne(st, &facts) else {
             return Err(stopped);
         };
@@ -1794,8 +1807,13 @@ fn cases(
     *fresh += 1;
     let (h1, e1) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h1), mk::var(st, &e1));
+    let known = (facts.iter())
+        .find(|f| matches!(f, Fact::Le(s, t, _) if (*s, *t) == (b, a)))
+        .copied();
     let mut fs = facts.clone();
-    fs.push(Fact::Le(b, a, h));
+    if known.is_none() {
+        fs.push(Fact::Le(b, a, h));
+    }
     eq_facts(st, sum, a, e, &mut fs);
     let body = cases(st, fs, splits + 1, fresh, store, compact)?;
     let (above, equal) = (le(st, b, a), tm!(st, ["Eq" @[1] ["Nat"] sum a]));
@@ -1805,10 +1823,13 @@ fn cases(
     let (h2, e2) = (format!("$lin.h{fresh}"), format!("$lin.e{fresh}"));
     let (h, e) = (mk::var(st, &h2), mk::var(st, &e2));
     let below = succ(st, a);
-    let mut fs = facts;
+    // A fact `b <= a` alone refutes this case.
+    let mut fs = known.map_or(facts, |known| vec![known]);
     fs.push(Fact::Le(below, b, h));
-    let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
-    fs.push(Fact::Le(diff, zero, at_most));
+    if known.is_none() {
+        let at_most = tm!(st, ["Nat.le_of_eq'" diff zero e]);
+        fs.push(Fact::Le(diff, zero, at_most));
+    }
     let body = cases(st, fs, splits + 1, fresh, store, compact)?;
     let (below, equal) = (le(st, below, b), tm!(st, ["Eq" @[1] ["Nat"] diff zero]));
     let body = lam(st, equal, &e2, body)?;
@@ -2110,17 +2131,20 @@ impl Scope<'_, '_> {
             ("Nat.le", &[x, y]) => {
                 let start = vec![negated(st, x, y)];
                 let facts = self.facts_for(st, start)?;
-                let body = if encoding == Encoding::Direct && direct::unsplit(st, &facts) {
-                    // First comes the negated goal. The zero bounds are
-                    // appended in prepare. Neither may be a path premise.
-                    let end = facts.len();
-                    let case = Case::prepare(st, &facts, plans)?;
-                    if let Some(path) = direct::path(st, &case.inputs[1..end], x, y) {
-                        return Ok(path);
+                let compact = encoding != Encoding::Canonical;
+                let body = match Case::prepare(st, &facts, plans) {
+                    Ok(case) => {
+                        // First comes the negated goal. The zero bounds are
+                        // appended in prepare. Neither may be a path premise.
+                        let end = facts.iter().filter(|f| matches!(f, Fact::Le(..))).count();
+                        if encoding == Encoding::Direct
+                            && let Some(path) = direct::path(st, &case.inputs[1..end], x, y)
+                        {
+                            return Ok(path);
+                        }
+                        case.proof(st, fresh, compact)?
                     }
-                    case.proof(st, fresh, true)?
-                } else {
-                    cases(st, facts, 0, fresh, plans, encoding != Encoding::Canonical)?
+                    Err(stopped) => split(st, facts, stopped, 0, fresh, plans, compact)?,
                 };
                 not_above(st, x, y, body)
             }
@@ -2228,7 +2252,7 @@ mod written {
 mod tests {
     use super::super::trees::prop;
     use super::written::*;
-    use super::{Atoms, Fact, Proof, Scope, c, mk, subtractions};
+    use super::{Atoms, Fact, Proof, Scope, c, mk, prove, subtractions};
 
     #[test]
     fn only_reachable_rows_take_indices() {
@@ -2343,6 +2367,38 @@ mod tests {
         assert!(names(st, proof, "Lin.tighten"));
         let goal = prop(st, &konst("False"));
         assert!(k.has_type(st, &locals, &proof, &goal));
+    }
+
+    /// A subtraction is split into its cases only where the proof needs one,
+    /// and a fact `b <= a` alone refutes the case where `a < b`.
+    #[test]
+    fn a_subtraction_is_split_only_where_the_proof_needs_its_cases() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let (a, b, d) = (var("a"), var("b"), var("d"));
+        let diff = apps(konst("Nat.sub"), [a.clone(), b.clone()]);
+        let mut l: Vec<_> = (["a", "b", "d"].iter())
+            .map(|x| (x.to_string(), prop(st, &nat_ty())))
+            .collect();
+        l.push(("small".into(), prop(st, &le(diff.clone(), d.clone()))));
+        l.push(("far".into(), prop(st, &le(d.clone(), nat(9)))));
+        let within = prop(st, &le(b.clone(), a.clone()));
+        let mut proof = |l: &[(String, c::LogicalTy)], goal: c::TmTree| {
+            let goal = id(st, &goal);
+            let proof = prove(&k, st, l, goal).unwrap();
+            assert!(k.has_type(st, l, &proof, &c::LogicalTy::Ty { r#type: goal }));
+            let uses = |name| names(st, proof, name);
+            (uses("Lin.split_sub"), uses("Lin.farkas"), uses("small"))
+        };
+        // a chain, and a sum, of facts that hold for any `a - b`
+        assert_eq!(proof(&l, le(diff.clone(), nat(9))), (false, false, true));
+        let more = add(diff.clone(), b.clone());
+        let most = add(nat(9), b.clone());
+        assert_eq!(proof(&l, le(more.clone(), most)), (false, true, true));
+        // these need the cases
+        assert_eq!(proof(&l, le(diff, a.clone())), (true, true, false));
+        l.push(("within".into(), within));
+        assert_eq!(proof(&l, le(more, a)), (true, true, false));
     }
 
     /// A term that uses each of its 200 levels twice has 400 nodes and

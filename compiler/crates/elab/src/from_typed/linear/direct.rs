@@ -3,11 +3,6 @@
 
 use super::*;
 
-/// Whether no fact would split the problem into cases.
-pub(super) fn unsplit(st: &Store, facts: &[Fact]) -> bool {
-    facts.iter().all(|f| matches!(f, Fact::Le(..))) && subtractions(st, facts).is_empty()
-}
-
 /// Search in premise order, remembering only how we first reached each
 /// endpoint. Even a strict edge may be used as a weak one. The reverse
 /// is never allowed. The number of premises is bounded by the solver.
