@@ -1096,8 +1096,8 @@
     "matching::first",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#f82220ec3c7751a146cbd713965b22c1c06503eac9b6f8c3f67eb96dd824ea6e",
-    "std::ops::impl#edcab743bc2f06d16f2f5c78fb989d3587c0bd9c8dcd029b89d0684542646141"
+    "std::slice::impl#2f32d88d29b87efa769c4058285553873299674c658e574767c125e809861d1b",
+    "std::ops::impl#bede77d231ef076b3eb69010a220ea51e77b3301bc3140a1ff1875ca128b31c3"
   ],
   "file": 34,
   "module": "matching",

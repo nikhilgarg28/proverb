@@ -33,7 +33,7 @@ structure LexError where
   deriving Repr, BEq, Inhabited
 
 def keywords : List (String × String) :=
-  [("as", "As"), ("break", "Break"), ("const", "Const"), ("continue", "Continue"),
+  [("as", "As"), ("asm", "Asm"), ("break", "Break"), ("const", "Const"), ("continue", "Continue"),
    ("else", "Else"), ("enum", "Enum"), ("exists", "Exists"), ("export", "Export"),
    ("extern", "Extern"), ("false", "False"), ("fn", "Fn"), ("for", "For"),
    ("forall", "Forall"), ("if", "If"), ("impl", "Impl"), ("import", "OldImport"),

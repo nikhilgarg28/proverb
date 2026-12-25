@@ -1,0 +1,41 @@
+error[P0010]: expected the architecture that the `asm` block is for, such as `x86_64`, found `{`
+ --> asm-blocks.prvb:2:9
+  |
+2 |     asm { nop(); }
+  |         ^ expected the architecture that the `asm` block is for, such as `x86_64`
+
+error[P0010]: expected the architecture that the `asm` block is for, such as `x86_64`, found `[`
+ --> asm-blocks.prvb:3:9
+  |
+3 |     asm [rax = x] { nop(); }
+  |         ^ expected the architecture that the `asm` block is for, such as `x86_64`
+
+error[P0010]: expected `=` and the value that the register starts with, found `]`
+ --> asm-blocks.prvb:6:20
+  |
+6 |     asm x86_64 [rax] { nop(); }
+  |                    ^ expected `=` and the value that the register starts with
+
+error[P0010]: expected `,` between the inputs of the `asm` block, found `rcx`
+ --> asm-blocks.prvb:7:24
+  |
+7 |     asm x86_64 [rax = x rcx = x] { nop(); }
+  |                        ^ `,` belongs here
+help: add `,`
+  |
+7 |     asm x86_64 [rax = x, rcx = x] { nop(); }
+
+error[P0010]: expected `{` and the instructions of the `asm` block, found `;`
+ --> asm-blocks.prvb:8:25
+  |
+8 |     asm x86_64 [rax = x];
+  |                         ^ expected `{`
+  |
+  = a body is always in braces, and a condition needs no parentheses: `if x > 0 { .. }`
+
+error[P0010]: expected the name of the function, found `asm`
+  --> asm-blocks.prvb:10:4
+   |
+10 | fn asm() {}
+   |    ^^^ expected the name of the function
+

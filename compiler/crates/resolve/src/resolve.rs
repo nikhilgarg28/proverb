@@ -3932,6 +3932,28 @@ impl<'w> R<'w> {
                     }
                 }
             }
+            Kind::AsmExpr => {
+                // The names in the braces are registers and instructions,
+                // which are not resolved yet. The inputs are ordinary code.
+                self.error(
+                    Diagnostic::new(
+                        codes::NOT_YET,
+                        "`asm` blocks are not supported yet",
+                        n.children().next().map_or(n.span(), |asm| asm.span()),
+                        "the compiler reads this block and cannot compile it yet",
+                    )
+                    .note("only its syntax has been checked"),
+                );
+                for input in n
+                    .child(Kind::AsmInputs)
+                    .into_iter()
+                    .flat_map(|l| l.children())
+                {
+                    for value in input.children().filter(|c| !c.is_token()) {
+                        self.walk(value);
+                    }
+                }
+            }
             Kind::StructExpr => {
                 for c in n.children() {
                     if c.kind() == Kind::PathExpr {

@@ -11,8 +11,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn low(xs: &[u8]) -> u64\n    needs(@(xs.ptr().addr() % 32 === 0))\n{\n    1\n}\nfn f(xs: &[u8]) -> u64 {\n    let at = asm x86_64 [rax = xs.ptr()] { rax.get() };\n    if at % 32 == 0 { return low(&xs); }\n    0\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

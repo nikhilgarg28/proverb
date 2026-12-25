@@ -923,7 +923,7 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
       seen := true
   return out
 
-def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "Block"]
+def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "AsmExpr", "Block"]
 
 /-- The struct, enum or union a type is, with its arguments. -/
 def adtOf (t : Ty) : B (Option (Adt × List Ty)) := do
@@ -2416,6 +2416,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       return .error
   | "TryExpr" => tryExpr n exp
   | "TryBlockExpr" => tryBlock n exp
+  -- name resolution reports the block as not supported yet
+  | "AsmExpr" => return .error
   | "RangeExpr" =>
     -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
     match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with

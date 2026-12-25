@@ -810,7 +810,19 @@ impl Gen {
                 });
                 format!("match {} {{ {} }}", g.cond(), arms.join(" "))
             }
-            11 => format!("{} {}", g.one(&["loop", "try"]), g.block()),
+            11 => match g.pick(3) {
+                0 => {
+                    let inputs = match g.pick(3) {
+                        0 => String::new(),
+                        _ => format!(
+                            " [{}]",
+                            g.list(3, |g| format!("rax = {}", g.expr())).join(", ")
+                        ),
+                    };
+                    format!("asm x86_64{inputs} {}", g.block())
+                }
+                _ => format!("{} {}", g.one(&["loop", "try"]), g.block()),
+            },
             12 => format!("for {} in {} {}", g.pat(), g.cond(), g.block()),
             13 => format!(
                 "using{} {}{} {}",

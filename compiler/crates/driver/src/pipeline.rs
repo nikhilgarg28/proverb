@@ -1292,7 +1292,7 @@ fn selected_source_key(
                 // Keep exact text of each selected declaration. Text outside
                 // the projection (including excluded sibling bodies) is irrelevant.
                 let text = item.text(text).as_bytes();
-                hash.update(&[item.kind() as u8]);
+                hash.update(&item.kind().tag());
                 hash.update(&(text.len() as u64).to_le_bytes());
                 hash.update(text);
             }
