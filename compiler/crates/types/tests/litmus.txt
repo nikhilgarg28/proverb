@@ -92,6 +92,9 @@ life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
+life-project/exclusive-static.reject.prvb: P0228
+life-project/part-outlives-lifetime.reject.prvb: P0234
+life-project/reference-by-hand.reject.prvb: P0204 P0204 P0204 P0204
 logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
@@ -279,6 +282,7 @@ perm-struct/logic-reference-receiver.reject.prvb: P0269
 perm-struct/phantom-runtime-field.reject.prvb: P0264
 perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
+static-read/static-written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
