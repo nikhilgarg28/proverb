@@ -1,0 +1,12 @@
+{
+  "question": "Is the length of a text or byte constant a constant expression?",
+  "spec": [
+    "const.eval.supplied"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: str = \"north\";\nconst MAGIC: [u8; 4] = b\"\\x7fELF\";\nconst WIDTH: usize = NAME.len();\nfn copy() -> [u8; MAGIC.len()] { MAGIC }\nfn width() -> (r: usize) gives(@(r === 5)) { WIDTH }\nfn main() {}\n"
+  }
+}

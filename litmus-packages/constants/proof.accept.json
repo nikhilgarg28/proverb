@@ -1,0 +1,13 @@
+{
+  "question": "May a constant be a proof, or hold one?",
+  "spec": [
+    "const.proof",
+    "types.class.literal"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct Header { kind: u32, len: u32 }\nconst HEADER_IS_8: @(size_of<Header>() == 8) = _;\n\n#[derive(Literal)]\nstruct NonZero { v: u32, ok: @(v != 0) }\nconst ONE: NonZero = NonZero { v: 1, ok: _ };\nfn part(n: u32) -> u32 { n / ONE.v }\nfn main() {}\n"
+  }
+}

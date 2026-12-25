@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant rejected that is defined by a default which is defined by the constant?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim {\n    const HOLDS: @(0 == 1) = Self::BASE;\n    const BASE: @(0 == 1);\n}\nstruct Unit {}\nimpl Claim for Unit { const BASE: @(0 == 1) = Self::HOLDS; }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

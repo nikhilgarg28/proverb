@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant of a type that owns memory rejected?",
+  "spec": [
+    "const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::boxed::Box;\n\nconst HEAD: Option<Box<u32>> = None;\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "is not `Literal`"
+  }
+}

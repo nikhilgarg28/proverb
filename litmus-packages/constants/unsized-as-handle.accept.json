@@ -1,0 +1,12 @@
+{
+  "question": "Does the name of a text constant form a `Static<str>` where one is expected?",
+  "spec": [
+    "const.unsized"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: str = \"north\";\nconst ALL: [Static<str>; 2] = [NAME, \"south\"];\nfn first() -> (r: usize) gives(@(r === 5)) { ALL[0].len() }\nfn main() {}\n"
+  }
+}

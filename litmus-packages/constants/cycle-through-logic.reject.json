@@ -1,0 +1,17 @@
+{
+  "question": "Is a constant rejected whose proof comes from a logic fn that names the constant?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "#[derive(Literal)]\nstruct NonZero { v: u32, ok: @(v != 0) }\nlogic fn bad() -> @(0 != 0) { ZERO.ok }\nconst ZERO: NonZero = NonZero { v: 0, ok: bad() };\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

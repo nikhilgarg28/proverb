@@ -1,0 +1,16 @@
+{
+  "question": "Is an expression with a const parameter rejected where a handle is expected?",
+  "spec": [
+    "types.static.form"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "fn size<const N: usize>() -> Static<usize> { N }\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "not a constant expression"
+  }
+}

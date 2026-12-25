@@ -1,0 +1,59 @@
+# How do constants behave?
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** RFC 0138; constants in contracts, functions, traits and text; const parameters on traits
+- **Rules:** `const.item`, `const.expr`, `const.eval`, `const.use`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `const.unsized`, `types.static.lend`, `types.param.const`, `types.arg.const`, `types.arg.const.hidden`, `gen.recursion`, `gen.compile.const`
+
+## Scope
+
+The owner asked on 2026-12-25 for a proposal on how constants should behave
+in modules, functions, traits and generic parameters, both run-time and
+logical, with the gaps of the compiler and a plan.
+[RFC 0138](../design/rfcs/0138-constants.md) is that proposal.
+
+## Decision
+
+| # | Question | Options | Answer |
+|---|---|---|---|
+| K1 | May an initializer use `if`? | (a) yes, but no `match`, loops or calls; (b) no | (a) |
+| K2 | When is a constant of a generic `impl` checked? | (a) once, for every value; (b) at each use | (a) |
+| K3 | May a type name a constant of a type parameter, `[u8; C::BLOCK]`? | (a) yes, alone, and built last; (b) no | (a) |
+| K4 | How is a function with a const parameter compiled? | (a) once for each value; (b) one body for all | (a) |
+| K5 | May a constant be a proof or hold one? | (a) yes; (b) no | (a) |
+| K6 | May a `Static<T>` be passed as it is where a `&T` is expected? | (a) yes; (b) no, it is written `&*x` | open, (a) recommended |
+| K7 | May an initializer use `len()` of a text, array or slice? | (a) yes; (b) no | open, (a) recommended |
+| K8 | Can a constant join texts, `concat!(ROOT, "/north")`? | (a) not now; (b) yes | open, (a) recommended |
+| K9 | May the type of a constant be `str` or `[T]`? | (a) yes, `const NAME: str = "north"`; (b) no, it is `Static<str>` | (a) |
+
+## Log
+
+### 2026-12-25, proposal
+
+The proposal put K1 to K5 to the owner, with (a) recommended for each. He
+answered "RFC is good, thanks. Let's also extend it with whatever we need to
+support const strs?" (09:09 UTC, thread "Design how consts should behave").
+That is read as (a) for all five. He was told so, and may still object.
+
+### 2026-12-25, text
+
+K6, K7 and K8 were put to him at once. He then asked why strings are special
+among constants. They are not, except that their type has no fixed size, and a
+constant's size is known from its value. That gave K9.
+
+### 2026-12-25, K9 decided
+
+Asked "Do you want `const NAME: str = "north"`?", the owner answered "If we
+can make it work, hell yeah!" (09:24 UTC). He was told that K6 to K8 go with
+(a) unless he objects.
+
+### 2026-12-25, first review
+
+A fresh review of the RFC found four serious holes, all fixed in the text. A
+constant could hold a proof taken from itself through a logic fn. A trait value
+type could have a part whose size only the running program knows, and a
+function called with such a type could not be compiled. And a function could
+call itself with one number after another, without end. The review also found
+that K1 reverses a decided example of RFC 0121,
+`litmus-packages/asm-code/cfg-if-in-a-constant.reject.json`. That example needs
+the owner's word before a build changes it.

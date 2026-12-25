@@ -1,0 +1,17 @@
+{
+  "question": "Is a text constant rejected without a mark where the parameter is `&T` for an unknown `T`?",
+  "spec": [
+    "types.static.lend",
+    "values.modes.call-site"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: Static<str> = \"north\";\nfn show<T>(x: &T) {}\nfn main() { show(NAME) }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "write `&NAME`"
+  }
+}

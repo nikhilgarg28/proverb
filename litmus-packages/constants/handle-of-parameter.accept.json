@@ -1,0 +1,15 @@
+{
+  "question": "Does a constant of a type parameter form a handle?",
+  "spec": [
+    "types.static.form"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Sensor { const LABEL: str; }\nstruct Wind {}\nimpl Sensor for Wind { const LABEL: str = \"wind\"; }\nfn label<S: Sensor>() -> Static<str> { S::LABEL }\nfn main() -> u32 { if label<Wind>().len() == 4 { 0 } else { 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

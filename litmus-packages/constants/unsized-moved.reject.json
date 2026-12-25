@@ -1,0 +1,16 @@
+{
+  "question": "Is a text constant rejected as the value of a variable?",
+  "spec": [
+    "const.unsized"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: str = \"north\";\nfn main() { let n = NAME; }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "`str` has no fixed size"
+  }
+}

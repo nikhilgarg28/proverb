@@ -8,6 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [A text constant has the type `str`, and a table without a count has the type `[T]`](a-text-constant-has-the-type-str.md) | 2026-12-25 09:24Z | `const.item`, `const.unsized`, `text.lit.bare` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -58,6 +59,7 @@ when it is out of date.
 | [A closure lists everything it uses; an entry is a mode and a local or a fungible type](closures-list-everything.md) | 2026-12-25 | fn.closure, fn.capture, syntax.expr | — |
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
+| [Constants follow one set of rules in modules, functions, impls and traits, and call no function](constants-follow-one-set-of-rules.md) | 2026-12-25 09:09Z | `const.item`, `const.expr`, `const.local`, `const.impl`, `const.trait`, `const.proof`, `types.arg.const`, `gen.compile.const` (proposed) | — |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
 | [PROVISIONAL (agent): new Core form `bind x := p` (core.check.bind) names a place's logical value as a defined variable, so a pattern can bind a proof field of an opened struct](core-bind-names-place-value.md) | 2026-12-17 23:59Z | Core `core.check.bind`; RFC 0080 slice 5 | D129 |
 | [PROVISIONAL (agent): Core functions with bodies may give logical results (core.check.logical-results no longer limited to bodiless fns), for RFC 0081 result tuples in std and user fns; RFC 0081 is a draft (PR #259)](core-bodies-may-give-logical-results.md) | 2026-12-18 00:09Z | Core `core.check.logical-results`; RFC 0081 | D130 |
@@ -259,7 +261,7 @@ when it is out of date.
 | [RFC 0050 accepted: no globs; unused imports warn](rfc-0050-no-glob-imports.md) | 2026-12-10 | ch16 | D47 |
 | [RFC 0051 module specs (`spec mod`/`impl mod`) accepted](rfc-0051-module-specs-accepted.md) | 2026-12-10 | ch51 | D48 |
 | [RFC 0052 static data accepted; macros: `macro fn`, `#[cfg_attr]`, derive only on types, wrap in place](rfc-0052-static-data-and-macro-forms.md) | 2026-12-10 | macros | D49 |
-| [RFC 0058 const generics: no `const fn`, no arithmetic in types, proofs see the computed value; exact IEEE in constants](rfc-0058-const-generics.md) | 2026-12-11 | ch58 | D54 |
+| [RFC 0058 const generics: no `const fn`, no arithmetic in types, proofs see the computed value; exact IEEE in constants](rfc-0058-const-generics.md) (superseded by [constants-follow-one-set-of-rules](constants-follow-one-set-of-rules.md)) | 2026-12-11 | ch58 | D54 |
 | [RFC 0061 (memory deeds) is superseded; there is no `PointsTo`](rfc-0061-superseded-no-points-to.md) | 2026-12-16 18:30Z | ch09 `mem.deeds` | D153 |
 | [RFC 0070 (declared propositions in the core) accepted](rfc-0070-accepted.md) | 2026-12-23 14:51Z | `logic.prop.or`, `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.match.proof` | — |
 | [RFC 0074 ledger accepted, with L2 (by-value union select moves the payload)](rfc-0074-ledger-accepted.md) | 2026-12-13 07:4xZ | Core | D76 |

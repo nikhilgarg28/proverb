@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant of an implementation rejected that is defined by itself at a larger type?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Claim { const HOLDS: @(0 == 1); }\nstruct Wrap<T> { v: T }\nimpl<T> Claim for Wrap<T> { const HOLDS: @(0 == 1) = <Wrap<Wrap<T>> as Claim>::HOLDS; }\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "needs its own value"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a text constant rejected behind `&mut`?",
+  "spec": [
+    "const.unsized"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const NAME: str = \"north\";\nfn change(who: &mut str) {}\nfn main() { change(&mut NAME) }\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be changed"
+  }
+}
