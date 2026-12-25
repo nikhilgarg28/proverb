@@ -3890,9 +3890,7 @@ fn fill_definitions(
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
                 let mut equation = false;
-                if let Ok(theorems) =
-                    fuel::equation(k.view(), st, &p.inductives, &name, shape, &functional)
-                {
+                if let Ok(theorems) = fuel::equation(k.view(), st, &name, shape, &functional) {
                     equation = true;
                     for t in theorems {
                         let d = proverb_core::proof_kernel::Definition {

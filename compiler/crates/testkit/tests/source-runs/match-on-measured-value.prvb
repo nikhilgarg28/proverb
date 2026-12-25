@@ -1,0 +1,148 @@
+//~ exit 42
+// A `match` on the value a measure is of: each arm has the bound of the
+// recursion, and the proofs about that value, at its constructor.
+
+use std::logical::List;
+
+logic fn size(xs: List<Nat>) -> Nat {
+    match xs { List::Nil => 0, List::Cons(_x, rest) => 1 + size(rest) }
+}
+
+logic fn smaller(x: Nat, rest: List<Nat>) -> @(size(rest) < size(List::Cons(x, rest))) {
+    prove!(size(List::Cons(x, rest)) === unfold!(size(List::Cons(x, rest))));
+    _
+}
+
+#[decreases(size(xs))]
+logic fn count(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => {
+            let less: @(size(rest) < size(List::Cons(x, rest))) = smaller(x, rest);
+            1 + count(rest)
+        }
+    }
+}
+
+// two lists, each match inside the other's arm
+#[decreases(size(xs) + size(ys))]
+logic fn zipped(xs: List<Nat>, ys: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, xr) => match ys {
+            List::Nil => 0,
+            List::Cons(y, yr) => {
+                let a = smaller(x, xr);
+                let b = smaller(y, yr);
+                x * y + zipped(xr, yr)
+            }
+        }
+    }
+}
+
+// a part of a part
+#[decreases(size(xs))]
+logic fn pairs(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => match rest {
+            List::Nil => 0,
+            List::Cons(y, more) => {
+                let a = smaller(y, more);
+                let b = smaller(x, List::Cons(y, more));
+                1 + pairs(more)
+            }
+        }
+    }
+}
+
+// not the whole body, and a proof about the matched value
+#[decreases(size(xs))]
+logic fn some(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
+    let n = size(xs);
+    n + match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => {
+            let again: @(1 <= size(List::Cons(x, rest))) = h;
+            let less = smaller(x, rest);
+            if decide!(1 <= size(rest)) { some(rest, _) } else { 7 }
+        }
+    }
+}
+
+logic fn count_step(x: Nat, rest: List<Nat>) -> @(count(List::Cons(x, rest)) === 1 + count(rest)) {
+    prove!(count(List::Cons(x, rest)) === unfold!(count(List::Cons(x, rest))));
+    _
+}
+
+logic fn size_step(x: Nat, rest: List<Nat>) -> @(size(List::Cons(x, rest)) === 1 + size(rest)) {
+    prove!(size(List::Cons(x, rest)) === unfold!(size(List::Cons(x, rest))));
+    _
+}
+
+// a lemma of each
+#[decreases(size(xs))]
+logic fn count_is_size(xs: List<Nat>) -> @(count(xs) === size(xs)) {
+    match xs {
+        List::Nil => {
+            prove!(count(List::Nil) === unfold!(count(List::Nil)));
+            prove!(size(List::Nil) === unfold!(size(List::Nil)));
+            _
+        },
+        List::Cons(x, rest) => {
+            let less = smaller(x, rest);
+            let ih = count_is_size(rest);
+            let a = count_step(x, rest);
+            let b = size_step(x, rest);
+            _
+        }
+    }
+}
+
+#[decreases(size(xs) + size(ys))]
+logic fn zipped_nil(xs: List<Nat>, ys: List<Nat>) -> @(0 <= zipped(xs, ys)) {
+    match xs {
+        List::Nil => _,
+        List::Cons(x, xr) => match ys {
+            List::Nil => _,
+            List::Cons(y, yr) => {
+                let a = smaller(x, xr);
+                let b = smaller(y, yr);
+                let ih = zipped_nil(xr, yr);
+                _
+            }
+        }
+    }
+}
+
+logic fn zipped_step(x: Nat, xr: List<Nat>, y: Nat, yr: List<Nat>)
+    -> @(zipped(List::Cons(x, xr), List::Cons(y, yr)) === x * y + zipped(xr, yr))
+{
+    prove!(zipped(List::Cons(x, xr), List::Cons(y, yr)) === unfold!(zipped(List::Cons(x, xr), List::Cons(y, yr))));
+    _
+}
+
+logic fn pairs_step(x: Nat, y: Nat, more: List<Nat>)
+    -> @(pairs(List::Cons(x, List::Cons(y, more))) === 1 + pairs(more))
+{
+    prove!(pairs(List::Cons(x, List::Cons(y, more))) === unfold!(pairs(List::Cons(x, List::Cons(y, more)))));
+    _
+}
+
+logic fn some_opened(xs: List<Nat>, h: @(1 <= size(xs))) -> @(some(xs, h) === unfold!(some(xs, h))) { _ }
+
+// the same without a measure
+logic fn first(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
+    let n = size(xs);
+    n + match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => {
+            let again: @(1 <= size(List::Cons(x, rest))) = h;
+            x
+        }
+    }
+}
+
+fn main() -> u32 {
+    42
+}
