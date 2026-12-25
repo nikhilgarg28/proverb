@@ -4479,6 +4479,14 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
+    /// Names what the judgements asked next are for, where they are kept
+    /// ([`CheckedLogicEnv::record`]).
+    pub(super) fn checking(&self, name: &str) {
+        if let Ok(env) = &*self.env.borrow() {
+            env.recording(name);
+        }
+    }
+
     /// This kernel, for the workers of a pass to each make their own copy
     /// of. Call it only after the global checks. Nothing can be admitted
     /// while it is held.

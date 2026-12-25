@@ -69,6 +69,8 @@ pub(super) struct Scope<'s> {
     /// the variable, the depth of `binders` there and the arm's
     /// constructor at that depth.
     refined: Vec<(t::LocalId, usize, c::TmTree)>,
+    /// In an arm that a measured fn's bound was carried into: the bound.
+    bound: Option<Bound>,
     /// In a logic fn's body: the fn, for structural recursion
     /// (`logic.fn.total.nested`).
     this: Option<This>,
@@ -408,6 +410,119 @@ impl This {
     }
 }
 
+/// The bound of a fn with a measure in an arm of a `match`
+/// (`logic.fn.total`): the measure as the arm reads the fn's binders, and
+/// that it is at most the measure at the binders themselves, which is what
+/// the recursion asks a call to be below.
+#[derive(Clone)]
+struct Bound {
+    /// How many binders `measure` stands under.
+    depth: usize,
+    measure: c::TmTree,
+    /// The binder of the proof, among the scope's.
+    proof: usize,
+}
+
+/// What a `match` on a variable of the logic carries into its arms
+/// (`logic.match.refine`), beside the value: the proofs whose propositions
+/// mention the variable, and the bound of a fn with a measure. Each arm
+/// takes them again, stated at its constructor. A `match` that is no proof
+/// keeps only those that an arm uses: it is the same term as one written
+/// where there are no such proofs.
+#[derive(Default)]
+struct Carried {
+    /// The proofs, binders of the fn, with their types.
+    proofs: Vec<(t::LocalId, c::TmTree)>,
+    /// What the bound says, and its proof where the `match` stands.
+    bound: Option<(c::TmTree, c::TmTree)>,
+    /// What the motive binds, outermost first: the value, then `proofs`.
+    /// Each a term where the `match` stands, closed by [`close_binders`].
+    binds: Vec<c::TmTree>,
+}
+
+impl Carried {
+    fn is_empty(&self) -> bool {
+        self.proofs.is_empty() && self.bound.is_none()
+    }
+
+    /// `t`, a term under the scope's `n` binders, under the motive's binders
+    /// so far, with each value they stand for replaced by its binder.
+    fn under(&self, t: &c::TmTree, n: u32) -> Option<c::TmTree> {
+        let last = self.binds.len() - 1;
+        let t = super::binding::bind(close_binders(t, n), &|u| {
+            let at = self.binds.iter().position(|b| b == u)?;
+            Some((last - at) as u32)
+        })?;
+        open_binders(&t, n, self.binds.len() as u32)
+    }
+
+    /// The same, or None where `t` mentions none of them.
+    fn changed(&self, t: &c::TmTree, n: u32) -> Option<c::TmTree> {
+        let moved = super::holes::shift(t, self.binds.len() as u32);
+        self.under(t, n).filter(|u| *u != moved)
+    }
+
+    /// The motive over a value of type `whole`, into `result`, which is
+    /// under the binders of the value and the proofs.
+    fn motive(&self, whole: &c::TmTree, result: c::TmTree) -> c::TmTree {
+        let mut body = result;
+        if let Some((says, _)) = &self.bound {
+            body = pi(says.clone(), super::holes::shift(&body, 1));
+        }
+        for (_, ty) in self.proofs.iter().rev() {
+            body = pi(ty.clone(), body);
+        }
+        c::TmTree::Lam {
+            domain: Box::new(whole.clone()),
+            body: Box::new(body),
+        }
+    }
+}
+
+/// `t` without the binder that stands under its `outer` outermost ones, each
+/// a `fun` or a `Π`. `None` where `t` uses it.
+fn without_binder(t: &c::TmTree, outer: usize) -> Option<c::TmTree> {
+    let (domain, body, lambda) = match t {
+        c::TmTree::Lam { domain, body } => (domain, body, true),
+        c::TmTree::Pi { domain, body } => (domain, body, false),
+        _ => return None,
+    };
+    if outer == 0 {
+        return super::holes::unshift(body, 1);
+    }
+    let (domain, body) = (domain.clone(), Box::new(without_binder(body, outer - 1)?));
+    Some(match lambda {
+        true => c::TmTree::Lam { domain, body },
+        false => c::TmTree::Pi { domain, body },
+    })
+}
+
+/// A minor premise of a `match` that carries proofs, without the `j`th of
+/// them. Its hypotheses, which stand after its `fields`, take them too.
+/// `None` where the arm uses it.
+fn without_carried(
+    minor: &c::TmTree,
+    fields: usize,
+    hypotheses: usize,
+    j: usize,
+) -> Option<c::TmTree> {
+    let c::TmTree::Lam { domain, body } = minor else {
+        return without_binder(minor, j);
+    };
+    let (domain, body) = match (fields, hypotheses) {
+        (0, 0) => return without_binder(minor, j),
+        (0, h) => (
+            Box::new(without_binder(domain, j)?),
+            without_carried(body, 0, h - 1, j)?,
+        ),
+        (f, h) => (domain.clone(), without_carried(body, f - 1, h, j)?),
+    };
+    Some(c::TmTree::Lam {
+        domain,
+        body: Box::new(body),
+    })
+}
+
 /// Whether de Bruijn index `i` occurs free in `t`.
 fn mentions(t: &c::TmTree, i: u32) -> bool {
     let hit = std::cell::Cell::new(false);
@@ -433,6 +548,15 @@ fn rebase(t: &c::TmTree, n: usize, vals: &[c::TmTree]) -> c::TmTree {
             }
         }
     })
+}
+
+/// The fn's own `n` binders, the outermost, under `depth` binders.
+fn fn_binders(n: usize, depth: usize) -> Vec<c::TmTree> {
+    (0..n)
+        .map(|j| c::TmTree::Bound {
+            i: (depth - 1 - j) as u32,
+        })
+        .collect()
 }
 
 /// A logical entry's type `ty`, a tree, put in the program's store `st`.
@@ -467,6 +591,7 @@ impl<'s> Scope<'s> {
             components: vec![],
             width_predecessor: None,
             refined: vec![],
+            bound: None,
             this: None,
             recursive: false,
             ih: vec![],
@@ -1532,8 +1657,33 @@ impl Types<'_> {
             }
             _ => None,
         };
-        let motive = match &general {
+        // A scrutinee that is a variable of the logic (`logic.match.refine`).
+        let refined = scrutinee_local.filter(|x| s.local_at(*x).is_some());
+        let shapes_tested = |a: &t::Arm| match &a.pat.kind {
+            t::PatKind::Variant { fields, .. } => fields.iter().any(tests_a_shape),
+            t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| tests_a_shape(p)),
+            _ => false,
+        };
+        // arms matched field by field are not refined, below
+        let carried = match refined {
+            Some(_) if general.is_none() && !arms.iter().any(shapes_tested) => {
+                self.carried(scrutinee, s)?
+            }
+            _ => Carried::default(),
+        };
+        let mut motive = match &general {
             Some((p, g)) => self.general_motive(e.node, &whole, *p, g, s)?,
+            None if !carried.is_empty() => {
+                let n = s.binders.len() as u32;
+                let result = match proves {
+                    true => carried.under(&result, n),
+                    false => Some(super::holes::shift(&result, carried.binds.len() as u32)),
+                };
+                let Some(result) = result else {
+                    return unsupported(e.node, "a proof by `match` of a proposition of this form");
+                };
+                carried.motive(&whole, result)
+            }
             None if proves => {
                 // the proposition at the scrutinee abstracted: each arm
                 // proves it at its constructor
@@ -1554,8 +1704,11 @@ impl Types<'_> {
                 body: Box::new(result.clone()),
             },
         };
-        // A scrutinee that is a variable of the logic (`logic.match.refine`).
-        let refined = scrutinee_local.filter(|x| s.local_at(*x).is_some());
+        // The binders of the fn that the motive takes.
+        let takes: Vec<t::LocalId> = match (&general, &s.this) {
+            (Some((_, g)), Some(this)) => g.iter().map(|&j| this.locals[j]).collect(),
+            _ => carried.proofs.iter().map(|(x, _)| *x).collect(),
+        };
         let mut minors = vec![];
         for (ctor, fields) in &adt.ctors {
             // The first arm that covers the constructor.
@@ -1581,12 +1734,7 @@ impl Types<'_> {
             // An arm whose fields have patterns of their own: the arms
             // that cover the constructor, matched on those fields in turn
             // (`logic.match`).
-            let nested = match &arm.pat.kind {
-                t::PatKind::Variant { fields: ps, .. } => ps.iter().any(tests_a_shape),
-                t::PatKind::Struct { fields: ps, .. } => ps.iter().any(|(_, p)| tests_a_shape(p)),
-                _ => false,
-            };
-            if nested {
+            if shapes_tested(arm) {
                 // the model of a local is refined where the arms can use it
                 // (a hole); arms matched field by field are not, as they
                 // were before such a scrutinee was refined at all
@@ -1688,9 +1836,10 @@ impl Types<'_> {
             };
             let mut ih_tys = vec![];
             let mut taken = vec![];
-            // what the arm proves, under the binders it takes
+            // what the arm proves, under the binders it takes, and the bound
             let mut general_goal = None;
-            if let Some((_, g)) = &general {
+            let mut bound = None;
+            if general.is_some() || !carried.is_empty() {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
                     if *ty == whole_decl {
@@ -1712,12 +1861,15 @@ impl Types<'_> {
                         })),
                 );
                 let mut ty = at(nf + recursive, value);
-                let locals = &s.this.as_ref().expect("in a logic fn").locals;
-                for &j in g {
+                let takes = takes.iter().map(|x| Some(*x));
+                for x in takes.chain(carried.bound.iter().map(|_| None)) {
                     let c::TmTree::Pi { domain, body } = ty else {
                         unreachable!("the motive takes each generalized binder");
                     };
-                    taken.push((locals[j], *domain));
+                    if x.is_none() {
+                        bound = Some(self.bound_in_arm(&domain, s, nf + recursive + taken.len()));
+                    }
+                    taken.push((x, *domain));
                     ty = *body;
                 }
                 general_goal = Some(ty);
@@ -1737,7 +1889,7 @@ impl Types<'_> {
             } else {
                 ih_tys = vec![result.clone(); recursive];
             }
-            all.extend(taken.iter().map(|(x, _)| Some(*x)));
+            all.extend(taken.iter().map(|(x, _)| *x));
             let base = s.binders.len();
             s.binders.extend(all.iter().copied());
             let ihs = s.ih.len();
@@ -1828,7 +1980,12 @@ impl Types<'_> {
             if let Some(x) = refined {
                 s.refined.push((x, s.binders.len(), ctor_at(0)));
             }
+            let outer_bound = s.bound.clone();
+            if bound.is_some() {
+                s.bound = bound;
+            }
             let body = arm_body(s);
+            s.bound = outer_bound;
             if refined.is_some() {
                 s.refined.pop();
             }
@@ -1859,12 +2016,27 @@ impl Types<'_> {
         // A generalized motive is applied to the parameters and proofs
         // where the match stands.
         let mut rest = vec![];
-        if let Some((_, g)) = &general {
-            let locals = s.this.as_ref().expect("in a logic fn").locals.clone();
-            for &j in g {
-                match s.local_at(locals[j]) {
-                    Some(v) => rest.push(v),
-                    None => return unsupported(e.node, "a parameter out of scope"),
+        for x in takes {
+            match s.local_at(x) {
+                Some(v) => rest.push(v),
+                None => return unsupported(e.node, "a parameter out of scope"),
+            }
+        }
+        let carries = !carried.is_empty();
+        rest.extend(carried.bound.map(|(_, proof)| proof));
+        if carries && !proves {
+            for j in (0..rest.len()).rev() {
+                let unused = minors
+                    .iter()
+                    .zip(&adt.ctors)
+                    .map(|(minor, (_, fields))| {
+                        let own = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                        without_carried(minor, fields.len(), own, j)
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if let (Some(without), Some(m)) = (unused, without_binder(&motive, j + 1)) {
+                    (minors, motive) = (without, m);
+                    rest.remove(j);
                 }
             }
         }
@@ -2012,6 +2184,72 @@ impl Types<'_> {
             value: Box::new(value),
             body: Box::new(body),
         })
+    }
+
+    /// What a `match` on `scrutinee`, a variable of the logic, carries into
+    /// its arms.
+    fn carried(&self, scrutinee: &t::Expr, s: &mut Scope) -> R<Carried> {
+        let value = self.term(scrutinee, s)?;
+        let Some(this) = &s.this else {
+            return Ok(Carried::default());
+        };
+        let own: Option<Vec<_>> = this.locals.iter().map(|x| s.local_at(*x)).collect();
+        let Some(own) = own else {
+            return Ok(Carried::default());
+        };
+        let depth = s.binders.len();
+        let n = depth as u32;
+        let mut out = Carried {
+            binds: vec![close_binders(&value, n)],
+            ..Carried::default()
+        };
+        for (j, x) in this.locals.iter().enumerate().skip(this.logical) {
+            let ty = rebase(&this.domains[j], j, &own);
+            if let Some(ty) = out.changed(&ty, n) {
+                out.proofs.push((*x, ty));
+                out.binds.push(close_binders(&own[j], n));
+            }
+        }
+        if let Some(measure) = &this.fuel {
+            let locals = this.locals.len();
+            let whole = rebase(measure, locals, &fn_binders(locals, depth));
+            let here = self.measure_here(measure, locals, s);
+            if let Some(at) = out.changed(&here, n) {
+                let whole_at = super::holes::shift(&whole, out.binds.len() as u32);
+                let proof = match &s.bound {
+                    Some(b) => c::TmTree::Bound {
+                        i: (depth - 1 - b.proof) as u32,
+                    },
+                    None => t_::apps(t_::c("Nat.le.refl", &[]), [whole]),
+                };
+                out.bound = Some((t_::nat_le(at, whole_at), proof));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The fn's measure as the scope reads the fn's binders: at what the
+    /// arms it stands in say they are, where the bound was carried there.
+    fn measure_here(&self, measure: &c::TmTree, n: usize, s: &Scope) -> c::TmTree {
+        let depth = s.binders.len();
+        match &s.bound {
+            Some(b) => super::holes::shift(&b.measure, (depth - b.depth) as u32),
+            None => rebase(measure, n, &fn_binders(n, depth)),
+        }
+    }
+
+    /// The bound an arm has from `says`, the type of its binder that takes
+    /// it, `before` binders into the arm.
+    fn bound_in_arm(&self, says: &c::TmTree, s: &Scope, before: usize) -> Bound {
+        let depth = s.binders.len() + before;
+        match super::trees::spine(says) {
+            Some((_, _, args)) if args.len() == 2 => Bound {
+                depth,
+                measure: args[0].clone(),
+                proof: depth,
+            },
+            _ => unreachable!("a bound is `_ <= _`"),
+        }
     }
 
     /// The motive of a `match` on parameter `p` of the fn being defined
@@ -9430,9 +9668,24 @@ impl Types<'_> {
             }
         }
         let vals = self.recursive_args(e, args, needs, own[..logical].to_vec(), s)?;
-        let smaller = t_::nat_lt(rebase(&measure, n, &vals), rebase(&measure, n, &own));
+        let at_call = rebase(&measure, n, &vals);
+        let here = self.measure_here(&measure, n, s);
+        let smaller = t_::nat_lt(at_call.clone(), here.clone());
         let callee = this_name(&s.this);
-        let proof = self.hole(e.node, smaller, &callee, s)?;
+        let mut proof = self.hole(e.node, smaller, &callee, s)?;
+        // below the measure as this arm reads it, so below the fn's own
+        if let Some(b) = &s.bound {
+            let depth = s.binders.len();
+            let at_most = c::TmTree::Bound {
+                i: (depth - 1 - b.proof) as u32,
+            };
+            let whole = rebase(&measure, n, &fn_binders(n, depth));
+            let next = t_::app(t_::c("Nat.succ", &[]), at_call);
+            proof = t_::apps(
+                t_::c("Nat.le_trans", &[]),
+                [next, here, whole, proof, at_most],
+            );
+        }
         Ok(t_::apps(rec, vals.into_iter().chain([proof])))
     }
 
