@@ -2,6 +2,7 @@
 //! with. A form with no short spelling is `..`, and a value that the program
 //! does not name is `_`.
 
+use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 
@@ -17,6 +18,10 @@ enum Tight {
     Or,
     And,
     Compare,
+    BitOr,
+    BitXor,
+    BitAnd,
+    Shift,
     Sum,
     Product,
     Not,
@@ -116,6 +121,8 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     fn chain(&mut self, a: Tm, op: &str, b: Tm, tight: Tight) -> (String, Tight) {
         let next = match tight {
             Tight::Or | Tight::And => tight,
+            Tight::BitOr | Tight::BitXor | Tight::BitAnd => tight,
+            Tight::Shift => Tight::Sum,
             Tight::Sum => Tight::Product,
             _ => Tight::Not,
         };
@@ -123,7 +130,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     }
 
     fn compare(&mut self, a: Tm, op: &str, b: Tm) -> (String, Tight) {
-        let text = self.infix((a, Tight::Sum), op, (b, Tight::Sum));
+        let text = self.infix((a, Tight::BitOr), op, (b, Tight::BitOr));
         (text, Tight::Compare)
     }
 
@@ -239,30 +246,40 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             return said;
         }
         if let Some((name, _, args)) = spine(self.logic.st, t) {
+            if let (Some((op, tight)), &[a, b]) = (operator(name), args.as_slice()) {
+                return self.chain(a, op, b, tight);
+            }
             match (name, args.as_slice()) {
                 ("Nat.le" | "Int.le", &[a, b]) => return self.at_most(a, b),
                 ("Int.lt" | "Nat.lt", &[a, b]) => return self.compare(a, "<", b),
                 ("Or", &[a, b]) => return self.chain(a, "||", b, Tight::Or),
-                ("Nat.add" | "Int.add", &[a, b]) => {
-                    return self.chain(a, "+", b, Tight::Sum);
-                }
-                ("Nat.sub" | "Int.sub", &[a, b]) => {
-                    return self.chain(a, "-", b, Tight::Sum);
-                }
-                ("Nat.mul" | "Int.mul", &[a, b]) => {
-                    return self.chain(a, "*", b, Tight::Product);
-                }
-                ("Nat.div", &[a, b]) => {
-                    return self.chain(a, "/", b, Tight::Product);
-                }
-                ("Nat.mod", &[a, b]) => {
-                    return self.chain(a, "%", b, Tight::Product);
-                }
                 ("Nat.succ", &[n]) => {
                     let one = mk::nat(self.logic.st, 1);
                     return self.chain(n, "+", one, Tight::Sum);
                 }
-                ("Int.ofNat", &[n]) => return self.written(n),
+                ("Int.neg", &[a]) => {
+                    return (format!("-{}", self.at(a, Tight::Whole)), Tight::Not);
+                }
+                // `-3` is `Int.negSucc 2`
+                ("Int.negSucc", &[n]) => {
+                    let literal = match self.logic.form(n) {
+                        Form::Number(n) => self.logic.st.name(n).parse::<BigUint>().ok(),
+                        _ => None,
+                    };
+                    let less = match literal {
+                        Some(n) => (n + 1u32).to_string(),
+                        None => format!("({} + 1)", self.at(n, Tight::Sum)),
+                    };
+                    return (format!("-{less}"), Tight::Not);
+                }
+                ("Int.lnot", &[a]) => return self.not(a),
+                ("Int.fdivNat", &[a, b]) => {
+                    if let Some([n]) = args_of(self.logic.st, b, "pow2") {
+                        return self.chain(a, ">>", n, Tight::Shift);
+                    }
+                }
+                // a number is written the same way as either type
+                ("Int.ofNat", &[n]) | ("Int.toNat", &[n, _]) => return self.written(n),
                 ("List.get", &[_, list, i, _]) => {
                     let (list, i) = (self.at(list, Tight::Whole), self.term(i));
                     return (format!("{list}[{i}]"), Tight::Whole);
@@ -318,6 +335,22 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         }
         self.unwritten()
     }
+}
+
+/// The operator that the definition `name` of the prelude is written as.
+fn operator(name: &str) -> Option<(&'static str, Tight)> {
+    Some(match name {
+        "Nat.add" | "Int.add" => ("+", Tight::Sum),
+        // `Int.subNatNat` is `-` of two `Nat`s
+        "Nat.sub" | "Int.sub" | "Int.subNatNat" => ("-", Tight::Sum),
+        "Nat.mul" | "Int.mul" => ("*", Tight::Product),
+        "Nat.div" | "Int.tdiv" => ("/", Tight::Product),
+        "Nat.mod" | "Int.tmod" => ("%", Tight::Product),
+        "Nat.land" | "Int.land" => ("&", Tight::BitAnd),
+        "Nat.lor" | "Int.lor" => ("|", Tight::BitOr),
+        "Nat.xor" | "Int.xor" => ("^", Tight::BitXor),
+        _ => return None,
+    })
 }
 
 /// The name of a constant as the program writes it: the last part of its
