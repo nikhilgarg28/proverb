@@ -1,3 +1,4 @@
+//~ exit 42
 // `dec` says what its flag means as `q ==> ..` and `!q ==> ..`, and `same`
 // gives the flag back under another name. The branch on that name then knows
 // `q`, written `false === q` or `true === q` in the facts.
