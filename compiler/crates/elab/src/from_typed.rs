@@ -11936,7 +11936,11 @@ impl<'a> Body<'a> {
                         self.kept.remove(local);
                     }
                 } else {
-                    self.fact(x, e, Some(*written))?;
+                    // a `let mut` states its template for its uses
+                    let restated = self.locals[local.0 as usize].mutable || *written != e.ty;
+                    if restated || !self.name_held_proof(&x, e)? {
+                        self.fact(x, e, Some(*written))?;
+                    }
                     self.declared_by_proof(*local)?;
                     self.keep(*local);
                 }
@@ -15279,6 +15283,29 @@ impl<'a> Body<'a> {
             self.let_fact(x, &prop, &value);
         }
         Ok(())
+    }
+
+    /// Binds `x` to `e`, a proof held by name or that proof applied to
+    /// arguments, whose written proposition reads places. The proof is
+    /// about the values those places had when it was made
+    /// (`logic.version`), and the proposition read here would be about the
+    /// values they have now, so the checker says what it proves. False,
+    /// with nothing bound, for any other proof.
+    fn name_held_proof(&mut self, x: &str, e: &t::Expr) -> R<bool> {
+        let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
+            return Ok(false);
+        };
+        if !of_named_proof(e)
+            || matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+            || !reads_now(&self.stated_prop(*p)?)
+        {
+            return Ok(false);
+        }
+        let value = self.logic_term(e)?;
+        let prop = c::TmTree::Hole { id: self.next_id };
+        self.next_id += 1;
+        self.let_fact(x.to_string(), &prop, &value);
+        Ok(true)
     }
 
     /// The type of the run-time value of the call `e`, as the call names its
@@ -18948,6 +18975,14 @@ fn named_in(st: &mut Store, ty: c::Ty) -> (c::Ty, BTreeSet<String>) {
         t
     });
     (ty, named.into_inner())
+}
+
+/// Whether `e` is a proof's name, or that proof applied to arguments.
+fn of_named_proof(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::ApplyProof { proof, .. } => of_named_proof(proof),
+        _ => logic::named_local(e).is_some(),
+    }
 }
 
 /// Whether a term reads a current value (`Now`).

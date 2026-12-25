@@ -4343,8 +4343,16 @@ impl Types<'_> {
             };
             // `_` for a premise: a hole for the premise at the arguments
             // before it, which the statement's own domain states
-            // (`logic.prop.forall`, `logic.hole`)
+            // (`logic.prop.forall`, `logic.hole`). A premise that reads a
+            // place is read from the proof by the fill pass: the proof is
+            // about the value the place had when it was made
+            // (`logic.version`), and the statement read here about its
+            // value now.
             let mut t = match &a.kind {
+                t::ExprKind::Hole if s.holes.is_none() && super::reads_now(&domain) => {
+                    let id = self.fresh_hole(a.node, "", s)?;
+                    self.hole_at(id, a.node, s)?
+                }
                 t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
                 _ => {
                     // a proof written as a function proves the premise
@@ -7371,6 +7379,7 @@ impl Types<'_> {
             _ => None,
         };
         s.goal = annotation.clone();
+        let inferred = annotation.is_none() && matches!(self.d.ty(e.ty), t::Ty::Proof(_));
         let mut value = self.term(e, s)?;
         let ty = match (annotation, self.d.ty(e.ty)) {
             (Some(goal), _) => {
@@ -7395,10 +7404,16 @@ impl Types<'_> {
             let v = evaluated(&value, s);
             s.let_values.push((s.binders.len(), v));
         }
+        // What a name without a written type proves is what its value proves.
+        let known = s.inferred.len();
+        if inferred {
+            s.inferred.push((*local, s.binders.len(), ty.clone()));
+        }
         let body = s.under(Some(*local), |s| {
             s.deciding = deciding;
             self.logic_stmts(rest, tail, expect.as_ref(), s)
         });
+        s.inferred.truncate(known);
         if defines {
             s.let_values.pop();
         }
