@@ -71,7 +71,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                             && super::parameters::fits(checked, call, *pos, c)
                             && !takes_closure(&checked.sigs, target, *pos)
                     });
-                literals.push((c, stored));
+                literals.push((c, stored.then_some(Some(target.name.as_str()))));
             }
         }
         let owner = tree.node(f.node);
@@ -100,7 +100,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                     );
                 }
                 if !literals.iter().any(|(lit, _)| lit.index() == i) {
-                    literals.push((n, false));
+                    literals.push((n, None));
                 }
             }
             if n.kind() == K::LetStmt
@@ -112,7 +112,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                 let stored = super::parameters::has_loans(c)
                     && super::local::sites(resolved, checked, f, body, n)
                         .is_some_and(|s| s.escapes);
-                literals.push((c, stored));
+                literals.push((c, stored.then_some(None)));
             }
         }
         literals.sort_by_key(|(n, _)| n.index());
@@ -123,12 +123,13 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
     diags
 }
 
+/// `stored` tells of a closure that is kept, and by which function.
 fn diagnose(
     r: &Resolved,
     file: FileId,
     body: &Body,
     literal: Node<'_>,
-    stored: bool,
+    stored: Option<Option<&str>>,
 ) -> Option<Diagnostic> {
     let source = r.world.file(file);
     let tree = &source.parsed.tree;
@@ -208,13 +209,28 @@ fn diagnose(
         Ok(entries) => entries,
     };
     for entry in entries {
-        if stored && matches!(entry.mode, Mode::Shared | Mode::Exclusive) {
+        if let Some(keeper) = stored
+            && matches!(entry.mode, Mode::Shared | Mode::Exclusive)
+        {
+            let msg = match keeper {
+                Some(name) => format!("`{name}` keeps this closure, so it cannot borrow"),
+                None => "this closure is stored, so it cannot borrow".to_owned(),
+            };
+            let name = tree.node(entry.token).text(src);
+            let (lend, capture, open) = if entry.mode == Mode::Exclusive {
+                ("lend_mut", "mut handle", "&mut handle.deref_mut()")
+            } else {
+                ("lend", "handle", "&handle.deref()")
+            };
+            let help = format!(
+                "lend `{name}` while the closure is in use, with `using {name}.{lend}() as handle {{ .. }}`. Capture `[{capture}]`, and begin the body with `let {name} = {open};`."
+            );
             return error(
                 codes::BORROW_AS_VALUE,
                 entry.token,
-                "this callback cannot keep a borrowed capture of",
-                "this loan cannot become a field",
-                "Use an owned capture or pass the literal to a closure-typed parameter for an immediate call.",
+                &msg,
+                "a borrow cannot be stored",
+                &help,
             );
         }
         if !matches!(entry.mode, Mode::Owned | Mode::Shared) {

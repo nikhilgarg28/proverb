@@ -350,6 +350,7 @@ impl GrowthSession {
 
 /// A direct or dispatched call, or a function address that asks for
 /// an instance even if the resulting pointer is never invoked.
+#[derive(Debug)]
 pub enum InstanceUse<'a> {
     Call(&'a Target),
     Address(&'a str, &'a [Ty]),
