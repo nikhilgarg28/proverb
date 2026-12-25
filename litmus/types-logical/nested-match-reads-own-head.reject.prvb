@@ -1,6 +1,8 @@
 //~ question: Is a recursive call under a match on a second parameter read with the first parameter's outer head?
 //~ spec: logic.fn.total.nested, logic.unfold.application
 
+use std::proof::Goal;
+
 #[derive(Logical)]
 enum L { Nil, Cons(Nat, L) }
 
@@ -16,11 +18,7 @@ logic fn f(a: L, b: L) -> Nat {
 
 // 1 + (1 + 0) would read the tail with the outer head
 logic fn two() -> @(f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil))) === 2) {
-    rewrite f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil)))
-        => unfold!(f(L::Cons(1, L::Cons(2, L::Nil)), L::Cons(0, L::Cons(0, L::Nil))));
-    rewrite f(L::Cons(2, L::Nil), L::Cons(0, L::Nil)) => unfold!(f(L::Cons(2, L::Nil), L::Cons(0, L::Nil)));
-    rewrite f(L::Nil, L::Nil) => unfold!(f(L::Nil, L::Nil));
-    _ //~ error[P0312]: no fact in scope proves what this needs
+    prove!(_) by |g: Goal| g.search(names!(f)) //~ error[P0312]: the strategy found no proof
 }
 
 fn main() {}

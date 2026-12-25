@@ -115,6 +115,15 @@ pub fn elaboration(
     }
 }
 
+/// The proof written for a range does not prove its bounds.
+fn range_proof() -> Failure {
+    Failure::new(
+        312,
+        "this term does not prove the range is in bounds",
+        "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
+    )
+}
+
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
@@ -189,19 +198,30 @@ pub fn rejection<'a>(
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
     }
-    if let Some(Cause::MissingBounds(id)) = &e.cause
+    // A range's bounds are a fact stated before the range itself, so its
+    // proof is a hole of that fact, or is refused as that fact's.
+    if let Some(Cause::MissingBounds(id) | Cause::Hole(id)) = &e.cause
         && let Some(node) = f.origins.bounds.get(id)
     {
         let at = tree.node(node.0);
         let access = at.text(text);
-        let d = Diagnostic::new(
+        let mut d = Diagnostic::new(
             crate::codes::PROOF_NOT_FOUND,
             format!("cannot prove that `{access}` is in bounds"),
             at.span(),
             "a bounds proof is needed here",
-        )
-        .help(failure.help);
+        );
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        let d = d.help(failure.help);
         return Ok((f.file, d));
+    }
+    if matches!(e.cause, Some(Cause::BindingType))
+        && let Some(range) = f.origins.node_at(&e.path)
+        && f.origins.ranges.contains(&range)
+    {
+        return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
     // a written proof returned along the rewrites in force that does not
     // prove the result: the return's failure, as without them
@@ -369,11 +389,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this term does not prove the index is in bounds",
             "For `xs[i]`, pass a proof of `i < xs.len()` at this access.",
         ),
-        Some(Cause::RangeProof) => Failure::new(
-            312,
-            "this term does not prove the range is in bounds",
-            "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
-        ),
+        Some(Cause::RangeProof) => range_proof(),
         Some(Cause::FieldIndex(info)) => {
             let proverb_core::chapter13::error::FieldIndex {
                 field,
@@ -461,35 +477,80 @@ fn compiler_bug(e: &CoreError) -> Failure {
     )
 }
 
-pub fn growth(
-    growth: proverb_core::generics::chapter13::Growth<'_>,
+/// A program that needs a function at a type that nests too deep
+/// (`gen.recursion`), at the call that asks for it, or at the nearest one
+/// before it that the program wrote.
+pub fn too_deep(
+    found: &proverb_core::generics::instances::TooDeep,
     origins: &[FnOrigins],
     resolved: &proverb_resolve::Resolved,
 ) -> Result<(u32, Diagnostic), Failure> {
-    let message = format!(
-        "recursive calls can grow the type argument for `{}` without bound",
-        growth.parameter
-    );
+    use proverb_core::generics::instances::{Limit, NESTING, Needs, Step};
+    let last = |name: &str| name.rsplit("::").next().unwrap_or(name).to_string();
+    let at = |name: &str, types: &[String]| match types {
+        [] => format!("`{}`", last(name)),
+        types => format!("`{}<{}>`", last(name), types.join(", ")),
+    };
+    let nests = format!("nests more than {NESTING} deep");
+    let message = match (found.limit, found.steps.first().map(|s| &s.needs)) {
+        (Limit::Nesting, Some(Needs::Function { name, .. })) => {
+            format!("this needs `{}` at a type that {nests}", last(name))
+        }
+        (Limit::Nesting, Some(Needs::Drop { name, .. })) => {
+            format!("this ends a `{}` whose type {nests}", last(name))
+        }
+        (Limit::Nesting, Some(Needs::Members)) => {
+            format!("this needs the members of a type that {nests}")
+        }
+        (Limit::Nesting, None) => {
+            format!(
+                "`{}` is needed at a type that {nests}",
+                last(&found.function)
+            )
+        }
+        (Limit::Instances, _) => {
+            format!("`{}` is needed at a million types", last(&found.function))
+        }
+    };
     let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
-    if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
-        let node = origin.origins.value_at(&growth.path).unwrap_or(origin.decl);
-        let span = resolved.world.files[origin.file as usize]
-            .parsed
-            .tree
-            .node(node.0)
-            .span();
-        let d = Diagnostic::new(
-            crate::codes::GROWING_RECURSION,
+    let place = found.steps.iter().enumerate().find_map(|(i, step)| {
+        let origin = origins.iter().find(|o| o.name == step.function)?;
+        Some((i, step, origin))
+    });
+    let Some((i, step, origin)) = place else {
+        return Err(Failure::new(
+            crate::codes::GROWING_RECURSION.0,
             message,
-            span,
-            "this call grows the type on a recursive path",
-        )
-        .help(help);
-        return Ok((origin.file, d));
-    }
-    Err(Failure::new(
-        crate::codes::GROWING_RECURSION.0,
-        message,
-        help,
-    ))
+            help,
+        ));
+    };
+    // The same need in the steps before this one shows how the type grows.
+    let named = |s: &Step| match &s.needs {
+        Needs::Function { name, types } => Some(("needs", name.clone(), at(name, types))),
+        Needs::Drop { name, types } => {
+            Some(("ends", name.clone(), format!("a {}", at(name, types))))
+        }
+        Needs::Members => None,
+    };
+    let (does, name) = named(step).map_or(("", None), |(does, name, _)| (does, Some(name)));
+    let before = found.steps[i..].iter();
+    let before = before.filter(|s| s.function == step.function && s.path == step.path);
+    let before = before.filter_map(named);
+    let before = before.filter(|(_, n, _)| Some(n) == name.as_ref());
+    let mut before: Vec<String> = before.map(|(_, _, at)| at).collect();
+    before.reverse();
+    before.dedup();
+    let label = match before.as_slice() {
+        [first, second, _, ..] => format!("this {does} {first}, then {second}, and so on"),
+        [.., one] => format!("this {does} {one}"),
+        [] => "the type's members are passed along here".to_string(),
+    };
+    let node = origin.origins.value_at(&step.path).unwrap_or(origin.decl);
+    let span = resolved.world.files[origin.file as usize]
+        .parsed
+        .tree
+        .node(node.0)
+        .span();
+    let d = Diagnostic::new(crate::codes::GROWING_RECURSION, message, span, label).help(help);
+    Ok((origin.file, d))
 }

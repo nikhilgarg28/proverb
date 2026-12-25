@@ -1,8 +1,9 @@
 # A Corp names the owner of each value it stores
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** the build that adds `owns` to `trait Corp`
+- **Status:** closed
+- **Closed by:** the owner accepted RFC 0118 on 2026-12-25 (PR #623)
+- **Blocks:** nothing
 - **Rules:** `corp.owns`, `corp.trait`
 
 ## Question
@@ -40,10 +41,17 @@ Recommendation: accept.
 | | Question | Answer |
 |---|---|---|
 | O1 | Which rule stops a program's own Corp from losing a linear value | The Corp says who owns each value. Owner, 2026-12-24 05:31Z |
-| O2 | Accept the laws in their final form, with the limit for shared places | Open |
+| O2 | Accept the laws in their final form, with the limit for shared places | Yes. Owner, 2026-12-25 06:57Z |
 
 ## Log
 
 ### 2026-12-24, project thread "Build arenas in std"
 O1 was chosen on a decision card. The laws were then proved in the Lean model and
 tried on std in a prototype, and a separate session reviewed the RFC.
+
+### 2026-12-25, project thread "Build arenas in std"
+Before deciding, the owner asked how a lock could hold a value that must be
+ended. A trial in the Lean model relaxed the condition of a store, and nothing
+was lost there either:
+[shared-places-hold-values-that-must-be-ended](shared-places-hold-values-that-must-be-ended.md).
+The owner then accepted the RFC.
