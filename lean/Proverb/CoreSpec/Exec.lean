@@ -338,7 +338,7 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
-def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -352,8 +352,36 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
     | .owned (.tuple [] ..) => true
     | _ => false
   let byVal := sig.params.all (·.2.1 == Mode.val)
+  let ps : List (Mode × CTy Tm LT) := sig.params.map (fun (_, m, t) => (m, t))
+  -- A load, take or store through a Corp's Share (`corp.trait`) takes the
+  -- Share by value after its run-time parameters and gives it back with
+  -- its result: Phantom parameters and results, which erase. Its other
+  -- type parameters (the Corp and its stake type) have no run-time part.
+  let target : Option String := match ps.head? with
+    | some (Mode.val, CTy.ptr (CTy.param a)) => if sig.typeParams.any (·.name == a) then some a else none
+    | _ => none
+  let runtime := if op == .store then 1 + 1 else 1
+  let sharesOk := ps.length ≥ runtime && (ps.drop runtime).all fun (m, t) => m == Mode.val && phantom t
+  let viaShare : Option Bool := match op, target with
+    | .store, some T =>
+      some (sharesOk && (match ps[1]? with | some (Mode.val, v) => isParam T v | _ => false) &&
+        (match sig.ret with | .owned r => unit sig.ret || phantom r | _ => false))
+    | .load, some T | .take, some T =>
+      some (sharesOk && match sig.ret with
+        | .owned r => isParam T r || (match r with
+            | .tuple (v :: rest) [] => rest.length ≥ 1 && isParam T v && rest.all phantom
+            | _ => false)
+        | _ => false)
+    | _, _ => none
+  -- A fresh block is its pointer: the rest of the tuple is logical or has
+  -- no run-time part.
+  let block : CTy Tm LT → Bool
+    | .tuple ts _ =>
+      ts.any (· matches .ptr _) && (ts.filter fun t => !phantom t).length == 1
+    | _ => false
   !sig.erased && !sig.cAbi &&
-  match op, sig.typeParams.map (·.name), sig.params.map (fun (_, m, t) => (m, t)) with
+  if let some ok := viaShare then ok else
+  match op, sig.typeParams.map (·.name), ps with
   | .load, [T], [(Mode.val, p)] | .take, [T], [(Mode.val, p)] =>
     ptr T p && (match sig.ret with | .owned r => isParam T r | _ => false)
   | .store, [T], [(Mode.val, p), (Mode.val, v)] => ptr T p && isParam T v && unit sig.ret
@@ -361,18 +389,35 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) : Bool :=
     byVal && ptr T s.2 && ptr T d.2 && usize n.2 && unit sig.ret
   | .writeBytes, [T], [d, b, n] =>
     byVal && ptr T d.2 && b.2 == .int 8 false false && usize n.2 && unit sig.ret
-  | .via, [T, P], [(Mode.val, p), (Mode.shr, c)] =>
-    ptr T p && isParam P c && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
-  | .viaMut, [T, P], [(Mode.val, p), (Mode.mut, c)] =>
-    ptr T p && isParam P c && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .reserveSystem, [], [(.val, n), (.val, a)] =>
+    usize n && n == a && (match sig.ret with
+      | .owned (.named _ [data] _ _) => block data
+      | _ => false)
+  | .returnSystem, [], [(.val, _), (.val, f)] => unit sig.ret && phantom f
+  | .enterInline, _, [(.mut, _)] => match sig.ret with
+    | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
+    | _ => false
+  | .leaveInline, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
+  | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
+  | .ptrCast, [T, U], [(.val, p)] =>
+    ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
+  -- An offset and a borrow take the claim that justifies them by loan. It
+  -- has no run-time part, and neither have the other type parameters.
+  | .offset, T :: _, [(.val, p), (.shr, claim), (.val, i)] =>
+    ptr T p && phantom claim && usize i && (match sig.ret with | .owned q => ptr T q | _ => false)
+  | .via, T :: _, [(.val, p), (.shr, claim)] =>
+    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
+    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
-def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false) :
+    Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig else
+  if let .mem op := i then memOpOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then
@@ -464,8 +509,6 @@ def tmClosed (S : State Tm LT) (t : Tm) : Bool := (openNames S).all fun x => !K.
 
 /-- `ClosedArgs`. -/
 def closedArgs (S : State Tm LT) (fs : FnSig Tm LT) (f : Target Tm LT) : Chk Unit := do
-  need (lensGiven K.indexLen ((fs.generic.map Prod.fst).zip f.indices) fs.lens)
-    (err "core.check.call" "the length is not a literal or a parameter")
   need ((fs.typeParams.zip f.types).all fun e => !fs.closed.contains e.1.name || tyClosed K S e.2)
     (err "core.any.witness" "the type argument for a Closed parameter is not closed")
   need ((fs.generic.zip f.indices).all fun e => !fs.closed.contains e.1.1 || tmClosed K S e.2)
@@ -481,6 +524,8 @@ def closedGives (S : State Tm LT) (closed : List String) (args : List (LArg Tm L
 def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
     (generic : List (String × LT)) (f : Target Tm LT) : Chk (Inst Tm LT) := do
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
+  need (kindsMatch typeParams f.types)
+    (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
   need (O.memberBounds f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
@@ -675,6 +720,11 @@ def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × St
     let T ← constTy c
     need (!T.unsized) (err "core.ctx.unsized" "an unsized constant is not an operand")
     pure (T, K.const c, S)
+  | .param n => do
+    let T : CTy Tm LT := .int D.usize false true
+    need (O.hasType S.logic (K.constParam n) (K.snap T))
+      (err "core.check.const" s!"{n} is not a const parameter in scope")
+    pure (T, K.constParam n, S)
   | .fnAddr g types idx es => do
     let some sig := D.sig (.fn g) es | throw (err "core.check.fn-address" s!"no function {g}")
     need (!sig.erased) (err "fn.erase.signature" "an erased function has no address")
@@ -1196,14 +1246,15 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (.array U (.lit os.length), K.array U ts, S1)
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
-    need (O.copy T || n == 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
-    pure (.array T (.lit n), K.repeated T t n, S1)
+    need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
+    pure (.array T n, K.repeated T t n, S1)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
     let sized := match T with
       | .array _ (.lit n) => decide (n < 2^D.usize)
-      | .array _ (.word _ w) => w == D.usize
+      -- a const parameter is a `usize`
+      | .array _ (.param _) => true
       | _ => false
     need (T.unsized || sized) (err "core.check.len" "not a slice, array of known size or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")

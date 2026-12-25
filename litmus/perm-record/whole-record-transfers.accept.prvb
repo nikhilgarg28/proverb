@@ -48,12 +48,18 @@ struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
     evidence: @(count === 42),
 }
 
-impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
-    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
+impl<R: ?Discard + Charter, key: Asset<R>> CapturedRight<R, key> {
+    logic fn equal(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
         let first = value.evidence;
         let second = other.evidence;
 
         _
+    }
+}
+
+impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
+    fn same(value: &Self, other: &Self) -> @(snap!(value) === snap!(other)) {
+        Self::equal(snap!(value), snap!(other))
     }
 }
 
@@ -72,8 +78,8 @@ fn main() -> u32 {
     let (owned, second) = Share::split(Piece::empty(), Piece::empty(), owned);
     let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
     let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
-    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
-    let repeated = CapturedRight::same(snap!(value), snap!(value));
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(&value, &other);
+    let repeated = CapturedRight::same(&value, &value);
     let carried # {returned: carried_right} = return_from_branch<Piece, key>(42, true) #{owned: other};
     let answer = drain_in_branches<Piece, key>(carried, true) #{owned: carried_right};
     drain_on_exit<Piece, key>() #{owned: value};

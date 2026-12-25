@@ -1,0 +1,38 @@
+//~ question: Do two values of a Fungible type held at once have equal snapshots, for a logical type and a Phantom one?
+//~ spec: perm.fungible.held
+//~ rfc: 0090
+
+use std::perm::Fungible;
+
+#[derive(Logical, Copy)]
+enum Marker { Only }
+
+impl Marker {
+    logic fn unique(a: Marker, b: Marker) -> @(a === b) {
+        match a { Marker::Only => match b { Marker::Only => _ } }
+    }
+}
+
+impl Fungible for Marker {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        Marker::unique(snap!(a), snap!(b))
+    }
+}
+
+#[derive(Phantom)]
+struct Token {}
+
+impl Fungible for Token {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn agree<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
+    T::same(&a, &b)
+}
+
+fn main() -> u32 {
+    let first = Token {};
+    let second = Token {};
+    let equal = agree(&first, &second);
+    42
+}

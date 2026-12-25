@@ -231,7 +231,7 @@ impl P<'_> {
         }
         let kind = match self.nth(0) {
             Use => {
-                if vis && (!self.explicit_modules || self.nth(1) == Str) {
+                if vis && (!(self.explicit_modules || self.reexports) || self.nth(1) == Str) {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -372,7 +372,8 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]` and for `#[decidable(p)]`.
+    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
@@ -395,6 +396,22 @@ impl P<'_> {
                 self.expect(RParen, "`)`");
             }
             self.close(decidable, Decidable);
+        }
+        // `#[repr(align(e))]`: a const argument, an expression of the
+        // struct's const parameters (layout.repr.align)
+        if self.at_word(0, "repr")
+            && self.nth(1) == LParen
+            && self.at_word(2, "align")
+            && self.nth(3) == LParen
+        {
+            self.bump();
+            self.bump();
+            let align = self.open();
+            self.bump();
+            self.bump();
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(align, ReprAlign);
         }
         let mut depth = 1;
         while depth > 0 {

@@ -105,7 +105,8 @@ impl Ty {
             | Ty::Float { .. }
             | Ty::Str
             | Ty::Never
-            | Ty::Param { .. } => {}
+            | Ty::Param { .. }
+            | Ty::Const { .. } => {}
             Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named {

@@ -68,7 +68,9 @@ comes out of a trait value. -/
 partial def key : Ty → String
   | .ptr t => s!"*({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
-  | .array t (.word n _) | .array t (.param n) => s!"[{key t}; {n}]"
+  | .array t (.param n) => s!"[{key t}; {n}]"
+  | .const (.lit n) => s!"{n}"
+  | .const (.param n) => n
   | .slice t => s!"[{key t}]"
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
@@ -98,9 +100,10 @@ structure Instance where
   evidence : List Ev := []
   scope : List TyParam := []
 
-/-- The type parameters that `key` shows of a type. -/
+/-- The type and const parameters that `key` shows of a type. -/
 partial def shown : Ty → List String
-  | .param a => [a]
+  | .param a | .const (.param a) => [a]
+  | .array t (.param n) => n :: shown t
   | .ptr t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
   | .fnPtr _ ps r | .externFn ps r => (ps ++ [r]).flatMap shown
@@ -208,7 +211,7 @@ its bounds by those same bounds, and is added to the scope. -/
 def Env.leave (E : Env) (ps : List TyParam) (as : String → String) : Env :=
   let E := { E with
     params := E.params ++ ps
-    types := E.types ++ ps.map fun (p : TyParam) => (p.name, (.param (as p.name) : Ty))
+    types := E.types ++ ps.map fun (p : TyParam) => (p.name, { p with name := as p.name }.arg)
     evidence := E.evidence ++ ps.map fun (p : TyParam) => (p.name, ownBounds p (as p.name)) }
   let kept : List TyParam :=
     ps.map fun p => { p with name := as p.name, bounds := p.bounds.map (E.bound P) }
@@ -272,7 +275,7 @@ partial def table (scope : List TyParam) (b : Bound) (t : Ty) (e : Ev) : M Unit 
     if sig.erased then continue
     let E := (Env.of d.lead (t :: b.args) [e] scope).leave P sig.typeParams (unknown s!"{b.trait}::{m}")
     let evs := e :: sig.typeParams.flatMap fun p => (E.evidence.lookup p.name).getD []
-    member E.scope b.trait (t :: b.args) m (sig.typeParams.map fun p => E.ty P (.param p.name)) evs
+    member E.scope b.trait (t :: b.args) m (sig.typeParams.map fun p => E.ty P p.arg) evs
   for a in d.assocs do
     ends P scope (normTy { P with scope } (.assoc b.trait a (t :: b.args) [] [e]))
 
@@ -363,14 +366,17 @@ partial def prove (P : Program) (t : Ty) (b : Bound) : Option Ev := do
       let tuple := match t with | .tuple ts _ => (P.tupleScopeImpl (tupleScopeImplName ts.length)).toList | _ => []
       (tuple ++ P.impls).findSome? fun i => do
         guard (i.trait == b.trait)
-        let σ ← matchTys (i.typeParams.map (·.name)) [] (arrayReceiver i (t :: args) :: i.args) (t :: args)
+        let σ ← matchTys (i.typeParams.map (·.name)) [] (i.ty :: i.args) (t :: args)
         let ι ← implIndices i (t :: args) (some b.indices)
         let types ← i.typeParams.mapM fun p => σ.lookup p.name
         let reqs ← i.typeParams.flatMapM fun p => p.bounds.mapM fun r => do
           prove P (← σ.lookup p.name) (r.subst σ)
         let idx ← i.indices.mapM fun (x, _) => ι.lookup x
         pure (Ev.impl i.name types idx reqs)
-  guard (b.bindings.all fun (n, u) => normTy P (.assoc b.trait n (t :: args) [] [e]) == normTy P u)
+  -- a binding to a logical type says nothing of what runs
+  guard (b.bindings.all fun (n, u) => match normTy P u with
+    | .logical _ => true
+    | u => normTy P (.assoc b.trait n (t :: args) [] [e]) == u)
   pure e
 
 /-- The default body `g` of the member `m` at the implementation `i`, which

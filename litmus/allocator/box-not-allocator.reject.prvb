@@ -1,0 +1,13 @@
+//~ question: Is a box whose allocator is not an Allocator rejected?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::boxed::Box;
+use std::perm::Heap;
+
+fn main() -> u32 needs(Heap) {
+    let r: Result<Box<u32, u8>, u32> = Box::try_new_in(1u32); //~ error[P0225]: `Allocator`
+    0
+}
+
+//~ if-run: dropping the box would call a free that does not exist

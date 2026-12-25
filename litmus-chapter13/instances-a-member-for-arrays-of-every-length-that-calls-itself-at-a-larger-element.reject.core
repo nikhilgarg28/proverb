@@ -145,7 +145,7 @@ impl<T> Next for Wrap<T> {
     type Out = Wrap<Wrap<T>>;
 }
 
-impl<T: Walk> Walk for [T; N] {
+impl<T: Walk, const N: usize> Walk for [T; N] {
     witness := Bool.true;
     walk = array_walk;
 }
@@ -400,7 +400,7 @@ fn u8_other() -> (result: val u32) {
     return (30u32)
 }
 
-fn array_walk<T: Walk, K; N: PSigma.{1, 0} Nat u64.fits>() -> (result: val u32) {
+fn array_walk<T: Walk, const N: usize, K>() -> (result: val u32) {
     var r: u32;
     r := Walk<[Wrap<T>; 2]>::walk<K>();
     return (copy r)
