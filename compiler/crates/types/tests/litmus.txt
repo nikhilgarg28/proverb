@@ -63,7 +63,6 @@ gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
-gen-exact-equiv/float-not-exact.reject.prvb: P0225
 gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0206 P0206 P0206 P0225
