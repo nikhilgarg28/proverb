@@ -180,7 +180,7 @@ fn code_generation_does_not_depend_on_the_thread_count() {
         let program = fixture.whole(&mut st, &prelude);
         let checked = Checked13::new(&mut st, &program)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let Ok(ir) = erase(&checked, Target::LITTLE_64, 1) else {
+        let Ok(ir) = erase(&checked, checked.target(), 1) else {
             continue;
         };
         let one = emit(&ir, 1);

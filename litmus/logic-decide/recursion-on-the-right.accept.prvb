@@ -1,0 +1,24 @@
+//~ question: Does `#[decidable]` decide a fn that calls itself on the right of `&&` and `||`?
+//~ spec: logic.decide.fn
+
+#[decidable]
+#[decreases(n)]
+logic fn small(n: Nat) -> Prop {
+    if decide!(n < 1) { true === true } else { n <= 9 && small(n - 1) }
+}
+
+#[decidable]
+#[decreases(n)]
+logic fn even(n: Nat) -> Prop { if decide!(n < 1) { true === true } else { n === 2 || !even(n - 1) } }
+
+#[decidable]
+#[decreases(n)]
+logic fn both(n: Nat) -> Prop {
+    if decide!(n < 1) { true === true } else { both(n - 1) && (n <= 9 && both(n / 2)) }
+}
+
+logic fn holds(n: Nat, h: @(decide!(small(n)) === true)) -> @(small(n)) { _ }
+logic fn fails(n: Nat, h: @(decide!(both(n)) === false)) -> @(!both(n)) { _ }
+logic fn computes() -> @(decide!(small(8)) === true && decide!(small(12)) === false && decide!(even(4)) === true) { _ }
+
+fn main() {}

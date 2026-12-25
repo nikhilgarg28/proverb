@@ -1,5 +1,6 @@
 use proverb_codegen::{Options, Prepared, verify};
 use proverb_erase::*;
+use proverb_target::{Endian, PointerWidth, Target};
 
 fn program() -> Program {
     Program {
@@ -17,6 +18,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: vec![Field {
                 name: "n".into(),
                 ty: TypeId(0),
@@ -112,6 +114,12 @@ fn diagnoses_type_tables_and_layout_cycles() {
     );
     rejected(|p| p.functions[0].result = TypeId(99), "unknown type");
     rejected(|p| p.functions[0].locals[0].ty = TypeId(99), "unknown type");
+    for of in [Operand::SizeOf, Operand::AlignOf, Operand::IsPointer] {
+        rejected(
+            |p| p.functions[0].statements[0] = Stmt::Return(of(TypeId(99))),
+            "unknown type",
+        );
+    }
     rejected(
         |p| p.type_exports.push(("Alias".into(), Some(TypeId(99)))),
         "unknown type",
@@ -145,6 +153,17 @@ fn diagnoses_statement_graph_and_loop_scope() {
 }
 #[test]
 fn diagnoses_runtime_types_places_and_pointer_operations() {
+    statement(Stmt::Free(Operand::U32(0)), "needs a pointer");
+    statement(
+        Stmt::Assign(Place::local(LocalId(0)), Value::IsNull(Operand::U32(0))),
+        "needs a pointer",
+    );
+    for pointer in [Value::EmptyPtr, Value::NullPtr] {
+        statement(
+            Stmt::Assign(Place::local(LocalId(0)), pointer),
+            "an empty or null pointer requires an object pointer destination",
+        );
+    }
     statement(
         Stmt::Assign(
             Place::local(LocalId(1)),
@@ -450,9 +469,15 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         |p| p.types[6] = Type::Array(TypeId(99), 2),
         "element must precede",
     );
+    // A `usize` counts 2^32 elements on a 64-bit target only.
+    let long = |p: &mut Program| p.types[6] = Type::Array(TypeId(0), 1 << 32);
+    revised_rejection(long, "initializer length");
     revised_rejection(
-        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX) + 1),
-        "array length",
+        |p| {
+            p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
+            long(p);
+        },
+        "array length exceeds usize",
     );
     revised_rejection(
         |p| p.types[8] = Type::FnPtr(vec![], TypeId(99)),
