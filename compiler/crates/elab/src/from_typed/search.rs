@@ -5687,18 +5687,22 @@ struct StructSide {
 
 impl StructSide {
     /// `value`, of the model type `model`.
-    fn of(st: &mut Store, l: &[(String, c::LogicalTy)], value: Tm, model: &str) -> StructSide {
+    fn of(
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        value: Tm,
+        model: &str,
+    ) -> StructSide {
         let applied = beta_head(st, value);
         let model_of = if let View::Model { t: inner, .. } = st.tm_view(applied)
-            && let Some(s) = place_shape(st, l, inner)
-            && let ShapeView::Record { name, fields } = st.shape_view(s)
+            && let Some(s) = place_shape(k, st, l, inner)
+            && let ShapeView::Named { name, .. } = st.shape_view(s)
             && model.strip_suffix(".model") == Some(st.name(name))
+            && let Some(fields) = k.types().fields_of(st, s)
         {
-            let fields = mk::parts_named(st, fields);
-            Some((
-                inner,
-                fields.into_iter().map(|(f, _)| f.to_string()).collect(),
-            ))
+            let names = fields.into_iter().map(|(f, _)| st.name(f).to_string());
+            Some((inner, names.collect()))
         } else {
             None
         };
@@ -5763,7 +5767,7 @@ fn field_reads_of_equations(
         if x == y || of.is_none_or(|i| i.ctors.len() != 1) {
             continue;
         }
-        let sides = [x, y].map(|side| StructSide::of(st, l, side, &model));
+        let sides = [x, y].map(|side| StructSide::of(k, st, l, side, &model));
         equations.push((h, ty, sides, vec![]));
     }
     if equations.is_empty() {
@@ -5855,7 +5859,12 @@ fn add_new(all: &mut Vec<Tm>, more: &[Tm]) -> bool {
 }
 
 /// The shape of `t`, a variable or a field of one.
-fn place_shape(st: &Store, l: &[(String, c::LogicalTy)], t: Tm) -> Option<c::Shape> {
+fn place_shape(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<c::Shape> {
     match st.tm_view(t) {
         View::Var { x } => {
             let x = st.name(x);
@@ -5866,14 +5875,9 @@ fn place_shape(st: &Store, l: &[(String, c::LogicalTy)], t: Tm) -> Option<c::Sha
             }
         }
         View::Field { t, f } => {
-            let of = place_shape(st, l, t)?;
-            let ShapeView::Record { fields, .. } = st.shape_view(of) else {
-                return None;
-            };
-            let f = st.name(f);
-            let fields = mk::parts_named(st, fields);
-            let (_, s) = fields.into_iter().find(|(name, _)| *name == f)?;
-            Some(s)
+            let of = place_shape(k, st, l, t)?;
+            let fields = k.types().fields_of(st, of)?;
+            fields.into_iter().find(|(name, _)| *name == f).map(|p| p.1)
         }
         _ => None,
     }
