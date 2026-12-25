@@ -11546,6 +11546,22 @@ fn derived_laws_are_proved_for_each_shape() {
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
+/// RFC 0123. Facts in a closure's list and closures that keep what they
+/// borrow are not built.
+#[test]
+fn closure_list_packages_reach_their_verdicts() {
+    let pending = [
+        "fact-about-a-copy.accept.json",
+        "fact-about-changed.reject.json",
+        "fact-by-name.accept.json",
+        "fact-unproved.reject.json",
+        "fact.accept.json",
+        "proof-about-older-value.reject.json",
+        "stored-exclusive.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 19);
+}
+
 #[test]
 fn whole_view_packages_reach_their_verdicts() {
     assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
