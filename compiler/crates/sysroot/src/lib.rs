@@ -346,7 +346,7 @@ pub fn elaborated(
     target: Target,
     threads: usize,
 ) -> Result<(c::Program, proverb_elab::from_typed::Env, CheckedLogicEnv), String> {
-    let (resolved, checked) = checked_source(target)?;
+    let (resolved, checked) = checked_source(&prefix(target))?;
     let (program, env, logic) =
         proverb_elab::from_source::std_library(st, &resolved, &checked, threads)?;
     if let Some(found) = proverb_core::generics::instances::check(&program) {
