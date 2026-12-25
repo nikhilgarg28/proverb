@@ -1,0 +1,13 @@
+{
+  "question": "Does a loop of which every path leaves keep every fact at its top?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f() -> u32 {\n    let mut m = 0u32;\n    loop {\n        small(m);\n        m = 9;\n        return m;\n    }\n}\n"
+  }
+}

@@ -4,7 +4,7 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, described};
+use super::super::{FnOrigins, bound_name, computes, described};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
@@ -838,6 +838,7 @@ impl Snapshot {
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
                 || !rows.unfilled.definitions.is_empty()
+                || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
             {
                 return None;
@@ -863,6 +864,7 @@ impl Snapshot {
         });
         let mut all = Vec::with_capacity(keys.len());
         let mut traits = Vec::new();
+        let mut computes = computes::Computes::new(&self.env);
         for ((key, tree), product) in keys.into_iter().zip(decls).zip(products) {
             let (own, mut item, dependencies) = match product {
                 Ok(product) => product,
@@ -882,6 +884,14 @@ impl Snapshot {
                 rows.unfilled.signature.clear();
             }
             if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+                return None;
+            }
+            // A decider can call it, and may not come to use `classical!`:
+            // a new way there leads through a declaration that changed.
+            if let Some(def) = self.env.logic_fns.get(path(tree))
+                && computes::returns_value(def)
+                && computes.classical(&def.value).is_some()
+            {
                 return None;
             }
             if let Some(member) = rows.member.take() {

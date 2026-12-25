@@ -825,12 +825,14 @@ impl World {
         self.lang.get(name).copied()
     }
 
-    /// The logical comparison trait identified by a standard library declaration.
+    /// The logical comparison trait identified by a standard library
+    /// declaration: one that a type can implement for its own model.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
         [
             "logic.partial_equiv",
             "logic.equiv",
             "logic.exact_equiv",
+            "logic.decidable_eq",
             "logic.total_order",
         ]
         .into_iter()

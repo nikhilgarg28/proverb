@@ -73,9 +73,9 @@ error[P0225]: `<Self as Model>::M` does not satisfy `Negation` required by `nega
     |
  33 |     fn neg(self) -> (r: u32) gives(@(r === -self));
     |                                            ^^^^^ missing `<Self as Model>::M: Negation`
-   ::: std/logical.prvb:352:14
+   ::: std/logical.prvb:393:14
     |
-352 |     logic fn negation(a: Self) -> Output;
+393 |     logic fn negation(a: Self) -> Output;
     |              -------- the signature requires `<Self as Model>::M: Negation`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 

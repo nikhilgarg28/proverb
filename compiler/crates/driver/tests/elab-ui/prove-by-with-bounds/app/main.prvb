@@ -1,0 +1,8 @@
+// The statement given to `prove!` holds a proof of its own, that `j` is
+// within `out`, also where the proof of the statement is written.
+fn elements(out: &[usize], all: @(forall |j: Nat| j < out.len() ==> out[j] === 7)) {
+    let _named = prove!(forall |j: Nat| j < out.len() ==> out[j] === 7) by all;
+    let _closure = prove!(forall |j: Nat| j < out.len() ==> out[j] === 7) by |j, h| all(j, h);
+}
+
+fn main() -> i32 { 0i32 }
