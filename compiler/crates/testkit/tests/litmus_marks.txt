@@ -320,6 +320,8 @@ gen-trait/runtime-body-uses-trait-law-variant-2.reject.prvb:11 P0312: reported
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb:4 P0103: reported
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb:4 P0103: reported
 gen-trait/supertrait-bounds-generic-callers.reject.prvb:4 P0225: reported
+gen-trait/supertrait-type-from-its-impl.reject.prvb:15 P0200: reported
+gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
@@ -654,6 +656,7 @@ machine/claim-write-other-field.reject.prvb:103 P0312: reported
 machine/claim-wrong-stake.reject.prvb:25 P0312: reported
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
+machine/corp-value-unowned.reject.prvb:126 P0312: wrong: reports P0203
 machine/free-while-init.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/grant-write-half.reject.prvb:14 P0200: reported
 machine/heap-claim-for-nothing.reject.prvb:25 P0203: reported
@@ -670,6 +673,8 @@ machine/size-over-limit.reject.prvb:9 P0312: reported
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0100 on line 5
 machine/store-only-live.reject.prvb:13 P0312: reported
 machine/store-over-linear.reject.prvb:11 P0312: reported
+machine/store-without-owner.reject.prvb:34 P0312: wrong: reports P0201
+machine/write-without-owner.reject.prvb:45 P0312: wrong: reports P0201
 mem-alloc/free-interior.reject.prvb:9 P0224: wrong: reports P0203
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: this type
@@ -686,6 +691,7 @@ mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
 mod-method/one-trait-ambiguous-arguments.reject.prvb:9 P0225: reported
 mod-method/one-trait-no-application.reject.prvb:9 P0225: reported
+mod-method/primitive-private-trait.reject.prvb:8 P0204: reported
 mod-method/two-traits-still-clash.reject.prvb:11 P0219: reported
 mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
 mod-std/body-to-come-outside-std.reject.prvb:4 P0111: reported
@@ -797,6 +803,7 @@ ops-try/plain-operand.reject.prvb:5 P0225: reported
 ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
+ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: wrong: reported on line 12
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
@@ -1076,7 +1083,7 @@ type-numeric/signed-shift.reject.prvb:5 P0312: reported
 type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
 type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: the model of this expression
+type-numeric/target-proof.reject.prvb:6 P0312: reported
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
 type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported

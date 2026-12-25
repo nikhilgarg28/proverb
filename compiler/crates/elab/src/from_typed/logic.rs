@@ -24,6 +24,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::layout;
 use proverb_core::chapter13::tree as t_;
+use proverb_core::shared::SharedTm;
 use proverb_typed as t;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1209,6 +1210,45 @@ impl Types<'_> {
             t_::c(&format!("{head}.{ctor}"), &[]),
             args.into_iter().chain(fields),
         ))
+    }
+
+    /// The fields written for the constructor `ctor` of the value `e`, each
+    /// at its declared type, as a logic fn's arguments are at its
+    /// parameters: a run-time place is its model (`logic.capture`), and a
+    /// `Nat` where the field is an `Int` is that `Int`.
+    fn ctor_fields(
+        &self,
+        e: &t::Expr,
+        ctor: &str,
+        fields: &[&t::Expr],
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        let (_, adt, args) = self.adt_at(e.node, e.ty)?;
+        let Some((_, decl)) = adt.ctors.iter().find(|(c, _)| c == ctor) else {
+            return unsupported(e.node, "this constructor in logic");
+        };
+        let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args).collect();
+        let int = t_::c("Int", &[]);
+        fields
+            .iter()
+            .zip(decl)
+            .map(|(v, (_, ty))| {
+                let value = match &v.kind {
+                    t::ExprKind::Use { place, .. }
+                        if !self.logical_value(v.ty) && !self.rooted_in_binder(place, s) =>
+                    {
+                        self.model(v, s)?
+                    }
+                    _ => self.term(v, s)?,
+                };
+                Ok(
+                    match ty.subst(&inst) == int && self.sort(v.node, v.ty)? == Sort::Nat {
+                        true => t_::int_of_nat(value),
+                        false => value,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// A `match` in logic on a tuple, which has one shape: each name of the
@@ -3643,7 +3683,8 @@ impl Types<'_> {
             return unsupported(node, "a logical member with `gives`");
         }
         let names = super::local_names(f);
-        Ok(self.logic_fn_parts(f, &names, false, Some(r#trait))?.ty)
+        let def = self.logic_fn_parts(f, &names, false, Some(r#trait))?;
+        Ok((*def.ty).clone())
     }
 
     /// An implementation's witness (`core.check.trait`): its trait's
@@ -4440,14 +4481,14 @@ impl Types<'_> {
                 })?;
                 Ok(Ctor {
                     name: format!("{name}.{c}"),
-                    r#type: over_params(ty),
+                    r#type: over_params(ty).into(),
                 })
             })
             .collect::<R<Vec<_>>>()?;
         Ok(Inductive {
             name: name.to_string(),
             params: params.len() as u32,
-            r#type: over_params(Term::Sort { level }),
+            r#type: over_params(Term::Sort { level }).into(),
             ctors,
             after: None,
         })
@@ -4964,8 +5005,9 @@ impl Types<'_> {
                     let Some((_, v)) = fields.iter().find(|(g, _)| g == f) else {
                         return unsupported(e.node, "a logical struct missing a field");
                     };
-                    values.push(self.term(v, s)?);
+                    values.push(v);
                 }
+                let values = self.ctor_fields(e, ctor, &values, s)?;
                 self.construct(e, ctor, values)
             }
             K::Tuple(es) if es.is_empty() => Ok(t_::c("PUnit.unit", &[1])),
@@ -5011,10 +5053,8 @@ impl Types<'_> {
                 })
             }
             K::Variant { variant, fields } => {
-                let values = fields
-                    .iter()
-                    .map(|v| self.term(v, s))
-                    .collect::<R<Vec<_>>>()?;
+                let fields: Vec<&t::Expr> = fields.iter().collect();
+                let values = self.ctor_fields(e, variant, &fields, s)?;
                 self.construct(e, variant, values)
             }
             K::Match { scrutinee, arms } => self.logic_match(e, scrutinee, arms, goal, s),
@@ -5873,11 +5913,7 @@ impl Types<'_> {
         if let (t::Lit::Int(digits), t::Ty::Snap(u)) = (l, self.d.ty(ty))
             && let t::Ty::Int(i) = self.d.ty(*u)
         {
-            let (width, signed) = self.int(*i);
-            let Ok(value) = digits.parse::<c::Integer>() else {
-                return unsupported(node, "an integer literal beyond 128 bits");
-            };
-            return Ok(t_::int_const(value, width, signed));
+            return self.int_snapshot(node, *i, digits);
         }
         let e = &t::Expr {
             node,
@@ -5929,6 +5965,11 @@ impl Types<'_> {
         let mut place = e;
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
             place = p;
+        }
+        // a constant's number or truth value is the literal it stands for
+        // (`const.use`)
+        if let t::ExprKind::Lit(l) = &place.kind {
+            return self.lit(place, l);
         }
         if let t::ExprKind::ConstParam(_) = &place.kind {
             return self.term(place, s);
@@ -6002,11 +6043,9 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
-            // a pointer's snapshot names its target's model type, its
-            // snapshot type where it has no model, as a field's shape does
-            // (`Kernel.shapeOfTy`): a logic fn's type parameter stands for
-            // the model, so `Ptr<T>` is one type in logic and in a field
-            t::Ty::Ptr(target) => Ok(t_::app(t_::c("Ptr", &[]), self.model_type(node, *target)?)),
+            // one type of pointers, whatever the target
+            // (`core.check.snapshot.ptr`)
+            t::Ty::Ptr(_) => Ok(t_::c("Ptr", &[])),
             // a snapshot is logical: its own snapshot (`types.logical.snapshot`)
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             // so is a model, whatever type it is the model of: a call may
@@ -6578,12 +6617,7 @@ impl Types<'_> {
                 Some((_, s)) => Ok((*s).clone()),
                 None => scalar(c::TmTree::Var { x: name.clone() }),
             },
-            // its target's model type, its snapshot type where it has no
-            // model (`Kernel.shapeOfTy`)
-            c::Ty::Ptr { target } => {
-                let inner = self.core_seen_as(node, owner, target, sub, terms, active)?;
-                scalar(t_::app(t_::c("Ptr", &[]), inner))
-            }
+            c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
@@ -7550,6 +7584,29 @@ impl Types<'_> {
         Ok((ty, at))
     }
 
+    /// The value `digits` of the integer type `i`, with the proof that it is
+    /// in range.
+    fn int_snapshot(&self, node: t::NodeId, i: t::IntTy, digits: &str) -> R<c::TmTree> {
+        let (width, signed) = self.int(i);
+        let Ok(value) = digits.parse::<c::Integer>() else {
+            return unsupported(node, "an integer literal beyond 128 bits");
+        };
+        Ok(t_::int_const(value, width, signed))
+    }
+
+    /// The snapshot of a run-time literal: a bounded integer with the proof
+    /// that it is in range, a truth value, a character.
+    fn lit_snapshot(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
+        Ok(match (l, self.d.ty(e.ty)) {
+            (t::Lit::Int(digits), t::Ty::Int(i)) => self.int_snapshot(e.node, *i, digits)?,
+            (t::Lit::Bool(b), t::Ty::Bool) => {
+                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
+            }
+            (t::Lit::Char(scalar), t::Ty::Char) => t_::char_const(u128::from(*scalar)),
+            _ => return unsupported(e.node, "this literal in logic"),
+        })
+    }
+
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
         self.static_decl(self.d.path_of(x))
@@ -7647,6 +7704,8 @@ impl Types<'_> {
                 Some(value) => Ok(value),
                 None => unsupported(e.node, "a static of this type in logic"),
             },
+            // a constant is the literal it stands for (`const.use`)
+            K::Lit(l) => self.lit_snapshot(e, l),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -9602,13 +9661,11 @@ impl Types<'_> {
         } = first
             && matches!(pat.kind, t::PatKind::Proof { .. })
         {
-            let Some(goal) = expect else {
-                return unsupported(
-                    pat.node,
-                    "a proof taken apart where what is to be proved is not known",
-                );
-            };
             s.goal = None;
+            let Some(goal) = expect else {
+                let apart = self.parts_apart(pat, e, s)?;
+                return self.with_parts(apart, rest, tail, s);
+            };
             let proof = self.term(e, s)?;
             let Some(prop) = self.taken_apart(e, &proof, s)? else {
                 return unsupported(pat.node, "a `let` on a proof of this proposition");
@@ -9699,6 +9756,40 @@ impl Types<'_> {
             value: Box::new(value),
             body: Box::new(body),
         })
+    }
+
+    /// `rest` and `tail`, a value, after a `let` that took a proof apart.
+    fn with_parts(
+        &self,
+        apart: super::props::PartsApart,
+        rest: &[t::Stmt],
+        tail: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let mut lets = vec![(None, apart.prop, apart.value)];
+        for (i, (x, prop, value)) in apart.named.into_iter().enumerate() {
+            lets.push((
+                Some(x),
+                super::holes::shift(&prop, i as u32),
+                super::holes::shift(&value, i as u32),
+            ));
+        }
+        let outer = s.binder_count();
+        let marks = s.marks();
+        for (x, prop, _) in &lets {
+            s.push_named(*x, prop);
+        }
+        let body = self.logic_stmts(rest, tail, None, s);
+        s.reset(outer, marks);
+        let mut body = body?;
+        for (_, ty, value) in lets.into_iter().rev() {
+            body = c::TmTree::LetE {
+                ty: Box::new(ty),
+                value: Box::new(value),
+                body: Box::new(body),
+            };
+        }
+        Ok(body)
     }
 
     /// Keep a proof unchanged unless its own source or its expected type
@@ -10040,7 +10131,8 @@ impl Types<'_> {
         f: &t::FnDecl,
         names: &[String],
     ) -> R<super::LogicSignature> {
-        let ty = self.logic_fn_parts(f, names, false, None)?.ty;
+        let def = self.logic_fn_parts(f, names, false, None)?;
+        let ty = (*def.ty).clone();
         let (concrete, symbolic) =
             if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) && ty.any_var(&|x| x == super::PRED) {
                 let pred = t_::nat(u128::from(self.env.pointer_width - 1));
@@ -10565,8 +10657,8 @@ impl Types<'_> {
                 adapter: None,
                 derived: None,
                 marked: None,
-                ty: p.ty,
-                value: p.value.into(),
+                ty: SharedTm::packed(p.ty),
+                value: SharedTm::packed(p.value),
                 holes: vec![p.hole],
                 signature: vec![],
                 fuel: None,
@@ -10584,8 +10676,8 @@ impl Types<'_> {
             adapter,
             derived: derived.map(Box::new),
             marked: marked.map(Box::new),
-            ty,
-            value: value.into(),
+            ty: SharedTm::packed(ty),
+            value: SharedTm::packed(value),
             holes,
             signature: found.into_iter().map(proof).collect(),
             fuel,
@@ -12213,7 +12305,7 @@ mod specialization_tests {
             env.logic_fns.insert(
                 name.into(),
                 LogicDef {
-                    ty: pi(var("type"), var("proposition")),
+                    ty: pi(var("type"), var("proposition")).into(),
                     value: lam(var("type"), body).into(),
                     holes: requests,
                     proof_sites: None,
@@ -12241,7 +12333,7 @@ mod specialization_tests {
                 .unwrap();
             let slot = &scope.holes.as_ref().unwrap()[i as usize];
             assert_eq!((slot.id, slot.node), (i, node));
-            assert!(!holes::constants(&call).contains("inner"));
+            assert!(!call.constants().contains("inner"));
         }
     }
 
