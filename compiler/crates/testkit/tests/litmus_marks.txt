@@ -211,6 +211,8 @@ gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:8 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:24 P0312: reported
+gen-exact-equiv/option-law-cycle.reject.prvb:19 P0326: reported
+gen-exact-equiv/option-law-inexact.reject.prvb:6 P0225: reported
 gen-exact-equiv/refl-missing.reject.prvb:18 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:8 P0312: reported
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
@@ -223,6 +225,10 @@ gen-impl/impl-laws-bound-evidence-variant-3.reject.prvb:23 P0312: reported
 gen-impl/impl-model-distinct-parameters.reject.prvb:26 P0200: stopped: P0907 on line 26
 gen-impl/impl-proves-itself-through-helper.reject.prvb:7 P0312: wrong: reports P0326
 gen-impl/impl-signature-trait-contract.reject.prvb:4 P0200: reported
+gen-impl/law-through-associated-type-bound.reject.prvb:10 P0326: not yet: a bound on something other than a type parameter
+gen-impl/law-through-associated-type-supertrait.reject.prvb:12 P0326: not yet: a bound on something other than a type parameter
+gen-impl/law-through-projected-supertrait.reject.prvb:15 P0326: reported
+gen-impl/law-through-supertrait.reject.prvb:9 P0326: reported
 gen-impl/member-contract-matching-variant-2.reject.prvb:12 P0200: reported
 gen-impl/member-contract-matching-variant-3.reject.prvb:12 P0200: reported
 gen-impl/member-contract-matching.reject.prvb:12 P0200: reported
@@ -681,6 +687,7 @@ mod-method/method-clash.reject.prvb:8 P0219: wrong: reports P0100
 mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on line 6
 mod-method/one-trait-ambiguous-arguments.reject.prvb:9 P0225: reported
 mod-method/one-trait-no-application.reject.prvb:9 P0225: reported
+mod-method/primitive-private-trait.reject.prvb:8 P0204: reported
 mod-method/two-traits-still-clash.reject.prvb:11 P0219: reported
 mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
 mod-std/body-to-come-outside-std.reject.prvb:4 P0111: reported
@@ -1071,7 +1078,7 @@ type-numeric/signed-shift.reject.prvb:5 P0312: reported
 type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
 type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: the model of this expression
+type-numeric/target-proof.reject.prvb:6 P0312: reported
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
 type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
