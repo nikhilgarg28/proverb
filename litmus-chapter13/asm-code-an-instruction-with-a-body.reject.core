@@ -37,6 +37,10 @@ enum Opt { None, Some(bool) }
 #[copy]
 enum Reg<R, T> { Empty, Full(T) }
 
+#[plain]
+#[copy]
+enum Mem<T: Copy> { Empty, Full(T) }
+
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
@@ -77,6 +81,23 @@ fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bo
 
 #[instruction(x86_64, "set2 {d}, {e}")]
 fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
+
+#[instruction(x86_64, "store {d}, {s}")]
+fn store(d: &mut Mem<u64>, s: u64) -> (result: val (); h: Eq.{1} Snap(Mem) final d Mem::Full(s));
+
+#[instruction(x86_64, "storew {d}")]
+fn storew(d: &mut Mem<u32>) -> (result: val ());
+
+#[instruction(x86_64, "read {s}")]
+fn read(s: &Mem<u64>) -> (result: val ());
+
+#[instruction(x86_64, "bump {d}")]
+fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val ());
+
+#[instruction(x86_64, "store2 {d}, {e}")]
+fn store2(d: &mut Mem<u64>, e: &mut Mem<u64>) -> (result: val ());
+
+fn plainread(s: u64) -> (result: val ());
 
 #[instruction(x86_64, "nop")]
 fn nop() -> (result: val ()) {

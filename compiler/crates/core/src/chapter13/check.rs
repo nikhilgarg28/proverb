@@ -2039,9 +2039,93 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         held.push((rp, Mode::Mut));
                     }
                 }
+                (Some(Arg::Mem { m, p: place }), Some((x, (mode, p)))) if m == mode => {
+                    let (rp, t, c) = self.mem_place(&s, place)?;
+                    if *m == Mode::Mut {
+                        need!(
+                            self.can_write(&s, &rp),
+                            Rule::CheckHold,
+                            "the place passed for {x} is held, or is not exclusive"
+                        );
+                    } else if !matches!(c, Content::Whole(_)) {
+                        fail!(
+                            Rule::AsmMem,
+                            "the place in memory given for {x} has no value"
+                        )
+                    }
+                    let w = k.subst_ty(self.st, &inst, p);
+                    let memory = match m {
+                        Mode::Val => None,
+                        _ => Some(k.memory(self.st, &w).ok_or_else(|| {
+                            let detail = format!("the parameter {x} takes no place in memory");
+                            CoreError::new(Rule::AsmMem, detail)
+                        })?),
+                    };
+                    let held_type = memory.as_ref().map_or(&w, |(u, _)| u);
+                    self.require_type(&s.logic, &t, held_type, Rule::CheckCall, || {
+                        format!("the argument for {x} has another type")
+                    })?;
+                    let Some((_, v)) = memory else {
+                        // The instruction reads the place, which is no use of
+                        // it that outlasts the read.
+                        let Content::Whole(value) = c else {
+                            unreachable!("checked above")
+                        };
+                        inst = inst.bind(x, value);
+                        continue;
+                    };
+                    let e = k.enum_at(self.st, &w);
+                    // `MemBefore`
+                    let before = match c {
+                        Content::Whole(value) => k.variant(self.st, e.clone(), v, vec![value]),
+                        Content::Moved => {
+                            let u = self.fresh(&s)?;
+                            s = s.add_logic([(u.clone(), k.snap(self.st, &w))]);
+                            var(self.st, &u)
+                        }
+                        _ => fail!(Rule::AsmMem, "the place in memory given for {x} is open"),
+                    };
+                    inst = inst.bind(x, before);
+                    if *m == Mode::Mut {
+                        let fv = self.fresh(&s)?;
+                        s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
+                        let new = var(self.st, &fv);
+                        let last = k.variant(self.st, e, v, vec![new]);
+                        inst = inst.bind(&final_name(x), last);
+                        ws.push((rp.clone(), new));
+                    }
+                    used.push((rp.clone(), *m));
+                    held.push((rp, *m));
+                }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
         }
+    }
+
+    /// A place of the function's own that an instruction may name in memory
+    /// (`core.asm.mem`).
+    fn mem_place(&mut self, s: &State, p: &Place) -> Chk<(RPlace, Ty, Content)> {
+        let (rp, t, c) = self.place(s, p)?;
+        let own = match &rp.root {
+            Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
+            Root::Stat(_) => false,
+        };
+        need!(
+            own,
+            Rule::AsmMem,
+            "a place in memory that is not one of the function's own"
+        );
+        need!(
+            self.k.copy(self.st, &t) && !t.unsized_(),
+            Rule::AsmMem,
+            "a place in memory whose type is not Copy"
+        );
+        need!(
+            self.can_read(s, &rp),
+            Rule::CheckHold,
+            "the place is held by &mut"
+        );
+        Ok((rp, t, c))
     }
 
     /// How the place `p`, resolved to `rp` of type `ty`, is written after a
@@ -2228,6 +2312,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // The proofs `us` are read in the state before the call. With none,
         // `apart_all` reads no state.
         let before = (!us.is_empty()).then(|| s.clone());
+        if fs.instruction.is_none() {
+            no_memory(args)?;
+        }
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
         // An instruction reads its inputs before it writes, so what it copies
@@ -3046,6 +3133,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckCallPointer,
                     "malformed function pointer type"
                 );
+                no_memory(args)?;
                 let (s2, _, ws, used, _) =
                     self.args(s1, args, &pointer_params(&modes, &params), Inst::default())?;
                 self.apart_all(&s2, &used, &[])?;
@@ -7702,6 +7790,16 @@ fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// Only an instruction takes a place in memory (`core.asm.mem`).
+fn no_memory(args: &[Arg]) -> Chk<()> {
+    need!(
+        !args.iter().any(|a| matches!(a, Arg::Mem { .. })),
+        Rule::AsmMem,
+        "a place in memory for a function that is no instruction"
+    );
     Ok(())
 }
 

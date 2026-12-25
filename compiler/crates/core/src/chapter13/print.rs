@@ -471,6 +471,14 @@ fn arg(st: &Store, a: &Arg) -> String {
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+        Arg::Mem { m, p } => {
+            let mode = match m {
+                Mode::Val => "",
+                Mode::Shr => "&",
+                Mode::Mut => "&mut ",
+            };
+            format!("mem {mode}{}", place(st, p))
+        }
     }
 }
 

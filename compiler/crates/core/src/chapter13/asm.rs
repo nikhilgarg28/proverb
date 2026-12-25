@@ -68,8 +68,8 @@ impl<'s> Block<'s> {
     }
 
     /// An operand of an instruction names a register of the block, whole, or
-    /// reads what it holds, or is a constant (`asm.operand`): none of these
-    /// runs anything.
+    /// reads what it holds, or is a constant, or a place in memory that is no
+    /// register (`asm.operand`): none of these runs anything.
     fn operand(&self, a: &Arg) -> bool {
         let register = |x: &String| self.contains(x);
         match a {
@@ -85,12 +85,26 @@ impl<'s> Block<'s> {
             Arg::Val {
                 o: Operand::Const { .. },
             } => true,
+            Arg::Mem { p, .. } => p.frame_root().is_some_and(|x| !register(x)),
             _ => false,
         }
     }
 }
 
 impl Place {
+    /// The local whose memory a place is in, or is a part of, at an offset
+    /// that is known when the program is compiled (`core.asm.mem`).
+    pub fn frame_root(&self) -> Option<&String> {
+        match self {
+            Place::Loc { x } => Some(x),
+            Place::Field { p, .. } => p.frame_root(),
+            Place::Elem { p, index, .. } if matches!(**index, Operand::Const { .. }) => {
+                p.frame_root()
+            }
+            _ => None,
+        }
+    }
+
     /// The local a place is, or is a part of. A static, an element and a
     /// range are none.
     pub fn register_root(&self) -> Option<&String> {

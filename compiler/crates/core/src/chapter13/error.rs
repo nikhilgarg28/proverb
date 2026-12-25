@@ -25,6 +25,8 @@ pub enum Rule {
     AsmOperand,
     #[serde(rename = "asm.reg")]
     AsmReg,
+    #[serde(rename = "core.asm.mem")]
+    AsmMem,
     #[serde(rename = "core.any.close")]
     AnyClose,
     #[serde(rename = "core.any.construct")]
@@ -240,6 +242,7 @@ impl Rule {
             Rule::AsmInstr => "asm.instr",
             Rule::AsmOperand => "asm.operand",
             Rule::AsmReg => "asm.reg",
+            Rule::AsmMem => "core.asm.mem",
             Rule::AnyClose => "core.any.close",
             Rule::AnyConstruct => "core.any.construct",
             Rule::AnyExit => "core.any.exit",

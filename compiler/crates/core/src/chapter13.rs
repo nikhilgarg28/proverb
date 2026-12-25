@@ -544,6 +544,12 @@ pub enum Arg {
         ps: Vec<Place>,
         shape: Vec<usize>,
     },
+    /// `mem p`, `mem &p` and `mem &mut p`: the place in memory, for an
+    /// instruction (`core.asm.mem`).
+    Mem {
+        m: Mode,
+        p: Place,
+    },
 }
 
 /// Interpret a shared tuple shape. No leaf can be skipped or used twice
@@ -1547,6 +1553,10 @@ pub struct EnumDecl {
     /// register that its first type argument names.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub in_register: bool,
+    /// The type of an instruction's operand in memory (`core.asm.mem`): a
+    /// union of nothing and of a value of its one type parameter.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub in_memory: bool,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).

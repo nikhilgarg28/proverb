@@ -61,7 +61,7 @@ impl Operand {
 fn args(args: &[Arg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
         Arg::Val { o } => o.mentions(p),
-        Arg::Shr { p: q } | Arg::Mut { p: q } => q.mentions(p),
+        Arg::Shr { p: q } | Arg::Mut { p: q } | Arg::Mem { p: q, .. } => q.mentions(p),
         Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
             ps.iter().any(|q| q.mentions(p))
         }

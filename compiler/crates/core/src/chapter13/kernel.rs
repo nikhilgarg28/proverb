@@ -7475,6 +7475,31 @@ impl<'p> Kernel<'p> {
         p.structs.iter().find(|d| &d.name == r)?.register.as_ref()
     }
 
+    /// What an operand in memory of the type holds, and the variant that says
+    /// so (`core.asm.mem`).
+    pub(super) fn memory(&self, st: &mut Store, t: &Ty) -> Option<(Ty, &str)> {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } = self.norm_ty(st, t)
+        else {
+            return None;
+        };
+        let ([held], []) = (&args[..], &indices[..]) else {
+            return None;
+        };
+        let d = self.program.enums.iter().find(|d| d.name == name)?;
+        let ([q], [(_, nothing), (v, payload)]) = (&d.type_params[..], &d.variants[..]) else {
+            return None;
+        };
+        let [Ty::Param { name: x, .. }] = &payload[..] else {
+            return None;
+        };
+        (d.in_memory && d.union && nothing.is_empty() && *x == q.name).then(|| (held.clone(), &**v))
+    }
+
     pub(super) fn functions(&self) -> &Functions<'p> {
         &self.declarations.functions
     }

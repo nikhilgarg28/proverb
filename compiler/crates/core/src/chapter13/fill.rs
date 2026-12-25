@@ -118,7 +118,7 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
     for a in args {
         match a {
             Arg::Val { o } => o.map(m),
-            Arg::Shr { p } | Arg::Mut { p } => p.map(m),
+            Arg::Shr { p } | Arg::Mut { p } | Arg::Mem { p, .. } => p.map(m),
             Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
                 ps.iter_mut().for_each(|p| p.map(m))
             }
