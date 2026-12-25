@@ -50,9 +50,12 @@ After a write through `deref_mut`, the caller knows of the handle what `shows` s
 nothing more. What a handle keeps besides, such as the `id` of `Named` below, is
 no longer known.
 
-An implementation may write its contract with `shows` opened
-([gen.trait.contract.restate](41-proposed-range-loops.md)). A call at a known
-type then gives that fact.
+An implementation may write its contract with `shows` opened, and a call at a known type then gives
+that fact. [gen.trait.contract.restate](41-proposed-range-loops.md) allows this in an
+`impl Deref`, where `shows` is a member. For an `impl DerefMut` that rule is revised: the logic members
+that an implementation may write out are its own and those of the implementations that meet its trait's
+supertraits for the same type. So `deref_mut` may open `<Self as Deref>::shows`, and after
+`b.* = 7` a program knows that the box holds 7.
 
 ```
 pub struct Named { id: u32, pub at: Point }

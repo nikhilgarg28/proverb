@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** following a `Box`, `Ref`, `RefMut`, `Vec` or `Static` with one spelling; `greet(&NAME.*)` for a text constant
-- **Rules:** `ops.deref`, `ops.deref.trait`, `ops.deref.std`, `ops.deref.explicit`, `ops.deref.logic`, `ops.deref.dot`, `ops.deref.index`, `ops.precedence`, `syntax.expr`, `syntax.lex.tokens`, `life.rules`
+- **Rules:** `gen.trait.contract.restate`, `ops.deref`, `ops.deref.trait`, `ops.deref.std`, `ops.deref.explicit`, `ops.deref.logic`, `ops.deref.dot`, `ops.deref.index`, `ops.precedence`, `syntax.expr`, `syntax.lex.tokens`, `life.rules`
 
 ## Question
 
@@ -47,3 +47,10 @@ bounds through a `RefMut`. All are fixed in the chapter. The fixes were checked 
 
 The owner accepted RFC 0138 and RFC 0148 together (23:31 UTC, [decision](../design/decisions/rfc-0148-accepted.md)).
 `x.*` is built first, and the rest of the constants after it. The issue stays open until it is built.
+
+### 2026-12-25, one rule added
+
+A trial build of the trait showed that `argument-fact.accept` needs more than `gen.trait.contract.restate`
+allows: `deref_mut` has to write out `shows`, which is a member of the implementation of `Deref`. The owner
+agreed that an implementation may write out the logic fns of its supertraits too (23:33 UTC). No fresh
+reviewer has read this addition.

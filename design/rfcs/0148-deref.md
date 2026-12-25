@@ -71,6 +71,10 @@ for it.
 It is about snapshots, because `Box::get` and `Vec::at` are. A `Ref` knows only the
 model of its value and says that.
 
+`deref_mut` belongs to a trait of its own, `DerefMut`, and its contract applies `shows`, which the
+implementation of `Deref` defines. An implementation of `DerefMut` may write that out as well. Without this, a
+program that writes `b.* = 7` would know `shows(b, 7)` and not what it means.
+
 Any type may implement the trait. The compiler knows the trait and none of the types.
 
 ### The step
@@ -113,7 +117,8 @@ compiler looks at two types at most.
 
 | Rule | Examples |
 |---|---|
-| `ops.deref.trait` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/own-type-other-contract.reject.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/target-size.reject.json`, `litmus-packages/deref/argument-fact.accept.json` |
+| `ops.deref.trait` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/own-type-other-contract.reject.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/target-size.reject.json`, `litmus-packages/deref/own-type-written.accept.json`, `litmus-packages/deref/argument-fact.accept.json` |
+| `gen.trait.contract.restate` | `litmus-packages/deref/own-type-written.accept.json`, `litmus-packages/deref/own-type-written-other.reject.json` |
 | `ops.deref.std` | `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-builtin.reject.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json` |
 | `ops.deref` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-assign.accept.json`, `litmus-packages/deref/step-index.accept.json`, `litmus-packages/deref/step-computed-kept.reject.json`, `litmus-packages/deref/constant-written.reject.json`, `litmus-packages/deref/step-move.reject.json`, `litmus-packages/deref/step-computed.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-result.reject.json`, `litmus-packages/deref/own-deref-result.accept.json`, `litmus-packages/deref/constant.accept.json`, `litmus-packages/deref/argument-ref-dead.reject.json`, `litmus-packages/deref/argument-fact.accept.json`, `litmus-packages/deref/argument-overlap.reject.json` |
 | `ops.deref.logic` | `litmus-packages/deref/contract-step.reject.json`, `litmus-packages/deref/contract-value.accept.json` |
@@ -136,6 +141,7 @@ compiler looks at two types at most.
 | `ops.deref.dot` | The step is written `.*`, and one is left out at most, where any number was. It says where a method with a written receiver belongs, and what happens if a type is not known yet |
 | `ops.index` | It names the postfix. An index follows one type, by `ops.deref.index` |
 | `ops.precedence`, `syntax.expr`, `syntax.lex.tokens` | `.*` is a token and a postfix. The prefix `*` is gone |
+| `gen.trait.contract.restate` | An implementation may write out the logic members of the implementations that meet its trait's supertraits, and not only its own |
 | `life.rules` | *Open* also yields a read-only place, from a `RefMut` held by `&` |
 | `types.param.type`, as [RFC 0052](0052-static-data.md) revises it | The `Target` of any implementation of `Deref` may be `str` or `[U]`, and generic code may lend one |
 
@@ -211,6 +217,8 @@ writes was put in a `let` before the assignment. Of the 21 accepted examples 18 
 `Vec` as a slice, `constant` stops at something else that the compiler does not support yet, and `dot-receiver` asks for a lookup
 that it does not have. Of the 20 rejected ones 15 pass once the one mistake they ask about is put right, and `step-result` and
 `own-type-other-contract` give the error they expect. `target-size`, `constant-written` and `dot-undetermined` were only read.
+`own-type-written` and `own-type-written-other` came later. Both behave as written, with the trait under another name,
+on a trial build of the compiler that has the revised `gen.trait.contract.restate`.
 
 Two things that the rules promise do not work today through `get_mut`, and are part of step 2 ([issue](../../issues/deref.md)):
 `b.get_mut() = e` is rejected (P0307) if `e` or an index reads `b`, and assigning to an element of a place that an
