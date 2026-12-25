@@ -1859,6 +1859,29 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
     }
 }
 
+// What a list has at `j` after a write of `x` at `i`: `x` when `j` is `i`, and
+// what it had there before when it is not.
+pub logic fn modified_at<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    j: Nat,
+    a: @(j < length(modify(xs, i, |_old: T| x))),
+    b: @(j < length(xs)),
+) -> @(
+    read_at(modify(xs, i, |_old: T| x), j, a)
+        === if decide!(j === i) {
+            x
+        } else {
+            read_at(xs, j, b)
+        }
+) {
+    let _apart = kept(xs, i, |_old: T| x, j);
+    let _here = written(xs, i, |_old: T| x);
+    let _same = modified_length(xs, i, |_old: T| x);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
 // The structural map used by the models of arrays and slices.
 #[attr(Lang { item: "list.map" })]
 pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M> {
