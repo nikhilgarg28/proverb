@@ -1,0 +1,50 @@
+// What `#` passes is an ordinary argument (`fn.contract.explicit`): a field,
+// the value of a call, or a place that a `let` borrows.
+use std::perm::{Abort, Heap};
+
+struct Pair { a: Abort, n: u32 }
+
+fn read(x: u32) -> u32 needs(&Abort) { x }
+fn write(x: u32) -> u32 needs(&mut Abort) { x }
+fn take(x: u32) -> u32 needs(Abort) { x }
+fn group(x: u32) -> u32 needs(&(Abort, Heap)) { x }
+fn beside(x: u32, _a: &Abort) -> u32 needs(&Abort) { x }
+
+fn same(a: Abort) -> Abort { a }
+fn grow(n: &mut u32, a: Abort) -> Abort { n = 9; a }
+
+// a field, lent, changed and moved
+fn fields(mut p: Pair) -> u32 gives(Abort) {
+    let n = p.n | read(2) # (&p.a) | write(2) # (&mut p.a) | beside(2, &p.a) # (&p.a);
+    n # (p.a)
+}
+// a tuple of permissions in a field, and a part of one
+fn parts(t: ((Abort, Heap), u32)) -> u32 { group(1) # (&t.0) | read(1) # (&(t.0).0) }
+// the value of a call
+fn call(a: Abort) -> u32 gives(Abort) { 1 # (same(a)) }
+fn call_moves(a: Abort) -> u32 { take(1) # (same(a)) }
+// the value returned is read before the entry beside it
+fn order(mut x: u32, a: Abort) -> u32 gives(Abort) { x # (grow(&mut x, a)) }
+// so are the arguments of a call
+fn argument(mut x: u32, a: Abort) -> u32 { take(x) # (grow(&mut x, a)) }
+
+// a place that a `let` borrows by `&mut`
+fn borrowed(mut a: Abort, b: Abort) -> u32 {
+    let h = &mut a;
+    let n = write(1) # (&mut h);
+    h = b;
+    n
+}
+// an entry declared `mut` is assigned as a parameter is
+fn assigned(b: Abort) -> u32 needs(mut a: Abort) { a = b; 1 }
+
+// a proof written with `#` fixes a logical parameter, as an argument does
+fn at<n: Nat>(x: u32) -> u32 needs(@(x === n), @(x < 100)) gives(@(n < 100)) { x }
+fn fixed(x: u32) -> u32 needs(h: @(x === 0)) { at(x) # (h, _) }
+
+fn main() -> u32 needs(a: Abort) {
+    let n # a = fields(Pair { a, n: 2 });
+    let _ # a = call(a);
+    let k # a = order(8, a);
+    n | k | argument(32, a) | fixed(0)
+}

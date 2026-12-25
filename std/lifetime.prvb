@@ -870,7 +870,6 @@ fn certify_death<asset: Asset<State>, e: State>(
     is_ended: @(e === State::Ended),
 ) -> @Dead(key);
 
-use std::slice::split_first_mut;
 use std::option::Option;
 
 use std::logical::{
@@ -1219,7 +1218,7 @@ impl<T: ?Discard> Split<[T]> for Uncons {
         let size = project_length(xs, |v: Snap<T>| <T as Model>::model(v));
         let c: @(0 < length(w)) = subst(Uncons::ok_is<T>(model!(self), w), |p: Prop| p, h);
         let b: @(0 < whole.len()) = subst(size, |n: Nat| 0 < n, c);
-        split_first_mut(&mut whole)
+        whole.split_first_mut()
     }
 }
 
@@ -1272,7 +1271,7 @@ impl<T: ?Discard> Split<[T]> for Cut {
         let mid = self.mid;
         let c: @(mid <= length(w)) = subst(Cut::ok_is<T>(model!(self), w), |p: Prop| p, h);
         let b: @(mid <= whole.len()) = subst(size, |n: Nat| model!(mid) <= n, c);
-        split_at_mut(&mut whole, mid)
+        whole.split_at_mut(mid)
     }
 }
 
@@ -1458,8 +1457,6 @@ pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize
         },
     }
 }
-
-use std::slice::split_at_mut;
 
 pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
     (RefMut<k, [T]>, RefMut<k, [T]>),
