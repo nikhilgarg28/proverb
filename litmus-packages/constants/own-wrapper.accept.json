@@ -1,0 +1,16 @@
+{
+  "question": "May a constant of an implementation use a wrapper of the same type?",
+  "spec": [
+    "const.eval.order",
+    "core.check.const.item"
+  ],
+  "rfc": "0138",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Cipher { const BLOCK: usize; const FRAME: usize; }\nstruct Aes {}\nstruct Pad<C> { c: C }\nimpl<C: Cipher> Pad<C> { const SIZE: usize = C::BLOCK; }\nimpl Cipher for Aes { const BLOCK: usize = 16; const FRAME: usize = Pad<Aes>::SIZE; }\nfn main() -> (r: usize) gives(@(r === 16)) { Aes::FRAME }\n"
+  },
+  "unparsed": {
+    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

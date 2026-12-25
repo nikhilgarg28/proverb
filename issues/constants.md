@@ -79,3 +79,30 @@ implementation, and only a definition that uses itself is an error. For hidden
 types the rule now says the one thing that a constant can be used for, its
 value, in place of what it can not. Chains of numbers are limited by how many
 different ones there are, 1,000 for one const parameter.
+
+### 2026-12-25, fourth review
+
+A fourth fresh review broke both definitions again. A constant could need itself
+through a type, by an associated type or a field, since only definitions counted
+and types did not. The exception for `Aes::BLOCK`, "that one member", was
+wrong for a generic implementation. For hidden types, a method's own type
+parameter counted as carried by a trait value when it may be a wrapper.
+
+`const.eval.order` is therefore split. A run-time constant is worked out to a
+value, judged with its arguments in place, and a proof sees only the value. What
+holds a proof is a definition, and follows the rules of logic fns unchanged.
+A Lean model, [spikes/constant-values](../spikes/constant-values/README.md),
+proves that the check at each implementation is enough. The model found one more
+hole while the rule was being written: a check of an implementation and of the
+types that it gives itself is not enough, the types that those lead to count too.
+A constant with parameters is a definition as far as its proofs go, since it
+fits its type only because of them.
+
+### 2026-12-25, `cfg!` in a constant
+
+The owner asked whether `if cfg!(..)` in a constant lets configuration change a
+type (10:19 UTC). It does, as two constants with `#[cfg]` do today. The proposal
+is to allow it, and to keep `cfg!` out of the text of a signature, as RFC 0050
+decided. Whether RFC 0121's example
+`litmus-packages/asm-code/cfg-if-in-a-constant.reject.json` becomes an accepted one waits for his
+answer.

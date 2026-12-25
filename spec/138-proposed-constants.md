@@ -189,40 +189,52 @@ parameters, a program is not built if it uses the constant at arguments
 that give a larger one.
 
 r[const.eval.order]
-No constant is defined by itself. For this rule a constant, or a `static`, is
-a logic fn without parameters whose body is its value, and a constant of a
-trait or an implementation is a logical member of it. *Definition* below
-means a logic fn, a logical member, a constant or a static.
+No constant is defined by itself. Declarations may otherwise stand in any
+order.
 
-A definition *uses* each definition that its type or its value names, once it
-is checked, whether the source writes the name or not. So a proof that a `_`
-has found counts, and so does an operator that a type implements. It also
-uses, for every bound that is met by an implementation, each definition that
-can be reached from that implementation:
+**Values.** The compiler works out the value of a run-time constant before
+anything is proved about it. That value *needs* each constant that the
+initializer names, and each that is an array length or a const argument in the
+type of the constant or of a part of the value. A type needs what its fields
+need, but not what a `Ptr` in it points to. `size_of<T>()` and
+`align_of<T>()` need what `T` needs. A handle needs the constant or the static
+that it points to.
 
-- its own members, and those it inherits, in which `Self` is the
-  implementing type;
-- those that can be reached from any implementation that meets something its
-  trait requires or something it requires itself. This covers everything
-  that can be required: a supertrait, a `where` clause, a bound on a
-  parameter and a bound on an associated type.
+This is judged with the arguments in place. A constant of a known type is the
+one that its implementation gives, so what it needs is known too. A constant of
+a type parameter, or of an associated type of one, is unknown and needs nothing.
+It is an error if a constant needs itself at the same arguments, or if this
+goes on past the limits of [gen.recursion](17-generic-declarations.md). It is
+judged in three places:
 
-That implementations can be reached from each other is no error. Three things
-use less:
+- where a constant is declared, with its parameters unknown;
+- where the source names a constant, at the arguments written there;
+- where an implementation is declared, with its own parameters unknown: for each
+  constant that it has, and for each constant of every implementation that can
+  be reached from it. From an implementation one reaches those that meet what
+  its trait requires, by a supertrait, a `where` clause or a bound on an
+  associated type, and from those the next.
 
-- `Aes::BLOCK` uses that one member of the implementation.
-- The size and the alignment of a type use the lengths and const arguments
-  that its layout depends on, and not the bounds that the type meets. What is
-  behind a pointer does not count.
-- A runtime function is used by its signature, not by its body.
+So a generic function never meets a constant without a value, whatever types it
+is given.
 
-A definition may use itself only as `logic.fn.total` and
-[logic.fn.total.group](127-proposed-types-in-groups.md) allow, by a measure or
-a smaller part of a parameter. A constant has no parameter. So a constant that
-uses itself, through any number of others and with whatever arguments, is an
-error, which shows the path. A default that would use itself in every
-implementation that inherits it is an error in the trait. Declarations may
-otherwise stand in any order.
+**Definitions.** In a proof, a run-time constant is its value where its
+arguments name no parameter, and naming it depends on nothing. These depend on
+what they name, as a logic fn without parameters or a logical member does:
+
+- a logical constant;
+- a constant whose type is a proof or holds one;
+- a constant with parameters (`const.impl`, `const.trait`), where it is named at
+  arguments that name a parameter. The proofs in its initializer count, also
+  those that a `_` or an operator has found.
+
+[logic.fn.total.group](127-proposed-types-in-groups.md) and
+[core.check.trait.acyclic](99-proposed-projected-bounds.md) hold for them
+unchanged, and say when a definition may not depend on itself. A trait carries
+laws if it has one of the first two kinds. A run-time constant without a proof
+is no law, so `trait Int { const BITS: u32; type Unsigned: Int; }` may be
+implemented for `u32` with `type Unsigned = u32`. A default that would depend on
+itself in every implementation that inherits it is an error in the trait.
 
 ```
 const A: usize = B + 1;
@@ -230,16 +242,23 @@ const B: usize = A;                                   // reject: const.eval.orde
 struct S { b: [u8; C] }
 const C: usize = size_of<S>();                        // reject: const.eval.order (C needs the size of S, which needs C)
 struct Node { next: Ptr<Node>, pad: [u8; PAD] }
-const PAD: usize = 64 - size_of<Ptr<Node>>();         // accept: the size of a pointer does not need PAD
+const PAD: usize = 64 - size_of<Ptr<Node>>();         // accept: a pointer to a Node does not need PAD
+
+struct Pad<C> { c: C }
+impl<C: Cipher> Pad<C> { const SIZE: usize = C::BLOCK; }
+impl Cipher for Aes {
+    const BLOCK: usize = 16;
+    const FRAME: usize = Pad<Aes>::SIZE;              // accept: it needs Aes::BLOCK
+}
 
 logic fn bad() -> @(0 != 0) { ZERO.ok }
-const ZERO: NonZero = NonZero { v: 0, ok: bad() };    // reject: const.eval.order (ZERO needs `bad`, which needs ZERO)
+const ZERO: NonZero = NonZero { v: 0, ok: bad() };    // reject: const.eval.order (ZERO depends on `bad`, which depends on ZERO)
 
-trait Claim { const HOLDS: @(0 == 1); }
-trait Sub: Claim {}
-impl Sub for Unit {}
-logic fn take<T: Sub>() -> @(0 == 1) { T::HOLDS }
-impl Claim for Unit { const HOLDS: @(0 == 1) = take<Unit>(); }          // reject: const.eval.order (`Unit: Sub` carries `Unit: Claim`)
+impl<C: Cipher> Twice<C> { const PAIR: usize = C::BLOCK * 2 by fits<C>(); }
+logic fn fits<C: Cipher>() -> @(C::BLOCK * 2 < pow2(usize::BITS)) {
+    let h: @(Twice<C>::PAIR < pow2(usize::BITS)) = _;
+    h                                                 // reject: const.eval.order (PAIR is a `usize` only because of `fits`)
+}
 ```
 
 r[const.target]
@@ -409,7 +428,9 @@ type:
 - a constant expression that names no generic parameter.
 
 So no expression in a type computes with a generic parameter. A relation
-between sizes is stated in a `needs`. In a list of generic arguments, a
+between sizes is stated in a `needs`. In a signature none of them has a `cfg!`
+in it ([cfg.placement](19-configuration-and-tests.md)), also not inside an `if`. A
+signature may name a constant whose value depends on the configuration. In a list of generic arguments, a
 constant expression is a literal, a negated number, the path of a constant
 or an expression in braces. An array length and a count are const
 arguments of type `usize`, and may be any expression without braces.
@@ -429,14 +450,17 @@ In an instance ([gen.recursion](17-generic-declarations.md)) a type is
 *hidden* if only the running program knows it: a type introduced by taking a
 trait value apart, or a type parameter of a method in a trait value's member
 table. A constant whose path mentions a hidden type is then known only when
-the program runs, and there is one thing that an instance can do with it: use
-its value, which it reads from the member table or computes. A constant of the
-hidden type itself, `S::LABEL`, lies in the program, so the instance can also
-borrow it and form a handle to it.
+the program runs, and an instance can use it for its value only, which it
+reads from a member table or computes.
 
-A program is not built if it has an instance that needs such a constant for
-anything else. That is, for an array length or a const argument, for a borrow
-or a handle, or for an element of a constant of an unsized type. This is judged
+A constant that a trait value's member table holds lies in the program. So where
+`S` was introduced by taking a trait value apart, and a bound of that trait value
+declares `LABEL`, an instance can also borrow `S::LABEL`, form a handle to it and
+read an element of it.
+
+A program is not built if it has an instance that needs a constant of a hidden
+type for anything else, such as an array length, a const argument, or a borrow of
+a constant that no member table holds. This is judged
 with the instance's arguments in place, for everything that the instance
 names: each type, with aliases, associated types and the fields of declared
 types written out; each function, method and trait with its arguments; and the
@@ -515,7 +539,8 @@ may use, in every kind of build. In the compiled function the parameter is
 that value. A function is also compiled once for each type given for a type
 parameter `C`, if it, or an instance that it needs, uses a constant whose path
 mentions `C` for anything that `types.arg.const.hidden` does not allow for a
-hidden type. The compiler may use one compiled function for several values or
+hidden type, or calls on `C` a method that has no entry in a member table. The
+compiler may use one compiled function for several values or
 types if a program cannot tell.
 
 This revises `gen.compile` and `elab.dictionary`
@@ -581,8 +606,8 @@ A constant declaration is well formed when `t` has type `T`, and `T` is
 has type `T` and content `t` with the arguments in the parameters' place.
 The logic sees through it like a definition and need not unfold it. A
 constant of an abstract implementation is an opaque term of type `Snap T`.
-Constants and statics are definitions like logic functions, and all of them
-are admitted in one order. `t` and `T` name only definitions admitted before.
-Where they name an implementation as evidence, that is each definition that
-can be reached from it (`const.eval.order`). An implementation is no step in
-this order, so implementations may refer to each other.
+Constants are admitted in one order with the logic functions, and `t` and `T`
+name only definitions admitted before. For a run-time constant without
+parameters and without a proof, `t` is the value worked out by
+`const.eval.order`, a literal that names no definition. So such a constant can
+always be admitted first.
