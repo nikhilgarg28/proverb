@@ -50,34 +50,47 @@ structure Definition where
   opaqueBody : Bool
   deriving FromJson
 
-structure Library where
+structure Declarations where
   inductives : List Inductive
   definitions : List Definition
   reserved : List String
+  deriving FromJson
+
+/-- A program after the library: its own declarations and judgements. -/
+structure Program extends Declarations where
+  name : String
+  judgements : Array Judgement
+  deriving FromJson
+
+structure Library extends Declarations where
   /-- Definitions that are wrong: each must be refused after all the others.
   They show that this check can fail. -/
   wrong : List Definition
   judgements : Array Judgement
   /-- The declarations with a judgement that may run out of time, and does. -/
   unfinished : List String
+  /-- Each is checked after the library alone. -/
+  programs : Array Program
   deriving FromJson
 
+/-- What was translated. Each program goes on from the library's, so these
+maps are persistent. -/
 structure Seen where
   /-- The expression of each term translated so far. A term that may be named
   once may always be, so an entry stays right as declarations are added. -/
-  terms : Std.HashMap Id Expr := {}
+  terms : PersistentHashMap Id Expr := {}
   /-- Each transparent definition by its type and value. -/
-  bodies : Std.HashMap (Expr × Expr) Expr := {}
+  bodies : PersistentHashMap (Expr × Expr) Expr := {}
   /-- What stands for a definition: the first one with its type and value,
   where that is another. Std has `Int.add` under several names. Lean would
   unfold both to compare them, and a sum with `2 ^ 64` may then be counted
   out. -/
-  same : Std.HashMap String Expr := {}
+  same : PersistentHashMap String Expr := {}
 
 abbrev Translate := StateT Seen (Except String)
 
 partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr := do
-  if let some e := (← get).terms.get? id then return e
+  if let some e := (← get).terms.find? id then return e
   let some n := s.nodes[id]? | throw s!"the store has no term {id}"
   let sub (i : UInt32) := expression s names i.toNat
   let e ←
@@ -85,7 +98,7 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
     else if n.tag == tagBound then pure (.bvar n.a.toNat)
     else if n.tag == tagConstant then
       let name := s.names[n.a.toNat]!
-      if let some e := (← get).same.get? name then pure e
+      if let some e := (← get).same.find? name then pure e
       else names.constant name (s.lists[n.b.toNat]!.toList.map (·.toNat))
     else if n.tag == tagApp then pure (.app (← sub n.a) (← sub n.b))
     else if n.tag == tagLam then pure (.lam `x (← sub n.a) (← sub n.b) .default)
@@ -161,7 +174,7 @@ def define (s : Store) (A : Admitted) (d : Definition) : Translate Admitted := d
     | .ok B => pure B
   unless d.opaqueBody do
     let e ← B.names.constant d.name []
-    modify fun s => match s.bodies.get? (type, value) with
+    modify fun s => match s.bodies.find? (type, value) with
       | some first => { s with same := s.same.insert d.name first }
       | none => { s with bodies := s.bodies.insert (type, value) e }
   return B
@@ -191,32 +204,51 @@ def induct (s : Store) (reserved : List String) (A : Admitted) (i : Inductive) :
   let ctors ← i.ctors.mapM fun c => return (c.name, ← expression s (A.inside i.name) c.type)
   A.induct reserved i.name i.params type ctors
 
-/-- Every declaration in order, as `ProofKernel.admitted` orders them, then
-every judgement, then that each wrong declaration is refused. An error names
-the declaration it is at. -/
-def check (initial : Environment) (s : Store) (l : Library) : Except String Unit := do
+/-- Every declaration in order, as `ProofKernel.admitted` orders them: an
+inductive declaration comes after the definition it names, or before all of
+them if that is of the library before. An error names the declaration it is
+at. -/
+def admit (s : Store) (before : Admitted) (l : Declarations) : Translate Admitted := do
+  let own := l.definitions.foldl (init := ({} : Std.HashSet String)) (·.insert ·.name)
   let mut after : Std.HashMap String (Array Inductive) := {}
   for i in l.inductives do
-    after := after.alter (i.after.getD "") fun is => some ((is.getD #[]).push i)
-  let mut A ← Admitted.start initial
-  let mut seen : Seen := {}
-  let mut placed := 0
+    let at_ := i.after.getD ""
+    if !own.contains at_ && !(at_.isEmpty || before.names.known.contains at_) then
+      throw s!"`{i.name}` follows no definition `{at_}`"
+    after := after.alter (if own.contains at_ then at_ else "") fun is =>
+      some ((is.getD #[]).push i)
+  let named (name : String) (e : String) := s!"`{name}`: {e}"
+  let mut A := before
   for d in none :: l.definitions.map some do
     if let some d := d then
-      (A, seen) ← ((define s A d).run seen).mapError (s!"`{d.name}`: {·}")
+      A ← tryCatch (define s A d) (throw <| named d.name ·)
     for i in after.getD ((d.map (·.name)).getD "") #[] do
-      (A, seen) ← ((induct s l.reserved A i).run seen).mapError (s!"`{i.name}`: {·}")
-      placed := placed + 1
-  unless placed == l.inductives.length do
-    throw "an inductive declaration follows no definition"
+      A ← tryCatch (induct s l.reserved A i) (throw <| named i.name ·)
+  return A
+
+/-- What of `a` is not in `b`, and what of `b` is not in `a`. -/
+def differ (a b : List String) : List String × List String :=
+  (a.filter (!b.contains ·), b.filter (!a.contains ·))
+
+/-- The library's declarations, then its judgements, then that each wrong
+declaration is refused, then each program after the library's
+declarations. -/
+def check (initial : Environment) (s : Store) (l : Library) : Except String Unit := do
+  let (A, seen) ← (admit s (← Admitted.start initial) l.toDeclarations).run {}
   let (slow, _) ← (judge s A l.judgements).run seen
-  let new := slow.filter (!l.unfinished.contains ·)
+  let (new, done) := differ slow l.unfinished
   unless new.isEmpty do throw s!"{outOfTime} on a judgement of each of {new}"
-  let done := l.unfinished.filter (!slow.contains ·)
   unless done.isEmpty do throw s!"listed as unfinished, but Lean finishes them: {done}"
   for d in l.wrong do
     match (define s A d).run seen with
     | .ok _ => throw s!"`{d.name}` is wrong and was accepted"
     | .error e => unless e == rejected do throw s!"`{d.name}` is wrong, but not refused for it: {e}"
+  let mut errors := #[]
+  for p in l.programs do
+    let result := do
+      let slow ← judge s (← admit s A p.toDeclarations) p.judgements
+      unless slow.isEmpty do throw s!"{outOfTime} on a judgement of each of {slow}"
+    if let .error e := result.run' seen then errors := errors.push s!"{p.name}: {e}"
+  unless errors.isEmpty do throw ("\n".intercalate errors.toList)
 
 end Proverb.ProofLibrary
