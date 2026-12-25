@@ -5595,35 +5595,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             }
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
-            let mut scope = under.scope_context(st);
-            // its proof parameters, each of a type over the variables
-            // before it
-            for (x, b) in &i.proofs {
-                need!(
-                    !scope.iter().chain(&i.indices).any(|(y, _)| y == x),
-                    Rule::CheckTrait,
-                    "the proof parameter {x} of the implementation of {} has the name of another of its variables",
-                    i.r#trait
-                );
-                // a proposition, where the trait has only laws, or a type
-                let is_type = matches!(b, LogicalTy::Ty { r#type } if [0, 1].iter().any(|u| {
-                    let sort = LogicalTy::Ty { r#type: super::terms::mk::sort(st, *u) };
-                    under.check(st, &scope, r#type, &sort).is_ok()
-                }));
-                need!(
-                    is_type,
-                    Rule::CheckTrait,
-                    "the type of the proof parameter {x} of the implementation of {} is not a type",
-                    i.r#trait
-                );
-                scope.push((x.clone(), b.clone()));
-            }
-            need!(
-                i.proofs.is_empty() || i.members.is_empty(),
-                Rule::CheckTrait,
-                "the implementation of {} has a proof parameter and a function, which would not take it",
-                i.r#trait
-            );
+            let scope = under.scope_context(st);
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()

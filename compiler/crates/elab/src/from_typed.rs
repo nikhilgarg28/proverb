@@ -2964,13 +2964,16 @@ fn elaborate_with_reads(
             // generic logical type is one term there, which shows none of
             // its arguments. Logic passes the witness itself, so for a
             // trait with logical members alone the witness is all there is
-            // to check.
+            // to check. The same goes for one with a `where` bound on a
+            // model (`where ModelOf<T>: ExactEquiv`): its witness takes the
+            // bound's own witness as an argument.
             let carrier = tys.impl_carrier(st, d.node, i.self_ty, tr.r#trait)?;
             if let Some(iface) = env.interfaces.get(path)
                 && i.members
                     .iter()
                     .all(|(_, f)| env.logic_decls.contains(d.path_of(*f)))
-                && hides_a_parameter(&tys, st, d.node, i, tr, &carrier)?
+                && (!tys.where_binders(d.node)?.is_empty()
+                    || hides_a_parameter(&tys, st, d.node, i, tr, &carrier)?)
             {
                 let (ty, value) = tys.witness_definition(d.node, iface, i, witness)?;
                 let lower = |t: &c::TmTree| {
@@ -3086,14 +3089,6 @@ fn elaborate_with_reads(
                 supers,
                 assoc_evidence,
                 member_evidence,
-                proofs: tys
-                    .where_binders(d.node)?
-                    .into_iter()
-                    .map(|(x, ty)| {
-                        let r#type = c::tree::id(st, &ty);
-                        (x, c::LogicalTy::Ty { r#type })
-                    })
-                    .collect(),
                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices
@@ -11979,7 +11974,11 @@ impl<'a> Body<'a> {
                         self.kept.remove(local);
                     }
                 } else {
-                    self.fact(x, e, Some(*written))?;
+                    // a `let mut` states its template for its uses
+                    let restated = self.locals[local.0 as usize].mutable || *written != e.ty;
+                    if restated || !self.name_held_proof(&x, e)? {
+                        self.fact(x, e, Some(*written))?;
+                    }
                     self.declared_by_proof(*local)?;
                     self.keep(*local);
                 }
@@ -15035,7 +15034,11 @@ impl<'a> Body<'a> {
 
     /// `ty` with its associated types at the bounds in scope worked out.
     fn normal_type(&mut self, ty: &c::Ty) -> c::Ty {
-        c::kernel::Impls::new(&c::Program::default(), &self.scope).norm_ty(self.st, ty)
+        c::kernel::Impls {
+            program: &c::Program::default(),
+            scope: &self.scope,
+        }
+        .norm_ty(self.st, ty)
     }
 
     /// The locals [`Self::find_entry`] may take, latest first. The type is
@@ -15318,6 +15321,29 @@ impl<'a> Body<'a> {
             self.let_fact(x, &prop, &value);
         }
         Ok(())
+    }
+
+    /// Binds `x` to `e`, a proof held by name or that proof applied to
+    /// arguments, whose written proposition reads places. The proof is
+    /// about the values those places had when it was made
+    /// (`logic.version`), and the proposition read here would be about the
+    /// values they have now, so the checker says what it proves. False,
+    /// with nothing bound, for any other proof.
+    fn name_held_proof(&mut self, x: &str, e: &t::Expr) -> R<bool> {
+        let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
+            return Ok(false);
+        };
+        if !of_named_proof(e)
+            || matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+            || !reads_now(&self.stated_prop(*p)?)
+        {
+            return Ok(false);
+        }
+        let value = self.logic_term(e)?;
+        let prop = c::TmTree::Hole { id: self.next_id };
+        self.next_id += 1;
+        self.let_fact(x.to_string(), &prop, &value);
+        Ok(true)
     }
 
     /// The type of the run-time value of the call `e`, as the call names its
@@ -18950,6 +18976,14 @@ fn named_in(st: &mut Store, ty: c::Ty) -> (c::Ty, BTreeSet<String>) {
         t
     });
     (ty, named.into_inner())
+}
+
+/// Whether `e` is a proof's name, or that proof applied to arguments.
+fn of_named_proof(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::ApplyProof { proof, .. } => of_named_proof(proof),
+        _ => logic::named_local(e).is_some(),
+    }
 }
 
 /// Whether a term reads a current value (`Now`).

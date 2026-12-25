@@ -212,7 +212,6 @@ fn cached_library_requires_its_declarations_and_store() {
         supers: vec![],
         assoc_evidence: vec![],
         member_evidence: vec![],
-        proofs: vec![],
         assoc_binders: vec![],
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();

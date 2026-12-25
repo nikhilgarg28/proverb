@@ -1569,15 +1569,6 @@ pub struct Impl {
     /// as written (`core.check.evidence`).
     #[serde(default)]
     pub member_evidence: Vec<(String, Vec<(String, Ev)>)>,
-    /// Its proof parameters, with their types over its type parameters'
-    /// logical variables: a dictionary its witness takes for a bound no
-    /// type parameter can carry, `where ModelOf<T>: ExactEquiv`. Its
-    /// witness is checked for every value of them (`core.check.trait`), and
-    /// evidence names no implementation that has one
-    /// (`core.check.evidence`): a proof uses it only as a term, which the
-    /// kernel checks like any other.
-    #[serde(default, skip_serializing_if = "terms::omit_empty")]
-    pub proofs: Vec<(String, LogicalTy)>,
 }
 
 /// The kernel's prelude as the Lean model exports it

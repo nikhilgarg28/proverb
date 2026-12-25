@@ -289,18 +289,6 @@ instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, StaticDecl
 
-/-- Proof parameters are written only where an implementation has some. -/
-instance (priority := high) : ToJson Impl where
-  toJson i := match instToJsonImpl.toJson i with
-    | .obj kvs => .obj (if i.proofs.isEmpty then kvs.erase "proofs" else kvs)
-    | j => j
-
-instance (priority := high) : FromJson Impl where
-  fromJson? j := match j with
-    | .obj kvs => instFromJsonImpl.fromJson?
-        (.obj (if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])))
-    | _ => instFromJsonImpl.fromJson? j
-
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
     | .obj kvs =>

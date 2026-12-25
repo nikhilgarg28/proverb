@@ -248,7 +248,10 @@ impl<'p> Cx<'p> {
     }
 
     pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
-        c::kernel::Impls::new(self.p, &[])
+        c::kernel::Impls {
+            program: self.p,
+            scope: &[],
+        }
     }
 
     /// `t` with the type parameters `params` replaced as `s` says, each
@@ -560,7 +563,10 @@ impl<'p> Cx<'p> {
                             return kept;
                         }
                         let seen: Vec<Ty> = seen.iter().cloned().chain([kept.clone()]).collect();
-                        let impls = c::kernel::Impls::new(self.p, scope);
+                        let impls = c::kernel::Impls {
+                            program: self.p,
+                            scope,
+                        };
                         let fixed = scope
                             .iter()
                             .filter(|q| &q.name == a)

@@ -535,7 +535,10 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 /// same runtime application share one slot. Logical indices and associated
 /// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
-    let impls = c::kernel::Impls::new(cx.p, &[]);
+    let impls = c::kernel::Impls {
+        program: cx.p,
+        scope: &[],
+    };
     let me = c::Ty::Param {
         name: p.name.clone(),
     };

@@ -516,7 +516,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
     }
 }
 
-impl super::kernel::Impls<'_, '_> {
+impl Kernel<'_> {
     /// The snapshot type of a trait value type (`shapeOfTy`): a logical
     /// trait value is seen as a permission is (`core.any.held`); a run-time
     /// one has the opaque constant of its skeleton, applied to the snapshot
@@ -537,9 +537,7 @@ impl super::kernel::Impls<'_, '_> {
         let ty = apps(st, f, args);
         Some(mk::scalar(st, ty))
     }
-}
 
-impl Kernel<'_> {
     /// The logical variable occurs in the logical type, or in the term
     /// (`core.any.witness`, `core.any.exit`).
     pub fn occurs(&self, st: &Store, x: &str, a: &LogicalTy) -> bool {

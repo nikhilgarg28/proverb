@@ -702,42 +702,6 @@ def superDictCases : List TraitCase :=
                 traits := [sureTrait [] ["Flag"]], impls := [flagImpl, sureImpl]
                 sig := concreteSig, body := getOf pair "p", expect := "core.check.trait" } ]
 
-/-- `impl Held for Pair where <proof parameters>`: a trait whose interface
-is the proposition `false = true`, implemented by a proof parameter. -/
-def heldImpl (proofs : List (String × KTy)) (witness : KTm := .var "h") : Impl :=
-  { name := "held_pair", ty := pair, trait := "Held", witness, proofs }
-
-/-- Proof parameters of an implementation (`core.check.trait`): its witness
-is checked for every value of them, each of a type of its own, and evidence
-names no implementation that has one (`core.check.evidence`), so one that
-nothing can fill proves nothing. -/
-def proofParamCases : List TraitCase :=
-  let held : TraitDecl := { name := "Held", interface := .lam (.sort 1) (eq boolTy no star) }
-  let proof : KTy := .ty (eq boolTy no star)
-  let base : TraitCase :=
-    { name := "", traits := [held], impls := [flagImpl, heldImpl [("h", proof)]]
-      sig := concreteSig, body := getOf pair "p", expect := "ok" }
-  [ { base with name := "an implementation whose witness is its proof parameter" },
-    { base with name := "a proof parameter of another type"
-                impls := [flagImpl, heldImpl [("h", .ty (eq boolTy no no))]], expect := "core.check.trait" },
-    { base with name := "a witness that names a proof parameter it does not have"
-                impls := [flagImpl, heldImpl []], expect := "core.check.trait" },
-    { base with name := "a proof parameter that is no type"
-                impls := [flagImpl, heldImpl [("k", .ty star), ("h", proof)]], expect := "core.check.trait" },
-    { base with name := "two proof parameters of one name"
-                impls := [flagImpl, heldImpl [("h", proof), ("h", proof)]], expect := "core.check.trait" },
-    { base with name := "an implementation with a proof parameter and a function"
-                traits := [], impls := [{ flagImpl with proofs := [("h", proof)] }], expect := "core.check.trait" },
-    { base with name := "evidence that names an implementation with a proof parameter"
-                fns := [("pair_get", pairGetSig),
-                  ("needs", { boundSig ["Held"] with params := [], ret := .owned .bool })]
-                bodies := [("pair_get", pairGetBody), ("needs", retBool true)]
-                body := .var "r" .bool
-                  (.assign (loc "r") (.call { callee := .fn "needs", types := [pair]
-                                              evidence := [.impl "held_pair" [] [] []] } [] [] [] [])
-                    (.ret (.copy (loc "r")) []))
-                expect := "core.check.evidence" } ]
-
 /-- `fn fixed<T: Flag<Out = bool>>(x: T::Out) -> bool { x }`: a bound that
 fixes an associated type. -/
 def fixedSig (bound : Bound := { trait := "Flag", bindings := [("Out", .bool)] }) : Sig :=
@@ -1153,7 +1117,7 @@ def traitCases : List TraitCase := ownModelCases ++ [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ proofParamCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -3391,6 +3355,13 @@ def listCases : List TraitCase :=
    { case "a definition that builds an asset" 2 "core.syntax.decls" with
        definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
                          value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+   -- each proof of `0 = 1` is only the other: a definition names those
+   -- before it alone
+   { case "two definitions that prove each other" 2 "core.syntax.decls" with
+       definitions :=
+         let false_ : ProofKernel.Term := .app (.app (.app (.constant "Eq" [1]) (.constant "Nat" [])) (.nat "0")) (.nat "1")
+         [{ name := "one", type := false_, value := .constant "two" [] },
+          { name := "two", type := false_, value := .constant "one" [] }] },
    { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
        definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
                          value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))

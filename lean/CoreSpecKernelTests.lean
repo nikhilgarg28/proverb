@@ -90,26 +90,6 @@ private def lengthSig : FnSig KTm KTy :=
 #guard Erase.hasOpenLength
   { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
--- Evidence at a logical type (`core.check.evidence`): the implementation
--- `impl<T> Law for ModelOf<Box<T>>` with `T := u32` is for `Box.model Nat`,
--- never for the model of a `Box` of a parameter in scope that is also `T`.
-private def boxModel (t : KTm) : Ty := .logical (.ty (.app (.const "Box.model" []) t))
-private def lawProgram (env : Lean.Environment) : Program :=
-  let P : Program := { env := env }
-  { P with
-    traits := [{ name := "Law", interface := .const "Law.interface" [] }]
-    impls := [{ name := "law#1", trait := "Law", ty := boxModel (.var "T::model")
-                typeParams := [{ name := "T" }], witness := .const "w" [] }]
-    scope := [{ name := "T" }] }
-run_cmd do
-  let P := lawProgram (← Lean.getEnv)
-  let at_ (arg : Ty) (t : KTm) := checkEvidence P (.impl "law#1" [arg] [] []) (boxModel t) { trait := "Law" }
-  let nat : KTm := .const "Nat" []
-  unless at_ (.int 32 false false) nat && at_ (.param "T") (.var "T::model") do
-    throwError "evidence at a logical type is rejected"
-  if at_ (.int 32 false false) (.var "T::model") || at_ (.param "T") nat then
-    throwError "evidence proves a trait at another type's model"
-
 -- Each endpoint has its own kernel-checked bounds proof. Only the relation
 -- between the two intervals distinguishes the overlap case.
 private def splitRange (lo hi : Nat) : Place KTm KTy :=

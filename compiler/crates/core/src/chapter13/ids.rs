@@ -278,7 +278,6 @@ impl Impl {
             supers,
             assoc_evidence,
             member_evidence,
-            proofs,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
@@ -290,7 +289,6 @@ impl Impl {
         evidence(supers, m);
         named(assoc_evidence, m, |es, m| evidence(es, m));
         named(member_evidence, m, |es, m| named(es, m, Ev::ids));
-        logical(proofs, m);
     }
 }
 
