@@ -688,6 +688,11 @@ mod tests {
             .find_mut(|d| d.name.ends_with("::NoEvent"))
             .unwrap();
         decl.variants.push(("Present".into(), vec![]));
+        // its snapshot type would be another
+        let of = |c: &str| c::snaps::owner(c).is_some_and(|n| n.ends_with("::NoEvent"));
+        (inhabited.snaps.make_mut()).retain(|d| !d.name.ends_with("::NoEvent"));
+        (inhabited.inductives.make_mut()).retain(|i| !of(&i.name));
+        (inhabited.definitions.make_mut()).retain(|d| !of(&d.name));
         assert_eq!(
             c::check::check_program(st, &inhabited).unwrap_err().rule,
             Rule::CheckCase
@@ -1949,7 +1954,7 @@ logic fn pack<n: Nat>(x: Nat, counted: @(x === n)) -> Snap<Packet<n>> {
         let bad = source
             .replace("pack<n: Nat>", "pack<n: Nat, m: Nat>")
             .replace("Snap<Packet<n>>", "Snap<Packet<m>>");
-        assert!(check_example(&bad).is_err());
+        rejected_proof(&bad);
     }
 
     #[test]
@@ -2103,7 +2108,7 @@ impl Test for S {
         let different = written
             .replace("n === 7", "n === 8")
             .replace("Prop { n === 8 }", "Prop { n === 7 }");
-        assert!(check_example(&different).is_err());
+        rejected_proof(&different);
     }
 
     #[test]

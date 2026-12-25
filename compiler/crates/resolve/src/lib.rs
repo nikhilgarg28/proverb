@@ -25,7 +25,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    erase_attr, lang_attr,
+    erase_attr, lang_attr, open_declaration,
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
