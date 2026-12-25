@@ -1,0 +1,20 @@
+{
+  "question": "Can a permission be used exclusively while a closure that lists it as shared is alive?",
+  "spec": [
+    "fn.capture.by-type"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn exclusive() needs(&mut Abort) {}\n\nfn twice() -> bool needs(&mut Abort) {\n    let small = [&Abort] |x: u32| { assert!(x < 4); true };\n    let a = small(1);\n    exclusive();\n    a && small(2)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "The repository check reads sources without capture lists, so this one is held as pending."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "conflicting borrows"
+  }
+}

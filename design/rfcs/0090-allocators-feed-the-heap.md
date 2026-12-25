@@ -1,6 +1,6 @@
 # RFC 0090: Allocators feed the Heap; containers need their allocator
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/allocators-feed-the-heap.md
 - **Supersedes:** none
 
@@ -66,8 +66,8 @@ removed without breaking it. Traits keep theirs, such as `Add<Rhs = Self>`.
 
 Accepting this authorizes changing `env.birth` (accepted with RFC 0082,
 not yet built), `mem.alloc.trait`, `mem.alloc.sys` and `mem.containers`
-(chapter 9), and adding `env.fresh`, `corp.adopt` and `heap.bytes`. Nothing
-here has been built or run; the examples are paper examples.
+(chapter 9), and adding `env.fresh`, `corp.adopt` and `heap.bytes`. PR 463
+builds it.
 
 ## Motivation
 
@@ -209,7 +209,7 @@ pass over it.
 
 **A static.** This RFC says nothing about static memory, except that a
 static's bytes get no type of their own. RFC 0128 states `static mut` and how
-an arena starts on a static page. Until it is accepted and built, an arena's
+an arena starts on a static page. Until it is built, an arena's
 first page is a mem block, memory from C or a block of another allocator.
 
 ### Adoption (`corp.adopt`)
@@ -772,6 +772,7 @@ The examples under RFC 0080 that write the old law keep their question and
 are rewritten to the new one by the build: those that call `same` on two
 snapshots pass borrows, and those that call it from a logic fn call it from
 an ordinary function.
+
 ## Rules revised when built
 
 These rules keep their text until the build lands. Then each reads as

@@ -1,0 +1,23 @@
+// A name without a written type proves what its value proves, so a lemma's
+// `forall` can be named first and applied later.
+logic fn below(n: Nat) -> @(forall |k: Nat| k <= n ==> k < n + 1) { |_k, _h| _ }
+
+logic fn applied(n: Nat) -> @(0 < n + 1) {
+    let all = below(n);
+    all(0, _)
+}
+
+logic fn renamed(n: Nat, m: Nat, h: @(m <= n)) -> @(m < n + 1) {
+    let all = below(n);
+    let same = all;
+    let one = same(m);
+    one(h)
+}
+
+// under a binder that comes after the name
+logic fn inside(n: Nat) -> @(forall |j: Nat| j + 1 <= n ==> j + 1 < n + 1) {
+    let all = below(n);
+    |j: Nat, h| all(j + 1, h)
+}
+
+fn main() -> i32 { 0i32 }

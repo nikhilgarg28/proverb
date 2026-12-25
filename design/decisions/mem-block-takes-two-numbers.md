@@ -5,5 +5,5 @@
 - **Rules or area:** `mem.block`
 - **Source:** project threads "Build machine model, Box and Vec" and "Add static and stack memory blocks"
 - **Serves:** issues/allocators-feed-the-heap.md
-- **Recorded in:** RFC 0090 (proposed)
+- **Recorded in:** RFC 0090
 - **Audit:** —
