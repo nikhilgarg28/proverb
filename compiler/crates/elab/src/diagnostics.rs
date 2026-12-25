@@ -312,10 +312,11 @@ fn stale_proof(tree: &Tree, text: &str, at: Node<'_>) -> Option<Diagnostic> {
             let since = declared.end_index()..at.index();
             // a new variable of the same name is not a change
             let again = since.clone().map(|i| tree.node(i));
-            if again
-                .clone()
-                .any(|n| n.kind() == Kind::IdentPat && name(n) == Some(local))
-            {
+            let binds = |n: Node<'_>| {
+                let bound = n.child(Kind::Ident);
+                n.kind() == Kind::IdentPat && bound.is_some_and(|c| c.text(text) == local)
+            };
+            if again.clone().any(binds) {
                 continue;
             }
             let mut changes = again.filter(|n| match n.kind() {
