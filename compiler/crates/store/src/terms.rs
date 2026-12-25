@@ -228,6 +228,11 @@ impl Info {
     pub fn has_other_core(self) -> bool {
         self.0 & Info::OTHER_CORE != 0
     }
+    /// Whether a term with this information may have a part with the
+    /// information `part`, by the kinds of node in each.
+    pub fn may_hold(self, part: Info) -> bool {
+        part.0 & !Info::RANGE & !self.0 == 0
+    }
     /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
@@ -1558,6 +1563,15 @@ mod tests {
         assert!(s.info(with_hole).has_hole() && !s.info(with_hole).has_var());
         assert!(s.info(with_hole).has_core());
         assert_eq!(s.info(with_hole).loose(), 2);
+        // a term may hold each of its parts, and no part of a kind it lacks
+        for i in 0..s.len() {
+            let whole = s.info(Id(i));
+            s.children(Id(i), &mut |part| {
+                assert!(whole.may_hold(s.info(part)), "{part:?} in node {i}");
+            });
+        }
+        assert!(!s.info(a).may_hold(s.info(var)) && !s.info(a).may_hold(s.info(hole)));
+        assert!(!s.info(named).may_hold(s.info(hole)) && s.info(named).may_hold(s.info(b2)));
         // the frozen store works them out alike
         let bytes = s.write();
         let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..bytes.len()).unwrap());
