@@ -5396,8 +5396,8 @@ impl Sigs {
             | Kind::Float(_)
             | Kind::Str
             | Kind::Never
+            | Kind::Tuple(_)
             | Kind::Std(..) => true,
-            Kind::Tuple(l) => self.interner.global_list(l).is_empty(),
             Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
             Kind::Adt(..) => true,
             _ => false,
