@@ -10,6 +10,7 @@ import Proverb.LifetimeCharter
 import Proverb.SharedProjection
 import Proverb.MutablePayload
 import Proverb.Machine
+import Proverb.AsmLabel
 
 import Proverb.Identity
 

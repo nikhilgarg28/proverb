@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Labels in asm code (RFC 0130, accepted, not built)
+
+- Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
+  from RFC 0097, which stays proposed.
+- An entry of a label's `needs` may have a name, and may be an erased value that is not a
+  proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
+- A label that nothing names is reported with a warning. Before, it was an error.
+
 ### Asm code (RFC 0121, accepted, not built)
 
 - An `asm x86_64 { .. }` block runs exactly the instructions that it names, for

@@ -1712,3 +1712,26 @@ it (`ptrArg`).
 concrete and generic types; the core, the specialized IR and the shared IR
 agree on every one that returns. One gap: the IR does not check alignment,
 so the misaligned store that the core rejects runs there.
+
+## 2026-12-25: what the code after a label knows (RFC 0121, build step 1)
+
+`Proverb.AsmLabel` models `asm.label.facts`. Asm code is a graph of points
+with an edge for each way out of an instruction. A label knows its `needs`,
+and what was known at its branch point but for what the paths between them
+change.
+
+- `sound`: what is known at a point is true whenever the code gets there.
+- A label has a certificate, the set of points between the branch point and
+  the label. One look at each edge checks it, and shows both that every way
+  in passes the branch point and what may have changed. `check` is that
+  test, and `check_ok` proves it.
+- `spec_region` says that the region in the words of the rule has a
+  certificate, `region_least` that no certificate is smaller, and
+  `names_stay` that a name in scope at the branch point is not declared
+  again on the way.
+- `text_order_is_not_enough` is a program for which looking only at the lines
+  between the two in the text would prove something false.
+
+A kept binding is a part of what the label asks for, as logical variables are
+places here. Not modelled: which places have a value, are moved out or lent
+at a label.
