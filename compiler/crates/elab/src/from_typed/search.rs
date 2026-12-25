@@ -1129,6 +1129,19 @@ pub(super) fn facts(
     facts_after(k, st, l, 0)
 }
 
+thread_local! { static CHAR_TY: std::cell::Cell<Option<(u64, Tm)>> = const { std::cell::Cell::new(None) }; }
+/// The type of a `char`'s snapshot. A store only grows, so its id is good for as long as the store's serial is.
+fn char_ty(st: &mut Store) -> Tm {
+    if let Some((serial, t)) = CHAR_TY.get()
+        && serial == st.serial()
+    {
+        return t;
+    }
+    let t = c::tree::id(st, &c::tree::char_ty());
+    CHAR_TY.set(Some((st.serial(), t)));
+    t
+}
+
 /// [`facts`] of the scope `l`, but for those that its first `from` entries
 /// state.
 fn facts_after(
@@ -1146,8 +1159,8 @@ fn facts_after(
             split_fact(k, st, x, t, &mut out);
         } else if let Some(shape) = b.shape()
             && let ShapeView::Scalar { r#type } = st.shape_view(shape)
-            && r#type == c::tree::id(st, &c::tree::char_ty())
             && let Some([nat, range]) = args_of(st, r#type, "PSigma")
+            && r#type == char_ty(st)
         {
             // Scalar validity travels with the snapshot even across a call.
             let proof = tm!(st, ["PSigma.snd" @[1, 0] nat range x]);
