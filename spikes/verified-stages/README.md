@@ -213,7 +213,7 @@ Results on main at `81e16072e`:
   with a table by name takes about 7 ns per token where these take 40 to 360 ns
   ([speed/](speed)).
 - A use can still be slow: it passes every declaration that is visible, as there
-  is no table by name. A real stage would have one.
+  is no table by name. The next version has one.
 
 The proof turns on one definition, `last(ks, i, r)`: `r` is one more than the
 last token before `i` that still counts at `i`. The rest says how each kind of
@@ -229,6 +229,42 @@ It ran into three more gaps:
    works.
 8. In a proof `|j, h| all(j + 1, h)` the `+` is not resolved (P0300), since the
    type of `j` comes only from the statement. `|j: Nat, h|` works.
+
+### With a table by name
+
+[stage/byname.prvb](stage/byname.prvb) is the version a compiler could use. The
+slice `now` holds, for each name, the declaration it means at this point, so a
+use is one read. The caller gives three slices: `out`, `link` for the undo list,
+and `now`, all 0 and longer than the largest name.
+
+- A declaration writes what its name meant before it into its own entry of
+  `out`, and enters itself in `now`.
+- `link` leads from each declaration and `{` to the one before that still
+  counts. A `}` follows it back to its `{` and puts each name back (`close`).
+
+Results on main at `81e16072e`:
+
+- It checks in 1.4 s, and nothing is assumed. What it says about the answers is
+  the statement of `table.prvb` and `onepass.prvb`, word for word. As there,
+  termination is not claimed.
+- 18 broken versions are rejected (`stage/broken.py <proverb> byname.prvb`),
+  such as one that forgets a name when its block closes instead of putting the
+  outer declaration back.
+- It agrees with the direct reading of the specification on the same 2,015,539
+  programs ([stage/brute_byname.c](stage/brute_byname.c)).
+- It takes 3 to 8 ns per token from 1,000 to 1,000,000 tokens (more when the
+  table is much larger than the program), and is as fast as Rust within about
+  15% on the smallest inputs and 5% elsewhere, both through LLVM
+  ([speed/compare_byname.c](speed/compare_byname.c)). That holds against the
+  same algorithm in Rust and against one with an undo list in a `Vec`.
+- Size, without comments: the same 35 lines of specification, 560 lines in
+  lemmas, and 231 lines for the two functions, of which about two thirds are
+  proof steps. The same algorithm in Rust is about 25 lines.
+
+The proof turns on `holds(ks, ns, name, i, r)`: `r` is the answer for `name` at
+position `i`. It moves forward over a token that changes nothing for this name,
+and back over a block that is being closed. The loop keeps it for every name of
+the table at once.
 
 ### B. Lean checks the model and the code
 
