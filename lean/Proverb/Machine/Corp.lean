@@ -158,7 +158,7 @@ theorem recTotal_split {m : Mem S.Vs} (hm : m.wf) {i : Nat} {b : Block S.Vs}
       intro e; subst e; exact (List.Nodup.not_mem_erase List.nodup_range) hj
     simp [Mem.set_blocks, this, f]
 
-theorem filter_isAt {l : List (Rec S.Vs)} {off cell : Nat} {r : Rec S.Vs}
+theorem filter_isAt {Vs : Values} {l : List (Rec Vs)} {off cell : Nat} {r : Rec Vs}
     (nd : (l.map Rec.key).Nodup) (h : l.find? (Block.isAt off cell) = some r) :
     l.filter (Block.isAt off cell) = [r] := by
   induction l with
