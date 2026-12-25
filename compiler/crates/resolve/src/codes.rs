@@ -45,6 +45,8 @@ pub const SPEC_COMPLETE: Code = Code(127);
 /// A crate with a module that has no implementation is built, tested, run
 /// or used as a dependency (`mod.spec.complete`).
 pub const INCOMPLETE_CRATE: Code = Code(128);
+/// A construct the compiler does not support yet. The elaborator owns the code.
+pub const NOT_YET: Code = Code(300);
 
 /// The warnings of this crate (`Wnnnn`), which reject nothing.
 pub const UNUSED_IMPORT: Code = Code::warning(1);

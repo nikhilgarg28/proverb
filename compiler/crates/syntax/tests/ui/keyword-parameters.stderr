@@ -1,0 +1,30 @@
+error[P0010]: expected `,` or `)` in the parameters, found `asm`: `asm` is a keyword and cannot be a name
+ --> keyword-parameters.prvb:1:6
+  |
+1 | fn f(asm: u64) {}
+  |      ^^^ expected `,` or `)` in the parameters
+
+error[P0010]: expected `,` or `)` in the parameters, found `:`
+ --> keyword-parameters.prvb:1:9
+  |
+1 | fn f(asm: u64) {}
+  |         ^ expected `,` or `)` in the parameters
+
+error[P0010]: expected `:` and the parameter's type, found `)`
+ --> keyword-parameters.prvb:1:14
+  |
+1 | fn f(asm: u64) {}
+  |              ^ expected `:` and the parameter's type
+
+error[P0010]: expected the name of the parameter, found `match`: `match` is a keyword and cannot be a name
+ --> keyword-parameters.prvb:2:18
+  |
+2 | fn g(x: u64, mut match: u64, y: u64) {}
+  |                  ^^^^^ expected the name of the parameter
+
+error[P0010]: expected `,` or `)` in the parameters, found `type`
+ --> keyword-parameters.prvb:3:6
+  |
+3 | fn h(type) {}
+  |      ^^^^ expected `,` or `)` in the parameters
+

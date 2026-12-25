@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "control leaves an `asm` block only at its end"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

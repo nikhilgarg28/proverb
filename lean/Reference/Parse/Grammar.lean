@@ -322,13 +322,13 @@ def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
       "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
-      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
+      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "Asm", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try"]
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try", "Asm"]
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
@@ -1755,6 +1755,19 @@ partial def atom : P Nat := do
     bump
     body
     close m "TryBlockExpr"
+  -- `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+  | "Asm" =>
+    bump
+    expect "Ident"
+    if ← at_ "LBracket" then
+      list "RBracket" "AsmInputs" (at_ "Ident") do
+        let i ← openN
+        bump
+        expect "Eq"
+        expr
+        discard <| close i "AsmInput"
+    body
+    close m "AsmExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
     bump

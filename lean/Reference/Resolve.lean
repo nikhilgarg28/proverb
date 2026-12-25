@@ -1674,6 +1674,13 @@ partial def visit (n : Nat) : M Unit := do
     if let some b := f.child n "PermBinds" then
       for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
+  | "AsmExpr" =>
+    -- the names in the braces are registers and instructions, which are not
+    -- resolved yet; the inputs are ordinary code. The compiler's P0300 for
+    -- the block is a limit of the compiler and no rule, so it is not modelled.
+    if let some inputs := f.child n "AsmInputs" then
+      for i in f.nodes inputs do
+        for c in f.nodes i do visit c
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then

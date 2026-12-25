@@ -12,6 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
+    "stage": "syntax",
     "contains": "`asm` is a keyword"
   }
 }

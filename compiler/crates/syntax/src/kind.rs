@@ -7,7 +7,7 @@ macro_rules! kinds {
         nodes { $($node:ident,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Kind {
             $($tok,)*
             $($kw,)*
@@ -24,8 +24,13 @@ macro_rules! kinds {
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
 
-            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-                Self::ALL.get(usize::from(tag)).copied()
+            /// The bytes that stand for the kind in stored trees and hashes.
+            pub const fn tag(self) -> [u8; 2] {
+                (self as u16).to_le_bytes()
+            }
+
+            pub(crate) fn from_tag(tag: [u8; 2]) -> Option<Self> {
+                Self::ALL.get(usize::from(u16::from_le_bytes(tag))).copied()
             }
 
             /// The keyword a word is, if it is one.
@@ -131,6 +136,7 @@ kinds! {
     }
     keywords {
         As "as",
+        Asm "asm",
         Break "break",
         Const "const",
         Continue "continue",
@@ -313,6 +319,11 @@ kinds! {
         ForExpr,
         UsingExpr,
         TryBlockExpr,
+        // `asm name [inputs] { .. }`
+        AsmExpr,
+        AsmInputs,
+        // `rax = e` in the brackets of an `asm` block
+        AsmInput,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,

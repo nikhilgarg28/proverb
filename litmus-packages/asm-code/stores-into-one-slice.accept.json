@@ -10,8 +10,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use foundation::arch::x86_64::mov_mem;\nfn two(xs: &mut [u64], n: u64)\n    needs(@(xs.len() === n), @(1 < n))\n{\n    asm x86_64 [rdi = xs.ptr()] {\n        mov_mem(rdi.mem(&mut xs[0]), 1);\n        mov_mem(rdi.at(8).mem(&mut xs[1]), 2);\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

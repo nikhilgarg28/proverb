@@ -391,6 +391,10 @@ impl<'a> P<'a> {
             );
             let msg = if reserved {
                 format!("{} is a reserved word; expected {what}", p.found())
+            } else if p.nth(0).is_keyword() && p.nth(1) == Kind::Colon {
+                // `match: T`, where a name is meant
+                let found = p.found();
+                format!("expected {what}, found {found}: {found} is a keyword and cannot be a name")
             } else {
                 format!("expected {what}, found {}", p.found())
             };

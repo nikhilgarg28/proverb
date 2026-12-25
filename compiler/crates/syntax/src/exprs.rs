@@ -123,6 +123,7 @@ impl P<'_> {
             Unfold,
             Using,
             Try,
+            Asm,
             SelfLower,
             SelfUpper,
             Lt,
@@ -133,7 +134,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try, Asm])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -898,6 +899,31 @@ impl P<'_> {
                 self.bump();
                 self.body("the body of the try block");
                 TryBlockExpr
+            }
+            // `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+            Asm => {
+                self.bump();
+                self.expect(
+                    Ident,
+                    "the architecture that the `asm` block is for, such as `x86_64`",
+                );
+                if self.at(LBracket) {
+                    self.list(
+                        RBracket,
+                        AsmInputs,
+                        "the inputs of the `asm` block",
+                        |p| p.at(Ident),
+                        |p| {
+                            let input = p.open();
+                            p.bump();
+                            p.expect(Eq, "`=` and the value that the register starts with");
+                            p.expr();
+                            p.close(input, AsmInput);
+                        },
+                    );
+                }
+                self.body("the instructions of the `asm` block");
+                AsmExpr
             }
             Using => {
                 self.using_head();

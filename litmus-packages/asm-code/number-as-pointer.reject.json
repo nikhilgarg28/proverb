@@ -15,8 +15,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "nothing here proves `rax === Set(p.addr())`"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }
