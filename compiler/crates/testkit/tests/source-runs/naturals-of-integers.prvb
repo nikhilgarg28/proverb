@@ -1,0 +1,31 @@
+// An `Int` passed where a `Nat` is due is that number: its own proof says it
+// is not negative, so arithmetic reads it without a bound written for it.
+//~ exit 42
+
+logic fn at_least(x: Nat, h: @(3 <= x)) -> Nat { x }
+logic fn below(x: Nat, y: Nat, h: @(x < y)) -> Nat { x }
+logic fn same(x: Nat, y: Nat, h: @(x === y)) -> Nat { x }
+
+// The bound in scope is not the one the subtraction needs.
+logic fn one_less(hi: Nat, h: @(3 <= hi)) -> Nat { below(hi - 1, hi, _) }
+logic fn still_above(hi: Nat, h: @(4 <= hi)) -> Nat { at_least(hi - 1, _) }
+
+// Differences in turn, of a product, and of integers.
+logic fn both_orders(a: Nat, b: Nat, c: Nat, h: @(b + c + 7 <= a)) -> Nat {
+    same(a - b - c, a - c - b, _)
+}
+logic fn of_a_product(a: Nat, b: Nat, z: Int, h: @(b < a), k: @(z === 2 * a - b)) -> Nat {
+    same(2 * a - b - 1, z - 1, _)
+}
+logic fn of_integers(a: Int, b: Int, c: Nat, h: @(b < a), k: @(a - b <= c)) -> Nat {
+    below(a - b - 1, c, _)
+}
+logic fn an_integer(z: Int, h: @(5 <= z)) -> Nat { at_least(z, _) }
+
+// So a recursion down to a bound other than `0` keeps what it needs.
+#[decreases(hi)]
+logic fn down_to(lo: Nat, hi: Nat, h: @(lo <= hi)) -> Nat {
+    if decide!(lo === hi) { 0 } else { 1 + down_to(lo, hi - 1, _) }
+}
+
+fn main() -> u32 { 42 }

@@ -1,0 +1,56 @@
+//~ question: Is growth rejected where the smaller type leads back to the larger one?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+trait Step { fn step(&mut self, t: u32, x: u32) -> u32; }
+
+trait Source {
+    fn next(&mut self) -> Option<u32>;
+
+    fn fold<K: Step>(&mut self, t: u32, k: K) -> u32 {
+        let mut k = k;
+        let mut t = t;
+        loop {
+            match self.next() {
+                None => return t,
+                Some(x) => { t = k.step(t, x); }
+            }
+        }
+    }
+}
+
+struct Upto { at: u32, end: u32 }
+
+// Wraps itself in `Map` again, so `Map` calls it back with a larger `K`.
+impl Source for Upto {
+    fn next(&mut self) -> Option<u32> {
+        if self.at < self.end { self.at = self.at.wrapping_add(1); Some(self.at) } else { None }
+    }
+
+    fn fold<K: Step>(&mut self, t: u32, k: K) -> u32 {
+        let mut same = Map { source: Upto { at: self.at, end: self.end }, by: 1 };
+        same.fold(t, k)
+    }
+}
+
+struct Map<I> { source: I, by: u32 }
+
+struct MapStep<K> { k: K, by: u32 }
+
+impl<K: Step> Step for MapStep<K> {
+    fn step(&mut self, t: u32, x: u32) -> u32 { self.k.step(t, x.wrapping_mul(self.by)) }
+}
+
+impl<I: Source> Source for Map<I> {
+    fn next(&mut self) -> Option<u32> {
+        match self.source.next() { None => None, Some(x) => Some(x.wrapping_mul(self.by)) }
+    }
+
+    fn fold<K: Step>(&mut self, t: u32, k: K) -> u32 {
+        self.source.fold(t, MapStep { k: k, by: self.by }) //~ error[P0237]: Upto at K needs Map<Upto> at K, which needs Upto at MapStep<K>, without end
+    }
+}
+
+struct Add {}
+
+impl Step for Add { fn step(&mut self, t: u32, x: u32) -> u32 { t.wrapping_add(x) } }

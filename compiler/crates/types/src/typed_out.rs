@@ -6766,6 +6766,13 @@ impl<'a> Emit<'a> {
             let Some(&ty) = self.body.exprs.get(&place.index()) else {
                 return unsupported(place, "a place the compiler could not type");
             };
+            if matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt) {
+                let value = self.logic_compound(n, binary, place, *rhs)?;
+                return Ok(t::ExprKind::Assign {
+                    place: target,
+                    value: Box::new(value),
+                });
+            }
             let op = self.primitive_operator(n, binary, ty)?;
             return Ok(t::ExprKind::CompoundAssign {
                 place: target,
@@ -6778,6 +6785,47 @@ impl<'a> Emit<'a> {
             place: target,
             value: rhs,
         })
+    }
+
+    /// The number of the logic that `n`, which is `place op= rhs`, assigns:
+    /// `place op rhs`.
+    fn logic_compound(
+        &mut self,
+        n: Node<'a>,
+        op: &str,
+        place: Node<'a>,
+        rhs: t::Expr,
+    ) -> R<t::Expr> {
+        let op = match op {
+            "+" => t::LogicOp::Add,
+            "-" => t::LogicOp::Sub,
+            "*" => t::LogicOp::Mul,
+            _ => return unsupported(n, "this operator on a number of the logic"),
+        };
+        let place = self.term(place)?;
+        let of_nats = self.tys[place.ty.0 as usize] == t::Ty::Nat;
+        // the difference of two `Nat`s is an `Int`
+        let difference = of_nats && op == t::LogicOp::Sub;
+        let value = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: if difference {
+                self.intern(t::Ty::IntLogic)
+            } else {
+                place.ty
+            },
+            role: t::Role::Term,
+            kind: t::ExprKind::LogicOp {
+                op,
+                args: vec![place, rhs],
+            },
+        };
+        if !difference {
+            return Ok(value);
+        }
+        if self.resolved.world.lang_item("int.to_nat").is_none() {
+            return unsupported(n, "a difference as a `Nat` without std's `to_nat`");
+        }
+        Ok(self.convert_to_nat(n, value))
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {

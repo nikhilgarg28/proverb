@@ -1,0 +1,22 @@
+// `n - 2` holds a proof that it is not negative, which stays about `n - 2`
+// when a proof reads the difference as a number.
+//~ exit 42
+use std::proof::Goal;
+
+#[decreases(n)]
+logic fn odd(n: Nat) -> bool {
+    if decide!(n < 2) { decide!(n === 1) } else { odd(n - 2) }
+}
+
+logic fn one_step() -> @((if decide!(3 < 2) { decide!(3 === 1) } else { odd(3 - 2) }) === true) {
+    _
+}
+
+logic fn three() -> @(odd(3) === true) {
+    prove!(_) by |g: Goal| g.open(names!(odd)).check()
+}
+
+fn main() -> u32 {
+    prove!(odd(3) === true) by three();
+    42u32
+}
