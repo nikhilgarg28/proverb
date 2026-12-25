@@ -381,6 +381,7 @@ logic-decide/proof-needs-more-than-its-fn.reject.prvb:17 P0325: reported
 logic-decide/proof-of-something-else.reject.prvb:7 P0200: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
+logic-decide/recursion-on-the-right.reject.prvb:7 P0312: reported
 logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
 logic-decide/tuples.reject.prvb:5 P0312: reported
 logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
@@ -1239,6 +1240,7 @@ unfold-term/equations-not-implicit-variant-2.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit-variant-3.reject.prvb:4 P0312: reported
 unfold-term/equations-not-implicit.reject.prvb:4 P0312: reported
 unfold-term/local-function-value-not-openable.reject.prvb:6 P0319: not yet: this name as a value
+unfold-term/measure-call-on-the-right.reject.prvb:10 P0312: reported
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported
 unfold-term/no-silent-open.reject.prvb:8 P0312: reported
 unfold-term/open-through-callee.reject.prvb:13 P0200: reported
