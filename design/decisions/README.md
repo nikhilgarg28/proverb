@@ -15,6 +15,7 @@ when it is out of date.
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
+| [`push` and `Box::new` return a `Result` when memory runs out, over every allocator, and `or_abort()` is the only form that ends the program](allocation-returns-a-result.md) | 2026-12-25 21:36Z, 21:37Z, 21:43Z | `mem.alloc.failure` | — |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [An allocator is named by what it is, `Malloc`, `Mimalloc` or `Jemalloc`, and no allocator belongs to the whole program; `Malloc` needs no import](allocators-are-named.md) | 2026-12-25 09:15Z, 16:10Z | `mem.alloc.malloc`, `mem.containers.allocator`, `mod.prelude` | — |
@@ -47,6 +48,7 @@ when it is out of date.
 | [Require bounds for Index observations and separate independent cells from general IndexMut](bounded-index-observation.md) | 2026-12-21 | `ops.index`, std | — |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |
+| [A C allocator is named by a type of its own crate, `AllocId::of<Mimalloc>()`, not by a number](c-allocators-named-by-types.md) | 2026-12-25 20:57Z, 21:36Z | `mem.alloc.origin`, `env.fresh` | — |
 | [C `const T *` is written as a `const` mark on a pointer type in import blocks only (`buf: const Ptr<u8>`, nestable), changing only the C spelling the header check compares; no new type](c-const-pointer-mark.md) | 2026-12-17 19:13Z | ch11 `trust.import.types` | D126 |
 | [Header lookup order; exact C type compatibility](c-header-lookup-order.md) | 2026-12-15 22:38Z, 23:04Z | ch11 | D99 |
 | [Decision 5: target-specific C header validation in `check`; header found beside the importing file, then the system path; prototypes compared by C type compatibility; C names are plain aliases in `std::ffi`](c-header-validation-in-check.md) | 2026-12-15 | ch11 | D90 |

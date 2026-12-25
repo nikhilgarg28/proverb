@@ -1,0 +1,17 @@
+//~ question: Does `Box::new` make a box over the allocator that its type names?
+//~ spec: mem.alloc.failure
+//~ rfc: 0143
+
+use std::alloc::Allocator;
+use std::perm::{Abort, Heap};
+
+fn boxed<A: ?Discard + Allocator>(x: u32) -> Box<u32, A> needs(&Heap, &Abort, &mut A) {
+    Box::new(x).or_abort()
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = boxed(42);
+    b.into_inner()
+}
+
+//~ run: main() => 42
