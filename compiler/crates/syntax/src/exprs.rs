@@ -785,18 +785,8 @@ impl P<'_> {
                     RBracket,
                     CaptureList,
                     "the list of capture names",
-                    |p| p.at_any(&[Amp, Mut, Ident, SelfLower]),
-                    |p| {
-                        let entry = p.open();
-                        p.eat(Amp);
-                        p.eat(Mut);
-                        if p.at_any(&[Ident, SelfLower]) {
-                            p.bump();
-                        } else {
-                            p.expected("the name of a captured binding");
-                        }
-                        p.close(entry, Capture);
-                    },
+                    |p| p.at_any(&[Amp, Mut, SelfLower]) || p.at_type_start(),
+                    Self::capture,
                 );
                 self.closure();
                 ClosureExpr
@@ -1193,6 +1183,23 @@ impl P<'_> {
             }
         }
         self.leave_brackets(no_struct);
+    }
+
+    /// An entry of a capture list (`syntax.capture.entry`): a mode and a name
+    /// or a type. A single name is a token, whichever of the two it is;
+    /// resolution tells them apart (`fn.capture.entry`).
+    fn capture(&mut self) {
+        let entry = self.open();
+        self.eat(Amp);
+        self.eat(Mut);
+        if self.at_any(&[Ident, SelfLower]) && matches!(self.nth(1), Comma | RBracket) {
+            self.bump();
+        } else if self.at_type_start() {
+            self.ty();
+        } else {
+            self.expected("a name or a type");
+        }
+        self.close(entry, Capture);
     }
 
     // Commit only after a complete parameter header. Checking the entries
