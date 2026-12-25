@@ -267,3 +267,7 @@ no program that misbehaves, and two places where the text contradicted an exampl
 bytes may be an input now, and it was open what a store of bytes that are no value of the place's
 type does. Such a store is an error. Smaller gaps are closed too: the size of a vector input has to
 be plain from its type, and what a closure captures is no operand.
+
+The nineteenth review read only these repairs. It found nothing serious in the rules: one row of the
+instruction table let `vpaddq` take registers that its form cannot name, and the text on what a
+closure captures could be read two ways. Both are closed, with two more examples.

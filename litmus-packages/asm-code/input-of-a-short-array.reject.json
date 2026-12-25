@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "an input of `xmm0` is an `f32`, an `f64`, or an array of 16, 32 or 64 bytes"
+    "contains": "an input of `xmm0` is an `f32`, an `f64`, or an array of 16, 32 or 64 bytes: `transmute` this to an `f64`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

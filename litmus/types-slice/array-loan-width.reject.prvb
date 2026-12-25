@@ -1,0 +1,9 @@
+//~ question: Does a lower bound leave the exact array width unproved?
+//~ spec: types.slice.array-loan, core.check.array-loan
+//~ rfc: 0103
+
+use std::slice::as_array;
+
+fn wrong(s: &[u8]) -> &[u8; 2] needs(@(2 <= s.len())) {
+    as_array<u8, 2>(&s) //~ error[P0312]: cannot prove the exact length
+}

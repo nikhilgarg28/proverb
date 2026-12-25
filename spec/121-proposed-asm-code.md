@@ -305,9 +305,9 @@ The compiler puts the inputs in place before the block's first instruction and c
 In asm code instructions move values: `mov(&mut rax, x);` loads a frame place, `mov_mem(&mut x,
 rax);` stores to one, and `mov(&mut rax, rcx);` copies a register. `x = rax.get();` and `rax = rcx;`
 are errors that name them. A *frame place* is a local variable or a by-value parameter of the
-function or closure that contains the block, but nothing that a closure captures, stack data
-(`asm.stack`), or a field, or an element at a constant index, of one of these. A value that is
-larger than a register, and one behind a reference or an index that is not constant, goes in and out
+function or closure that contains the block, stack data (`asm.stack`), or a field, or an element at
+a constant index, of one of these. What that closure itself captures is none. A value that is larger
+than a register, and one behind a reference or an index that is not constant, goes in and out
 through a memory operand of an instruction.
 
 ```
@@ -319,10 +319,11 @@ asm x86_64 [rax = a, rdx = b] {
 }
 ```
 
-r[asm.stack] `let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow,
-declares stack data: room in the frame of the function or closure that contains the block, aligned
-for `T`. It emits nothing and gives no value, so one after `=` is an error. An instruction writes
-it, such as `mov_mem(&mut s, rax)`.
+r[asm.stack]
+`let mut s: T;` in asm code, where `T` is plain, has bytes and is not a borrow, declares stack data:
+room in the frame of the function or closure that contains the block, aligned for `T`. It emits
+nothing and gives no value, so one after `=` is an error. An instruction writes it, such as
+`mov_mem(&mut s, rax)`.
 
 Stack data is read only where it has been written, as any local. The fields of a struct, and the
 elements of an array at constant indices, count one by one, and a range with constant ends counts as
@@ -333,10 +334,11 @@ value like any other, and may be read at any index.
 
 ## Blocks
 
-r[asm.block] The value of an `asm` block is what follows its last statement: nothing, a read of a
-general register, one of a vector register as an `f32`, an `f64` or an array whose type alone says
-that it has at most 16 bytes, or 32 or 64, stack data, a logical value or a proof, or a tuple of
-these. A read of a vector register needs what `asm.input` says of its size.
+r[asm.block]
+The value of an `asm` block is what follows its last statement: nothing, a read of a general
+register, one of a vector register as an `f32`, an `f64` or an array whose type alone says that it
+has at most 16 bytes, or 32 or 64, stack data, a logical value or a proof, or a tuple of these. A
+read of a vector register needs what `asm.input` says of its size.
 
 Asm code uses the surrounding function's locals and parameters under the
 ordinary rules for borrowing and assignment: plain frame places as operands,

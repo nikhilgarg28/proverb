@@ -1,0 +1,355 @@
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+
+use std::lifetime::{project_index, project_range};
+use std::logical::{Model, ModelOf, length, read_at, take_list, drop_list};
+
+use std::array::{Refs, RefsMut, Scoped};
+use std::logical::trans;
+use std::iter::{Iterator, Iter, Generate};
+
+logic fn exhausted_loop<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    o: ModelOf<Scoped<k, A, F>>,
+    n: ModelOf<Scoped<k, A, F>>,
+    w: @(<Scoped<k, A, F> as Iterator>::within(o, n)),
+    done: @(o.done === true),
+) -> @(n === o) {
+    let _law = Scoped<k, A, F>::explain_within(o, n, w);
+    let same: @((o.done === true) ==> (n === o)) = _;
+    same(done)
+}
+
+fn checked_scoped_step<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+    it: &mut Iter<Scoped<k, A, F>, A>,
+) -> (x: Option<A>)
+    needs(&Alive<k>)
+    gives(@(
+        ((model!(it).source.done === true) ==> (model!(final!(it)).source.done === true))
+        && ((model!(it).source.done === true) ==> (model!(final!(it)).source === model!(it).source))
+        && match x {
+            None => model!(final!(it)).source.done === true,
+            Some(_) => model!(it).source.done === false && model!(final!(it)).source.done === false,
+        }
+    ))
+{
+    let old: ModelOf<Scoped<k, A, F>> = <Scoped<k, A, F> as Model>::model(snap!(it.source));
+    let x = it.next();
+    let law: @(<Scoped<k, A, F> as Iterator>::step(old, x, it.source)) = _;
+    let result = Scoped<k, A, F>::explain_step(old, model!(x), model!(it.source), law);
+    x # (result)
+}
+
+fn step_checked<k: Lifetime, T: ?Discard + Model>(
+    it: &mut Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>,
+) -> (out: Option<Ref<k, T>>)
+    needs(&Alive<k>)
+    gives(@(
+        it.source.source === final!(it).source.source
+        && it.source.pos <= final!(it).source.pos
+        && match out {
+            None => length(it.source.source) <= it.source.pos
+                && final!(it).source.pos === it.source.pos,
+            Some(x) => it.source.pos < length(it.source.source)
+                && final!(it).source.pos === it.source.pos + 1
+                && (forall |h: @(it.source.pos < length(it.source.source))|
+                    x === read_at(it.source.source, it.source.pos, h)),
+        }
+    ))
+{
+    let old: Refs<k, Ref<k, [T]>> = Refs { source: it.source.source, pos: it.source.pos };
+    let x = it.next();
+    let law: @(<Refs<k, Ref<k, [T]>> as Iterator>::step(old, x, it.source)) = _;
+    let result = Refs<k, Ref<k, [T]>>::explain_step(model!(old), model!(x), model!(it.source), law);
+    x # (result)
+}
+
+fn checked_index<k: Lifetime, T: ?Discard + Model>(
+    parent: Ref<k, [T]>,
+    i: usize,
+) -> (out: Option<Ref<k, T>>)
+    needs(&Alive<k>)
+    gives(
+        @(
+            match out {
+                Some(value) => i < length(parent)
+                    && (forall |h: @(i < length(parent))| value === read_at(parent, i, h)),
+                None => length(parent) <= i,
+            }
+        ),
+    )
+{
+    project_index(parent, i)
+}
+
+fn recover<k: Lifetime, T: ?Discard>(r: RefMut<k, [T]>) -> (out: RefMut<k, [T]>)
+    needs(&Alive<k>)
+    gives(@(snap!(out) === snap!(r)))
+{
+    let input: Snap<RefMut<k, [T]>> = snap!(r);
+    let it = r.iter_mut();
+    let current: Snap<RefMut<k, [T]>> =
+        Iter<Scoped<k, RefMut<k, T>, RefsMut<k, RefMut<k, [T]>>>, RefMut<k, T>>::remaining_handle(snap!(it));
+    let before: @(current === input) = _;
+    let out = it.into_slice();
+    let after: @(snap!(out) === current) = _;
+    let same: @(snap!(out) === input) = trans(after, before);
+    out # (same)
+}
+
+fn paint<k: Lifetime>(r: RefMut<k, [u32]>) -> bool needs(&Alive<k>) {
+    let parent = recover(r);
+    let mut it = parent.iter_mut();
+    let _fresh: @(model!(it).source.done === false) = _;
+    let first = checked_scoped_step(&mut it);
+    let second = checked_scoped_step(&mut it);
+    let tail = it.into_slice();
+    let mut rest = tail.iter_mut();
+    for mut x in &mut rest {
+        x.deref_mut() = 13;
+    }
+    match checked_scoped_step(&mut rest) {
+        Some(_) => return false,
+        None => {},
+    }
+    match checked_scoped_step(&mut rest) {
+        Some(_) => return false,
+        None => {},
+    }
+    let mut empty = rest.into_slice();
+    let end = &mut empty.deref_mut();
+    if end.len() != 0 { return false; }
+    match second {
+        Some(mut x) => {
+            x.deref_mut() = 17;
+        },
+        None => {},
+    }
+    match first {
+        Some(mut x) => {
+            x.deref_mut() = 25;
+        },
+        None => {},
+    }
+    true
+}
+
+fn checked_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
+    out: Option<Ref<k, [T]>>,
+)
+    needs(&Alive<k>, @(start <= end))
+    gives(
+        @(
+            match out {
+                None => length(parent) < end,
+                Some(value) => end <= length(parent)
+                    && drop_list<ModelOf<T>>(start, take_list<ModelOf<T>>(end, parent)) === value,
+            }
+        ),
+    )
+{
+    project_range(parent, start, end)
+}
+
+fn remaining_view<k: Lifetime, T: ?Discard>(it: &Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>>) -> (out: Ref<k, [T]>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                it.source.pos <= length(it.source.source)
+                    ==> drop_list<ModelOf<T>>(it.source.pos, it.source.source) === out
+            ),
+            @(
+                length(it.source.source) < it.source.pos
+                    ==> drop_list<ModelOf<T>>(length(it.source.source), it.source.source)
+                        === out
+            ),
+        )
+{
+    it.as_slice()
+}
+
+fn inspect<k: Lifetime>(r: Ref<k, [u32]>, p: u32, q: u32, b: u32, c: u32) -> bool needs(&Alive<k>) {
+    let mut past = r.iter();
+    past.source.pos = 5;
+    let empty = remaining_view(&past);
+    let end = &empty.deref();
+    if end.len() != 0 { return false; }
+    match step_checked(&mut past) {
+        Some(_) => return false,
+        None => if past.source.pos != 5 { return false; },
+    }
+    let mut copied = r.iter().copied();
+    match copied.next() {
+        Some(v) => {
+            if v != p {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    let mut seen = 0usize;
+    for (index, x) in r.iter().enumerate() {
+        if index != seen { return false; }
+        if seen >= 4 {
+            return false;
+        }
+        let expected = [p, q, b, c];
+        match checked_index(r, seen) {
+            Some(item) => if item.get() != expected[seen] {
+                return false;
+            },
+            None => return false,
+        }
+        if x.get() != expected[seen] {
+            return false;
+        }
+        seen += 1;
+    }
+    match checked_index(r, seen) {
+        None => {},
+        Some(_) => return false,
+    }
+    if seen != 4 {
+        return false;
+    }
+    let mut it = r.iter();
+    let _start: @(it.source.pos === 0) = _;
+    let _capture: @(it.source.source === r) = _;
+    let w = step_checked(&mut it);
+    if it.source.pos != 1 { return false; }
+    let x = it.next();
+    let y = it.next();
+    let z = it.next();
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    match it.next() {
+        Some(_) => return false,
+        None => {},
+    }
+    if it.source.pos != 4 { return false; }
+    match z {
+        Some(v) => {
+            if v.get() != c {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match y {
+        Some(v) => {
+            if v.get() != b {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match x {
+        Some(v) => {
+            if v.get() != q {
+                return false;
+            }
+        },
+        None => return false,
+    }
+    match w {
+        Some(v) => v.get() == p,
+        None => false,
+    }
+}
+
+fn check_case(lo: usize, hi: usize, p: u32, q: u32, b: u32, c: u32, total: u32, suffix_total: u32) -> bool {
+    if lo > hi {
+        return false;
+    }
+    if hi > 4 {
+        return false;
+    }
+    let mut a = [3u32, 7u32, 11u32, 19u32];
+    {
+        let s = &mut a[lo..hi];
+        let ok = using s.lend_mut() as r {
+            paint(r)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    let s = &a[..];
+    using s.lend() as r {
+        match checked_range(r, hi, 5) {
+            None => {},
+            Some(_) => return false,
+        }
+        match checked_range(r, lo, hi) {
+            None => return false,
+            Some(part) => {
+                let expected = [p, q, b, c];
+                let mut i = lo;
+                let mut sum = 0u32;
+                for x in part.iter() {
+                    if i >= 4 { return false; }
+                    if x.get() != expected[i] { return false; }
+                    sum = sum.wrapping_add(x.get());
+                    i += 1;
+                }
+                if i != hi || sum != total { return false; }
+            },
+        }
+        let mut cursor = r.iter();
+        for _i in 0usize..lo {
+            match cursor.next() {
+                Some(_) => {},
+                None => return false,
+            }
+        }
+        let remaining = remaining_view(&cursor);
+        let _next = cursor.next();
+        let mut j = lo;
+        let mut sum = 0u32;
+        let expected = [p, q, b, c];
+        for value in remaining.iter() {
+            if j >= 4 { return false; }
+            if value.get() != expected[j] { return false; }
+            sum = sum.wrapping_add(value.get());
+            j += 1;
+        }
+        if j != 4 || sum != suffix_total { return false; }
+        inspect(r, p, q, b, c)
+    }
+}
+
+// No Copy or Model bound is needed for element iteration.
+struct Cell {
+    n: u32,
+}
+
+fn smoke() -> u32 {
+    let mut a = [Cell { n: 7 }, Cell { n: 11 }];
+    {
+        let s = &mut a[..];
+        using s.lend_mut() as r {
+            let mut seen = 0usize;
+            for (i, x) in r.iter_mut().enumerate() {
+                if i != seen { return 0; }
+                if seen >= 2 { return 0; }
+                seen += 1;
+                let mut x = x;
+                x.deref_mut().n = 42;
+            }
+            if seen != 2 { return 0; }
+        }
+    }
+    let s = &a[..];
+    using s.lend() as r {
+        for x in r.iter() {
+            if x.deref().n != 42 {
+                return 0;
+            }
+        }
+        let mut it = r.iter();
+        match it.next() {
+            Some(x) => x.deref().n,
+            None => 0,
+        }
+    }
+}
