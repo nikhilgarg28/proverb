@@ -474,10 +474,6 @@ inductive MemOp where
   back. The block's claim is a sealed token; giving it to a Corp and
   taking it back have no run-time part, so they are not operations. -/
   | freshEmpty | reserveSystem | returnSystem
-  /-- The bytes of a static block, unless they are given out already, and
-  back (`static.mut.block`). Both take the static by `&`: its value holds
-  the addresses of the bytes and of the flag that says they are out. -/
-  | reserveStatic | returnStatic
   /-- The bytes of a mem block, and back (`mem.block`). Both take
   the block by `&mut`: entering gives the address of that place, whose bytes
   are uninitialized from then on, and leaving has no run-time part. -/

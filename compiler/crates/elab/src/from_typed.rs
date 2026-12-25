@@ -1995,7 +1995,7 @@ impl Env {
         }
         for (path, d, ty, init) in statics {
             let tys = Types::new(&env, d);
-            let value = tys.static_value(path, d.node, ty, init.as_ref());
+            let value = tys.static_value(ty, init);
             if let Ok(ty) = tys.ty(st, d.node, ty) {
                 let indices = match &ty {
                     c::Ty::Named { indices, .. } => {
@@ -2618,11 +2618,6 @@ fn elaborate_with_reads(
         t::DeclKind::Fn(_) if env.bound.contains_key(&name) => {
             unsupported(d.node, "a function bound to a prelude rule")
         }
-        // it is only written as the initializer of a static, which then has
-        // none (`static.mut.block`)
-        t::DeclKind::Fn(f) if f.attrs.lang.as_deref() == Some(STATIC_UNINIT) => {
-            Ok(Elaborated::Nothing)
-        }
         t::DeclKind::Fn(f) => {
             let Bindings {
                 names,
@@ -2770,7 +2765,7 @@ fn elaborate_with_reads(
         t::DeclKind::Static {
             ty,
             mutable: false,
-            init: Some(init),
+            init,
         } => {
             let t::ExprKind::Lit(lit) = &init.kind else {
                 return unsupported(init.node, "this static initializer");
@@ -2779,21 +2774,9 @@ fn elaborate_with_reads(
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: false,
-                init: Some(tys.literal(st, init, lit)?),
+                init: tys.literal(st, init, lit)?,
             }))
         }
-        // A static block (`static.mut.block`). The static holds the address
-        // of its bytes, which never changes, so it is an immutable one.
-        t::DeclKind::Static {
-            ty,
-            mutable: true,
-            init: None,
-        } => Ok(Elaborated::Static(c::StaticDecl {
-            name,
-            ty: tys.ty(st, d.node, *ty)?,
-            mutable: false,
-            init: None,
-        })),
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -4435,7 +4418,7 @@ pub(crate) fn elaborate_program_over(
                         name,
                         ty: c::Ty::Str,
                         mutable: false,
-                        init: Some(c::Const::Str { value }),
+                        init: c::Const::Str { value },
                     });
                 }
                 let contract = adapter.map(|pair| {
@@ -4469,25 +4452,7 @@ pub(crate) fn elaborate_program_over(
                 }
                 p.fns.push((name, sig));
             }
-            Elaborated::Static(s) => {
-                // the size and the alignment of a static block are the
-                // checker's to refuse, at the declaration
-                if s.init.is_none() {
-                    origins.push(FnOrigins {
-                        identity: None,
-                        name: s.name.clone(),
-                        file: d.file,
-                        decl: d.node,
-                        origins: Origins::default(),
-                        proof_result: None,
-                        proof_sites: None,
-                        logical_bindings: vec![],
-                        contract: None,
-                        unwritten: vec![],
-                    });
-                }
-                p.statics.push(s)
-            }
+            Elaborated::Static(s) => p.statics.push(s),
             Elaborated::Struct(s) => {
                 if let Some(special) = env.semantic_record(&s) {
                     p.structs.push(special);
@@ -4542,8 +4507,7 @@ pub(crate) fn elaborate_program_over(
     logical_cycles(st, &p, &pending, &propositions, &sites)?;
     let late = late_inductives(&p, &pending, &propositions, base);
     let mut logic = None;
-    let computed = p.statics.iter().any(|s| !indices_computed(st, s));
-    if !pending.is_empty() || !sigs.is_empty() || !propositions.is_empty() || computed {
+    if !pending.is_empty() || !sigs.is_empty() || !propositions.is_empty() {
         let sources = Sources {
             sites: &sites,
             origins: &origins,
@@ -4891,32 +4855,6 @@ fn late_inductives(
     late.into_iter().map(str::to_owned).collect()
 }
 
-/// Whether the checker reads the size and the alignment of the static `s`,
-/// if it is a static block, as they stand (`static.mut.block`).
-fn indices_computed(st: &Store, s: &c::StaticDecl) -> bool {
-    s.init.is_some() || c::kernel::block_indices(st, &s.ty).is_some()
-}
-
-/// Write the size and the alignment of a static block as the numbers they
-/// compute to: `{1 << 20}` as `1048576`. One that computes to no number
-/// stays, and the checker refuses it.
-fn compute_indices(k: &c::kernel::Kernel<'_>, st: &mut Store, s: &mut c::StaticDecl) {
-    use c::terms::Terms;
-    if indices_computed(st, s) {
-        return;
-    }
-    let c::Ty::Named { indices, .. } = &mut s.ty else {
-        return;
-    };
-    for i in indices {
-        if let Some(n) = k.whnf(st, &[], i)
-            && matches!(st.tm_view(n), c::terms::View::Nat { .. })
-        {
-            *i = n;
-        }
-    }
-}
-
 /// The logic fns whose bodies leave proofs to the search, as definitions
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
@@ -5188,9 +5126,6 @@ fn fill_definitions(
     // Then the contracts, with every definition admitted.
     let logic = k.logic();
     let mut k = k.finish();
-    for s in &mut p.statics {
-        compute_indices(&k, st, s);
-    }
     for PendingSig { slot, file, holes } in sigs {
         let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
@@ -5965,7 +5900,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false, false).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -7706,8 +7641,6 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,
         "mem.return_system" => c::MemOp::ReturnSystem,
-        "mem.reserve_static" => c::MemOp::ReserveStatic,
-        "mem.return_static" => c::MemOp::ReturnStatic,
         "mem.enter_inline" => c::MemOp::EnterInline,
         "mem.leave_inline" => c::MemOp::LeaveInline,
         "mem.via" => c::MemOp::Via,
@@ -8056,8 +7989,6 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
-/// The language item that is the initializer of a static block.
-const STATIC_UNINIT: &str = "mem.static_uninit";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {

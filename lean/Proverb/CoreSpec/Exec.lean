@@ -338,8 +338,7 @@ divisor has no wrapped result; `&`, `|`, `^` and `>>` only `wrapping`,
 since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
-def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
-    (staticBlock : CTy Tm LT → Bool := fun _ => false) : Bool :=
+def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -395,12 +394,6 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
       | .owned (.named _ [data] _ _) => block data
       | _ => false)
   | .returnSystem, [], [(.val, _), (.val, f)] => unit sig.ret && phantom f
-  | .reserveStatic, [], [(.shr, s)] =>
-    staticBlock s && (match sig.ret with
-      | .owned (.named _ [data] _ _) => block data
-      | _ => false)
-  | .returnStatic, [], [(.shr, s), (.val, .ptr _), (.val, f)] =>
-    staticBlock s && unit sig.ret && phantom f
   | .enterInline, _, [(.mut, _)] => match sig.ret with
     | .owned data => block data && (match data with | .tuple ts _ => ts.contains (.ptr (.int 8 false false)) | _ => false)
     | _ => false
@@ -420,11 +413,11 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false
 
-def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
-    (staticBlock : CTy Tm LT → Bool := fun _ => false) : Bool :=
+def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false) :
+    Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig phantom staticBlock else
+  if let .mem op := i then memOpOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
     if m == .overflowing then

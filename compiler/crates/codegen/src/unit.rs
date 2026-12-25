@@ -283,11 +283,6 @@ fn selected_data(
     // function addresses recursively, even through other tables.
     for id in input.emitted_statics() {
         let data = &p.statics[id];
-        // An image holds constants only: a program that writes a static
-        // block is compiled as a whole.
-        if data.block.is_some() {
-            return None;
-        }
         eligible_type(data.ty, p, &mut layouts)?;
         for word in &data.init {
             match word {
@@ -1056,7 +1051,6 @@ impl Localize<'_> {
             name: source.name.clone(),
             ty: self.ty(source.ty)?,
             init: vec![],
-            block: source.block,
         };
         let index = self.output.statics.len();
         if let Some(&key) = self.source.generated_data.get(&id) {
@@ -1765,7 +1759,6 @@ mod tests {
             name: name.to_string(),
             ty: TypeId(0),
             init: vec![Operand::U32(value)],
-            block: None,
         };
         let mut statics = vec![data("left", 20), data("right", value)];
         if shift {
@@ -2021,7 +2014,6 @@ mod tests {
                 name: "ops".into(),
                 ty,
                 init: vec![address; entries],
-                block: None,
             });
             Operand::Read(Place::static_(0).field(entries - 1))
         } else {

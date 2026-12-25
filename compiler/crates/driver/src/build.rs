@@ -846,7 +846,7 @@ pub(crate) fn cranelift_objects(
             &program.types,
             &program.structs,
             &program.enums,
-            (program.statics.iter().map(|s| (s.ty, s.block))).collect::<Vec<_>>(),
+            program.statics.iter().map(|s| s.ty).collect::<Vec<_>>(),
         ),
     );
     for f in &program.functions {

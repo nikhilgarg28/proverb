@@ -95,9 +95,7 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
-        /// `None` for a static block, whose bytes hold no value until the
-        /// program writes one (`static.mut.block`).
-        init: Option<Expr>,
+        init: Expr,
     },
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -564,7 +562,7 @@ impl Expr {
 }
 
 /// A literal, typed after literal fallback.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
     /// Decimal digits, so a literal of any width round-trips.

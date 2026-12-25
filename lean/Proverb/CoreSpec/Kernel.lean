@@ -1318,14 +1318,11 @@ structure StructDecl where
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
 with no name in the source.
-
-With no initializer it is a static block (`static.mut.block`): uninitialized
-bytes, which the source declares `static mut`. Its value never changes. It
-says which static it is and where its bytes are (`isStaticBlock`). -/
+ -/
 structure StaticDecl where
   name : String
   ty : Ty
-  init : Option Const
+  init : Const
   mutable : Bool := false
 
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
@@ -1849,10 +1846,6 @@ def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
     type := tele .pi (.sort 1) n
     value := tele .lam (.constant "PUnit" [1]) n
     opaqueBody := true }
-
-/-- The name of the kernel's constant for the field `f` of the static block
-`x`. -/
-def blockField (x f : String) : String := s!"Static#{x}.{f}"
 
 /-! ## Array and slice contents (RFC 0031) -/
 
@@ -3007,49 +3000,6 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     let d ← P.structs.find? (·.name == n)
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
-
-/-- The type of a static block (`static.mut.block`), as the core sees it: a
-struct of a logical number, which says which static it is, and at run time
-the address of its bytes and the address of the flag that says they are
-given out. Its two indices are the size and the alignment of the bytes. -/
-def isStaticBlock (P : Program) : Ty → Bool
-  | T@(.named _ [] [_, _] _) => match fieldsOf P T with
-    | some [(_, .logical (.ty key)), (_, .ptr (.int 8 false false)), (_, .ptr .bool)] => key == c "Nat"
-    | _ => false
-  | _ => false
-
-/-- The largest alignment of a static block: a page, which every loader
-honors. -/
-def maxBlockAlign : Nat := 4096
-
-/-- The size and the alignment of the static block a type describes. -/
-def blockExtent (P : Program) (T : Ty) : Option (Nat × Nat) := do
-  let .named _ _ [.nat size, .nat align] _ := T | none
-  guard (isStaticBlock P T && 0 < size && size < 2 ^ (P.usize - 1))
-  guard (align &&& (align - 1) == 0 && 0 < align && align ≤ maxBlockAlign)
-  pure (size, align)
-
-/-- The value of the static block `x`: a constant for each field. -/
-def blockValue (P : Program) (x : String) (T : Ty) : KTm :=
-  match shapeOfTy P fuel T with
-  | some (.record n shape) =>
-    .record (.record n shape) (.ofList (shape.toList.map fun (f, _) => c (blockField x f)))
-  | _ => .unrepresented "a static block"
-
-/-- The kernel's constants for the fields of the static block `x`
-(`static.mut.block`): its key, a number, and the addresses of its bytes and
-of whether they are out. Nothing is known of them, so two blocks' keys are
-not known to be equal. They are opaque definitions, not axioms: the key's
-body is `0`, and an address's is some pointer. -/
-def blockDefinitions (P : Program) (x : String) (T : Ty) : List ProofKernel.Definition :=
-  let field (f : String) (type value : KTerm) : ProofKernel.Definition :=
-    { name := blockField x f, type, value, opaqueBody := true }
-  let address (f A : String) := field f (.app (.constant "Ptr" []) (.constant A []))
-    (.app (.constant "Ptr.unknown" []) (.constant A []))
-  match fieldsOf P T with
-  | some [(key, _), (bytes, _), (out, _)] =>
-    [field key (.constant "Nat" []) (.nat "0"), address bytes "Nat", address out "Bool"]
-  | _ => []
 
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
 names it (`values.open.dependent`): a write to it alone would leave that
@@ -4309,9 +4259,7 @@ def decls (P : Program) : Decls KTm KTy where
       e.variantsAt P (image P) (modelImage P) (modelFn P) ts es
     | _ => none
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
-    (d.ty, match d.init with
-      | some init => (logic P).const init
-      | none => blockValue P d.name d.ty)
+    (d.ty, (logic P).const d.init)
   scopeEnter := scopeMember P "enter"
   scopeExit := scopeMember P "exit"
   exitOf f k := scopeExitOf P f k
@@ -4971,8 +4919,7 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .places cs => cs.map (·.2)
 
 /-- The program with the kernel's constant for each trait value type it
-writes (`core.any.kernel`), one per skeleton, and for each static block. A
-skeleton does not change under substitution, so the types a program writes
+writes (`core.any.kernel`), one per skeleton. A skeleton does not change under substitution, so the types a program writes
 give every constant its checking needs. -/
 def Program.prepareTypes (P : Program) : Chk Program := do
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
@@ -4994,8 +4941,7 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  let blocks := (P.statics.filter (·.init.isNone)).flatMap fun d => blockDefinitions P d.name d.ty
-  return { P with definitions := P.definitions ++ defs ++ blocks }
+  return { P with definitions := P.definitions ++ defs }
 
 /-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
 def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
@@ -5240,7 +5186,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (isStaticBlock P) do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
@@ -5285,14 +5231,9 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
   for d in P.statics do
-    match d.init with
-    | some init =>
-      let T ← (constTy init : Chk Ty)
-      unless normTy P T == normTy P d.ty do
-        throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
-    | none =>
-      unless !d.mutable && (blockExtent P (normTy P d.ty)).isSome do
-        throw { decl := d.name, rule := "core.check.static", detail := "a static without an initializer that is not a block" }
+    let T ← (constTy d.init : Chk Ty)
+    unless normTy P T == normTy P d.ty do
+      throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

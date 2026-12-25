@@ -4,11 +4,6 @@
 // here and at `foundation::mem` by rule, as the same declaration (RFC
 // 0085). The layout functions are `foundation`'s.
 
-use foundation::corp::{AllocId, Fresh};
-use foundation::logical::Nat;
-use foundation::mem::{Loc, aligned, is_pow2};
-use std::perm::Globals;
-
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
 pub use std::mem_block::{INLINE, MemBlock};
 
@@ -39,102 +34,6 @@ pub fn swap<T: ?Discard>(a: &mut T, b: &mut T) gives(@(final!(a) === b), @(final
     let x = a;
     a = b;
     b = x;
-}
-
-// The bytes of a `static mut` (`static.mut.block`): `n` of them, aligned to
-// `al`, which hold no value and take no room in the program file.
-//
-//     static mut POOL: StaticBlock<4096, 4096> = StaticBlock::uninit();
-//
-// The static itself never changes. It holds where its bytes are, and where
-// it is written down whether they are out, so that they are given out once
-// until they are given back. `key` tells one static from another.
-#[attr(Lang { item: "mem.static_block" })]
-pub struct StaticBlock<n: Nat, al: Nat> {
-    key: Nat,
-    bytes: Ptr<u8>,
-    out: Ptr<bool>,
-}
-
-impl<n: Nat, al: Nat> StaticBlock<n, al> {
-    // Only the initializer of a `static mut`: a block has no other value.
-    #[attr(Lang { item: "mem.static_uninit" })]
-    pub fn uninit() -> StaticBlock<n, al>;
-
-    // Whom the block goes back to: this static, and no other.
-    pub logic fn id(self) -> AllocId {
-        AllocId::named(self.key)
-    }
-
-    // The block, unless it is out already. What its bytes hold is unknown.
-    pub fn acquire(&self) -> Option<
-        (
-            a: Loc,
-            p: Ptr<u8>,
-            block: Fresh<
-                a,
-                n,
-                al,
-                {
-                    self.id()
-                },
-            >,
-            at: @(p.loc() === a && aligned(a, al) && n > 0 && is_pow2(al)),
-        ),
-    >
-        needs(&Globals)
-    {
-        self.reserve()
-    }
-
-    // Takes the block back, so that it can be acquired again.
-    pub fn release<a: Loc>(
-        &self,
-        p: Ptr<u8>,
-        block: Fresh<
-            a,
-            n,
-            al,
-            {
-                self.id()
-            },
-        >,
-    )
-        needs(@(p.loc() === a))
-    {
-        self.give_back(p, block)
-    }
-
-    #[attr(Lang { item: "mem.reserve_static" })]
-    fn reserve(&self) -> Option<
-        (
-            a: Loc,
-            p: Ptr<u8>,
-            block: Fresh<
-                a,
-                n,
-                al,
-                {
-                    self.id()
-                },
-            >,
-            at: @(p.loc() === a && aligned(a, al) && n > 0 && is_pow2(al)),
-        ),
-    >;
-
-    #[attr(Lang { item: "mem.return_static" })]
-    fn give_back<a: Loc>(
-        &self,
-        p: Ptr<u8>,
-        block: Fresh<
-            a,
-            n,
-            al,
-            {
-                self.id()
-            },
-        >,
-    );
 }
 
 #[path = "representation.prvb"]

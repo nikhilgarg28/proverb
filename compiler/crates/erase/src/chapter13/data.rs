@@ -21,7 +21,6 @@ impl Recipe {
                 name,
                 ty: TypeId(0),
                 init: vec![],
-                block: None,
             },
             types: vec![storage],
             imports: vec![],
@@ -55,10 +54,8 @@ impl Recipe {
 
 pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
     let mut out = Recipe::new(s.decl.name.clone(), s.storage.clone());
-    out.item.block = s.block;
     out.item.init = match &s.decl.init {
-        None => vec![],
-        Some(c::Const::Str { value }) => value
+        c::Const::Str { value } => value
             .bytes()
             .map(|b| Operand::Integer {
                 bits: 8,
@@ -66,7 +63,7 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
                 value: IntegerValue::Unsigned(u128::from(b)),
             })
             .collect(),
-        Some(other) => vec![body::constant(other)?],
+        other => vec![body::constant(other)?],
     };
     Ok(out)
 }

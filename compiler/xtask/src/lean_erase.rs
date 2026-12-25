@@ -274,11 +274,7 @@ impl Canon<'_> {
             .p
             .statics
             .iter()
-            .map(|s| {
-                let mut row = vec![json!(s.name), self.ty(s.ty), json!(self.operands(&s.init)?)];
-                row.extend(s.block.map(|align| json!(align)));
-                Ok(json!(row))
-            })
+            .map(|s| Ok(json!([s.name, self.ty(s.ty), self.operands(&s.init)?])))
             .collect::<Result<Vec<J>, String>>()?;
         let structs: BTreeMap<&str, J> = self
             .p

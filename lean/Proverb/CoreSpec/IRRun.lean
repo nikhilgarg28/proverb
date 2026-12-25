@@ -256,7 +256,7 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Loc × IType) := do
     | .local x => pure (fr.locals[x]!, fr.types[x]!)
     | .static x => do
       match (← get).statics.lookup x, (P.statics.find? (·.1 == x)) with
-      | some l, some (_, t, _, _) => pure (l, t)
+      | some l, some (_, t, _) => pure (l, t)
       | _, _ => stuck s!"{x} is not a static"
   for proj in p.path do
     match proj, t with
@@ -640,13 +640,8 @@ end
 /-- Store every static before the run starts: its initializer's operands
 one after another (one constant, or the bytes of a text). -/
 def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init, block) => do
+  P.statics.forM fun (name, t, init) => do
     let l ← alloc (← size P t)
-    -- A static block starts as zero bytes: its flag is `false`. Its other
-    -- bytes are uninitialized to the program.
-    if block.isSome then
-      let some flag := (← lay P t).fields[1]? | stuck "a static block without its flag"
-      writeImage (offsetBy l flag) (scalar (.bool false) 1)
     let mut off := 0
     for o in init do
       let some ct := constType P o | stuck "a static initialized by a read"

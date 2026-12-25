@@ -1,4 +1,4 @@
-import Proverb.CoreSpec.StaticBlockLitmus
+import Proverb.CoreSpec.MemRunLitmus
 
 /-!
 # Const parameters (`core.check.const`, `gen.impl.const`)
@@ -26,7 +26,42 @@ namespace Proverb.CoreSpec.Kernel.ConstParamLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 open Proverb.CoreSpec.Kernel.MemRunLitmus (usize unit memSig let_ op p_ un)
 open Proverb.CoreSpec.Kernel.GenericRunLitmus (int call T dropSig)
-open Proverb.CoreSpec.Kernel.StaticBlockLitmus (nat blockDecl maybeDecl acquireSig releaseSig static_)
+
+def nat : KTm := c "Nat"
+
+/-- `enum Maybe<T: ?Discard> { Some(T), None }` -/
+def maybeDecl : EnumDecl :=
+  { name := "Maybe", typeParams := [{ name := "T", maybeLinear := true }]
+    variants := [("Some", [.param "T"]), ("None", [])], plain := true }
+
+/-- `struct Held<k: Nat> {}`: linear, with no run-time part. It stands for
+the `Fresh` the library's declarations give and take. -/
+def heldDecl : StructDecl :=
+  { name := "Held", indices := ["k"], fields := [], linear := true, phantom := true }
+def held (k : KTm) : Ty := .named "Held" [] [k] []
+
+/-- `fn enter<T>(place: &mut T) -> (Ptr<u8>, Held<0>)` -/
+def enterSig : KernelLitmus.Sig :=
+  { typeParams := [{ name := "T" }], params := [("place", .mut, .param "T")]
+    ret := .owned (.tuple [.ptr u8, held (.nat 0)]), intrinsic := some (.mem .enterInline) }
+/-- `fn leave<T>(place: &mut T, h: Held<0>)` -/
+def leaveSig : KernelLitmus.Sig :=
+  { typeParams := [{ name := "T" }], params := [("place", .mut, .param "T"), ("h", .val, held (.nat 0))]
+    ret := .owned unit, intrinsic := some (.mem .leaveInline) }
+
+/-- `let b{x}: u8 = 0; let (p{x}, h{x}) = enter(&mut b{x}); rest`: a byte
+that a pointer names. -/
+def enter (x : String) (rest : S) : S :=
+  let_ s!"b{x}" u8 (.use (int 0 8 false)) <|
+  let_ s!"g{x}" (.tuple [.ptr u8, held (.nat 0)]) (call "enter" [u8] [.mut (loc s!"b{x}")]) <|
+  .destruct (loc s!"g{x}") <|
+  let_ s!"p{x}" (.ptr u8) (.use (.copy (.field (loc s!"g{x}") "0"))) <|
+  let_ s!"h{x}" (held (.nat 0)) (.use (.move (.field (loc s!"g{x}") "1"))) rest
+def leave (x : String) (rest : S) : S :=
+  let_ s!"left{x}" unit (call "leave" [u8] [.mut (loc s!"b{x}"), .val (.move (loc s!"h{x}"))]) rest
+/-- `let r = load(p{x}); rest` -/
+def load (r x : String) (rest : S) : S :=
+  let_ r u8 (.call { callee := .fn "load", types := [u8] } [p_ s!"p{x}"] [] [] []) rest
 
 def constParam (n : String) : TyParam := { name := n, const := true }
 def lit (n : Nat) : Ty := .const (.lit n)
@@ -124,7 +159,7 @@ def fns : List (String × KernelLitmus.Sig × Option S) := [
   ("agree", { generic := [("x", .ty (intTy 64 false)), ("y", .ty (intTy 64 false))]
               needs := [{ name := "same", ty := .ty (eq (intTy 64 false) (v "x") (v "y")) }], params := [], ret := .owned unit },
     none),
-  ("acquire", acquireSig, none), ("release", releaseSig, none),
+  ("enter", enterSig, none), ("leave", leaveSig, none),
   ("load", memSig .load, none), ("store", memSig .store, none)]
 
 /-- `trait Sized { fn size(self: &Self) -> u8; }` -/
@@ -140,11 +175,10 @@ def ret (n : Int) : S := .ret (int n 8 false) []
 
 def case_ (name : String) (body : S) (expect : String := "ok") (structs : List StructDecl := [])
     (impls : List Impl := []) (more : List (String × KernelLitmus.Sig × Option S) := [])
-    (enums : List EnumDecl := []) (traits : List TraitDecl := []) (typeParams : List TyParam := [])
-    (statics : List StaticDecl := []) : TraitCase :=
+    (enums : List EnumDecl := []) (traits : List TraitDecl := []) (typeParams : List TyParam := []) : TraitCase :=
   let fns := fns.filter (fun f => !more.any (·.1 == f.1)) ++ more
-  { name, body, expect, statics, traits := sizedTrait :: traits
-    structs := [bufDecl, ownDecl, aroundDecl, packedDecl, tagDecl, blockDecl, StaticBlockLitmus.heldDecl] ++ structs
+  { name, body, expect, traits := sizedTrait :: traits
+    structs := [bufDecl, ownDecl, aroundDecl, packedDecl, tagDecl, heldDecl] ++ structs
     enums := [maybeDecl, maybeBufDecl] ++ enums, impls := [flagImpl, sizedBuf] ++ impls
     sig := { typeParams, params := [], ret := .owned u8 }
     fns := ("pair_get", pairGetSig) :: fns.map fun f => (f.1, f.2.1)
@@ -208,16 +242,15 @@ def cases : List (TraitCase × Option Int) := [
     (filled "b" 4 7 <| let_ "x" u8 (.call { callee := .member "Sized" [buf (lit 4)] "size", evidence := [sizedEv 4] } [loc_ "b"] [] [] []) <|
       filled "d" 30 7 <| let_ "y" u8 (.call { callee := .fn "size_of_any", types := [buf (lit 30)], evidence := [sizedEv 30] } [loc_ "d"] [] [] []) <|
       add "r" "x" "y" <| .ret (.copy (loc "r")) []), some 34),
-  (case_ "a value's drop knows its number" (statics := [static_ "FIRST"])
-    (StaticBlockLitmus.acquire "a" "FIRST" (ret 1) <|
+  (case_ "a value's drop knows its number"
+    (enter "a" <|
       let_ "u" unit (call "drop_around" [u32] [.val (int 5 32 false), p_ "pa"]) <|
-      StaticBlockLitmus.load "x" "a" <| StaticBlockLitmus.release "a" "FIRST" <| .ret (.copy (loc "x")) []), some 9),
-  (case_ "values' drops behind two numbers" (statics := [static_ "FIRST", static_ "SECOND"])
-    (StaticBlockLitmus.acquire "a" "FIRST" (ret 1) <| StaticBlockLitmus.acquire "b" "SECOND" (StaticBlockLitmus.release "a" "FIRST" <| ret 2) <|
+      load "x" "a" <| leave "a" <| .ret (.copy (loc "x")) []), some 9),
+  (case_ "values' drops behind two numbers"
+    (enter "a" <| enter "b" <|
       owned "o" "pa" 6 <| owned "q" "pb" 6 <|
       let_ "u" unit (call "drop_packed" [own u32 (lit 6)] [.val (.move (loc "o")), .val (.move (loc "q"))]) <|
-      StaticBlockLitmus.load "x" "a" <| StaticBlockLitmus.load "y" "b" <|
-      StaticBlockLitmus.release "a" "FIRST" <| StaticBlockLitmus.release "b" "SECOND" <|
+      load "x" "a" <| load "y" "b" <| leave "a" <| leave "b" <|
       add "r" "x" "y" <| .ret (.copy (loc "r")) []), some 12),
   -- A struct's declared alignment, in a body that every type shares.
   (alignedCase "a type parameter's struct aligned to a number" "size_of" (at_ T A) u8 64, some 64),
