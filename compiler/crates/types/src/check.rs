@@ -209,7 +209,7 @@ struct Opened {
 }
 
 /// What declared a local: for saying how to make it changeable.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 enum Origin {
     Param,
     Receiver,
