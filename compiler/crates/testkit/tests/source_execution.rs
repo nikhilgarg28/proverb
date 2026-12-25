@@ -941,6 +941,37 @@ fn a_loop_or_branch_keeps_the_fields_it_does_not_write() {
     assert_source_returns_42(include_str!("source-runs/unwritten-fields.prvb"));
 }
 
+/// After a loop that writes one field, a fact on that field is still about
+/// the value it holds.
+#[test]
+fn a_fact_on_the_field_a_loop_writes_is_known_after_it() {
+    let source = r"
+union Reg { Unset, Set(u64) }
+struct Cpu { rax: Reg, rcx: Reg }
+fn get(s: &Reg) -> (r: u64) needs(@(matches!(s, Reg::Set(_)))) gives(@(s === Reg::Set(r))) { loop {} }
+fn dec(d: &mut Reg, x: u64) -> (r: u64) needs(@(d === Reg::Set(x)), @(0 < x)) gives(@(final!(d) === Reg::Set(r)), @(r + 1 === x)) { loop {} }
+fn f(cpu: &mut Cpu, len: u64) needs(@(0 < len)) {
+    cpu.rcx = Reg::Set(len);
+    cpu.rax = Reg::Set(0);
+    let mut n: u64 = len;
+    let mut regs: @(cpu.rcx === Reg::Set(n)) = _;
+    let mut e: @(0 < n) = _;
+    loop {
+        n = dec(&mut cpu.rcx, n);
+        regs = _;
+        if n == 0 { break; }
+        e = _;
+    }
+    get(&cpu.rax);
+    get(&cpu.rcx);
+}
+fn main() {}
+";
+    let report = proverb_testkit::litmus::report(source);
+    let errors: Vec<_> = report.all().map(|e| e.rendered.clone()).collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
 /// A field that a round or a branch writes, by itself or with all of its
 /// local, is a new version (`logic.version`), and nothing is known of it
 /// after them.
