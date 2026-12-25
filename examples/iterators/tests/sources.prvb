@@ -292,7 +292,7 @@ fn comparison_keeps_non_copy_items() needs(Abort) {
     let best =
         inputs
             .min_by(
-                [& mut calls] |a, b| {
+                [&mut calls] |a, b| {
                     calls = calls.wrapping_add(1u32);
                     a.n < b.n
                 },
