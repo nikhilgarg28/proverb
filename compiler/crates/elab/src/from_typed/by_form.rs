@@ -35,7 +35,6 @@ pub(super) fn given(
         known: Known {
             k,
             l,
-            values: super::linear::Scope::new(k, l),
             proofs: FxMap::default(),
             asked: FxMap::default(),
         },
@@ -193,9 +192,6 @@ impl Rule {
 struct Known<'a> {
     k: &'a Kernel<'a>,
     l: &'a [(String, c::LogicalTy)],
-    /// Reads the sides of a comparison as `linear` does, so that a premise
-    /// is met by a fact that writes the same value in another way.
-    values: super::linear::Scope<'a, 'a>,
     /// Each fact's proof, under its [`Known::plain`] form, the newest fact's
     /// where two are one proposition.
     proofs: FxMap<Tm, Tm>,
@@ -209,8 +205,7 @@ struct Known<'a> {
 impl Known<'_> {
     /// Whether `t`, proved by `p`, is new.
     fn add(&mut self, st: &mut Store, p: Tm, t: Tm) -> bool {
-        let t = self.plain(st, t);
-        match self.proofs.entry(t) {
+        match self.proofs.entry(self.plain(st, t)) {
             Entry::Occupied(_) => false,
             Entry::Vacant(e) => {
                 e.insert(p);
@@ -369,8 +364,8 @@ impl Known<'_> {
     }
 
     /// `t` as the facts are looked up: a `bool`'s value as an equation, and
-    /// the numerals in a comparison written as such, a value written in one way.
-    fn plain(&mut self, st: &mut Store, t: Tm) -> Tm {
+    /// the numerals in a comparison written as such.
+    fn plain(&self, st: &mut Store, t: Tm) -> Tm {
         if let View::IsBool { t, value } = st.tm_view(t) {
             return bool_eq(st, t, value);
         }
@@ -390,7 +385,6 @@ impl Known<'_> {
         let View::App { f: relation, a: x } = st.tm_view(f) else {
             return t;
         };
-        let (x, y) = (self.values.normal(st, x), self.values.normal(st, y));
         let (x, y) = (self.number(st, x), self.number(st, y));
         mk::apps(st, relation, [x, y])
     }

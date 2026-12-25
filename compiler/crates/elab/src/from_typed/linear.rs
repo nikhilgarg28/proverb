@@ -954,7 +954,7 @@ struct Own {
 
 /// The scope of one goal as `linear` reads it, and what it has read: each
 /// term's normal reading and its atoms.
-pub(super) struct Scope<'a, 'k> {
+struct Scope<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
     l: &'a [(String, c::LogicalTy)],
     normal: FxMap<Tm, Tm>,
@@ -991,7 +991,7 @@ impl Reached {
 }
 
 impl<'a, 'k> Scope<'a, 'k> {
-    pub(super) fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [(String, c::LogicalTy)]) -> Self {
+    fn new(k: &'a c::kernel::Kernel<'k>, l: &'a [(String, c::LogicalTy)]) -> Self {
         Scope {
             k,
             l,
@@ -1216,7 +1216,7 @@ impl<'a, 'k> Scope<'a, 'k> {
     /// value written out as that field, inside out (`projected`). The kernel
     /// computes `t` to it, so a fact or goal read this way has the same proof
     /// (`core.model`), and atoms that differ only so are one atom.
-    pub(super) fn normal(&mut self, st: &mut Store, t: Tm) -> Tm {
+    fn normal(&mut self, st: &mut Store, t: Tm) -> Tm {
         if let Some(&r) = self.normal.get(&t) {
             return r;
         }
@@ -1257,25 +1257,14 @@ impl<'a, 'k> Scope<'a, 'k> {
                     None => t,
                 }
             }
-            View::Cases { t: value, r, .. } => match self.k.reduce_head(st, self.l, &t) {
+            View::Cases { .. } => match self.k.reduce_head(st, self.l, &t) {
                 Some(r) => self.normal(st, r),
-                None => self.named_model(st, t, value, r).unwrap_or(t),
+                None => t,
             },
             _ => t,
         };
         self.normal.insert(t, r);
         r
-    }
-
-    /// The model of `value`, where `cases`, into the constant family `r`, is
-    /// that model written out.
-    fn named_model(&mut self, st: &mut Store, cases: Tm, value: Tm, r: Tm) -> Option<Tm> {
-        let View::Lam { body, .. } = st.tm_view(r) else {
-            return None;
-        };
-        let ty = c::terms::instantiate(st, body, value);
-        let named = mk::model(st, value, ty);
-        self.k.same(st, self.l, &cases, &named).then_some(named)
     }
 
     /// [`Self::normal`] of `t` as the kernel reads it, or `t` when the

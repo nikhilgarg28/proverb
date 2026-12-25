@@ -3775,16 +3775,11 @@ fn rewrite_within(
         let Along { ty, t, v, .. } = *e;
         // A proof of P === Q is an ordinary proof value. Only a
         // written rewrite may transport a proof along it (logic.eq.use).
-        if st.tm_view(ty) == (View::Sort { u: 0 }) || closed(st, t) || occurs(st, t, v) {
-            continue;
-        }
-        // the model of a value, which a generic call's `gives` writes in
-        // another way than the goal
-        let goal = match occurs(st, t, goal) {
-            true => goal,
-            false => respelled(k, st, l, goal, t),
-        };
-        if !occurs(st, t, goal) {
+        if st.tm_view(ty) == (View::Sort { u: 0 })
+            || closed(st, t)
+            || occurs(st, t, v)
+            || !occurs(st, t, goal)
+        {
             continue;
         }
         // Case analysis can expose a constructor. An equation between
