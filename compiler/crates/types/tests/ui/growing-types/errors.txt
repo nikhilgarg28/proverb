@@ -70,10 +70,19 @@ error[P0237]: `Doubled` leads back to itself at ever larger types
    = `<(A, B) as Paired>::Pair` uses a type built from `Self`
 help: use the type at the same arguments where it leads back to itself
 
-error[P0237]: `Projected` leads back to itself at ever larger types
-  --> app/main.prvb:34:8
+error[P0237]: `Rows` leads back to itself at ever larger types
+  --> app/main.prvb:35:8
    |
-34 | struct Projected<T: Shape> { value: T, next: Ptr<Projected<T::Out>> }
+35 | struct Rows<T> { at: Ptr<<[Row<T>; 4] as Cell>::Out> }
+   |        ^^^^ a value of this type would need types without end
+   |
+   = `Rows<T>` uses `<[Row<T>; 4] as Cell>::Out`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Projected` leads back to itself at ever larger types
+  --> app/main.prvb:40:8
+   |
+40 | struct Projected<T: Shape> { value: T, next: Ptr<Projected<T::Out>> }
    |        ^^^^^^^^^ a value of this type would need types without end
    |
    = `Projected<T>` uses `Projected<<T as Shape>::Out>`

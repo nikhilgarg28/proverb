@@ -1,0 +1,2 @@
+use std::ascii::Char;
+fn invalid() -> Char { Char::from_ascii(128) }
