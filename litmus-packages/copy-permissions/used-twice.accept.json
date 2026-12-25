@@ -1,0 +1,13 @@
+{
+  "question": "May a function that takes `Abort` by value be called twice?",
+  "spec": [
+    "perm.root.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nfn small(x: u32) -> u32 needs(Abort) {\n    assert(x < 9);\n    x\n}\n\nfn main() -> u32 needs(Abort) {\n    small(3) ^ small(4)\n}\n"
+  }
+}

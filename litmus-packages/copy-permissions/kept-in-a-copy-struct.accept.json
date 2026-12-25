@@ -1,0 +1,14 @@
+{
+  "question": "May a `Copy` struct have a root as a field?",
+  "spec": [
+    "perm.root.copy",
+    "types.class.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\n#[derive(Copy)]\nstruct Db {\n    rows: u32,\n    abort: Abort,\n}\n\n// No `needs`: the argument holds what it takes to abort.\nfn find(db: Db) -> u32 {\n    let a = db.abort;\n    assert(db.rows < 9);\n    db.rows\n}\n\nfn main() -> u32 needs(a: Abort) {\n    let db = Db { rows: 3, abort: a };\n    find(db) ^ find(db)\n}\n"
+  }
+}

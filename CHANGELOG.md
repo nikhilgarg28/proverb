@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Permissions that can be copied (RFC 0137, accepted, not built)
+
+- `Abort`, `Heap` and `Globals` are `Copy`, and `std` takes them by value: `needs(Abort)`
+  ([chapter 137](spec/137-proposed-copy-permissions.md)). Before, they were never `Copy`
+  and were lent by `&`.
+- A program may declare a permission of its own `Copy`. Before, no permission could be.
+- An entry of a `Copy` type is also satisfied by a value that is only borrowed, which is
+  copied (`fn.contract.find.copy`), as an argument is.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
