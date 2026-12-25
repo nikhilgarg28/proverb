@@ -6119,7 +6119,7 @@ def derivedEquations (w : World) (tb : Founded.Tables) (s : FnSig) : B Unit := d
     if t matches .adt .. then
       if let some model := w.lang.get? "model" then
         if ← modelPending t then receiver ← resolvedType (.assoc model "M" [t])
-    unless Founded.holds w tb s assumed {key := decidable, receiver, arguments := #[]} 257 do
+    unless Founded.holds w tb s assumed {key := decidable, receiver, arguments := #[]} do
       report "P0225" n
 
 /-- Whether a type holds `error` anywhere. -/
