@@ -309,11 +309,13 @@ fn check(
     {
         return Some(p);
     }
-    if let Some(aside) = SetAside::of(k, st, l, a) {
-        let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
-        return aside.restore(st, p);
-    }
-    check_scope(plans, k, st, l, a, failure)
+    k.keeping_found(|| {
+        if let Some(aside) = SetAside::of(k, st, l, a) {
+            let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
+            return aside.restore(st, p);
+        }
+        check_scope(plans, k, st, l, a, failure)
+    })
 }
 
 /// [`check`] in a scope whose large proofs are set aside.
@@ -3252,7 +3254,30 @@ pub(super) fn derive(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
-    derive_reporting(k, st, l, a, None, &mut None)
+    derive_with(k, st, l, a, None)
+}
+
+/// [`derive`], reusing the cancellation plans of `plans`, which make a proof
+/// faster to find and never find another. A goal that was asked for before in
+/// this scope is not searched for again.
+fn derive_with(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+) -> Option<Tm> {
+    let goal = prop_of(a);
+    if let Some(goal) = goal
+        && let Some(found) = k.found(l, goal)
+    {
+        return found;
+    }
+    let found = derive_reporting(k, st, l, a, plans, &mut None);
+    if let Some(goal) = goal {
+        k.keep_found(l, goal, found);
+    }
+    found
 }
 
 fn derive_reporting(
@@ -3283,7 +3308,7 @@ fn derive_reporting(
     }
     // Preserve the plan store on mandatory subgoals. Keep speculative
     // alternatives (including either side of Or) on ordinary derive.
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     // A goal under a `let` is its body at the value.
     if let View::LetE { value, body, .. } = st.tm_view(goal) {
         let goal = instantiate(st, body, value);
@@ -3371,7 +3396,7 @@ fn by_form(
     plans: Option<&super::linear::Plans>,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    let required = |st: &mut Store, t: Tm| derive_reporting(k, st, l, &prop(t), plans, &mut None);
+    let required = |st: &mut Store, t: Tm| derive_with(k, st, l, &prop(t), plans);
     let mut linear = |st: &mut Store| match super::linear::prove_id(k, st, l, goal, plans) {
         Ok(p) => Some(p),
         Err(why) => {
@@ -6868,6 +6893,38 @@ mod comparison_tests {
         assert_eq!(stored_comparison(&k, st, &marked, &target), Some(t));
         let hole = super::super::holes::written_proof(7);
         assert_eq!(solve_id(None, hole, &k, st, &marked, &target), Err(None));
+    }
+
+    #[test]
+    fn a_goal_is_searched_for_once_in_a_scope_of_a_hole() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::prop(tm!(st, ["Nat"]));
+        let [x, y] = ["x", "y"].map(|v| mk::var(st, v));
+        let (goal, less) = (
+            tm!(st, ["Nat.le" x y]),
+            tm!(st, ["Nat.le" ["Nat.succ" x] y]),
+        );
+        let l = [
+            ("x".to_string(), nat.clone()),
+            ("y".to_string(), nat),
+            ("h".to_string(), super::prop(less)),
+        ];
+        let proof = derive_t(&k, st, &l, goal).expect("no hole, so nothing is kept");
+        k.keeping_found(|| {
+            assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
+            assert_eq!(k.found(&l, goal), Some(Some(proof)));
+            // another scope, though it begins with the same facts
+            assert_eq!(k.found(&l[..2], goal), None);
+            assert_eq!(derive_t(&k, st, &l[..2], goal), None);
+            assert_eq!(k.found(&l[..2], goal), Some(None));
+            // the answer kept is the one given
+            k.keep_found(&l, goal, None);
+            assert_eq!(derive_t(&k, st, &l, goal), None);
+        });
+        // the next hole starts anew
+        assert_eq!(k.found(&l, goal), None);
+        assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
     }
 
     #[test]
