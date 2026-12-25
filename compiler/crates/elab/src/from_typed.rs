@@ -17093,7 +17093,7 @@ impl<'a> Body<'a> {
     /// condition is a fact here, and so is each part that has a name.
     fn parts_apart(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
         let mut found = None;
-        let (value, _) = self.read_logic(|tys, s| {
+        let (value, _) = self.read_logic(None, |tys, s| {
             let apart = tys.parts_apart(pat, e, s)?;
             let value = apart.value.clone();
             found = Some(apart);
