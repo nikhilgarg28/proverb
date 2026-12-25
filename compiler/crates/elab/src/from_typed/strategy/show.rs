@@ -4,7 +4,7 @@
 
 use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
+use proverb_core::chapter13::terms::{ShapeId, ShapeView, Terms, Tms, View, instantiate, mk};
 
 use super::super::search::prop;
 use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
@@ -74,6 +74,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
 
     pub fn goal(&mut self, t: Tm) -> String {
         (self.parts, self.named, self.cut) = (PARTS, false, false);
+        let t = self.logic.named(&self.l, t);
         self.term(t)
     }
 
@@ -308,17 +309,30 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 let text = format!("{t}.{}", self.logic.st.name(f));
                 return (text, Tight::Whole);
             }
+            // the `let` that a field of a call is read through
+            View::LetE { value, body, .. } => {
+                let t = instantiate(self.logic.st, body, value);
+                return self.written(t);
+            }
             View::Model { t, .. } => return self.written(t),
+            View::Record { s, values } => return self.record(s, values),
             _ => {}
         }
         // a number of the machine is its value and that it fits
         let st = &*self.logic.st;
-        let value = args_of::<3>(st, t, "PSigma.fst").map(|[.., x]| x);
-        let made = args_of::<4>(st, t, "PSigma.mk").map(|[_, _, x, _]| x);
-        if let Some(x) = value.or(made) {
+        let number = spine(st, t).and_then(|(name, levels, args)| {
+            let is = matches!(name, "PSigma.fst" | "PSigma.mk") && levels == [1, 0];
+            args.get(2).copied().filter(|_| is)
+        });
+        if let Some(x) = number {
             return self.written(x);
         }
         let (of, args) = mk::spine(st, t);
+        if !args.is_empty() && matches!(st.tm_view(of), View::Field { .. }) {
+            let of = self.term(of);
+            let args: Vec<String> = args.iter().map(|a| self.term(*a)).collect();
+            return (format!("({of})({})", args.join(", ")), Tight::Whole);
+        }
         if app(st, t).is_some()
             && let View::Const { name, .. } = st.tm_view(of)
             && st.name(name).ends_with(".rec")
@@ -334,6 +348,32 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             return (format!("({text})({})", to.join(", ")), Tight::Whole);
         }
         self.unwritten()
+    }
+
+    /// A struct or a tuple that is written out.
+    fn record(&mut self, s: ShapeId, values: Tms) -> (String, Tight) {
+        let ShapeView::Record { name, fields } = self.logic.st.shape_view(s) else {
+            return self.unwritten();
+        };
+        let fields = self.logic.st.parts_items(fields);
+        let name = source_name(self.logic.st.name(name));
+        let is_tuple = name == "()";
+        let mut parts = vec![];
+        for (value, (f, _)) in self.logic.st.tms_items(values).into_iter().zip(&fields) {
+            let value = self.term(value);
+            parts.push(match self.logic.st.name(*f) {
+                _ if is_tuple => value,
+                f if f == value => value,
+                f => format!("{f}: {value}"),
+            });
+        }
+        let parts = parts.join(", ");
+        let text = match is_tuple {
+            true if fields.len() == 1 => format!("({parts},)"),
+            true => format!("({parts})"),
+            false => format!("{name} {{ {parts} }}"),
+        };
+        (text, Tight::Whole)
     }
 }
 
