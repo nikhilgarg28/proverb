@@ -46,7 +46,7 @@ pub(crate) struct Abi {
     ret_ext: &'static str,
 }
 /// The words of a value that travels between Proverb functions, if it is small.
-fn small(p: &Program, layouts: &[Layout], t: TypeId) -> Pass {
+pub(crate) fn small(p: &Program, layouts: &[Layout], t: TypeId) -> Pass {
     words(p, layouts, t).map_or(Pass::Pointer, |words| {
         let ty = |kind| match kind {
             WordKind::Address => "ptr".into(),
