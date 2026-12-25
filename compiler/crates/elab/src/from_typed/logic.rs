@@ -6963,13 +6963,11 @@ impl Types<'_> {
         } = first
             && matches!(pat.kind, t::PatKind::Proof { .. })
         {
-            let Some(goal) = expect else {
-                return unsupported(
-                    pat.node,
-                    "a proof taken apart where what is to be proved is not known",
-                );
-            };
             s.goal = None;
+            let Some(goal) = expect else {
+                let apart = self.parts_apart(pat, e, s)?;
+                return self.with_parts(apart, rest, tail, s);
+            };
             let proof = self.term(e, s)?;
             let Some(prop) = self.taken_apart(e, &proof, s)? else {
                 return unsupported(pat.node, "a `let` on a proof of this proposition");
@@ -7052,6 +7050,40 @@ impl Types<'_> {
             value: Box::new(value),
             body: Box::new(body),
         })
+    }
+
+    /// `rest` and `tail`, a value, after a `let` that took a proof apart.
+    fn with_parts(
+        &self,
+        apart: super::props::PartsApart,
+        rest: &[t::Stmt],
+        tail: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let mut lets = vec![(None, apart.prop, apart.value)];
+        for (i, (x, prop, value)) in apart.named.into_iter().enumerate() {
+            lets.push((
+                Some(x),
+                super::holes::shift(&prop, i as u32),
+                super::holes::shift(&value, i as u32),
+            ));
+        }
+        let outer = s.binder_count();
+        let marks = s.marks();
+        for (x, prop, _) in &lets {
+            s.push_named(*x, prop);
+        }
+        let body = self.logic_stmts(rest, tail, None, s);
+        s.reset(outer, marks);
+        let mut body = body?;
+        for (_, ty, value) in lets.into_iter().rev() {
+            body = c::TmTree::LetE {
+                ty: Box::new(ty),
+                value: Box::new(value),
+                body: Box::new(body),
+            };
+        }
+        Ok(body)
     }
 
     /// Keep a proof unchanged unless its own source or its expected type

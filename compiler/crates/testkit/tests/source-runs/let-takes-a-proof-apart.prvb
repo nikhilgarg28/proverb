@@ -1,0 +1,77 @@
+//~ exit 42
+// A `let` that names only proofs, in code that runs (`logic.prop.match.let`).
+use std::logical::{List, length};
+
+prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }
+prop Below(n: Nat, top: Nat) { Is => { n < top } }
+prop Ordered(xs: List<Nat>, i: Nat) {
+    Is => { i < length(xs) && length(xs) < 100 && Below(i, 100) }
+}
+
+logic fn within(n: Nat, low: Nat, high: Nat, a: @(low <= n), b: @(n < high)) -> @Within(n, low, high) {
+    Within::Is @ (a, b)
+}
+
+fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {
+    let Within::Is @ (_, below) = h;
+    let named: @(i < xs.len()) = below;
+    xs[i]
+}
+
+// All of the condition under one name, and a part with no name.
+fn whole(xs: &[u32], i: usize, h: @Within(i, i, xs.len())) -> u32 {
+    let Within::Is @ all = h;
+    let both: @(i <= i && i < xs.len()) = all;
+    xs[i]
+}
+
+// From a lemma's call, in an inner block, and with a part taken apart again.
+fn inner(xs: &[u32], i: usize, l: List<Nat>, h: @Ordered(l, i)) -> u32
+    needs(@(i < xs.len()))
+{
+    let n = {
+        let Within::Is @ (low, high) = within(i, 0, xs.len(), _, _);
+        let Ordered::Is @ (_, _, small) = h;
+        let Below::Is @ less = small;
+        let hundred: @(i < 100) = less;
+        xs[i]
+    };
+    n
+}
+
+// A proof variable, taken apart in each round of a loop.
+fn count(top: u32) -> (r: u32)
+    needs(@(top < 1000))
+    gives(@(r === top))
+{
+    let mut n = 0u32;
+    let mut h: @Within(n, 0, top + 1) = within(0, 0, top + 1, _, _);
+    while n < top {
+        let Within::Is @ (_, below) = h;
+        n += 1;
+        h = within(n, 0, top + 1, _, _);
+    }
+    let Within::Is @ (_, below) = h;
+    let last = n;
+    n = 0;
+    let of_before: @(last < top + 1) = below;    // about the value `n` had
+    last
+}
+
+logic fn room(n: Nat, top: Nat, h: @Below(n, top)) -> Int {
+    let Below::Is @ less = h;
+    let twice = 2 * n;
+    top - n + twice
+}
+
+logic fn room_is(n: Nat, top: Nat, h: @Below(n, top)) -> @(room(n, top, h) === top + n) {
+    prove!(_) by |g: std::proof::Goal| g.open(names!(room)).check()
+}
+
+fn main() -> u32 {
+    let xs = [10u32, 20u32, 12u32];
+    let a = read(&xs[..], 1, within(1, 0, 3, _, _));
+    let b = whole(&xs[..], 0, within(0, 0, 3, _, _));
+    let c = count(12);
+    if a + b + c == 42 { 42 } else { 1 }
+}
