@@ -70,6 +70,11 @@ static void Compare(uint64_t rounds) {
     const int interval = 1 + Below(6);
     std::string block = before::MakeBlock(keys, interval);
     Same("MakeBlock", block, after::MakeBlock(keys, interval));
+    std::vector<uint64_t> starts;
+    uint64_t at = 0;
+    for (uint64_t k = Below(5); k > 0; k--) starts.push_back(at += Below(9000));
+    Same("MakeFilters", before::MakeFilters(keys, starts),
+         after::MakeFilters(keys, starts));
     BOTH(Blocks, block, b);
     for (uint64_t damage = 1 + Below(4); damage > 0; damage--) {
       block[Below(block.size())] = Bytes(1)[0];
@@ -130,6 +135,9 @@ static void Time() {
   TIME("compare two internal keys", TimeCompare, k1, k2);
   TIME("walk a block of 100 entries", TimeWalk, block);
   TIME("seek in a block of 100 entries", TimeSeek, block, keys[61]);
+  TIME("build one, 20-byte values", TimeBuild, keys, std::string(20, 'v'));
+  TIME("build one, 1000-byte values", TimeBuild, keys, std::string(1000, 'v'));
+  TIME("build a filter for 100 keys", TimeFilters, keys);
 }
 
 int main(int argc, char** argv) {

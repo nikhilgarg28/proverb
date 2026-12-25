@@ -25,5 +25,6 @@ side() { # side <name> <source tree> <flags>
 { side before "$work/original" -Dleveldb=original; side after "$work/src" ""
   echo "g++ $flags -I$here -c $here/main.cc -o $out/main.o"
 } | xargs -P "$(nproc)" -I{} sh -c '{}'
-g++ $flags -pthread "$out"/before/*.o "$out"/after/*.o "$out/main.o" -o "$out/main"
+g++ $flags -pthread "$out"/before/*.o "$out"/after/*.o "$work/leveldb_prvb.o" \
+  "$out/main.o" -o "$out/main"
 echo "$out/main"

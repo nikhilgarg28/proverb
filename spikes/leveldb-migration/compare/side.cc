@@ -117,8 +117,21 @@ void Handles(const std::string& in, std::string* out) {
 std::string MakeBlock(const std::vector<std::string>& keys, int interval) {
   Options options;
   options.block_restart_interval = interval;
-  BlockBuilder builder(&options);
+  leveldb::BlockBuilder builder(&options);
   for (const std::string& k : keys) builder.Add(k, k);
+  return builder.Finish().ToString();
+}
+
+std::string MakeFilters(const std::vector<std::string>& keys,
+                        const std::vector<uint64_t>& blocks) {
+  std::unique_ptr<const FilterPolicy> bloom(NewBloomFilterPolicy(10));
+  leveldb::FilterBlockBuilder builder(bloom.get());
+  size_t next = 0;
+  for (size_t i = 0; i < blocks.size(); i++) {
+    builder.StartBlock(blocks[i]);
+    const size_t end = keys.size() * (i + 1) / blocks.size();
+    for (; next < end; next++) builder.AddKey(keys[next]);
+  }
   return builder.Finish().ToString();
 }
 
@@ -156,6 +169,24 @@ uint32_t TimeVarints(const std::string& s) {
   while (GetVarint32(&rest, &v)) sum += v;
   return sum;
 }
+uint32_t TimeBuild(const std::vector<std::string>& keys,
+                   const std::string& value) {
+  static const Options options;
+  static leveldb::BlockBuilder builder(&options);
+  builder.Reset();
+  for (const std::string& k : keys) builder.Add(k, value);
+  return builder.Finish().size();
+}
+
+uint32_t TimeFilters(const std::vector<std::string>& keys) {
+  static const std::unique_ptr<const FilterPolicy> bloom(
+      NewBloomFilterPolicy(10));
+  leveldb::FilterBlockBuilder builder(bloom.get());
+  builder.StartBlock(0);
+  for (const std::string& k : keys) builder.AddKey(k);
+  return builder.Finish().size();
+}
+
 uint32_t TimeWalk(const std::string& s) {
   BlockContents contents = {Slice(s), false, false};
   Block block(contents);

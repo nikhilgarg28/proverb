@@ -6,7 +6,6 @@
 #define STORAGE_LEVELDB_TABLE_BLOCK_BUILDER_H_
 
 #include <cstddef>
-#include <string>
 
 #include "leveldb/slice.h"
 
@@ -45,7 +44,7 @@ class BlockBuilder {
 
  private:
   ::BlockBuilder* const rep_;
-  std::string finished_;  // The block, after Finish()
+  bool finished_;  // Has Finish() been called?
 };
 
 }  // namespace leveldb

@@ -4,6 +4,7 @@
 #ifndef STORAGE_LEVELDB_UTIL_PROVERB_H_
 #define STORAGE_LEVELDB_UTIL_PROVERB_H_
 
+#include "leveldb/slice.h"
 #include "leveldb_prvb.h"
 
 namespace leveldb {
@@ -13,6 +14,10 @@ inline const uint8_t* In(const char* p) {
   return reinterpret_cast<const uint8_t*>(p);
 }
 inline uint8_t* Out(char* p) { return reinterpret_cast<uint8_t*>(p); }
+
+inline Slice AsSlice(Slice_u8 s) {
+  return Slice(reinterpret_cast<const char*>(s.ptr), s.len);
+}
 
 }  // namespace leveldb
 

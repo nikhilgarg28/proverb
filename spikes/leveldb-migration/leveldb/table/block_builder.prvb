@@ -1,6 +1,7 @@
 //! `table/block_builder.cc`: a block of a table while it is being built. C++
 //! holds a `BlockBuilder` by its address and never looks inside.
 use std::boxed::Box;
+use std::ops::abort;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
@@ -24,8 +25,8 @@ fn end<T>(v: Vec<T>) {
 }
 
 fn append(to: &mut Vec<u8>, from: &[u8]) needs(&Heap, &Abort) {
-    for i in 0..from.len() {
-        to.push(from[i]);
+    if to.extend_from_slice(&from).is_err() {
+        abort();
     }
 }
 
@@ -69,10 +70,10 @@ pub extern fn block_builder_reset(b: &mut BlockBuilder) needs(&Heap, &Abort) {
 }
 
 /// How much of `key` is the start of the key before it.
-fn shared(last: &Vec<u8>, key: &[u8]) -> (n: usize) gives(@(n <= key.len())) {
+fn shared(last: &[u8], key: &[u8]) -> (n: usize) gives(@(n <= key.len())) {
     let mut n = 0usize;
     let mut inside: @(n <= key.len()) = _;
-    while n < key.len() && n < last.len() && last.at(n) == key[n] {
+    while n < key.len() && n < last.len() && last[n] == key[n] {
         n = n + 1;
         inside = _;
     }
@@ -88,7 +89,7 @@ pub extern fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8])
         b.counter = 0;
         b.last_key.clear();
     }
-    let same = shared(&b.last_key, &key);
+    let same = shared(&b.last_key.as_slice(), &key);
     put_varint32(&mut b.buffer, u32::truncate(same));
     put_varint32(&mut b.buffer, u32::truncate(key.len() - same));
     put_varint32(&mut b.buffer, u32::truncate(value.len()));
@@ -115,24 +116,14 @@ fn put_fixed32(to: &mut Vec<u8>, v: u32) needs(&Heap, &Abort) {
     to.push(u8::truncate(v >> 24));
 }
 
-/// Ends the block with its restart points. Its bytes are read afterwards with
-/// `block_builder_copy`.
-pub extern fn block_builder_finish(b: &mut BlockBuilder) -> usize needs(&Heap, &Abort) {
+/// Ends the block with its restart points. Its bytes stay valid until the
+/// builder changes.
+pub extern fn block_builder_finish(b: &mut BlockBuilder) -> &[u8] needs(&Heap, &Abort) {
     let mut i = 0usize;
     while i < b.restarts.len() {
         put_fixed32(&mut b.buffer, b.restarts.at(i));
         i = i + 1;
     }
     put_fixed32(&mut b.buffer, u32::truncate(b.restarts.len()));
-    b.buffer.len()
-}
-
-/// Copies the block to `to`, as far as it fits, and returns how much that was.
-pub extern fn block_builder_copy(b: &BlockBuilder, to: &mut [u8]) -> usize {
-    let mut i = 0usize;
-    while i < to.len() && i < b.buffer.len() {
-        to[i] = b.buffer.at(i);
-        i = i + 1;
-    }
-    i
+    b.buffer.as_slice()
 }

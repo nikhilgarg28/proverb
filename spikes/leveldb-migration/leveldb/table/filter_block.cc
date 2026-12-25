@@ -4,75 +4,37 @@
 
 #include "table/filter_block.h"
 
+#include <string>
+#include <vector>
+
 #include "leveldb/filter_policy.h"
-#include "util/coding.h"
+#include "table/filter_policy_c.h"
 #include "util/proverb.h"
 
 namespace leveldb {
 
 // See doc/table_format.md for an explanation of the filter block format.
 
-// Generate new filter every 2KB of data
-static const size_t kFilterBaseLg = 11;
-static const size_t kFilterBase = 1 << kFilterBaseLg;
+static const filter_policy* AsC(const FilterPolicy* policy) {
+  return reinterpret_cast<const filter_policy*>(policy);
+}
 
 FilterBlockBuilder::FilterBlockBuilder(const FilterPolicy* policy)
-    : policy_(policy) {}
+    : policy_(policy), rep_(filter_builder_new()) {}
+
+FilterBlockBuilder::~FilterBlockBuilder() { filter_builder_free(rep_); }
 
 void FilterBlockBuilder::StartBlock(uint64_t block_offset) {
-  uint64_t filter_index = (block_offset / kFilterBase);
-  assert(filter_index >= filter_offsets_.size());
-  while (filter_index > filter_offsets_.size()) {
-    GenerateFilter();
-  }
+  filter_builder_start_block(rep_, AsC(policy_), block_offset);
 }
 
 void FilterBlockBuilder::AddKey(const Slice& key) {
-  Slice k = key;
-  start_.push_back(keys_.size());
-  keys_.append(k.data(), k.size());
+  filter_builder_add(rep_, In(key.data()), key.size());
 }
 
 Slice FilterBlockBuilder::Finish() {
-  if (!start_.empty()) {
-    GenerateFilter();
-  }
-
-  // Append array of per-filter offsets
-  const uint32_t array_offset = result_.size();
-  for (size_t i = 0; i < filter_offsets_.size(); i++) {
-    PutFixed32(&result_, filter_offsets_[i]);
-  }
-
-  PutFixed32(&result_, array_offset);
-  result_.push_back(kFilterBaseLg);  // Save encoding parameter in result
-  return Slice(result_);
-}
-
-void FilterBlockBuilder::GenerateFilter() {
-  const size_t num_keys = start_.size();
-  if (num_keys == 0) {
-    // Fast path if there are no keys for this filter
-    filter_offsets_.push_back(result_.size());
-    return;
-  }
-
-  // Make list of keys from flattened key structure
-  start_.push_back(keys_.size());  // Simplify length computation
-  tmp_keys_.resize(num_keys);
-  for (size_t i = 0; i < num_keys; i++) {
-    const char* base = keys_.data() + start_[i];
-    size_t length = start_[i + 1] - start_[i];
-    tmp_keys_[i] = Slice(base, length);
-  }
-
-  // Generate filter for current set of keys and append to result_.
-  filter_offsets_.push_back(result_.size());
-  policy_->CreateFilter(&tmp_keys_[0], static_cast<int>(num_keys), &result_);
-
-  tmp_keys_.clear();
-  keys_.clear();
-  start_.clear();
+  return Slice(*reinterpret_cast<const std::string*>(
+      filter_builder_finish(rep_, AsC(policy_))));
 }
 
 FilterBlockReader::FilterBlockReader(const FilterPolicy* policy,
@@ -99,3 +61,38 @@ bool FilterBlockReader::KeyMayMatch(uint64_t block_offset, const Slice& key) {
 }
 
 }  // namespace leveldb
+
+// The parts of C++ that the builder calls. LevelDB is built without
+// exceptions, so none can reach Proverb.
+
+static std::string* AsCpp(cxx_string* s) {
+  return reinterpret_cast<std::string*>(s);
+}
+
+void filter_policy_create(const filter_policy* policy, const uint8_t* keys,
+                          size_t keys_len, const size_t* starts,
+                          size_t starts_len, cxx_string* out) {
+  std::vector<leveldb::Slice> slices;
+  slices.reserve(starts_len);
+  for (size_t i = 0; i + 1 < starts_len; i++) {
+    slices.emplace_back(reinterpret_cast<const char*>(keys) + starts[i],
+                        starts[i + 1] - starts[i]);
+  }
+  reinterpret_cast<const leveldb::FilterPolicy*>(policy)->CreateFilter(
+      slices.data(), static_cast<int>(slices.size()), AsCpp(out));
+}
+
+cxx_string* cxx_string_new() {
+  return reinterpret_cast<cxx_string*>(new std::string);
+}
+
+void cxx_string_free(cxx_string* s) { delete AsCpp(s); }
+
+size_t cxx_string_size(const cxx_string* s) {
+  return reinterpret_cast<const std::string*>(s)->size();
+}
+
+void cxx_string_append(cxx_string* s, const uint8_t* bytes,
+                       size_t len) {
+  AsCpp(s)->append(reinterpret_cast<const char*>(bytes), len);
+}

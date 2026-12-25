@@ -15,6 +15,11 @@
   uint32_t TimeHash(const std::string& s);                                   \
   uint32_t TimeCrc(const std::string& s);                                    \
   uint32_t TimeVarints(const std::string& s);                                \
+  std::string MakeFilters(const std::vector<std::string>& keys,              \
+                          const std::vector<uint64_t>& blocks);              \
+  uint32_t TimeBuild(const std::vector<std::string>& keys,                   \
+                     const std::string& value);                              \
+  uint32_t TimeFilters(const std::vector<std::string>& keys);                \
   uint32_t TimeWalk(const std::string& s);                                   \
   uint32_t TimeSeek(const std::string& s, const std::string& target);        \
   uint32_t TimeCompare(const std::string& a, const std::string& b);          \

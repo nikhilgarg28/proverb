@@ -36,7 +36,8 @@
 namespace leveldb {
 
 BlockBuilder::BlockBuilder(const Options* options)
-    : rep_(block_builder_new(options->block_restart_interval)) {
+    : rep_(block_builder_new(options->block_restart_interval)),
+      finished_(false) {
   assert(options->block_restart_interval >= 1);
 }
 
@@ -44,7 +45,7 @@ BlockBuilder::~BlockBuilder() { block_builder_free(rep_); }
 
 void BlockBuilder::Reset() {
   block_builder_reset(rep_);
-  finished_.clear();
+  finished_ = false;
 }
 
 size_t BlockBuilder::CurrentSizeEstimate() const {
@@ -54,13 +55,12 @@ size_t BlockBuilder::CurrentSizeEstimate() const {
 bool BlockBuilder::empty() const { return block_builder_is_empty(rep_); }
 
 Slice BlockBuilder::Finish() {
-  finished_.resize(block_builder_finish(rep_));
-  block_builder_copy(rep_, Out(&finished_[0]), finished_.size());
-  return Slice(finished_);
+  finished_ = true;
+  return AsSlice(block_builder_finish(rep_));
 }
 
 void BlockBuilder::Add(const Slice& key, const Slice& value) {
-  assert(finished_.empty());
+  assert(!finished_);
   block_builder_add(rep_, In(key.data()), key.size(), In(value.data()),
                     value.size());
 }
