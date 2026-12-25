@@ -1,6 +1,6 @@
 # RFC 0123: Closures list everything they use
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/closures-list-what-they-use.md
 - **Supersedes:** none
 
@@ -21,7 +21,7 @@ which the owner has [decided](../decisions/direct-captures.md) and which are in
 the compiler. It adds no trust. Nothing here is built.
 
 The owner has asked for the complete list and agreed to this form of an entry.
-The [open choices](#open-choices) are this proposal's.
+The owner accepted the RFC on 2026-12-25, with [these choices](#choices).
 
 ## Motivation
 
@@ -232,9 +232,9 @@ makes them.
   copied and leave facts out. It is shorter, but a change to the enclosing
   function can then break a closure that shows no link to it.
 
-## Open choices
+## Choices
 
-The issue lists these for the owner. The text above assumes the first of each.
+The first of each was accepted.
 
 1. Facts are listed like everything else, or known without an entry.
 2. `&T` is borrowed at each call, or held from where the closure is written, as
@@ -259,7 +259,7 @@ meaning of no program that follows this RFC.
 
 ## Unresolved questions
 
-Only the [open choices](#open-choices). On acceptance, the build goes in this
+None. The build goes in this
 order: the grammar, types as entries, eligibility in the search, facts,
 and then the list in place of inferred `Needs`. The trial on
 `claude/closure-permissions`, which gave every closure type an associated

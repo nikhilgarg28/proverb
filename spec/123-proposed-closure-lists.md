@@ -1,13 +1,13 @@
-# 123. Proposed: closures list everything they use
+# 123. Closures list everything they use
 
-[RFC 0123](../design/rfcs/0123-closures-list-what-they-use.md) proposes these
-rules. None is implemented. They build on the capture list of
+[RFC 0123](../design/rfcs/0123-closures-list-what-they-use.md) gives these
+rules. It was accepted on 2026-12-25 and none is implemented. They build on the capture list of
 [chapter 91](91-proposed-direct-captures.md) and replace the parts of it that
 the table at the end names. Closures here are run-time closures. Logic and
 proof lambdas and quantifiers keep their own rules.
 
 r[syntax.capture.entry]
-*(proposed, RFC 0123)* The entry of a capture list is
+The entry of a capture list is
 
 ```
 capture = ("&" | "&" "mut")? "self" | "mut" (name | "self") | type
@@ -20,12 +20,12 @@ follows its closing bracket, whatever the entries are
 (`syntax.closure.direct`).
 
 r[fn.capture.entry]
-*(proposed, RFC 0123)* An entry, after its mode, that is a single name is the
+An entry, after its mode, that is a single name is the
 local of that name if there is one. Otherwise the entry is a type. An entry
 that is neither is an error, and so is a type after `mut`.
 
 r[fn.capture.all]
-*(proposed, RFC 0123)* The body of a closure uses nothing local from around
+The body of a closure uses nothing local from around
 the closure except what the list has an entry for. This holds for run-time
 values, permissions, proofs and other logical values. A call in the body finds
 its permissions, and a proof hole finds its facts, among the closure's
@@ -35,7 +35,7 @@ function and the keys of `using` blocks are not listed. No list means an empty
 list.
 
 r[fn.capture.by-type]
-*(proposed, RFC 0123)* In an entry `T`, `&T` or `&mut T` whose `T` is a type,
+In an entry `T`, `&T` or `&mut T` whose `T` is a type,
 `T` is `Fungible`. In the body its value is found by its type, as an unnamed
 entry of a function's `needs` is. `T` and `&mut T` take a value from the scope
 around the closure, chosen as for an entry of a call's `needs`
@@ -43,7 +43,7 @@ around the closure, chosen as for an entry of a call's `needs`
 what an entry that names that value would be.
 
 r[fn.capture.by-type.shared]
-*(proposed, RFC 0123)* An entry `&T` whose `T` is a type captures nothing.
+An entry `&T` whose `T` is a type captures nothing.
 Each call of the closure borrows a `T`, shared, that is in scope where the
 call is, as if the closure had it in its `needs`. Where the closure is passed
 to a parameter of closure type, the call it is passed to makes the borrow, for
@@ -54,13 +54,13 @@ is an error. So the closure may be stored, and the value is free between
 calls. The same `&T` twice in one list is an error.
 
 r[fn.capture.about]
-*(proposed, RFC 0123)* Each local that the type of an entry mentions, or the
+Each local that the type of an entry mentions, or the
 proposition of a proof entry, has an entry by name before it, which is neither
 `mut x` nor `&mut x`. Inside the closure the type is about that entry. An
 entry `&T` that captures nothing mentions no run-time local.
 
 r[fn.capture.fact]
-*(proposed, RFC 0123)* `@(P)` is a fact. `P` is proved where the closure is
+`@(P)` is a fact. `P` is proved where the closure is
 written, about the values the entries have there, as a hole there is. It is
 known in the body at every call. A proof `h` captured by name is the entry
 `@(P)`, for the `P` that `h` proves, with `h` as its proof and its name. It is
