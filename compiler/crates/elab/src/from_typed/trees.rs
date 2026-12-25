@@ -9,11 +9,56 @@
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
+use proverb_store::terms::Store;
 
 /// The proposition `t`, as a logical type.
-#[cfg(test)]
-pub(super) fn prop(st: &mut proverb_store::terms::Store, t: &c::TmTree) -> c::LogicalTy {
+pub(super) fn prop(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
     super::search::prop(c::tree::id(st, t))
+}
+
+/// The proposition of `a`, where `a` is one (`search::prop_of`).
+pub(super) fn prop_of(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
+    super::search::prop_of(a).map(|t| c::tree::tree(st, t))
+}
+
+/// The constant `name`, of no level.
+pub(super) fn konst(name: &str) -> c::TmTree {
+    c::tree::c(name, &[])
+}
+
+/// `true` or `false`.
+pub(super) fn bool_const(b: bool) -> c::TmTree {
+    konst(if b { "Bool.true" } else { "Bool.false" })
+}
+
+/// A decider at its arguments ([`super::deciders`]).
+pub(super) struct Decider<'t> {
+    name: &'t str,
+    args: Vec<&'t c::TmTree>,
+}
+
+impl<'t> Decider<'t> {
+    /// The call `d` of a decider.
+    pub fn call(d: &'t c::TmTree) -> Option<Self> {
+        let (name, _, args) = spine(d)?;
+        Some(Self { name, args })
+    }
+
+    /// The proposition it decides, from `h : d === true`.
+    pub fn sound(&self, h: c::TmTree) -> c::TmTree {
+        self.lemma("sound", h)
+    }
+
+    /// The negation of that proposition, from `h : d === false`.
+    pub fn refute(&self, h: c::TmTree) -> c::TmTree {
+        self.lemma("refute", h)
+    }
+
+    fn lemma(&self, which: &str, premise: c::TmTree) -> c::TmTree {
+        let args = self.args.iter().map(|a| (*a).clone());
+        let lemma = konst(&format!("{}.{which}", self.name));
+        apps(lemma, args.chain([premise]))
+    }
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
@@ -51,10 +96,11 @@ pub(super) fn occurs(t: &c::TmTree, u: &c::TmTree) -> bool {
 }
 
 /// A proof of `body` at `t` from `p`, a proof of it at `v`, and `h`, a
-/// proof of `t = v` at `ty`: `Eq.rec` along `v = t`, which is `h` turned
-/// around by `Eq.rec`. `body` is the motive's body, under the binders of
-/// the value (index 1) and of its equation.
-pub(super) fn transport(
+/// proof of `t = v` at `ty`, a type of the universe `level`: `Eq.rec` along
+/// `v = t`, which is `h` turned around by `Eq.rec`. `body` is the motive's
+/// body, under the binders of the value (index 1) and of its equation.
+pub(super) fn transport_at(
+    level: u32,
     ty: &c::TmTree,
     t: &c::TmTree,
     v: &c::TmTree,
@@ -62,7 +108,7 @@ pub(super) fn transport(
     body: c::TmTree,
     p: c::TmTree,
 ) -> c::TmTree {
-    let eq = |a: c::TmTree, b: c::TmTree| c::tree::eq(ty.clone(), a, b);
+    let eq = |a: c::TmTree, b: c::TmTree| apps(c::tree::c("Eq", &[level]), [ty.clone(), a, b]);
     let rec = |motive_eq: c::TmTree,
                motive_body: c::TmTree,
                minor: c::TmTree,
@@ -77,7 +123,7 @@ pub(super) fn transport(
             }),
         };
         apps(
-            c::tree::c("Eq.rec", &[0, 1]),
+            c::tree::c("Eq.rec", &[0, level]),
             [ty.clone(), from, motive, minor, to, h],
         )
     };
@@ -85,7 +131,7 @@ pub(super) fn transport(
     let back = rec(
         eq(t.clone(), c::TmTree::Bound { i: 0 }),
         eq(c::TmTree::Bound { i: 1 }, t.clone()),
-        apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), t.clone()]),
+        apps(c::tree::c("Eq.refl", &[level]), [ty.clone(), t.clone()]),
         t.clone(),
         v.clone(),
         h.clone(),
@@ -110,19 +156,30 @@ pub(super) fn forward(
     body: c::TmTree,
     p: c::TmTree,
 ) -> c::TmTree {
+    forward_at(1, ty, t, v, h, body, p)
+}
+
+pub(super) fn forward_at(
+    level: u32,
+    ty: &c::TmTree,
+    t: &c::TmTree,
+    v: &c::TmTree,
+    h: &c::TmTree,
+    body: c::TmTree,
+    p: c::TmTree,
+) -> c::TmTree {
     let motive = c::TmTree::Lam {
         domain: Box::new(ty.clone()),
         body: Box::new(c::TmTree::Lam {
-            domain: Box::new(c::tree::eq(
-                ty.clone(),
-                t.clone(),
-                c::TmTree::Bound { i: 0 },
+            domain: Box::new(apps(
+                c::tree::c("Eq", &[level]),
+                [ty.clone(), t.clone(), c::TmTree::Bound { i: 0 }],
             )),
             body: Box::new(body),
         }),
     };
     apps(
-        c::tree::c("Eq.rec", &[0, 1]),
+        c::tree::c("Eq.rec", &[0, level]),
         [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
     )
 }

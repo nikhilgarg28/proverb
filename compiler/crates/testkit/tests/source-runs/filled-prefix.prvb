@@ -1,19 +1,9 @@
 //~ exit 42
-// Fills a slice from the front, and keeps the fact about the elements written
-// so far with `std::logical::put`.
-use std::logical::{List, length, put, read_at, snapshots};
-
-logic fn all_done(
-    xs: List<Snap<usize>>,
-    i: Nat,
-    end: @(length(xs) <= i),
-    done: @(
-        forall |j: Nat|
-            forall |b: @(j < length(xs))| j < i ==> usize::model(read_at(xs, j, b)) === 2 * j
-    ),
-) -> @(forall |j: Nat| forall |b: @(j < length(xs))| usize::model(read_at(xs, j, b)) === 2 * j) {
-    |j, b| done(j, b, _)
-}
+// Fills a slice from the front. After each write, `std::logical::modified_at`
+// says what the list has at any index, and the fact about the elements written
+// so far follows by cases.
+use std::logical::{length, modified_at, snapshots};
+use std::proof::Goal;
 
 // Writes `2 * i` at each index `i`.
 fn doubles(out: &mut [usize])
@@ -29,23 +19,19 @@ fn doubles(out: &mut [usize])
     let mut done: @(forall |j: Nat| j < out.len() ==> j < i ==> out[j] === 2 * j) =
         |_j, _b, _h| unreachable(_);
     while i < n {
+        let k = model!(i);
+        let old = snapshots<usize>(snap!(out));
         let v = 2 * i;
-        let more =
-            put(
-                snapshots<usize>(snap!(out)),
-                model!(i),
-                snap!(v),
-                |j: Nat, x: Snap<usize>| j < i + 1 ==> usize::model(x) === 2 * j,
-                _,
-                |j, b, _other, _h| done(j, b, _),
-            );
+        let _size: @(length(old) === out.len()) = _;
         out[i] = v;
-        i += 1;
         same = _;
-        done = more;
+        i += 1;
+        done = |j, b, _h| {
+            let _at = modified_at(old, k, snap!(v), j, b, _);
+            prove!(_) by |g: Goal| g.search(names!())
+        };
     }
-    let all: @(forall |j: Nat| j < out.len() ==> out[j] === 2 * j) =
-        all_done(snapshots<usize>(snap!(out)), i, _, done);
+    let _all: @(forall |j: Nat| j < out.len() ==> out[j] === 2 * j) = |j, b| done(j, b, _);
 }
 
 fn main() -> u32 {

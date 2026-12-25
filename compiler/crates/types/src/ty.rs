@@ -32,6 +32,13 @@ pub struct List {
 
 const LOCAL: u32 = 1 << 31;
 
+impl List {
+    /// Stands for any arguments of a standard type in a key: the methods
+    /// of `Ptr` are found by `Kind::Std(Std::Ptr, List::ANY)`, whatever
+    /// `Ptr` they are called on.
+    pub(crate) const ANY: List = List { start: 0, len: 0 };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum IntTy {
     I8,
@@ -158,22 +165,6 @@ impl Std {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
-pub enum ArrayLen {
-    Lit(u64),
-    /// Position in the enclosing declaration's generic parameter list.
-    Param(u32),
-}
-
-impl ArrayLen {
-    pub fn literal(self) -> Option<u64> {
-        match self {
-            Self::Lit(n) => Some(n),
-            Self::Param(_) => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Int(IntTy),
     /// `f32` or `f64`, by width
@@ -184,8 +175,8 @@ pub enum Kind {
     Str,
     /// a tuple; `()` is the empty one
     Tuple(List),
-    /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<ArrayLen>),
+    /// `[T; N]`; the length is a const argument
+    Array(Ty, Ty),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments
@@ -221,10 +212,15 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
-    /// A numeral given as a logical type argument (`types.param.index`):
-    /// `Right<7>`. Two are the same argument when they are the same
-    /// number.
+    /// A numeral given as a logical type argument (`types.param.index`),
+    /// `Right<7>`, or the number a const argument stands for
+    /// (`types.arg.const`), an array's length included. Two are the same
+    /// argument when they are the same number.
     Numeral(u64),
+    /// A logical constant named as a logical type argument
+    /// (`const.logical`, `types.param.index`): `Grant<T, a, FULL>`. Two
+    /// are the same argument when they name the same constant.
+    Constant(ItemId),
     /// In a function's signature, its `i`th parameter written as a
     /// logical type argument (`types.param.index`): `share: &Share<C, at,
     /// value>` after `at: Asset<C>, value: C`. A call replaces it by its
@@ -307,12 +303,22 @@ pub const HIDDEN_COPY: u8 = 2;
 pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
-    // Index sequence methods by constructor. The actual element and
-    // length are checked against the selected signature at the call.
+    /// The number that a const argument is.
+    pub fn number(self) -> Option<u64> {
+        match self {
+            Kind::Numeral(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    // Index sequence methods, and those of `Ptr` and `Snap`, by
+    // constructor. The actual arguments are checked against the selected
+    // signature at the call.
     pub(crate) fn method_key(self) -> Self {
         match self {
-            Self::Array(..) => Self::Array(Ty(0), None),
+            Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
+            Self::Std(s, _) => Self::Std(s, List::ANY),
             _ => self,
         }
     }
@@ -344,11 +350,10 @@ impl Kind {
             Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && one(ty),
             Kind::FieldOf(_, _, ty)
             | Kind::KeyPart(ty, _)
-            | Kind::Array(ty, _)
             | Kind::Slice(ty)
             | Kind::HiddenValue(ty)
             | Kind::Lent(ty, _) => one(ty),
-            Kind::Arrow(a, b) | Kind::Equal(a, b) => one(a) && one(b),
+            Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => one(a) && one(b),
             _ => true,
         }
     }
@@ -526,11 +531,12 @@ impl Interner {
                     *at = node(*at)?;
                     *id = f(*id, None)?;
                 }
+                // an index written as a term is copied with its nodes
                 Kind::ScopeKey(at)
                 | Kind::LocalTerm(at)
                 | Kind::ArgTerm(at)
                 | Kind::FieldOf(at, ..) => *at = node(*at)?,
-                Kind::Adt(id, _) | Kind::Trait(id, _) => {
+                Kind::Adt(id, _) | Kind::Trait(id, _) | Kind::Constant(id) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
@@ -598,6 +604,11 @@ impl<'g> Types<'g> {
     }
 
     /// The body's own types, to be read later with `View`.
+    /// Types over `global`, adding to the local types of a body.
+    pub fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {
+        Types { global, local }
+    }
+
     pub fn into_local(self) -> Interner {
         self.local
     }
@@ -699,7 +710,10 @@ pub(crate) fn import_type(
     }
     let kind = match from.kind(ty) {
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
-        Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
+        Kind::Array(e, n) => Kind::Array(
+            import_type(into, from, e, memo),
+            import_type(into, from, n, memo),
+        ),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
         Kind::Arrow(a, b) => Kind::Arrow(
             import_type(into, from, a, memo),
@@ -839,6 +853,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_at(e, values, named, depth);
+                let n = self.subst_at(n, values, named, depth);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -896,6 +911,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_own(e, decls, values);
+                let n = self.subst_own(n, decls, values);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -945,14 +961,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
-                let n = match n {
-                    Some(ArrayLen::Param(i)) => match args.get(i as usize).map(|&a| self.kind(a)) {
-                        Some(Kind::Numeral(n)) => Some(ArrayLen::Lit(n)),
-                        Some(Kind::Param(j)) => Some(ArrayLen::Param(j)),
-                        _ => n,
-                    },
-                    _ => n,
-                };
+                let n = self.subst(n, args);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -1056,5 +1065,38 @@ impl Store for Types<'_> {
         if ty.0 & LOCAL != 0 {
             Store::written(&mut self.local, ty, file, node);
         }
+    }
+}
+
+/// What an [`Interner`] leaves out where it is written and needs to go on
+/// making types, with those it has keeping their numbers.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Resume {
+    lists: Vec<List>,
+    settled: Vec<bool>,
+}
+
+impl Interner {
+    pub(crate) fn to_resume(&self) -> Resume {
+        let mut lists: Vec<_> = self.list_map.values().copied().collect();
+        lists.sort_unstable_by_key(|l| (l.start, l.len));
+        Resume {
+            lists,
+            settled: self.settled.clone(),
+        }
+    }
+
+    /// Go on in an interner that was read back. `None` when `resume` is not
+    /// of this one.
+    pub(crate) fn resume(&mut self, resume: Resume) -> Option<()> {
+        self.settled = resume.settled;
+        self.map = self.kinds.iter().copied().zip(0..).collect();
+        for list in resume.lists {
+            let start = list.start as usize;
+            let end = start.checked_add(list.len as usize)?;
+            self.list_map
+                .insert(self.lists.get(start..end)?.to_vec(), list);
+        }
+        Some(())
     }
 }

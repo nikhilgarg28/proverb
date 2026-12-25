@@ -4,7 +4,9 @@
 //! its own bodies the proofs, that checking the whole program gives.
 
 use proverb_core::chapter13 as c;
-use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_library};
+use proverb_elab::from_source::{
+    chapter13_program, chapter13_program_after, chapter13_program_parallel, std_library,
+};
 use proverb_elab::from_typed::FactSearch;
 use proverb_resolve::{PackageSource, resolve};
 use proverb_types::check_with_locals;
@@ -49,7 +51,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
         let resolved = resolve(PackageSource::from_example(&text));
         let checked = check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{name} type checks");
-        let whole = chapter13_program(st, &resolved, &checked, 64)
+        let whole = chapter13_program(st, &resolved, &checked)
             .map(|(p, _)| p.after(c::prelude()))
             .map_err(|s| s.why);
         let after = chapter13_program_after(st, &resolved, &checked, &view, &library)
@@ -76,6 +78,55 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
             ),
             (Err(w), Err(a)) => assert_eq!(w.to_string(), a.to_string(), "{name}"),
             (w, a) => panic!("{name}: verdicts differ: {:?} / {:?}", w.err(), a.err()),
+        }
+    }
+    logic_definitions_do_not_depend_on_the_number_of_workers(st, &library, &view);
+}
+
+/// Logic definitions and contracts that leave proofs to the search are the
+/// same on one worker and on several, as is the error of the first that has
+/// no proof. Called with the library made above, which is slow to make.
+fn logic_definitions_do_not_depend_on_the_number_of_workers(
+    st: &mut proverb_store::terms::Store,
+    library: &c::Program,
+    view: &proverb_elab::from_typed::Env,
+) {
+    for (bound, holds) in [(2, true), (0, false)] {
+        let text = format!(
+            "logic fn below(n: Nat) -> Nat needs(@(0 < n)) {{ n - 1 }}
+            logic fn first(n: Nat) -> Nat {{ below(n + 1) }}
+            logic fn second(n: Nat) -> Nat {{ below(n + 2) + first(n) }}
+            logic fn third(n: Nat) -> Nat {{ below(second(n) + 3) }}
+            logic fn small(n: Nat) -> @(n < n + {bound}) {{ _ }}
+            logic fn also(n: Nat) -> @(n + 1 < n + {bound}) {{ _ }}
+            #[decreases(e)]
+            logic fn power(b: Nat, e: Nat) -> Nat {{
+                if decide!(e === 0) {{ 1 }} else {{ b * power(b, e - 1) }}
+            }}
+            logic fn root(n: Nat) -> Nat {{ below(power(n, 2) + 1) }}
+            fn one(x: u32) -> u32 needs(@(below(x + 1) < 10)) {{ x }}
+            fn two(x: u32) -> u32 needs(@(below(x + 2) < 10)) {{ x }}
+            fn main() {{}}"
+        );
+        let resolved = resolve(PackageSource::from_example(&text));
+        let mut on = |workers: usize| {
+            let checked = check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let made = chapter13_program_parallel(
+                st,
+                &resolved,
+                checked,
+                view,
+                library,
+                workers.into(),
+                None,
+            );
+            made.map(|(p, _)| p).map_err(|stop| stop.why)
+        };
+        let one = on(1);
+        assert_eq!(one.is_ok(), holds, "{:?}", one.err());
+        for workers in [2, 4] {
+            assert!(on(workers) == one, "{workers} workers differ");
         }
     }
 }

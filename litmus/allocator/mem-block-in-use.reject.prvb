@@ -1,0 +1,17 @@
+//~ question: Is leaving a mem block rejected while an arena still holds it?
+//~ spec: mem.block
+//~ rfc: 0090
+
+use std::alloc::{Arena, Global, Raw};
+use std::mem::{INLINE, MemBlock};
+use std::perm::Heap;
+
+fn main() -> u32 needs(Heap) {
+    let mut page = MemBlock<64, 16>::new();
+    using<a> &mut page as p {
+        let (k, arena) = Arena::start_in(Raw<a, 64>::adopt<16, INLINE>(p), 64, 16, Global {});
+        0
+    } //~ error[P0316]: `Fresh<a, 64, 16, INLINE>`
+}
+
+//~ if-run: the arena would hand out bytes of a frame that has ended
