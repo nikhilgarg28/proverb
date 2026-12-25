@@ -372,7 +372,8 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]` and the alignment of `#[repr(align(e))]`.
+    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
@@ -385,6 +386,16 @@ impl P<'_> {
             self.bump();
             self.expr();
             self.expect(RParen, "`)`");
+        }
+        // `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
+        if self.at_word(0, "decidable") {
+            let decidable = self.open();
+            self.bump();
+            if self.eat(LParen) {
+                self.expr();
+                self.expect(RParen, "`)`");
+            }
+            self.close(decidable, Decidable);
         }
         // `#[repr(align(e))]`: a const argument, an expression of the
         // struct's const parameters (layout.repr.align)

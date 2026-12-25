@@ -1,0 +1,13 @@
+{
+  "question": "Can a closure list a proof by its name?",
+  "spec": [
+    "fn.capture.fact"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn apply(f: |u32| -> u32) -> u32 { f(1) }\n\nfn pick(xs: &[u32; 4], i: usize, h: @(i < 4)) -> u32 {\n    apply([&xs, i, h] |x| xs[i].wrapping_add(x))\n}\n"
+  }
+}

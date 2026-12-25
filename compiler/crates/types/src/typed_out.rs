@@ -18,7 +18,7 @@
 
 use crate::check::{Body, CallImpl};
 use crate::constants::ConstValue;
-use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
+use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
@@ -268,6 +268,7 @@ fn emit_function(
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.owner = f.owner;
     e.more = Some(&more);
+    e.pure_logic = f.logic;
     e.equalities = &f.equalities;
     e.assumed = &f.bounds;
     e.projected_copy = &f.projected_copy;
@@ -452,6 +453,7 @@ pub fn emit_impl(
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
     e.more = Some(&more);
+    e.pure_logic = logic_impl(sigs, imp);
     e.equalities = &imp.equalities;
     e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
@@ -629,8 +631,42 @@ pub fn emit_impl(
     Ok(e.finish(path, imp.file, imp.node, kind))
 }
 
+/// The type parameter that a bound on `receiver` is written on in the typed
+/// tree, by position. In a declaration of `logic` alone that is also `T` for
+/// `ModelOf<T>`, which is what `T` stands for there (`logic.model`).
+fn owner_param(
+    sigs: &Sigs,
+    view: &View<'_>,
+    receiver: crate::ty::Ty,
+    logic: bool,
+) -> Option<usize> {
+    match view.kind(receiver) {
+        Kind::Param(i) => Some(i as usize),
+        Kind::Associated(tr, _, args, _) if logic && Some(tr) == sigs.model_trait => {
+            match view.list(args) {
+                [of] => owner_param(sigs, view, *of, false),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// An implementation of a trait whose members are all logic fns.
+fn logic_impl(sigs: &Sigs, imp: &crate::items::ImplSig) -> bool {
+    let Some((Def::Item(id), _)) = &imp.interface else {
+        return false;
+    };
+    sigs.traits.get(id).is_some_and(|tr| {
+        !tr.methods.is_empty() && tr.methods.iter().all(|m| sigs.fns[m.0 as usize].logic)
+    })
+}
+
 struct Emit<'a> {
     owner: Option<crate::items::ImplId>,
+    /// The declaration is of logic alone, where a parameter stands for its
+    /// model: a bound on `ModelOf<T>` is one of `T`'s own ([`owner_param`]).
+    pure_logic: bool,
     projecting: Vec<Ty>,
     resolved: &'a Resolved,
     sigs: &'a Sigs,
@@ -814,6 +850,7 @@ impl<'a> Emit<'a> {
     ) -> Self {
         Emit {
             owner: None,
+            pure_logic: false,
             projecting: Vec::new(),
             resolved,
             sigs,
@@ -2011,6 +2048,20 @@ impl<'a> Emit<'a> {
             None => None,
         };
         self.type_impls(decl)?;
+        let decidable = f.decidable.and_then(|by| {
+            Some(match by {
+                Decidable::Body => t::Decidable::Body,
+                Decidable::By(p) => {
+                    let proof = *self.sigs.fn_of_item.get(&p?)?;
+                    let named = proverb_syntax::decidable(decl);
+                    let named = named.and_then(proverb_syntax::decidable_proof)?;
+                    t::Decidable::By {
+                        proof: self.path(fn_path(self.resolved, self.sigs, proof)),
+                        node: t::NodeId(named.index()),
+                    }
+                }
+            })
+        });
         let end = SignatureEnd {
             paths: self.paths.len(),
             tys: self.tys.len(),
@@ -2075,6 +2126,7 @@ impl<'a> Emit<'a> {
             logical_results,
             gives,
             decreases,
+            decidable,
             attrs: t::FnAttrs {
                 structural_comparison: f.logic
                     && self
@@ -2518,7 +2570,7 @@ impl<'a> Emit<'a> {
             });
         }
         for b in bounds {
-            let Kind::Param(i) = self.view.kind(b.receiver) else {
+            let Some(i) = owner_param(self.sigs, &self.view, b.receiver, self.pure_logic) else {
                 let ty = self.ty(decl, b.receiver)?;
                 let bound = self.trait_ref(decl, b)?;
                 wheres.push(t::WhereBound { ty, bound });
@@ -2526,7 +2578,7 @@ impl<'a> Emit<'a> {
             };
             let r = self.trait_ref(decl, b)?;
             let Some(tp) = position
-                .get(i as usize)
+                .get(i)
                 .copied()
                 .flatten()
                 .and_then(|p| type_params.get_mut(p))
@@ -2622,14 +2674,16 @@ impl<'a> Emit<'a> {
     }
 
     /// What meets each of a declaration's `bounds`, given in their order,
-    /// as its typed tree lists them: by type parameter, the `projected`
-    /// types a function's bounds are on after those it declares, and each
-    /// parameter's in the order written (`Self::type_params`). A `where`
-    /// clause can bound an earlier parameter after a later one.
+    /// as its typed tree lists them: by type parameter ([`owner_param`], of a
+    /// declaration of `logic` alone or not), the `projected` types a
+    /// function's bounds are on after those it declares, and each parameter's
+    /// in the order written (`Self::type_params`). A `where` clause can bound
+    /// an earlier parameter after a later one.
     fn impl_refs<'c>(
         &mut self,
         at: Node<'_>,
         bounds: &[crate::items::TraitApplication],
+        logic: bool,
         projected: &[Ty],
         met: impl ExactSizeIterator<Item = &'c CallImpl>,
     ) -> R<Vec<t::ImplRef>> {
@@ -2637,9 +2691,10 @@ impl<'a> Emit<'a> {
             return unsupported(at, "a requirement met by none of the bounds declared");
         }
         let mut order: Vec<_> = bounds.iter().zip(met).collect();
-        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
-            Kind::Param(i) => (0, i as usize),
-            _ => (
+        let owner = |b: Ty| owner_param(self.sigs, &self.view, b, logic);
+        order.sort_by_key(|(b, _)| match owner(b.receiver) {
+            Some(i) => (0, i),
+            None => (
                 1,
                 projected
                     .iter()
@@ -2673,7 +2728,14 @@ impl<'a> Emit<'a> {
         Ok(match c {
             CallImpl::Bound(b) => {
                 let r = self.trait_ref(at, b)?;
-                let receiver = self.ty(at, b.receiver)?;
+                let receiver = match owner_param(self.sigs, &self.view, b.receiver, self.pure_logic)
+                {
+                    Some(i) => {
+                        let name = self.generics[i].name.clone();
+                        self.intern(t::Ty::Param(name))
+                    }
+                    None => self.ty(at, b.receiver)?,
+                };
                 t::ImplRef::Bound(r, receiver)
             }
             CallImpl::Builtin { goal, nested } => {
@@ -2692,9 +2754,11 @@ impl<'a> Emit<'a> {
             }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
+                let imp = &self.sigs.impls[id.0 as usize];
                 let crate::items::ImplSig {
                     generics, bounds, ..
-                } = &self.sigs.impls[id.0 as usize];
+                } = imp;
+                let logic = logic_impl(self.sigs, imp);
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2714,7 +2778,7 @@ impl<'a> Emit<'a> {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-                    impls: self.impl_refs(at, bounds, &[], nested.iter())?,
+                    impls: self.impl_refs(at, bounds, logic, &[], nested.iter())?,
                 }
             }
         })
@@ -2840,7 +2904,7 @@ impl<'a> Emit<'a> {
             });
         }
         let projected = crate::items::projected(self.sigs, sig);
-        let impls = self.impl_refs(n, &sig.bounds, &projected, found.iter())?;
+        let impls = self.impl_refs(n, &sig.bounds, sig.logic, &projected, found.iter())?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic
@@ -6009,9 +6073,15 @@ impl<'a> Emit<'a> {
     /// The proposition a run-time condition, as typed, states: what a
     /// named branch proves (`ops.match.named`). A comparison of integers
     /// or characters is the comparison of their models, `!` the
-    /// negation, a `bool` place `b === true` (`logic.prop`).
+    /// negation, a `bool` place `b === true` (`logic.prop`), and what
+    /// decides a proposition is that one (`logic.decide.facts`).
     fn condition_prop(&mut self, e: &t::Expr) -> R<t::Expr> {
         use t::{LogicOp as L, PrimOp as P};
+        if let t::ExprKind::Decide(p) | t::ExprKind::Classical(p) = &e.kind
+            && self.tys[p.ty.0 as usize] == t::Ty::Prop
+        {
+            return Ok((**p).clone());
+        }
         let prop = self.intern(t::Ty::Prop);
         let node = e.node;
         let logic = |op, args| t::Expr {
@@ -6103,7 +6173,7 @@ impl<'a> Emit<'a> {
             return Ok(binding);
         }
         // a logical value, as logic reads it, is its own model
-        if e.role == t::Role::Term {
+        if self.logic || e.role == t::Role::Term {
             return Ok(e.clone());
         }
         let not_read = || {
