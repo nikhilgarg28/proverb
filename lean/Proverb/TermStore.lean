@@ -57,7 +57,7 @@ def tagNow : UInt32 := 43
 -- shapes, and a shape's named part
 def tagShapeScalar : UInt32 := 48
 def tagShapeRecord : UInt32 := 49
-def tagShapeEnum : UInt32 := 50
+def tagShapeNamed : UInt32 := 50
 def tagShapePart : UInt32 := 51
 def tagShapeProof : UInt32 := 52
 
@@ -98,7 +98,8 @@ def ops (tag : UInt32) : Option (List Op) :=
   else if tag == tagModel then some [T, T, .unused]
   else if tag == tagHole then some [.num, .unused, .unused]
   else if tag == tagNow then some [.num, .sym, .unused]
-  else if tag == tagShapeRecord || tag == tagShapeEnum then some [.sym, .ids .part, .unused]
+  else if tag == tagShapeRecord then some [.sym, .ids .part, .unused]
+  else if tag == tagShapeNamed then some [.sym, .ids .term, .unused]
   else if tag == tagShapePart then some [.sym, S, .unused]
   else none
 
