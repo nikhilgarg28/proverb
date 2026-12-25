@@ -171,7 +171,10 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 .chain(model.iter().map(|m| m.0))
                 .any(|relation| input.refutes(relation))
             {
-                imports.insert("refute", quote!("use foundation::logical::refute as" [refute] ";"));
+                imports.insert(
+                    "refute",
+                    quote!("use foundation::logical::refute as" [refute] ";"),
+                );
             }
             // `eq` may compare numbers where the relation it decides is the
             // one derived here, which computes from the variants.
