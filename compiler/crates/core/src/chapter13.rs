@@ -166,7 +166,7 @@ pub enum ShapeTree {
 
 /// A logical type (`Kernel.KTy`): a kernel type, the snapshot type of a
 /// runtime type, or a permission type.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LogicalTy {
     Ty {
@@ -185,7 +185,7 @@ pub enum LogicalTy {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
     Val,
@@ -194,7 +194,7 @@ pub enum Mode {
 }
 
 /// The length of an array type: a literal or a const parameter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
     Word { name: String, width: u32 },
@@ -203,7 +203,7 @@ pub enum Len {
 }
 
 /// `T` of `core.syntax.types`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Ty {
     Int {
@@ -298,7 +298,8 @@ pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
 
 /// The evidence a type carries (`core.check.evidence`, RFC 0089). It takes
 /// no part in type equality: evidence is canonical, so equal types carry
-/// equal evidence, and two types that differ only in it are one type.
+/// equal evidence, and two types that differ only in it are one type. Only
+/// [`exactly`] tells them apart.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Evidence(pub Vec<Ev>);
@@ -316,12 +317,36 @@ impl Evidence {
 }
 
 impl PartialEq for Evidence {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        !EXACT.get() || self.0 == other.0
     }
 }
 
 impl Eq for Evidence {}
+
+impl std::hash::Hash for Evidence {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+thread_local! {
+    /// Set inside [`exactly`].
+    static EXACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs a comparison that also compares the evidence types carry, on this
+/// thread. What was found for a type or a declaration is only good for
+/// another one if this finds the two equal: the evidence is a claim of the
+/// program's, and what a type is by it depends on it.
+pub fn exactly<R>(compare: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            EXACT.set(self.0);
+        }
+    }
+    let _before = Before(EXACT.replace(true));
+    compare()
+}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this
@@ -938,7 +963,7 @@ pub struct NeedsParam {
 /// `I<U.., N = V>` (`core.ty.assoc`). One with no arguments, indices or
 /// bindings is written as the trait's name; an empty list of any of them is
 /// left out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
@@ -1098,7 +1123,7 @@ impl<'de> Deserialize<'de> for Bound {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
