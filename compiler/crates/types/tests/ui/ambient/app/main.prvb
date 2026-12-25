@@ -1,0 +1,12 @@
+use foundation::marker::Ambient;
+
+#[derive(Ambient)]
+pub struct Context {}
+
+#[derive(Ambient)]
+pub struct Evidence { proof: @(true) }
+
+#[derive(Ambient)]
+struct Private {}
+
+fn unsupported<T: Ambient>(_x: T) {}
