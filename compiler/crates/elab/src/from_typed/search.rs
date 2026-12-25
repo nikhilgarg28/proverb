@@ -2595,6 +2595,10 @@ fn along(
     eqs: &[Along],
     prefix: &str,
 ) -> Option<Tm> {
+    let eqs = Eqs {
+        all: eqs,
+        read: (0, 0),
+    };
     let read = read_along(k, st, l, goal, eqs, prefix, moved_to_arm)?;
     let p = solve_grown(k, st, l, &read.scope, read.goal)?;
     read.prove(st, p)
@@ -2664,13 +2668,15 @@ impl<'a> Moves<'a> {
     /// `t`, with proof `pf`, moved along the equations it names, and whether
     /// one moved it. An equation is left alone where its value sits inside a
     /// proof, or in what a premise states that would keep the type it has.
-    fn fact(&mut self, st: &mut Store, mut t: Tm, mut pf: Tm) -> (Tm, Tm, bool) {
+    /// None of the first `done` equations moves `t` as it is.
+    fn fact(&mut self, st: &mut Store, mut t: Tm, mut pf: Tm, done: usize) -> (Tm, Tm, bool) {
         let mut changed = false;
         // a right side may name another equation's left side: one pass
         // per equation reaches every chain, and no more can change
-        for _ in 0..self.eqs.len() {
+        for pass in 0..=self.eqs.len() {
+            let done = if pass == 0 { done } else { 0 };
             let mut again = false;
-            for (e, premises) in self.eqs.iter().zip(&mut self.premises) {
+            for (e, premises) in self.eqs.iter().zip(&mut self.premises).skip(done) {
                 if let Some((k, l)) = self.scope {
                     t = respelled(k, st, l, t, e.t);
                 }
@@ -2756,6 +2762,14 @@ fn moved_once(st: &mut Store, t: Tm, e: &Along) -> Option<(Tm, Tm)> {
     Some((instantiate(st, at, e.v), body))
 }
 
+/// The equations that a scope is read along.
+struct Eqs<'a> {
+    all: &'a [Along],
+    /// How many entries of the scope were read before, and along how many of
+    /// `all`. Those move none of these again.
+    read: (usize, usize),
+}
+
 /// The scope `l` and `goal` read along `eqs`: each fact that names an
 /// equation's left side is also known at its right side, as `restate`
 /// states it (let-bound in the proof as `{prefix}{fact}`), and the goal is
@@ -2766,14 +2780,14 @@ fn read_along(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     mut goal: Tm,
-    eqs: &[Along],
+    eqs: Eqs<'_>,
     prefix: &str,
     restate: Restate,
 ) -> Option<Read> {
     // facts, each moved along every equation it names
     let mut facts: Vec<(String, Tm, Tm)> = vec![];
-    let mut moves = Moves::new(Some((k, l)), eqs);
-    for (x, t) in l {
+    let mut moves = Moves::new(Some((k, l)), eqs.all);
+    for (i, (x, t)) in l.iter().enumerate() {
         let name = format!("{prefix}{x}");
         if x.starts_with(prefix) || l.iter().any(|(y, _)| *y == name) {
             continue;
@@ -2782,7 +2796,8 @@ fn read_along(
             continue;
         };
         let pf = mk::var(st, x);
-        let (cur, pf, changed) = moves.fact(st, cur, pf);
+        let done = if i < eqs.read.0 { eqs.read.1 } else { 0 };
+        let (cur, pf, changed) = moves.fact(st, cur, pf, done);
         if let Some(cur) = restate(k, st, l, cur, changed)
             // what the scope already states adds nothing
             && !l.iter().any(|(_, b)| prop_of(b) == Some(cur))
@@ -2794,7 +2809,7 @@ fn read_along(
     scope.extend(facts.iter().map(|(x, f, _)| (x.clone(), prop(*f))));
     // the goal, moved along every equation it names
     let mut back = vec![];
-    for e in eqs {
+    for e in eqs.all {
         let g = respelled(k, st, l, goal, e.t);
         if let Some((at, body)) = moved_once(st, g, e) {
             back.push((*e, body));
@@ -4171,7 +4186,7 @@ fn open_matches(
             continue;
         };
         let x = mk::var(st, x);
-        let (p, pf, _) = moves.fact(st, p, x);
+        let (p, pf, _) = moves.fact(st, p, x, 0);
         let mut t = p;
         while is_rec(st, t)
             && let Some(r) = reduce_head(k, st, l, t)
@@ -5896,22 +5911,23 @@ fn reads_at_known(
 ) -> Vec<Read> {
     let mut reads: Vec<Read> = vec![];
     let mut known = known_constructors(k, st, l, 0, &[]);
-    let mut done = 0;
+    let mut read = (0, 0);
     for n in 0..MATCH_ROUNDS {
         let (scope, goal) = match reads.last() {
             Some(r) => (&r.scope[..], r.goal),
             None => (l, goal),
         };
         let prefix = format!("$known{n}:");
-        let eqs = &known[done..];
-        let Some(read) = read_along(k, st, scope, goal, eqs, &prefix, read_at_known) else {
+        let eqs = Eqs { all: &known, read };
+        let Some(next) = read_along(k, st, scope, goal, eqs, &prefix, read_at_known) else {
             break;
         };
-        // only what this read states can fix a value that was not known
-        done = known.len();
-        let more = known_constructors(k, st, &read.scope, scope.len(), &known);
+        // What this read states is still to be read: it may open a value
+        // that was known before. Only that can fix one that was not.
+        read = (scope.len(), known.len());
+        let more = known_constructors(k, st, &next.scope, scope.len(), &known);
         known.extend(more);
-        reads.push(read);
+        reads.push(next);
     }
     reads
 }
@@ -6319,7 +6335,7 @@ mod comparison_tests {
         let proof = tm!(st, ["Eq.refl" @[0] is_three h]);
         for _ in 0..2 {
             assert!(has_type(&k, st, &l, proof, &super::prop(uses)));
-            let (t, pf, changed) = Moves::new(Some((&k, &l)), &eqs).fact(st, uses, proof);
+            let (t, pf, changed) = Moves::new(Some((&k, &l)), &eqs).fact(st, uses, proof, 0);
             assert_eq!((t, pf, changed), (uses, proof, false));
             // the same where `h` is set aside
             l = without_facts(st, &l, |x| x == "h");
@@ -6327,7 +6343,7 @@ mod comparison_tests {
         // what uses no such premise moves
         let le = tm!(st, ["Nat.le" v v]);
         let proof = tm!(st, ["Nat.le.refl" v]);
-        let (t, pf, changed) = Moves::new(Some((&k, &l)), &eqs).fact(st, le, proof);
+        let (t, pf, changed) = Moves::new(Some((&k, &l)), &eqs).fact(st, le, proof, 0);
         assert!(changed && t == tm!(st, ["Nat.le" zero zero]));
         assert!(has_type(&k, st, &l, pf, &super::prop(t)));
     }

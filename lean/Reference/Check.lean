@@ -4993,6 +4993,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   if abstract then
     let candidates ← boundMembers rt name
     let tok := (f.child n "Ident").getD n
+    -- every type has a derived trait's methods, where its bounds give it
+    -- none by that name (`gen.impl.no-blanket`)
+    if candidates.isEmpty then
+      let derived := (← concreteMembers rt name #[] #[]).filter fun (_, j) =>
+        j.any fun j => w.instances[j]!.application.receiver matches .param _
+      if let #[choice] := derived then
+        return ← concreteCall n recv rt choice exp
     if candidates.size != 1 then
       unknownArgs n
       report (if candidates.isEmpty then "P0203" else "P0219") tok
