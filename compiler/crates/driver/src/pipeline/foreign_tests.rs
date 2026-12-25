@@ -552,7 +552,7 @@ int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
     );
 }
 
-/// An asm block (`asm.exact`) in both backends with an assembler: inputs, a
+/// An asm block (`asm.exact`) in the backends with an assembler: inputs, a
 /// register that goes in and out, one that is only stored, one that the
 /// block uses up, and one that it leaves alone. The sum of two numbers and
 /// its carry come out only if each is in its place at the right time.
@@ -614,6 +614,4 @@ fn an_asm_block_runs_with_its_registers_in_place() {
         }
         build.caller(caller);
     }
-    let refused = proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default());
-    assert!(refused.is_err_and(|e| e.contains("Cranelift has no assembler")));
 }

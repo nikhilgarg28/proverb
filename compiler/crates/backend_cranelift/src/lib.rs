@@ -102,6 +102,8 @@ struct Shared<'a> {
     imports: Option<&'a Imports>,
     abort: Decl,
     wide_div_rem: Option<[Decl; 4]>,
+    /// The function of each asm block, by its name.
+    asm: BTreeMap<String, Decl>,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
     statics: &'a [Option<(DataId, bool)>],
@@ -629,6 +631,13 @@ fn emit_input(
     } else {
         None
     };
+    let mut asm = BTreeMap::new();
+    for symbol in
+        proverb_codegen::asm_blocks(p, (0..p.functions.len()).filter(|&id| defines(id))).into_keys()
+    {
+        let decl = imported(&symbol, &[I64], None)?;
+        asm.insert(symbol, decl);
+    }
     let (imports, stderr, messages) = if let Some(prepared) = prepared {
         let mut imports = Imports {
             fputs: imported("fputs", &[I64, I64], Some(I32))?,
@@ -782,6 +791,7 @@ fn emit_input(
         imports: imports.as_ref(),
         abort,
         wide_div_rem,
+        asm,
         messages: &messages,
         stderr,
         statics: &statics,

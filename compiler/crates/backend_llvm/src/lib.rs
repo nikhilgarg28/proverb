@@ -89,14 +89,30 @@ fn reachable<'p>(prepared: &Prepared<'p>, entry: Option<usize>) -> Result<Prepar
     let roots = exports.chain(entry).collect::<Vec<_>>();
     Prepared::for_roots(prepared.interface(), prepared.options(), &roots).map_err(|e| e.to_string())
 }
+fn check_host() -> Result<()> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
+    }
+    Ok(())
+}
+const TRIPLE: &str = "target triple = \"x86_64-unknown-linux-gnu\"\n";
+
+/// An object with the function of each of these asm blocks
+/// (`proverb_codegen::asm_blocks`), for a backend that has no assembler.
+pub fn emit_asm(blocks: &BTreeMap<String, &Asm>) -> Result<Vec<u8>> {
+    check_host()?;
+    let mut ir = TRIPLE.to_owned();
+    for (symbol, asm) in blocks {
+        ir.push_str(&lower::asm_function(symbol, asm));
+    }
+    Ok(llvm::compile(&ir, false, false, TargetCpu::default())?.object)
+}
 fn emit_impl(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
     entry: Option<usize>,
 ) -> Result<Output> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
-    }
+    check_host()?;
     let start = Instant::now();
     let p = prepared.program();
     if p.target
@@ -105,9 +121,9 @@ fn emit_impl(
         return Err("core target assumptions do not match the LLVM backend; use C emission with a matching target toolchain".into());
     }
     let layouts = layouts(p)?;
-    let mut ir = String::from(
-        "target triple = \"x86_64-unknown-linux-gnu\"\n\
-@stderr = external global ptr\n\
+    let mut ir = String::from(TRIPLE);
+    ir.push_str(
+        "@stderr = external global ptr\n\
 declare i32 @fputs(ptr, ptr)\n\
 declare void @abort() noreturn\n\
 declare ptr @malloc(i64)\n\

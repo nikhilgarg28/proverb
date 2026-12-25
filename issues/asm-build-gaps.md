@@ -7,8 +7,8 @@
 
 ## Goal
 
-Blocks with general registers, labels and jumps run from source, with proofs, through LLVM and
-through C. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 20 are. Most
+Blocks with general registers, labels and jumps run from source, with proofs, through every
+backend. Of the 102 examples in `litmus-packages/asm-code` that are to be accepted, 20 are. Most
 others need what is not built: memory operands, parts of registers, vectors, aliases of registers,
 `flags` in source, `if cfg!`, label tables and more instructions. This issue is about what is built
 and falls short of a rule or an example.
@@ -30,13 +30,17 @@ and falls short of a rule or an example.
 5. **Messages.** Where a register is not `Set`, RFC 0121 shows a message that names the jump that
    comes in without writing it. The compiler says only that it cannot prove that the register holds a
    value.
-6. **Development builds.** Cranelift has no assembler, so a development build and `proverb test`
-   refuse a block.
+6. **The cost of an edit.** Cranelift has no assembler. A development build and `proverb test` let LLVM
+   compile each different block as a small function, one object per source file, and call it. With one
+   block in the file, an edit of it costs 1.7 ms for that; with 50 blocks, 11 ms, because the file's
+   other blocks are compiled again. Caching each block by itself would end that. Checking is the larger
+   part: 50 blocks of two instructions add about 0.5 s to a build that has nothing cached. A test that
+   reaches a block is not run by the just-in-time path (`UnitCatalog`), but built and linked.
 
 ## Verification
 
-The examples named above give the result they state, and `an_asm_block_is_proved_and_runs_as_written`
-and `asm_code_jumps_and_loops_as_written` pass in a development build with the default backend.
+The examples named above give the result they state. An edit of one block in a file of 50 costs no more
+to assemble than in a file of one.
 
 ## Notes for review
 
@@ -48,3 +52,7 @@ have the same form.
 
 ### 2026-12-25, the build of labels
 Opened with the state above.
+
+### 2026-12-25, development builds
+The owner wants blocks to run in development builds before asm code counts as done. They do now, and in
+`proverb test`.

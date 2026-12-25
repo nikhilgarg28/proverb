@@ -1,7 +1,9 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+mod asm;
 mod entry;
 mod foreign;
 pub mod native_layout;
+pub use asm::{ASM_SLOT_BYTES, asm_blocks, asm_symbol};
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;
 mod verify;

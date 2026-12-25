@@ -3,7 +3,7 @@
 //! promote eligible storage without weakening the checked runtime operations.
 use crate::abi::{Abi, Pass, scalar};
 use proverb_codegen::{
-    Binding, Prepared, Result,
+    ASM_SLOT_BYTES, Binding, Prepared, Result,
     native_layout::{Layout, align},
 };
 use proverb_erase::*;
@@ -71,10 +71,17 @@ fn assembler(lines: &[String]) -> String {
     out
 }
 
-impl Lower<'_> {
-    /// An asm block (`asm.exact`): the inputs are loaded into their
-    /// registers, the lines run, and the outputs are stored.
-    fn asm(&mut self, asm: &Asm) {
+/// The one LLVM instruction that an asm block is (`asm.exact`).
+struct AsmCall<'a> {
+    text: String,
+    /// The registers whose values the call returns, one or a struct of them.
+    outputs: Vec<&'a AsmRegister>,
+    ty: String,
+}
+
+impl<'a> AsmCall<'a> {
+    /// `arguments` are the values of the registers that have an input.
+    fn new(asm: &'a Asm, arguments: &[String]) -> Self {
         let changed = || asm.registers.iter().filter(|r| r.changed);
         // A changed register with neither value is only overwritten. One
         // that goes in and is changed has to be an output as well, for LLVM
@@ -84,11 +91,7 @@ impl Lower<'_> {
             .collect();
         let mut constraints: Vec<String> =
             outputs.iter().map(|r| format!("={{{}}}", r.name)).collect();
-        let mut arguments = vec![];
-        for r in &asm.registers {
-            let Some(p) = &r.input else { continue };
-            let value = self.operand(&Operand::Read(p.clone()));
-            arguments.push(format!("i64 {}", value.v));
+        for r in asm.registers.iter().filter(|r| r.input.is_some()) {
             constraints.push(match outputs.iter().position(|o| o.name == r.name) {
                 Some(i) => i.to_string(),
                 None => format!("{{{}}}", r.name),
@@ -105,21 +108,76 @@ impl Lower<'_> {
             1 => "i64".to_owned(),
             n => format!("{{ {} }}", vec!["i64"; n].join(", ")),
         };
-        let call = format!(
+        let arguments: Vec<_> = arguments.iter().map(|v| format!("i64 {v}")).collect();
+        let text = format!(
             "call {ty} asm sideeffect inteldialect \"{}\", \"{}\"({}) nounwind",
             assembler(&asm.lines),
             constraints.join(","),
             arguments.join(", ")
         );
-        if outputs.is_empty() {
-            return self.ins(call);
+        AsmCall { text, outputs, ty }
+    }
+}
+
+/// An asm block as a function that takes the address of its frame
+/// (`proverb_codegen::asm_symbol`). Each object that needs one has it, and the
+/// linker keeps one of those that are alike.
+pub(crate) fn asm_function(symbol: &str, asm: &Asm) -> String {
+    let slot = |i: usize| {
+        format!(
+            "getelementptr i8, ptr %frame, i64 {}",
+            i as u32 * ASM_SLOT_BYTES
+        )
+    };
+    let mut out = format!("define weak_odr hidden void @{symbol}(ptr %frame) nounwind {{\n");
+    let mut arguments = vec![];
+    for (i, r) in asm.registers.iter().enumerate() {
+        out.push_str(&format!("  %p{i} = {}\n", slot(i)));
+        if r.input.is_some() {
+            out.push_str(&format!("  %v{i} = load i64, ptr %p{i}\n"));
+            arguments.push(format!("%v{i}"));
         }
-        let result = self.expr(call);
-        for (i, r) in outputs.iter().enumerate() {
+    }
+    let call = AsmCall::new(asm, &arguments);
+    let result = if call.outputs.is_empty() { "" } else { "%r = " };
+    out.push_str(&format!("  {result}{}\n", call.text));
+    for (i, r) in asm.registers.iter().enumerate() {
+        if r.output.is_none() {
+            continue;
+        }
+        let at = call.outputs.iter().position(|o| o.name == r.name);
+        let at = at.expect("a register that is stored is changed");
+        let value = match call.outputs.len() {
+            1 => "%r".to_owned(),
+            _ => {
+                out.push_str(&format!("  %o{i} = extractvalue {} %r, {at}\n", call.ty));
+                format!("%o{i}")
+            }
+        };
+        out.push_str(&format!("  store i64 {value}, ptr %p{i}\n"));
+    }
+    out.push_str("  ret void\n}\n");
+    out
+}
+
+impl Lower<'_> {
+    /// An asm block (`asm.exact`): the inputs are loaded into their
+    /// registers, the lines run, and the outputs are stored.
+    fn asm(&mut self, asm: &Asm) {
+        let inputs = asm.registers.iter().filter_map(|r| r.input.as_ref());
+        let arguments: Vec<_> = inputs
+            .map(|p| self.operand(&Operand::Read(p.clone())).v)
+            .collect();
+        let call = AsmCall::new(asm, &arguments);
+        if call.outputs.is_empty() {
+            return self.ins(call.text);
+        }
+        let result = self.expr(&call.text);
+        for (i, r) in call.outputs.iter().enumerate() {
             let Some(p) = &r.output else { continue };
-            let v = match outputs.len() {
+            let v = match call.outputs.len() {
                 1 => result.clone(),
-                _ => self.expr(format!("extractvalue {ty} {result}, {i}")),
+                _ => self.expr(format!("extractvalue {} {result}, {i}", call.ty)),
             };
             let (address, ty) = self.place(p);
             self.store(&address, &Val { ty, v });

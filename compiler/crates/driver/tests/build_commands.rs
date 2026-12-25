@@ -10590,7 +10590,7 @@ fn main() -> u32 {
 }
 ",
     );
-    for backend in ["llvm", "c"] {
+    for backend in ["cranelift", "llvm", "c"] {
         for profile in ["dev", "release"] {
             let out = w.run(&[
                 "run",
@@ -10621,12 +10621,33 @@ fn main() -> u32 {
         ir.contains(r"mov rax, rcx\0Amov rdx, 5\0Anop\0Amov rcx, rdx\0Amov rdx, rdx"),
         "{ir}"
     );
-    let refused = w.run(&["build", "main.prvb", "--backend=cranelift"]);
-    assert!(
-        text(&refused).contains("Cranelift has no assembler"),
-        "{}",
-        text(&refused)
-    );
+    // an object of a backend without an assembler has the block's function
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=cranelift",
+        "--emit=obj",
+        "-o",
+        "main.o",
+    ]));
+    let object = std::fs::read(w.0.join("main.o")).unwrap();
+    let block = [0x48, 0x89, 0xc8]; // mov rax, rcx
+    assert!(object.windows(3).any(|bytes| bytes == block));
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    w.write("app/Proverb.toml", "[package]\nname = \"app\"\n");
+    let app = "use foundation::arch::x86_64::inc;
+fn next(x: u64) -> (r: u64) needs(@(x < 100)) gives(@(r === x + 1)) {
+    asm x86_64 [rax = x] { inc(&mut rax); rax.get() }
+}
+#[test]
+fn counts() needs(Abort) { assert(next(41) == 42); }
+fn main() { }
+";
+    w.write("app/src/main.prvb", app);
+    success(w.run(&["test", "--manifest-path", "app/Proverb.toml"]));
+    w.write("app/src/main.prvb", app.replace("== 42", "== 43"));
+    let failed = w.run(&["test", "--manifest-path", "app/Proverb.toml"]);
+    assert!(!failed.status.success(), "{}", text(&failed));
 }
 
 /// Labels and jumps (`asm.label`, `asm.jump`): a loop with a proof of what it
@@ -10722,7 +10743,7 @@ fn main() -> u32 {
 }
 ",
     );
-    for backend in ["llvm", "c"] {
+    for backend in ["cranelift", "llvm", "c"] {
         for profile in ["dev", "release"] {
             let out = w.run(&[
                 "run",
@@ -10864,7 +10885,7 @@ fn main() -> u32 {
 }
 ",
     );
-    for backend in ["llvm", "c"] {
+    for backend in ["cranelift", "llvm", "c"] {
         let out = w.run(&[
             "run",
             "main.prvb",

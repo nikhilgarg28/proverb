@@ -759,7 +759,7 @@ fn eligible_body(
                 operand(src)?;
                 operand(n)?;
             }
-            // only LLVM compiles asm code
+            // the block's function is in no image yet
             Stmt::Asm(_) => return None,
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
