@@ -1027,6 +1027,21 @@ static-class/static-not-literal.reject.prvb:7 P0262: reported
 static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: the prefix `*`
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: wrong: reports P0200, P0228
 static-mut/static-mut-not-released.reject.prvb:8 P0311: stopped: P0224 on line 7
+static-mut-cell/aligned-past-the-limit.reject.prvb:7 P0901: reported
+static-mut-cell/foreign-block.reject.prvb:18 P0312: reported
+static-mut-cell/initial-value.reject.prvb:13 P0312: reported
+static-mut-cell/initializer-calls.reject.prvb:7 P0330: reported
+static-mut-cell/linear.reject.prvb:8 P0227: reported
+static-mut-cell/not-released.reject.prvb:12 P0311: reported
+static-mut-cell/other-static.reject.prvb:13 P0312: reported
+static-mut-cell/page-empty-lent.reject.prvb:19 P0901: reported
+static-mut-cell/page-empty-unused.reject.prvb:8 P0901: reported
+static-mut-cell/page-empty.reject.prvb:13 P0901: reported
+static-mut-cell/page-padded.reject.prvb:12 P0312: reported
+static-mut-cell/page-size.reject.prvb:15 P0312: reported
+static-mut-cell/page-unaligned.reject.prvb:14 P0312: reported
+static-mut-cell/static-past-the-limit.reject.prvb:9 P0901: reported
+static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
