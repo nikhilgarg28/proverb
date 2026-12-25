@@ -63,6 +63,8 @@ pub(crate) struct P<'a> {
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
     pub(crate) direct_captures: bool,
+    /// whether this is asm code, where a label may stand (`syntax.asm.label`)
+    pub(crate) asm_code: bool,
     /// whether the path type about to be read is the trait of a bound,
     /// whose type arguments may fix its associated types (`N = U`)
     pub(crate) bound_args: bool,
@@ -160,6 +162,7 @@ impl<'a> P<'a> {
             outer_by: false,
             explicit_modules: false,
             direct_captures: false,
+            asm_code: false,
             bound_args: false,
             link: false,
             had_let: false,
@@ -273,10 +276,60 @@ impl<'a> P<'a> {
 
     /// Take the current token into the tree.
     pub(crate) fn bump(&mut self) {
-        if !self.at(Kind::Eof) {
-            self.events.push(Event::Token);
-            self.pos += 1;
+        match self.nth(0) {
+            Kind::Eof => return,
+            // unless something was missing before it, and that was said
+            Kind::Label if !self.asm_code || self.last_error != self.pos => self.stray_label(),
+            _ => {}
         }
+        self.events.push(Event::Token);
+        self.pos += 1;
+    }
+
+    /// Take a label that stands where one may.
+    pub(crate) fn label(&mut self) {
+        let name = self.text_of(0).trim_start_matches('\'');
+        if name == "_" || Kind::keyword(name).is_some() {
+            let message = format!("a label cannot be named `{name}`");
+            self.report_label(codes::EXPECTED, message, "not the name of a label");
+        }
+        self.events.push(Event::Token);
+        self.pos += 1;
+    }
+
+    /// A label where none may stand. Outside asm code it is most likely a
+    /// lifetime as Rust writes one, and one report says that for the file.
+    fn stray_label(&mut self) {
+        if self.asm_code {
+            self.report_label(
+                codes::EXPECTED,
+                format!("the label `{}` cannot stand here", self.text_of(0)),
+                "a label stands before a statement, as in `'next:`, or alone as an argument of a jump",
+            );
+            return;
+        }
+        if self.diags.iter().any(|d| d.code == codes::QUOTED_LIFETIME) {
+            return;
+        }
+        let name = self.text_of(0).trim_start_matches('\'');
+        let d = Diagnostic::new(
+            codes::QUOTED_LIFETIME,
+            format!("`'{name}` is not how a lifetime is written"),
+            self.tok(0).span(),
+            "a quote starts a character, as in `'x'`",
+        )
+        .note("a lifetime is a logical parameter like any other, with the type `Lifetime`")
+        .help(format!(
+            "declare it among the generic parameters as `{name}: Lifetime` and use it as `{name}`, as in `Ref<{name}, T>`"
+        ));
+        self.trouble += 1;
+        self.diags.push(d);
+    }
+
+    fn report_label(&mut self, code: proverb_diag::Code, message: String, label: &str) {
+        self.trouble += 1;
+        let span = self.tok(0).span();
+        self.diags.push(Diagnostic::new(code, message, span, label));
     }
 
     pub(crate) fn bump_n(&mut self, n: usize) {
@@ -324,6 +377,7 @@ impl<'a> P<'a> {
         match self.nth(0) {
             Kind::Eof => "the end of the file".to_string(),
             Kind::Unknown => "text that is not Proverb".to_string(),
+            Kind::Label => format!("the label `{}`", self.text_of(0)),
             Kind::Str | Kind::Char => format!("the literal `{}`", self.text_of(0)),
             _ => format!("`{}`", self.text_of(0)),
         }
@@ -338,7 +392,9 @@ impl<'a> P<'a> {
             .unclosed
             .iter()
             .any(|s| (before.start..before.end).contains(s));
-        if self.last_error != self.pos && !self.at(Kind::Unknown) && !after_unclosed {
+        // outside asm code no label may stand, which is said as it is taken
+        let reported = self.at(Kind::Unknown) || self.at(Kind::Label) && !self.asm_code;
+        if self.last_error != self.pos && !reported && !after_unclosed {
             let d = d(self);
             self.diags.push(d);
         }

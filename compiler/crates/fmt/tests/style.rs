@@ -117,6 +117,31 @@ fn try_blocks() {
     );
 }
 
+/// A label stands out to the left of the instructions, and its contract
+/// starts on its line.
+#[test]
+fn asm_labels() {
+    golden(
+        "fn f(n:u64){asm x86_64[rcx=n]{'next:needs(@(rcx.get()>0)) dec(&mut rcx);jne( 'next );#[align(16)]'long:needs(first: @(matches!(rcx, Set(_))),second: @(rcx.get()===0),third: @(rcx.get()<10))nop();'end:}}",
+        r"fn f(n: u64) {
+    asm x86_64 [rcx = n] {
+    'next: needs(@(rcx.get() > 0))
+        dec(&mut rcx);
+        jne('next);
+    #[align(16)]
+    'long: needs(
+        first: @(matches!(rcx, Set(_))),
+        second: @(rcx.get() === 0),
+        third: @(rcx.get() < 10),
+    )
+        nop();
+    'end:
+    }
+}
+",
+    );
+}
+
 /// The inputs of an `asm` block stay on its line where they fit, and the
 /// block breaks as any other.
 #[test]

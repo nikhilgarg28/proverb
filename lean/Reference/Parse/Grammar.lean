@@ -75,6 +75,8 @@ structure PS where
   /-- whether the path type about to be read is the trait of a bound,
   whose type arguments may fix its associated types (`N = U`) -/
   boundArgs : Bool := false
+  /-- whether this is asm code, where a label may stand (`syntax.asm.label`) -/
+  asmCode : Bool := false
   /-- whether the innermost type arguments have fixed an associated type -/
   bindingSeen : Bool := false
   /-- whether the expression read last is a `let` link, or links joined by
@@ -93,6 +95,7 @@ structure Elem where
   deriving Inhabited, Repr
 
 -- Codes (`diagnostics/`).
+def QUOTED_LIFETIME := 5
 def EXPECTED := 10
 def UNCLOSED := 11
 def STRAY := 12
@@ -185,7 +188,18 @@ def openBefore (c : Nat) : P Nat := do
     { s with evs := s.evs.set! c e }
   return m
 
+/-- Outside asm code no label may stand: it is read as a lifetime as Rust
+writes one. -/
+def noLifetime : P Unit := do
+  if (← at_ "Label") && !(← get).asmCode then throw ⟨QUOTED_LIFETIME, (← tok 0).start⟩
+
+/-- A label where none may stand. -/
+def strayLabel : P Unit := do
+  noLifetime
+  if ← at_ "Label" then throw ⟨EXPECTED, (← tok 0).start⟩
+
 def bump : P Unit := do
+  strayLabel
   if !(← at_ "Eof") then
     modify fun s => { s with evs := s.evs.push .tk, pos := s.pos + 1 }
 
@@ -202,7 +216,9 @@ def eat (kind : String) : P Bool := do
 def fail (code at_ : Nat) : P α := throw { code, at_ }
 
 /-- Something is missing where the current token is. -/
-def expected : P α := do fail EXPECTED (← tok 0).start
+def expected : P α := do
+  noLifetime
+  fail EXPECTED (← tok 0).start
 
 def expect (kind : String) : P Unit := do
   if !(← eat kind) then expected
@@ -210,7 +226,9 @@ def expect (kind : String) : P Unit := do
 /-- A mark that ends or separates something, missing just after the last
 token. -/
 def expectAfter (kind : String) : P Unit := do
-  if !(← eat kind) then fail EXPECTED (← prevEnd)
+  if !(← eat kind) then
+    noLifetime
+    fail EXPECTED (← prevEnd)
 
 /-- A bracket opened at `o` is never closed. -/
 def unclosed (o : Tok) : P α := fail UNCLOSED o.start
@@ -334,8 +352,17 @@ def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrac
 def namedLet : P Bool := do
   return (← at_ "Ident") && (← nth 1) == "Colon" && (← nth 2) == "Let"
 
+/-- Whether a label stands here, where one may. -/
+def atLabel : P Bool := return (← get).asmCode && (← at_ "Label")
+
+/-- Take a label that stands where one may: its name is no keyword. -/
+def label : P Unit := do
+  let name := ((← textOf 0).drop 1).toString
+  if name == "_" || keywords.any (·.1 == name) then fail EXPECTED (← tok 0).start
+  modify fun s => { s with evs := s.evs.push .tk, pos := s.pos + 1 }
+
 def atStmtStart : P Bool := do
-  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
+  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atLabel) || (← atItemInBlock) || (← atExprStart)
 
 /-- Whether the current token cannot be inside a list closed by `c`. -/
 def givesUpList (c : String) : P Bool := do
@@ -1624,7 +1651,14 @@ partial def postfixExpr : P Nat := do
     | _ => break
   return lhs
 
-partial def args (kind : String) : P Unit := list "RParen" kind atExprStart expr
+partial def args (kind : String) : P Unit :=
+  -- `jne('next)` (`asm.jump`)
+  list "RParen" kind (return (← atExprStart) || (← atLabel)) do
+    if ← atLabel then
+      let m ← openN
+      label
+      discard <| close m "LabelExpr"
+    else expr
 
 partial def namedPermissions (binding : Bool) : P Unit := do
   list "RBrace" "NamedPerms" (at_ "Ident") do
@@ -1766,7 +1800,10 @@ partial def atom : P Nat := do
         expect "Eq"
         expr
         discard <| close i "AsmInput"
+    let outside := (← get).asmCode
+    modify fun s => { s with asmCode := true }
     body
+    modify fun s => { s with asmCode := outside }
     close m "AsmExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
@@ -2050,6 +2087,13 @@ partial def stmt : P Unit := do
   let named ← namedLet
   let nameAt := (← tok 0).start
   if named then bumpN 2
+  -- `'next: needs(..)` (`syntax.asm`)
+  if ← atLabel then
+    label
+    expect "Colon"
+    if (← atWord 0 "needs") && (← nth 1) == "LParen" then contract
+    discard <| close m "LabelStmt"
+    return
   match ← nth 0 with
   | "Let" =>
     bump
@@ -2090,7 +2134,9 @@ partial def stmt : P Unit := do
       abandon
 
 partial def endOfStmt : P Unit := do
-  if !(← eat "Semi") then fail MISSING_SEMI (← prevEnd)
+  if !(← eat "Semi") then
+    noLifetime
+    fail MISSING_SEMI (← prevEnd)
 
 end
 

@@ -84,6 +84,8 @@ kinds! {
         FormatSpec "a format",
         FormatEnd "the end of a formatting literal",
         Char "a character",
+        // `'next`: the parser says where one may stand (`syntax.asm.label`)
+        Label "a label",
         Underscore "`_`",
         LParen "`(`",
         RParen "`)`",
@@ -324,6 +326,9 @@ kinds! {
         AsmInputs,
         // `rax = e` in the brackets of an `asm` block
         AsmInput,
+        // `'next: needs(..)` in asm code, and `'next` as an argument there
+        LabelStmt,
+        LabelExpr,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,

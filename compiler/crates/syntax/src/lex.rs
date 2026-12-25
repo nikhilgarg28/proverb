@@ -48,8 +48,6 @@ struct Lexer<'a> {
     bytes: &'a [u8],
     pos: usize,
     out: Lexed,
-    /// whether a Rust lifetime has been reported; one report says it for all
-    lifetime_reported: bool,
 }
 
 /// Return the UTF-8 text of an ordinary or raw string token.
@@ -201,7 +199,6 @@ pub fn lex(text: &str) -> Lexed {
         text,
         bytes: text.as_bytes(),
         pos: 0,
-        lifetime_reported: false,
         out: Lexed {
             toks: Vec::with_capacity(text.len() / 4 + 1),
             comments: Vec::new(),
@@ -735,32 +732,19 @@ impl Lexer<'_> {
         let quote = self.pos;
         let bytes = quote > start;
         self.pos += 1;
-        // `'a` with no closing quote is how Rust writes a lifetime
+        // `'next` with no closing quote is a label (`syntax.asm.label`), and
+        // how Rust writes a lifetime: the parser knows which was meant
         let name_len: usize = self.text[self.pos..]
             .chars()
             .take_while(|c| is_ident_part(*c))
             .map(char::len_utf8)
             .sum();
-        if name_len > 0 && self.bytes.get(self.pos + name_len) != Some(&b'\'') {
+        if !bytes
+            && self.char_here().is_some_and(is_ident_start)
+            && self.bytes.get(self.pos + name_len) != Some(&b'\'')
+        {
             self.pos += name_len;
-            let span = Span::new(start as u32, self.pos as u32);
-            let name = &self.text[quote + 1..self.pos];
-            if !self.lifetime_reported {
-                self.lifetime_reported = true;
-                self.error(
-                    Diagnostic::new(
-                        codes::QUOTED_LIFETIME,
-                        format!("`'{name}` is not how a lifetime is written"),
-                        span,
-                        "a quote starts a character, as in `'x'`",
-                    )
-                    .note("a lifetime is a logical parameter like any other, with the type `Lifetime`")
-                    .help(format!(
-                        "declare it among the generic parameters as `{name}: Lifetime` and use it as `{name}`, as in `Ref<{name}, T>`"
-                    )),
-                );
-            }
-            self.push(Kind::Unknown, start);
+            self.push(Kind::Label, start);
             return;
         }
         let prior_errors = self.out.diags.len();
@@ -1063,7 +1047,7 @@ mod tests {
         }
         assert_eq!(at, text.len());
         let codes: Vec<u16> = lexed.diags.iter().map(|d| d.code.0).collect();
-        // the second lifetime is not reported again
-        assert_eq!(codes, [5, 2, 1, 4, 4, 3]);
+        // `'a` is a label here; the parser says where one may stand
+        assert_eq!(codes, [2, 1, 4, 4, 3]);
     }
 }

@@ -157,7 +157,13 @@ impl<'a> Formatter<'a> {
                 sep = Line;
             }
             let body = clause && matches!(cur, Block | ItemList | FieldList | VariantList | Semi);
-            if matches!(cur, Needs | Gives | WhereClause) {
+            if k == Block && cur == LabelStmt {
+                // a label stands out to the left of the instructions
+                d -= 1;
+            }
+            if k == LabelStmt {
+                // its contract starts on its line
+            } else if matches!(cur, Needs | Gives | WhereClause) {
                 clause = true;
                 sep = Wrap;
                 d += usize::from(cur != WhereClause);

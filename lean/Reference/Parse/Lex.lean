@@ -76,7 +76,6 @@ structure St where
   pos : Nat := 0
   toks : Array Tok := #[]
   errs : Array LexError := #[]
-  lifetimeSaid : Bool := false
   /-- a name byte above 127 was met outside any literal or comment -/
   uncovered : Bool := false
 
@@ -220,15 +219,14 @@ def character (start : Nat) : L Unit := do
   let quote := (← get).pos
   let bytes := quote > start
   adv 1
-  -- `'a` with no closing quote is how Rust writes a lifetime
+  -- `'next` with no closing quote is a label (`syntax.asm.label`), or how
+  -- Rust writes a lifetime
   let s ← get
   let n := nameLen s.src s.pos
-  if n > 0 && (s.pos + n ≥ s.src.size || s.src.get! (s.pos + n) != 39) then
+  if !bytes && n > 0 && isNameStart (s.src.get! s.pos)
+      && (s.pos + n ≥ s.src.size || s.src.get! (s.pos + n) != 39) then
     adv n
-    if !(← get).lifetimeSaid then
-      modify fun s => { s with lifetimeSaid := true }
-      err 5 start
-    push "Unknown" start
+    push "Label" start
     return
   let before := (← get).errs.size
   let b ← at? 0

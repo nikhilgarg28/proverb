@@ -678,7 +678,22 @@ impl P<'_> {
 
     /// `(a, b)` as arguments, with the current token the `(`.
     pub(crate) fn args(&mut self, kind: Kind) {
-        self.list(RParen, kind, "the arguments", P::at_expr_start, P::expr);
+        self.list(
+            RParen,
+            kind,
+            "the arguments",
+            |p| p.at_expr_start() || p.asm_code && p.at(Label),
+            |p| {
+                // `jne('next)` (`asm.jump`)
+                if p.asm_code && p.at(Label) {
+                    let m = p.open();
+                    p.label();
+                    p.close(m, LabelExpr);
+                } else {
+                    p.expr();
+                }
+            },
+        );
     }
 
     fn named_permissions(&mut self, binding: bool) {
@@ -922,7 +937,9 @@ impl P<'_> {
                         },
                     );
                 }
+                let outside = std::mem::replace(&mut self.asm_code, true);
                 self.body("the instructions of the `asm` block");
+                self.asm_code = outside;
                 AsmExpr
             }
             Using => {
@@ -1573,6 +1590,7 @@ impl P<'_> {
     fn at_stmt_start(&self) -> bool {
         self.at_any(&[Let, Rewrite])
             || (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
+            || (self.asm_code && self.at(Label))
             || self.at_item_in_block()
             || self.at_expr_start()
     }
@@ -1656,6 +1674,15 @@ impl P<'_> {
                 self.rewrite_proof();
                 self.end_of_stmt("after a `rewrite`");
                 self.close(m, RewriteStmt);
+            }
+            // `'next: needs(..)` (`syntax.asm`)
+            Label if self.asm_code => {
+                self.label();
+                self.expect(Colon, "`:` after the label");
+                if self.at_word(0, "needs") && self.nth(1) == LParen {
+                    self.contract();
+                }
+                self.close(m, LabelStmt);
             }
             _ if self.at_expr_start() => {
                 let block_like = self.at_block_like();
