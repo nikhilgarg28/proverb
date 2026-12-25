@@ -2896,6 +2896,60 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     }
 }
 
+/// Whether the body lends a tuple of places (`values.place.tuple`) whose
+/// type depends on a type parameter. The parts lie apart, and the shared ABI
+/// passes a dynamic parameter as the one address where its value starts.
+fn lends_dynamic_parts(cx: &Cx<'_>, body: &c::Stmt) -> bool {
+    let mut found = false;
+    c::erase::statements(body, |s, _| {
+        let args = match s {
+            c::Stmt::HoldCall { args, .. }
+            | c::Stmt::Assign {
+                r: c::RVal::Call { args, .. } | c::RVal::CallPtr { args, .. },
+                ..
+            } => args,
+            _ => return,
+        };
+        let mut parts = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                matches!(
+                    a,
+                    CArg::Shrs { .. } | CArg::Muts { .. } | CArg::Group { .. }
+                )
+            })
+            .map(|(i, _)| i)
+            .peekable();
+        if found || parts.peek().is_none() {
+            return;
+        }
+        let Some(target) = c::erase::target(s) else {
+            // a pointer's own type is not looked up here
+            found = true;
+            return;
+        };
+        let Some(called) = called(cx, target) else {
+            return;
+        };
+        let params = match (&called.g, &target.callee) {
+            (Some(g), _) => cx.signature(g).map(|sig| sig.params.clone()),
+            (None, Callee::Member { r#trait, m, .. }) => runtime_members(cx, r#trait)
+                .ok()
+                .and_then(|members| members.into_iter().find(|(n, _)| n == m))
+                .map(|(_, sig)| sig.params.clone()),
+            (None, Callee::Fn { .. }) => None,
+        };
+        let Some(params) = params else { return };
+        found = parts.any(|i| {
+            params
+                .get(i)
+                .is_some_and(|(_, (_, t))| mentions_param(&cx.close(t, &called.subst)))
+        });
+    });
+    found
+}
+
 /// A generic body either requires its concrete ABI directly, or can
 /// share only if every dynamic callee it needs can share too. Concrete
 /// calls go through the ordinary instance and impose no such constraint.
@@ -2939,7 +2993,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
     });
-    if concrete {
+    if concrete || lends_dynamic_parts(cx, &body) {
         return Some(Requirement::Concrete);
     }
     let mut calls = vec![];
