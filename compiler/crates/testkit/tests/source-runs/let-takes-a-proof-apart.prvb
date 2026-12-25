@@ -30,10 +30,10 @@ fn inner(xs: &[u32], i: usize, l: List<Nat>, h: @Ordered(l, i)) -> u32
     needs(@(i < xs.len()))
 {
     let n = {
-        let Within::Is @ (low, high) = within(i, 0, xs.len(), _, _);
+        let Within::Is @ (_low, _) = within(i, 0, xs.len(), _, _);
         let Ordered::Is @ (_, _, small) = h;
         let Below::Is @ less = small;
-        let hundred: @(i < 100) = less;
+        let _hundred: @(i < 100) = less;
         xs[i]
     };
     n
@@ -47,7 +47,7 @@ fn count(top: u32) -> (r: u32)
     let mut n = 0u32;
     let mut h: @Within(n, 0, top + 1) = within(0, 0, top + 1, _, _);
     while n < top {
-        let Within::Is @ (_, below) = h;
+        let Within::Is @ (_, _below) = h;
         n += 1;
         h = within(n, 0, top + 1, _, _);
     }
@@ -73,5 +73,5 @@ fn main() -> u32 {
     let a = read(&xs[..], 1, within(1, 0, 3, _, _));
     let b = whole(&xs[..], 0, within(0, 0, 3, _, _));
     let c = count(12);
-    if a + b + c == 42 { 42 } else { 1 }
+    if a == 20 && b == 10 && c == 12 { 42 } else { 1 }
 }
