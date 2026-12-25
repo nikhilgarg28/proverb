@@ -5151,11 +5151,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
         }
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
-        let head = match out.interner.global_kind(imp.self_ty) {
-            // an impl of `Ptr<T>` or `Snap<T>`, found whatever the argument
-            Kind::Std(s, _) => Kind::Std(s, crate::ty::List::ANY),
-            head => head,
-        };
+        let head = out.interner.global_kind(imp.self_ty);
         let primitive = matches!(head, Kind::Std(..))
             || matches!(
                 head,
