@@ -785,12 +785,7 @@ impl Lower<'_, '_> {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
                 Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
-                Pass::ForeignSlice => {
-                    let (flags, ptr) = (MemFlagsData::new(), value.value);
-                    args.push(self.b.ins().load(types::I64, flags, ptr, 0));
-                    let len = self.b.ins().load(types::I32, flags, ptr, 8);
-                    args.push(self.b.ins().uextend(types::I64, len));
-                }
+                Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
                 Pass::Stack(_) => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
@@ -815,9 +810,21 @@ impl Lower<'_, '_> {
                 }
                 self.load(ptr, result)
             }
-            Pass::Stack(_) | Pass::ForeignSlice => unreachable!(),
+            Pass::ForeignSlice => {
+                let ptr = self.stack(result)?;
+                self.foreign_slice(ptr, result, returned[0], returned[1]);
+                self.load(ptr, result)
+            }
+            Pass::Stack(_) => unreachable!(),
         };
         Ok(value)
+    }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
+        let (flags, ptr) = (MemFlagsData::new(), slice.value);
+        let elements = self.b.ins().load(types::I64, flags, ptr, 0);
+        let len = self.b.ins().load(types::I32, flags, ptr, 8);
+        [elements, self.b.ins().uextend(types::I64, len)]
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -828,7 +835,8 @@ impl Lower<'_, '_> {
             }
             Pass::Chunks(n) => self.chunks(value, n)?,
             Pass::Void => vec![],
-            Pass::Stack(_) | Pass::ForeignSlice => unreachable!(),
+            Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
+            Pass::Stack(_) => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())

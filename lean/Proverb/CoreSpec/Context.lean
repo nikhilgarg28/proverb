@@ -642,6 +642,10 @@ structure Decls (Tm LT : Type) where
   /-- A right that foreign code may lend (`core.check.foreign`,
   `foreign.roots`): a sealed permission that claims nothing beyond itself. -/
   lendable : CTy Tm LT → Prop := fun _ => False
+  /-- A Proverb object (`foreign.object`): a declared struct or enum that is
+  not `Phantom` and has no parameters. Foreign code holds a pointer to one
+  and never looks inside. -/
+  object : CTy Tm LT → Prop := fun _ => False
   /-- A value of the type exists only in checking: a Phantom type
   (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop

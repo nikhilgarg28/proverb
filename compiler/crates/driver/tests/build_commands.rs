@@ -10614,22 +10614,15 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 }
 
 /// RFC 0115 is built in steps. These examples use nothing but plain values,
-/// borrows, slices and roots of functions that Proverb defines; the others
+/// borrows, objects and roots of functions that Proverb defines; the others
 /// wait for a later step and are listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    let borrowed_results = [
-        "borrowed-result.accept.json",
-        "mutable-borrowed-result.accept.json",
-    ];
-    // Proverb objects behind a pointer, and foreign ones in `Own`
+    // `Box` in a signature, and foreign objects in `Own`
     let objects = [
         "box-may-be-null.accept.json",
-        "names-collide.reject.json",
         "own-in-generic-code.reject.json",
         "own-of-a-proverb-object.reject.json",
-        "proverb-object-by-value.reject.json",
-        "proverb-object-with-parameter.reject.json",
         "proverb-object.accept.json",
         "right-from-an-export.reject.json",
     ];
@@ -10672,16 +10665,9 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-without-link.reject.json",
         "use-a-header.reject.json",
     ];
-    let pending = [
-        &borrowed_results[..],
-        &objects,
-        &results,
-        &threads,
-        &declarations,
-    ]
-    .concat();
+    let pending = [&objects[..], &results, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        15
+        20
     );
 }

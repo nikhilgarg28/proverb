@@ -326,6 +326,13 @@ impl Lower<'_> {
             })
             .collect()
     }
+    /// The address and the length by which C knows a slice.
+    fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
+        let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
+        let len = self.offset(&slice.v, 8);
+        let len = self.expr(format!("load i32, ptr {len}, align 1"));
+        [elements, self.expr(format!("zext i32 {len} to i64"))]
+    }
     fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
@@ -346,12 +353,7 @@ impl Lower<'_> {
                     let len = self.offset(&v.v, 8);
                     args.push(self.expr(format!("load i32, ptr {len}, align 1")));
                 }
-                Pass::ForeignSlice => {
-                    args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
-                    let len = self.offset(&v.v, 8);
-                    let len = self.expr(format!("load i32, ptr {len}, align 1"));
-                    args.push(self.expr(format!("zext i32 {len} to i64")));
-                }
+                Pass::ForeignSlice => args.extend(self.foreign_parts(v)),
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -368,7 +370,13 @@ impl Lower<'_> {
             out.unwrap_or_else(|| "null".into())
         } else {
             let returned = self.expr(call);
-            if let Pass::Chunks(n) = abi.result {
+            if matches!(abi.result, Pass::ForeignSlice) {
+                let ptr = self.stack(result);
+                let elements = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 0"));
+                let len = self.expr(format!("extractvalue {{ ptr, i64 }} {returned}, 1"));
+                self.foreign_slice(&ptr, result, &elements, &len);
+                ptr
+            } else if let Pass::Chunks(n) = abi.result {
                 let ptr = self.stack(result);
                 for i in 0..n {
                     let chunk = if n == 1 {
@@ -410,7 +418,15 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) | Pass::Slice | Pass::ForeignSlice => unreachable!(),
+            Pass::ForeignSlice => {
+                let [elements, len] = self.foreign_parts(&v);
+                let a = self.expr(format!(
+                    "insertvalue {{ ptr, i64 }} zeroinitializer, ptr {elements}, 0"
+                ));
+                let b = self.expr(format!("insertvalue {{ ptr, i64 }} {a}, i64 {len}, 1"));
+                self.ins(format!("ret {{ ptr, i64 }} {b}"));
+            }
+            Pass::Stack(_) | Pass::Slice => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -494,7 +510,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let t = *t;
-                let abi = Abi::new(self.p, self.layouts, ps, t, false);
+                let abi = Abi::new(self.p, self.layouts, ps, t, false, false);
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }
@@ -1060,7 +1076,8 @@ impl Lower<'_> {
                     self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
                     ptr
                 } else if matches!(pass, Pass::ForeignSlice) {
-                    self.foreign_slice(&ptr, ty, next);
+                    let (elements, len) = (format!("%a{next}"), format!("%a{}", next + 1));
+                    self.foreign_slice(&ptr, ty, &elements, &len);
                     next += 1;
                     ptr
                 } else {
@@ -1097,24 +1114,23 @@ impl Lower<'_> {
             }
         }
     }
-    /// The slice that C passes as the arguments `next` and `next + 1`. C may
+    /// The slice that C passes as an address and a length. C may
     /// pass null for an empty one (`foreign.borrow.empty`), and no Proverb
     /// pointer is null. A slice stores a length of 32 bits
     /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
-    fn foreign_slice(&mut self, slice: &str, ty: TypeId, next: usize) {
+    fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
         let Type::Slice(element) = self.p.types[ty.0] else {
             unreachable!()
         };
-        let len = next + 1;
-        let fits = self.expr(format!("icmp ule i64 %a{len}, {}", u32::MAX));
+        let fits = self.expr(format!("icmp ule i64 {len}, {}", u32::MAX));
         self.require(&fits, 15);
-        let null = self.expr(format!("icmp eq ptr %a{next}, null"));
+        let null = self.expr(format!("icmp eq ptr {elements}, null"));
         let elements = self.expr(format!(
-            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr %a{next}",
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
             self.layouts[element.0].align
         ));
         self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
-        let short = self.expr(format!("trunc i64 %a{len} to i32"));
+        let short = self.expr(format!("trunc i64 {len} to i32"));
         let place = self.offset(slice, 8);
         self.ins(format!("store i32 {short}, ptr {place}, align 4"));
     }

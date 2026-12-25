@@ -7993,8 +7993,49 @@ fn foreign_right(p: &Program, t: &Ty) -> bool {
         })
 }
 
-/// `core.check.foreign`: foreign code gives plain values, borrows of them, of
-/// slices of them and of texts, and lends rights with `&`, each at most once.
+/// A Proverb object (`foreign.object`): a declared struct or enum that is not
+/// `Phantom` and has no parameters. A plain value is one too, which changes
+/// nothing: it may be borrowed anyway.
+fn foreign_object(p: &Program, t: &Ty) -> bool {
+    let Ty::Named {
+        name,
+        args,
+        indices,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    args.is_empty()
+        && indices.is_empty()
+        && match p.structs.iter().find(|s| &s.name == name) {
+            Some(s) => s.type_params.is_empty() && s.indices.is_empty() && !s.phantom,
+            None => p
+                .enums
+                .iter()
+                .find(|e| &e.name == name)
+                .is_some_and(|e| e.type_params.is_empty() && !e.union && !e.phantom),
+        }
+}
+
+/// What a borrow that crosses may cover, in either direction
+/// (`foreign.borrow`, `foreign.borrow.result`).
+fn foreign_loan(
+    p: &Program,
+    exclusive: bool,
+    t: &Ty,
+    known: &mut std::collections::HashMap<String, bool>,
+) -> bool {
+    match t {
+        Ty::Slice { elem } => foreign_value(p, elem, known),
+        Ty::Str => !exclusive,
+        _ => foreign_value(p, t, known) || foreign_object(p, t),
+    }
+}
+
+/// `core.check.foreign`: foreign code gives plain values and borrows, and
+/// lends rights with `&`, each at most once. It gets a plain value, or a
+/// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
         sig.type_params.is_empty() && sig.generic.is_empty(),
@@ -8019,25 +8060,37 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
             continue;
         }
         need!(
-            match (m, t) {
-                (Mode::Shr, Ty::Str) => true,
-                (Mode::Shr | Mode::Mut, Ty::Slice { elem }) =>
-                    foreign_value(k.program, elem, &mut known),
-                _ => foreign_value(k.program, t, &mut known),
+            match m {
+                Mode::Val => foreign_value(k.program, t, &mut known),
+                Mode::Shr => foreign_loan(k.program, false, t, &mut known),
+                Mode::Mut => foreign_loan(k.program, true, t, &mut known),
             },
             Rule::CheckForeign,
             "an extern parameter has no form that crosses to C"
         );
     }
-    let FnResult::Owned { ty } = &sig.ret else {
-        fail!(Rule::CheckForeign, "an extern result cannot be a place")
+    let (ty, borrowed) = match &sig.ret {
+        FnResult::Owned { ty } => {
+            need!(
+                matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
+                    || foreign_value(k.program, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result is not a plain value"
+            );
+            (ty, false)
+        }
+        FnResult::Places { components } => {
+            let [(exclusive, ty)] = &components[..] else {
+                fail!(Rule::CheckForeign, "an extern function returns one place")
+            };
+            need!(
+                foreign_loan(k.program, *exclusive, ty, &mut known),
+                Rule::CheckForeign,
+                "an extern result borrows what has no form that crosses to C"
+            );
+            (ty, true)
+        }
     };
-    need!(
-        matches!(ty,Ty::Tuple {elems, .. } if elems.is_empty())
-            || foreign_value(k.program, ty, &mut known),
-        Rule::CheckForeign,
-        "an extern result is not a plain value"
-    );
     if !sig.gives.is_empty() {
         let mut logic: Vec<_> = sig
             .params
@@ -8052,6 +8105,10 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
             }
         }
         logic.push((sig.result.clone(), k.snap(st, ty)));
+        // the value of a borrowed result when its loan ends
+        if borrowed {
+            logic.push((final_name(&sig.result), k.snap(st, ty)));
+        }
         let prop = LogicalTy::Ty {
             r#type: super::terms::mk::sort(st, 0),
         };

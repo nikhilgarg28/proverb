@@ -1,8 +1,9 @@
 import Reference.Types
 
 /-! Foreign interfaces, from `trust.abi.definition`, `trust.abi.type`,
-`trust.abi.checks`, and `foreign.value`, `foreign.borrow` and
-`foreign.roots` for what crosses in a defined extern function. Admission
+`trust.abi.checks`, and `foreign.value`, `foreign.borrow`,
+`foreign.borrow.result`, `foreign.object`, `foreign.names` and `foreign.roots`
+for what crosses in a defined extern function. Admission
 examines complete source types, before logical components can be erased.
 This reference computes a verdict and source location; it inserts no checks.
 -/
@@ -36,11 +37,25 @@ def externValue (w : World) : Nat → Ty → Bool
 
 private def value (w : World) (t : Ty) : Bool := externValue w (w.adts.size + 1) t
 
-/-- What a parameter may lend: with `&` a text, with `&` or `&mut` a slice of
-values, and in every mode a value. -/
-private def parameter (w : World) : Mode → Ty → Bool
+/-- A declared struct or enum without parameters that has neither a C layout
+nor a class that leaves nothing at run time. C sees its name alone. -/
+private def object (w : World) (key : String) : Option Adt := do
+  let a ← w.adts[key]?
+  let f := w.files[a.file]!.src
+  if ["StructItem", "EnumItem"].contains a.kind && !f.has a.node "Extern" &&
+      a.generics.isEmpty && a.indices.isEmpty &&
+      !hasClass w a.file a.node "Phantom" && !hasClass w a.file a.node "Logical"
+    then some a else none
+
+/-- What may cross in a mode, in either direction: by value a plain value;
+with `&` a text; with `&` or `&mut` a plain value, a slice of them, or an
+object. -/
+private def crosses (w : World) : Mode → Ty → Bool
+  | .val, t => value w t
   | .shr, .str => true
-  | .shr, .slice t | .mut, .slice t | _, t => value w t
+  | _, .slice t => value w t
+  | _, .adt key args => value w (.adt key args) || (args.isEmpty && (object w key).isSome)
+  | _, t => value w t
 
 /-- An entry of `needs` that foreign code can lend: a root, with `&`. -/
 private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
@@ -72,16 +87,15 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
   if let some gives := f.child s.node "Gives" then
     if (f.nodes gives).any (fun n => f.kind n == "ContractItem" && !f.has n "ProofType") then
       return some gives
-  if s.retMode != .val then return some kw
   if let some (mode, _) := s.receiver then
-    if !parameter w mode (s.owner.getD .unknown) then return some kw
+    if !crosses w mode (s.owner.getD .unknown) then return some kw
   let ps := ((f.child s.node "Params").map f.nodes).getD #[]
   for p in s.params do
-    if !parameter w p.mode p.ty then
+    if !crosses w p.mode p.ty then
       let param := ps.find? (fun n => f.child n "Ident" == some p.decl)
       let ty := param.bind fun n => (f.nodes n).find? (fun t => isType (f.kind t))
       return some (ty.getD p.decl)
-  if s.ret != unit && !value w s.ret then
+  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses w s.retMode s.ret then
     let ret := (f.child s.node "Ret").bind fun n =>
       (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
     return some (ret.getD kw)
@@ -104,6 +118,68 @@ def externTypeErrors (w : World) : Array (Nat × Nat) := Id.run do
         | "PermItem" | "PropItem" => false
         | _ => true
       if !accepted then out := out.push (fi, (f.child n "Ident").getD n)
+  return out
+
+/-- A plain value's type inside a longer C name. The second name also tells
+apart two declarations of one name. -/
+private partial def cName (w : World) : Ty → String × String
+  | .int n => (n, n)
+  | .float n => (s!"f{n}", s!"f{n}")
+  | .bool => ("bool", "bool")
+  | .char => ("char", "char")
+  | .ptr t =>
+    let (name, which) := if value w t then cName w t else ("void", "void")
+    (s!"Ptr_{name}", s!"Ptr_{which}")
+  | .adt key _ => (((w.adts[key]?).map (·.name)).getD "", key)
+  | _ => ("", "")
+
+/-- `foreign.names`: the declarations whose name the C header already gives to
+something else. A type has its tag; one with a layout, and a function, has an
+ordinary name as well. -/
+def externNameErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  let mut tags : Std.HashMap String String := {}
+  let mut plain : Std.HashMap String String := {}
+  for fi in [0:w.files.size] do
+    let f := w.files[fi]!.src
+    for n in f.nodes 0 do
+      if !f.has n "Extern" || visibility f n != 3 then continue
+      let ident := (f.child n "Ident").getD n
+      let own := s!"{fi}:{n}"
+      -- position, C name, what it is, whether it is a type, whether it has
+      -- an ordinary name
+      let mut taken : Array (Nat × String × String × Bool × Bool) := #[]
+      match f.kind n with
+      | "StructItem" | "TypeItem" => taken := taken.push (ident, f.text ident, keyOf w.files[fi]! n, true, true)
+      | "FnItem" =>
+        taken := taken.push (ident, f.text ident, own, false, true)
+        let some s := w.fns.find? (fun s => s.file == fi && s.node == n) | continue
+        let ps := ((f.child n "Params").map f.nodes).getD #[]
+        let at_ (p : Param) : Nat :=
+          let param := ps.find? (fun m => f.child m "Ident" == some p.decl)
+          (param.bind fun m => (f.nodes m).find? (fun t => isType (f.kind t))).getD p.decl
+        let ret := ((f.child n "Ret").bind fun m =>
+          (f.child m "NamedRet").orElse fun _ => (f.nodes m).find? (fun t => isType (f.kind t))).getD ident
+        for (mode, ty, pos) in s.params.toList.map (fun p => (p.mode, p.ty, at_ p)) ++ [(s.retMode, s.ret, ret)] do
+          if mode == .val then continue
+          if let .adt key [] := ty then
+            if let some a := object w key then taken := taken.push (pos, a.name, key, true, false)
+        match s.retMode, s.ret with
+        | .shr, .str => taken := taken.push (ret, "Str", "Str", true, true)
+        | .val, _ => pure ()
+        | mode, .slice t =>
+          let slice := if mode == .mut then "SliceMut" else "Slice"
+          let (name, which) := cName w t
+          taken := taken.push (ret, s!"{slice}_{name}", s!"{slice}_{which}", true, true)
+        | _, _ => pure ()
+      | _ => pure ()
+      for (pos, name, which, isType, ordinary) in taken do
+        let tagTaken := isType && (tags[name]?).any (· != which)
+        if tagTaken then out := out.push (fi, pos); continue
+        if isType then tags := tags.insert name which
+        if ordinary then
+          if (plain[name]?).any (· != which) then out := out.push (fi, pos)
+          else plain := plain.insert name which
   return out
 
 end Reference.Types

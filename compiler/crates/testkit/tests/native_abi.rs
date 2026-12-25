@@ -18,7 +18,7 @@ fn compile(source: &str) -> proverb_erase::Program {
             {
                 foreign
                     .functions
-                    .insert(name.clone(), (symbol.into(), vec![]));
+                    .insert(name.clone(), (symbol.into(), Default::default()));
             }
         }
         for item in &p.structs {

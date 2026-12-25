@@ -94,11 +94,23 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     seen[ty.0] = Some(result);
     result
 }
-/// A parameter's form (`foreign.borrow`): a plain value, or a borrow of one
-/// or of a slice of them. A text is a slice of bytes here.
+/// A parameter's form (`foreign.borrow`): a plain value, or a borrow of one,
+/// of a slice of them or of an object. A text is a slice of bytes here.
 fn crosses(p: &Program, mode: Mode, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     match (mode, &p.types[ty.0]) {
-        (Mode::Shared | Mode::Mutable, Type::Slice(element)) => admitted(p, *element, seen),
+        (Mode::Value, _) => admitted(p, ty, seen),
+        (_, Type::Slice(element)) => admitted(p, *element, seen),
+        // C holds the address of an object and never looks inside
+        (_, Type::Struct(_) | Type::Enum(_)) => true,
+        _ => admitted(p, ty, seen),
+    }
+}
+/// A result's form. A borrowed one is a pointer here, or the slice itself
+/// (`foreign.borrow.result`).
+fn returns(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+    match p.types[ty.0] {
+        Type::Unit => true,
+        Type::Slice(element) => admitted(p, element, seen),
         _ => admitted(p, ty, seen),
     }
 }
@@ -132,7 +144,7 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
                 .params
                 .iter()
                 .any(|a| !crosses(p, a.mode, f.locals[a.local.0].ty, &mut values))
-                || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))
+                || !returns(p, f.result, &mut values))
         {
             return Err(format!(
                 "{}: extern signature is not a conservative C interface",
@@ -166,6 +178,18 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         }
         if !names.insert(name) {
             return Err(format!("{name}: foreign export name is duplicated"));
+        }
+    }
+    for signature in p.export_signatures.values() {
+        let params = signature.params.iter().map(|a| &a.of);
+        for of in params.chain([&signature.result.of]) {
+            if let Borrowed::Object(name) = of
+                && !identifier(name)
+            {
+                return Err(format!(
+                    "{name}: foreign name is not an available C identifier"
+                ));
+            }
         }
     }
     for d in &p.structs {

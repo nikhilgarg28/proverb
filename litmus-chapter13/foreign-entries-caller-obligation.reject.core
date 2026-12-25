@@ -29,6 +29,8 @@ struct Open { _open: () }
 #[plain]
 struct Claim { claim: False }
 
+struct Table { first: bool, other: bool, group: (bool,) }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {

@@ -3018,7 +3018,8 @@ def foreignCases : List TraitCase :=
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
      { right "Open" [("_open", .tuple [])] with sealed := none },
-     right "Claim" [("claim", .logical (.ty (c "False")))]]
+     right "Claim" [("claim", .logical (.ty (c "False")))],
+     { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] }]
   let named (name : String) : Ty := .named name [] [] []
   let taking (ps : List (Mode × Ty)) : Sig :=
     { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
@@ -3027,6 +3028,12 @@ def foreignCases : List TraitCase :=
     { name, sig := freshMainSig, body := retBool true, structs := record :: rights,
       fns := [("pair_get", pairGetSig), ("external", sig)],
       bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
+  -- a Proverb object, and one with a type parameter
+  let table : Ty := named "Table"
+  let field (x : String) : List (Place KTm KTy) := [.field (loc x) "first"]
+  let returning (name : String) (ps : List (Mode × Ty)) (places : List (Bool × Ty))
+      (what : List (Place KTm KTy)) (expect := "core.check.foreign") : TraitCase :=
+    case_ name { taking ps with ret := .places places } pair expect (.retPlaces what [])
   [ case_ "copyable external struct" externalSig pair "ok",
     case_ "plain struct without external declaration" externalSig { pair with cAbi := false },
     case_ "logical field in an external struct" externalSig
@@ -3057,7 +3064,36 @@ def foreignCases : List TraitCase :=
       pair "ok" (.ret (.const (.bool true)) [.term (refl boolTy (v "arg"))]),
     case_ "nonpropositional result" { externalSig with gives := [("value", .ty boolTy)] },
     case_ "generic entry" { externalSig with typeParams := [{name := "T"}] },
-    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) } ]
+    case_ "nonportable return" { externalSig with ret := .owned (.tuple [.bool]) },
+    case_ "borrowed objects" (taking [(.shr, table), (.mut, table), (.shr, named "Opt")]) pair "ok",
+    case_ "an object by value" (taking [(.val, table)]),
+    case_ "a slice of objects" (taking [(.shr, .slice table)]),
+    case_ "an object with a type argument" (taking [(.shr, .named "Table" [.bool] [] [])]),
+    case_ "a borrowed `Phantom` value" (taking [(.shr, named "Claim")]),
+    case_ "a borrowed tuple" (taking [(.shr, .tuple [table])]),
+    returning "a borrowed field" [(.shr, table)] [(false, .bool)] (field "a0") "ok",
+    returning "a field that may be changed" [(.mut, table)] [(true, .bool)] (field "a0") "ok",
+    returning "a borrowed object as the result" [(.shr, table)] [(false, table)] [loc "a0"] "ok",
+    returning "a slice given back" [(.shr, .slice u8)] [(false, .slice u8)] [loc "a0"] "ok",
+    returning "a slice given back to be changed" [(.mut, .slice u8)] [(true, .slice u8)]
+      [loc "a0"] "ok",
+    returning "a text given back" [(.shr, .str)] [(false, .str)] [loc "a0"] "ok",
+    -- the ordinary rule of an accessor
+    returning "what was lent with `&` given back to be changed" [(.shr, table)] [(true, .bool)]
+      (field "a0") "core.check.accessor-def",
+    returning "two places" [(.mut, table)] [(true, .bool), (true, .bool)]
+      (field "a0" ++ [.field (loc "a0") "other"]),
+    returning "a borrowed tuple as the result" [(.shr, table)] [(false, .tuple [.bool])]
+      [.field (loc "a0") "group"],
+    returning "a borrowed right as the result" [(.shr, named "Abort")] [(false, named "Abort")]
+      [loc "a0"],
+    { returning "a fact about a borrowed result" [(.shr, table)] [(false, .bool)] (field "a0") "ok" with
+      fns := [("pair_get", pairGetSig), ("external",
+        { taking [(.shr, table)] with
+          ret := .places [(false, .bool)]
+          gives := [("same", .ty (eq boolTy (v "result") (.field (v "a0") "first")))] })]
+      bodies := [("pair_get", pairGetBody),
+        ("external", .retPlaces (field "a0") [.term (refl boolTy (.field (v "a0") "first"))])] } ]
 
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,

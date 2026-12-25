@@ -40,7 +40,7 @@ fn local(a: &Param) -> String {
 /// source does, with `_` behind a name that is taken (`foreign.names`).
 fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
     let mut taken = BTreeSet::new();
-    let declared = p.export_params.get(symbol);
+    let declared = p.export_signatures.get(symbol);
     let slice = |a: &Param| matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
     f.params
         .iter()
@@ -48,7 +48,7 @@ fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
         .map(|(i, a)| {
             // C reserves names that start with `_`
             let mut name = declared
-                .and_then(|d| d.get(i))
+                .and_then(|d| d.params.get(i))
                 .map_or("", |d| d.name.trim_start_matches('_'))
                 .to_string();
             if name.is_empty() {
@@ -70,10 +70,41 @@ fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
         })
         .collect()
 }
+/// A C pointer to what a borrow covers, `const` for a shared one.
+fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &Borrowed) -> String {
+    let lent = if exclusive { "" } else { "const " };
+    match (&p.types[ty.0], of) {
+        // `const` after a pointer type is the pointer's own
+        (Type::Pointer(_), _) => format!("{} {lent}*", abi_type(p, ty)),
+        (_, Borrowed::Text) => format!("{lent}char *"),
+        (_, Borrowed::Object(name)) => format!("{lent}struct {name} *"),
+        _ if crosses(p, ty) => format!("{lent}{} *", abi_type(p, ty)),
+        // in the definition, an object has its own layout
+        _ => format!("{lent}{} *", c_type(ty)),
+    }
+}
+/// The C result. The definition returns a slice as a `pv_view`, which is laid
+/// out as the struct that the header names (`foreign.borrow.result`).
+fn result(p: &Program, f: &Function, declared: Option<&ExportSignature>) -> String {
+    match (&p.types[f.result.0], declared.map(|d| &d.result)) {
+        (Type::Slice(_), Some(ExportResult { view: Some(v), .. })) => v.clone(),
+        (Type::Slice(_), _) => "pv_view".into(),
+        (Type::Pointer(to), Some(r)) if r.mode != Mode::Value => {
+            borrow(p, r.mode == Mode::Mutable, *to, &r.of)
+        }
+        _ => abi_type(p, f.result),
+    }
+}
 /// The C prototype (`foreign.value`, `foreign.borrow`), its parameters called
-/// `names`.
-fn signature(p: &Program, f: &Function, name: &str, names: &[String]) -> String {
-    let declared = p.export_params.get(name);
+/// `names`. The header gives what it `declared`; the definition names types by
+/// their own layouts.
+fn signature(
+    p: &Program,
+    f: &Function,
+    name: &str,
+    names: &[String],
+    declared: Option<&ExportSignature>,
+) -> String {
     let args = f
         .params
         .iter()
@@ -81,32 +112,25 @@ fn signature(p: &Program, f: &Function, name: &str, names: &[String]) -> String 
         .enumerate()
         .map(|(i, (a, x))| {
             let ty = f.locals[a.local.0].ty;
-            let (star, lent) = match a.mode {
-                Mode::Value => ("", ""),
-                Mode::Shared => ("*", "const "),
-                Mode::Mutable => ("*", ""),
-            };
+            if a.mode == Mode::Value {
+                return format!("{} {x}", abi_type(p, ty));
+            }
+            let of = declared
+                .and_then(|d| d.params.get(i))
+                .map_or(&Borrowed::Value, |d| &d.of);
+            let exclusive = a.mode == Mode::Mutable;
             match p.types[ty.0] {
-                Type::Slice(element) if a.mode != Mode::Value => {
-                    let text = declared.is_some_and(|d| d.get(i).is_some_and(|d| d.text));
-                    let element = if text {
-                        "char".into()
-                    } else {
-                        abi_type(p, element)
-                    };
-                    format!("{lent}{element} {star}{x}, size_t {x}_len")
+                Type::Slice(element) => {
+                    format!("{}{x}, size_t {x}_len", borrow(p, exclusive, element, of))
                 }
-                // `const` after a pointer type is the pointer's own
-                Type::Pointer(_) if a.mode == Mode::Shared => {
-                    format!("{} const *{x}", abi_type(p, ty))
-                }
-                _ => format!("{lent}{} {star}{x}", abi_type(p, ty)),
+                _ => format!("{}{x}", borrow(p, exclusive, ty, of)),
             }
         })
         .collect::<Vec<_>>();
+    let result = result(p, f, declared);
+    let space = if result.ends_with('*') { "" } else { " " };
     format!(
-        "{} {name}({})",
-        abi_type(p, f.result),
+        "{result}{space}{name}({})",
         if args.is_empty() {
             "void".into()
         } else {
@@ -133,6 +157,7 @@ pub(super) fn published_aliases(p: &Program, out: &mut String) {
 }
 pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut String) {
     let p = prepared.program();
+    let mut views = false;
     for (id, f) in p.functions.iter().enumerate() {
         if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
             continue;
@@ -141,10 +166,17 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             Linkage::Export(n) => ("", n.clone()),
             _ => ("static inline ", format!("pv_c{id}")),
         };
+        if matches!(p.types[f.result.0], Type::Slice(_)) && !std::mem::replace(&mut views, true) {
+            out.push_str("typedef struct { const void *ptr; size_t len; } pv_view;\n");
+        }
         let names: Vec<_> = f.params.iter().map(local).collect();
-        writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names)).unwrap();
+        writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
         for (a, x) in f.params.iter().zip(&names) {
             let ty = f.locals[a.local.0].ty;
+            if p.zero_sized(ty) {
+                // the function itself takes nothing for a type without bytes
+                writeln!(out, "  (void){x};").unwrap();
+            }
             if a.mode != Mode::Value
                 && let Type::Slice(element) = p.types[ty.0]
             {
@@ -163,6 +195,7 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             .params
             .iter()
             .zip(&names)
+            .filter(|(a, _)| !p.zero_sized(f.locals[a.local.0].ty))
             .map(|(a, x)| {
                 let ty = f.locals[a.local.0].ty;
                 match (a.mode, &p.types[ty.0]) {
@@ -175,6 +208,13 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             .join(", ");
         if p.types[f.result.0] == Type::Unit {
             writeln!(out, "  (void){}({args});", c_function(id)).unwrap();
+        } else if let Type::Slice(_) = p.types[f.result.0] {
+            let (slice, call) = (c_type(f.result), c_function(id));
+            writeln!(
+                out,
+                "  {slice} pv_result = {call}({args});\n  return (pv_view){{pv_result.data, pv_result.len}};"
+            )
+            .unwrap();
         } else {
             writeln!(out, "  return {}({args});", c_function(id)).unwrap();
         }
@@ -194,6 +234,54 @@ fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
         }
         Type::Pointer(to) if crosses(p, to) => mark(p, to, used),
         _ => {}
+    }
+}
+/// What a borrow covers, as far as C sees it: an object has no layout there.
+fn mark_borrowed(p: &Program, t: TypeId, used: &mut [bool]) {
+    if crosses(p, t) {
+        mark(p, t, used);
+    }
+}
+/// Whether a type's C name contains built-in types only (`foreign.names`).
+fn built_in(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Struct(_) => false,
+        Type::Pointer(to) => !crosses(p, to) || built_in(p, to),
+        _ => true,
+    }
+}
+/// The objects that exported functions borrow, which C declares and never
+/// defines, and the structs that hold a borrowed slice as a result.
+fn borrowed_types(p: &Program, out: &mut String) {
+    let mut objects = BTreeSet::new();
+    let mut views = BTreeSet::new();
+    for f in &p.functions {
+        let Linkage::Export(name) = &f.linkage else {
+            continue;
+        };
+        let Some(s) = p.export_signatures.get(name) else {
+            continue;
+        };
+        for of in s.params.iter().map(|a| &a.of).chain([&s.result.of]) {
+            if let Borrowed::Object(name) = of
+                && objects.insert(name)
+            {
+                writeln!(out, "struct {name};").unwrap();
+            }
+        }
+        if let (Type::Slice(element), Some(view)) = (&p.types[f.result.0], &s.result.view)
+            && views.insert(view)
+        {
+            let ptr = borrow(p, s.result.mode == Mode::Mutable, *element, &s.result.of);
+            let view = format!("typedef struct {view} {{ {ptr}ptr; size_t len; }} {view};");
+            if built_in(p, *element) {
+                // the header of another package may define it too
+                let guard = format!("PROVERB_{}", s.result.view.as_deref().unwrap_or_default());
+                writeln!(out, "#ifndef {guard}\n#define {guard}\n{view}\n#endif").unwrap();
+            } else {
+                writeln!(out, "{view}").unwrap();
+            }
+        }
     }
 }
 fn tag(p: &Program) -> Option<u64> {
@@ -279,11 +367,15 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
                 let ty = f.locals[a.local.0].ty;
                 match p.types[ty.0] {
                     Type::Slice(element) => mark(p, element, &mut used),
+                    _ if a.mode != Mode::Value => mark_borrowed(p, ty, &mut used),
                     _ => mark(p, ty, &mut used),
                 }
             }
-            if p.types[f.result.0] != Type::Unit {
-                mark(p, f.result, &mut used);
+            match p.types[f.result.0] {
+                Type::Unit => (),
+                Type::Slice(element) => mark(p, element, &mut used),
+                Type::Pointer(to) => mark_borrowed(p, to, &mut used),
+                _ => mark(p, f.result, &mut used),
             }
         }
     }
@@ -324,11 +416,17 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     }
     type_aliases(p, &mut out);
     published_aliases(p, &mut out);
+    borrowed_types(p, &mut out);
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     for f in &p.functions {
         if let Linkage::Export(name) = &f.linkage {
             let names = declared_names(p, f, name);
-            writeln!(out, "{};", signature(p, f, name, &names)).unwrap();
+            writeln!(
+                out,
+                "{};",
+                signature(p, f, name, &names, p.export_signatures.get(name))
+            )
+            .unwrap();
         }
     }
     out.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");

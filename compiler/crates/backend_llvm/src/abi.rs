@@ -20,7 +20,8 @@ pub(crate) enum Pass {
     /// A borrowed slice: the address of its elements, then its length.
     Slice,
     /// A borrowed slice in C: the address of its elements, then its length as
-    /// a `size_t` (`foreign.borrow`).
+    /// a `size_t`. Two arguments (`foreign.borrow`), or a struct as the result
+    /// (`foreign.borrow.result`).
     ForeignSlice,
     Chunks(usize),
     Stack(u32),
@@ -36,12 +37,15 @@ pub(crate) struct Abi {
     ret_ext: &'static str,
 }
 impl Abi {
+    /// `exported`: C calls it, so a borrow is an address even where the type
+    /// has no bytes (`foreign.borrow`).
     pub fn new(
         p: &Program,
         layouts: &[Layout],
         params: &[(Mode, TypeId)],
         result: TypeId,
         foreign: bool,
+        exported: bool,
     ) -> Self {
         let extension = |t: TypeId| {
             if foreign {
@@ -68,6 +72,8 @@ impl Abi {
             Pass::Void
         } else if let Some(s) = scalar(p, result) {
             Pass::Scalar(s)
+        } else if foreign && matches!(p.types[result.0], Type::Slice(_)) {
+            Pass::ForeignSlice
         } else if foreign && size <= 16 {
             Pass::Chunks(size.div_ceil(8) as usize)
         } else {
@@ -79,7 +85,7 @@ impl Abi {
         let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
-                if p.zero_sized(t) {
+                if p.zero_sized(t) && !(exported && mode != Mode::Value) {
                     return Pass::Void;
                 }
                 if borrowed_slice(mode, t) {
@@ -155,6 +161,7 @@ impl Abi {
                 .collect::<Vec<_>>(),
             f.result,
             foreign,
+            foreign && f.body.is_some(),
         );
         if !foreign {
             for (a, ext) in f.params.iter().zip(&mut abi.arg_ext) {
@@ -172,6 +179,7 @@ impl Abi {
             Pass::Scalar(s) => format!("{}{s}", self.ret_ext),
             Pass::Chunks(1) => "i64".into(),
             Pass::Chunks(2) => "{ i64, i64 }".into(),
+            Pass::ForeignSlice => "{ ptr, i64 }".into(),
             Pass::Void | Pass::Pointer => "void".into(),
             _ => unreachable!(),
         }

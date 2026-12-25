@@ -19,3 +19,12 @@ pub(pkg) extern fn borrowed(x: &u32, y: &mut Pair) { y.x = x; }
 extern fn slices(text: &str, bytes: &[u8], pairs: &mut [Pair]) -> char { 'a' }
 extern fn address(at: Ptr<u128>) -> Ptr<u128> { at }
 extern fn roots() needs(&Abort, &Heap) { }
+pub struct Table { first: u32, inner: Inner }
+pub struct Inner { depth: u16 }
+pub enum State { Idle, Busy(u32) }
+pub extern fn first(x: &[u8]) -> &[u8] { x }
+pub extern fn first_of(t: &Table) -> &u32 { t.first }
+pub extern fn first_to_change(t: &mut Table) -> &mut u32 { t.first }
+pub extern fn inner_of(t: &Table) -> &Inner { t.inner }
+pub extern fn state(_s: &State, name: &str) -> &str { name }
+pub extern fn same_again(x: &[u8]) -> &[u8] { x }

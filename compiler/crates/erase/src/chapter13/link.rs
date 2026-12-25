@@ -353,7 +353,7 @@ impl<'a, 'p> Types<'a, 'p> {
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
         for f in &mut self.program.functions {
-            if let Some((name, params)) = foreign.functions.get(&f.name) {
+            if let Some((name, signature)) = foreign.functions.get(&f.name) {
                 if f.linkage != crate::Linkage::C {
                     return Err(unsupported(
                         "an exported function without C calling convention",
@@ -361,8 +361,8 @@ impl<'a, 'p> Types<'a, 'p> {
                 }
                 f.linkage = crate::Linkage::Export(name.clone());
                 self.program
-                    .export_params
-                    .insert(name.clone(), params.clone());
+                    .export_signatures
+                    .insert(name.clone(), signature.clone());
                 found += 1;
             }
         }

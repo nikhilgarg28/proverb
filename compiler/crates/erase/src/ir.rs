@@ -132,8 +132,9 @@ pub struct Local {
 /// How a parameter is passed. A borrowed place is exclusive for the whole
 /// call, as Core checked (`core.check.call`): no other argument overlaps it,
 /// unless both are `Shared`. A backend may rely on that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Mode {
+    #[default]
     Value,
     Shared,
     Mutable,
@@ -189,12 +190,37 @@ impl Function {
         )
     }
 }
+/// What C calls a type that an exported function borrows, where the type
+/// alone does not say (`foreign.borrow`, `foreign.object`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Borrowed {
+    #[default]
+    Value,
+    /// A `str`, whose bytes C calls `char`.
+    Text,
+    /// A type of this name that C never looks inside.
+    Object(String),
+}
 /// A parameter of an exported function as its source declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ExportParam {
     pub name: String,
-    /// A `str`, whose bytes C calls `char` (`foreign.borrow`).
-    pub text: bool,
+    pub of: Borrowed,
+}
+/// The result of an exported function as its source declares it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportResult {
+    /// A borrowed result is a pointer or a slice in the function itself.
+    pub mode: Mode,
+    pub of: Borrowed,
+    /// The struct that holds a borrowed slice or text (`foreign.names`).
+    pub view: Option<String>,
+}
+/// How C declares an exported function.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ExportSignature {
+    pub params: Vec<ExportParam>,
+    pub result: ExportResult,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
@@ -203,10 +229,10 @@ pub struct Program {
     pub target: Option<proverb_target::Target>,
     pub statics: Vec<Static>,
     pub type_exports: Vec<(String, Option<TypeId>)>,
-    /// What the C header writes for the parameters of an exported function,
-    /// by its C name. Nothing but the header depends on it.
+    /// How the C header declares an exported function, by its C name.
+    /// Nothing but the header depends on it.
     #[serde(default)]
-    pub export_params: std::collections::BTreeMap<String, Vec<ExportParam>>,
+    pub export_signatures: std::collections::BTreeMap<String, ExportSignature>,
     pub types: Vec<Type>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,

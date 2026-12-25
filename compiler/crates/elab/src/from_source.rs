@@ -15,10 +15,9 @@ use crate::from_typed::{
 
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
-pub enum ForeignDecl {
-    /// Its path, its C name, and each parameter's name with whether it is a
-    /// `str`.
-    Function(String, String, Vec<(String, bool)>),
+pub enum ForeignDecl<'a> {
+    /// Its path, its C name and its signature.
+    Function(String, String, &'a proverb_types::FnSig),
     Struct(String, Option<String>),
     Alias(String, c::Ty),
 }
@@ -26,10 +25,10 @@ pub enum ForeignDecl {
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
 /// source, including unused layouts and transparent aliases.
-pub fn foreign_declarations(
+pub fn foreign_declarations<'a>(
     resolved: &Resolved,
-    sigs: &proverb_types::Sigs,
-    mut emit: impl FnMut(ForeignDecl),
+    sigs: &'a proverb_types::Sigs,
+    mut emit: impl FnMut(ForeignDecl<'a>),
 ) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
     use proverb_core::chapter13::Ty;
     use proverb_resolve::{ItemId, ItemKind, Vis};
@@ -75,15 +74,7 @@ pub fn foreign_declarations(
                     emit(ForeignDecl::Function(
                         item_path(resolved, sigs, id),
                         item.name.clone(),
-                        f.receiver
-                            .iter()
-                            .map(|_| ("self".into(), false))
-                            .chain(
-                                f.params
-                                    .iter()
-                                    .map(|p| (p.name.clone(), matches!(kind(p.ty), Kind::Str))),
-                            )
-                            .collect(),
+                        f,
                     ));
                 }
             }
