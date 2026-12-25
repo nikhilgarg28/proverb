@@ -896,7 +896,7 @@ impl Lower<'_, '_> {
     /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
     /// One with more bytes than an object can have stops here.
     fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
-        if let Some(most) = most_elements(self.shared.p, &self.shared.layouts, ty) {
+        if let Some(most) = most_elements(self.shared.p, self.shared.layouts, ty) {
             let most = self.b.ins().iconst(types::I64, most);
             let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
             self.require(fits, 15);
