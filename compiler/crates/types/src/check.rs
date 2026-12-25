@@ -9886,6 +9886,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic
             && !f.logic
             && !sigs.is_unreachable(fid)
+            // Logical code reads a constant's model (`const.use`).
+            && self.cx.reader.node(f.file, f.node).kind() != K::ConstItem
             // The target of unfold! has a more specific error (P0249).
             && !self.unfolds.iter().any(|(site, _)| *site == n.index())
         {

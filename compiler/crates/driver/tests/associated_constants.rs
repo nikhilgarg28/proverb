@@ -84,3 +84,26 @@ fn main() -> u32 { Page::SIZE }",
         "the constant `SIZE` is not visible here",
     );
 }
+
+/// A constant of a logical type is one of logical code (`const.logical`),
+/// whose value a proof knows.
+#[test]
+fn a_logical_constant_is_used_by_proofs_and_other_constants() {
+    runs(
+        "use foundation::corp::AllocId;
+use std::mem::INLINE;
+struct Pool { len: usize }
+impl Pool {
+    pub const OWN: AllocId = AllocId::named(7);
+    pub const SAME: AllocId = INLINE;
+}
+const MINE: AllocId = Pool::OWN;
+fn stated() needs(@(Pool::OWN === AllocId::named(7))) {}
+fn main() -> u32 {
+    let _own: @(MINE === AllocId::named(7)) = _;
+    let _same: @(Pool::SAME === INLINE) = _;
+    stated();
+    42
+}",
+    );
+}

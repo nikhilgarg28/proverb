@@ -53,7 +53,7 @@ impl<T> StaticMut<T> {
             ),
         )
     {
-        let (was, free, turn, same) = mark(&self);
+        let (_was, free, turn, same) = mark(&self);
         if free {
             let (a, ptr, claim, at) = storage(&self, turn, _);
             Option::Some(StaticCell { ptr: ptr, a: a, claim: claim, at: _ })
@@ -65,7 +65,7 @@ impl<T> StaticMut<T> {
     fn release(&self, cell: StaticCell<T>)
         needs(@(StaticCell::loc(snap!(cell)) === Self::loc(snap!(self))))
     {
-        let StaticCell { ptr: _, a, claim, at: _ } = cell;
+        let StaticCell { ptr: _, a: _a, claim, at: _ } = cell;
         unmark(&self, claim)
     }
 }

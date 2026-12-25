@@ -521,9 +521,9 @@ pub struct ConstSig {
     pub node: u32,
     /// the type it is declared with
     pub ty: Ty,
-    /// The constant as a function ([`constant_fn`]): one whose value has
-    /// parts, or whose implementation has parameters, which a use
-    /// instantiates.
+    /// The constant as a function ([`constant_fn`]): one of a logical type,
+    /// one whose value has parts, or one whose implementation has parameters,
+    /// which a use instantiates.
     pub function: Option<FnId>,
 }
 
@@ -5346,9 +5346,13 @@ fn implementation(
     for k in 0..sigs.impls[id.0 as usize].consts.len() {
         let imp = &sigs.impls[id.0 as usize];
         let constant = &imp.consts[k];
-        if !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
-            let decl = reader.node(file, constant.node);
-            let f = constant_fn(reader, file, decl, constant.ty, false, Some((id, imp)));
+        let decl = reader.node(file, constant.node);
+        let logical = decl
+            .children()
+            .find(|c| is_type_node(c.kind()))
+            .is_some_and(|t| logical_type_node(reader, file, t));
+        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
+            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
             let fid = FnId(sigs.fns.unrecorded().len() as u32);
             sigs.fns.push(f);
             sigs.impls[id.0 as usize].consts[k].function = Some(fid);

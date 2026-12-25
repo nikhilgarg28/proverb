@@ -1,0 +1,38 @@
+error[P0260]: `Cursor` is declared `Literal`, and its field `at` is `Ptr<u8>`, which is not
+ --> app/main.prvb:2:17
+  |
+1 | #[derive(Literal)]
+  | ------------------ declared `Literal` here
+2 | struct Cursor { at: Ptr<u8>, line: u32 }
+  |                 ^^ this field cannot be written out
+  |
+  = the values of a `Literal` type are written out when the program is compiled
+
+error[P0260]: `Found` is declared `Literal`, and its variant `At` is `Ptr<u8>`, which is not
+ --> app/main.prvb:4:18
+  |
+3 | #[derive(Literal)]
+  | ------------------ declared `Literal` here
+4 | enum Found { No, At(Ptr<u8>) }
+  |                  ^^ this variant cannot be written out
+  |
+  = the values of a `Literal` type are written out when the program is compiled
+
+error[P0260]: `Kept` is declared `Literal`, and is also declared `!Discard`
+ --> app/main.prvb:5:1
+  |
+5 | #[derive(!Discard, Literal)]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this type has no constants
+  | ---------------------------- declared `Literal` here
+  |
+  = the values of a `Literal` type are written out when the program is compiled
+
+error[P0260]: `Closed` is declared `Literal`, and also implements `Drop`, which would never run for a constant
+ --> app/main.prvb:7:1
+  |
+7 | #[derive(Literal)]
+  | ^^^^^^^^^^^^^^^^^^ this type has no constants
+  | ------------------ declared `Literal` here
+  |
+  = the values of a `Literal` type are written out when the program is compiled
+

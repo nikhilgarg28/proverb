@@ -447,6 +447,9 @@ structure InherentConst where
   vis : Nat
   /-- how many functions were collected by the end of its implementation -/
   after : Nat
+  /-- one of a logical type is a logic fn with no parameters
+  (`const.logical`) -/
+  logicFn : Option Nat := none
   deriving Inhabited
 
 structure World where
@@ -1924,6 +1927,13 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- A constant of a logical type (`const.logical`): a logic fn with no
+parameters. -/
+def constantFn (f : SFile) (fi n : Nat) (generics : Array Generic) (ty : Ty) : FnSig :=
+  let name := (f.child n "Ident").map f.text |>.getD ""
+  { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics,
+    receiver := none, params := #[], ret := ty, retMode := .val, logic := true, owner := none }
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -2245,8 +2255,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
             else
               w := { w with intMethods := w.intMethods.insert name ((w.intMethods[name]?.getD #[]).push id) }
-        w := { w with inherentConsts :=
-          w.inherentConsts ++ constants.map ({ · with after := w.fns.size }) }
+        let after := w.fns.size
+        for c in constants do
+          let logical := ((f.nodes c.node).find? (fun t => isType (f.kind t))).any (logicalTy w fi)
+          if logical then
+            w := { w with fns := w.fns.push (constantFn f fi c.node c.generics c.ty) }
+          let logicFn := if logical then some (w.fns.size - 1) else none
+          w := { w with inherentConsts := w.inherentConsts.push { c with after, logicFn } }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do
@@ -2265,11 +2280,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           -- a constant of a logical type is a logical constant
           -- (`const.logical`): a logic fn with no parameters
           if f.kind n == "ConstItem" && logicalTy w fi t then
-            let name := (f.child n "Ident").map f.text |>.getD ""
-            let sig : FnSig := { vis := visibility f n, visFile := fi, name, file := fi, node := n,
-                                 generics := #[], receiver := none, params := #[], ret := ty,
-                                 retMode := .val, logic := true, owner := none }
-            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push sig }
+            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
+                          fns := w.fns.push (constantFn f fi n #[] ty) }
       | _ => pure ()
   for fi in [0:files.size] do
     let tf := files[fi]!
