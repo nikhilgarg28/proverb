@@ -8,18 +8,25 @@ in [chapter 13](13-core.md).
 r[values.place.tuple.proofs]
 Where a parameter is taken by `&` and its type is a tuple type with proof
 components (`types.tuple.dependent`), a tuple of places may be passed for it.
-Each run-time component is a place, `&x`, or again such a tuple of places. Each proof component is a proof,
-written by value: a name, any other proof term, or `_`. The component's
-proposition is about the values that the places before it have at the call,
-which stand in place of the components' names. `&` before a proof is an error.
-A tuple of places passed by `&mut` has no proof components: where the
-parameter's type has one, the argument is one place of that whole type.
+Each proof component is written by value: a name, any other proof term, or
+`_`. `&` before a proof is an error. Each other component is a place, `&x`, or
+again such a tuple of places; a permission is a place. A component's
+proposition is about the values that the places have when the call is made,
+after its arguments are evaluated. They stand in place of the names of the
+components, also of those of an enclosing tuple. Every tuple of places,
+nested or not, has at least one place.
+
+A tuple type with a logical component that is not a proof, and a tuple type
+with proofs taken by `&mut`, take one place of the whole type, not a tuple of
+places.
 
 r[core.check.place-tuple.proofs]
-An argument `&(p, ..; t..)` gives, beside its places, one term for each
-logical component of the parameter's type `T`, a tuple type. The places are
-read as those of `&(p, ..)`. The components are then checked as those of a
-tuple built by value at the type `T` (`types.tuple.dependent`), with the term
-of each place as the component's value. The parameter's value is that tuple.
-The proofs have no value at run time, so the argument compiles as
-`&(p, ..)` does.
+In an argument `&(p, ..; t..)`, a tuple of places gives, beside its parts, one
+term for each proof component of the tuple type `T` that the parameter has
+there, in order. A part that is a single place gives no terms, whatever its
+type. The places are read as those of `&(p, ..)`. The tuple is then checked
+against `T` from left to right and from the outside in, as one built by value
+is (`types.tuple.dependent`): the term of a place is its component's value,
+and later components, also those inside a nested tuple, are checked with that
+value in place of its name. The parameter's value is the tuple. The proofs
+have no value at run time, so the argument compiles as `&(p, ..)` does.

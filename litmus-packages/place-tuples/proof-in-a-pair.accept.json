@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn at(p: &(xs: [u32; 4], i: usize, @(i < xs.len()))) -> u32 {\n    let h: @(p.1 < p.0.len()) = p.2;\n    p.0[p.1]\n}\n\nfn second(p: &(u32, (xs: [u32; 4], i: usize, @(i < xs.len())))) -> u32 {\n    at(&p.1)\n}\n\nfn found(n: &u32, xs: &[u32; 4], i: usize) -> u32 {\n    if i < 4 { second((&n, (&xs, &i, _))) } else { 0 }\n}\n"
+    "app/main.prvb": "fn at(p: &(xs: [u32], i: usize, @(i < xs.len()))) -> u32 {\n    let h: @(p.1 < p.0.len()) = p.2;\n    p.0[p.1]\n}\n\nfn second(p: &(u32, (xs: [u32], i: usize, @(i < xs.len())))) -> u32 {\n    at(&p.1)\n}\n\nfn found(n: &u32, xs: &[u32], i: usize) -> u32 {\n    if i < xs.len() { second((&n, (&xs, &i, _))) } else { 0 }\n}\n"
   }
 }

@@ -41,14 +41,17 @@ The fact is about `xs`, and `xs` arrives in the tuple. So the proof has to
 arrive in the tuple too, with a type that names the component beside it:
 
 ```proverb-loose
-type Shared = (xs: [u32], @(n < xs.len()));      // `n` is the value of `i`
+type Shared = (xs: [u32], @(n < xs.len()));
 ```
 
-The type exists, and a function can take it. Passing a local of that type
-works today. What does not is building it from places that lie apart:
+Here `n` is a logical parameter of the closure's struct, whose field `i` comes
+with a proof that it equals `n`. Such structs work today.
+
+A function can take a tuple of this type today, and `(&xs, &i)` can be passed
+for a tuple without proofs. What does not work is the two together:
 
 ```proverb-loose
-fn at(p: &(xs: [u32; 4], i: usize, @(i < xs.len()))) -> u32 {
+fn at(p: &(xs: [u32], i: usize, @(i < xs.len()))) -> u32 {
     let h: @(p.1 < p.0.len()) = p.2;
     p.0[p.1]
 }
@@ -56,20 +59,22 @@ fn at(p: &(xs: [u32; 4], i: usize, @(i < xs.len()))) -> u32 {
 at((&xs, &i, h))        // P0202 today: `h` is passed by value
 ```
 
+No local can hold a slice, so there is no other way to make such an argument.
 Without this, a fact in a closure's list can be only about values that the
 closure owns.
 
 ## Design
 
 ```proverb-loose
-fn pick(xs: &[u32; 4], i: usize) -> u32 {
+fn pick(xs: &[u32], i: usize) -> u32 {
     if i < xs.len() { at((&xs, &i, _)) } else { 0 }
 }
 ```
 
-- **What a proof is about.** The value each place has at the call. The places
-  are borrowed until the call ends, so the proof stays true for as long as the
-  callee can use it.
+- **What a proof is about.** The value each place has when the call is made. If
+  a later argument changes `i`, a proof `h` made before is about the old value
+  and is refused. The places stay borrowed for as long as the callee can use
+  the proof, so it stays true.
 - **How it is written.** By value: `h`, `lemma(x)` or `_`. This is how a proof
   is written in a tuple by value and in a closure's list. `&h` is an error.
 - **Only shared tuples.** Through `&mut` the callee may write a component, and
@@ -79,21 +84,26 @@ fn pick(xs: &[u32; 4], i: usize) -> u32 {
 - **Nested tuples.** A component may itself be a tuple of places with proofs:
   `(&n, (&xs, &i, h))`. An iterator adapter that stores a closure passes the
   closure's borrowed captures as one part of its own (RFC 0133, being
-  written), so this has to work.
-- **In Core.** The argument `&(p, ..)` gets a list of terms, `&(p, ..; t..)`.
-  Core reads the places as before. It then checks the tuple of their values
-  and the terms with the rule for tuples by value, from the inside out where
-  tuples are nested. An empty list is the argument as it is now. The model has
-  two forms of this argument, for flat and for nested tuples; only the second
-  gets the list, because it can express every flat tuple that has a part.
+  written), so this has to work. An inner proof may be about an outer
+  component, as in `(&xs, (&i, h))`.
+- **In Core.** The argument `&(p, ..)` gets a list of terms, `&(p, ..; t..)`,
+  one list for each tuple in it. Core reads the places as before. It then
+  checks the tuple against the parameter's type with the rule for tuples by
+  value, from left to right and from the outside in, so that each proof is
+  checked with the values of the places before it. The model has two forms of
+  this argument, for flat and for nested tuples. Only the second gets the
+  lists, because it can express every tuple that has a place.
+- **Ghost components.** `(n: Nat, i: usize, @(i < n))` has a logical component
+  that is not a proof. No closure needs one here, so such a type still takes
+  one whole place.
 - **At run time.** Nothing. A proof has no bytes.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `values.place.tuple.proofs` | `litmus-packages/place-tuples/proof.accept.json`, `litmus-packages/place-tuples/proof-through-trait.accept.json`, `litmus-packages/place-tuples/proof-in-a-pair.accept.json`, `litmus-packages/place-tuples/proof-unproved.reject.json`, `litmus-packages/place-tuples/proof-borrowed.reject.json`, `litmus-packages/place-tuples/proof-exclusive.reject.json` |
-| `core.check.place-tuple.proofs` | `litmus-packages/place-tuples/proof.accept.json`, `litmus-packages/place-tuples/proof-in-a-pair.accept.json`, `litmus-packages/place-tuples/proof-of-other-place.reject.json` |
+| `values.place.tuple.proofs` | `litmus-packages/place-tuples/proof.accept.json`, `litmus-packages/place-tuples/proof-through-trait.accept.json`, `litmus-packages/place-tuples/proof-in-a-pair.accept.json`, `litmus-packages/place-tuples/proof-unproved.reject.json`, `litmus-packages/place-tuples/proof-borrowed.reject.json`, `litmus-packages/place-tuples/proof-exclusive.reject.json`, `litmus-packages/place-tuples/proof-after-change.reject.json` |
+| `core.check.place-tuple.proofs` | `litmus-packages/place-tuples/proof.accept.json`, `litmus-packages/place-tuples/proof-in-a-pair.accept.json`, `litmus-packages/place-tuples/proof-about-outer.accept.json`, `litmus-packages/place-tuples/proof-of-other-place.reject.json` |
 
 ## Interactions
 
@@ -118,6 +128,9 @@ fn pick(xs: &[u32; 4], i: usize) -> u32 {
   every function that takes a closure by a written bound, `F: InvokeV<..>`,
   has to ask its own caller for that proof and pass it on, including those
   already written.
+- **One form in Core.** The nested form could take over from the flat one, which
+  would then go. It is worth doing, and it changes recorded programs, so it is
+  left to a change of its own.
 - **Borrowed fields in structs.** A struct that holds `&xs` could hold the
   proof beside it. That is a much larger change to the language.
 
