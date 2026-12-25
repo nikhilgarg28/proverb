@@ -121,8 +121,8 @@ structure BSt where
   /-- inside a guard: what it may not change, as a local and a field path:
   the scrutinee place, and the arm's bindings whole (`ops.match.order`) -/
   guarded : Array (Nat × List String) := #[]
-  /-- the last call checked and the function it calls -/
-  lastCall : Option (Nat × FnSig) := none
+  /-- the calls checked and the functions they call, the last first -/
+  calls : List (Nat × FnSig) := []
   /-- each `unfold!` of the body, by its call and the function it calls,
   for the access rules once the call's types are known
   (`logic.unfold.lookup`) -/
@@ -769,7 +769,7 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
     -- `Self`, then the trait's parameters, `Rhs`
     if let some v := vs[i]? then let _ ← unify v t
     let _ ← unify (p.ty.subst vs) t
-  modify fun st => { st with lastCall := some (n, f), requirements := st.requirements.push (n, f, vs) }
+  modify fun st => { st with calls := (n, f) :: st.calls, requirements := st.requirements.push (n, f, vs) }
   return some (f.ret.subst vs)
 
 /-- Fresh variables for the generic parameters of a declaration. -/
@@ -2099,12 +2099,22 @@ partial def knownExactly : Ty → Bool
   | .array e _ | .slice e => knownExactly e
   | _ => false
 
+/-- An entry that an expression leaves in scope where it stands: the call
+that gives it, its declaration, and its type, none for a proof
+(`fn.contract.tail`). -/
+structure Passed where
+  call : Nat
+  file : Nat
+  entry : Nat
+  label : Option String := none
+  ty : Option Ty := none
+
 /-- The forms that are no operation, so a `let` with `#` has nothing to name
 there, whatever a call inside them gives (`fn.contract.explicit`,
 `values.place.fresh.known`). -/
 def noOperation : List String :=
   ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
-   "StructExpr", "Block", "IfExpr", "MatchExpr"]
+   "StructExpr"]
 
 mutual
 
@@ -2473,7 +2483,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if f.kind c != "CallExpr" && f.kind c != "MethodCall" then
       report "P0249" c
       return .error
-    if let some (m, sig) := (← get).lastCall then
+    if let some (m, sig) := (← get).calls.head? then
       if m == c then
         -- a trait member's body is its implementation's, chosen by the
         -- access rules (`logic.unfold.lookup`)
@@ -2598,7 +2608,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       exitEntries n gives
       return t
     let t ← withReader (fun cx : BCx => { cx with contractCall := some (parts[0]!, n) }) (expr parts[0]! exp)
-    if let some (c, s) := (← get).lastCall then
+    if let some (c, s) := (← get).calls.head? then
       if c == parts[0]! then contractArgs n c s
     return t
   | k =>
@@ -3406,9 +3416,13 @@ partial def givenEntries (s : FnSig) : B (Array Nat) := do
 `s`, or none where a name is missing, unknown or repeated, which is
 reported as `code`. -/
 partial def entryLabels (code : String) (list : Nat) (s : FnSig) : B (Array (Option Nat)) := do
-  let f ← file
   let df := (← read).w.files[s.file]!.src
-  let labels := (← givenEntries s).map fun e => (df.child e "Ident").map df.text
+  labelSlots code list ((← givenEntries s).map fun e => (df.child e "Ident").map df.text)
+
+/-- `entryLabels` for entries with these labels. -/
+partial def labelSlots (code : String) (list : Nat) (labels : Array (Option String)) :
+    B (Array (Option Nat)) := do
+  let f ← file
   let mut slots : Array (Option Nat) := labels.map fun _ => none
   for e in (f.nodes list).filter (f.kind · == "PermEntry") do
     let some lb := f.child e "Ident" | report code e; return #[]
@@ -3425,6 +3439,110 @@ partial def outermost (e : Nat) : B Nat := do
     if let some inner := (f.nodes e)[0]? then return ← outermost inner
   return e
 
+/-- The local declared inside the form `form` that the proof `p`, given by a
+call there, is about: the call's argument for a parameter that the proof
+mentions. -/
+partial def mentionsLocalOf (form : Nat) (p : Passed) : B Bool := do
+  let f ← file
+  let some (call, s) := (← get).calls.find? (·.1 == p.call) | return false
+  let names := (← read).w.files[s.file]!.names
+  let stop := (← read).w.files[s.file]!.src.elems[p.entry]!.next
+  let about := (List.range (stop - p.entry)).filterMap fun i =>
+    match names[p.entry + i]? with | some (.loc d _) => some d | _ => none
+  let receiver := if f.kind call == "MethodCall" then (f.nodes call).toList.take 1 else []
+  let arguments := receiver ++ ((f.child call "Args").map (fun a => (f.nodes a).toList)).getD []
+  for (param, argument) in s.params.toList.zip arguments do
+    if !about.contains param.decl then continue
+    let mut argument := argument
+    while ["RefExpr", "ParenExpr", "FieldExpr"].contains (f.kind argument) do
+      let some inner := (f.nodes argument)[0]? | break
+      argument := inner
+    if f.kind argument != "PathExpr" then continue
+    let some token := (segments f argument).1.back? | continue
+    if let .loc d _ ← nameOf token then
+      if form ≤ d && d < f.elems[form]!.next then return true
+  return false
+
+/-- What `e` leaves in scope where it stands: what a call gives, and what the
+last expression of a block, or of every branch, does (`fn.contract.tail`).
+Proofs and other entries leave the branches apart, each list where every
+branch that reaches its end gives the same one
+(`fn.contract.tail.branches`). A borrowed entry stays inside, and so does a
+proof about a local that ends there. -/
+partial def passedOn (e : Nat) : B (List Passed) := do
+  let f ← file
+  let e ← outermost e
+  let parts := f.nodes e
+  let leaving (last : Nat) : B (List Passed) := do
+    (← passedOn last).filterM fun p => do return p.ty.isSome || !(← mentionsLocalOf e p)
+  let branches ← match f.kind e with
+    | "Block" =>
+      let some last := parts.back? | return []
+      if f.kind last != "ExprStmt" then
+        return ← if (f.kind last).endsWith "Stmt" then pure [] else leaving last
+      if f.has last "Semi" then return []
+      let some last := (f.nodes last)[0]? | return []
+      return ← leaving last
+    | "UsingExpr" =>
+      let some body := parts.back? | return []
+      return ← leaving body
+    | "IfExpr" => pure (if parts.size == 3 then parts.toList.drop 1 else [])
+    | "MatchExpr" =>
+      pure (parts.toList.filterMap fun arm =>
+        if f.kind arm == "MatchArm" then (f.nodes arm).back? else none)
+    | _ =>
+      let some (_, s) := (← get).calls.find? (·.1 == e) | return []
+      if s.retMode != .val then return []
+      let df := (← read).w.files[s.file]!.src
+      let vs := (((← get).requirements.reverse.find? (·.1 == e)).map (·.2.2)).getD #[]
+      let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
+      let mut out := []
+      for entry in ← givenEntries s do
+        let label := (df.child entry "Ident").map df.text
+        if (proofAnnotation df entry).isSome then
+          out := out ++ [{ call := e, file := s.file, entry, label }]
+        else if let some t := (df.nodes entry).find? (fun c => isType (df.kind c)) then
+          let (m, t) := modeTy (← read).w sc t
+          if m == .val then
+            out := out ++ [{ call := e, file := s.file, entry, label, ty := some (t.subst vs) }]
+      return out
+  let mut lists := []
+  for b in branches do
+    let t := ((← get).exprs.reverse.find? (·.1 == b)).map (·.2)
+    let never ← match t with
+      | some t => pure ((← shallow t) == .never)
+      | none => pure false
+    if !never then lists := lists ++ [← passedOn b]
+  let first :: others := lists | return []
+  let mut kept := first
+  for other in others do
+    for proofs in [true, false] do
+      let ours := kept.filter (·.ty.isNone == proofs)
+      let theirs := other.filter (·.ty.isNone == proofs)
+      let same ← if ours.length != theirs.length then pure false else
+        (ours.zip theirs).allM fun (a, b) => do
+          match a.ty, b.ty with
+          | some s, some t => return (← resolvedType s) == (← resolvedType t)
+          | _, _ => return a.file == b.file && a.entry == b.entry
+      if !same then kept := kept.filter (·.ty.isNone != proofs)
+  return kept
+
+/-- `let y # (a, b) = form;` where `form` is a block or has branches: the
+names stand for the entries it leaves in scope. The name of a permission is
+left with no type. -/
+partial def passedNames (list form : Nat) : B Unit := do
+  let f ← file
+  let entries := (← passedOn form).toArray
+  let isName := fun c => ["Ident", "Underscore"].contains (f.kind c)
+  let names : Array (Option Nat) ← match f.child list "NamedPerms" with
+    | some named => pure ((← labelSlots "P0224" named (entries.map (·.label))).map
+        fun e => e.bind fun e => ((f.children e).filter isName)[1]?)
+    | none => pure (((f.children list).filter isName).map some)
+  if names.size > entries.size then report "P0201" list; return
+  for (entry, name) in entries.zip names do
+    if let some name := name then
+      if entry.ty.isNone && f.kind name == "Ident" then bindProof name
+
 /-- `let y # (a, b) = f(x);`: a name for each entry the outermost operation
 on the right gives, and no more (`fn.contract.explicit`), one for a `?`
 (`ops.try.fact`). The name of a permission is left with no type. -/
@@ -3432,7 +3550,10 @@ partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   let f ← file
   let call ← outermost init
   if noOperation.contains (f.kind call) then report "P0201" list; return
-  let some (m, s) := (← get).lastCall | return
+  if ["Block", "IfExpr", "MatchExpr", "UsingExpr"].contains (f.kind call) then
+    passedNames list call
+    return
+  let some (m, s) := (← get).calls.head? | return
   if m != call then return
   let df := (← read).w.files[s.file]!.src
   let entries ← givenEntries s
@@ -3589,7 +3710,7 @@ partial def tryExpr (n : Nat) (exp : Option Ty) : B Ty := do
   if let (some q, some key) := (f.child n "Question", w.lang.get? "try") then
     if let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "branch") then
       if let .adt k _ := w.fns[i]!.ret then record q (.adt k [out, res])
-      modify fun st => { st with lastCall := some (n, w.fns[i]!) }
+      modify fun st => { st with calls := (n, w.fns[i]!) :: st.calls }
   let dest ← match (← get).tryTargets with
     | d :: _ => pure d
     | [] => pure (← read).sig.ret
@@ -4358,7 +4479,7 @@ partial def illegalRuntimeCall (n : Nat) (s : FnSig) : B Bool := do
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
-  modify fun st => { st with lastCall := some (n, s) }
+  modify fun st => { st with calls := (n, s) :: st.calls }
   if ← illegalRuntimeCall n s then return .unknown
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
@@ -4932,7 +5053,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   let w := (← read).w
   let sig := w.fns[choice.1]!
   rememberCallMode n sig.retMode
-  modify fun st => { st with lastCall := some (n, sig) }
+  modify fun st => { st with calls := (n, sig) :: st.calls }
   let tok := (f.child n "Ident").getD n
   checkVisibility sig.vis sig.visFile tok
   if sig.receiver.isNone then
@@ -5015,7 +5136,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let (i,bound) := candidates[0]!
     let sig := w.fns[i]!
     rememberCallMode n sig.retMode
-    modify fun st => { st with lastCall := some (n, sig) }
+    modify fun st => { st with calls := (n, sig) :: st.calls }
     checkVisibility sig.vis sig.visFile tok
     if sig.receiver.isNone then
       unknownArgs n
