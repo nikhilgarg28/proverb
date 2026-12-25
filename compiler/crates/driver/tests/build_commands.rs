@@ -11488,6 +11488,26 @@ fn a_closure_that_asserts_borrows_abort() {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
+/// A call takes a free value for an entry of `needs`, and says that the only
+/// one is held when there is no other.
+#[test]
+fn a_call_finds_a_free_value_for_an_entry() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"free_entry\"\n");
+    let source = include_str!("../../elab/tests/free-entry.prvb");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    for body in ["let _held = &mut only; write();", "write_with(&mut only);"] {
+        let held = format!("{source}\nfn held() needs(only: &mut Book) {{ {body} }}\n");
+        w.write("src/main.prvb", &held);
+        let out = w.run(&["run"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains("P0307"), "{body}: {}", text(&out));
+    }
+}
+
 /// A slice is an address and a length, so a generic function that takes one
 /// by `&T` is not compiled through its shared body.
 #[test]
@@ -11510,6 +11530,21 @@ fn closures_borrow_slices_and_text() {
             );
         }
     }
+}
+
+/// A proof by cases in a closure of a run-time function, of a goal that
+/// holds a proof itself, as `s[j]` does.
+#[test]
+fn a_closure_proves_a_goal_about_an_element_by_cases() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_cases\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-cases.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
 /// The key of a `using` block, a number and a logical parameter in the type

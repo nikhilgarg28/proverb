@@ -56,4 +56,5 @@ import Proverb.CoreSpec.InstanceLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
 import Proverb.TermStore
+import Proverb.ProofLibrary
 import Proverb.CoreSpec.TermStore

@@ -6,7 +6,7 @@ use proverb_syntax::{Diagnostic, Kind, Node, Span};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Audience {
     Public,
     Descendants(ModuleId),
@@ -58,7 +58,7 @@ impl Audience {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Binding {
     def: Def,
     audience: Audience,
@@ -265,7 +265,7 @@ fn leaves<'s>(
 
 /// What the leaves binding one name in one namespace bind, by leaf, held
 /// inline when there is one, as there nearly always is.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 enum Bucket {
     #[default]
     Empty,
@@ -309,7 +309,7 @@ type Names = FastMap<String, [Bucket; 2]>;
 /// A glob import, `use a::b::*;`: always an error (`mod.use.glob`). It
 /// binds nothing; what its path names is kept so that the error can offer
 /// the named import of what the module uses from there.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Glob {
     pub(crate) file: FileId,
     pub(crate) module: ModuleId,
@@ -323,7 +323,7 @@ pub(crate) struct Glob {
     pub(crate) in_scope: bool,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportIndex {
     /// what each module's imports bind, by module
     scopes: Vec<Names>,
@@ -351,7 +351,7 @@ pub(crate) struct ImportIndex {
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
 /// ready to report.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ImportNote {
     pub(crate) file: FileId,
     /// the trait it imports, if it imports one: a method call through the

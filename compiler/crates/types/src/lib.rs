@@ -21,6 +21,7 @@ mod foreign;
 mod founded;
 mod growth;
 pub mod identity;
+mod image;
 pub mod items;
 pub mod keys;
 pub mod logical_access;
@@ -36,6 +37,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
+pub use image::LibrarySignatures;
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };

@@ -404,7 +404,7 @@ struct Kernel {
     checked_defs: HashMap<String, Arc<Definition>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
-    inductives: HashMap<String, Arc<inductive::Admitted>>,
+    inductives: Memo<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
@@ -457,6 +457,7 @@ impl Kernel {
         self.filled = Some(vec![]);
         self.read = Some(vec![]);
         self.definitions.mark();
+        self.inductives.mark();
         self.inductive_types.mark();
         self.primitive_types.mark();
         self.contexts.mark();
@@ -487,6 +488,7 @@ impl Kernel {
             }
         }
         self.definitions.back();
+        self.inductives.back();
         self.inductive_types.back();
         self.primitive_types.back();
         self.contexts.back();
@@ -516,9 +518,11 @@ impl Kernel {
             );
         }
         self.definitions.forget_past(nodes);
-        if let Some(name) = self.inductive_types.past(nodes).next() {
+        let types = self.inductive_types.past(nodes);
+        if let Some(name) = types.chain(self.inductives.past(nodes)).next() {
             panic!("the admitted inductive type {name} is not in the store the kernel works in");
         }
+        self.inductives.forget_past(nodes);
         self.inductive_types.forget_past(nodes);
         self.contextual.truncate(n);
         self.read_back.truncate(n);
@@ -1095,6 +1099,16 @@ impl Kernel {
         e
     }
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        self.whnf_until(context, e, |_, _| false)
+    }
+    /// [`Self::whnf`], but for a term on the way that `stop` holds of, which
+    /// is returned as it is.
+    fn whnf_until(
+        &mut self,
+        context: &mut Context,
+        e: Id,
+        stop: fn(&Self, Id) -> bool,
+    ) -> Result<Id> {
         // Under a `let`, a term that mentions a binder may reduce by
         // unfolding it.
         let scope = if self.is_contextual(e) || (context.lets > 0 && self.binders(e) > 0) {
@@ -1113,6 +1127,9 @@ impl Kernel {
         }
         let mut value = e;
         loop {
+            if stop(self, value) {
+                return Ok(value);
+            }
             let next = match self.node(value) {
                 Node::Let(..) => {
                     let (mut values, mut body) = (vec![], value);
@@ -1239,6 +1256,39 @@ impl Kernel {
                 None
             },
         )
+    }
+    /// The `t` of `Nat.succ t` and of `Nat.add t n` for a numeral `n`, as
+    /// written.
+    fn under_units(&self, e: Id) -> Option<Id> {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, _) = self.node(head) else {
+            return None;
+        };
+        match (name.as_str(), args.as_slice()) {
+            ("Nat.succ", &[t]) => Some(t),
+            ("Nat.add", &[t, n]) if matches!(self.node(n), Node::Nat(_)) => Some(t),
+            _ => None,
+        }
+    }
+    /// [`Self::whnf`] of `e`, which a numeral is added to. The length of a
+    /// list computes to `t + 1`, where `t` computes to `u + 1`, once for each
+    /// element. They are reduced from the last one out, so that each finds
+    /// the one under it reduced and the stack does not grow with their
+    /// number.
+    fn whnf_summand(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        let mut waiting = vec![];
+        let mut under = e;
+        while let sum = self.whnf_until(context, under, |k, t| k.under_units(t).is_some())?
+            && let Some(t) = self.under_units(sum)
+            && !self.sum_or_product_never_numeral(context, t)?
+        {
+            waiting.push(under);
+            under = t;
+        }
+        while let Some(e) = waiting.pop() {
+            self.whnf(context, e)?;
+        }
+        self.whnf(context, e)
     }
     /// Constructor view of a well-typed natural, including open successors.
     fn natural_constructor(
@@ -1399,7 +1449,7 @@ impl Kernel {
             && args.len() == 1
             && !self.sum_or_product_never_numeral(context, args[0])?
         {
-            let a = self.whnf(context, args[0])?;
+            let a = self.whnf_summand(context, args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.mk_nat(&*n + BigUint::one())));
             }
@@ -1429,10 +1479,12 @@ impl Kernel {
             // Both rules recurse on the second operand, so the first is
             // reduced only to compute two numerals: when the second is
             // stuck, nothing applies, whatever the first is.
-            let a = if matches!(self.node(b), Node::Nat(_)) {
-                self.whnf(context, args[0])?
-            } else {
+            let a = if !matches!(self.node(b), Node::Nat(_)) {
                 args[0]
+            } else if name == "Nat.add" {
+                self.whnf_summand(context, args[0])?
+            } else {
+                self.whnf(context, args[0])?
             };
             if let (Node::Nat(a), Node::Nat(b)) = (self.node(a), self.node(b)) {
                 let (a, b): (&BigUint, &BigUint) = (&a, &b);
@@ -2325,6 +2377,13 @@ impl NotAdmitted<'_> {
     }
 }
 
+/// Every declaration of an environment ([`CheckedLogicEnv::declarations`]).
+pub struct Declarations<'a> {
+    pub inductives: &'a [Inductive],
+    pub definitions: &'a [Arc<Definition>],
+    pub reserved: &'a [String],
+}
+
 /// A definition an environment checked, with the exact definitions and
 /// inductive declarations it names ([`CheckedLogicEnv::certified`]). Only
 /// the kernel makes one, so a copy of that environment on another thread can
@@ -2533,7 +2592,7 @@ impl CheckedLogicEnv {
     /// Whether this environment was made in `st` or a store it extends,
     /// after exactly these inductive types and reserved names. A checker
     /// can then start from its definitions ([`Self::revise`]).
-    pub(crate) fn declared_after<'a>(
+    pub fn declared_after<'a>(
         &self,
         st: &Store,
         inductives: impl Iterator<Item = &'a Inductive>,
@@ -2685,12 +2744,21 @@ impl CheckedLogicEnv {
             before_trial: None,
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted,
-    /// which its `after` then says. An error leaves the environment not to
-    /// be used again.
-    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted. Its
+    /// `after` says which admitted definition is the last that it rests on. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
         self.own();
-        inductive.after = self.definitions.last().map(|d| d.name.clone());
+        let follows = match &inductive.after {
+            Some(d) => self.kernel.is_definition(d),
+            None => !self.kernel.rests_on_definition(&inductive),
+        };
+        if !follows {
+            return Err(format!(
+                "{} does not say which definition it follows",
+                inductive.name
+            ));
+        }
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
@@ -2867,6 +2935,16 @@ impl CheckedLogicEnv {
         self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
+    }
+    /// What is admitted here, for the comparison with Lean's kernel: the
+    /// inductive declarations and the definitions, each in order and with its
+    /// proof, and the reserved names.
+    pub fn declarations(&self) -> Declarations<'_> {
+        Declarations {
+            inductives: &self.inductives,
+            definitions: &self.definitions,
+            reserved: &self.reserved,
+        }
     }
     /// Whether `ty`, a closed type, is a proposition: a proof of it is
     /// never unfolded.
@@ -4407,6 +4485,33 @@ mod let_tests {
         assert!(env.check(wrong, c("Nat")).is_err());
     }
 
+    /// A count that computes to `t + 1`, where `t` computes to `u + 1` and so
+    /// on, as the length of a list does, takes no stack for each unit.
+    #[test]
+    fn a_long_count_takes_no_stack_for_each_unit() {
+        let units = BigUint::from(20_000u32);
+        for add in [false, true] {
+            let mut k = Kernel::default();
+            let (nat, zero) = (k.constant("Nat"), k.mk_nat(BigUint::zero()));
+            let (one, all) = (k.mk_nat(BigUint::one()), k.mk_nat(units.clone()));
+            let rest = k.intern(Node::Bound(0));
+            let step = if add {
+                let f = k.constant("Nat.add");
+                k.apps(f, &[rest, one])
+            } else {
+                let f = k.constant("Nat.succ");
+                k.app(f, rest)
+            };
+            let step = k.intern(Node::Lam(nat, step));
+            let step = k.intern(Node::Lam(nat, step));
+            let motive = k.intern(Node::Lam(nat, nat));
+            let count = k.mk_constant("Nat.rec", &[1]);
+            let count = k.apps(count, &[motive, zero, step, all]);
+            let value = k.whnf(&mut Context::default(), count).unwrap();
+            assert!(matches!(k.node(value), Node::Nat(n) if *n.value == units));
+        }
+    }
+
     /// A chain of lets, each bound once, checks in time linear in its
     /// length: each value is checked where it is bound, not again in the
     /// body.
@@ -4550,13 +4655,14 @@ mod take_tests {
         let marker = Inductive {
             name: name.clone(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: "Marker.mk".into(),
                 r#type: Term::Constant {
                     name: name.clone(),
                     levels: vec![],
-                },
+                }
+                .into(),
             }],
             after: None,
         };
@@ -4595,13 +4701,14 @@ mod take_tests {
         let shown = Inductive {
             name: "Shown".into(),
             params: 0,
-            r#type: Term::Sort { level: 0 },
+            r#type: Term::Sort { level: 0 }.into(),
             ctors: vec![Ctor {
                 name: "Shown.Arm".into(),
                 r#type: Term::Pi {
                     domain: Box::new(constant("claim")),
                     body: Box::new(constant("Shown")),
-                },
+                }
+                .into(),
             }],
             after: Some("claim".into()),
         };
@@ -4872,13 +4979,14 @@ mod store_tests {
         Inductive {
             name: "Boxed".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: "Boxed.mk".into(),
                 r#type: Term::Pi {
                     domain: Box::new(apply(constant("Eq", &[1]), two)),
                     body: Box::new(constant("Boxed", &[])),
-                },
+                }
+                .into(),
             }],
             after: Some("n".into()),
         }
@@ -5117,6 +5225,35 @@ mod store_tests {
         });
         let mut other = Store::over_sealed(lib);
         let (t, ty) = mod_is(1, 2, 1);
+        let _ = env.with_store(&mut other, |e| e.check(t, ty));
+    }
+
+    /// The same for an inductive type, also where its own type, `Type`, is
+    /// in what the stores share: its constructors' types are not.
+    #[test]
+    #[should_panic(expected = "Two is not in the store the kernel works in")]
+    fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
+        let holder = |name: &str, field: Term| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: pis(vec![field], constant(name, &[])).into(),
+            }],
+            after: None,
+        };
+        let mut lib = Store::new();
+        let one = [holder("One", constant("Nat", &[]))];
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut lib, &one, vec![]).unwrap();
+        let lib = Arc::new(lib);
+        let mut here = Store::over_sealed(lib.clone());
+        let two = [constant("Nat", &[]), numeral(2), numeral(2)];
+        let is_two = apply(constant("Eq", &[1]), two);
+        env.with_store(&mut here, |e| e.admit_inductive(holder("Two", is_two)))
+            .unwrap();
+        let mut other = Store::over_sealed(lib);
+        let (t, ty) = (numeral(1), constant("Nat", &[]));
         let _ = env.with_store(&mut other, |e| e.check(t, ty));
     }
 }
