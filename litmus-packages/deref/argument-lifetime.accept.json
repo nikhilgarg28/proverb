@@ -1,0 +1,13 @@
+{
+  "question": "Is a `Ref` lent as it is to a function that is generic in its lifetime?",
+  "spec": [
+    "ops.deref.argument"
+  ],
+  "rfc": "0148",
+  "issue": "issues/deref.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref, RefMut};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn of_ref<k: Lifetime>(p: &Ref<k, Point>) -> u32 { 2 }\nfn read<j: Lifetime>(r: Ref<j, Point>) -> u32 { of_ref(&r) }\nfn main() {}\n"
+  }
+}
