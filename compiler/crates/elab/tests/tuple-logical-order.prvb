@@ -1,0 +1,52 @@
+use std::logical::TotalOrder;
+
+logic fn cases<A: TotalOrder + Copy>(a: A, b: A) -> @(A::le(a, b) || !A::le(a, b)) {
+    A::le_decidable(a, b)
+}
+
+logic fn pair<A: TotalOrder + Copy, B: TotalOrder + Copy>(a: (A, B), b: (A, B)) -> @(
+    <(A, B) as TotalOrder>::le(a, b) || <(A, B) as TotalOrder>::le(b, a)
+) {
+    <(A, B) as TotalOrder>::le_total(a, b)
+}
+
+logic fn chain(
+    a: (Nat, bool, Int),
+    b: (Nat, bool, Int),
+    c: (Nat, bool, Int),
+    ab: @(<(Nat, bool, Int) as TotalOrder>::le(a, b)),
+    bc: @(<(Nat, bool, Int) as TotalOrder>::le(b, c)),
+) -> @(<(Nat, bool, Int) as TotalOrder>::le(a, c)) {
+    <(Nat, bool, Int) as TotalOrder>::le_trans(a, b, c, ab, bc)
+}
+
+logic fn wide(t: (Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat)) -> @(
+    <(Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat) as TotalOrder>::le(t, t)
+) {
+    <(Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat, Nat) as TotalOrder>::le_refl(t)
+}
+
+logic fn earlier() -> @(<(Nat, Nat) as TotalOrder>::le((1, 9), (2, 0))) {
+    let p: @(1 <= 2 && (2 <= 1 ==> 9 <= 0)) = _;
+    p
+}
+
+logic fn tie() -> @(<(Nat, Nat) as TotalOrder>::le((1, 1), (1, 2))) {
+    let p: @(1 <= 1 && (1 <= 1 ==> 1 <= 2)) = _;
+    p
+}
+
+logic fn later() -> @(!<(Nat, Nat) as TotalOrder>::le((2, 0), (1, 9))) {
+    let p: @(!(2 <= 1 && (1 <= 2 ==> 0 <= 9))) = _;
+    p
+}
+
+logic fn reverse_tie() -> @(!<(Nat, Nat) as TotalOrder>::le((1, 2), (1, 1))) {
+    let p: @(!(1 <= 1 && (1 <= 1 ==> 2 <= 1))) =
+        |_h| {
+            let f: @(1 <= 1 ==> 2 <= 1) = _;
+            let no: @(!(2 <= 1)) = _;
+            no(f(_))
+        };
+    p
+}

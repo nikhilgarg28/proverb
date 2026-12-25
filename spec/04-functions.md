@@ -125,6 +125,14 @@ each permission is found by exact type, with each named result
 gives for it. An explicit proof is attached to the returned expression
 with `#`.
 
+r[fn.contract.release]
+At an accessor return, a proof entry written as a closure binds one
+snapshot per mutable result, in result order. Each parameter has type
+`Snap<T>` for the corresponding `&mut T`. Shared results add no binder.
+The proof is applied to the arbitrary snapshots used to restore those
+places and checked against the guarantee at release. These names are
+local to the proof. They cannot be used by runtime code.
+
 r[fn.contract.final]
 In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`
 has when the function returns, and `x` alone names its value at entry.
@@ -183,7 +191,8 @@ The place an accessor yields must come from its caller. The result
 expression of an accessor body must be rooted in one of:
 
 - a parameter taken by `&` or `&mut`, or a part of one;
-- a constant, or a string or byte literal;
+- a constant, a static ([static.read](03-values-and-places.md)), or a string
+  or byte literal;
 - an alias of a place so rooted ([values.alias.result](03-values-and-places.md));
 - the place yielded by another accessor call whose borrowed arguments are
   themselves so rooted;

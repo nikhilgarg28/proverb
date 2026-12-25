@@ -51,7 +51,11 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
+  | .array t (some size) => do
+    let len : Pattern := match size with
+      | .lit n => .node s!"length:{n}" []
+      | .param i => .variable i
+    return .node "array" [← headPattern w t, len]
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
@@ -72,10 +76,26 @@ partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
 
-def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
-  match headPattern w head, headPattern w actual with
+partial def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
+  -- Qualified calls group the receiver and ordinary arguments into a
+  -- tuple. Keep nominal model identity when comparing these heads too.
+  let pattern := fun (t : Ty) => match t with
+    | .tuple parts => (parts.mapM (headPattern w)).map (.node "tuple")
+    | _ => headPattern w t
+  match pattern head, pattern actual with
   | some h, some a => overlap [h] [rigidReceiver a]
-  | _, _ => true
+  | _, _ =>
+    -- A projection can hide one component without hiding the outer
+    -- tuple or its arity. Keep the full overlap check above whenever
+    -- possible so repeated parameters still share one substitution.
+    match head, actual with
+    | .tuple hs, .tuple ts =>
+      hs.length == ts.length && (hs.zip ts).all fun (h,t) => receiverMayMatch w h t
+    | _, .tuple _ =>
+      match headPattern w head with
+      | some (.node _ _) => false
+      | _ => true
+    | _, _ => true
 
 structure ImplHead where
   file : Nat

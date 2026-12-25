@@ -355,7 +355,7 @@ impl<'p> Environment<'p> {
                 });
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.normalize(scope, u)?)),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.normalize(scope, u)?), *n),
+            Ty::Array(u, n) => Ty::Array(Box::new(self.normalize(scope, u)?), n.clone()),
             Ty::Slice(u) => Ty::Slice(Box::new(self.normalize(scope, u)?)),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter()

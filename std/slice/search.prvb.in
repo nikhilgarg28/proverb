@@ -1,0 +1,174 @@
+fn view(v: &[u32], n: usize, a: u32, b: u32, c: u32) -> bool {
+    if v.len() != n {
+        return false;
+    }
+    if 0 < v.len() {
+        if v[0] != a {
+            return false;
+        }
+    }
+    if 1 < v.len() {
+        if v[1] != b {
+            return false;
+        }
+    }
+    if 2 < v.len() {
+        if v[2] != c {
+            return false;
+        }
+    }
+    true
+}
+
+fn lookup(n: usize, key: u32, expected: bool, index: usize) -> bool {
+    let data = [11u32, 22u32, 11u32];
+    if n > 3 {
+        return false;
+    }
+    let s = &data[..n];
+    let (found, i) = contains(&s, &key);
+    if found {
+        if s[i] != key {
+            return false;
+        }
+    }
+    found == expected && i == index && position(&s, &key) == index
+}
+
+fn prefix(
+    n: usize,
+    lo: usize,
+    hi: usize,
+    expected: bool,
+    count: usize,
+    size: usize,
+    a: u32,
+    b: u32,
+    c: u32,
+) -> bool {
+    let data = [11u32, 22u32, 11u32, 33u32];
+    if n > 3 {
+        return false;
+    }
+    if lo > hi {
+        return false;
+    }
+    if hi > 4 {
+        return false;
+    }
+    let s = &data[..n];
+    let p = &data[lo..hi];
+    let (ok, i) = starts_with(&s, &p);
+    let trimmed = &trim_prefix(&s, &p, i);
+    if ok {
+        let stripped = &strip_prefix(&s, &p, i);
+        if !view(&stripped, size, a, b, c) {
+            return false;
+        }
+    }
+    ok == expected && i == count && view(&trimmed, size, a, b, c)
+}
+
+fn suffix(
+    n: usize,
+    lo: usize,
+    hi: usize,
+    expected: bool,
+    offset: usize,
+    count: usize,
+    size: usize,
+    a: u32,
+    b: u32,
+    c: u32,
+) -> bool {
+    let data = [11u32, 22u32, 11u32, 33u32];
+    if n > 3 {
+        return false;
+    }
+    if lo > hi {
+        return false;
+    }
+    if hi > 4 {
+        return false;
+    }
+    let s = &data[..n];
+    let p = &data[lo..hi];
+    check_suffix(&s, &p, expected, offset, count, size, a, b, c)
+}
+
+fn check_suffix(
+    s: &[u32],
+    p: &[u32],
+    expected: bool,
+    offset: usize,
+    count: usize,
+    size: usize,
+    a: u32,
+    b: u32,
+    c: u32,
+) -> bool {
+    let (ok, start, i) = ends_with(&s, &p);
+    let trimmed = &trim_suffix(&s, &p, start, i);
+    if ok {
+        let _end: @(start + p.len() === s.len()) = _;
+        let stripped = &strip_suffix(&s, &p, start, i);
+        if !view(&stripped, size, a, b, c) {
+            return false;
+        }
+    }
+    ok == expected && start == offset && i == count && view(&trimmed, size, a, b, c)
+}
+
+fn middle(
+    lo: usize,
+    hi: usize,
+    l: usize,
+    r: usize,
+    expected: bool,
+    size: usize,
+    a: u32,
+    b: u32,
+    c: u32,
+) -> bool {
+    let data = [11u32, 22u32, 11u32];
+    if lo > hi {
+        return false;
+    }
+    if hi > 3 {
+        return false;
+    }
+    if l > r {
+        return false;
+    }
+    if r > 3 {
+        return false;
+    }
+    let s = &data[..];
+    let p = &data[lo..hi];
+    let q = &data[l..r];
+    check_middle(&s, &p, &q, expected, size, a, b, c)
+}
+
+fn check_middle(
+    s: &[u32],
+    p: &[u32],
+    q: &[u32],
+    expected: bool,
+    size: usize,
+    a: u32,
+    b: u32,
+    c: u32,
+) -> bool {
+    let (left, i) = starts_with(&s, &p);
+    let (right, start, k) = ends_with(&s, &q);
+    if left {
+        if right {
+            if i <= start {
+                let _end: @(start + q.len() === s.len()) = _;
+                let v = &strip_circumfix(&s, &p, &q, i, start, k);
+                return expected && view(&v, size, a, b, c);
+            }
+        }
+    }
+    !expected
+}
