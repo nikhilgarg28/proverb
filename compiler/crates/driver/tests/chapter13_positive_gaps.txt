@@ -62,6 +62,8 @@ ops-for/for-range-fact.accept.prvb P0312
 ops-int/left-shift-overflow.accept.prvb P0312
 ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
+ops-union/union-read-in-place.accept.prvb P0312
+ops-union/union-written-in-place.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0201
 ops-using/using-block-value.accept.prvb P0203
 ops-using/using-early-return.accept.prvb P0300
