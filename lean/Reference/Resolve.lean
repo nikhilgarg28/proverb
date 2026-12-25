@@ -294,11 +294,18 @@ def package (w : World) (name : String) : Option Nat :=
   else if name == "foundation" && w.foundation.isSome then w.foundation
   else (List.range w.pkgs.size).find? (fun i => w.pkgs[i]!.name == name)
 
-/-- Whether a declaration can be seen from a file (`mod.vis`). -/
+/-- Whether the module `m` is below the module `above`. -/
+def below (w : World) (m above : Nat) : Bool :=
+  let a := w.modules[above]!
+  let b := w.modules[m]!
+  a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
+
+/-- Whether a declaration can be seen from a file (`mod.vis`). A private one
+is seen in the modules below its own too (`mod.vis.default`). -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
-  | .file => it.file == file
+  | .file => it.file == file || w.below fm it.module
   | .modl => it.module == fm
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
@@ -369,34 +376,61 @@ def packagePath (w : World) (fi : Nat) (words : List String) : Option Def := do
   let pi ← w.package first
   w.follow fi (.module w.roots[pi]!) words.tail
 
+/-- The module that directly holds `m`, where one does. -/
+def parentModule (w : World) (m : Nat) : Option Nat :=
+  (List.range w.modules.size).find? fun p => w.modules[p]!.children.any (·.2 == m)
+
+/-- What the leading words `self`, `super` and `crate` of a path in the
+module `m` name, and the words after them. -/
+def anchored (w : World) (m : Nat) : List String → Option (Nat × List String)
+  | "self" :: rest => some (m, rest)
+  | "crate" :: rest => some (w.roots[w.modules[m]!.pkg]!, rest)
+  | words@("super" :: _) => climb m words
+  | _ => none
+where
+  climb (m : Nat) : List String → Option (Nat × List String)
+    | "super" :: rest => do climb (← w.parentModule m) rest
+    | rest => some (m, rest)
+
+/-- The tokens of an import list: the grammar groups each entry in a
+`UseTree` of its own. -/
+def importEntries (f : SFile) (list : Nat) : Array Nat :=
+  (f.children list).flatMap fun t =>
+    if f.kind t == "UseTree" then f.children t else #[t]
+
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
   let f := wf.src
   let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
-    let ts := f.children n
+    let tree := (f.child n "UseTree").getD n
     let mut source := []
     let mut alias := none
     let mut afterAs := false
-    for t in ts do
+    for t in f.children tree do
       if f.kind t == "As" then afterAs := true
-      if f.kind t == "Ident" then
+      if ["Ident", "SelfLower"].contains (f.kind t) then
         if afterAs then alias := some (f.text t) else source := source ++ [f.text t]
-    if let some l := f.child n "ImportList" then
-      let es := f.children l
+    let target := fun (path : List String) => match w.anchored wf.module path with
+      | some (m, rest) => w.follow fi (.module m) rest
+      | none => w.packagePath fi path
+    if let some l := f.child tree "ImportList" then
+      let es := importEntries f l
       let mut i := 0
       while i < es.size do
         let t := es[i]!
         i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut dest := f.text t
+        -- `self` is the module before the list, under that module's name
+        let own := f.kind t == "SelfLower"
+        if f.kind t != "Ident" && !own then continue
+        let mut dest := if own then source.getLast?.getD "" else f.text t
         if i + 1 < es.size && f.kind es[i]! == "As" then
           dest := f.text es[i+1]!
           i := i + 2
-        if dest == name then return w.packagePath fi (source ++ [f.text t])
+        if dest == name then return target (if own then source else source ++ [f.text t])
       return none
-    else if alias.getD (source.getLast?.getD "") == name then return w.packagePath fi source
+    else if alias.getD (source.getLast?.getD "") == name then return target source
     else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
@@ -700,6 +734,11 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   let c ← read
   let here := c.w.files[c.fi]!.module
   if let some d ← inModule here name ty then return some d
+  -- a child module is a declaration of the module, in the namespace of types
+  -- alone: a function of the same name does not hide it (`mod.names.module`)
+  if ty then
+    if let some (_, m) := c.w.modules[here]!.children.find? (·.1 == name) then
+      return some (.module m)
   if !quiet then
     if let some i ← hidden here name ty then
       report "P0102" tok
@@ -1227,7 +1266,7 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   if let some t := note then
     let hasBody := f.has n "Block"
     let invalid := match origin with
-      | .source => if hasBody then standard || c.inHeader else !standard
+      | .source => if hasBody then c.inHeader else !standard
       | .header => hasBody || f.has n "Logic"
       | .localHeader => hasBody || f.has n "Logic" || !standard
     if invalid ||
@@ -1368,7 +1407,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             let item := c.w.items[i]!
             let file := c.w.files[item.file]!
             if some file.pkg == c.w.std &&
-                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"].contains ((file.src.langAttr item.node).getD "") then
+                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].contains ((file.src.langAttr item.node).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
@@ -1773,8 +1812,11 @@ def imports : M Unit := do
     if segs.isEmpty then continue
     let mut mod := c.w.files[c.fi]!.module
     if f.kind segs[0]! != "SelfLower" then
-      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-      mod := c.w.roots[pkg]!
+      match c.w.anchored mod [f.text segs[0]!] with
+      | some (m, _) => mod := m
+      | none =>
+        let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+        mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1784,6 +1826,12 @@ def imports : M Unit := do
     for k in [1:count] do
       let t := segs[k]!
       if !ok then continue
+      -- only `super` repeats: `super::super::name`
+      if f.text t == "super" && f.text segs[k-1]! == "super" then
+        match c.w.parentModule mod with
+        | some m => mod := m; use t (.module m)
+        | none => report "P0103" t; ok := false
+        continue
       match c.w.modules[mod]!.children.find? (·.1 == f.text t) with
       | some (_, m) => mod := m; use t (.module m)
       | none => report "P0103" t; ok := false
@@ -1794,19 +1842,20 @@ def imports : M Unit := do
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
     | some l =>
-      -- Module imports group each list entry in its own UseTree.
-      let ts := (f.children l).flatMap fun t =>
-        if f.kind t == "UseTree" then f.children t else #[t]
+      let ts := World.importEntries f l
       let mut i := 0
       while i < ts.size do
         let t := ts[i]!
         i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut target := t
+        -- `self` is the module before the list, under that module's name
+        let own := f.kind t == "SelfLower"
+        if f.kind t != "Ident" && !own then continue
+        let mut target := if own then segs.back! else t
         if i + 1 < ts.size && f.kind ts[i]! == "As" then
           target := ts[i+1]!
           i := i + 2
-        for d in (← importTargets mod t) do bring target d
+        if own then bring target (.module mod)
+        else for d in (← importTargets mod t) do bring target d
 
 /-! ## The rules about packages and modules -/
 

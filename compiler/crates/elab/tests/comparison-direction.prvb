@@ -1,0 +1,26 @@
+use std::logical::{ModelOf, TotalOrder};
+use std::cmp::Ordering;
+
+fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
+    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+{
+    match x.cmp(&y) {
+        Ordering::Less => true,
+        Ordering::Equal => true,
+        Ordering::Greater => false,
+    }
+}
+
+fn strict<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
+    gives(
+        @(r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
+        @(r ==> !<ModelOf<T> as TotalOrder>::le(y, x)),
+        @(r ==> !(x == y)),
+    )
+{
+    match x.cmp(&y) {
+        Ordering::Less => true,
+        Ordering::Equal => false,
+        Ordering::Greater => false,
+    }
+}

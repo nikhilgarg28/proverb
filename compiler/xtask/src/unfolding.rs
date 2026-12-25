@@ -26,6 +26,8 @@ pub fn compare(root: &Path) -> bool {
         None,
         Some(Constructor::Declaration(7)),
         Some(Constructor::Declaration(8)),
+        Some(Constructor::StructuralModel(7)),
+        Some(Constructor::StructuralModel(8)),
         Some(Constructor::Integer(proverb_types::IntTy::Usize)),
         Some(Constructor::Float(32)),
         Some(Constructor::Tuple(0)),
@@ -34,6 +36,7 @@ pub fn compare(root: &Path) -> bool {
     let receiver = |r: Option<Constructor>| match r {
         None => serde_json::Value::Null,
         Some(Constructor::Declaration(id)) => json!({"declaration":{"id":id}}),
+        Some(Constructor::StructuralModel(id)) => json!({"structuralModel":{"id":id}}),
         Some(Constructor::Tuple(arity)) => json!({"tuple":{"arity":arity}}),
         // The reference needs only distinct identities within this sample.
         Some(primitive) => {

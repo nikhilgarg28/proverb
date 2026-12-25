@@ -113,28 +113,31 @@ structure Frame where
   names : List (String × Binding) := []
   /-- The type arguments of the function running. -/
   types : List (String × Kernel.Ty) := []
+  /-- Its logical arguments. Only an array's length is read from them. -/
+  indices : List (String × KTm) := []
   /-- The type parameters they stand for, and the evidence for each one's
   bounds at its argument (`core.check.evidence`): what an associated type
   of one is, and which implementation a member call runs. -/
   params : List Kernel.TyParam := []
   evidence : List (String × List Kernel.Ev) := []
 
-/-- A type as it is at run time: its type parameters replaced by the
-frame's arguments and its associated types normalized, by the evidence the
+/-- A type as it is at run time: its type and length parameters replaced
+by the frame's arguments and its associated types normalized, by the evidence the
 frame carries (`core.check.evidence`). -/
 def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
-  normTy P (P.substTyEv fr.types [] fr.evidence fr.params T)
+  normTy P (P.substTyEv fr.types fr.indices fr.evidence fr.params T)
 
 /-- Evidence as it is at run time: the frame's type parameters replaced,
 each bound of one becoming the frame's evidence for it. -/
 def closeEv (P : Kernel.Program) (fr : Frame) (e : Kernel.Ev) : Kernel.Ev :=
-  (P.substEv fr.types [] fr.evidence fr.params e).getD e
+  (P.substEv fr.types fr.indices fr.evidence fr.params e).getD e
 
-/-- The frame a function runs in at type arguments and the evidence for
-its bounds there. -/
-def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev) : Frame :=
+/-- The frame a function runs in at type and logical arguments and the
+evidence for its bounds there. -/
+def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev)
+    (indices : List KTm := []) : Frame :=
   { types := (sig.typeParams.map TyParam.name).zip types, params := sig.typeParams,
-    evidence := evidenceFor sig.typeParams evs }
+    evidence := evidenceFor sig.typeParams evs, indices := (sig.generic.map Prod.fst).zip indices }
 
 /-- The type parameters a trait value's binders stand for once opened at
 `names`, with their bounds (`core.any.dyn`). -/
@@ -378,31 +381,32 @@ def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
   | some s => if s.erased then none else some s
   | none => none
 
-/-- The function, type arguments and evidence for its bounds a call P
+/-- The function, type arguments, evidence for its bounds a call P
 target names in a frame; none for an erased function. A member call runs
 the implementation its receiver's evidence names (`core.check.evidence`):
 nothing is selected at run time. -/
 def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
-    M (Option (String × List Kernel.Ty × List Kernel.Ev)) := do
+    M (Option (String × List Kernel.Ty × List Kernel.Ev × List KTm)) := do
   let types := f.types.map (close P fr)
   let evs := f.evidence.map (closeEv P fr)
+  let indices := f.indices.map (KTm.subst fr.indices)
   match f.callee with
-  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types, evs))
-  | .member I args m _ =>
+  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types, evs, indices))
+  | .member I args m at_ =>
     match args.map (close P fr), evs with
     | recv :: rest, e :: _ =>
       -- The implementation's function takes its parameters first, and the
       -- evidence for its bounds; a member it names no function for is the
       -- trait's default, which takes the receiver and the trait's
       -- arguments first, `Self: I` by `e` (`core.check.trait`).
-      let .impl name ps _ reqs := e | stuck "a member call P whose receiver's evidence names no implementation"
+      let .impl name ps own reqs := e | stuck "a member call P whose receiver's evidence names no implementation"
       let some i := P.implNamed name | stuck s!"no implementation {name}"
       let some t := P.traits.find? (·.name == I) | stuck s!"no trait {I}"
       match i.members.lookup m with
-      | some g => pure ((runtimeSig P g).map fun _ => (g, ps.map (normTy P) ++ types, reqs ++ t.ownEv m evs))
+      | some g => pure ((runtimeSig P g).map fun _ => (g, ps.map (normTy P) ++ types, reqs ++ t.ownEv m evs, own ++ indices))
       | none =>
         let some g := t.defaults.lookup m | stuck "a member its implementation does not name"
-        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs))
+        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs, at_.map (KTm.subst fr.indices) ++ indices))
     | [], _ => stuck "a member call P with no receiver"
     | _, [] => stuck "a member call P without its receiver's evidence"
 
@@ -651,9 +655,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     pure (.retPlaces [.at l T none])
   | _, _ => stuck "a memory operation with the wrong arguments"
 
-/-- Run a function at type arguments with its parameters bound. -/
+/-- Run a function at type and logical arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (evs : List Kernel.Ev)
-    (args : List Binding) : M Flow := do
+    (args : List Binding) (indices : List KTm := []) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
   -- `drop<T>` (`core.ctx.drop`) ends a whole value.
@@ -669,10 +673,10 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
     if let some cs ← environment g (← args.mapM (read P)) then return .ret cs
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
-    let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
+    let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id id)
     return .ret (← prim i R ins (← args.mapM (read P)))
   let some body := P.bodyOf g | stuck s!"{g} has no body to run"
-  let fr : Frame := { frameAt sig types evs with names := (sig.params.map Prod.fst).zip args }
+  let fr : Frame := { frameAt sig types evs indices with names := (sig.params.map Prod.fst).zip args }
   exec P fr body
 
 
@@ -680,13 +684,13 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
 `none` for a call P of an erased function. -/
 partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : List (Arg KTm KTy)) :
     M (Option Flow) := do
-  let some (g, types, evs) ← resolve P fr f | pure none
+  let some (g, types, evs, indices) ← resolve P fr f | pure none
   let some sig := runtimeSig P g | pure none
-  let callee := frameAt sig types evs
+  let callee := frameAt sig types evs indices
   let params := sig.params.map fun p => close P callee p.2.2
   if params.length != args.length then stuck "a call P with the wrong number of arguments"
   let bs ← (params.zip args).mapM fun (T, a) => bindArg P fr T a
-  return some (← callFn P g types evs bs)
+  return some (← callFn P g types evs bs indices)
 
 partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
   | .term _ => pure []
@@ -775,10 +779,10 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
   | .enter v f x _ _ s => do
-    let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
+    let some (g, types, evs, indices) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
     let .owned T := sig.ret | stuck "enter returns no value"
-    let T := close P (frameAt sig types evs) T
+    let T := close P (frameAt sig types evs indices) T
     let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
     exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
