@@ -6406,7 +6406,8 @@ mod comparison_tests {
                     r#type: Term::Pi {
                         domain: sort(),
                         body: sort(),
-                    },
+                    }
+                    .into(),
                     value: Term::Lam {
                         domain: sort(),
                         body: Box::new(Term::Bound { index: 0 }),
@@ -6760,7 +6761,8 @@ mod comparison_tests {
                 r#type: Term::Pi {
                     domain: sort(),
                     body: sort(),
-                },
+                }
+                .into(),
                 value: Term::Lam {
                     domain: sort(),
                     body: Box::new(Term::Bound { index: 0 }),
