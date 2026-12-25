@@ -17,3 +17,25 @@ fail-fast = false
 final-status-level = "slow"
 # CI logs show only failures and slow tests.
 status-level = "fail"
+
+# These tests check a whole library outside the shared host cache (a
+# different target, a custom std, or a proof replay). Four simultaneous
+# builds can exhaust the runner before it reports a single assertion.
+# Reserve the CI test slots for each cold build. Keep ordinary clients
+# parallel and run the same corpus, including the separate replay jobs.
+[[profile.ci.overrides]]
+filter = '''
+    (package(proverb-driver) & (
+        test(=a_standard_library_directory_replaces_the_built_in_one)
+        | test(=chapter13_uses_the_selected_library_from_resolution_through_execution)
+        | test(=selected_target_reaches_source_checks_and_emitted_artifacts)
+        | test(=cfg_platform_facts_are_declared_and_follow_selected_layout)
+        | test(=chapter13_pointer_width_proofs_are_target_independent)
+    ))
+    | (package(proverb-sysroot) & test(a_stored_library_reads_back))
+    | (package(proverb-elab) & (
+        binary(=std_library) | binary(=std_coverage) | binary(=accessor_holds)
+        | test(detached_place_laws) | test(the_library_view_extended_is_the_whole_view)
+    ))
+'''
+threads-required = "num-test-threads"

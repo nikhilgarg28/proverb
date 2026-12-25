@@ -1,0 +1,17 @@
+//~ question: Is every part of a `&&` fact known, however many there are?
+//~ spec: logic.hole.fact
+
+logic fn first(a: Prop, b: Prop, c: Prop, d: Prop, e: Prop, f: Prop, h: @(a && b && c && d && e && f)) -> @(a) {
+    _
+}
+
+logic fn second(a: Prop, b: Prop, c: Prop, d: Prop, e: Prop, f: Prop, h: @(a && b && c && d && e && f)) -> @(b) {
+    _
+}
+
+// The parts may be grouped in any way.
+logic fn innermost(a: Prop, b: Prop, c: Prop, d: Prop, e: Prop, f: Prop, h: @(a && (b && (c && (d && (e && f)))))) -> @(f) {
+    _
+}
+
+fn main() {}

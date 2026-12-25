@@ -9,12 +9,44 @@ use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
+impl super::ImplIndex {
+    /// The index where an implementation is at the types `at`, the
+    /// receiver's first, and the trait's indices `given`.
+    fn read(&self, at: &[c::Ty], given: &[c::Tm]) -> Option<c::Tm> {
+        let placed = self.place.as_ref().and_then(|place| {
+            let mut ty = at.get(place.of)?;
+            for &k in &place.way {
+                ty = match ty {
+                    c::Ty::Named { args: parts, .. } | c::Ty::Tuple { elems: parts, .. } => {
+                        parts.get(k)?
+                    }
+                    _ => return None,
+                };
+            }
+            match ty {
+                c::Ty::Named { indices, .. } => indices.get(place.at).copied(),
+                _ => None,
+            }
+        });
+        placed.or_else(|| given.get(self.of_trait?).copied())
+    }
+}
+
+/// The type argument at `i`, alone: a bound's trait arguments are not
+/// known where only the types of a call are.
+fn at_param(types: &[c::Ty], i: usize) -> &[c::Ty] {
+    types.get(i).map_or(&[], std::slice::from_ref)
+}
+
 impl Types<'_> {
-    /// The evidence for a requirement on `recv` the type checker met as
-    /// `r`: an implementation by its path, at its type arguments and its
-    /// indices, with the evidence of its own bounds; or a bound in scope.
-    /// The checker names an implementation's opaque indices; the others are
-    /// those of `recv` ([`super::IndexSlot`]).
+    /// The evidence for a requirement the type checker met as `r`: an
+    /// implementation by its path, at its type arguments and its indices,
+    /// with the evidence of its own bounds; or a bound in scope. The
+    /// checker names an implementation's opaque indices. The others are
+    /// read ([`super::ImplIndex`]) in the types the requirement is at,
+    /// `at`, the receiver's first and then as many of the trait's arguments
+    /// as are known here, or are the trait's own indices, `given`.
+    /// `Typed` holds of a type that is no parameter by its structure.
     /// The compiler's implementation of `Scope` for a tuple has a name of
     /// its own in Core (`gen.scope.tuple`).
     pub(super) fn evidence(
@@ -22,7 +54,8 @@ impl Types<'_> {
         st: &mut Store,
         node: t::NodeId,
         r: &t::ImplRef,
-        recv: Option<&c::Ty>,
+        at: &[c::Ty],
+        given: &[c::Tm],
     ) -> R<c::Ev> {
         match r {
             t::ImplRef::Impl {
@@ -33,13 +66,23 @@ impl Types<'_> {
             } => {
                 let name = self.d.path_of(*path).to_string();
                 let types = self.tys(st, node, args)?;
-                let indices = self.index_ids(st, node, indices)?;
-                let Some(indices) = self.impl_indices(st, &name, indices, recv) else {
-                    return unsupported(
-                        node,
-                        "an implementation whose logical parameters its type does not fix",
-                    );
-                };
+                let mut indices = self.index_ids(st, node, indices)?;
+                if let Some(declared) = self.env.impl_indices.get(&name)
+                    && declared.len() != indices.len()
+                {
+                    let mut opaque = indices.into_iter();
+                    let read = declared.iter().map(|x| match x.opaque {
+                        true => opaque.next(),
+                        false => x.read(at, given),
+                    });
+                    let Some(all) = read.collect::<Option<_>>() else {
+                        return unsupported(
+                            node,
+                            "an implementation whose logical parameters its type does not fix",
+                        );
+                    };
+                    indices = all;
+                }
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
                     name,
@@ -50,6 +93,11 @@ impl Types<'_> {
             }
             t::ImplRef::Bound(by, ty) => {
                 let recv = self.ty(st, node, *ty)?;
+                if self.path(by.r#trait) == c::typeid::TYPED
+                    && !matches!(recv, c::Ty::Param { .. } | c::Ty::Assoc { .. })
+                {
+                    return Ok(c::typeid::structure(&recv));
+                }
                 let Some((k, via)) = self.bound_path(st, node, *ty, by)? else {
                     return unsupported(node, "a requirement met by a bound not in scope here");
                 };
@@ -60,35 +108,13 @@ impl Types<'_> {
                 Ok(c::Ev::Impl {
                     name: c::kernel::tuple_scope_impl_name(elems.len()),
                     reqs: (impls.iter().zip(&types))
-                        .map(|(r, ty)| self.evidence(st, node, r, Some(ty)))
+                        .map(|(r, ty)| self.evidence(st, node, r, std::slice::from_ref(ty), &[]))
                         .collect::<R<Vec<_>>>()?,
                     types,
                     indices: vec![],
                 })
             }
         }
-    }
-
-    /// What the logical parameters of the implementation at `path` are where
-    /// it is for `recv`: the opaque ones as the type checker names them, in
-    /// `opaque`, the others read from `recv` ([`super::IndexSlot`]).
-    pub(super) fn impl_indices(
-        &self,
-        st: &mut Store,
-        path: &str,
-        opaque: Vec<c::Tm>,
-        recv: Option<&c::Ty>,
-    ) -> Option<Vec<c::Tm>> {
-        let Some(slots) = self.env.index_slots.get(path) else {
-            return Some(opaque);
-        };
-        let mut opaque = opaque.into_iter();
-        let width = self.env.pointer_width;
-        let read = slots.iter().map(|slot| match slot {
-            Some(slot) => slot.read(st, width, recv?),
-            None => opaque.next(),
-        });
-        read.collect()
     }
 
     /// The evidence for each bound Core sees of the type parameters of the
@@ -112,17 +138,39 @@ impl Types<'_> {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
                 if tr != MODEL {
-                    out.push(self.evidence(st, node, r, types.get(i))?);
+                    out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
         }
         Ok(out)
     }
 
+    /// What meets the bounds of the instance `id` of a struct or an enum, at
+    /// its Core arguments `args` (`core.check.instance`, `elab.evidence`).
+    pub(super) fn instance_evidence(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        id: t::TyId,
+        args: &[c::Ty],
+    ) -> R<c::Evidence> {
+        let t::Ty::Adt { path, .. } = self.d.ty(id) else {
+            return Ok(c::Evidence::default());
+        };
+        let Some((_, impls)) = self.d.type_impls.iter().find(|(t, _)| *t == id) else {
+            return Ok(c::Evidence::default());
+        };
+        let path = self.d.path_of(*path);
+        Ok(c::Evidence(
+            self.evidence_for_bounds(st, node, path, impls, args)?,
+        ))
+    }
+
     /// The evidence of a call: for a trait member, the receiver's first,
     /// then that of each bound of the member's own type parameters, after
     /// the trait's (`Target.evidence`); for a function, each of its bounds'.
-    /// `types` are the call's type arguments, the trait's first.
+    /// `types` are the call's type arguments, the trait's first, and
+    /// `given` the trait's indices.
     pub(super) fn call_evidence(
         &self,
         st: &mut Store,
@@ -130,6 +178,7 @@ impl Types<'_> {
         callee: &t::Callee,
         trait_arity: Option<usize>,
         types: &[c::Ty],
+        given: &[c::Tm],
     ) -> R<Vec<c::Ev>> {
         let path = self.d.path_of(callee.item);
         let Some(arity) = trait_arity else {
@@ -147,8 +196,13 @@ impl Types<'_> {
                 };
                 // the receiver's `Self: I` first; the trait's other
                 // parameters have no bounds Core sees; then the member's own
-                if (i == 0 || i >= arity) && tr != MODEL {
-                    out.push(self.evidence(st, node, r, types.get(i))?);
+                if tr == MODEL {
+                    continue;
+                }
+                if i == 0 {
+                    out.push(self.evidence(st, node, r, &types[..arity], given)?);
+                } else if i >= arity {
+                    out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
         }
@@ -190,7 +244,7 @@ impl Types<'_> {
                     return unsupported(node, "a call that meets fewer bounds than its callee has");
                 };
                 if asked && tr != MODEL {
-                    out.push(self.evidence(st, node, r, types.get(i))?);
+                    out.push(self.evidence(st, node, r, at_param(types, i), &[])?);
                 }
             }
         }
