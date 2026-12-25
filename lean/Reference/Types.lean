@@ -664,6 +664,22 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
         | [name] => relations.contains (f.text name)
         | _ => false
 
+/-- Whether the declaration `n` derives the relation `key`, for itself or for
+its model with `Model(derive(R, ..))`. -/
+def derivesRelation (w : World) (fi n : Nat) (key : String) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  let last (b : Nat) : Option Nat := (f.child b "PathType").bind fun p => (segments f p).1.back?
+  let names (b : Nat) : Bool := (last b).any fun tok => tf.names[tok]? == some (.item key)
+  let nested (b : Nat) : Bool := Id.run do
+    let some args := f.child b "DeriveArgs" | return false
+    let some (file, decl) := w.locate key | return false
+    let source := w.files[file]!.src
+    let relation := (source.child decl "Ident").map source.text
+    return (f.nodes args).any fun a => (f.nodes a).any fun r =>
+      f.kind r == "Bound" && (last r).any fun tok => some (f.text tok) == relation
+  (((f.child n "Bounds").map f.nodes).getD #[]).any fun b => names b || nested b
+
 /-- The arguments written in a `GenericArgs` node, without its bindings
 `N = U`. -/
 def argNodes (f : SFile) (args : Option Nat) : Array Nat :=
