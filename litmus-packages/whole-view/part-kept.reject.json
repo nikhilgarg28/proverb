@@ -1,0 +1,17 @@
+{
+  "question": "Does a fact about a range that is not the whole array carry to the next loan of it?",
+  "spec": [
+    "core.check.element",
+    "core.check.call.part"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn copy_to(x: &mut [u32], y: &[u32]) gives(@(final!(x) === y)) {\n    loop {}\n}\n\nfn same(x: &[u32], y: &[u32]) needs(@(x === y)) {}\n\nfn go(a: &mut [u32; 3], from: &[u32]) {\n    copy_to(&mut a[0..2], &from);\n    same(&a[0..2], &from);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}

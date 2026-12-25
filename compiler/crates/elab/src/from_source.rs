@@ -717,7 +717,9 @@ mod tests {
             assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
             let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
-            let env = Env::empty(64).source(&own).with(st, &own);
+            // Brackets resolve through the actual std Index and IndexMut bodies.
+            let std = std_trees(&resolved, &checked).expect(text);
+            let env = Env::of(st, 64, &std).source(&own).with(st, &own);
             let result = elaborate_program_with_origins(st, &env, &own);
             match result {
                 Ok((p, _)) => {
@@ -1156,6 +1158,39 @@ fn check() {
             let text = format!("fn make(c: char, n: u32) -> char {{ char::from({expression}) }}");
             let result = check_example(&text);
             assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_copied_argument_is_read_before_a_call_takes_its_place() {
+        use c::error::Rule::{CheckApart, CheckHold, ElabHole};
+        const DECLS: &str = "struct Token { n: u32 }
+        fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { to = n; }
+        fn add(to: &mut u32, n: u32) needs(@(n < 100)) gives(@(final!(to) === n + 1)) { to = n + 1; }
+        fn copy(to: &mut u32, from: &u32) { to = from; }
+        fn both(a: &mut u32, b: &mut u32) {}
+        fn replace(to: &mut Token, with: Token) { to = with; }
+        ";
+        let check = |body: &str| check_example(&format!("{DECLS}{body}"));
+        let grown = |n: u32| {
+            check(&format!(
+                "fn f() -> (r: u32) gives(@(r === {n})) {{ let mut n = 4u32; add(&mut n, n); n }}"
+            ))
+        };
+        grown(5).unwrap();
+        for wrong in [4, 6] {
+            assert_eq!(grown(wrong).unwrap_err().rule, ElabHole);
+        }
+        for (body, rule) in [
+            ("fn f(n: &mut u32) { copy(&mut n, &n); }", CheckApart),
+            ("fn f(n: &mut u32) { both(&mut n, &mut n); }", CheckApart),
+            ("fn f(mut t: Token) { replace(&mut t, t); }", CheckApart),
+            (
+                "fn f(mut n: u32) { let a = &mut n; put(&mut a, n); a = 1; }",
+                CheckHold,
+            ),
+        ] {
+            assert_eq!(check(body).unwrap_err().rule, rule, "{body}");
         }
     }
 
@@ -1949,7 +1984,13 @@ impl Get for S {
             let std = std_trees(&resolved, &checked).expect("typed trees");
             let all: Vec<_> = std.iter().chain(&own).cloned().collect();
             let st = &mut c::new_store();
-            let extended = Env::of(st, 64, &std).with(st, &own);
+            let library = Env::of(st, 64, &std);
+            let extended = library.clone().with(st, &own);
+            let (path, definition) = library.logic_fns.iter().next().expect("std logic");
+            assert!(
+                std::ptr::eq(definition, &extended.logic_fns[path]),
+                "{name}: extending the environment copied a library definition"
+            );
             assert!(
                 extended == Env::of(st, 64, &all),
                 "{name}: the extended view differs"
