@@ -8,19 +8,20 @@
 //! allocator knows. A `Share` is a claim at an asset, and the trusted
 //! reason answers for it.
 
-use crate::check::{Initializer, initializer};
 use crate::codes;
-use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs};
+use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs, last_segment};
 use crate::ty::{FastMap, Kind, Ty};
 use crate::typed_out::sealed_scope;
-use proverb_resolve::{FileId, ItemId};
-use proverb_syntax::{Diagnostic, Kind as K, Span};
+use proverb_resolve::{Def, FileId, ItemId, ItemKind, lang_attr};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The language items of the types the rules name (`mod.std.lang`).
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
 /// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
+/// The function that names an allocator.
+const NAMED: &str = "mem.alloc_id.named";
 /// `trust.import.roots.give` says who may give and change these.
 const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
 
@@ -46,6 +47,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let inline = world.lang_item(INLINE);
         let block = Block {
             reader,
+            sigs,
             fresh: id,
             inline,
         };
@@ -139,6 +141,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
     let label = match open {
         Open::Name(x) => format!("`{x}` can be any allocator"),
         Open::Term => "the allocator here is not a named constant".to_string(),
+        Open::Constant(x) => format!("`{x}` is not defined by `AllocId::named`"),
         Open::Inline => {
             return Diagnostic::new(
                 codes::FOREIGN_PERMISSION,
@@ -240,29 +243,92 @@ impl Sealed<'_, '_> {
 #[derive(Clone, Copy)]
 struct Block<'a, 'r> {
     reader: &'a Reader<'r>,
+    sigs: &'a Sigs,
     fresh: ItemId,
     inline: Option<ItemId>,
 }
 
 impl Block<'_, '_> {
-    /// Whether the constant `id` is the origin of a `MemBlock`'s bytes, or
-    /// is defined as a constant that is.
-    fn is_inline(self, mut id: ItemId) -> bool {
+    /// Why the constant `id` names no allocator, unless it does: its value is
+    /// a call of `AllocId::named`, or another constant that names one.
+    fn unnamed(self, id: ItemId) -> Option<Open> {
+        let mut at = id;
         let mut seen = vec![];
-        // constants that name each other in a circle are an error elsewhere
-        while !seen.contains(&id) {
-            if Some(id) == self.inline {
-                return true;
+        while Some(at) != self.inline {
+            // constants that name each other in a circle are an error elsewhere
+            if seen.contains(&at) {
+                return None;
             }
-            seen.push(id);
-            let item = self.reader.item(id);
-            let decl = self.reader.node(item.file, item.node);
-            match initializer(self.reader, item.file, decl) {
-                Some(Initializer::Names(next)) => id = next,
-                _ => return false,
+            seen.push(at);
+            let item = self.reader.item(at);
+            let value = self
+                .reader
+                .node(item.file, item.node)
+                .children()
+                .skip_while(|c| c.kind() != K::Eq)
+                .find_map(bare);
+            match value {
+                Some(v) if v.kind() == K::CallExpr && self.names_allocator(item.file, v) => {
+                    return None;
+                }
+                Some(v) if v.kind() == K::PathExpr => match self.def(item.file, v) {
+                    Some(Def::Item(next)) if self.reader.item(next).kind == ItemKind::Const => {
+                        at = next;
+                    }
+                    _ => return Some(self.constant(id)),
+                },
+                _ => return Some(self.constant(id)),
             }
         }
-        false
+        Some(Open::Inline)
+    }
+
+    fn constant(self, id: ItemId) -> Open {
+        Open::Constant(self.reader.item(id).name.clone())
+    }
+
+    fn def(self, file: FileId, path: Node<'_>) -> Option<Def> {
+        self.reader.def(file, last_segment(path)?.index())
+    }
+
+    /// Whether `call` is `AllocId::named(..)`.
+    fn names_allocator(self, file: FileId, call: Node<'_>) -> bool {
+        let world = &self.reader.resolved().world;
+        let Some(path) = call.children().find(|c| !c.is_token()) else {
+            return false;
+        };
+        let segments: Vec<_> = path
+            .children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .filter_map(|c| c.child(K::Ident))
+            .collect();
+        let [.., ty, name] = segments[..] else {
+            return false;
+        };
+        let Some(Def::Item(ty)) = self.reader.def(file, ty.index()) else {
+            return false;
+        };
+        self.sigs
+            .adt_methods
+            .get(&ty)
+            .and_then(|methods| methods.get(name.text(self.reader.text(file))))
+            .into_iter()
+            .flatten()
+            .any(|&(_, (f, _))| {
+                let f = &self.sigs.fns[f.0 as usize];
+                world.in_std(world.file(f.file).module)
+                    && lang_attr(self.reader.node(f.file, f.node), self.reader.text(f.file))
+                        .as_deref()
+                        == Some(NAMED)
+            })
+    }
+}
+
+/// The expression at `n` without the parentheses around it.
+fn bare(n: Node<'_>) -> Option<Node<'_>> {
+    match n.kind() {
+        K::ParenExpr => n.children().find_map(bare),
+        _ => (!n.is_token()).then_some(n),
     }
 }
 
@@ -273,6 +339,8 @@ enum Open {
     Name(String),
     /// a term that is no name
     Term,
+    /// a constant that does not say which allocator it is
+    Constant(String),
     /// a `MemBlock`'s
     Inline,
 }
@@ -323,7 +391,7 @@ fn open_origin(
                 .zip(&adt.generics)
                 .map(|(&t, g)| match types.global_kind(t) {
                     _ if g.kind != GenericKind::Logical => within(t),
-                    Kind::Constant(id) => block.is_inline(id).then_some(Open::Inline),
+                    Kind::Constant(id) => block.unnamed(id),
                     Kind::Param(i) => generics.get(i as usize).cloned().flatten(),
                     Kind::ValueParam(i) | Kind::FieldParam(i) => {
                         names.get(i as usize).map(|x| Open::Name(x.to_string()))
