@@ -1,0 +1,6 @@
+static TABLE: [u32; 2] = [1, 2];
+
+fn assigned() { TABLE[0] = 1; }
+fn borrowed() { let table = &mut TABLE; }
+fn returned(x: &mut u32) -> &mut u32 { &mut TABLE[0] }
+fn read(x: &u32) -> &u32 { &TABLE[0] }

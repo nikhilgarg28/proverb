@@ -1,0 +1,11 @@
+//~ question: Must each part of a tuple of places be a place that may change?
+//~ spec: values.place.tuple, values.local
+
+fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+
+fn main() {
+    let mut a = 0u32;
+    let b = 0u32;
+    set((&mut a, &mut 2u32)); //~ error[P0220]: a number is no place
+    set((&mut a, &mut b)); //~ error[P0210]: `b` is not `mut`
+}

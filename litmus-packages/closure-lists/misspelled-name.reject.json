@@ -1,0 +1,17 @@
+{
+  "question": "Is an entry refused that is neither a local nor a type?",
+  "spec": [
+    "fn.capture.entry"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: u32) -> bool {\n    both([limt] |x| x < 5)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing named `limt` is in scope"
+  }
+}

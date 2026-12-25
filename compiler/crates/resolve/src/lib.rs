@@ -14,6 +14,7 @@ pub mod captures;
 pub mod codes;
 mod comparison_derives;
 mod exposure;
+mod image;
 mod imports;
 pub mod names;
 pub mod organization;
@@ -36,7 +37,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
 /// and admit the proof at the corresponding point in the checked body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AssumptionSite {
     pub expression: u32,
     pub declaration: u32,
@@ -44,7 +45,7 @@ pub struct AssumptionSite {
 }
 
 /// What resolution found in one file.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
@@ -75,7 +76,7 @@ pub struct FileNames {
 /// An import of a trait that no name used (U1): it is used if a method call
 /// in its scope goes through the trait, which only type checking knows.
 /// Otherwise its warning is reported.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct TraitImport {
     pub file: FileId,
     /// the block it is imported in; none for a module-level import, whose
@@ -216,6 +217,9 @@ impl StdPrefix {
         for f in &mut resolved.files {
             f.diags.retain(|d| !d.code.is_warning());
         }
+        // nor its files' imports of a trait no name used, which type
+        // checking would report
+        resolved.trait_imports.retain(|t| t.within.is_some());
         StdPrefix { resolved, target }
     }
 
@@ -269,7 +273,7 @@ pub fn resolve_organized_beside(
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
 /// authorization for this edge, independently of source visibility.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CrateEdges {
     pub library: bool,
     pub aliases: std::collections::BTreeMap<String, (PackageId, bool)>,
@@ -340,7 +344,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         files[glob.file.0 as usize].diags.push(d);
     }
     exposure::report(&world, &mut files);
-    specs::report(&world, &mut files);
+    specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
     for f in &files {

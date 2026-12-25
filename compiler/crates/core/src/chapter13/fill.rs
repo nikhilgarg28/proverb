@@ -99,7 +99,7 @@ impl Operand {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
-            Operand::Const { .. } => {}
+            Operand::Const { .. } | Operand::Param { .. } => {}
             Operand::FnAddr {
                 g: _,
                 types: ts,
@@ -119,9 +119,11 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
         match a {
             Arg::Val { o } => o.map(m),
             Arg::Shr { p } | Arg::Mut { p } => p.map(m),
-            Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => {
-                ps.iter_mut().for_each(|p| p.map(m))
+            Arg::Group { ps, proofs, .. } => {
+                ps.iter_mut().for_each(|p| p.map(m));
+                proofs.iter_mut().for_each(|ts| terms(ts, m));
             }
+            Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter_mut().for_each(|p| p.map(m)),
         }
     }
 }

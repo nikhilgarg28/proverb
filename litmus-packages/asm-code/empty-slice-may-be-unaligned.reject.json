@@ -1,0 +1,17 @@
+{
+  "question": "Is a slice that may be empty known to be aligned for its elements?",
+  "spec": [
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[repr(C)]\nstruct Odd { tag: u8, none: [u64; 0] }\nfn aligned(xs: &[u64]) {\n    prove!(xs.ptr().addr() % 8 === 0);\n}\nfn f(s: &[Odd; 2]) {\n    aligned(&s[0].none[0..0]);\n    aligned(&s[1].none[0..0]);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

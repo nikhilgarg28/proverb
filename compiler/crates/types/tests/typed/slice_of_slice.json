@@ -2,9 +2,13 @@
   "path": 0,
   "paths": [
     "slice_of_slice::sum2",
-    "std::logical::List"
+    "foundation::logical::List",
+    "std::ops::Index::index",
+    "std::ops::Proved",
+    "std::slice::impl#2d2b3d41572fc795e13589dc1c77111adbf8690056d56a60f7f8028250fd69ee",
+    "std::ops::impl#d862a723e940ff2abccc33503afe299e67c1bdb14e500e53ff0e0c64b9560105"
   ],
-  "file": 27,
+  "file": 59,
   "module": "slice_of_slice",
   "node": 1,
   "tys": [
@@ -30,6 +34,13 @@
     "prop",
     {
       "proof": 0
+    },
+    {
+      "adt": {
+        "path": 3,
+        "args": [],
+        "indices": []
+      }
     }
   ],
   "terms": [
@@ -165,7 +176,33 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 2,
+                              "types": [
+                                1,
+                                4,
+                                7
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [
+                                      0
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 5,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }
@@ -203,7 +240,33 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 2,
+                              "types": [
+                                1,
+                                4,
+                                7
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [
+                                      0
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 5,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }
@@ -222,10 +285,10 @@
   "path": 0,
   "paths": [
     "slice_of_slice::middle",
-    "std::logical::List",
+    "foundation::logical::List",
     "slice_of_slice::sum2"
   ],
-  "file": 27,
+  "file": 59,
   "module": "slice_of_slice",
   "node": 68,
   "tys": [
@@ -424,7 +487,7 @@
     "slice_of_slice::main",
     "slice_of_slice::middle"
   ],
-  "file": 27,
+  "file": 59,
   "module": "slice_of_slice",
   "node": 138,
   "tys": [

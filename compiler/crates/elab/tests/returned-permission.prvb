@@ -1,0 +1,23 @@
+// A function may return a borrow of a value that has no bytes.
+use std::perm::Fungible;
+
+fn held<T: ?Discard + Fungible>() -> (r: &T) needs(t: &T) { &t }
+fn held_mut<T: ?Discard + Fungible>() -> (r: &mut T) needs(t: &mut T) { &mut t }
+fn same(t: &mut Abort) -> (r: &mut Abort) { &mut t }
+
+fn check(n: u32, _allowed: &Abort) { assert!(n < 3); }
+fn exclusive(_allowed: &mut Abort) -> u32 { 41 }
+fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
+
+fn run(limit: u32) -> u32 needs(&mut Abort) {
+    {
+        let shared = &held<Abort>();
+        check(1, &shared);
+        if !both([limit, &shared] |x| { assert!(x < limit); true }) { return 1; }
+    }
+    let first = &mut held_mut<Abort>();
+    let second = &mut same(&mut first);
+    exclusive(&mut second).wrapping_add(1)
+}
+
+fn main() -> u32 needs(Abort) { run(3) }

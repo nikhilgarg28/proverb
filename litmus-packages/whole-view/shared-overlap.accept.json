@@ -1,0 +1,12 @@
+{
+  "question": "Can a whole view of an array and an element of it both be read by one call?",
+  "spec": [
+    "core.check.apart"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(s: &[u32], x: &u32) -> usize { s.len() }\n\nfn shared() -> usize {\n    let a = [3u32, 1u32, 2u32];\n    both(&a[..], &a[0])\n}\n"
+  }
+}
