@@ -1064,10 +1064,10 @@ fn example(stop: bool) {
             "if stop { h = _; break; }",
         );
         assert_ne!(source, stale);
-        assert_eq!(
+        assert!(matches!(
             check_example(&stale).unwrap_err().cause,
-            Some(c::error::Cause::JoinProof)
-        );
+            Some(c::error::Cause::JoinProof(_))
+        ));
         check_example("fn unit() { loop { break; } }").unwrap();
     }
 

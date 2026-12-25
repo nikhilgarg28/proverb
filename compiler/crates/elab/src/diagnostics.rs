@@ -383,7 +383,12 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
         Some(Cause::ReturnGuarantee) => Failure::new(312, GUARANTEE, GUARANTEE_HELP),
-        Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
+        Some(Cause::JoinProof(of)) if of == crate::from_typed::RETURNED_PROOF => Failure::new(
+            200,
+            "the returned proof is not of the proposition in the result's type",
+            "Return a proof of what the signature states about the values returned with it, or `_` to search for one.",
+        ),
+        Some(Cause::JoinProof(_)) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
         Some(Cause::IndexProof) => Failure::new(
             312,
             "this term does not prove the index is in bounds",
