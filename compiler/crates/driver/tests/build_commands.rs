@@ -3762,6 +3762,56 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
     success(w.run(&["check"]));
 }
 
+/// The same rule for types that no crate declares.
+#[test]
+fn trait_methods_of_primitive_types_require_lexical_access() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"methods\"\n");
+    let check = |body: &str| {
+        let mut declarations = "mod values {
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+        "
+        .to_string();
+        for ty in ["u64", "bool", "char"] {
+            for name in ["A", "B"] {
+                declarations +=
+                    &format!("impl {name} for {ty} {{ fn n(&self) -> u32 {{ 1u32 }} }}\n");
+            }
+        }
+        w.write("src/lib.prvb", format!("{declarations} }}\n{body}"));
+        w.run(&["check"])
+    };
+    for ty in ["u64", "bool", "char"] {
+        let read = format!("fn read(d: {ty}) -> u32 {{ d.n() }}");
+        let missing = check(&read);
+        assert!(!missing.status.success(), "{ty}");
+        assert!(
+            text(&missing).contains("is not in scope for method"),
+            "{ty}: {}",
+            text(&missing)
+        );
+        success(check(&format!("use crate::values::A as _; {read}")));
+        let ambiguous = check(&format!("use crate::values::{{A as _, B as _}}; {read}"));
+        assert!(!ambiguous.status.success(), "{ty}");
+        assert!(
+            text(&ambiguous).contains("2 methods named `n`"),
+            "{ty}: {}",
+            text(&ambiguous)
+        );
+    }
+    // `Type::name` prefers a trait in scope, and needs none
+    let path = "fn read(d: u64) -> u32 { u64::n(&d) }";
+    success(check(&format!("use crate::values::A as _; {path}")));
+    let unimported = check(path);
+    assert!(
+        text(&unimported).contains("2 methods named `n`"),
+        "{}",
+        text(&unimported)
+    );
+}
+
 #[test]
 fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
     let w = Workspace::new();
