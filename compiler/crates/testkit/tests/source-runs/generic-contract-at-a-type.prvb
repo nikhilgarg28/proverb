@@ -1,0 +1,95 @@
+//~ exit 42
+// What a generic function promises or needs of a value is about the same
+// value as its caller's facts, at every type and wherever in the contract it
+// stands: alone, under `&&`, `||` or `==>`, and for a type with its own model.
+use std::logical::{Model, Snap};
+
+enum Slot<R> {
+    Empty,
+    Held(R, u32),
+}
+
+struct Counter {
+    count: u32,
+    cache: u32,
+}
+
+impl Model for Counter {
+    type M = Snap<u32>;
+
+    logic fn model(s: Snap<Self>) -> Snap<u32> {
+        s.count
+    }
+}
+
+fn some<R>(o: &Option<R>)
+    needs(@(matches!(o, Option::Some(_))))
+{
+}
+
+fn both<R>(a: &Option<R>, b: &Option<R>)
+    needs(@(matches!(a, Option::Some(_)) && matches!(b, Option::None)))
+{
+}
+
+fn either<R>(c: bool, o: &Option<R>)
+    needs(@(c || matches!(o, Option::Some(_))))
+{
+}
+
+fn when<R>(c: bool, o: &Option<R>)
+    needs(@(c ==> matches!(o, Option::Some(_))))
+{
+}
+
+fn large<R>(s: &Slot<R>)
+    needs(@(matches!(s, Slot::Held(_, n) if n > 3)))
+{
+}
+
+fn numbers(c: bool, o: &Option<u32>, p: &Option<u32>, i: u32)
+    needs(@(o === Option::Some(i)), @(p === Option::None))
+{
+    some(&o);
+    both(&o, &p);
+    either(c, &o);
+}
+
+fn conditional(c: bool, o: &Option<bool>, b: bool)
+    needs(@(c ==> o === Option::Some(b)))
+{
+    when(c, &o);
+}
+
+fn own_model(c: bool, o: &Option<Counter>, p: &Option<Counter>, i: Snap<u32>)
+    needs(@(o === Option::Some(i)), @(p === Option::None))
+{
+    both(&o, &p);
+    when(c, &o);
+}
+
+fn payload(s: &Slot<bool>, b: bool, n: u32)
+    needs(@(s === Slot::Held(b, n)), @(n > 7))
+{
+    large(&s);
+}
+
+fn after_a_loop(s: &Slot<bool>, b: bool, n: u32)
+    needs(@(s === Slot::Held(b, 9u32)))
+{
+    let mut i = 0u32;
+    while i < n {
+        i = i + 1;
+    }
+    large(&s);
+}
+
+fn main() -> u32 {
+    let some = Option::Some(42u32);
+    numbers(false, &some, &Option::None, 42);
+    after_a_loop(&Slot::Held(true, 9), true, 3);
+    match some {
+        Option::Some(x) => x,
+        Option::None => 0,
+    }
+}
