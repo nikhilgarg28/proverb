@@ -1,0 +1,139 @@
+// Values of one to five words as arguments and results, with bytes that mean
+// nothing in several places. Each function calls itself and uses the result
+// afterwards, so that calls are left in an optimized build too.
+#[derive(Copy)]
+struct Four { a: u64, b: u64, c: u64, d: u64 }
+#[derive(Copy)]
+struct Five { four: Four, e: u8 }
+#[derive(Copy)]
+struct Wide { a: u128, b: u64 }
+#[derive(Copy)]
+struct Padded { a: u8, b: u64, c: u8 }
+#[derive(Copy)]
+struct Digest { bytes: [u8; 31] }
+#[derive(Copy)]
+enum Part { No, Yes(u32) }
+#[derive(Copy)]
+struct Pair { x: u32, y: u32 }
+#[derive(Copy)]
+enum Shape { Dot, One(Pair), Two(u32, u32), Row(u8, [u8; 9]) }
+#[derive(Copy)]
+enum Step { Go(fn(u32) -> u32, u8), Skip(u64), Stop }
+
+fn double(n: u32) -> u32 { n.wrapping_mul(2) }
+fn next(n: u32) -> u32 { n.wrapping_add(1) }
+
+fn four(n: u32, x: Four, y: Four) -> Four {
+    if n == 0 { return x; }
+    let r = four(n - 1, y, x);
+    Four { a: r.b.wrapping_add(1), b: r.c, c: r.d, d: r.a }
+}
+fn five(n: u32, x: Five) -> Five {
+    if n == 0 { return x; }
+    let r = five(n - 1, x);
+    Five { four: four(1, r.four, r.four), e: r.e.wrapping_add(1) }
+}
+fn wide(n: u32, x: Wide) -> Wide {
+    if n == 0 { return x; }
+    let r = wide(n - 1, x);
+    Wide { a: r.a.wrapping_mul(18446744073709551617), b: r.b.wrapping_add(3) }
+}
+fn padded(n: u32, x: Padded) -> Padded {
+    if n == 0 { return x; }
+    let r = padded(n - 1, x);
+    Padded { a: r.c, b: r.b.wrapping_add(1), c: r.a }
+}
+fn bytes(n: u32, x: [u8; 11]) -> [u8; 11] {
+    if n == 0 { return x; }
+    let r = bytes(n - 1, x);
+    [r[10], r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]]
+}
+fn digest(n: u32, x: Digest) -> Digest {
+    if n == 0 { return x; }
+    let mut r = digest(n - 1, x);
+    r.bytes[30] = r.bytes[0];
+    r.bytes[0] = r.bytes[16].wrapping_add(1);
+    r.bytes[16] = r.bytes[30];
+    r
+}
+// Arrays that fill the vector registers, and go on past the last one.
+fn arrays(n: u32, a: [u32; 8], b: [u8; 20], c: [u16; 16], d: [u32; 8], e: [u8; 9], f: [u32; 7]) -> [u32; 7] {
+    if n == 0 {
+        return [a[0], a[7], b[19] as u32, c[15] as u32, d[4], e[8] as u32, f[6]];
+    }
+    let r = arrays(n - 1, d, b, c, a, e, f);
+    [r[1], r[2], r[3], r[4], r[5], r[6], r[0]]
+}
+fn part(n: u32, x: Part) -> Part {
+    if n == 0 { return x; }
+    match part(n - 1, x) {
+        Part::No => Part::Yes(n),
+        Part::Yes(k) => if k == 3 { Part::No } else { Part::Yes(k.wrapping_add(1)) },
+    }
+}
+// Fields that start inside one word and end in the next.
+fn shape(n: u32, x: Shape) -> Shape {
+    if n == 0 { return x; }
+    match shape(n - 1, x) {
+        Shape::Dot => Shape::Row(3, [1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        Shape::One(p) => Shape::Two(p.y, p.x),
+        Shape::Two(a, b) => Shape::One(Pair { x: a.wrapping_add(1), y: b }),
+        Shape::Row(k, r) => Shape::Two((r[0] ^ r[3]) as u32, (r[8] ^ k) as u32),
+    }
+}
+fn step(n: u32, x: Step) -> Step {
+    if n == 0 { return x; }
+    match step(n - 1, x) {
+        Step::Go(f, k) => Step::Skip(f(k as u32) as u64),
+        Step::Skip(k) => if k == 10 { Step::Stop } else { Step::Go(next, 9) },
+        Step::Stop => Step::Go(double, 5),
+    }
+}
+// The registers for arguments run out.
+fn many(n: u32, x: Four, p: Part, y: Four, b: [u8; 11], q: Padded, z: Four) -> u64 {
+    if n == 0 {
+        let k = match p { Part::No => 0, Part::Yes(k) => k };
+        return x.d ^ (k as u64) ^ y.c ^ (b[10] as u64) ^ q.b ^ (q.c as u64) ^ z.a;
+    }
+    many(n - 1, y, p, x, b, q, z).wrapping_mul(3)
+}
+
+fn main() -> u32 {
+    let x = Four { a: 1, b: 2, c: 3, d: 4 };
+    let y = Four { a: 50, b: 60, c: 70, d: 80 };
+    let r = four(3, x, y);
+    if r.a != 81 || r.b != 50 || r.c != 61 || r.d != 71 { return 1; }
+    let r = five(2, Five { four: x, e: 255 });
+    if r.four.a != 4 || r.four.b != 4 || r.four.c != 1 || r.four.d != 3 || r.e != 1 { return 2; }
+    let r = wide(1, Wide { a: 7, b: 9 });
+    if r.a != 129127208515966861319 || r.b != 12 { return 3; }
+    let r = padded(3, Padded { a: 200, b: 18446744073709551615, c: 100 });
+    if r.a != 100 || r.b != 2 || r.c != 200 { return 4; }
+    let r = bytes(2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    if r[0] != 10 || r[1] != 11 || r[2] != 1 || r[10] != 9 { return 5; }
+    let mut d = Digest { bytes: [9; 31] };
+    d.bytes[0] = 1;
+    d.bytes[16] = 2;
+    d.bytes[29] = 77;
+    let r = digest(1, d);
+    if r.bytes[0] != 3 || r.bytes[16] != 1 || r.bytes[30] != 1 || r.bytes[29] != 77 || r.bytes[15] != 9 { return 15; }
+    let r = arrays(1, [1, 0, 0, 0, 2, 0, 0, 3], [4; 20], [5; 16], [6, 0, 0, 0, 7, 0, 0, 8], [9; 9], [10; 7]);
+    if r[0] != 8 || r[1] != 4 || r[2] != 5 || r[3] != 2 || r[4] != 9 || r[5] != 10 || r[6] != 6 { return 16; }
+    match part(1, Part::No) { Part::No => { return 6; } Part::Yes(k) => if k != 1 { return 7; } }
+    match part(2, Part::Yes(2)) { Part::No => {} Part::Yes(_) => { return 8; } }
+    match shape(3, Shape::Dot) {
+        Shape::One(p) => if p.x != 6 || p.y != 10 { return 17; },
+        _ => { return 18; }
+    }
+    match shape(2, Shape::One(Pair { x: 70000, y: 90000 })) {
+        Shape::One(p) => if p.x != 90001 || p.y != 70000 { return 19; },
+        _ => { return 20; }
+    }
+    match step(2, Step::Stop) { Step::Skip(k) => if k != 10 { return 9; }, _ => { return 10; } }
+    match step(5, Step::Skip(1)) { Step::Go(_, _) => { return 11; } Step::Skip(k) => if k != 10 { return 12; }, Step::Stop => { return 13; } }
+    let q = Padded { a: 1, b: 32, c: 64 };
+    let b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16];
+    let m = many(2, Four { a: 0, b: 0, c: 0, d: 1 }, Part::Yes(2), Four { a: 0, b: 0, c: 4, d: 0 }, b, q, Four { a: 8, b: 0, c: 0, d: 0 });
+    if m != 1143 { return 14; }
+    42
+}

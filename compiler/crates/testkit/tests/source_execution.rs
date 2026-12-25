@@ -62,6 +62,11 @@ fn main() -> u32 {{ 42 }}"
 }
 
 #[test]
+fn small_values_arrive_whole_in_calls_and_results() {
+    assert_source_returns_42(include_str!("source-runs/small-values.prvb"));
+}
+
+#[test]
 fn an_if_with_a_large_condition_is_read_by_its_condition() {
     assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }
