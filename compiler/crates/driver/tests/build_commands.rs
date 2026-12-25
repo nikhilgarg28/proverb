@@ -3762,6 +3762,56 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
     success(w.run(&["check"]));
 }
 
+/// The same rule for types that no crate declares.
+#[test]
+fn trait_methods_of_primitive_types_require_lexical_access() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"methods\"\n");
+    let check = |body: &str| {
+        let mut declarations = "mod values {
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+        "
+        .to_string();
+        for ty in ["u64", "bool", "char"] {
+            for name in ["A", "B"] {
+                declarations +=
+                    &format!("impl {name} for {ty} {{ fn n(&self) -> u32 {{ 1u32 }} }}\n");
+            }
+        }
+        w.write("src/lib.prvb", format!("{declarations} }}\n{body}"));
+        w.run(&["check"])
+    };
+    for ty in ["u64", "bool", "char"] {
+        let read = format!("fn read(d: {ty}) -> u32 {{ d.n() }}");
+        let missing = check(&read);
+        assert!(!missing.status.success(), "{ty}");
+        assert!(
+            text(&missing).contains("is not in scope for method"),
+            "{ty}: {}",
+            text(&missing)
+        );
+        success(check(&format!("use crate::values::A as _; {read}")));
+        let ambiguous = check(&format!("use crate::values::{{A as _, B as _}}; {read}"));
+        assert!(!ambiguous.status.success(), "{ty}");
+        assert!(
+            text(&ambiguous).contains("2 methods named `n`"),
+            "{ty}: {}",
+            text(&ambiguous)
+        );
+    }
+    // `Type::name` prefers a trait in scope, and needs none
+    let path = "fn read(d: u64) -> u32 { u64::n(&d) }";
+    success(check(&format!("use crate::values::A as _; {path}")));
+    let unimported = check(path);
+    assert!(
+        text(&unimported).contains("2 methods named `n`"),
+        "{}",
+        text(&unimported)
+    );
+}
+
 #[test]
 fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
     let w = Workspace::new();
@@ -9931,6 +9981,58 @@ fn main() {{}}
     }
 }
 
+// `const.use`: logical code reads a run-time constant as its value.
+#[test]
+fn contracts_name_run_time_constants() {
+    let accepted = "\
+const LIMIT: u32 = 100;
+const SAME: u32 = LIMIT;
+const LOW: i32 = -5;
+const ON: bool = true;
+const SEP: char = ',';
+
+logic fn room(x: u32) -> Nat { LIMIT + x }
+
+fn below(x: u32) -> (r: u32) needs(@(x < LIMIT)) gives(@(r <= LIMIT && r < SAME)) { x }
+fn above(x: i32) needs(@(x > LOW)) {}
+fn limit() -> (r: u32) gives(@(r === LIMIT && snap!(r) === snap!(SAME))) { LIMIT }
+fn on() -> (r: bool) gives(@(r === ON)) { ON }
+fn sep() -> (r: char) gives(@(r === SEP)) { SEP }
+
+fn main() -> u32 {
+    let a = below(99);
+    let less: @(a < 100) = _;
+    let known: @(LIMIT === 100) = _;
+    let e = prove!(room(1) === unfold!(room(1)));
+    let of: @(room(1) === 101) = _;
+    above(-4);
+    if on() && sep() == ',' { limit() - 100 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("below(99)", "below(100)"),
+        ("above(-4)", "above(-5)"),
+        ("{ LIMIT }", "{ 99 }"),
+        ("{ ON }", "{ false }"),
+        ("{ SEP }", "{ ';' }"),
+        ("LIMIT === 100", "LIMIT === 101"),
+        ("room(1) === 101", "room(1) === 100"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn heap_operations_consume_and_return_the_grant() {
     let w = Workspace::new();
@@ -11236,6 +11338,30 @@ fn a_closure_that_asserts_borrows_abort() {
     );
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// A slice is an address and a length, so a generic function that takes one
+/// by `&T` is not compiled through its shared body.
+#[test]
+fn closures_borrow_slices_and_text() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"borrows_slice\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-borrows-slice.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 /// The key of a `using` block, a number and a logical parameter in the type
