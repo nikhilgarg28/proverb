@@ -1,0 +1,71 @@
+//~ question: Can two logic fns that call each other describe a syntax tree, and a function promise what they give?
+//~ spec: logic.fn.total.group, types.group.size, types.group.snapshot
+//~ rfc: 0127
+
+use std::boxed::Box;
+use std::logical::Snap;
+use std::proof::Goal;
+
+#[derive(!Discard)]
+enum Expr {
+    Lit(u32),
+    Add(Box<Expr>, Box<Expr>),
+    Block(Box<Stmt>, Box<Expr>),
+}
+
+#[derive(!Discard)]
+enum Stmt {
+    Skip,
+    Let(Box<Expr>),
+}
+
+#[decreases(Expr::size(e))]
+logic fn literals(e: Snap<Expr>) -> Nat {
+    match e {
+        Expr::Lit(_x) => 1,
+        Expr::Add(a, b) => {
+            let whole = Expr::size_eq_Add(a, b);
+            let left = Box::smaller(a, Expr::size);
+            let right = Box::smaller(b, Expr::size);
+            literals(Box::value(a)) + literals(Box::value(b))
+        },
+        Expr::Block(s, b) => {
+            let whole = Expr::size_eq_Block(s, b);
+            let first = Box::smaller(s, Stmt::size);
+            let rest = Box::smaller(b, Expr::size);
+            literals_in(Box::value(s)) + literals(Box::value(b))
+        },
+    }
+}
+
+#[decreases(Stmt::size(s))]
+logic fn literals_in(s: Snap<Stmt>) -> Nat {
+    match s {
+        Stmt::Skip => 0,
+        Stmt::Let(e) => {
+            let whole = Stmt::size_eq_Let(e);
+            let part = Box::smaller(e, Expr::size);
+            literals(Box::value(e))
+        },
+    }
+}
+
+logic fn literals_of_add(a: Snap<Box<Expr>>, b: Snap<Box<Expr>>)
+    -> @(literals(Expr::Add(a, b)) === literals(Box::value(a)) + literals(Box::value(b)))
+{
+    prove!(_) by |g: Goal| g.open(names!(literals)).check()
+}
+
+fn add(a: Box<Expr>, b: Box<Expr>) -> (r: Expr)
+    gives(
+        @(
+            literals(snap!(r))
+                === literals(Box::value(snap!(a))) + literals(Box::value(snap!(b)))
+        ),
+    )
+{
+    let known = literals_of_add(snap!(a), snap!(b));
+    Expr::Add(a, b)
+}
+
+fn main() {}

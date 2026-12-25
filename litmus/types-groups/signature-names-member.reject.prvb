@@ -1,0 +1,18 @@
+//~ question: May a lemma's statement name a logic fn that calls the lemma?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+#[decreases(n)]
+logic fn half(n: Nat) -> Nat {
+    if decide!(n <= 1) {
+        0
+    } else {
+        let smaller = half_le(n - 2);
+        1 + half(n - 2)
+    }
+}
+
+#[decreases(n)]
+logic fn half_le(n: Nat) -> @(half(n) <= n) { _ } //~ error[P0312]: `half` calls `half_le`, so the statement of `half_le` cannot mention `half`
+
+fn main() {}

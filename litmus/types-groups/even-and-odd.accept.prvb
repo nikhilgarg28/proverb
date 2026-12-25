@@ -1,0 +1,15 @@
+//~ question: May two logic fns over numbers call each other when each has a measure?
+//~ spec: logic.fn.total.group
+//~ rfc: 0127
+
+#[decreases(n)]
+logic fn even(n: Nat) -> Bool {
+    if decide!(n === 0) { true } else { odd(n - 1) }
+}
+
+#[decreases(n)]
+logic fn odd(n: Nat) -> Bool {
+    if decide!(n === 0) { false } else { even(n - 1) }
+}
+
+fn main() {}

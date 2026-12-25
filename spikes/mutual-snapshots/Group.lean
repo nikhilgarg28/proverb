@@ -82,6 +82,10 @@ inductive Stmt
 end
 #print axioms Expr.rec
 
+-- Case analysis with one motive and the type's own constructors only. It is a
+-- definition by `Expr.rec`, so a `match` does not list the rest of the group.
+#check @Expr.casesOn
+
 -- a group with parameters: the same ones in each member
 mutual
 inductive GExpr (A : Type) (a : Layout)

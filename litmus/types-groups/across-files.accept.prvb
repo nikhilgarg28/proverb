@@ -1,0 +1,19 @@
+//~ question: May types in two modules contain each other, in any order?
+//~ spec: types.group
+//~ rfc: 0127
+
+// file: library/stmt.prvb
+use std::boxed::Box;
+
+#[derive(!Discard)]
+pub struct Stmt { pub line: u32, pub value: Option<Box<Expr>> }
+// file: library/expr.prvb
+use std::boxed::Box;
+
+#[derive(!Discard)]
+pub struct Expr { pub value: u32, pub before: Option<Box<Stmt>> }
+
+fn plain(value: u32) -> (e: Expr) gives(@(e.value === value), @(e.before === None)) {
+    Expr { value, before: None }
+}
+fn main() {}
