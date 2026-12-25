@@ -339,7 +339,7 @@ since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
 def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
-    (staticMut : CTy Tm LT → Option (CTy Tm LT)) : Bool :=
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false

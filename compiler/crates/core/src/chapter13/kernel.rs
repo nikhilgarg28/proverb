@@ -1845,6 +1845,55 @@ fn admit_except(
     Ok(env)
 }
 
+/// The kernel's constant for the key of the `static mut` named `x`
+/// (`Kernel.staticKey`).
+fn static_key(x: &str) -> String {
+    format!("Static#{x}")
+}
+
+/// Which static `x` is, a number of which nothing is known
+/// (`static.mut.handle`): a definition whose body the kernel does not
+/// unfold. So no proof shows that two statics are one, or that they are not
+/// (`Kernel.staticKeyDefinition`).
+pub(super) fn static_key_definition(x: &str, i: usize) -> Definition {
+    Definition {
+        name: static_key(x),
+        r#type: Term::Constant {
+            name: "Nat".into(),
+            levels: vec![],
+        },
+        value: Term::Nat {
+            value: i.to_string(),
+        }
+        .into(),
+        opaque_body: true,
+    }
+}
+
+/// The value of the `static mut` named `x` at `s`, the shape of its type: its
+/// key, a storage and a mark of which the value says that they are
+/// unwritten. Any bytes are such a union, so the value stays true whatever is
+/// written there, and no read of the place gives what they are
+/// (`Kernel.staticMutValue`).
+pub fn static_mut_value(s: super::ShapeTree, x: &str) -> Option<super::TmTree> {
+    use super::{ShapeTree, TmTree};
+    let ShapeTree::Record { fields, .. } = &s else {
+        return None;
+    };
+    let values = fields
+        .iter()
+        .map(|(_, field)| match field {
+            ShapeTree::Enum { variants, .. } => Some(TmTree::Variant {
+                s: field.clone(),
+                v: variants.first()?.0.clone(),
+                values: vec![],
+            }),
+            _ => Some(super::tree::c(&static_key(x), &[])),
+        })
+        .collect::<Option<_>>()?;
+    Some(TmTree::Record { s, values })
+}
+
 /// A checked library image and its admitted environment. The image is
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
@@ -1910,7 +1959,7 @@ use super::functions::Functions;
 
 struct Declarations<'p> {
     functions: Functions<'p>,
-    immutable: crate::intern::FxMap<&'p str, usize>,
+    statics: crate::intern::FxMap<&'p str, usize>,
 }
 
 /// What a checking worker read of the environment since it was last asked.
@@ -4246,12 +4295,10 @@ impl<'p> Kernel<'p> {
     ) -> Kernel<'p> {
         let mut declarations = Declarations {
             functions,
-            immutable: Default::default(),
+            statics: Default::default(),
         };
         for (i, item) in program.statics.iter().enumerate() {
-            if !item.mutable {
-                declarations.immutable.entry(&item.name).or_insert(i);
-            }
+            declarations.statics.entry(&item.name).or_insert(i);
         }
         Kernel {
             program,
@@ -4305,8 +4352,8 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
-    pub(super) fn immutable_position(&self, name: &str) -> Option<usize> {
-        self.declarations.immutable.get(name).copied()
+    pub(super) fn static_position(&self, name: &str) -> Option<usize> {
+        self.declarations.statics.get(name).copied()
     }
 
     /// Keep the admitted declarations, with a fresh telescope. No
@@ -7563,6 +7610,50 @@ impl<'p> Kernel<'p> {
                     .collect(),
             ),
             _ => self.fields_of_named(st, t),
+        }
+    }
+
+    /// `T`, if `t` is the union `Slot<T>` (`mem.slot`): a variant without a
+    /// payload, then one with a `T` (`Kernel.slotOf`).
+    fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let [(_, empty), (_, full)] = &self.union(st, t)?[..] else {
+            return None;
+        };
+        match (empty.as_slice(), full.as_slice()) {
+            ([], [t]) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
+    /// the static's key, a logical number, its storage, a `Slot<T>`, and the
+    /// mark that says whether the storage is held, a `Slot<bool>`
+    /// (`Kernel.staticMutOf`).
+    pub fn static_mut_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        let fields = self.fields_of(st, t)?;
+        let [(_, Ty::Logical { ty: LogicalTy::Ty { r#type: key } }), (_, storage), (_, mark)] =
+            &fields[..]
+        else {
+            return None;
+        };
+        if *key != mk::c(st, "Nat", &[]) || self.slot_of(st, mark)? != Ty::Bool {
+            return None;
+        }
+        self.slot_of(st, storage)
+    }
+
+    /// The value of the static `d`: its initializer's, if it is not a
+    /// `static mut` ([`static_mut_value`]).
+    pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
+        if !d.mutable {
+            return self.const_(st, &d.init);
+        }
+        let value = self
+            .shape_of_ty(st, &d.ty)
+            .and_then(|s| static_mut_value(super::tree::shape_tree(st, s), &d.name));
+        match value {
+            Some(value) => super::tree::id(st, &value),
+            None => mk::unrepresented(st, "a static mut"),
         }
     }
 

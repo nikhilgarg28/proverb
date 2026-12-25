@@ -1332,6 +1332,14 @@ pub enum MemOp {
     /// part.
     EnterInline,
     LeaveInline,
+    /// The storage of a `static mut` (`static.mut.handle`), whose place each
+    /// takes by `&`: mark the storage as held and tell whether it was free,
+    /// give its address, and mark it free again. A static's value does not
+    /// say what its storage holds, so a write to it through its address
+    /// contradicts no borrow.
+    StaticMark,
+    StaticStorage,
+    StaticUnmark,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).
@@ -1759,6 +1767,9 @@ pub enum BoundDecl {
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
 /// initializer is a constant. A string literal is a static of type `str`
 /// with no name in the source (`Kernel.StaticDecl`).
+///
+/// The type of a `static mut` is the one of its place, a `StaticMut<T>`
+/// ([`kernel::Kernel::static_mut_of`]), and its initializer is of type `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaticDecl {

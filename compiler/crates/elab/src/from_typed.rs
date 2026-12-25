@@ -5976,7 +5976,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false, None).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,

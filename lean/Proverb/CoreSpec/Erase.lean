@@ -4242,11 +4242,15 @@ def IOperand.json : IOperand → Json
   | .alignOf t => tagged "alignOf" t.json
   | .isPointer t => tagged "isPointer" t.json
 
-/-- An operand, a list of parts, or a variant with its parts. -/
-partial def IInit.json : IInit → Json
-  | .value o => o.json
-  | .parts xs => arr (xs.map IInit.json)
-  | .variant v xs => tagged "variant" (arr [toJson v, arr (xs.map IInit.json)])
+/-- The scalars of an initializer and the variants it picks, each in order:
+its type says which part each one is. -/
+partial def IInit.flat : IInit → List IOperand × List Nat
+  | .value o => ([o], [])
+  | .parts xs => all xs
+  | .variant v xs => let (os, vs) := all xs; (os, v :: vs)
+where
+  all (xs : List IInit) : List IOperand × List Nat :=
+    (xs.flatMap (IInit.flat · |>.1), xs.flatMap (IInit.flat · |>.2))
 
 def IArg.json : IArg → Json
   | .value o => tagged "value" o.json
@@ -4306,7 +4310,8 @@ partial def IStmt.json : IStmt → Json
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [
     ("statics", arr (p.statics.map fun (n, t, init) =>
-      arr [toJson n, t.json, init.json])),
+      let (os, vs) := init.flat
+      arr [toJson n, t.json, arr (os.map IOperand.json), toJson vs])),
     ("structs", arr (p.structs.map fun (n, fs) =>
       arr [toJson n, arr (fs.map fun (f, t) => arr [toJson f, t.json])])),
     ("enums", arr (p.enums.map fun (n, vs) =>

@@ -411,31 +411,20 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 _ => unreachable!("verified static initializer"),
             })
         };
-        let init = match p.types[s.ty.0] {
-            Type::Array(t, _) => {
-                let parts = s
-                    .init
-                    .iter()
-                    .map(|o| constant(o, t))
-                    .collect::<Result<Vec<_>>>()?;
-                format!("{{ .data = {{{}}} }}", parts.join(", "))
-            }
-            Type::Struct(id) => {
-                let mut parts = vec![];
-                for (f, (o, field)) in s.init.iter().zip(&p.structs[id].fields).enumerate() {
-                    if !p.zero_sized(field.ty) {
-                        parts.push(format!(
-                            ".{} = {}",
-                            field_name(p, id, f),
-                            constant(o, field.ty)?
-                        ));
-                    }
-                }
-                format!("{{ {} }}", parts.join(", "))
-            }
-            _ => constant(&s.init[0], s.ty)?,
-        };
-        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
+        let init = initializer(
+            p,
+            s.ty,
+            &mut s.init.iter(),
+            &mut s.variants.iter(),
+            &constant,
+        )?;
+        let fixed = if p.writes_static(s) { "" } else { "const " };
+        writeln!(
+            out,
+            "static {fixed}{} pv_static{i} = {init};",
+            c_type(s.ty)
+        )
+        .unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
@@ -456,6 +445,60 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     foreign::definitions(prepared, &mut out);
     Ok(namespace_types(p, &out))
+}
+
+/// The C initializer of a static's value of type `t`, from the scalars and
+/// the variants that are left. C sets the parts it does not name to zero.
+fn initializer(
+    p: &Program,
+    t: TypeId,
+    scalars: &mut std::slice::Iter<'_, Operand>,
+    variants: &mut std::slice::Iter<'_, usize>,
+    constant: &impl Fn(&Operand, TypeId) -> Result<String>,
+) -> Result<String> {
+    let parts = match p.types[t.0] {
+        Type::Array(t, n) => {
+            let mut parts = vec![];
+            for _ in 0..n {
+                parts.push(initializer(p, t, scalars, variants, constant)?);
+            }
+            vec![format!(".data = {{{}}}", parts.join(", "))]
+        }
+        Type::Struct(id) => {
+            let mut parts = vec![];
+            for (i, f) in p.structs[id].fields.iter().enumerate() {
+                // A part without bytes still has its scalars.
+                let value = initializer(p, f.ty, scalars, variants, constant)?;
+                if !p.zero_sized(f.ty) {
+                    parts.push(format!(".{} = {value}", field_name(p, id, i)));
+                }
+            }
+            parts
+        }
+        Type::Enum(id) => {
+            let v = *variants.next().expect("a verified static initializer");
+            let mut parts = vec![];
+            if !p.enums[id].untagged && p.nullable(id).is_none() {
+                parts.push(format!(".tag = UINT32_C({v})"));
+            }
+            for (i, t) in p.enums[id].variants[v].fields.iter().enumerate() {
+                let value = initializer(p, *t, scalars, variants, constant)?;
+                if !p.zero_sized(*t) {
+                    parts.push(format!(".payload.v{v}.f{i} = {value}"));
+                }
+            }
+            parts
+        }
+        _ => {
+            let scalar = scalars.next().expect("a verified static initializer");
+            return constant(scalar, t);
+        }
+    };
+    Ok(if parts.is_empty() {
+        "{0}".into()
+    } else {
+        format!("{{ {} }}", parts.join(", "))
+    })
 }
 
 /// The part of the C value `out` of type `ty` at the end of a path of

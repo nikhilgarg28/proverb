@@ -334,7 +334,7 @@ impl BodyReads {
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
-        let index = k.immutable_position(name)?;
+        let index = k.static_position(name)?;
         let decl = &k.program.statics[index];
         if !self.statics.contains(&index) {
             self.statics.push(index);
@@ -1463,7 +1463,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(d) => Ok((
                     RPlace::root(Root::Stat(x.clone())),
                     Cow::Owned(d.ty.clone()),
-                    Cow::Owned(Content::Whole(k.const_(self.st, &d.init))),
+                    Cow::Owned(Content::Whole(k.static_value(self.st, d))),
                 )),
                 None => fail!(Rule::CheckStatic, "no static {x}"),
             },
@@ -5917,7 +5917,12 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 /// The signature has the runtime shape of the memory operation
 /// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
-fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool) -> bool {
+fn mem_op_ok(
+    op: super::MemOp,
+    sig: &FnSig,
+    phantom: &mut dyn FnMut(&Ty) -> bool,
+    static_mut: Option<&Ty>,
+) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
     let ptr = |t: &Ty, n: &str| matches!(t, Ty::Ptr { target } if is_param(target, n));
@@ -6009,6 +6014,20 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                 if elems.iter().any(bytes) && block(ty, phantom))
         }
         (M::LeaveInline, _, [(Mode::Mut, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::StaticMark, [t], [(Mode::Shr, _)]) => {
+            static_mut.is_some_and(|s| is_param(s, t))
+                && matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } }
+                    if matches!(elems.as_slice(), [Ty::Bool, rest @ ..] if rest.iter().all(phantom)))
+        }
+        (M::StaticStorage, [t], [(Mode::Shr, _), rest @ ..]) => {
+            static_mut.is_some_and(|s| is_param(s, t))
+                && rest.iter().all(|(m, t)| *m == Mode::Val && phantom(t))
+                && matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
+                    if elems.iter().any(|e| ptr(e, t)) && block(ty, phantom))
+        }
+        (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
+            static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
+        }
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -6049,16 +6068,18 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
     }
 }
 
-/// `phantom` says whether a type has no run-time part (`types.class.phantom`).
+/// `phantom` says whether a type has no run-time part (`types.class.phantom`),
+/// and `static_mut` is `T` if the first parameter is a `StaticMut<T>`.
 pub fn intrinsic_ok(
     i: super::Intrinsic,
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
+    static_mut: Option<&Ty>,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom);
+        return mem_op_ok(op, sig, phantom, static_mut);
     }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     if i == I::Abort {
@@ -8261,7 +8282,14 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
                 continue;
             }
             let under = k.scoped(sig.type_params.clone());
-            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t)) {
+            let static_mut =
+                (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
+            if !intrinsic_ok(
+                i,
+                sig,
+                &mut |t| under.phantom(st, t),
+                static_mut.as_ref(),
+            ) {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
@@ -8346,7 +8374,20 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
     }
     for d in &p.statics {
         let t = const_ty(&d.init)?;
-        if k.norm_ty(st, &t) != k.norm_ty(st, &d.ty) {
+        let mut ty = k.norm_ty(st, &d.ty);
+        if d.mutable {
+            let fail =
+                |detail| Err(CoreError::new(Rule::CheckStaticMut, detail).in_decl(&d.name));
+            let Some(stored) = k.static_mut_of(st, &ty) else {
+                return fail("its place is not a `StaticMut`");
+            };
+            // a copy would be another static with the same value
+            if k.copy(st, &ty) {
+                return fail("its place can be copied");
+            }
+            ty = k.norm_ty(st, &stored);
+        }
+        if k.norm_ty(st, &t) != ty {
             return Err(
                 CoreError::new(Rule::CheckStatic, "the initializer has another type")
                     .in_decl(&d.name),

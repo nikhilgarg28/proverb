@@ -21,6 +21,7 @@ impl Recipe {
                 name,
                 ty: TypeId(0),
                 init: vec![],
+                variants: vec![],
             },
             types: vec![storage],
             imports: vec![],
@@ -52,7 +53,7 @@ impl Recipe {
     }
 }
 
-pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
+pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     let mut out = Recipe::new(s.decl.name.clone(), s.storage.clone());
     out.item.init = match &s.decl.init {
         c::Const::Str { value } => value
@@ -65,6 +66,17 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
             .collect(),
         other => vec![body::constant(other)?],
     };
+    // A `static mut` starts out free: its storage and its mark are each a
+    // union that holds a value. A type with no bytes has no storage.
+    if let Some(stored) = cx.static_mut_of(&s.decl.ty) {
+        if !cx.rty(&stored)?.is_runtime() {
+            out.item.init.clear();
+        } else {
+            out.item.variants.push(1);
+        }
+        out.item.init.push(Operand::Bool(false));
+        out.item.variants.push(1);
+    }
     Ok(out)
 }
 
