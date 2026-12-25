@@ -4028,6 +4028,13 @@ def listCases : List TraitCase :=
    { case "a definition that builds an asset" 2 "core.syntax.decls" with
        definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
                          value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+   -- each proof of `0 = 1` is only the other: a definition names those
+   -- before it alone
+   { case "two definitions that prove each other" 2 "core.syntax.decls" with
+       definitions :=
+         let false_ : ProofKernel.Term := .app (.app (.app (.constant "Eq" [1]) (.constant "Nat" [])) (.nat "0")) (.nat "1")
+         [{ name := "one", type := false_, value := .constant "two" [] },
+          { name := "two", type := false_, value := .constant "one" [] }] },
    { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
        definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
                          value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))

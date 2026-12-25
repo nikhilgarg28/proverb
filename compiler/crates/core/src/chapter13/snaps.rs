@@ -14,10 +14,10 @@ use super::terms::{
 use super::{Definition, LogicalTy, Program};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
+use crate::shared::SharedTerm;
 use proverb_store::terms::{Store, Sym};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 mod complete;
 pub use complete::{complete, derive, with_snapshots};
@@ -532,10 +532,11 @@ fn tree(st: &Store, t: Tm) -> Term {
 }
 
 fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
+    let shared = |t: Tm| SharedTerm::alone(st, t.0).expect("lowering leaves kernel terms only");
     Definition {
         name,
-        r#type: tree(st, r#type),
-        value: Arc::new(tree(st, value)),
+        r#type: shared(r#type),
+        value: shared(value),
         opaque_body: false,
     }
 }
