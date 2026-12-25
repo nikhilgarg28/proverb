@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "no fact in scope proves what this needs"
+    "contains": "cannot prove the condition required by this call"
   },
   "unparsed": {
     "app/src/lib.prvb": "an evidence claim on an imported struct awaits the parser"
