@@ -2027,6 +2027,9 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
+    /// What the proof search found for the hole it is at, `None` between
+    /// holes ([`Kernel::keeping_found`]). No judgement reads it.
+    found: RefCell<Option<Found>>,
     /// The images of types found so far, under this `scope`.
     images: Images,
     pub scope: Vec<TyParam>,
@@ -2127,6 +2130,10 @@ fn image_once<T: Copy>(
     image
 }
 
+/// What a proof search found for each goal it asked for, by the scope it
+/// asked in: a proof, or that it has none.
+type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -2173,6 +2180,7 @@ impl<'p> Shared<'_, 'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4466,6 +4474,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4548,8 +4557,41 @@ impl<'p> Kernel<'p> {
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            found: RefCell::default(),
             images: Images::default(),
             scope,
+        }
+    }
+
+    /// `search`, which fills one hole, with a table for what it finds. A
+    /// search reaches the same goal along many ways, and what it finds
+    /// depends on nothing but this kernel, the scope and the goal. Those are
+    /// the same for one hole only: a definition admitted later may prove what
+    /// had no proof before.
+    pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
+        let before = self.found.replace(Some(Found::default()));
+        let out = search();
+        self.found.replace(before);
+        out
+    }
+
+    /// What the search of this hole found for `goal` in the scope `l`, if it
+    /// asked before.
+    pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
+        let found = self.found.borrow();
+        found.as_ref()?.get(l)?.get(&goal).copied()
+    }
+
+    /// Keep what the search of this hole found for `goal` in the scope `l`.
+    pub fn keep_found(&self, l: &[(String, LogicalTy)], goal: Tm, proof: Option<Tm>) {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return;
+        };
+        if let Some(goals) = found.get_mut(l) {
+            goals.insert(goal, proof);
+        } else {
+            found.insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 

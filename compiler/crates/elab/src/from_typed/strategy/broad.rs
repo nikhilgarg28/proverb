@@ -174,8 +174,9 @@ struct Broad<'h, 'a, 'p> {
     host: &'h mut Host<'a, 'p>,
     /// The definitions it may open.
     opens: Vec<usize>,
-    /// The conditions that the program named, by what they decide.
-    conditions: FxMap<Tm, Tm>,
+    /// The locals that stand for a value, with that value. The proofs among
+    /// them are left out, since which proof it is does not matter.
+    named: FxMap<Tm, Tm>,
     /// Whether [`Self::spelled`] may change a term.
     spells: FxMap<Tm, bool>,
     /// [`Self::calls`] of each term asked for.
@@ -213,7 +214,7 @@ impl Host<'_, '_> {
         let mut broad = Broad {
             host: self,
             opens,
-            conditions: FxMap::default(),
+            named: FxMap::default(),
             spells: FxMap::default(),
             calls: FxMap::default(),
             ifs: FxMap::default(),
@@ -258,11 +259,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// The branch that knows the facts of `goal`.
     fn branch(&mut self, l: Context, goal: GoalId) -> Branch {
         for (x, a) in &l {
-            if let c::LogicalTy::Defined { value, .. } = a
-                && compares(self.st(), *value)
-            {
+            let c::LogicalTy::Defined { r#type, value } = a else {
+                continue;
+            };
+            if prop_of(r#type).is_none_or(|p| !self.logic().is_prop(&l, p)) {
+                let value = self.logic().settle(*value);
                 let x = mk::var(self.st(), x);
-                self.conditions.insert(x, *value);
+                self.named.insert(x, value);
             }
         }
         let mut b = Branch {
@@ -285,9 +288,10 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         b
     }
 
-    /// `t` with each call that holds a proof, and each condition the program
-    /// named, spelled as the branch first did. The spellings convert, by
-    /// proof irrelevance and by definition.
+    /// `t` with each call that holds a proof spelled as the branch first did,
+    /// and each local that stands for a value replaced by it, so that `xs`
+    /// after `let xs = f(y)` and `f(y)` are one term. The spellings convert,
+    /// by proof irrelevance and by definition.
     fn spelled(&mut self, b: &mut Branch, t: Tm) -> Tm {
         self.spelled_in(&mut b.spellings, t, &mut FxMap::default())
     }
@@ -301,7 +305,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         }
         let mut go = |s: &mut Self, t| s.spelled_in(spellings, t, done);
         let u = match self.st().tm_view(t) {
-            View::Var { .. } => match self.conditions.get(&t) {
+            View::Var { .. } => match self.named.get(&t) {
                 Some(&d) => go(self, d),
                 None => t,
             },
@@ -335,14 +339,14 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         u
     }
 
-    /// Whether `t` has a call that holds a proof, or a condition that the
-    /// program named.
+    /// Whether `t` has a call that holds a proof, or a local that stands for
+    /// a value.
     fn spells(&mut self, t: Tm) -> bool {
         if let Some(known) = self.spells.get(&t) {
             return *known;
         }
         let found = match self.st().tm_view(t) {
-            View::Var { .. } => self.conditions.contains_key(&t),
+            View::Var { .. } => self.named.contains_key(&t),
             View::App { f, a } => self.logic().holds_proof(t) || self.spells(f) || self.spells(a),
             View::IsBool { t, .. } => self.spells(t),
             View::Lam { domain, body } | View::Pi { domain, body } => {
@@ -1051,8 +1055,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// numbers: `f x = f y`, or `P y` from `P x` for propositions.
     fn congruences(&mut self, b: &mut Branch, goal: Tm) -> bool {
         let n = b.facts.len();
+        let mut calls: Vec<Tm> = self.ground(b, goal).into_iter().map(|(t, _)| t).collect();
+        // a call at the proof of a premise that waits for one is no term yet
+        let here: FxMap<&str, ()> = b.l.iter().map(|(x, _)| (&**x, ())).collect();
+        let waits = |x: &str| x.starts_with(super::NEW) && !here.contains_key(x);
+        calls.retain(|t| !any_var(&*self.host.logic.st, *t, &waits));
         let mut ground = vec![];
-        for (call, _) in self.ground(b, goal) {
+        for call in calls {
             ground.push((call, self.sort(b, call)));
         }
         // a literal counts where a call reads it
@@ -1213,10 +1222,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             return *sort;
         }
         let logic = &mut self.host.logic;
-        let made = head_const(logic.st, x)
-            .and_then(|name| name.rsplit_once('.'))
-            .filter(|(_, member)| *member != "rec")
-            .is_some_and(|(ty, _)| logic.k.inductive(ty).is_some());
+        // `List.get` is named like a constructor of `List`, but is none
+        let made = head_const(logic.st, x).is_some_and(|name| {
+            let of = name
+                .rsplit_once('.')
+                .and_then(|(ty, _)| logic.k.inductive(ty));
+            of.is_some_and(|of| of.ctors.iter().any(|ctor| ctor.name == name))
+        });
         let sort = if made {
             Sort::Literal
         } else if logic.is_prop(&b.l, x) {
@@ -1821,7 +1833,7 @@ impl Variable {
 /// The equations between values that are not numbers in the facts, from a
 /// variable, a call or a field to a term without it. A variable goes to what
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
-/// or enum literal. A call that opens to a `match` on a value not known yet
+/// or enum literal. A literal of parts of `x` goes to `x`. A call that opens to a `match` on a value not known yet
 /// stays as it is, and only the first of `x === y` and `y === x` counts.
 fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
@@ -1843,8 +1855,15 @@ fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
         };
         let known = [known_as(x, models[0]), known_as(y, models[1])];
         let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known[1] && !known[0];
+        // `xs === Cons(head(xs), tail(xs))` can only be read towards `xs`
+        let whole = |t, u| is_literal(st, t, ty) && occurs(st, u, t);
+        let (turned, whole) = match (whole(x, y), whole(y, x)) {
+            (true, _) => (false, true),
+            (_, true) => (true, true),
+            _ => (turned, false),
+        };
         let (left, right) = if turned { (y, x) } else { (x, y) };
-        if known[turned as usize]
+        if (whole || known[turned as usize])
             && !occurs(st, left, right)
             && !waits(st, right)
             && !out.iter().any(|e| e.left == right && e.right == left)
@@ -1924,8 +1943,8 @@ fn prop_equations(st: &Store, b: &Branch) -> Vec<Equation> {
 // ---- terms ----
 
 /// Whether `t` is a call the search matches on: of a function of the
-/// program, or of one that a variable or a field holds. Not of one of the
-/// logic or of arithmetic.
+/// program, or of one that a variable or a field holds, or the read of an
+/// element, `xs[i]`. Not of another one of the logic or of arithmetic.
 fn is_call(st: &Store, t: Tm) -> bool {
     if app(st, t).is_none() {
         return false;
@@ -1934,6 +1953,7 @@ fn is_call(st: &Store, t: Tm) -> bool {
     match st.tm_view(of) {
         View::Const { name, .. } => match st.name(name) {
             "PSigma.fst" => of_field(st, t),
+            "List.get" => arity(st, t) == 4,
             name if name.ends_with(".rec") => of_field(st, t),
             _ => is_value(st, of),
         },
