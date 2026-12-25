@@ -1,0 +1,21 @@
+//~ question: Is a call on an open type followed if one implementation covers all types?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait Relay {
+    fn relay<U>(&self, more: u32, x: Option<U>) -> u32;
+}
+
+derive impl<T> Relay for T {
+    fn relay<U>(&self, more: u32, _x: Option<U>) -> u32 {
+        if more == 0 { return 0; }
+        let next: Option<Wrap<U>> = None;
+        send(more.wrapping_sub(1), &self, next) //~ error[P0237]: relay and send lead back to each other at ever larger types
+    }
+}
+
+fn send<S, U>(more: u32, s: &S, x: Option<U>) -> u32 { s.relay(more, x) }
+
+fn main() -> u32 { 0 }

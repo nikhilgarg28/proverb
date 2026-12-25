@@ -1,5 +1,5 @@
 //! The scope of a hole as the search for it reads it: its large proofs set
-//! aside, and the model of a value written one way.
+//! aside, and each value written one way.
 //!
 //! A value can have a proof as a part: the value of `xs[i]` is
 //! `List.get xs i h`, with the proof `h` that `i` is in range, and every
@@ -10,14 +10,19 @@
 //! scope that is searched each such proof is a variable. The proof that is found then has
 //! the ones it uses as local definitions.
 //!
-//! The model of one value can also be written in more than one way. The
-//! contract of a generic function writes that of an `Option<R>` as cases,
-//! each with the model of `R` that its caller gives, and at `Option<u32>`
-//! only conversion tells that this is what the caller itself writes. The
-//! steps of the search look for a term as it is written, so each model
-//! stands in the searched scope as the scope writes it first.
+//! The steps of the search look for a term as it is written, and only
+//! conversion tells that two ways to write one value are the same:
+//!
+//! - a fact on `p` read after `p.x = v` names the field `x` of `p` with `x`
+//!   assigned, which is `v`;
+//! - the contract of a generic function writes the model of an `Option<R>` as
+//!   cases, each with the model of `R` that its caller gives, which at
+//!   `Option<u32>` is what the caller itself writes.
+//!
+//! In the searched scope the field of a written value is that field's value,
+//! and a model is as the scope writes it first.
 
-use super::search::{modeled, same};
+use super::search::{modeled, same, written_fields};
 use super::term::{Tm, head_const, lets};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{self, ShapeView, Terms, TmId, View};
@@ -27,7 +32,7 @@ use proverb_store::terms::{Id, Store, tag};
 /// A proof of no more than this many nodes stays where it is.
 const LARGE: usize = 64;
 
-/// A scope and a goal in which each large proof is a variable and each model
+/// A scope and a goal in which each large proof is a variable and each value
 /// is written one way.
 pub(super) struct SetAside {
     pub(super) scope: Vec<(String, c::LogicalTy)>,
@@ -39,41 +44,30 @@ pub(super) struct SetAside {
 
 impl SetAside {
     /// The scope `l` and the goal `a` with their large proofs set aside and
-    /// their models written one way; `None` where that changes nothing.
+    /// their values written one way; `None` where that changes nothing.
     pub(super) fn of(
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<SetAside> {
-        let mut walk = Walk {
-            k,
-            l,
-            sizes: FxMap::default(),
-            models: FxMap::default(),
-            first: FxMap::default(),
-            read: FxMap::default(),
+        let walk = Walk::over(k, st, l, a);
+        if !walk.fields {
+            return walk.set_aside(st, a);
+        }
+        let memo = &mut FxMap::default();
+        let read = &mut |st: &mut Store, t: Tm| written_fields(st, t, memo);
+        let l: Vec<_> = l
+            .iter()
+            .map(|(x, b)| (x.clone(), entry(st, b, read)))
+            .collect();
+        let a = entry(st, a, read);
+        let aside = Walk::over(k, st, &l, &a).set_aside(st, &a);
+        Some(aside.unwrap_or(SetAside {
+            scope: l,
+            goal: a,
             proofs: vec![],
-        };
-        for a in l.iter().map(|(_, b)| b).chain([a]) {
-            walk.measure(st, a);
-        }
-        walk.compare_models(st);
-        let mut scope = Vec::with_capacity(l.len());
-        for (x, b) in l {
-            let before = walk.proofs.len();
-            let b = walk.entry(st, b);
-            walk.declare(st, before, &mut scope);
-            scope.push((x.clone(), b));
-        }
-        let before = walk.proofs.len();
-        let goal = walk.entry(st, a);
-        walk.declare(st, before, &mut scope);
-        (!walk.proofs.is_empty() || !walk.first.is_empty()).then_some(SetAside {
-            scope,
-            goal,
-            proofs: walk.proofs,
-        })
+        }))
     }
 
     /// The proof `p` of the goal, found in the scope, where the proofs were.
@@ -82,11 +76,31 @@ impl SetAside {
     }
 }
 
+/// `a` with each of its terms `t` replaced by `f(t)`.
+fn entry(
+    st: &mut Store,
+    a: &c::LogicalTy,
+    f: &mut dyn FnMut(&mut Store, Tm) -> Tm,
+) -> c::LogicalTy {
+    match a {
+        c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
+            r#type: f(st, *r#type),
+        },
+        c::LogicalTy::Defined { r#type, value } => c::LogicalTy::Defined {
+            r#type: std::sync::Arc::new(entry(st, r#type, f)),
+            value: f(st, *value),
+        },
+        c::LogicalTy::Snap { .. } | c::LogicalTy::None => a.clone(),
+    }
+}
+
 struct Walk<'a, 'k> {
     k: &'a c::kernel::Kernel<'k>,
     l: &'a [(String, c::LogicalTy)],
     /// The nodes of a term as a tree.
     sizes: FxMap<Id, usize>,
+    /// Whether a term reads a field of a value that is written out.
+    fields: bool,
     /// Each value whose model the scope or the goal has, with the ways it is
     /// written there, in order.
     models: FxMap<Tm, Vec<Tm>>,
@@ -97,26 +111,63 @@ struct Walk<'a, 'k> {
     proofs: Vec<(String, Tm, Tm)>,
 }
 
-impl Walk<'_, '_> {
-    /// The variables found since there were `before`, in `scope`.
-    fn declare(&self, st: &mut Store, before: usize, scope: &mut Vec<(String, c::LogicalTy)>) {
+impl<'a, 'k> Walk<'a, 'k> {
+    /// A walk of the scope `l` and the goal `a`, with their terms measured.
+    fn over(
+        k: &'a c::kernel::Kernel<'k>,
+        st: &Store,
+        l: &'a [(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Self {
+        let mut walk = Walk {
+            k,
+            l,
+            sizes: FxMap::default(),
+            fields: false,
+            models: FxMap::default(),
+            first: FxMap::default(),
+            read: FxMap::default(),
+            proofs: vec![],
+        };
+        for a in l.iter().map(|(_, b)| b).chain([a]) {
+            walk.measure(st, a);
+        }
+        walk
+    }
+
+    /// The scope and the goal `a` that were measured, with their large proofs
+    /// set aside and their models written one way; `None` where that changes
+    /// nothing.
+    fn set_aside(mut self, st: &mut Store, a: &c::LogicalTy) -> Option<SetAside> {
+        self.compare_models(st);
+        let mut scope = Vec::with_capacity(self.l.len());
+        for (x, b) in self.l {
+            let b = self.searched(st, b, &mut scope);
+            scope.push((x.clone(), b));
+        }
+        let goal = self.searched(st, a, &mut scope);
+        (!self.proofs.is_empty() || !self.first.is_empty()).then_some(SetAside {
+            scope,
+            goal,
+            proofs: self.proofs,
+        })
+    }
+
+    /// `a` as it stands in the searched `scope`, after the variables of the
+    /// proofs that it is the first to have.
+    fn searched(
+        &mut self,
+        st: &mut Store,
+        a: &c::LogicalTy,
+        scope: &mut Vec<(String, c::LogicalTy)>,
+    ) -> c::LogicalTy {
+        let before = self.proofs.len();
+        let a = entry(st, a, &mut |st, t| self.term(st, t));
         for (x, prop, _) in &self.proofs[before..] {
             let s = st.shape(ShapeView::Proof { prop: *prop });
             scope.push((x.clone(), c::LogicalTy::Snap { s }));
         }
-    }
-
-    fn entry(&mut self, st: &mut Store, a: &c::LogicalTy) -> c::LogicalTy {
-        match a {
-            c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
-                r#type: self.term(st, *r#type),
-            },
-            c::LogicalTy::Defined { r#type, value } => c::LogicalTy::Defined {
-                r#type: std::sync::Arc::new(self.entry(st, r#type)),
-                value: self.term(st, *value),
-            },
-            c::LogicalTy::Snap { .. } | c::LogicalTy::None => a.clone(),
-        }
+        a
     }
 
     fn measure(&mut self, st: &Store, a: &c::LogicalTy) {
@@ -150,7 +201,8 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The nodes of `id`. The first time, its models are noted.
+    /// The nodes of `id`. The first time, its models are noted, and whether
+    /// it reads a field of a written value.
     fn size(&mut self, st: &Store, id: Id) -> usize {
         if let Some(n) = self.sizes.get(&id) {
             return *n;
@@ -160,6 +212,11 @@ impl Walk<'_, '_> {
             && let Some(value) = modeled(st, TmId(id))
         {
             self.models.entry(value).or_default().push(TmId(id));
+        }
+        if st.node(id).tag == tag::FIELD
+            && let View::Field { t, .. } = st.tm_view(TmId(id))
+        {
+            self.fields |= matches!(st.node(t.0).tag, tag::RECORD | tag::SET_FIELD);
         }
         let mut n = 1usize;
         st.children(id, &mut |x| n = n.saturating_add(self.size(st, x)));
