@@ -2,6 +2,7 @@
   "question": "Can `filter` store a closure that reads through a handle, when the closure says that it needs `&Alive<k>`?",
   "spec": [
     "fn.closure.needs",
+    "fn.closure.needs.about",
     "fn.closure.needs.type",
     "syntax.closure.needs"
   ],

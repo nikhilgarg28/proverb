@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** the last step of RFC 0123, after which a closure lists everything it uses
-- **Rules:** `syntax.closure.needs`, `fn.closure.needs`, `fn.closure.needs.about`, `fn.closure.needs.type`
+- **Rules:** `syntax.closure.needs`, `fn.closure.needs`, `fn.closure.needs.about`, `fn.closure.needs.method`, `fn.closure.needs.type`, `fn.closure.needs.lent`
 
 ## Question
 
@@ -19,6 +19,7 @@ closure given to `map` read through a `Ref`, or assert?
 2. The compiler keeps inferring it from the body, as today.
 3. `next` takes what the closure borrows as ordinary parameters. This also
    covers borrowed data, and every iterator has to write them.
+4. As 1, written in the capture list: `[r, needs &Alive<k>] |x| ..`.
 
 ## Log
 
@@ -39,3 +40,9 @@ leaves `Iterator` alone.
 
 The owner asked for this RFC, with an adversarial review that also looks for
 simpler ways to reach the same goal.
+
+### 2026-12-25, adversarial review
+
+A review by a separate agent compared nine designs and chose option 1, with one
+change: a closure with `needs` may also be passed to a function that only calls it. The RFC now says that. It
+also led to option 4. The choice is still the owner's.

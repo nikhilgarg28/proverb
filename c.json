@@ -3,6 +3,7 @@
   "Can `filter` store a closure that reads through a handle, when the closure says that it needs `&Alive<k>`?",
   [
    "fn.closure.needs",
+   "fn.closure.needs.about",
    "fn.closure.needs.type",
    "syntax.closure.needs"
   ],
@@ -102,24 +103,6 @@
   "Abort",
   null
  ],
- "to-a-closure-type.reject": [
-  "Can a closure with `needs` be passed where a closure type is expected?",
-  [
-   "fn.closure.needs.type"
-  ],
-  "use std::lifetime::Alive;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: &u32) -> bool {\n    let mut ok = false;\n    using<k> limit.lend() as r {\n        ok = both([r] |x| needs(&Alive<k>) { x < r.get() });\n    }\n    ok\n}\n",
-  "Alive",
-  null
- ],
- "about-a-captured-value.accept": [
-  "Can what a stored closure needs be about a value that it captures?",
-  [
-   "fn.closure.needs.about"
-  ],
-  "use std::perm::Fungible;\n\n// Shows that seat `n` is taken.\nstruct Seat<n: Nat> {}\n\nimpl<n: Nat> Fungible for Seat<n> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nfn sit(n: u32) -> u32 needs(&Seat<{ model!(n) }>) { n }\n\nfn total(n: u32) -> usize needs(&Seat<{ model!(n) }>, &Abort) {\n    (0u32..4).filter([n] |x| needs(&Seat<{ model!(n) }>) { x < sit(n) }).count()\n}\n",
-  null,
-  null
- ],
  "about-a-parameter.reject": [
   "Can what a stored closure needs depend on the closure's parameter?",
   [
@@ -129,15 +112,6 @@
   "`x`",
   null
  ],
- "about-changed.reject": [
-  "Can what a stored closure needs be about a value that the closure changes?",
-  [
-   "fn.closure.needs.about"
-  ],
-  "use std::perm::Fungible;\n\n// Shows that seat `n` is taken.\nstruct Seat<n: Nat> {}\n\nimpl<n: Nat> Fungible for Seat<n> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nfn sit(n: u32) -> u32 needs(&Seat<{ model!(n) }>) { n }\n\nfn total(n: u32) -> usize needs(&Seat<{ model!(n) }>, &Abort) {\n    (0u32..4)\n        .map([mut n] |_x| needs(&Seat<{ model!(n) }>) {\n            let taken = sit(n);\n            n = 3;\n            taken\n        })\n        .count()\n}\n",
-  "the closure can change `n`",
-  null
- ],
  "a-fact.reject": [
   "Can a stored closure need a fact?",
   [
@@ -145,6 +119,106 @@
   ],
   "fn sum(xs: &[u32; 4], i: usize) -> u32 needs(@(i < 4), &Abort) {\n    (0u32..4).map([i] |x| needs(@(i < 4)) { x }).sum()\n}\n",
   "[@(i < 4)]",
+  null
+ ],
+ "about-a-captured-value.reject": [
+  "Can what a stored closure needs be about a value that it captures?",
+  [
+   "fn.closure.needs.about"
+  ],
+  "use std::perm::Fungible;\n\n// Shows that seat `n` is taken.\nstruct Seat<n: Nat> {}\n\nimpl<n: Nat> Fungible for Seat<n> {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nfn sit(n: u32) -> u32 needs(&Seat<{ model!(n) }>) { n }\n\nfn total(n: u32) -> usize needs(&Seat<{ model!(n) }>, &Abort) {\n    (0u32..4).filter([n] |x| needs(&Seat<{ model!(n) }>) { x < sit(n) }).count()\n}\n",
+  "`n`",
+  null
+ ],
+ "to-a-closure-type.accept": [
+  "Can a closure with `needs` be passed where a closure type is expected?",
+  [
+   "fn.closure.needs.lent"
+  ],
+  "use std::lifetime::Alive;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: &u32) -> bool {\n    let mut ok = false;\n    using<k> limit.lend() as r {\n        ok = both([r] |x| needs(&Alive<k>) { x < r.get() });\n    }\n    ok\n}\n\n// below(4) => true\n",
+  null,
+  null
+ ],
+ "one-closure-two-ways.accept": [
+  "Can one closure with `needs` be passed to a function, and then be stored?",
+  [
+   "fn.closure.needs.lent",
+   "fn.closure.needs.type"
+  ],
+  "fn both(f: |&u32| -> bool) -> bool {\n    let a = 1u32;\n    let b = 2u32;\n    f(&a) && f(&b)\n}\n\nfn total() -> usize needs(&Abort) {\n    let small = |x: &u32| needs(&Abort) {\n        assert!(x < 9);\n        x < 3\n    };\n    if !both(small) { return 0; }\n    (0u32..9).filter(small).count()\n}\n\n// total() => 3\n",
+  null,
+  null
+ ],
+ "lent-while-used.reject": [
+  "Can a function change what a closure passed to it needs?",
+  [
+   "fn.closure.needs.lent"
+  ],
+  "fn exclusive() needs(&mut Abort) {}\nfn call_it(f: |u32| -> bool) -> bool needs(&mut Abort) {\n    exclusive();\n    f(1)\n}\n\nfn total() -> bool needs(&mut Abort) {\n    call_it(|x| needs(&Abort) { assert!(x < 9); true })\n}\n",
+  "Abort",
+  null
+ ],
+ "fact-of-the-method.accept": [
+  "Can a closure use a fact that the trait's method requires?",
+  [
+   "fn.closure.needs.method"
+  ],
+  "trait Op {\n    fn run(&self, i: usize) -> u32 needs(@(i < 4));\n}\nfn go<F: Op + Discard>(f: F) -> u32 { f.run(2) }\n\nfn total() -> u32 {\n    let xs = [1u32, 2, 3, 4];\n    go([xs] |i| xs[i])\n}\n\n// total() => 3\n",
+  null,
+  null
+ ],
+ "needs-given-by-bound.accept": [
+  "Can a closure that uses no permission go where the bound says `Needs = Abort`?",
+  [
+   "fn.closure.needs.type"
+  ],
+  "use std::iter::Mapper;\n\nfn once<F: Mapper<u32, Output = u32, Needs = Abort> + Discard>(mut f: F) -> u32 needs(&Abort) {\n    f.apply(1)\n}\n\nfn total() -> u32 needs(&Abort) {\n    once(|x| x).wrapping_add(once(|x| needs(&Abort) { assert!(x < 4); x }))\n}\n\n// total() => 2\n",
+  null,
+  null
+ ],
+ "exclusive-by-the-trait.accept": [
+  "Can a closure need an exclusive permission where the trait's method takes one?",
+  [
+   "fn.closure.needs.type"
+  ],
+  "use std::perm::Fungible;\n\ntrait Task {\n    type N: ?Discard + Fungible;\n    fn run(&mut self) -> u32 needs(&mut Self::N);\n}\nfn go<F: Task + Discard>(mut f: F) -> u32 needs(&mut F::N) { f.run() }\n\nfn exclusive() -> u32 needs(&mut Abort) { 3 }\n\nfn total() -> u32 needs(&mut Abort) {\n    go(|| needs(&mut Abort) { exclusive() })\n}\n\n// total() => 3\n",
+  null,
+  null
+ ],
+ "key-leaves.reject": [
+  "Can a closure that captures nothing leave the block whose key its entry names?",
+  [
+   "fn.closure.needs.about"
+  ],
+  "use std::lifetime::Alive;\n\nfn leak(limit: &u32) {\n    let mut kept = None;\n    using<k> limit.lend() as r {\n        kept = Some(|x: u32| needs(&Alive<k>) { x });\n    }\n}\n",
+  "`k`",
+  null
+ ],
+ "body-without-braces.reject": [
+  "May the body of a closure that has `needs` be written without braces?",
+  [
+   "syntax.closure.needs"
+  ],
+  "fn total() -> usize needs(&Abort) {\n    (0u32..9).filter(|x| needs(&Abort) x < 4).count()\n}\n",
+  "expected `,`",
+  null
+ ],
+ "match-on-a-closure.accept": [
+  "Is `needs(x)` a call where a match's own braces follow it?",
+  [
+   "syntax.closure.needs"
+  ],
+  "fn needs(x: u32) -> u32 { x }\n\nfn total() -> u32 {\n    match || needs(3) { f => f() }\n}\n\n// total() => 3\n",
+  null,
+  null
+ ],
+ "fact-not-of-the-method.reject": [
+  "Can a closure use a fact about its parameter that the trait's method doesn't require?",
+  [
+   "fn.closure.needs.method"
+  ],
+  "trait Op {\n    fn run(&self, i: usize) -> u32;\n}\nfn go<F: Op + Discard>(f: F) -> u32 { f.run(2) }\n\nfn total() -> u32 {\n    let xs = [1u32, 2, 3, 4];\n    go([xs] |i| xs[i])\n}\n",
+  "i < 4",
   null
  ]
 }
