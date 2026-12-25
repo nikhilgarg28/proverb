@@ -412,6 +412,7 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
+        LocalKind::Register => "register",
         LocalKind::Binder => "binder",
         LocalKind::Hidden => "hidden",
     }
