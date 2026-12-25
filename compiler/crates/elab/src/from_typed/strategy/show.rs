@@ -6,6 +6,7 @@ use num_bigint::BigUint;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{ShapeId, ShapeView, Terms, Tms, View, instantiate, mk};
 
+use super::super::decisions;
 use super::super::search::prop;
 use super::super::term::{Tm, app, args_of, bool_value, is_const, spine};
 use super::term::{Context, Form, Logic, closed};
@@ -230,7 +231,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             ("Bool.not", &[a]) => self.not(a),
             ("Bool.and", &[a, b]) => self.chain(a, "&&", b, Tight::And),
             ("Bool.or", &[a, b]) => self.chain(a, "||", b, Tight::Or),
-            _ => return None,
+            // any other `decide!` is its proposition
+            _ => {
+                let Logic { k, st, .. } = &mut *self.logic;
+                let decision = decisions::to_prove(k, st, t, true)?;
+                self.written(decision.prop)
+            }
         })
     }
 
