@@ -2544,6 +2544,7 @@ impl Types<'_> {
     /// (`types.logical.snapshot`): a case on its shape, each variant `P`
     /// covers `g` (or `True`) over the payload's fields, each other
     /// `False`.
+    #[allow(clippy::too_many_arguments)]
     fn snapshot_matches(
         &self,
         e: &t::Expr,
