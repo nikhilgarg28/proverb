@@ -204,11 +204,14 @@ Results on main at `81e16072e`:
 - 14 broken versions are rejected (`stage/broken.py <proverb> onepass.prvb`).
 - It agrees with the direct reading of the specification on the same 2,015,539
   programs ([stage/brute_onepass.c](stage/brute_onepass.c)).
-- The compiled code takes 50 to 100 ns per token from 1,000 up to 1,000,000
-  tokens, with 16 names and blocks up to 50 deep (gcc `-O2`, on a loaded
-  machine).
+- The time per token stays between 36 and 42 ns from 10,000 to 1,000,000 tokens
+  with 16 names and blocks up to 50 deep (gcc `-O3`).
 - Size, without comments: 33 lines of specification, about 385 lines in lemmas,
   and 168 lines for the three functions, of which about half are proof steps.
+- The same algorithm in Rust is as fast when both go through LLVM (clang and
+  rustc): within about 10% on most sizes, on a loaded machine. A Rust version
+  with a table by name takes about 7 ns per token where these take 40 to 360 ns
+  ([speed/](speed)).
 - A use can still be slow: it passes every declaration that is visible, as there
   is no table by name. A real stage would have one.
 
