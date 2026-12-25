@@ -1056,6 +1056,20 @@ types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: this operator on these operands
+types-groups/calls-at-other-type.reject.prvb:7 P0326: not yet: a generic logic fn with `#[decreases]`
+types-groups/calls-not-smaller.reject.prvb:7 P0312: stopped: P0326 on line 5
+types-groups/calls-without-measure.reject.prvb:5 P0326: reported
+types-groups/logical-function-of-other.reject.prvb:9 P0239: reported
+types-groups/logical-proof-about-other.reject.prvb:6 P0239: reported
+types-groups/member-as-value.reject.prvb:9 P0326: wrong: reported on line 7
+types-groups/other-arguments.reject.prvb:13 P0291: not yet: this type
+types-groups/other-parameters.reject.prvb:6 P0239: reported
+types-groups/other-parameters.reject.prvb:9 P0239: reported
+types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: this type
+types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: this type
+types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
+types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
+types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
 types-logical/aggregate-model-stale-fields-variant-3.reject.prvb:42 P0312: reported
 types-logical/aggregate-model-stale-fields.reject.prvb:55 P0312: reported
@@ -1158,6 +1172,11 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+types-recursive/array-of-itself.reject.prvb:10 P0291: not yet: this type
+types-recursive/list-wrong-value.reject.prvb:11 P0312: not yet: this type
+types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: this type
+types-recursive/proof-about-length.reject.prvb:14 P0291: not yet: this type
+types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: this type
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
