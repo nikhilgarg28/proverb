@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
@@ -20,6 +26,13 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
+### Asm code in the core (RFC 0140, accepted, not built)
+
+- A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
+  ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
+  nothing about the union.
+- The core writes an asm block as two statements, and its labels as a group of join points.
+
 ### Labels in asm code (RFC 0130, accepted, not built)
 
 - Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
@@ -27,6 +40,14 @@ only the current rules; the history lives here.
 - An entry of a label's `needs` may have a name, and may be an erased value that is not a
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
 
 ### Asm code (RFC 0121, accepted, not built)
 
@@ -40,6 +61,13 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### Small values travel in registers (RFC 0129, accepted, not built)
+
+- Ordinary functions will pass and return values of up to four words in registers,
+  and arrays of small numbers in vector registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
 
 ## 2026-12-24
 

@@ -122,9 +122,9 @@ impl PendingProp {
 
     /// The constants it uses, itself apart.
     pub(super) fn uses(&self) -> std::collections::BTreeSet<&str> {
-        let mut used = super::holes::constants(&self.ty);
+        let mut used = self.ty.constants();
         for (_, ty) in &self.ctors {
-            used.extend(super::holes::constants(ty));
+            used.extend(ty.constants());
         }
         used.remove(self.name.as_str());
         used
@@ -1549,7 +1549,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
     Some(Definition {
         name,
         r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?.into(),
+        value: t_::lower_closed(value).ok()?,
         opaque_body: false,
     })
 }

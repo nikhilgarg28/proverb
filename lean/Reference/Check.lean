@@ -457,7 +457,15 @@ partial def projectionsResolved (t : Ty) : B Ty := do
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
   match Queries.normalize cx.w (← scope) (← bounds) t with
   | .ok r => return equalitiesApplied (← equalities) r
-  | .error _ => return directProjection cx.w cx.sig 65 t
+  | .error reason =>
+    let t := directProjection cx.w cx.sig 65 t
+    -- the value a generic implementation gives, where the search with a
+    -- count answers the query
+    if reason != Queries.implementationRequirements then return t
+    if let .assoc key member [receiver] := t then
+      if (← scope).generics.all (·.kind == .type) then
+        return (cx.project (← bounds) key member receiver).getD t
+    return t
 end
 
 /-- Whether two types agree, binding variables so that they do. A type
@@ -780,13 +788,34 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
 def instantiate (gens : Array Generic) : B (Array Ty) :=
   gens.mapM fun _ => fresh
 
+/-- Whether the logic holds a value of `t` only as a `t`: a logical type, or
+a run-time struct or enum with a structural model whose arguments are all
+such types, as `Option<Nat>` is. -/
+partial def heldAsItself (t : Ty) : B Bool := do
+  let t ← shallow t
+  if (← snapTy t) == t then return true
+  let .adt _ ts := t | return false
+  if ts.isEmpty then return false
+  for a in ts do
+    if !(← heldAsItself a) then return false
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return false
+  let some m := modelMember w model | return false
+  return (← modelView (.assoc model m [t])).isSome
+
 /-- The arguments of struct or enum `key` built or matched where `exp` is
-expected: those of its structural model if `exp` is one, with `true`;
-fresh ones otherwise. -/
+expected: those of its structural model if `exp` is one, with the view;
+those of `exp` itself if it is that type and they are known; fresh ones
+otherwise. An argument with run-time values is fresh too: the logic may hold
+its model there. -/
 def adtArguments (key : String) (gens : Array Generic) (exp : Option Ty) : B (Array Ty × Option View) := do
   if let some e := exp then
     if let some (k, ts, v) ← modelView e then
       if k == key then return (ts.toArray, some v)
+    if let .adt k ts ← shallow e then
+      if k == key then
+        return (← ts.toArray.mapM fun t => do
+          if ← heldAsItself t then return t else fresh, none)
   return (← instantiate gens, none)
 
 /-- A part of a struct or enum as read in its structural model or its
@@ -803,12 +832,15 @@ def partModel (view : Option View) (t : Ty) : B Ty := do
       | none => return t
     | none => return t
 
-/-- What a constructor expects where logical code expects a structural
-model: that model; nothing otherwise. -/
+/-- What a constructor expects in logical code: the structural model or the
+struct or enum its value must have there; nothing otherwise. -/
 def modelExpected (exp : Option Ty) : B (Option Ty) := do
   let some e := exp | return none
   if !(← get).logic then return none
-  return if (← modelView e).isSome then some e else none
+  if (← modelView e).isSome then return some e
+  return match ← shallow e with
+    | .adt .. => some e
+    | _ => none
 
 /-- Whether a parameter occurs in an ordinary parameter's type, outside any
 associated type (`fn.contract.determined`). -/
@@ -4762,19 +4794,16 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if intNames.contains integer then
             let own := (w.intMethods[integer]?).getD #[]
             let legacy := (w.intIfaceMethods[integer]?).getD #[]
-            let named := (own ++ legacy).filter (fun i => w.fns[i]!.name == f.text last)
-            if named.size > 1 then
-              let candidates ← concreteMembers (.int integer) (f.text last) own legacy true
-              if let some i := oneTraitMember w candidates then
-                checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
-                return ← callSig n w.fns[i]! true exp #[.int integer]
+            let candidates ← concreteMembers (.int integer) (f.text last) own legacy true
+            if let some i := oneTraitMember w candidates then
+              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+              return ← callSig n w.fns[i]! true exp #[.int integer]
+            if candidates.size > 1 then
               report "P0219" last
               unknownArgs n
               return .error
-            let found := named[0]?
-            if let some i := found then
-              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
-              return ← callSig n w.fns[i]! true exp
+            if let some choice := candidates[0]? then
+              return ← associatedConcreteCall n last (.int integer) choice exp
             -- a member of `Model`, which every type meets (`types.logical.model`)
             if let some i := modelTraitMember w (f.text last) then
               checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -4948,14 +4977,25 @@ partial def unknownTraitMaySupply (w : World) (receiver : Ty) : Bool :=
       members.isNone && receiverMayMatch w h receiver
   | _ => false
 
+/-- Whether a trait can be named from the file `fi`. One that cannot is in
+scope nowhere there (`mod.method.outside`). -/
+partial def traitNameable (w : World) (fi : Nat) (key : String) : Bool :=
+  match w.locate key with
+  | some (declFile, n) =>
+    visibleFrom w (visibility w.files[declFile]!.src n) declFile fi
+  | none => true
+
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
 accessible ordinary method takes precedence over trait methods
-(`mod.method.clash`); a method call needs one with a receiver. -/
+(`mod.method.clash`); a method call needs one with a receiver. A method of a
+trait that cannot be named here is a candidate only when there is no other,
+for the call to say that it is not visible. -/
 partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     (legacy : Array Nat) (associated : Bool := false) : B (Array (Nat × Option Nat)) := do
   let w := (← read).w
   let mut out := #[]
+  let mut hidden := none
   for i in own ++ legacy do
     let sig := w.fns[i]!
     -- the trait's own declaration, below, stands for these
@@ -4965,8 +5005,12 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   for j in [:w.instances.size] do
     let inst := w.instances[j]!
     if !receiverMayMatch w inst.application.receiver actual then continue
+    let nameable := traitNameable w (← read).fi inst.application.key
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
-      if w.fns[i]!.name == name then out := out.push (i,some j)
+      if w.fns[i]!.name == name then
+        if nameable then out := out.push (i,some j)
+        else if hidden.isNone then hidden := some (i,some j)
+  if out.isEmpty then return hidden.toArray
   return preferInherent w (← read).fi associated out
 
 /-- The type `Box<u32, A>` of a path `Box<u32, A>::f` through the item `key`,
@@ -5875,10 +5919,20 @@ partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
       let pattern := j.application.receiver :: j.application.arguments.toList
       let some sub := (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
           (Array.replicate j.generics.size none) | continue
-      let args := sub.map (·.getD .unknown)
+      let mut sub := sub
       let sc : TyScope := {file := j.file, generics := j.generics, selfTy := some j.application.receiver,
                            traitContext := some j.application}
-      for e in declarationEqualities w sc j.node do
+      let bindings := declarationEqualities w sc j.node
+      -- a parameter the head doesn't name is what the first binding that
+      -- can fix it says (`core.check.impl.founded`)
+      for _ in bindings do
+        for e in bindings do
+          let .param p := e.value | continue
+          if sub[p]? == some none &&
+              (parameterNames e.projection).all (fun q => (sub[q]?.join).isSome) then
+            sub := sub.set! p (some (← resolvedType (e.projection.subst (sub.map (·.getD .unknown)))))
+      let args := sub.map (·.getD .unknown)
+      for e in bindings do
         let p ← resolvedType (e.projection.subst args)
         let v ← resolvedType (e.value.subst args)
         if !(← unify p v) then return false
@@ -5977,13 +6031,91 @@ structure Tables where
   traits : Std.HashMap String (Array TraitApplication)
   bounds : Array (Array TraitApplication)
   byTrait : Std.HashMap String (Array Nat)
+  /-- the type parameters of each implementation that only a binding fixes -/
+  fixed : Array (Array (Nat × Ty)) := #[]
+
+/-! ### Limits of the search under projected bounds
+(`core.check.impl.founded.limit`) -/
+
+def boundLimit : Nat := 16384
+def depthLimit : Nat := 128
+def sizeLimit : Nat := 1024
+
+/-- The number of names and parameters written in a type. -/
+partial def typeSize : Ty → Nat
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.foldl (fun n t => n + typeSize t) 1
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => 1 + typeSize e
+  | .arrow a b => 1 + typeSize a + typeSize b
+  | .fnPtr ps r _ => ps.foldl (fun n t => n + typeSize t) (1 + typeSize r)
+  | _ => 1
+
+/-- Whether a type names an associated type. -/
+partial def namesAssociated : Ty → Bool
+  | .assoc .. => true
+  | .tuple ts | .adt _ ts => ts.any namesAssociated
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => namesAssociated e
+  | .arrow a b => namesAssociated a || namesAssociated b
+  | .fnPtr ps r _ => ps.any namesAssociated || namesAssociated r
+  | _ => false
+
+/-- A bound is projected if it names an associated type, or a parameter
+that only a binding fixes (`core.check.impl.founded`). -/
+def projectedBound (fixed : Array (Nat × Ty)) (b : TraitApplication) : Bool :=
+  (b.receiver :: b.arguments.toList).any fun t =>
+    namesAssociated t || (parameterNames t).any fun i => fixed.any (·.1 == i)
 
 def substApp (args : Array Ty) (a : TraitApplication) : TraitApplication :=
   {a with receiver := a.receiver.subst args, arguments := a.arguments.map (·.subst args)}
 
-def normalApp (w : World) (s : FnSig) (a : TraitApplication) : TraitApplication :=
-  {a with receiver := directProjection w s 65 a.receiver,
-          arguments := a.arguments.map (directProjection w s 65)}
+mutual
+/-- A type with each associated type replaced by the value the
+implementation whose head matches gives it. Whether that implementation's
+own bounds hold is a separate requirement (`core.check.impl.founded.assoc`). -/
+partial def resolve (w : World) (tb : Tables) (s : FnSig) : Nat → Ty → Ty
+  | 0, t => t
+  | fuel+1, t =>
+    let t := directProjection w s 65 t
+    if !namesAssociated t then t else
+    let go := resolve w tb s fuel
+    match t with
+    | .assoc key member ts =>
+      let ts := ts.map go
+      let value := (tb.byTrait.getD key #[]).findSome? fun j => do
+        let args ← instanceArguments w tb s fuel j ts
+        return (← implAssociatedValue w w.instances[j]! member).subst args
+      match value with
+      | some v => go v
+      | none => .assoc key member ts
+    | .adt n ts => .adt n (ts.map go)
+    | .tuple ts => .tuple (ts.map go)
+    | .ptr e => .ptr (go e)
+    | .snap e => .snap (go e)
+    | .slice e => .slice (go e)
+    | .array e n => .array (go e) n
+    | .arrow a b => .arrow (go a) (go b)
+    | .fnPtr ps r ext => .fnPtr (ps.map go) (go r) ext
+    | .lent e m => .lent (go e) m
+    | t => t
+
+/-- The arguments at which the head of an implementation is `actual`, a
+parameter that only a binding fixes at the associated type it stands for. -/
+partial def instanceArguments (w : World) (tb : Tables) (s : FnSig) (fuel : Nat) (ix : Nat)
+    (actual : List Ty) : Option (Array Ty) := do
+  let j := w.instances[ix]!
+  let pattern := j.application.receiver :: j.application.arguments.toList
+  if pattern.length != actual.length then none
+  let mut sub ← (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
+    (Array.replicate j.generics.size none)
+  for (i, projection) in tb.fixed.getD ix #[] do
+    let known := sub.map (·.getD .unknown)
+    sub := sub.set! i (some (resolve w tb s fuel (projection.subst known)))
+  (sub.zip j.generics).mapM fun (t, g) =>
+    t.orElse fun _ => if g.kind != .type then some .unknown else none
+end
+
+def normalApp (w : World) (tb : Tables) (s : FnSig) (a : TraitApplication) : TraitApplication :=
+  {a with receiver := resolve w tb s 129 a.receiver,
+          arguments := a.arguments.map (resolve w tb s 129)}
 
 /-- Assume each bound and what its trait requires, in turn, normalized. -/
 partial def assume (w : World) (tb : Tables) (s : FnSig) :
@@ -5994,37 +6126,54 @@ partial def assume (w : World) (tb : Tables) (s : FnSig) :
     else
       let args := #[b.receiver] ++ b.arguments
       let more := (tb.traits.getD b.key #[]).toList.map (substApp args)
-      assume w tb s (more.reverse ++ rest) (out.push (normalApp w s b))
+      assume w tb s (more.reverse ++ rest) (out.push (normalApp w tb s b))
+
+/-- A search that counts the bounds it follows, and gives up past a limit. -/
+abbrev Search := ExceptT Unit (StateM Nat)
 
 /-- Whether a requirement holds by single lookups: an assumed bound, or the
-implementation whose head matches with its own bounds holding in turn. -/
-partial def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig) (assumed : Array TraitApplication)
-    (goal : TraitApplication) : Nat → Bool
-  | 0 => false
-  | fuel+1 =>
-    if metByEvery w goal.key then true else
-    let goal := normalApp w s goal
-    if assumed.contains goal then true else
-    -- `Typed` by the type's structure, its parameters by what is assumed
-    -- (`logic.typeid`)
-    if isTyped w goal.key && goal.arguments.isEmpty then
-      match typedParts w goal.receiver with
+implementation whose head matches with its own bounds holding in turn.
+`depth` is `none` until a projected bound is followed; from there every
+bound counts, and `depth` is how many lie one under another
+(`core.check.impl.founded.limit`). -/
+partial def search (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig)
+    (assumed : Array TraitApplication) (depth : Option Nat) (goal : TraitApplication) : Search Bool := do
+  if metByEvery w goal.key then return true
+  let goal := normalApp w tb s goal
+  if assumed.contains goal then return true
+  -- `Typed` by the type's structure, its parameters by what is assumed
+  -- (`logic.typeid`)
+  if isTyped w goal.key && goal.arguments.isEmpty then
+    return match typedParts w goal.receiver with
       | some ps => ps.all fun p => assumed.contains { goal with receiver := p }
       | none => false
-    else
-    let actual := goal.receiver :: goal.arguments.toList
-    (tb.byTrait.getD goal.key #[]).any fun jx =>
-      let j := w.instances[jx]!
-      j.application.arguments.size == goal.arguments.size &&
-      let pattern := j.application.receiver :: j.application.arguments.toList
-      match (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
-          (Array.replicate j.generics.size none) with
-      | none => false
-      | some sub =>
-        match (sub.zip j.generics).mapM (fun (t, g) => t.orElse fun _ => if g.kind != .type then some .unknown else none) with
-        | none => false
-        | some args => classes j args &&
-            tb.bounds[jx]!.all fun b => holdsWith classes w tb s assumed (substApp args b) fuel
+  let actual := goal.receiver :: goal.arguments.toList
+  if depth.isSome && (actual.map typeSize).sum > sizeLimit then throw ()
+  for ix in tb.byTrait.getD goal.key #[] do
+    let some args := instanceArguments w tb s 129 ix actual | continue
+    if !classes w.instances[ix]! args then continue
+    let mut met := true
+    for b in tb.bounds[ix]! do
+      let under :=
+        if depth.isSome || projectedBound (tb.fixed.getD ix #[]) b then some (depth.getD 0 + 1)
+        else none
+      if let some d := under then
+        modify (· + 1)
+        if (← get) > boundLimit || d > depthLimit then throw ()
+      if !(← search classes w tb s assumed under (substApp args b)) then
+        met := false
+        break
+    if met then return true
+  return false
+
+/-- The search's answer, with `none` where it goes past a limit. -/
+def answer (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig)
+    (assumed : Array TraitApplication) (goal : TraitApplication) : Option Bool :=
+  ((search classes w tb s assumed none goal).run.run 0).1.toOption
+
+def holdsWith (classes : TraitInstance → Array Ty → Bool) (w : World) (tb : Tables) (s : FnSig)
+    (assumed : Array TraitApplication) (goal : TraitApplication) : Bool :=
+  (answer classes w tb s assumed goal).getD false
 
 def holds := holdsWith (fun _ _ => true)
 
@@ -6034,7 +6183,7 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
     (key : String) (receiver : Ty) : Bool :=
   let selected := fun _ : Unit =>
     holdsWith (Queries.instanceClasses w sc s.bounds) w tb s (assume w tb s s.bounds.toList #[])
-      {key, receiver} 257
+      {key, receiver}
   match receiver with
   | .tuple parts => parts.all (contractEvidence w tb sc s key)
   | .proof | .unknown | .error | .assoc .. => true
@@ -6055,10 +6204,9 @@ def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
   for ix in tb.byTrait.getD key #[] do
     let inst := w.instances[ix]!
     if !inst.application.arguments.isEmpty then continue
-    let some sub := matchTy inst.application.receiver receiver (Array.replicate inst.generics.size none) | continue
-    let some args := sub.mapM id | continue
+    let some args := instanceArguments w tb s 129 ix [receiver] | continue
     if !classes inst args || !tb.bounds[ix]!.all (fun b =>
-        holdsWith classes w tb s assumed (substApp args b) 257) then continue
+        holdsWith classes w tb s assumed (substApp args b)) then continue
     if found.isSome then return ← none
     found := some ((← implAssociatedValue w inst member).subst args)
   found
@@ -6088,10 +6236,10 @@ def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
   if runtime then return some (← hasEq receiver)
   let goal := {goal with receiver}
   let assumed := Founded.assume w tb caller (← bounds).toList #[]
-  if Founded.holds w tb caller assumed goal 257 then return some true
+  if Founded.holds w tb caller assumed goal then return some true
   let some owner := caller.traitContext | return some false
   let inherited := Founded.assume w tb caller [owner] assumed
-  return some (inherited.contains (Founded.normalApp w caller goal))
+  return some (inherited.contains (Founded.normalApp w tb caller goal))
 
 /-- Whether `part` is `t` or a type written in it. -/
 partial def holdsType (part t : Ty) : Bool :=
@@ -6138,7 +6286,7 @@ def derivedEquations (w : World) (tb : Founded.Tables) (s : FnSig) : B Unit := d
     if t matches .adt .. then
       if let some model := w.lang.get? "model" then
         if ← modelPending t then receiver ← resolvedType (.assoc model "M" [t])
-    unless Founded.holds w tb s assumed {key := decidable, receiver, arguments := #[]} 257 do
+    unless Founded.holds w tb s assumed {key := decidable, receiver, arguments := #[]} do
       report "P0225" n
 
 /-- Whether a type holds `error` anywhere. -/
@@ -6239,12 +6387,24 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
       continue
-    match Queries.callRequirements w (← scope) (← bounds) callee actual with
+    let required := callee.bounds.map (Founded.substApp actual)
+    let mut verdict := Queries.callRequirements w (← scope) (← bounds) callee actual
+    if let .error reason := verdict then
+      if reason == Queries.implementationRequirements then
+        -- the signature keeps no bound of the function's `where` clause,
+        -- which may be on a type that is no parameter
+        let written := (← bounds) ++ declarationBounds w (← scope) s.node
+        let available := Founded.assume w tb s written.toList #[]
+        let classes := Queries.instanceClasses w (← scope) (← bounds)
+        let answers := required.map (Founded.answer classes w tb s available)
+        if answers.contains none then
+          report "P0288" n
+          continue
+        verdict := .ok ((answers.toList.findIdx? (· == some false)).map .bound)
+    match verdict with
     | .ok (some _) => report "P0225" n
     | .ok none =>
       -- what the bounds of the implementations it uses fix holds
-      let required := callee.bounds.map fun b =>
-        {b with receiver := b.receiver.subst actual, arguments := b.arguments.map (·.subst actual)}
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
@@ -6264,7 +6424,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
           let declared ← bounds
           let assumed := Founded.assume w tb s declared.toList #[]
           pure (Founded.holdsWith (Queries.instanceClasses w (← scope) declared)
-            w tb s assumed {goal with receiver} 257)
+            w tb s assumed {goal with receiver})
       unless direct do unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do
@@ -6601,7 +6761,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0288", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6743,14 +6903,6 @@ partial def measure (gs : Array Generic) : Ty → Measure
 def measureAll (gs : Array Generic) (ts : List Ty) : Measure :=
   ts.foldl (fun m t => m.add (measure gs t)) {}
 
-/-- Whether a type names an associated type. -/
-partial def namesAssociated : Ty → Bool
-  | .assoc .. => true
-  | .tuple ts | .adt _ ts => ts.any namesAssociated
-  | .array e _ | .slice e | .ptr e | .snap e => namesAssociated e
-  | .arrow a b => namesAssociated a || namesAssociated b
-  | _ => false
-
 /-- A goal `X, B..` is below a head `H, A..`: its receiver is smaller, or no
 larger with the whole goal smaller. -/
 def below (gs : Array Generic) (goal head : List Ty) : Bool :=
@@ -6784,12 +6936,56 @@ def instanceScope (i : TraitInstance) : TyScope :=
 
 /-- Whether an associated type definition names only projections below
 the head (`core.check.impl.founded.assoc`). -/
-partial def definitionOk (gs : Array Generic) (head : List Ty) : Ty → Bool
-  | .assoc _ _ goal => !goal.any namesAssociated && below gs goal head
-  | .tuple ts | .adt _ ts => ts.all (definitionOk gs head)
-  | .array e _ | .slice e | .ptr e | .snap e => definitionOk gs head e
-  | .arrow a b => definitionOk gs head a && definitionOk gs head b
+partial def definitionOk (gs : Array Generic) (head : List Ty) (fixed : Array (Nat × Ty)) : Ty → Bool
+  | .assoc _ _ goal => !goal.any namesAssociated && below gs goal head &&
+    -- a parameter that only a binding fixes stands for an associated type
+    !(params gs goal).any fun p => fixed.any (·.1 == p)
+  | .tuple ts | .adt _ ts => ts.all (definitionOk gs head fixed)
+  | .array e _ | .slice e | .ptr e | .snap e => definitionOk gs head fixed e
+  | .arrow a b => definitionOk gs head fixed a && definitionOk gs head fixed b
   | _ => true
+
+/-- The type parameters of an implementation that only a binding fixes, `X`
+in `I: Source<Item = X>`, in the order they are fixed: the head's
+parameters are known first, then in rounds those bound to an associated
+type that names only known ones. -/
+def fixedParameters (w : World) (i : TraitInstance) : Array (Nat × Ty) := Id.run do
+  let bindings := declarationEqualities w (instanceScope i) i.node
+  let mut known := params i.generics (i.application.receiver :: i.application.arguments.toList)
+  let mut out := #[]
+  for _ in bindings do
+    let mut round := #[]
+    for e in bindings do
+      let .param p := e.value | continue
+      if known.contains p || round.any (·.1 == p) then continue
+      if (params i.generics [e.projection]).all known.contains then
+        round := round.push (p, e.projection)
+    known := known ++ round.toList.map (·.1)
+    out := out ++ round
+  return out
+
+/-- An implementation's bounds. One with logical members also has, for each
+bound on an associated type, its trait's supertraits there: its proofs may
+use their laws, so what meets them is part of what meets the implementation
+(`core.check.impl.founded.limit`). -/
+def instanceBounds (w : World) (i : TraitInstance) : Array TraitApplication := Id.run do
+  let written := declarationBounds w (instanceScope i) i.node
+  let f := w.files[i.file]!.src
+  let members := ((f.child i.node "ItemList").map f.nodes).getD #[]
+  unless members.any (f.has · "Logic") do return written
+  let model := w.lang.get? "model"
+  let mut out := #[]
+  let mut todo := written.toList
+  repeat
+    let b :: rest := todo | break
+    todo := rest
+    if out.contains b then continue
+    out := out.push b
+    if let .assoc .. := b.receiver then
+      for sup in traitRequirements w b.key do
+        if sup.receiver == .param 0 && sup.arguments.isEmpty && some sup.key != model then
+          todo := {sup with receiver := b.receiver} :: todo
+  return out
 
 def tables (w : World) : Tables := Id.run do
   let mut traits : Std.HashMap String (Array TraitApplication) := {}
@@ -6800,7 +6996,8 @@ def tables (w : World) : Tables := Id.run do
     let key := w.instances[j]!.application.key
     byTrait := byTrait.insert key ((byTrait.getD key #[]).push j)
   return {traits, byTrait,
-          bounds := w.instances.map fun i => declarationBounds w (instanceScope i) i.node}
+          bounds := w.instances.map (instanceBounds w),
+          fixed := w.instances.map (fixedParameters w)}
 
 /-- The form checks of each implementation, as (file, code, node), and the
 traits whose implementations define an associated type against the rule. -/
@@ -6820,16 +7017,12 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let carrier := if relation then (structuralSource w receiver).getD receiver else receiver
     if namesAssociated carrier || i.application.arguments.any namesAssociated then
       out := out.push (i.file, "P0236", i.node); continue
-    let headParams := params gs head
+    let fixed := tb.fixed[ix]!
+    let headParams := params gs head ++ fixed.toList.map (·.1)
     for b in tb.bounds[ix]! do
-      -- A bound on `ModelOf<P>`, for the structural model of S<P..>, is on a
-      -- part of that model as `P: Tr` is on a part of S<P..>.
-      let bounded := match b.receiver with
-        | .assoc key _ [.param p] =>
-          if relation && w.lang.get? "model" == some key then .param p else b.receiver
-        | t => t
-      let goal := bounded :: b.arguments.toList
-      if goal.any namesAssociated || (params gs goal).any (!headParams.contains ·) || !below gs goal head then
+      let goal := b.receiver :: b.arguments.toList
+      if (params gs goal).any (!headParams.contains ·) ||
+          !(projectedBound fixed b || below gs goal head) then
         out := out.push (i.file, "P0236", i.node)
     -- a binding `N = U` of a bound names no associated type, and only
     -- parameters the implemented type and trait name
@@ -6840,7 +7033,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let ownNames := own.filterMap fun m => (f.child m "Ident").map f.text
     for m in own do
       let some v := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-      if !definitionOk gs head (readTy w (instanceScope i) v) then
+      if !definitionOk gs head fixed (readTy w (instanceScope i) v) then
         out := out.push (i.file, "P0236", v)
         rejected := i.application.key :: rejected
     -- the trait's defaults it takes
@@ -6851,7 +7044,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
       let some name := (tf.child d "Ident").map tf.text | continue
       if ownNames.contains name then continue
       let some v := (tf.nodes d).find? (fun c => isType (tf.kind c)) | continue
-      if !definitionOk gs head ((readTy w tsc v).subst head.toArray) then
+      if !definitionOk gs head fixed ((readTy w tsc v).subst head.toArray) then
         out := out.push (i.file, "P0236", i.node)
         rejected := i.application.key :: rejected
   return (out, rejected)
@@ -6898,7 +7091,10 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let assumed := assume w tb s tb.bounds[ix]!.toList.reverse #[]
     let head := #[i.application.receiver] ++ i.application.arguments
     for r in required do
-      if !holds w tb s assumed (substApp head r) 257 then out := out.push (i.file, "P0225", i.node)
+      match answer (fun _ _ => true) w tb s assumed (substApp head r) with
+      | some true => pure ()
+      | some false => out := out.push (i.file, "P0225", i.node)
+      | none => out := out.push (i.file, "P0288", i.node)
     -- what the trait's bounds fix, `trait A: B<N = U>`, holds of the
     -- implemented type: by its implementations or its own bounds
     let own := declarationEqualities w (instanceScope i) i.node

@@ -1,3 +1,7 @@
+def one: Eq.{1} Nat 0 1 := two
+
+def two: Eq.{1} Nat 0 1 := one
+
 #[plain]
 struct Pair { a: bool, b: bool }
 
@@ -14,9 +18,6 @@ struct Tok { _seal: () }
 
 #[linear]
 struct LinTok { _seal: () }
-
-#[plain]
-struct Wrap<T> { v: T }
 
 enum Opt { None, Some(bool) }
 
@@ -52,6 +53,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(x: Ptr<Wrap<Ptr<u8>>>) -> (result: val bool; pf: Eq.{1} (Ptr Snap(Wrap)) x x) {
-    return (true; Eq.refl.{1} (Ptr Snap(Wrap)) x)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)) 2) {
+    return (true; PSigma.snd.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)
 }
+
+@cb73d4ac := fun _: List (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2
