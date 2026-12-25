@@ -18,7 +18,9 @@ use super::context::{
 };
 use super::erase;
 use super::fill::{found_index, found_param};
+use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
+use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
@@ -383,8 +385,8 @@ pub struct BodyFills {
 }
 
 impl BodyFills {
-    fn apply(&self, st: &mut Store, body: &mut Stmt) {
-        body.fill(st, &self.terms);
+    fn apply(&self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, body: &mut Stmt) {
+        body.fill(st, snaps, &self.terms);
         body.splice(st, &self.splices, &self.defines);
     }
 
@@ -597,7 +599,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// A type written in a statement, with its current values filled in.
     fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
         let vs = self.nows_here(s, a.holes(self.st))?;
-        let ty = a.fill(self.st, &vs);
+        let ty = a.fill_values(self.st, self.k.snaps(), &vs);
         // A local proposition can itself contain proofs, for example the
         // bounds of an indexed read under a quantifier. Fill them before
         // checking the value against the proposition.
@@ -642,7 +644,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
-            let mut ty = a.fill(self.st, &vs);
+            let mut ty = a.fill_values(self.st, self.k.snaps(), &vs);
             // A kept proposition is also a parameter at the loop head.
             // Check its nested proofs in the scope of the listed values
             // and earlier parameters, before assuming this parameter.
@@ -677,7 +679,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// (`elab.hole`). Whether it checks is left to the caller.
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
         let vs = self.nows_here(s, t.holes(self.st))?;
-        let t = t.fill(self.st, &vs);
+        let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
             hole: None,
             request: None,
@@ -763,7 +765,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut open = r#type.holes(self.st);
                 open.extend(value.holes(self.st));
                 let vs = self.nows_here(s, open)?;
-                let value = value.fill(self.st, &vs);
+                let value = value.fill_values(self.st, self.k.snaps(), &vs);
                 let context = SearchContext {
                     hole: Some(id),
                     request: None,
@@ -1938,24 +1940,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
                 }
-                (Some(Arg::Group { ps: places, shape }), Some((x, (Mode::Shr, p)))) => {
-                    let parts = self.parts(&s, x, places, false)?;
-                    let Some((t, v)) = super::group_places(
-                        shape,
-                        parts.iter().map(|e| (e.1.clone(), e.2)),
-                        |children| {
-                            let (ts, vs) = children.into_iter().unzip();
-                            let ty = Ty::tuple(ts);
-                            let value = k.tuple(self.st, &ty, vs);
-                            (ty, value)
-                        },
-                    ) else {
+                (Some(Arg::Group { ps, shape, proofs }), Some((x, (Mode::Shr, p)))) => {
+                    let parts = self.parts(&s, x, ps, false)?;
+                    let leaves = parts.iter().map(|e| (&e.1, e.2));
+                    let Some(g) = super::group_places(shape, proofs, leaves) else {
                         fail!(Rule::CheckPlaceTuple, "invalid shared tuple shape")
                     };
                     let w = k.subst_ty(self.st, &inst, p);
-                    self.require_type(&s.logic, &t, &w, Rule::CheckCall, || {
-                        format!("the argument for {x} has another type")
-                    })?;
+                    let v = self.grouped(&s, x, &g, &w)?;
                     inst = inst.bind(x, v);
                     used.extend(parts.iter().map(|e| (e.0.clone(), Mode::Shr)));
                     held.extend(parts.into_iter().map(|e| (e.0, Mode::Shr)));
@@ -2052,6 +2044,77 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Some([lo, hi, fits]) => self.k.range(self.st, &lent.ty, &v, lo, hi, *fits),
             None => v,
         }
+    }
+
+    /// The value of a shared tuple of places passed for `x`, whose type there
+    /// is `u` (`core.check.place-tuple`, `core.check.place-tuple.proofs`,
+    /// Rules.lean `GroupOk`): each component is checked at its type with the
+    /// values before it in place of their names, as in a tuple built by value.
+    fn grouped(
+        &mut self,
+        s: &State,
+        x: &str,
+        g: &super::Grouped<'_, (&Ty, Tm)>,
+        u: &Ty,
+    ) -> Chk<Tm> {
+        let k = self.k;
+        let (parts, given) = match g {
+            super::Grouped::Leaf((t, v)) => {
+                self.require_type(&s.logic, t, u, Rule::CheckCall, || {
+                    format!("the argument for {x} has another type")
+                })?;
+                return Ok(*v);
+            }
+            super::Grouped::Node { parts, proofs } => (parts, *proofs),
+        };
+        let t = k.norm_ty(self.st, u);
+        let (Ty::Tuple { elems, proofs }, Some(fs)) = (&t, k.fields_of(self.st, &t)) else {
+            fail!(Rule::CheckCall, "the argument for {x} has another type")
+        };
+        let logical = elems.iter().filter(|u| u.is_logical()).count();
+        need!(
+            parts.len() + logical == elems.len(),
+            Rule::CheckCall,
+            "the argument for {x} has another type"
+        );
+        need!(
+            proofs.len() == logical,
+            Rule::CheckPlaceTuple,
+            "the type of {x} has a logical component that is not a proof"
+        );
+        need!(
+            given.len() == logical,
+            Rule::CheckPlaceTuple,
+            "the proofs passed for {x} differ in number from its type's"
+        );
+        let mut inst = Inst::default();
+        let (mut parts, mut given) = (parts.iter(), given.iter());
+        for (f, u) in &fs {
+            let v = match k.subst_ty(self.st, &inst, u) {
+                Ty::Logical { ty: a } => {
+                    let Some(e) = given.next() else {
+                        fail!(Rule::CheckPlaceTuple, "the proof {f} is missing")
+                    };
+                    let e = self.term_here(s, e, &a)?;
+                    need!(
+                        k.has_type(self.st, &s.logic, &e, &a),
+                        Rule::CheckPlaceTuple,
+                        Cause::BindingType,
+                        "the proof {f} passed for {x} does not check"
+                    );
+                    e
+                }
+                w => {
+                    let Some(g) = parts.next() else {
+                        fail!(Rule::CheckPlaceTuple, "the part {f} is missing")
+                    };
+                    self.grouped(s, x, g, &w)?
+                }
+            };
+            inst.terms.push((field_name(f), v));
+        }
+        let values = inst.terms.into_iter().map(|e| e.1).collect();
+        Ok(k.tuple(self.st, &t, values))
     }
 
     /// The parts of a tuple of places (`PartsOk`): each whole, and readable,
@@ -5069,7 +5132,7 @@ fn check_recorded<'k>(
         // across occurrences, including join parameters and jump arguments.
         // Do this before a worker publishes solutions for session reuse.
         let mut filled = body.clone();
-        result.fills.apply(st, &mut filled);
+        result.fills.apply(st, k.snaps(), &mut filled);
         let checked = check_pass(k, st, sig, &filled, None)?;
         // The job's signature log already spans both passes. A search can
         // consult statics that the explicit proof no longer mentions.
@@ -7637,12 +7700,34 @@ pub fn check_program_over(
 pub fn judgements(
     st: &mut Store,
     p: &Program,
-    mut logic: CheckedLogicEnv,
+    logic: CheckedLogicEnv,
 ) -> Chk<crate::proof_kernel::Judgements> {
+    Ok(recorded(st, p, None, logic)?.1)
+}
+
+/// [`judgements`] for a finished program after `library`, with what it was
+/// admitted to. The library's own judgements are left out.
+pub fn judgements_over(
+    st: &mut Store,
+    p: &Program,
+    library: &super::kernel::LibraryKernel,
+) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
+    let logic = library.extended(st, p).map_err(unadmitted)?;
+    recorded(st, p, Some(library), logic)
+}
+
+fn recorded(
+    st: &mut Store,
+    p: &Program,
+    library: Option<&super::kernel::LibraryKernel>,
+    mut logic: CheckedLogicEnv,
+) -> Chk<(CheckedLogicEnv, crate::proof_kernel::Judgements)> {
     logic.record();
     let mut logic = Some(logic);
-    check_program_bodies(st, p, None, None, 1.into(), None, Some(&mut logic))?;
-    Ok(logic.expect("a checked program is admitted").recorded())
+    check_program_bodies(st, p, None, library, 1.into(), None, Some(&mut logic))?;
+    let logic = logic.expect("a checked program is admitted");
+    let judgements = logic.recorded();
+    Ok((logic, judgements))
 }
 
 /// Route a source body's proof obligations by its declaration identity.
@@ -7741,8 +7826,9 @@ pub fn check_and_fill_library(
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
+    let snaps = p.snaps.clone();
     for (slot, terms) in fills {
-        terms.apply(st, slot.body_mut(p));
+        terms.apply(st, &snaps, slot.body_mut(p));
     }
 }
 
@@ -8007,6 +8093,7 @@ impl Snapshot {
             scalar_align: p.scalar_align,
             inductives: p.inductives.clone(),
             definitions: p.definitions.frozen_prefix(),
+            snaps: p.snaps.clone(),
             structs: p.structs.clone(),
             enums: p.enums.clone(),
             traits: p.traits.clone(),
@@ -8062,6 +8149,7 @@ impl Snapshot {
         if !same_environment!(
             pointer_width,
             scalar_align,
+            snaps,
             structs,
             enums,
             traits,
@@ -8449,7 +8537,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let me = Ty::Named {
             name: d.name.clone(),
             args: d.type_params.iter().map(TyParam::arg).collect(),
-            indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+            indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
             evidence: super::Evidence(
                 (d.type_params.iter())
                     .flat_map(super::kernel::bound_evs)
@@ -8582,6 +8670,7 @@ fn check_program_bodies(
     if let Some(e) = k.admission_error() {
         return Err(unadmitted(e));
     }
+    super::snaps::checked(&k, st, p, base.map_or(0, |lib| lib.snaps.len()))?;
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());

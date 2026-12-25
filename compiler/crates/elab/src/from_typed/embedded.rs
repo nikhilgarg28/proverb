@@ -56,7 +56,7 @@ impl SetAside {
             return walk.set_aside(st, a);
         }
         let memo = &mut FxMap::default();
-        let read = &mut |st: &mut Store, t: Tm| written_fields(st, t, memo);
+        let read = &mut |st: &mut Store, t: Tm| written_fields(k.snaps(), st, t, memo);
         let l: Vec<_> = l
             .iter()
             .map(|(x, b)| (x.clone(), entry(st, b, read)))
