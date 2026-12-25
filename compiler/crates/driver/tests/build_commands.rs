@@ -10559,3 +10559,72 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
         text(&check)
     );
 }
+
+/// An asm block from source (`asm.block`): a value in, an instruction that
+/// reads the register it writes, a register that only the block uses, two
+/// values out, and what the contracts say of them. The assembler gets the
+/// lines as they are written.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_is_proved_and_runs_as_written() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::mov;
+use foundation::arch::x86_64::nop;
+
+fn pair(x: u64) -> (r: (u64, u64)) gives(@(r === (x, 5))) {
+    asm x86_64 [rcx = x] {
+        mov(&mut rax, rcx);
+        mov(&mut rdx, 5);
+        nop();
+        mov(&mut rcx, rdx);
+        mov(&mut rdx, rdx);
+        (rax.get(), rcx.get())
+    }
+}
+
+fn main() -> u32 {
+    let (a, b) = pair(37);
+    if a == 37 && b == 5 { 42 } else { 1 }
+}
+",
+    );
+    for backend in ["llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "main.ll",
+    ]));
+    let ir = std::fs::read_to_string(w.0.join("main.ll")).unwrap();
+    assert!(
+        ir.contains(r"mov rax, rcx\0Amov rdx, 5\0Anop\0Amov rcx, rdx\0Amov rdx, rdx"),
+        "{ir}"
+    );
+    let refused = w.run(&["build", "main.prvb", "--backend=cranelift"]);
+    assert!(
+        text(&refused).contains("Cranelift has no assembler"),
+        "{}",
+        text(&refused)
+    );
+}

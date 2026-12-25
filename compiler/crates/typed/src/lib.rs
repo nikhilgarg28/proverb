@@ -262,6 +262,26 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
+    /// `#[instruction("..")]` of `foundation::arch` (`asm.instr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<Instruction>,
+}
+
+/// An instruction of an architecture: the text the assembler reads, with
+/// `{d}` where the operand `d` goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instruction {
+    pub arch: String,
+    pub text: String,
+}
+
+/// A register of an architecture, by the assembler's name (`asm.reg`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Register {
+    pub arch: String,
+    pub name: String,
+    /// A flag, which no instruction names as an operand.
+    pub flag: bool,
 }
 
 /// The language items of the only functions that build a `Ref` or a `RefMut`
@@ -368,6 +388,9 @@ pub struct StructDecl {
     /// representation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phantom: bool,
+    /// The register it names (`asm.reg`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<Register>,
     /// The module whose code sees every field, when some field is not
     /// visible everywhere (`mod.vis`, `perm.struct`): only there is the
     /// struct built, unpacked or taken apart.
@@ -395,6 +418,9 @@ pub struct EnumDecl {
     /// Declared `union` (`types.union`): its tag is logical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
+    /// What the register its first type argument names holds (`asm.reg`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_register: bool,
     /// Declared `Phantom` (`types.class.phantom`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phantom: bool,
@@ -543,7 +569,8 @@ impl Expr {
         match &self.kind {
             ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
-                !matches!(place.kind, ExprKind::Local(_))
+                // what a register holds is read where it is
+                !matches!(place.kind, ExprKind::Local(_) | ExprKind::Held { .. })
             }
             _ => true,
         }
@@ -767,6 +794,19 @@ pub struct StrategyName {
     pub lemma: bool,
 }
 
+/// An `asm` block (`asm.block`). Its registers are locals of the block.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asm {
+    pub arch: String,
+    /// The registers that go in, each with the value it is set to.
+    pub inputs: Vec<(LocalId, Expr)>,
+    /// The other registers that the block names.
+    pub new: Vec<LocalId>,
+    /// The registers that its value reads, after its last instruction.
+    pub kept: Vec<LocalId>,
+    pub body: Block,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ExprKind {
@@ -915,6 +955,13 @@ pub enum ExprKind {
         value: Box<Expr>,
     },
     Block(Block),
+    /// `asm x86_64 [rax = e] { .. }` (`asm.block`).
+    Asm(Box<Asm>),
+    /// What the register `register` holds (`asm.reg.read`): a place, whose
+    /// use needs a proof that the register is `Set`.
+    Held {
+        register: Box<Expr>,
+    },
     If {
         cond: Box<Expr>,
         then: Block,

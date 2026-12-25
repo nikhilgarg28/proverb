@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: cannot prove that `rcx` holds a value here
+ --> app/main.prvb:3:32
+  |
+3 |     asm x86_64 { mov(&mut rax, rcx); rax.get() }
+  |                                ^^^ read here
+help: Set it before this read: name it in the block's inputs, as in `[rcx = 0]`, or write it with an instruction.
+

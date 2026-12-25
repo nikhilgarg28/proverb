@@ -26,6 +26,7 @@ use proverb_typed as t;
 use std::collections::{BTreeMap, HashSet};
 
 mod admission;
+mod asm;
 mod logic;
 mod props;
 
@@ -1998,6 +1999,7 @@ impl<'a> Emit<'a> {
                 erased: false,
                 erase: f.erase,
                 c_abi: decl.child(K::Extern).is_some(),
+                instruction: asm::instruction(self.resolved, f),
             },
             unwritten: self
                 .body
@@ -2963,6 +2965,12 @@ impl<'a> Emit<'a> {
     /// A borrowed value that is not a place is borrowed where it stands.
     fn argument(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
         if m == Mode::Val {
+            // a register stands for what it holds (`asm.operand`)
+            if a.kind() == K::PathExpr
+                && let Some(holds) = self.held_ty(a)
+            {
+                return self.held(a, a, holds);
+            }
             return self.value(a);
         }
         let inner = if a.kind() == K::RefExpr {
@@ -4618,7 +4626,7 @@ impl<'a> Emit<'a> {
                     proof: None,
                 }
             }
-            K::AsmExpr => return unsupported(n, "running an `asm` block"),
+            K::AsmExpr => self.asm_block(n)?,
             _ => return unsupported(n, format!("this expression ({:?})", n.kind())),
         };
         let ty = self.value_type(n, &kind)?;
@@ -7091,6 +7099,9 @@ impl<'a> Emit<'a> {
     }
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if let Some((register, holds)) = self.register_read(n)? {
+            return Ok(self.held(n, register, holds)?.kind);
+        }
         if let Some(recv) = self.builtin_len(n) {
             if !self.place_expr(recv) {
                 return unsupported(n, "the length of a value that is not a place");
@@ -7647,6 +7658,7 @@ pub fn emit_adt(
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 phantom: adt.phantom,
+                register: asm::register(resolved, sigs, adt.item),
                 sealed: sealed_scope(resolved, adt),
             })
         }
@@ -7673,6 +7685,8 @@ pub fn emit_adt(
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 union: adt.kind == crate::items::AdtKind::Union,
+                in_register: adt.kind == crate::items::AdtKind::Union
+                    && asm::in_register(resolved, adt.item),
                 phantom: adt.phantom,
             })
         }

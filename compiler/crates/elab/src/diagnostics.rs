@@ -217,6 +217,22 @@ pub fn rejection<'a>(
         let d = d.help(failure.help);
         return Ok((f.file, d));
     }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some(node) = f.origins.registers.get(id)
+    {
+        let at = tree.node(node.0);
+        let register = at.text(text);
+        let d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{register}` holds a value here"),
+            at.span(),
+            "read here",
+        )
+        .help(format!(
+            "Set it before this read: name it in the block's inputs, as in `[{register} = 0]`, or write it with an instruction."
+        ));
+        return Ok((f.file, d));
+    }
     if matches!(e.cause, Some(Cause::BindingType))
         && let Some(range) = f.origins.node_at(&e.path)
         && f.origins.ranges.contains(&range)

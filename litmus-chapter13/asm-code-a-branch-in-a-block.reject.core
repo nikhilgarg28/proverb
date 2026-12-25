@@ -70,10 +70,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[instruction(x86_64, "set {d}, {s}")]
-fn set<R>(d: &mut Reg<R, bool>, s: bool) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap(Bool) => Bool.true} Bool.true);
+fn set<R>(d: &mut Reg<R, u64>, s: u64) -> (result: val (); h: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
 
 #[instruction(x86_64, "flip {d}")]
-fn flip<R>(d: &mut Reg<R, bool>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap(Bool) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap(Bool) => Bool.true} Bool.true);
+fn flip<R>(d: &mut Reg<R, u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true) -> (result: val (); g: Eq.{1} Bool cases final d : (fun _: Snap(Reg) => Bool) {Bool.false, fun _: Snap((PSigma.{1, 0} Nat u64.fits)) => Bool.true} Bool.true);
+
+#[instruction(x86_64, "set2 {d}, {e}")]
+fn set2<R, Q>(d: &mut Reg<R, u64>, e: &mut Reg<Q, u64>) -> (result: val ());
 
 #[instruction(x86_64, "nop")]
 fn nop() -> (result: val ());
@@ -83,21 +86,21 @@ fn nopa() -> (result: val ());
 
 fn plainfn() -> (result: val ());
 
-fn main() -> (result: val bool) {
+fn main() -> (result: val u64) {
     var unit: ();
-    var rax: Reg<Rax, bool>;
-    var rcx: Reg<Rcx, bool>;
-    var cf: Reg<Carry, bool>;
-    var x0: Reg<X0, bool>;
+    var rax: Reg<Rax, u64>;
+    var rcx: Reg<Rcx, u64>;
+    var cf: Reg<Carry, u64>;
+    var x0: Reg<X0, u64>;
     asm x86_64 [] new [rax, rcx, cf];
     case true as h of {
         true => {
             end asm [rax, rcx, cf];
-            return (true)
+            return (1u64)
         }
         false => {
             end asm [rax, rcx, cf];
-            return (true)
+            return (1u64)
         }
     }
 }

@@ -452,7 +452,7 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
@@ -473,7 +473,7 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .asm _ _ _ s | .endAsm _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
@@ -558,6 +558,9 @@ structure AsmBlock where
   new : List String
   lines : List String := []
   changed : List String := []
+  /-- The locals whose storage ends in the block. It ends after the block's
+  statement, since nothing but the instructions runs in the block. -/
+  ended : List Nat := []
   start : Nat
 
 structure Fx where
@@ -3053,6 +3056,7 @@ def endAsm (b : AsmBlock) (gone : List String) : LM Unit := do
     if input.isSome || changed then
       registers := registers ++ [{ name := r.name, input, output, changed }]
   emit (.asm b.arch b.lines registers)
+  for l in b.ended do emit (.endE l)
   modifyThe Fx fun fx => { fx with asm := none }
 
 /-- The names in scope, kept across a branch. -/
@@ -3101,13 +3105,16 @@ partial def step : Stmt KTm KTy → LM Unit
           return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
+  | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest
   | .endE x rest => do
     if let some (.place path _) := (← names).lookup x then
-      if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
+      if let (.local l, []) := (path.root, path.proj) then
+        match (← getThe Fx).asm with
+        | some b => modifyThe Fx fun fx => { fx with asm := some { b with ended := b.ended ++ [l] } }
+        | none => emit (.endE l)
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest

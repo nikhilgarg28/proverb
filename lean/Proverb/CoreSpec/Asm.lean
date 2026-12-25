@@ -124,7 +124,7 @@ def asmFault (D : Decls Tm LT) (A : AsmScope) : Stmt Tm LT → AsmFault
     (if A.block.any (·.2.contains x) then some ("asm.reg", "a register of a block ends in it") else none).or
       (asmFault D (A.forget x) s)
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ s | .clear _ s | .hold _ _ _ _ s => asmFault D A s
+  | .select _ _ _ _ s | .clear _ s | .hold _ _ _ _ s => asmFault D A s
   -- a release may run a scope's `exit` or give an accessor's place back
   | .release _ _ s => (A.outside "asm.code" "a borrow is released in asm code").or (asmFault D A s)
   | .selectVal _ _ _ _ _ s => (A.outside "asm.code" "a value is moved in asm code").or (asmFault D A s)

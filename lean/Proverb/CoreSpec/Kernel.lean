@@ -4348,7 +4348,7 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s | .asm _ _ _ s | .endAsm _ s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
@@ -4360,8 +4360,8 @@ partial def stmtTys : Stmt KTm KTy → List Ty
 /-- Every name a statement binds. -/
 partial def stmtNames : Stmt KTm KTy → List String
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
-  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
-  | .endE _ s | .clear _ s | .asm _ _ _ s | .endAsm _ s => stmtNames s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .endE _ s | .clear _ s | .asm _ _ _ s | .endAsm _ s => stmtNames s
+  | .select _ _ _ h s => h :: stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s

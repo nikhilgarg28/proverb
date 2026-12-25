@@ -31,6 +31,7 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod asm;
 mod binding;
 mod by_form;
 mod common;
@@ -2266,6 +2267,7 @@ fn elaborate_with_reads(
                             ranges: body.ranges,
                             strategies: body.strategies,
                             returned: body.returned,
+                            registers: body.registers,
                             guarantees: body.guarantees,
                         },
                         prims,
@@ -2450,7 +2452,11 @@ fn elaborate_with_reads(
             });
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,
-                register: None,
+                register: s.register.as_ref().map(|r| c::Register {
+                    arch: r.arch.clone(),
+                    name: r.name.clone(),
+                    flag: r.flag,
+                }),
                 model,
                 own,
                 name,
@@ -2494,7 +2500,7 @@ fn elaborate_with_reads(
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
-                in_register: false,
+                in_register: e.in_register,
                 phantom: e.phantom,
             }))
         }
@@ -6048,7 +6054,10 @@ impl Types<'_> {
             gives.push((name, ty));
         }
         let sig = c::FnSig {
-            instruction: None,
+            instruction: f.attrs.instruction.as_ref().map(|i| c::Instruction {
+                arch: i.arch.clone(),
+                text: i.text.clone(),
+            }),
             type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
             params,
@@ -6354,6 +6363,9 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
+    /// The holes that say a register holds a value, each at the register it
+    /// reads (`asm.reg.read`).
+    pub registers: BTreeMap<u32, t::NodeId>,
     /// Where the strategy that fills a hole is written.
     pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
@@ -6444,11 +6456,22 @@ enum Frame {
     Destruct {
         p: c::Place,
     },
+    /// The start of asm code (`core.asm`).
+    Asm {
+        arch: String,
+        inputs: Vec<String>,
+        new: Vec<String>,
+    },
+    /// The end of asm code, and of the registers `gone`.
+    EndAsm {
+        gone: Vec<String>,
+    },
     /// Fix the variant of a union place (`core.check.select`).
     Select {
         p: c::Place,
         v: String,
         proof: c::Tm,
+        h: String,
     },
     /// Move a union whose variant is fixed into its payload's locals
     /// (`core.check.select`, by value).
@@ -6746,8 +6769,25 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
-                Frame::Select { p, v, proof } => {
-                    (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
+                Frame::Asm { arch, inputs, new } => {
+                    let start = c::Stmt::Asm {
+                        arch,
+                        inputs,
+                        new,
+                        rest,
+                    };
+                    (start, vec![], chain)
+                }
+                Frame::EndAsm { gone } => (c::Stmt::EndAsm { gone, rest }, vec![], chain),
+                Frame::Select { p, v, proof, h } => {
+                    let select = c::Stmt::Select {
+                        p,
+                        v,
+                        proof,
+                        h,
+                        rest,
+                    };
+                    (select, vec![], chain)
                 }
                 Frame::SelectVal {
                     o,
@@ -7510,6 +7550,8 @@ struct Body<'a> {
     returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
     guarantees: BTreeSet<u32>,
+    /// The holes that say a register holds a value.
+    registers: BTreeMap<u32, t::NodeId>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -7581,6 +7623,9 @@ struct Body<'a> {
     exclusive: BTreeMap<String, Vec<String>>,
     /// The locals the latest `value_args` took, for a hold to keep.
     lent: Vec<(t::LocalId, t::Mode)>,
+    /// The registers of the asm block whose instructions these are
+    /// (`asm.code`).
+    asm_registers: Option<Vec<String>>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -8327,6 +8372,7 @@ impl<'a> Body<'a> {
             strategies: BTreeMap::new(),
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
+            registers: BTreeMap::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -8348,6 +8394,7 @@ impl<'a> Body<'a> {
                 f.ret_places.iter().map(|m| *m == t::Mode::Mut).collect()
             },
             holds: vec![],
+            asm_registers: None,
             alias_holds: vec![],
             found: vec![],
             held_from: BTreeMap::new(),
@@ -11809,7 +11856,12 @@ impl<'a> Body<'a> {
         }
         let branches = matches!(
             e.kind,
-            K::Block(_) | K::If { .. } | K::IfLet { .. } | K::Match { .. } | K::Return(_)
+            K::Block(_)
+                | K::Asm(_)
+                | K::If { .. }
+                | K::IfLet { .. }
+                | K::Match { .. }
+                | K::Return(_)
         );
         if matches!(dest, Dest::Results) && !branches {
             // what does not return, `unreachable(_)`, ends the path
@@ -11860,6 +11912,7 @@ impl<'a> Body<'a> {
         match &e.kind {
             K::Using { heads, pat, body } => self.using(heads, pat.as_ref(), body, dest),
             K::Block(b) => self.block(b, dest),
+            K::Asm(asm) => self.asm(asm, dest),
             K::If {
                 cond,
                 then,
@@ -13506,6 +13559,7 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
+            K::Held { register } => self.held(e, register),
             // A selected transparent accessor and its underlying projection
             // both require the same checked physical bound (core.check.element).
             K::Index {
@@ -15150,7 +15204,10 @@ impl<'a> Body<'a> {
                 },
             });
         }
-        self.reads_first(es, &mut args)?;
+        match &self.asm_registers {
+            Some(registers) => asm::operands(registers, es, &args)?,
+            None => self.reads_first(es, &mut args)?,
+        }
         Ok(args)
     }
 
@@ -17161,9 +17218,7 @@ impl<'a> Body<'a> {
             );
         };
         let (v, n) = (v.clone(), *n);
-        let id = self.next_id;
-        self.next_id += 1;
-        let proof = self.id(&c::TmTree::Hole { id });
+        let proof = self.hole();
         let at = mem::replace(&mut self.at, col.pat.node);
         // A `Copy` union is copied out where no pattern names a part of its
         // place: `select` by value tells what the value is, `select` of a
@@ -17202,10 +17257,12 @@ impl<'a> Body<'a> {
                 x: binds[i].clone(),
             })?
         } else {
+            let h = self.fresh("h");
             self.push(Frame::Select {
                 p: col.place.clone(),
                 v: v.clone(),
                 proof,
+                h,
             });
             self.specialize(&rows, col, &v, n, |i| payload_place(&col.place, &v, i))?
         };

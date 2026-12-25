@@ -1145,6 +1145,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         a.add_logic(facts)
     }
 
+    /// The state where the enum or union at the place `rp` is known to be its
+    /// variant `v` (`Rules.inVariant`): the payload `p@V` is the payload's
+    /// names.
+    #[allow(clippy::too_many_arguments)]
+    fn in_variant(
+        &mut self,
+        s: State,
+        rp: RPlace,
+        e: EnumAt,
+        t: &Tm,
+        h: &str,
+        v: &str,
+        us: &[Ty],
+    ) -> State {
+        let k = self.k;
+        let facts = arm_facts(k, self.st, e, t, h, v, us);
+        let ys = payload_names(h, us.len());
+        let values = ys.iter().map(|y| var(self.st, y)).collect();
+        let value = k.variant(self.st, e, v, values);
+        let mut s = s.add_logic(facts);
+        s.known.insert(0, (rp.clone(), v.to_owned()));
+        s.payloads.insert(0, (rp, v.to_owned(), value));
+        s
+    }
+
     /// The payload of a variant of an enum or a union type.
     fn payload_of(&mut self, t: &Ty, v: &str) -> Option<Vec<Ty>> {
         match self.k.variants(self.st, t) {
@@ -2193,7 +2218,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let before = (!us.is_empty()).then(|| s.clone());
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
         let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
-        self.apart_all(before.as_ref().unwrap_or(&s2), &used, us)?;
+        // An instruction reads its inputs before it writes, so what it copies
+        // may overlap what it changes (`asm.operand.order`).
+        let apart = if fs.instruction.is_some() {
+            &held
+        } else {
+            &used
+        };
+        self.apart_all(before.as_ref().unwrap_or(&s2), apart, us)?;
         Ok((fs, inst2, s2, ws, held))
     }
 
@@ -4400,18 +4432,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
-                    let facts = arm_facts(k, self.st, e, &v, h, variant, us);
-                    let vs = ys.iter().map(|y| var(self.st, y)).collect();
-                    let value = k.variant(self.st, e, variant, vs);
-                    let mut arm = s.clone().add_logic(facts);
-                    arm.known.insert(0, (rp.clone(), variant.clone()));
-                    arm.payloads.insert(0, (rp.clone(), variant.clone(), value));
+                    let arm = self.in_variant(s.clone(), rp.clone(), e, &v, h, variant, us);
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
                 Ok(None)
             }
-            Stmt::Select { p, v, proof, rest } => {
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
                     return Err(self.no_value(Rule::CheckSelect, "the place is not whole", &t, &c));
@@ -4419,11 +4452,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
                 };
-                need!(
-                    vs.iter().any(|e| e.0 == *v),
-                    Rule::CheckSelect,
-                    "no variant {v}"
-                );
+                let Some(us) = lookup(&vs, v.as_str()) else {
+                    fail!(Rule::CheckSelect, "no variant {v}")
+                };
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
@@ -4431,9 +4462,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
-                let mut s1 = s;
-                s1.known.insert(0, (rp, v.clone()));
-                Ok(Some((s1, rest)))
+                need!(
+                    !s.has_name(h),
+                    Rule::CheckSelect,
+                    "the name {h} is not fresh"
+                );
+                need!(
+                    payload_names(h, us.len()).iter().all(|y| !s.has_name(y)),
+                    Rule::CheckSelect,
+                    "the payload names of {h} are not fresh"
+                );
+                let e = k.enum_at(self.st, &t);
+                Ok(Some((self.in_variant(s, rp, e, &w, h, v, us), rest)))
             }
             Stmt::Join {
                 j: name,

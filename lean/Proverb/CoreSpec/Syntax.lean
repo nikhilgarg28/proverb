@@ -322,8 +322,10 @@ inductive Stmt (Tm LT : Type) where
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
-  /-- `select p as V using t; s` -/
-  | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `select p as V using t as h; s`: `t` fixes that the union at `p` is
+  `V`, its payload is `p@V`, and `h : @(p === V(y..))` names the payload as in
+  a `case` arm. -/
+  | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/

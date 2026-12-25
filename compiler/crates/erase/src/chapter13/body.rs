@@ -1724,8 +1724,10 @@ impl Fx<'_, '_> {
                     if let Some(Bind::Place(path, _)) = self.names.get(x)
                         && let Some(l) = path.as_local()
                     {
-                        let id = self.emit(Stmt::End(l));
-                        out.push(id);
+                        match asm {
+                            Some(b) => b.end(l),
+                            None => out.push(self.emit(Stmt::End(l))),
+                        }
                     }
                     rest
                 }

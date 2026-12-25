@@ -758,7 +758,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     if !cs.isEmpty then write P b cs
     exec P fr s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s => exec P fr s
+  | .pack _ _ s | .select _ _ _ _ s => exec P fr s
   -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
   | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s

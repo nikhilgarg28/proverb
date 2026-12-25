@@ -1,0 +1,204 @@
+//! `asm` blocks (RFC 0121) in the typed tree. A register is a local of the
+//! block, and an operand or a value that reads one reads what it holds.
+
+use super::{Emit, R, Unsupported, unsupported};
+use crate::check::{exprs, first_expr};
+use crate::items::{FnSig, Sigs};
+use crate::ty::{Kind, Ty};
+use proverb_resolve::{Def, FileId, ItemId, LocalKind, Resolved};
+use proverb_syntax::{Kind as K, Node};
+use proverb_typed as t;
+
+/// The variant of a register that holds something.
+const SET: &str = "Set";
+
+/// The architecture a file of `foundation::arch::<arch>` declares things of,
+/// and whether the file is of its module `names`.
+fn arch_of(resolved: &Resolved, file: FileId) -> Option<(&str, bool)> {
+    let world = &resolved.world;
+    let module = world.file(file).module;
+    if !world.in_arch(module) {
+        return None;
+    }
+    let path = &world.module(module).path;
+    let names = path.get(3).is_some_and(|name| name == "names");
+    Some((path.get(2)?, names))
+}
+
+/// What an instruction's declaration says of it (`asm.instr`).
+pub(super) fn instruction(resolved: &Resolved, f: &FnSig) -> Option<t::Instruction> {
+    let text = f.instruction.clone()?;
+    let (arch, _) = arch_of(resolved, f.file)?;
+    Some(t::Instruction {
+        arch: arch.to_owned(),
+        text,
+    })
+}
+
+/// The register that a struct of `foundation::arch::<arch>::names` is.
+pub(super) fn register(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> Option<t::Register> {
+    let it = resolved.world.item(item);
+    let (arch, true) = arch_of(resolved, it.file)? else {
+        return None;
+    };
+    let flag = sigs.impls_of.get(&item).into_iter().flatten().any(|i| {
+        matches!(sigs.impls[i.0 as usize].interface, Some((Def::Item(interface), _))
+            if resolved.world.item(interface).name == "Status")
+    });
+    Some(t::Register {
+        arch: arch.to_owned(),
+        name: it.name.to_lowercase(),
+        flag,
+    })
+}
+
+/// Whether a union says what a register holds.
+pub(super) fn in_register(resolved: &Resolved, item: ItemId) -> bool {
+    let file = resolved.world.item(item).file;
+    matches!(arch_of(resolved, file), Some((_, false)))
+}
+
+impl<'a> Emit<'a> {
+    /// What a register of type `ty` holds, `None` for any other type.
+    fn register_holds(&self, ty: Ty) -> Option<Ty> {
+        let Kind::Adt(item, _) = self.view.kind(ty) else {
+            return None;
+        };
+        if !in_register(self.resolved, item) {
+            return None;
+        }
+        let set = self.sigs.adts.get(&item)?.variants.iter();
+        set.clone()
+            .find(|v| v.name == SET)?
+            .payload
+            .first()
+            .copied()
+    }
+
+    /// The type of what an expression that names a register holds.
+    pub(super) fn held_ty(&self, n: Node<'_>) -> Option<Ty> {
+        self.register_holds(*self.body.exprs.get(&n.index())?)
+    }
+
+    /// What the register `register` holds, read at `n` (`asm.reg.read`).
+    pub(super) fn held(&mut self, n: Node<'a>, register: Node<'a>, holds: Ty) -> R<t::Expr> {
+        let ty = self.ty(n, holds)?;
+        let register = Box::new(self.expr(register)?);
+        let place = self.node_expr(n, ty, t::ExprKind::Held { register });
+        let kind = t::ExprKind::Use {
+            mode: t::UseMode::Copy,
+            place: Box::new(place),
+        };
+        Ok(self.node_expr(n, ty, kind))
+    }
+
+    /// `r.get()` or `flags.carry.bool()` in asm code: the register that it
+    /// reads, and what the register holds.
+    pub(super) fn register_read(&self, n: Node<'a>) -> R<Option<(Node<'a>, Ty)>> {
+        // a method that some declaration defines is a call
+        if self.body.calls.contains_key(&n.index()) {
+            return Ok(None);
+        }
+        let Some(register) = first_expr(n) else {
+            return Ok(None);
+        };
+        let Some(holds) = self.held_ty(register) else {
+            return Ok(None);
+        };
+        if self.body.exprs.get(&n.index()) != Some(&holds) {
+            return unsupported(n, "reading a part of a register");
+        }
+        Ok(Some((register, holds)))
+    }
+
+    /// `asm x86_64 [rax = e] { .. }`. The inputs come first: in them no
+    /// register has a name.
+    pub(super) fn asm_block(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (Some(arch), Some(body)) = (n.child(K::Ident), n.child(K::Block)) else {
+            return unsupported(n, "an `asm` block with a part missing");
+        };
+        let mut inputs = Vec::new();
+        for input in n.child(K::AsmInputs).into_iter().flat_map(|l| l.children()) {
+            if input.kind() != K::AsmInput {
+                continue;
+            }
+            let (Some(name), Some(value)) = (input.child(K::Ident), first_expr(input)) else {
+                return unsupported(input, "an input with a part missing");
+            };
+            let value = self.value(value)?;
+            let register = self.register_local(name)?;
+            let ty = self.locals[register.0 as usize].ty;
+            let set = t::ExprKind::Variant {
+                variant: SET.to_owned(),
+                fields: vec![value],
+            };
+            inputs.push((register, self.node_expr(input, ty, set)));
+        }
+        let mut new = Vec::new();
+        for token in self.registers_in(body) {
+            if !self.local_index.contains_key(&token) {
+                new.push(self.register_local(self.node(token))?);
+            }
+        }
+        let mut block = self.block(body)?;
+        // an instruction at the end is a statement like the others
+        if let Some(tail) = block
+            .tail
+            .take_if(|t| matches!(t.kind, t::ExprKind::Call { .. }))
+        {
+            block.stmts.push(t::Stmt::Expr(*tail));
+        }
+        let mut kept = Vec::new();
+        if block.tail.is_some()
+            && let Some(tail) = body.children().filter(|c| !c.is_token()).last()
+        {
+            self.leaves_no_register(tail)?;
+            for token in self.registers_in(tail) {
+                kept.push(self.local_index[&token]);
+            }
+        }
+        Ok(t::ExprKind::Asm(Box::new(t::Asm {
+            arch: arch.text(self.text).to_owned(),
+            inputs,
+            new,
+            kept,
+            body: block,
+        })))
+    }
+
+    /// The registers named under `n`, each by the token that declares it, in
+    /// the order of their first mention.
+    fn registers_in(&self, n: Node<'a>) -> Vec<u32> {
+        let mut out = Vec::new();
+        for i in n.index()..n.end_index() {
+            if let Some(Def::Local(l)) = self.def_at(self.node(i))
+                && l.kind == LocalKind::Register
+                && !out.contains(&l.decl)
+            {
+                out.push(l.decl);
+            }
+        }
+        out
+    }
+
+    fn register_local(&mut self, token: Node<'a>) -> R<t::LocalId> {
+        let Some(local) = self.body.locals.get(&token.index()).copied() else {
+            return Err(Unsupported::new(token.index(), "a register with no type"));
+        };
+        let ty = self.ty(token, local.ty)?;
+        Ok(self.declare(token, token.text(self.text), ty, true))
+    }
+
+    /// A register stays in its block, so the value at the end reads it.
+    fn leaves_no_register(&self, n: Node<'a>) -> R<()> {
+        match n.kind() {
+            K::ExprStmt | K::ParenExpr | K::TupleExpr | K::WithPerms => exprs(n)
+                .into_iter()
+                .try_for_each(|e| self.leaves_no_register(e)),
+            K::PathExpr if self.held_ty(n).is_some() => {
+                unsupported(n, "a register as the value of an `asm` block")
+            }
+            _ => Ok(()),
+        }
+    }
+}

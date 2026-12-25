@@ -52,3 +52,18 @@ contracts and the step from a checked block to machine code, which RFC 0121 alre
   if anything else would be emitted inside. LLVM and the C compiler run
   it. Two limits for now, both errors: Cranelift has no assembler, and
   `rbp` is the frame pointer of the functions of both other backends.
+- 2026-12-25: blocks from source reach the core and run. An input is set by
+  ordinary code before the block, a read of a register asks search for the
+  proof that it is `Set`, and what is known at the end of the instructions
+  is known after the block (`asm.block.facts`). Two changes came out of
+  running them:
+  - An instruction may copy what a register holds and change that register,
+    as `mov(&mut rax, rax)` does (`asm.operand.order`). The core checker
+    refused it as an overlap (`core.check.apart`), and a copy made first is
+    no instruction. Now the copies an instruction reads take no part in that
+    check. `&` and `&mut` arguments still do.
+  - The storage of a local that ends in the block, such as a payload's
+    alias, ends after the block's one statement.
+  Not built yet, each an error that says so: a variable or memory as an
+  operand, a register as the block's value, reading a part of a register,
+  flags from source.

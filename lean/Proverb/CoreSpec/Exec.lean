@@ -860,7 +860,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
     (err "core.ctx.drop" "no drop exists for the type")
   let (S1, σ1, ws, used, held) ← args K D O S as fs.params σ0
   let σ2 ← largs K O S1 ls fs.needs σ1
-  apartAll K O S used us
+  apartAll K O S (if fs.instruction.isSome then held else used) us
   pure (fs, σ2, S1, ws, held)
 
 /-- `JumpArgsOk`. -/
@@ -1660,18 +1660,18 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       let ys := payloadNames h Us.length
       need (ys.all fun y => decide (y ∉ S.names))
         (err "core.check.case" s!"the payload names of {h} are not fresh")
-      let S2 := S.addLogic (armFacts K T t h a.1.1 Us)
-      inChild i <| checkStmt sig J
-        { S2 with known := (rp, a.1.1) :: S2.known
-                  payloads := (rp, a.1.1, K.variant T a.1.1 (ys.map K.var)) :: S2.payloads } a.1.2
+      inChild i <| checkStmt sig J (inVariant K S rp T t h a.1.1 Us) a.1.2
       i := i + 1
-  | .select p v pr s => do
+  | .select p v pr h s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.select" "the place is not whole")
     let some vs := D.union T | throw (err "core.check.select" "not a union")
-    need ((vs.map Prod.fst).contains v) (err "core.check.select" s!"no variant {v}")
+    let some Us := vs.lookup v | throw (err "core.check.select" s!"no variant {v}")
     need (O.hasType S.logic pr (K.isVariant T t v)) (err "core.check.select" "the proof does not fix the variant")
-    inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
+    need (decide (h ∉ S.names)) (err "core.check.select" s!"the name {h} is not fresh")
+    need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names))
+      (err "core.check.select" s!"the payload names of {h} are not fresh")
+    inRest <| checkStmt sig J (inVariant K S rp T t h v Us) s
   | .selectVal o v pr h xs s => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.union T | throw (err "core.check.select" "not a union")
@@ -1931,7 +1931,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .assign p r s => do noStatic p.noStatic; erasedRVal D r; erasedBody s
   | .letE _ _ _ s | .endE _ s | .release _ _ s => erasedBody s
   | .clear p s | .bind _ p s => do noStatic p.noStatic; erasedBody s
-  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
+  | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
   | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s

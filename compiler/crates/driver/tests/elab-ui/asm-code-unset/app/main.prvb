@@ -1,0 +1,5 @@
+use foundation::arch::x86_64::mov;
+fn unset() -> u64 {
+    asm x86_64 { mov(&mut rax, rcx); rax.get() }
+}
+fn main() {}

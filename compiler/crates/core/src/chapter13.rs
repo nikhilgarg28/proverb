@@ -829,10 +829,14 @@ pub enum Stmt {
         h: String,
         arms: Vec<(String, Stmt)>,
     },
+    /// `select p as V using t as h; s`: `t` fixes that the union at `p` is
+    /// `V`, its payload is `p@V`, and `h` names the payload as in a `case`
+    /// arm.
     Select {
         p: Place,
         v: String,
         proof: Tm,
+        h: String,
         rest: Box<Stmt>,
     },
     /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the

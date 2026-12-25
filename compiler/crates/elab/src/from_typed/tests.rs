@@ -675,6 +675,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            register: None,
             c_abi: false,
             type_params: vec![],
             indices: vec![],
@@ -707,6 +708,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            in_register: false,
             type_params: vec![],
             variants: vec![
                 (
@@ -1195,6 +1197,7 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            in_register: false,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 bounds: vec![],
@@ -1299,6 +1302,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            register: None,
             c_abi: false,
             type_params: vec![param.clone()],
             indices: vec![],
@@ -1511,6 +1515,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            register: None,
             c_abi: false,
             type_params: vec![param],
             indices: vec![],
@@ -1582,6 +1587,7 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            in_register: false,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 bounds: vec![],
@@ -3082,6 +3088,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                in_register: false,
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     bounds: vec![],
@@ -3116,6 +3123,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                register: None,
                 c_abi: false,
                 locals: vec![],
                 type_params: vec![],
@@ -3420,6 +3428,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            in_register: false,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3510,6 +3519,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            register: None,
             c_abi: false,
             locals: vec![],
             type_params: vec![],
@@ -3597,6 +3607,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            in_register: false,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),

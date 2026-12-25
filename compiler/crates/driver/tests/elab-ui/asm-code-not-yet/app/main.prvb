@@ -1,0 +1,7 @@
+use foundation::arch::x86_64::mov;
+
+fn variable(x: u64) -> u64 {
+    asm x86_64 { mov(&mut rax, x); rax.get() }
+}
+
+fn main() {}

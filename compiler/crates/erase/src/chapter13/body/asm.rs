@@ -13,6 +13,9 @@ pub(super) struct Block<'s> {
     lines: Vec<String>,
     /// The locals of the registers that the lines so far changed.
     changed: Vec<&'s String>,
+    /// The locals whose storage ends in the block. It ends after the block's
+    /// statement, since nothing but the instructions runs in the block.
+    ended: Vec<LocalId>,
     /// The number of statements the chain emitted before the block, and the
     /// number of all statements then.
     start: (usize, usize),
@@ -40,6 +43,13 @@ fn instruction_line<'a>(
     Ok(line)
 }
 
+impl Block<'_> {
+    /// The storage of a local ends in the block.
+    pub(super) fn end(&mut self, l: LocalId) {
+        self.ended.push(l);
+    }
+}
+
 impl<'p> Fx<'_, 'p> {
     /// `asm arch [inputs] new [new]`.
     pub(super) fn start_asm<'s>(
@@ -55,6 +65,7 @@ impl<'p> Fx<'_, 'p> {
             new,
             lines: vec![],
             changed: vec![],
+            ended: vec![],
             start: (out.len(), self.stmts.len()),
         }
     }
@@ -213,6 +224,9 @@ impl<'p> Fx<'_, 'p> {
             registers,
         };
         out.push(self.emit(Stmt::Asm(asm)));
+        for l in b.ended {
+            out.push(self.emit(Stmt::End(l)));
+        }
         Ok(())
     }
 }

@@ -37,3 +37,14 @@ is copied and selected by value.
 ### 2026-12-25
 Raised while building asm code (RFC 0121). A register is a `Copy` union that is
 read by value, so that work does not wait for an answer.
+
+### 2026-12-25, later
+Asm code does need it. In a block no copy of a register can be made, so
+`mov(&mut rax, rcx)` reads what `rcx` holds in place, and without the fact
+nothing is known of `rax` after it. Asked of the owner on a decision card.
+The build of asm code goes on with (a), in the Lean model and the compiler:
+`select p as V using t as h; s` gives the names of the payload's fields and
+`h: @(p === V(y..))`, by the premise that `case` on a place has. If the answer
+is (b), that part is taken back. With (a), `core.check.select` and the
+syntax of `select` in chapter 13, and `elab` in chapter 14, need the new
+form.

@@ -273,7 +273,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .asm arch xs ys s =>
     line ("asm " ++ arch ++ " [" ++ commas xs ++ "] new [" ++ commas ys ++ "];") s
   | .endAsm gone s => line ("end asm [" ++ commas gone ++ "];") s
-  | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .select p v t h s =>
+    line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
       term t ++ " as " ++ h ++ ";") s
