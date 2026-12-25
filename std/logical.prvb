@@ -9,6 +9,7 @@ pub use foundation::logical::{
     PartialEquiv,
     Equiv,
     ExactEquiv,
+    DecidableEq,
     exact,
     pow,
     pow2,

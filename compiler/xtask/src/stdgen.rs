@@ -105,7 +105,7 @@ fn integer_equality() -> String {
 /// type checker gives no comparisons past it either.
 const TUPLE_ARITY: usize = 12;
 
-/// `std/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
+/// `std/tuple.prvb`: `PartialOrd` and `Ord` for `()`
 /// and for each tuple of 1 to [`TUPLE_ARITY`] components. Equality compares
 /// the components in order; the orders are lexicographic, stopping at the
 /// first component that is not equal.
@@ -179,9 +179,9 @@ fn tuple_template(root: &Path, name: &str) -> Result<(String, String), String> {
         .ok_or_else(|| format!("{}: no `//#each` line", path.display()))
 }
 
-/// `foundation/logical/tuple.prvb`: `PartialEquiv`, `Equiv` and run-time
-/// equality for `()` and for each tuple of 1 to [`TUPLE_ARITY`]
-/// components. They live with the traits, which `foundation` declares
+/// `foundation/logical/tuple.prvb`: `PartialEquiv`, `Equiv`,
+/// `DecidableEq` and run-time equality for `()` and for each tuple of 1 to
+/// [`TUPLE_ARITY`] components. They live with the traits, which `foundation` declares
 /// (RFC 0085 `mod.foundation.basics`).
 fn logical_tuples(root: &Path) -> Result<String, String> {
     let mut out = String::from(
@@ -192,7 +192,7 @@ fn logical_tuples(root: &Path) -> Result<String, String> {
          \n\
          use foundation::cmp::{PartialEq, Eq};\n\
          use foundation::logical;\n\
-         use foundation::logical::{ModelOf, PartialEquiv};\n\
+         use foundation::logical::{DecidableEq, ModelOf, PartialEquiv};\n\
          use foundation::proof::Goal;\n\
          \n\
          // `&&` taken apart and put together. The laws below name each part\n\
@@ -392,6 +392,38 @@ fn tuple_impls(n: usize) -> (String, String, String) {
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
     };
+    // what `decide!` computes of `a === b` (`gen.std.decidable-eq`): the
+    // law is proved of components that are variables, where a projection
+    // from a tuple of `n` is a term `n` long
+    let conjunction = |of: &dyn Fn(usize) -> String| {
+        let terms: Vec<_> = (0..n).map(of).collect();
+        format!("decide!({})", terms.join(" && "))
+    };
+    let open_same =
+        "        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()\n";
+    let (decided, decides) = if n == 0 {
+        ("true".to_string(), open_same.to_string())
+    } else {
+        let list = |of: &dyn Fn(usize) -> String| (0..n).map(of).collect::<Vec<_>>().join(", ");
+        let tuple = |x: &str| {
+            let comma = if n == 1 { "," } else { "" };
+            format!("({}{comma})", list(&|i| format!("{x}{i}")))
+        };
+        let decides = format!(
+            "        let law: @(\n\
+             \x20           forall|{binders}| {same} === true <==> {a} === {b}\n\
+             \x20       ) = _;\n\
+             \x20       let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =\n\
+             \x20           law({components});\n\
+             {open_same}",
+            binders = list(&|i| format!("a{i}: A{i}, b{i}: A{i}")),
+            same = conjunction(&|i| format!("a{i} === b{i}")),
+            a = tuple("a"),
+            b = tuple("b"),
+            components = list(&|i| format!("a.{i}, b.{i}")),
+        );
+        (conjunction(&|i| format!("a.{i} === b.{i}")), decides)
+    };
     // the laws (`gen.std.logical.laws`): open the relation on each side,
     // then each component's own law
     let by_search =
@@ -485,12 +517,21 @@ fn tuple_impls(n: usize) -> (String, String, String) {
          \n\
          {exact_head}\n\
          \x20   logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {{\n{exact_body}    }}\n\
+         }}\n\
+         \n\
+         {decide_head}\n\
+         \x20   logic fn same(a: Self, b: Self) -> bool\n\
+         \x20   {{\n        {decided}\n    }}\n\
+         \x20   logic fn decides(a: Self, b: Self)\n\
+         \x20       -> @(<Self as DecidableEq>::same(a, b) === true <==> a === b)\n\
+         \x20   {{\n{decides}    }}\n\
          }}\n",
         // through the module: the file is part of `foundation::logical` in a
         // package without module roots, and a module of its own with them
         relation_head = head("logical::PartialEquiv", "logical::PartialEquiv"),
         reflexive_head = head("logical::Equiv", "logical::Equiv"),
         exact_head = head("logical::ExactEquiv", "logical::ExactEquiv"),
+        decide_head = head("logical::DecidableEq", "logical::DecidableEq"),
         refl_body = refl,
         exact_body = if n == 0 {
             by_search.to_string()

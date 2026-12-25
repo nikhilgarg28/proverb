@@ -1402,10 +1402,13 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   generics n
   if let some ps := f.child n "Params" then params ps "param"
   -- `#[decreases(e)]`: the measure is over the parameters
-  -- (`logic.fn.total`); it is the one attribute holding a node
+  -- (`logic.fn.total`); `#[decidable(p)]` names a function
+  -- (`logic.decide.fn.proof`). No other attribute holds a node.
   for a in f.nodes n do
     if f.kind a == "Attr" then
-      for m in f.nodes a do visit m
+      for m in f.nodes a do
+        if f.kind m == "Decidable" then for p in f.nodes m do visit p
+        else visit m
   let mut results := #[]
   if let some r := f.child n "Ret" then
     match f.child r "NamedRet" with
@@ -1535,7 +1538,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             let file := c.w.files[item.file]!
             let (af, an) := item.attributed
             if c.w.isLibrary file.pkg &&
-                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].contains ((c.w.files[af]!.src.langAttr an).getD "") then
+                ownModelTraits.contains ((c.w.files[af]!.src.langAttr an).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then

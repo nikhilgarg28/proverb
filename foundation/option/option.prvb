@@ -3,9 +3,10 @@
 // stay in `std`, which declares the orders.
 
 use foundation::cmp::{PartialEq, Eq};
-use foundation::logical::{False, ModelOf, PartialEquiv, Equiv};
+use foundation::logical::{DecidableEq, Equiv, False, ModelOf, PartialEquiv};
 
 #[attr(Lang { item: "option" })]
+#[derive(Model(derive(DecidableEq)))]
 pub enum Option<T: ?Discard> {
     Some(T),
     None,
