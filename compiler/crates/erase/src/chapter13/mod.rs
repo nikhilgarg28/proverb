@@ -776,15 +776,16 @@ impl Specialization {
     /// A function forced by [`Cx::constraints`] is compiled once per argument
     /// whatever the policy, and so is one without type parameters, whose
     /// instances differ only in the lengths of arrays. So is an instance at a
-    /// slice, text, or a struct around one: a shared body holds a place of its
-    /// parameter's type as one address, and such a place is an address and a
-    /// length.
+    /// slice, text, or a struct around one, and one whose bounds give such an
+    /// associated type: a shared body holds a place of its parameter's type as
+    /// one address, and such a place is an address and a length.
     pub(crate) fn compile(self, cx: &Cx<'_>, inst: &Instance) -> Compile {
         let name = &*inst.name;
         let generic = |sig: std::borrow::Cow<'_, c::FnSig>| !sig.type_params.is_empty();
         if !cx.signature(name).is_some_and(generic)
             || cx.forced(name)
             || inst.types.iter().any(|t| cx.descriptor(t).unwrap_or(true))
+            || (inst.evidence.iter()).any(|e| cx.assoc_descriptor(e).unwrap_or(true))
         {
             return Compile::Specialized;
         }

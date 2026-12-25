@@ -12845,10 +12845,7 @@ fn a_function_returns_a_borrowed_permission() {
 fn closures_list_values_by_type() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write(
-        "Proverb.toml",
-        "[package]\nname = \"entries\"\n",
-    );
+    w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
     w.write(
         "src/main.prvb",
         include_str!("../../elab/tests/closure-entries-by-type.prvb"),

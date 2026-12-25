@@ -877,6 +877,32 @@ impl<'p> Cx<'p> {
         }))
     }
 
+    /// Whether the implementation that the evidence `e` names gives an
+    /// associated type whose places are held as descriptors
+    /// ([`Self::descriptor`]), or a tuple with such a part.
+    pub(crate) fn assoc_descriptor(&self, e: &c::Ev) -> Result<bool> {
+        fn held(cx: &Cx<'_>, t: &Ty) -> Result<bool> {
+            let Ty::Tuple { elems, .. } = t else {
+                return cx.descriptor(t);
+            };
+            for u in elems {
+                if held(cx, u)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        let Some((m, s, evs)) = self.named_impl(e) else {
+            return Ok(false);
+        };
+        for (_, t) in &m.assoc_tys {
+            if held(self, &self.close_ev(t, &s, &evs, &m.type_params, &[]))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Whether a place of this type is held as a descriptor, the address of
     /// its data and a length: a slice, text, or a struct around one of them.
     ///
