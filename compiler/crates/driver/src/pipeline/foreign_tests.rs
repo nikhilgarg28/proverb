@@ -551,3 +551,69 @@ int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
         "{err}"
     );
 }
+
+/// An asm block (`asm.exact`) in both backends with an assembler: inputs, a
+/// register that goes in and out, one that is only stored, one that the
+/// block uses up, and one that it leaves alone. The sum of two numbers and
+/// its carry come out only if each is in its place at the right time.
+#[test]
+fn an_asm_block_runs_with_its_registers_in_place() {
+    use proverb_erase::{Asm, AsmRegister, Place, Stmt};
+    let source = "
+        fn asm_sum(a: u64, b: u64) -> u64 { a }
+        fn asm_carry(a: u64, b: u64) -> u64 { b }
+        pub extern fn proverb_answer() -> u32 {
+            let big: u64 = 18446744073709551360;
+            if asm_sum(big, 255) != 18446744073709551615 { 1 }
+            else if asm_carry(big, 255) != 0 { 2 }
+            else if asm_sum(big, 300) != 44 { 3 }
+            else if asm_carry(big, 300) != 1 { 4 }
+            else { 0 }
+        }
+    ";
+    let mut ir = compile(source, 1);
+    for f in ir.functions.iter_mut().filter(|f| f.name.contains("asm_")) {
+        let [a, b] = [0, 1].map(|i| Place::local(f.params[i].local));
+        let register = |name: &str, input, output, changed| AsmRegister {
+            name: name.into(),
+            input,
+            output,
+            changed,
+        };
+        let sum = f.name.ends_with("sum");
+        let asm = Asm {
+            arch: "x86_64".into(),
+            lines: ["mov r10, rcx", "mov rdx, 0", "add rax, r10", "adc rdx, 0"]
+                .map(String::from)
+                .to_vec(),
+            registers: vec![
+                register("rax", Some(a.clone()), sum.then(|| a.clone()), true),
+                register("rcx", Some(b.clone()), None, false),
+                register("rdx", None, (!sum).then_some(b), true),
+                register("r10", None, None, true),
+            ],
+        };
+        let n = f.statements.len();
+        let body = f.body.expect("a body");
+        f.statements.push(Stmt::Asm(asm));
+        f.statements
+            .push(Stmt::Block(vec![proverb_erase::StmtId(n), body]));
+        f.body = Some(proverb_erase::StmtId(n + 1));
+    }
+    let caller = "
+        #include \"library.h\"
+        int main(void) {
+            return (int)proverb_answer();
+        }
+    ";
+    for llvm in [false, true] {
+        let build = Build::new();
+        match llvm {
+            true => build.native_library(&ir, true),
+            false => build.library(&ir),
+        }
+        build.caller(caller);
+    }
+    let refused = proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default());
+    assert!(refused.is_err_and(|e| e.contains("Cranelift has no assembler")));
+}

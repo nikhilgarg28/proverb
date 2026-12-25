@@ -52,7 +52,79 @@ fn wrapped_scalar(p: &Program, layouts: &[Layout], mut ty: TypeId) -> Option<Str
     scalar(p, ty)
 }
 
+/// The lines of an asm block as an LLVM assembler string: `$` names an
+/// operand of it, and a character of a string literal may need an escape.
+fn assembler(lines: &[String]) -> String {
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            out.push_str("\\0A");
+        }
+        for c in line.chars() {
+            match c {
+                '$' => out.push_str("$$"),
+                '"' | '\\' => out.push_str(&format!("\\{:02X}", c as u32)),
+                c => out.push(c),
+            }
+        }
+    }
+    out
+}
+
 impl Lower<'_> {
+    /// An asm block (`asm.exact`): the inputs are loaded into their
+    /// registers, the lines run, and the outputs are stored.
+    fn asm(&mut self, asm: &Asm) {
+        let changed = || asm.registers.iter().filter(|r| r.changed);
+        // A changed register with neither value is only overwritten. One
+        // that goes in and is changed has to be an output as well, for LLVM
+        // to know that its value is gone.
+        let outputs: Vec<_> = changed()
+            .filter(|r| r.input.is_some() || r.output.is_some())
+            .collect();
+        let mut constraints: Vec<String> =
+            outputs.iter().map(|r| format!("={{{}}}", r.name)).collect();
+        let mut arguments = vec![];
+        for r in &asm.registers {
+            let Some(p) = &r.input else { continue };
+            let value = self.operand(&Operand::Read(p.clone()));
+            arguments.push(format!("i64 {}", value.v));
+            constraints.push(match outputs.iter().position(|o| o.name == r.name) {
+                Some(i) => i.to_string(),
+                None => format!("{{{}}}", r.name),
+            });
+        }
+        constraints.extend(
+            changed()
+                .filter(|r| r.input.is_none() && r.output.is_none())
+                .map(|r| format!("~{{{}}}", r.name)),
+        );
+        constraints.extend(["dirflag", "fpsr", "flags"].map(|f| format!("~{{{f}}}")));
+        let ty = match outputs.len() {
+            0 => "void".to_owned(),
+            1 => "i64".to_owned(),
+            n => format!("{{ {} }}", vec!["i64"; n].join(", ")),
+        };
+        let call = format!(
+            "call {ty} asm sideeffect inteldialect \"{}\", \"{}\"({}) nounwind",
+            assembler(&asm.lines),
+            constraints.join(","),
+            arguments.join(", ")
+        );
+        if outputs.is_empty() {
+            return self.ins(call);
+        }
+        let result = self.expr(call);
+        for (i, r) in outputs.iter().enumerate() {
+            let Some(p) = &r.output else { continue };
+            let v = match outputs.len() {
+                1 => result.clone(),
+                _ => self.expr(format!("extractvalue {ty} {result}, {i}")),
+            };
+            let (address, ty) = self.place(p);
+            self.store(&address, &Val { ty, v });
+        }
+    }
     fn id(&mut self) -> String {
         let n = self.next;
         self.next += 1;
@@ -992,6 +1064,7 @@ impl Lower<'_> {
                 self.ins("unreachable");
                 return false;
             }
+            Stmt::Asm(asm) => self.asm(&asm),
             Stmt::Abort => {
                 self.abort(4);
                 return false;

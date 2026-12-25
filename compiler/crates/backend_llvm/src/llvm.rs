@@ -34,6 +34,7 @@ api! {
     LLVMInitializeX86Target() -> ();
     LLVMInitializeX86TargetMC() -> ();
     LLVMInitializeX86AsmPrinter() -> ();
+    LLVMInitializeX86AsmParser() -> ();
     LLVMContextCreate() -> Ptr;
     LLVMContextDispose(Ptr) -> ();
     LLVMCreateMemoryBufferWithMemoryRangeCopy(*const c_char, usize, *const c_char) -> Ptr;
@@ -109,6 +110,8 @@ fn api() -> Result<&'static Api> {
             (a.LLVMInitializeX86Target)();
             (a.LLVMInitializeX86TargetMC)();
             (a.LLVMInitializeX86AsmPrinter)();
+            // for the lines of asm blocks
+            (a.LLVMInitializeX86AsmParser)();
         }
         Ok(a)
     })

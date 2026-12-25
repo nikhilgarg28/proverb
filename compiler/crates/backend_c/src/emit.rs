@@ -10,6 +10,63 @@ struct Emit<'p> {
     breaks: Vec<bool>,
 }
 impl Emit<'_> {
+    /// An asm block: a local in each register, by the extension of GCC and
+    /// Clang that ties one to a register at an asm statement, around the
+    /// block's lines.
+    fn asm(&mut self, asm: &Asm) {
+        self.line("{");
+        self.depth += 1;
+        let (mut outputs, mut inputs, mut clobbers) = (vec![], vec![], vec!["\"cc\"".to_owned()]);
+        for r in &asm.registers {
+            let local = format!("pv_{}", r.name);
+            match (&r.input, r.changed, &r.output) {
+                (None, _, None) => {
+                    clobbers.push(format!("\"{}\"", r.name));
+                    continue;
+                }
+                (Some(_), false, _) => inputs.push(format!("\"r\"({local})")),
+                (Some(_), true, _) => outputs.push(format!("\"+r\"({local})")),
+                (None, _, Some(_)) => outputs.push(format!("\"=r\"({local})")),
+            }
+            let value = r
+                .input
+                .as_ref()
+                .map_or(String::new(), |p| format!(" = {}", self.place(p)));
+            self.line(format!(
+                "register uint64_t {local} __asm__(\"{}\"){value};",
+                r.name
+            ));
+        }
+        let x86 = asm.arch == "x86_64";
+        let before = x86.then_some(".intel_syntax noprefix");
+        let after = x86.then_some(".att_syntax prefix");
+        let lines = before
+            .into_iter()
+            .chain(asm.lines.iter().map(String::as_str))
+            .chain(after)
+            // `%` names an operand of the statement
+            .map(|l| {
+                format!(
+                    "\"{}\\n\"",
+                    l.escape_default().to_string().replace('%', "%%")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.line(format!(
+            "__asm__ __volatile__ ({lines} : {} : {} : {});",
+            outputs.join(", "),
+            inputs.join(", "),
+            clobbers.join(", ")
+        ));
+        for r in &asm.registers {
+            if let Some(p) = &r.output {
+                self.line(format!("{} = pv_{};", self.place(p), r.name));
+            }
+        }
+        self.depth -= 1;
+        self.line("}");
+    }
     fn line(&mut self, s: impl AsRef<str>) {
         for _ in 0..self.depth {
             self.out.push_str("  ");
@@ -511,6 +568,7 @@ impl Emit<'_> {
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
             Stmt::Abort => self.line("pv_abort(\"explicit abort\");"),
+            Stmt::Asm(asm) => self.asm(asm),
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",

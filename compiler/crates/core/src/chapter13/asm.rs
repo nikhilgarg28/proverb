@@ -72,7 +72,7 @@ impl<'s> Block<'s> {
             } => register(x),
             Arg::Val {
                 o: Operand::Copy { p },
-            } => register_root(p).is_some_and(register),
+            } => p.register_root().is_some_and(register),
             Arg::Val {
                 o: Operand::Const { .. },
             } => true,
@@ -81,13 +81,15 @@ impl<'s> Block<'s> {
     }
 }
 
-/// The local a place is, or is a part of. A static, an element and a range
-/// are none.
-fn register_root(p: &Place) -> Option<&String> {
-    match p {
-        Place::Loc { x } => Some(x),
-        Place::Field { p, .. } | Place::Payload { p, .. } => register_root(p),
-        _ => None,
+impl Place {
+    /// The local a place is, or is a part of. A static, an element and a
+    /// range are none.
+    pub fn register_root(&self) -> Option<&String> {
+        match self {
+            Place::Loc { x } => Some(x),
+            Place::Field { p, .. } | Place::Payload { p, .. } => p.register_root(),
+            _ => None,
+        }
     }
 }
 

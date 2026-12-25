@@ -46,3 +46,9 @@ contracts and the step from a checked block to machine code, which RFC 0121 alre
   registers hold nothing after the block. A flag is never an input and is
   always gone. This is also what the lowering needs: the inputs, outputs
   and changed registers of the block.
+- 2026-12-25: the step after the checker is built. A block becomes one
+  statement of the runtime IR: its lines of assembler, and per register
+  what is loaded before and stored after. The compiler refuses the program
+  if anything else would be emitted inside. LLVM and the C compiler run
+  it. Two limits for now, both errors: Cranelift has no assembler, and
+  `rbp` is the frame pointer of the functions of both other backends.

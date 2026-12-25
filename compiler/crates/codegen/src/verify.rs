@@ -952,6 +952,24 @@ impl Verify<'_> {
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
+                    Stmt::Asm(asm) => {
+                        for r in &asm.registers {
+                            if r.output.is_some() && !r.changed {
+                                return Err("an asm block stores a register it leaves alone".into());
+                            }
+                            // It is the frame pointer of both backends'
+                            // functions, and neither can give it up.
+                            if r.name == "rbp" {
+                                return Err("asm code can't use rbp yet".into());
+                            }
+                            for p in r.input.iter().chain(&r.output) {
+                                let ty = self.place(p)?;
+                                if !matches!(self.p.types[ty.0], Type::Integer { bits: 64, .. }) {
+                                    return Err("a register holds no 8-byte integer".into());
+                                }
+                            }
+                        }
+                    }
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;

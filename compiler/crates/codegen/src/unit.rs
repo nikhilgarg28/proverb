@@ -759,6 +759,8 @@ fn eligible_body(
                 operand(src)?;
                 operand(n)?;
             }
+            // only LLVM compiles asm code
+            Stmt::Asm(_) => return None,
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)

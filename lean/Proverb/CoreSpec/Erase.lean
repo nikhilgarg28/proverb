@@ -294,6 +294,17 @@ inductive IValue where
   | pointerCast (o : IOperand) (t : IType)
   deriving Inhabited
 
+/-- A register of an asm block (`asm.block`): where its value is loaded from
+before the block's first line, where it is stored after the last, and
+whether the block changes it. A register that is not stored may be neither
+loaded nor read after the block. -/
+structure IRegister where
+  name : String
+  input : Option IPlace
+  output : Option IPlace
+  changed : Bool
+  deriving Inhabited
+
 inductive IStmt where
   | block (ss : List IStmt)
   | assign (p : IPlace) (v : IValue)
@@ -318,6 +329,10 @@ inductive IStmt where
   | setBytes (dst b n : IOperand)
   /-- Free every slot made since the mark was taken. -/
   | slotRelease (mark : IOperand)
+  /-- An asm block (`asm.exact`): these lines of the architecture's
+  assembler, each one instruction, and nothing else. It may change the
+  flags whatever its lines are. -/
+  | asm (arch : String) (lines : List String) (registers : List IRegister)
   deriving Inhabited
 
 structure IFunction where
@@ -534,6 +549,17 @@ structure Opened where
   record : Nat
   tables : List (String × Nat)
 
+/-- The asm block a chain is in: its architecture, its inputs and other
+registers by their locals, the lines so far, and the locals that they
+changed. `start` is the number of statements emitted before it. -/
+structure AsmBlock where
+  arch : String
+  inputs : List String
+  new : List String
+  lines : List String := []
+  changed : List String := []
+  start : Nat
+
 structure Fx where
   /-- Loaded at the open, never hoisted to the function's prologue. -/
   opened : List (String × Opened) := []
@@ -564,6 +590,8 @@ structure Fx where
   /-- The width in bits of the target's pointers and `usize`: the type of
   sizes, offsets and indexes. -/
   word : Nat := 64
+  /-- The asm block that the statement is in. -/
+  asm : Option AsmBlock := none
 
 /-- Why a function cannot be lowered, and the statement of its body it is
 at, located as the checker's `CoreError.path` locates one: `[n]` is the
@@ -2961,6 +2989,72 @@ def retShared (o : Operand KTm KTy) : LM Unit := do
   emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret result)
 
+/-- The text of an instruction with `{x}` replaced by the operand of its
+parameter `x` (`asm.instr`). -/
+def instructionLine (text : String) (operands : List (String × String)) : Except String String := do
+  let first :: rest := text.splitOn "{" | pure text
+  let parts ← rest.mapM fun part => do
+    let [x, after] := part.splitOn "}" | .error (unsupported "a brace in an instruction's text")
+    let some o := operands.lookup x | .error (unsupported "an instruction's text that names no operand")
+    pure (o ++ after)
+  pure (first ++ String.join parts)
+
+/-- The register that a local of an asm block is in. -/
+def registerOf (x : String) : LM Register := do
+  let .whole _ t ← place P (.loc x) | throwE (unsupported "a register that is not whole")
+  let some r := Kernel.registerOf P t | throwE (unsupported "a register of no register's type")
+  pure r
+
+/-- Where a register's local stores what the register holds: the one payload
+of its union with a runtime field (`asm.reg`). -/
+def registerPayload (x : String) : LM IPlace := do
+  let .whole _ t ← place P (.loc x) | throwE (unsupported "a register that is not whole")
+  let vs ← liftE (enumVariants P t)
+  let some (v, _) := vs.find? (fun v => v.2.any fun t => (rty P t).toOption.any RTy.isRuntime)
+    | throwE (unsupported "a register that holds nothing")
+  let .whole path _ ← place P (.field (.payload (.loc x) v) "0")
+    | throwE (unsupported "a register that holds nothing")
+  pure path.ir
+
+/-- An operand as the assembler writes it: a register's name, or a constant
+in decimal (`asm.operand`). -/
+def asmOperand : Arg KTm KTy → LM String
+  | .mut (.loc x) | .shr (.loc x) => do pure (← registerOf P x).name
+  | .val (.const c) => do
+    match ← liftE (constant c) with
+    | .u32 n | .char n => pure (toString n)
+    | .integer _ _ n => pure (toString n)
+    | .bool b => pure (if b then "1" else "0")
+    | _ => throwE (unsupported "an operand of an instruction")
+  | .val (.copy p) => do
+    let some x := p.registerRoot | throwE (unsupported "an operand of an instruction")
+    pure (← registerOf P x).name
+  | _ => throwE (unsupported "an operand of an instruction")
+
+/-- The line of an instruction's call in the asm block around it. -/
+def asmLine (b : AsmBlock) (sig : FnSig KTm KTy) (text : String) (as : List (Arg KTm KTy)) : LM Unit := do
+  let operands ← as.mapM (asmOperand P)
+  let line ← liftE (instructionLine text ((sig.params.map (·.1)).zip operands))
+  let changed := as.filterMap fun a => match a with | .mut (.loc x) => some x | _ => none
+  let asm := { b with lines := b.lines ++ [line], changed := b.changed ++ changed }
+  modifyThe Fx fun fx => { fx with asm := some asm }
+
+/-- The statement of an asm block at its end. Its flags are only what the
+block changes, so they are no registers of it. -/
+def endAsm (b : AsmBlock) (gone : List String) : LM Unit := do
+  if (← get).size != b.start then throwE (unsupported "something that runs in asm code")
+  let mut registers := []
+  for x in b.inputs ++ b.new do
+    let r ← registerOf P x
+    if r.flag then continue
+    let input ← if b.inputs.contains x then some <$> registerPayload P x else pure none
+    let changed := b.changed.contains x
+    let output ← if changed && !gone.contains x then some <$> registerPayload P x else pure none
+    if input.isSome || changed then
+      registers := registers ++ [{ name := r.name, input, output, changed }]
+  emit (.asm b.arch b.lines registers)
+  modifyThe Fx fun fx => { fx with asm := none }
+
 /-- The names in scope, kept across a branch. -/
 def names : LM (List (String × Bind)) := do pure (← getThe Fx).names
 def setNames (ns : List (String × Bind)) : LM Unit := modifyThe Fx fun fx => { fx with names := ns }
@@ -2999,6 +3093,12 @@ partial def step : Stmt KTm KTy → LM Unit
         | _ => false
       | _ => false
     if aborts then return (← emit .abort)
+    -- an instruction of an asm block (`asm.instr`)
+    if let (some b, .call f as ..) := ((← getThe Fx).asm, r) then
+      if let some sig := (match f.callee with | .fn g => P.sigs.lookup g | _ => none) then
+        if let some i := sig.instruction then
+          asmLine P b sig i.text as
+          return (← next rest)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
   | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
@@ -3059,7 +3159,14 @@ partial def step : Stmt KTm KTy → LM Unit
         setNames saved
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
-  | .asm .. | .endAsm .. => throwE (unsupported "asm code")
+  | .asm arch inputs new rest => do
+    let start := (← get).size
+    modifyThe Fx fun fx => { fx with asm := some { arch, inputs, new, start } }
+    next rest
+  | .endAsm gone rest => do
+    let some b := (← getThe Fx).asm | throwE (unsupported "the end of asm code outside it")
+    endAsm P b gone
+    next rest
   -- `select o as V(x..)` by value: a union stores no tag, so each runtime
   -- component of its `V` payload moves into its local.
   | .selectVal o v _ _ xs rest => do
@@ -3945,6 +4052,9 @@ partial def IStmt.json : IStmt → Json
   | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])
   | .setBytes a b n => tagged "setBytes" (arr [a.json, b.json, n.json])
   | .slotRelease o => tagged "slotRelease" o.json
+  | .asm arch lines registers => tagged "asm" (arr [toJson arch, toJson lines,
+      arr (registers.map fun r => arr [toJson r.name, (r.input.map IPlace.json).getD .null,
+        (r.output.map IPlace.json).getD .null, toJson r.changed])])
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [

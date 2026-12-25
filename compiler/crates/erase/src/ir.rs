@@ -497,6 +497,26 @@ pub enum Stmt {
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
+    Asm(Asm),
+}
+/// An asm block (`asm.exact`): these lines of the architecture's assembler,
+/// each one instruction, and nothing else. It may change the flags whatever
+/// its lines are.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Asm {
+    pub arch: String,
+    pub lines: Vec<String>,
+    pub registers: Vec<AsmRegister>,
+}
+/// A register of an asm block: the place whose value is loaded into it
+/// before the first line, the place where it is stored after the last, and
+/// whether the block changes it. One that is stored is changed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AsmRegister {
+    pub name: String,
+    pub input: Option<Place>,
+    pub output: Option<Place>,
+    pub changed: bool,
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -601,6 +621,12 @@ macro_rules! globals {
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
                 }
+                Stmt::Asm(asm) => {
+                    for r in &$($m)? asm.registers {
+                        if let Some(p) = &$($m)? r.input { place(p, &mut visit)?; }
+                        if let Some(p) = &$($m)? r.output { place(p, &mut visit)?; }
+                    }
+                }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
                 | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
             }
@@ -673,6 +699,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Asm(_)
             | Stmt::End(_) => {}
         }
     }

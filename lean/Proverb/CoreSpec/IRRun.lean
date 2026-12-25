@@ -538,6 +538,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .unreachable => stuck "a statement with a proof of False ran"
   | .abort => throw .abort
   | .endE _ => pure .normal
+  | .asm .. => stuck "asm code, which the model does not run"
   | .slotRelease mark => do
     let m ← asNat (← cell P fr mark)
     modify fun h => { h with slotTop := m }

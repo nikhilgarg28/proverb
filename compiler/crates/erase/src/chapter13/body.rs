@@ -10,6 +10,7 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+mod asm;
 mod shared;
 
 use super::limits::limits;
@@ -1637,8 +1638,9 @@ impl Fx<'_, '_> {
         let opened = self.opened.len();
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
+        let mut asm = None;
         loop {
-            match self.step(s, &mut out) {
+            match self.step(s, &mut asm, &mut out) {
                 Ok(Some(rest)) => (s, n) = (rest, n + 1),
                 Ok(None) => break,
                 Err(e) => {
@@ -1659,7 +1661,14 @@ impl Fx<'_, '_> {
 
     /// One statement of a chain, its IR appended to `out`: the rest of the
     /// chain, or `None` when the statement ends it.
-    fn step<'s>(&mut self, s: &'s c::Stmt, out: &mut Vec<StmtId>) -> Result<Option<&'s c::Stmt>> {
+    /// `asm` is the asm block that the statement is in: control leaves one
+    /// only at its end, so it is the chain's.
+    fn step<'s>(
+        &mut self,
+        s: &'s c::Stmt,
+        asm: &mut Option<asm::Block<'s>>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<Option<&'s c::Stmt>> {
         {
             let start = self.stmts.len();
             let rest: &c::Stmt = match s {
@@ -1676,6 +1685,15 @@ impl Fx<'_, '_> {
                 } if self.aborts(f) => {
                     out.push(self.emit(Stmt::Abort));
                     return Ok(None);
+                }
+                // an instruction of an asm block (`asm.instr`)
+                c::Stmt::Assign {
+                    r: c::RVal::Call { f, args, .. },
+                    rest,
+                    ..
+                } if let (Some(b), Some(sig)) = (asm.as_mut(), self.instruction(f)) => {
+                    self.asm_line(b, &sig, args)?;
+                    rest
                 }
                 c::Stmt::Assign { p, r, rest } => {
                     self.assign(p, r, out)?;
@@ -1757,8 +1775,21 @@ impl Fx<'_, '_> {
                     out.push(id);
                     return Ok(None);
                 }
-                c::Stmt::Asm { .. } | c::Stmt::EndAsm { .. } => {
-                    return Err(unsupported("asm code"));
+                c::Stmt::Asm {
+                    arch,
+                    inputs,
+                    new,
+                    rest,
+                } => {
+                    *asm = Some(self.start_asm(arch, inputs, new, out));
+                    rest
+                }
+                c::Stmt::EndAsm { gone, rest } => {
+                    let Some(b) = asm.take() else {
+                        return Err(unsupported("the end of asm code outside it"));
+                    };
+                    self.end_asm(b, gone, out)?;
+                    rest
                 }
                 c::Stmt::SelectVal { o, v, binds, rest, .. } => {
                     self.select_val(o, v, binds, out)?;

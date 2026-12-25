@@ -248,6 +248,22 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Unreachable => json!("unreachable"),
             Stmt::Abort => json!("abort"),
+            Stmt::Asm(asm) => {
+                let place = |p: &Option<Place>| p.as_ref().map_or(Ok(J::Null), |p| self.place(p));
+                let registers = asm
+                    .registers
+                    .iter()
+                    .map(|r| {
+                        Ok(json!([
+                            r.name,
+                            place(&r.input)?,
+                            place(&r.output)?,
+                            r.changed
+                        ]))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                tagged("asm", json!([asm.arch, asm.lines, registers]))
+            }
             Stmt::End(l) => tagged("end", json!(l.0)),
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
             Stmt::CopyBytes(a, b, n) => tagged(

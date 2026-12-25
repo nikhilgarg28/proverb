@@ -1407,6 +1407,9 @@ impl Lower<'_, '_> {
                 self.b.ins().trap(ir::TrapCode::user(2).unwrap());
                 return Ok(false);
             }
+            Stmt::Asm(_) => {
+                return Err("Cranelift has no assembler for asm code; use `--backend llvm` or `--backend c`".into());
+            }
             Stmt::Abort => {
                 self.abort(4);
                 return Ok(false);
