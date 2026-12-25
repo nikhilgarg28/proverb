@@ -1,0 +1,62 @@
+//~ exit 42
+// Fills a slice from the front, and keeps the fact about the elements written
+// so far with `std::logical::written_prefix`.
+use std::logical::{List, length, read_at, snapshots, written_prefix};
+
+logic fn all_done(
+    xs: List<Snap<usize>>,
+    i: Nat,
+    end: @(length(xs) <= i),
+    done: @(
+        forall |j: Nat|
+            j < i ==> forall |b: @(j < length(xs))| usize::model(read_at(xs, j, b)) === 2 * j
+    ),
+) -> @(forall |j: Nat| forall |b: @(j < length(xs))| usize::model(read_at(xs, j, b)) === 2 * j) {
+    |j, b| done(j, _, b)
+}
+
+// Writes `2 * i` at each index `i`.
+fn doubles(out: &mut [usize])
+    needs(@(out.len() < 1000))
+    gives(
+        @(final!(out).len() === out.len()),
+        @(forall |j: Nat| j < final!(out).len() ==> final!(out)[j] === 2 * j),
+    )
+{
+    let n = out.len();
+    let mut i = 0usize;
+    let mut same: @(out.len() === n) = _;
+    let mut done: @(forall |j: Nat| j < i ==> j < out.len() ==> out[j] === 2 * j) =
+        |_j, _h, _b| unreachable(_);
+    while i < n {
+        let v = 2 * i;
+        let old: List<Snap<usize>> = snapshots<usize>(snap!(out));
+        let hi: @(i < out.len()) = _;
+        let more =
+            written_prefix(
+                old,
+                model!(i),
+                snap!(v),
+                |j: Nat, x: Snap<usize>| usize::model(x) === 2 * j,
+                hi,
+                _,
+                done,
+            );
+        out[i] = v;
+        i += 1;
+        same = _;
+        done = more;
+    }
+    let all: @(forall |j: Nat| j < out.len() ==> out[j] === 2 * j) =
+        all_done(snapshots<usize>(snap!(out)), i, _, done);
+}
+
+fn main() -> u32 {
+    let mut xs = [0usize; 22];
+    doubles(&mut xs[..]);
+    if xs[21] == 42 && xs[1] == 2 {
+        42
+    } else {
+        1
+    }
+}

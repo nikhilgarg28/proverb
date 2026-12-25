@@ -1061,6 +1061,45 @@ pub logic fn kept<T: Logical + Copy>(xs: List<T>, i: Nat, f: T -> T, j: Nat) -> 
     }
 }
 
+// Filling a list from the front: once element `i` is written, what held of
+// each element before it holds of each element up to and with it.
+pub logic fn written_prefix<T: Logical + Copy>(
+    xs: List<T>,
+    i: Nat,
+    x: T,
+    good: Nat -> T -> Prop,
+    within: @(i < length(xs)),
+    here: @(good(i, x)),
+    before: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| good(j, read_at(xs, j, b))),
+) -> @(
+    forall |j: Nat|
+        j < i + 1
+            ==> forall |a: @(j < length(modify(xs, i, |_old: T| x)))|
+                good(j, read_at(modify(xs, i, |_old: T| x), j, a))
+) {
+    |j, _le| if decide!(j === i) {
+        transfer_index(
+            |n: Nat| forall |a: @(n < length(modify(xs, i, |_old: T| x)))|
+                good(n, read_at(modify(xs, i, |_old: T| x), n, a)),
+            i,
+            j,
+            _,
+            |a| {
+                let e: @(read_at(modify(xs, i, |_old: T| x), i, a) === x) =
+                    written(xs, i, |_old: T| x)(_, a);
+                prove!(_) by |g: Goal| g.substitute().check()
+            },
+        )
+    } else {
+        |a| {
+            let e: @(read_at(modify(xs, i, |_old: T| x), j, a) === read_at(xs, j, _)) =
+                kept(xs, i, |_old: T| x, j)(_, _, a);
+            let p = before(j, _, _);
+            prove!(_) by |g: Goal| g.substitute().check()
+        }
+    }
+}
+
 // The structural map used by the models of arrays and slices.
 #[attr(Lang { item: "list.map" })]
 pub logic fn project<T: Logical + Copy, M: Logical + Copy>(xs: List<T>, f: T -> M) -> List<M> {

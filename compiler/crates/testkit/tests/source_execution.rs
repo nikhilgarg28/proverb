@@ -796,6 +796,11 @@ fn array_fills_store_the_value_in_every_element() {
 }
 
 #[test]
+fn a_loop_keeps_the_fact_about_the_elements_it_has_written() {
+    assert_source_returns_42(include_str!("source-runs/filled-prefix.prvb"));
+}
+
+#[test]
 fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
     assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
 }
