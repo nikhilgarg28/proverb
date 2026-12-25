@@ -4434,7 +4434,10 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
-        if n.kind() == K::ClosureExpr && self.is_proof(n) {
+        if (n.kind() == K::ClosureExpr && self.is_proof(n))
+            || n.kind() == K::WitnessExpr
+            || self.matches_proof(n)
+        {
             let was = std::mem::replace(&mut self.logic, true);
             let e = self.term(n);
             self.logic = was;
