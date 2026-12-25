@@ -189,7 +189,7 @@ def visOf (f : SFile) (i : Nat) : Vis :=
   | some v =>
     let words := (f.children v).map f.text
     if words.contains "mod" then .modl
-    else if words.contains "pkg" then .pkg
+    else if words.contains "pkg" || words.contains "crate" then .pkg
     else .pub
 
 /-- The token naming a declaration: its first name, after `perm`, which is
@@ -616,6 +616,7 @@ def argumentSpaces (w : World) (d : Def) : Array Bool :=
     match f.child it.node "Generics" with
     | none => #[]
     | some g => (f.nodes g).map (fun p => w.genericType it.file g p)
+  | .builtin _ "Ptr" | .builtin _ "Snap" | .planned _ "ModelOf" => #[true]
   | .planned _ "Ref" | .planned _ "RefMut" | .planned _ "VecIn" => #[false, true]
   | .planned _ "Lent" | .planned _ "Alive" | .planned _ "Dead" | .planned _ "Allocator" | .planned _ "Raw" | .planned _ "StringIn" => #[false]
   | _ => #[]

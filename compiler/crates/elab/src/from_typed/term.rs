@@ -74,10 +74,10 @@ pub(super) fn head(st: &Store, mut t: Tm) -> Tm {
 /// The arguments of `t` where it is the constant `name`, at any universe
 /// levels, applied to `N` terms.
 pub(super) fn args_of<const N: usize>(st: &Store, t: Tm, name: &str) -> Option<[Tm; N]> {
-    match spine(st, t) {
-        Some((f, _, args)) if f == name => args.try_into().ok(),
-        _ => None,
+    if head_const(st, t) != Some(name) {
+        return None;
     }
+    mk::spine(st, t).1.try_into().ok()
 }
 
 /// `u`, `A`, `a` and `b` of `Eq.{u} A a b`.
