@@ -47,6 +47,13 @@ only the current rules; the history lives here.
   value, also one that runs, if the proposition has one arm without witnesses
   (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
+### Small values travel in registers (RFC 0129, accepted, not built)
+
+- Ordinary functions will pass and return values of up to four words in registers,
+  and arrays of small numbers in vector registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
+
 ## 2026-12-24
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
