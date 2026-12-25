@@ -133,8 +133,10 @@ and immediate callbacks, including user-defined sources.
 Keep C1's generated trait, C2's rejection of stale mutable facts, C3's
 tuple-of-places checks, C4's recursion limit and C5's ordinary passing
 modes. Replace the discovery of free places with ordered construction
-of the listed environment. Loans start at the literal. A later argument
-cannot mutate a place the literal already holds. For `[&step]` with
+of the listed environment. The borrowed places are arguments of the call,
+so `f([&x] || .., change(&mut x))` follows the rule for `f(&x, change(&mut x))`:
+both are accepted, and both see `x` after the change. The compiler passes
+them beside the closure, and copies no function that takes one. For `[&step]` with
 `step < 1000`, prove that fact at the loan. For `[step]`, prove it for
 the copied field. For `[mut step]`, a second call cannot assume it.
 
@@ -153,7 +155,7 @@ specifies the generic and proof dependencies and the mixed-record case.
 | `fn.capture.call` | `litmus-packages/direct-captures/private.accept.json`, `litmus-packages/direct-captures/immutable.reject.json`, `litmus-packages/direct-captures/caller.accept.json`, `litmus-packages/direct-captures/shared.reject.json` |
 | `fn.capture.storage` | `litmus-packages/direct-captures/stored.accept.json`, `litmus-packages/direct-captures/lent.reject.json` |
 | `elab.capture.facts` | `litmus-packages/direct-captures/stable.accept.json`, `litmus-packages/direct-captures/stale.reject.json` |
-| `elab.capture.environment` | `litmus-packages/direct-captures/mixed.accept.json`, `litmus-packages/direct-captures/later-write.reject.json` |
+| `elab.capture.environment` | `litmus-packages/direct-captures/mixed.accept.json`, `litmus-packages/direct-captures/later-write.accept.json` |
 
 ## Interactions
 

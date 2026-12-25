@@ -3,6 +3,14 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-25
+
+### What a closure borrows is an argument of the call (draft RFC 0091)
+
+- `&x` and `&mut x` in a closure's list mean what they mean in a call. A later
+  argument may change a place that an earlier closure borrows, as it may for an
+  ordinary argument `&x` (`fn.capture.storage`). Before, this was an error.
+
 ## 2026-12-24
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
