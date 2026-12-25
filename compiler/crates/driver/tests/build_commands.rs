@@ -10316,7 +10316,7 @@ pub struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>
 }
 
 fn edit<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>>>>, i: usize,
+    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>, Malloc>, Malloc>, Malloc>, i: usize,
 ) -> (out: &mut Ticket<S, K, U, L, x, y>)
     needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
 {

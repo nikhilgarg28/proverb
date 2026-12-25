@@ -1414,7 +1414,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 return self.error(
                     Diagnostic::new(codes::TRAIT_VALUE_TYPE, what, body.span(), "the body")
                         .note("a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found")
-                        .help(format!("make the body hold `{name}`, as in `Box<{name}>`")),
+                        .help(format!("make the body hold `{name}`, as in `Box<{name}, Malloc>`")),
                 );
             }
         }

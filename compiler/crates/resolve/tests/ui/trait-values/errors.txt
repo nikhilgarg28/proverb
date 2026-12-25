@@ -3,7 +3,7 @@ error[P0129]: `Any` needs a body after `->`
    |
 42 | pub type NoBody = Any<|S: Show|>;
    |                       ^^^^^^^^^ no body
-help: write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`
+help: write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`
 
 error[P0129]: `Any` is written `Any<|S: B| -> Body>`
   --> app/main.prvb:43:24
