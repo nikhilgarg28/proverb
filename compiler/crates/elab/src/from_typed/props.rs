@@ -26,6 +26,7 @@ use super::logic::Scope;
 use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::lower::TypeDecls;
 use proverb_core::chapter13::tree as t_;
 use proverb_core::proof_kernel::{Ctor, Definition, Inductive};
 use proverb_store::terms::Store;
@@ -98,20 +99,25 @@ impl PendingProp {
 
     /// The kernel's declaration, the proofs its conditions leave found by
     /// the search from what stands before each in its arm.
-    pub(super) fn filled(&self, k: &c::kernel::Kernel<'_>, st: &mut Store) -> R<Inductive> {
+    pub(super) fn filled(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        types: TypeDecls<'_>,
+    ) -> R<Inductive> {
         let mut filled = self.clone();
         for (_, ty) in &mut filled.ctors {
             if ty.holes().is_empty() {
                 continue;
             }
-            let term = c::tree::id(st, ty);
+            let term = t_::id(st, ty);
             let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
                 let form = "a condition whose proofs stand under this form";
                 super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;
-            *ty = c::tree::tree(st, filled);
+            *ty = t_::tree(st, filled);
         }
-        filled.inductive()
+        filled.inductive(types)
     }
 
     /// The constants it uses, itself apart.
@@ -124,10 +130,11 @@ impl PendingProp {
         used
     }
 
-    /// The kernel's declaration, once nothing is left to find.
-    pub(super) fn inductive(&self) -> R<Inductive> {
+    /// The kernel's declaration, once nothing is left to find, `types` those
+    /// its conditions may name.
+    pub(super) fn inductive(&self, types: TypeDecls<'_>) -> R<Inductive> {
         let lower = |t: &c::TmTree| {
-            t_::lower_closed(t).or_else(|_| {
+            t_::lower_closed_at(types, t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",
@@ -812,15 +819,15 @@ impl<'a> Types<'a> {
     /// `t`, whose holes are another declaration's, with holes of its own
     /// where it stands: each is the same proposition, found again.
     fn with_own_holes(&self, node: t::NodeId, t: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
-        let mut own: Vec<(u32, c::TmTree)> = vec![];
+        let mut own: Vec<(u32, u32)> = vec![];
         for (id, _) in t.holes() {
             if !own.iter().any(|(x, _)| *x == id) {
                 let new = self.fresh_hole(node, "", s)?;
                 s.strategies.push((new, node));
-                own.push((id, c::TmTree::Hole { id: new }));
+                own.push((id, new));
             }
         }
-        Ok(if own.is_empty() { t } else { t.fill(&own) })
+        Ok(if own.is_empty() { t } else { t.renumber(&own) })
     }
 
     /// Whether a `match` with these arms on `scrutinee` takes a proof

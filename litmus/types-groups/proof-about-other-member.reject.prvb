@@ -1,0 +1,17 @@
+//~ question: May a proof field be about parts whose type contains the struct through another type?
+//~ spec: types.group.snapshot
+//~ rfc: 0127
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Dir {
+    first: Option<Box<Entry>>,
+    last: Option<Box<Entry>>,
+    same: @(first === last), //~ error[P0291]: `same` is about parts that contain `Dir` itself
+}
+
+#[derive(!Discard)]
+struct Entry { size: u32, dir: Option<Box<Dir>> }
+
+fn main() {}

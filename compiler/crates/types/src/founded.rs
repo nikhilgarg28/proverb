@@ -50,7 +50,7 @@ impl Measure {
 }
 
 /// The size of a type: the names and type parameters written in it, each
-/// occurrence counted; logical arguments count nothing.
+/// occurrence counted; logical and const arguments count nothing.
 fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
     let mut m = Measure::default();
     let list = |m: &mut Measure, l| {
@@ -69,7 +69,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
                 m.occurs[i as usize] = 1;
             }
         }
-        Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
+        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => {}
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
@@ -225,12 +225,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
         let structural = reader.resolved().world.is_model_relation(*interface)
-            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args, _)
-            if Some(tr) == sigs.model_trait && store.len(args) == 1
-            && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
-                if sigs.adts.get(&id).is_some_and(|a| !a.logical))
-            && !crate::projection::replaced_model(sigs, store, store.at(args, 0))
-            && !names_associated(store, store.at(args, 0)));
+            && crate::projection::structural_source(sigs, store, imp.self_ty)
+                .is_some_and(|carrier| !names_associated(store, carrier));
         if (!structural && names_associated(store, imp.self_ty))
             || arguments.iter().any(|t| names_associated(store, *t))
         {
@@ -249,7 +245,18 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
         let head_params = params(store, &imp.generics, &head);
         for b in &imp.bounds {
-            if let Some(d) = bound(reader, sigs, imp, b, &head, &head_params, &shown_head, at) {
+            // A bound on `ModelOf<P>`, for the structural model of S<P..>,
+            // is on a part of that model as `P: Tr` is on a part of S<P..>.
+            let mut b = b.clone();
+            if structural
+                && let Kind::Associated(tr, _, args, _) = store.kind(b.receiver)
+                && Some(tr) == sigs.model_trait
+                && store.len(args) == 1
+                && matches!(store.kind(store.at(args, 0)), Kind::Param(_))
+            {
+                b.receiver = store.at(args, 0);
+            }
+            if let Some(d) = bound(reader, sigs, imp, &b, &head, &head_params, &shown_head, at) {
                 out.push((imp.file, d));
             }
         }
@@ -867,8 +874,22 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait || self.assumed_bound(store, &goal) {
+        if self.sigs.met_by_every(goal.interface) || self.assumed_bound(store, &goal) {
             return Some(CallImpl::Bound(goal));
+        }
+        // `Typed` by the type's structure, its parameters by their bounds
+        // (`logic.typeid`)
+        if Some(goal.interface) == self.sigs.typed_trait {
+            let parts = self.sigs.typed_parts(store, goal.receiver)?;
+            let met = parts.into_iter().all(|t| {
+                let part = TraitApplication {
+                    interface: goal.interface,
+                    receiver: t,
+                    arguments: vec![],
+                };
+                self.assumed_bound(store, &part)
+            });
+            return met.then_some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
@@ -983,6 +1004,36 @@ pub(crate) fn relation_evidence(
         .then_some(crate::check::CallImpl::Bound(goal))
 }
 
+/// A trait's parameters are its receiver then its own, of which an
+/// application names only the types: a logical index is a hole of
+/// unknown type, since types never match on one (`TraitSig::generics`).
+pub(crate) fn trait_head(
+    store: &mut crate::ty::Types<'_>,
+    t: &crate::items::TraitSig,
+    receiver: Ty,
+    arguments: &[Ty],
+) -> Vec<Ty> {
+    let mut arguments = arguments.iter().copied();
+    std::iter::once(receiver)
+        .chain(t.generics.iter().map(|g| match g.kind {
+            GenericKind::Logical => store.mk(Kind::Unknown),
+            _ => arguments.next().unwrap_or_else(|| store.mk(Kind::Unknown)),
+        }))
+        .collect()
+}
+/// A bound names all of a trait's parameters; its application keeps
+/// the types.
+pub(crate) fn trait_types(t: &crate::items::TraitSig, arguments: Vec<Ty>) -> Vec<Ty> {
+    if arguments.len() != t.generics.len() {
+        return arguments;
+    }
+    arguments
+        .into_iter()
+        .zip(&t.generics)
+        .filter_map(|(a, g)| (g.kind != GenericKind::Logical).then_some(a))
+        .collect()
+}
+
 /// What meets each `where` bound of the trait an implementation
 /// implements (a bound whose receiver is not one of the trait's
 /// parameters), at the implementation's type and arguments, in the trait's
@@ -1002,9 +1053,7 @@ pub(crate) fn where_evidence(
     let Some(tr) = sigs.traits.get(&app.interface) else {
         return Vec::new();
     };
-    let head: Vec<Ty> = std::iter::once(app.receiver)
-        .chain(app.arguments.iter().copied())
-        .collect();
+    let head = trait_head(store, tr, app.receiver, &app.arguments);
     let mut solver = Solver {
         sigs,
         own: Some(id),
@@ -1216,12 +1265,14 @@ pub(crate) fn member_evidence(
 /// those with logical members (`core.check.trait`), so the
 /// implementation's witness takes them too. Each is the supertrait and its
 /// evidence, `None` where it is not met: first those the trait declares, in
-/// its order. One trait can be there more than once, at other arguments.
+/// its order. One trait can be there more than once, at other arguments. For
+/// a trait with an interface, each has also the supertrait's associated
+/// types, which a logical member may name.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
     id: crate::items::ImplId,
-) -> Vec<(ItemId, Option<crate::check::CallImpl>)> {
+) -> Vec<SuperEvidence> {
     let imp = &sigs.impls[id.0 as usize];
     let Some(app) = imp.application() else {
         return Vec::new();
@@ -1229,15 +1280,25 @@ pub(crate) fn super_evidence(
     let Some(tr) = sigs.traits.get(&app.interface) else {
         return Vec::new();
     };
-    let head: Vec<Ty> = std::iter::once(app.receiver)
-        .chain(app.arguments.iter().copied())
-        .collect();
+    let head = trait_head(store, tr, app.receiver, &app.arguments);
     let mut solver = Solver {
         sigs,
         own: Some(id),
         assumed: Vec::new(),
     };
     solver.assume(store, &imp.bounds);
+    // a trait whose witness has fields: one with logical members, or a
+    // `where` bound, not on `Self`, of such a trait (`gen.trait.where`)
+    fn logical(sigs: &Sigs, store: &crate::ty::Types<'_>, i: &ItemId, depth: u32) -> bool {
+        sigs.traits.get(i).is_some_and(|t| {
+            t.methods.iter().any(|m| sigs.fns[m.0 as usize].logic)
+                || (depth < 16
+                    && t.bounds.iter().any(|r| {
+                        !matches!(store.kind(r.receiver), Kind::Param(0))
+                            && logical(sigs, store, &r.interface, depth + 1)
+                    }))
+        })
+    }
     // the supertraits, transitively, each at the receiver and the
     // arguments its subtrait gives it
     let mut goals: Vec<TraitApplication> = vec![];
@@ -1249,27 +1310,63 @@ pub(crate) fn super_evidence(
             .filter(|r| matches!(store.kind(r.receiver), Kind::Param(0)))
             .collect();
         for r in on_self {
+            let receiver = store.subst(r.receiver, &head);
+            let arguments = r.arguments.iter().map(|t| store.subst(*t, &head)).collect();
+            let required = sigs.traits.get(&r.interface);
             let goal = TraitApplication {
                 interface: r.interface,
-                receiver: store.subst(r.receiver, &head),
-                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
+                receiver,
+                arguments: match required {
+                    Some(s) => trait_types(s, arguments),
+                    None => arguments,
+                },
             };
             if goals.contains(&goal) {
                 continue;
             }
-            if let Some(s) = sigs.traits.get(&goal.interface) {
-                let next = std::iter::once(goal.receiver)
-                    .chain(goal.arguments.iter().copied())
-                    .collect();
+            if let Some(s) = required {
+                let next = trait_head(store, s, receiver, &goal.arguments);
                 todo.push((s, next));
             }
             goals.push(goal);
         }
     }
-    goals
-        .into_iter()
-        .map(|g| (g.interface, solver.evidence(store, &g, 0)))
-        .collect()
+    let own = logical(sigs, store, &app.interface, 0);
+    let typed = |i: &ItemId| (sigs.traits.get(i)).is_some_and(|t| !t.associated.is_empty());
+    let mut out = vec![];
+    for g in goals {
+        let evidence = solver.evidence(store, &g, 0);
+        let mut types = vec![];
+        if own && typed(&g.interface) {
+            let of: Vec<Ty> = std::iter::once(g.receiver).chain(g.arguments).collect();
+            let (of, none) = (store.mk_list(&of), store.mk_list(&[]));
+            for a in &sigs.traits[&g.interface].associated {
+                // one with logical parameters is a family, not a type
+                if a.indexed {
+                    continue;
+                }
+                let t = store.mk(Kind::Associated(g.interface, a.token, of, none));
+                let t = crate::projection::direct(sigs, store, Some(id), t);
+                types.push((a.name.clone(), t));
+            }
+        }
+        out.push(SuperEvidence {
+            interface: g.interface,
+            evidence,
+            types,
+        });
+    }
+    out
+}
+
+/// What meets a supertrait of an implementation's trait at its receiver.
+pub(crate) struct SuperEvidence {
+    pub interface: ItemId,
+    /// `None` where it is not met.
+    pub evidence: Option<crate::check::CallImpl>,
+    /// The supertrait's associated types there, by name: none where the
+    /// implementation's trait has no interface.
+    pub types: Vec<(String, Ty)>,
 }
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
@@ -1301,7 +1398,9 @@ pub(crate) fn matches(
             lists(p, a, subst) && lists(po, ao, subst)
         }
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
-        (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),
+        (Kind::Array(p, n), Kind::Array(a, m)) => {
+            matches(store, p, a, subst) && matches(store, n, m, subst)
+        }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
         (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {

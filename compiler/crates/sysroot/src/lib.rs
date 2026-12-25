@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
-use proverb_target::{CModel, Endian, PointerWidth, Target};
+use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;
@@ -166,12 +166,24 @@ pub fn dir() -> Option<PathBuf> {
         return Some(PathBuf::from(d));
     }
     let exe = std::env::current_exe().ok()?;
-    let mut beside = exe.parent()?;
-    // a test executable: the compiler of its profile is one level up
-    if beside.file_name().is_some_and(|n| n == "deps") {
-        beside = beside.parent()?;
+    Some(beside(&exe)?.join("proverb-sysroot"))
+}
+
+/// The directory of the compiler that `exe` belongs to: its own or, for a
+/// test executable, that of its profile, so that every test shares one copy.
+/// Cargo keeps a test executable in the profile's `deps` or, since Rust
+/// 1.101, in `build/<package>/<hash>/out`.
+fn beside(exe: &Path) -> Option<&Path> {
+    let own = exe.parent()?;
+    let named = |d: &Path, name: &str| d.file_name().is_some_and(|n| n == name);
+    if named(own, "deps") {
+        return own.parent();
     }
-    Some(beside.join("proverb-sysroot"))
+    let build = own.ancestors().nth(3);
+    match build.filter(|build| named(own, "out") && named(build, "build")) {
+        Some(build) => build.parent(),
+        None => Some(own),
+    }
 }
 
 fn file(dir: &Path, target: Target) -> PathBuf {
@@ -186,8 +198,14 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let sign = if target.c.char_signed { "s" } else { "u" };
         c = format!("-c{sign}{}", target.c.long.bits());
     }
+    // The alignment of scalars, too, is named only when it is not their size.
+    let mut align = String::new();
+    if target.scalar_align != ScalarAlign::NATURAL {
+        let ScalarAlign { u64, u128, f64 } = target.scalar_align;
+        align = format!("-a{u64}.{u128}.{f64}");
+    }
     dir.join(format!(
-        "std-{}-{order}{c}.core",
+        "std-{}-{order}{c}{align}.core",
         target.pointer_width.bits()
     ))
 }
@@ -256,10 +274,11 @@ fn made(
 ) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
     let (resolved, checked) = checked_source(target)?;
     let mut st = c::new_store();
-    let (program, env, logic) =
-        proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
-    // Only erasure reads a library body again.
-    let program = program.stored_library(&mut st, logic)?;
+    let (program, env) =
+        proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
     Ok((st, program, env))
 }
 
@@ -390,6 +409,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_executable_of_a_profile_finds_the_same_directory() {
+        for exe in [
+            "target/debug/proverb",
+            "target/debug/deps/chapter13-0123",
+            "target/debug/build/proverb-testkit/0123/out/chapter13-0123",
+        ] {
+            assert_eq!(
+                beside(Path::new(exe)),
+                Some(Path::new("target/debug")),
+                "{exe}"
+            );
+        }
+        // a directory that is only called `out` holds a compiler of its own
+        for exe in ["out/proverb", "a/b/c/out/proverb"] {
+            assert_eq!(beside(Path::new(exe)), Path::new(exe).parent(), "{exe}");
+        }
+    }
+
+    #[test]
     fn building_with_the_prefix_keeps_every_standard_library_body() {
         for target in TARGETS {
             let (resolved, checked) = checked_source(target).unwrap();
@@ -403,6 +441,34 @@ mod tests {
             for (expected, actual) in every.into_iter().zip(prefix) {
                 assert_eq!(expected, actual, "{}", expected.1);
             }
+        }
+    }
+
+    // A missing admission position may be omitted in JSON. In the
+    // positional cache format it needs its own None tag, even when a
+    // second inductive (or the definition it follows) comes next.
+    #[test]
+    fn optional_program_fields_keep_their_binary_positions() {
+        use proverb_core::proof_kernel::{Inductive, Term};
+        let mut st = c::new_store();
+        for pointer_width in [Some(64), None] {
+            let mut p = c::Program {
+                pointer_width,
+                ..Default::default()
+            };
+            for (name, after) in [("First", None), ("Second", Some("first"))] {
+                p.inductives.push(Inductive {
+                    name: name.into(),
+                    params: 0,
+                    r#type: Term::Sort { level: 1 },
+                    ctors: vec![],
+                    after: after.map(str::to_owned),
+                });
+            }
+            c::terms::with_ids(&mut st, || {
+                let bytes = postcard::to_allocvec(&p).unwrap();
+                assert_eq!(postcard::from_bytes::<c::Program>(&bytes).unwrap(), p);
+            });
         }
     }
 
@@ -441,6 +507,18 @@ mod tests {
         let _ = decode(Bytes::from(bad), library.target);
     }
 
+    /// Two targets that differ only in how they align scalars have two
+    /// libraries, since proofs know the sizes that follow from it.
+    #[test]
+    fn the_alignment_of_scalars_names_the_stored_library() {
+        let [linux, windows] = ["i686-unknown-linux-gnu", "i686-pc-windows-msvc"]
+            .map(|triple| Target::from_triple(triple).unwrap());
+        assert_eq!(linux.c, windows.c);
+        let name = |t| file(Path::new("."), t);
+        assert_eq!(name(windows), Path::new("./std-32-le.core"));
+        assert_eq!(name(linux), Path::new("./std-32-le-a4.16.4.core"));
+    }
+
     /// The stored bytes do not depend on how many workers made them.
     #[test]
     fn the_library_is_the_same_on_any_thread_count() {
@@ -449,10 +527,8 @@ mod tests {
             let (st, program, env) = made(target, threads).expect("the standard library is made");
             Library::kept(target, &st, program, env).write().unwrap()
         };
-        let (one, many) = std::thread::scope(|s| {
-            let one = s.spawn(|| bytes(1));
-            (bytes(8), one.join().unwrap())
-        });
+        // one after the other: making it takes several gigabytes
+        let (one, many) = (bytes(1), bytes(8));
         assert!(one == many, "the library differs on eight workers");
     }
 

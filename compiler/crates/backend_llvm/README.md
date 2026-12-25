@@ -40,7 +40,9 @@ or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
 width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. Aggregate
+guard before LLVM `udiv`; checked core already requires that fact. A struct
+whose entire storage is one scalar moves through a typed load and store, so
+a pointer stays a pointer even through nested wrappers. Other aggregate
 copies use `memmove`, including overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
@@ -53,6 +55,11 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
   foreign function carries no such promise.
+- A borrowed slice is passed as the address of its elements and its length, so
+  the same promise is about the elements. Behind the address of the two, LLVM
+  can't tell the elements of two slices apart. The function keeps the pair in a
+  slot of its own: erasure never returns the address of the pair
+  (`Cx::descriptor`). A foreign function takes the address of the pair.
 - A parameter borrowed by `&mut` is also `writable`, except a slice. A value
   comes back to the place in any case (`values.modes.meaning`), so LLVM may
   write there where the body doesn't. A loop that counts through a borrow only

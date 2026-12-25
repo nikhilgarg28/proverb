@@ -37,6 +37,59 @@ private def world (extra : List Tree := []) : World × String × String := Id.ru
 def run : IO Unit := do
   let (w,family,wrap) := world
   let scope : TyScope := {file := 0,generics := #[],selfTy := none}
+  -- A nested nominal passes a logical binder and a runtime parameter
+  -- in different slots. The type slot must retain its original number.
+  let indexed := node "StructItem" [tok "Ident" "Sample", node "Generics" [
+    node "GenericParam" [tok "Ident" "k", node "Bounds" [node "Bound" [ty "Nat"]]],
+    node "GenericParam" [tok "Ident" "T"]]]
+  let outer := node "StructItem" [tok "Ident" "Outer", node "Generics" [
+    node "GenericParam" [tok "Ident" "U"]]]
+  let input := sourceFile [indexed, outer]
+  let sample := keyOf input (input.src.nodes 0)[0]!
+  let container := keyOf input (input.src.nodes 0)[1]!
+  let iw := prepare (build #[input])
+  let ctx := {scope with generics := iw.adts[sample]!.generics}
+  let query := fun i j => Queries.checkRequirements iw ctx #[]
+    [(.adt container [.adt sample [.param i, .param j]], false, false)] #[]
+  assertThat "nominal argument preserves the logical index" ((query 0 1).toOption == some none)
+  assertThat "a type parameter is not an index" (!(query 1 1).isOk)
+  assertThat "a logical index is not a type" ((query 0 0).toOption.any Option.isSome)
+  -- A replacement model under a named index must substitute T, not k.
+  let modelTrait := node "TraitItem" [tok "Ident" "Model",
+    node "ItemList" [node "TypeItem" [tok "Ident" "M"]]]
+  let relaxed := node "Bound" [tok "Question" "?", ty "Discard"]
+  let impl := node "ImplItem" [tok "Impl" "impl", node "Generics" [
+    node "GenericParam" [tok "Ident" "j", node "Bounds" [node "Bound" [ty "Nat"]]],
+    node "GenericParam" [tok "Ident" "V", node "Bounds" [relaxed]]],
+    ty "Model", tok "For" "for", applied "Sample" [ty "j", ty "V"],
+    node "ItemList" [node "TypeItem" [tok "Ident" "M", tok "Eq" "=", ty "V"]]]
+  let mut mf := named (sourceFile [indexed, modelTrait, impl]) "Discard" (.builtin "marker" "Discard")
+  let implNode := (mf.src.nodes 0)[2]!
+  for g in mf.src.nodes (mf.src.child implNode "Generics").get! do
+    let tok := (mf.src.child g "Ident").get!
+    mf := named mf (mf.src.text tok) (.loc tok "generic")
+  let mk := keyOf mf (mf.src.nodes 0)[1]!
+  let mw := build #[mf]
+  let mw := {mw with lang := mw.lang.insert "model" mk}
+  let abstractModel := Ty.assoc mk "M" [.param 0]
+  assertThat "abstract model does not provide a snapshot"
+    (!evalWorld mw (standsFor abstractModel (.snap (.param 0))))
+  assertThat "an unrelated projection can still require elaboration"
+    (evalWorld mw (standsFor (.assoc family "Out" [.param 0]) (.snap (.param 0))))
+  let proj := Ty.assoc mk "M" [.adt sample [.param 0, .bool]]
+  assertThat "uniform replacement at a nested type argument" (directProjection mw default 16 proj == .bool)
+  -- The implementation is selected by its head alone, whether its
+  -- parameter carries `?Discard` or the default bound.
+  let ordinary := {mw with instances := mw.instances.map fun inst =>
+    {inst with generics := inst.generics.modify 1 fun g => {g with boundNodes := #[]}}}
+  assertThat "matching implicit Discard" (directProjection ordinary default 16 proj == .bool)
+  let a := ordinary.adts[sample]!
+  let linear := {a with generics := a.generics.modify 1 fun g => {g with maybeLinear := true}}
+  let relaxedHead := {ordinary with adts := ordinary.adts.insert sample linear}
+  assertThat "a declaration that accepts linear T has the same replacement"
+    (directProjection relaxedHead default 16 proj == .bool)
+  let ambiguous := {mw with instances := mw.instances ++ mw.instances}
+  assertThat "ambiguous model remains abstract" (directProjection ambiguous default 16 proj == proj)
   -- The associated type can be selected only if all implementations
   -- meet the trait's Logical requirement, including unselected heads.
   let logical := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Family",
@@ -145,6 +198,27 @@ def run : IO Unit := do
     ((discard (.adt (keyOf f ds[3]!) [.int "u32"])).toOption == some none)
   assertThat "a type not meeting its where clause is refused"
     ((discard (.adt (keyOf f ds[3]!) [.bool])).toOption != some none)
+  -- `T: Logical` is asked where the type is written: it adds nothing to the
+  -- data's other classes, and hides no requirement written next to it
+  let marked (bounds : List Tree) (arg : Ty) := Id.run do
+    let data := node "StructItem" [tok "Struct" "struct",tok "Ident" "Marked",
+      node "Generics" [node "GenericParam" [tok "Ident" "T",node "Bounds" (bounds.map fun b => node "Bound" [b])]],
+      node "FieldList" [node "Field" [tok "Ident" "mark",ty "u8"]]]
+    let f := named (sourceFile [data,tag,tagImpl]) "Logical" (.builtin "marker" "Logical")
+    let ds := f.src.nodes 0
+    let w := prepare (build #[f])
+    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[0]!) [arg],false,true)] #[]
+  assertThat "a logical type parameter leaves its struct Discard"
+    ((marked [ty "Logical"] .nat).toOption == some none)
+  assertThat "a trait next to Logical is still required"
+    ((marked [ty "Logical",ty "Tag"] .nat).toOption != some none)
+  -- `Ambient` is checked on the declaration, as `Phantom` is
+  let ambient := node "StructItem" [tok "Struct" "struct",tok "Ident" "Empty",
+    node "Bounds" [node "Bound" [ty "Ambient"]],node "FieldList" []]
+  let f := named (sourceFile [ambient]) "Ambient" (.builtin "marker" "Ambient")
+  let w := prepare (build #[f])
+  assertThat "an ambient struct is Discard"
+    ((Queries.checkRequirements w plainScope #[] [(.adt (keyOf f (f.src.nodes 0)[0]!) [],false,true)] #[]).toOption == some none)
   IO.println "Source generic query adapter regressions passed"
 
 #eval run

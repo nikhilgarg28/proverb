@@ -1,0 +1,58 @@
+//~ question: Is an exclusive selector that returns a static rejected?
+//~ spec: life.project.exclusive, static.read
+//~ rfc: 0105
+
+use std::lifetime::{Part, PartMut};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+static OTHER: u32 = 42;
+
+#[derive(Copy)]
+struct Second {}
+
+impl Part<Pair> for Second {
+    type Out = u32;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair>) -> Prop {
+        0 === 0
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Pair>, v: ModelOf<u32>) -> Prop {
+        w.b === v
+    }
+
+    fn check(self, whole: &Pair) -> (b: bool)
+        gives(
+            @(b === true ==> Self::ok(self, whole)),
+            @(b === false ==> !Self::ok(self, whole)),
+        )
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
+        let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn get(self, whole: &Pair) -> (r: &u32)
+        needs(@(Self::ok(self, whole)))
+        gives(@(Self::shows(self, whole, r)))
+    {
+        let x = &whole.b;
+        let holds: @(whole.b === x) = _;
+        let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
+        let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);
+        x # (shows)
+    }
+}
+
+impl PartMut<Pair> for Second {
+    fn get_mut(self, whole: &mut Pair) -> &mut u32 needs(@(<Self as Part<Pair>>::ok(self, whole))) {
+        &mut OTHER //~ error[P0228]: a static is never written
+    }
+}
+//~ if-run: writes to storage that may be read-only, through a reference to something else

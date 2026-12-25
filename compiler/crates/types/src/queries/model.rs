@@ -10,6 +10,9 @@ pub enum Term {
     /// Part `j` of a tuple key, as the compiler's tuple scope reads its
     /// components' keys (`gen.scope.tuple`).
     Part(usize, Box<Term>),
+    /// a named logical constant
+    Constant(ItemId),
+    Number(u64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -27,7 +30,10 @@ pub enum Ty {
     Unit,
     Named(String),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, u64),
+    /// its length stands as a type argument does
+    Array(Box<Ty>, Box<Ty>),
+    /// a const argument
+    Number(u64),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
@@ -66,6 +72,9 @@ pub struct TraitDecl {
     pub indices: Vec<String>,
     pub bounds: Vec<TraitApplication>,
     pub associated: Vec<AssociatedDecl>,
+    /// `Typed` (`logic.typeid`): met by a type's structure, not by
+    /// implementations.
+    pub typed: bool,
 }
 pub struct ImplDecl {
     /// The source implementation it encodes; none for one the compiler
@@ -86,6 +95,9 @@ pub struct StructDecl {
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
+    /// No tag says which field it holds (`types.union`), so it is `Discard`
+    /// only where each has no cleanup (`values.drop.union`).
+    pub union: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,

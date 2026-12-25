@@ -1,0 +1,54 @@
+use std::array::Adjacent;
+use std::iter::Predicate;
+
+struct Zero {}
+impl Predicate<u32> for Zero {
+    type Needs = ();
+    fn test(&mut self, x: &u32) -> bool needs(&()) { x == 0 }
+}
+
+struct Rising {}
+impl Adjacent<u32> for Rising {
+    fn test_pair(&mut self, left: &u32, right: &u32) -> bool { left < right }
+}
+
+fn check_groups(lo: usize, hi: usize, n: usize, expected: u64, after: u64) -> bool {
+    let mut a = [1u32, 0u32, 0u32, 2u32, 3u32];
+    if lo > hi { return false; }
+    if hi > a.len() { return false; }
+    WIDTH_GUARD
+    {
+        let s = &a[lo..hi];
+        let mut out = 0u64;
+        using s.lend() as r {
+            for group in r.SHARED {
+                out = out.wrapping_mul(10).wrapping_add(9);
+                let v = &group.deref();
+                for i in 0usize..v.len() {
+                    out = out.wrapping_mul(10).wrapping_add(v[i] as u64);
+                }
+            }
+        }
+        if out != expected { return false; }
+    }
+    {
+        let s = &mut a[lo..hi];
+        let mut mark = 0u32;
+        using s.lend_mut() as r {
+            for mut group in r.EXCLUSIVE {
+                mark = mark.wrapping_add(1);
+                let v = &mut group.deref_mut();
+                for i in 0usize..v.len() {
+                    if i >= v.len() { return false; }
+                    let updated = v[i].wrapping_add(mark);
+                    v[i] = updated;
+                }
+            }
+        }
+    }
+    let mut out = 9u64;
+    for i in 0usize..a.len() {
+        out = out.wrapping_mul(10).wrapping_add(a[i] as u64);
+    }
+    out == after
+}

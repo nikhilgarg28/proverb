@@ -45,6 +45,7 @@
 
 use crate::bytes::{Bytes, pad16, u32_at};
 use crate::fx::FxMap as HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// A term: the number of its node.
@@ -227,6 +228,11 @@ impl Info {
     /// consulting the shapes of those binders.
     pub fn has_other_core(self) -> bool {
         self.0 & Info::OTHER_CORE != 0
+    }
+    /// Whether a term with this information may have a part with the
+    /// information `part`, by the kinds of node in each.
+    pub fn may_hold(self, part: Info) -> bool {
+        part.0 & !Info::RANGE & !self.0 == 0
     }
     /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
@@ -766,6 +772,16 @@ pub fn kept(old: &[Layer], new: &[Layer]) -> (u32, u32, u32) {
     cut
 }
 
+/// Whether everything made under the lineage `old` keeps its meaning under
+/// `new`.
+pub fn keeps_all(old: &[Layer], new: &[Layer]) -> bool {
+    let (nodes, names, lists) = kept(old, new);
+    old.last().is_none_or(|top| {
+        let (n, s, l) = top.counts;
+        n <= nodes && s <= names && l <= lists
+    })
+}
+
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn next_serial() -> u64 {
@@ -1107,14 +1123,14 @@ impl Store {
         if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
             return Id(i);
         }
-        if let Some(&i) = self.index.get(&n) {
-            return Id(i);
-        }
         let i = base + self.nodes.len() as u32;
+        match self.index.entry(n) {
+            Entry::Occupied(at) => return Id(*at.get()),
+            Entry::Vacant(at) => at.insert(i),
+        };
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
-        self.index.insert(n, i);
         Id(i)
     }
 
@@ -1558,6 +1574,15 @@ mod tests {
         assert!(s.info(with_hole).has_hole() && !s.info(with_hole).has_var());
         assert!(s.info(with_hole).has_core());
         assert_eq!(s.info(with_hole).loose(), 2);
+        // a term may hold each of its parts, and no part of a kind it lacks
+        for i in 0..s.len() {
+            let whole = s.info(Id(i));
+            s.children(Id(i), &mut |part| {
+                assert!(whole.may_hold(s.info(part)), "{part:?} in node {i}");
+            });
+        }
+        assert!(!s.info(a).may_hold(s.info(var)) && !s.info(a).may_hold(s.info(hole)));
+        assert!(!s.info(named).may_hold(s.info(hole)) && s.info(named).may_hold(s.info(b2)));
         // the frozen store works them out alike
         let bytes = s.write();
         let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..bytes.len()).unwrap());
@@ -1667,10 +1692,12 @@ mod tests {
         assert_eq!(la.len(), 2);
         // two declarations over one library share the library's ids only
         assert_eq!(kept(&la, &lb), Base::counts(&*lib));
+        assert!(!keeps_all(&la, &lb) && keeps_all(&lib.lineage(), &lb));
         // the same store, grown, keeps all it has
         let before = a.lineage();
         a.nat("4");
         assert_eq!(kept(&before, &a.lineage()), Base::counts(&a));
+        assert!(keeps_all(&before, &a.lineage()));
         // a library that grew after a declaration over it was let go keeps
         // only what the declaration saw of it
         let seen = vec![
@@ -1688,6 +1715,7 @@ mod tests {
             counts: (6, 6, 6),
         }];
         assert_eq!(kept(&seen, &grown), (5, 5, 5));
+        assert!(!keeps_all(&seen, &grown) && keeps_all(&[], &grown));
         assert_eq!(kept(&a.lineage(), &a.lineage()), Base::counts(&a));
         // unrelated stores share nothing
         assert_eq!(kept(&Store::new().lineage(), &la), (0, 0, 0));

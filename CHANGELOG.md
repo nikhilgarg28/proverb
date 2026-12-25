@@ -3,6 +3,44 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-25
+
+### Tuples of places that carry proofs (RFC 0136, accepted, not built)
+
+- A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
+  tuple by value can ([chapter 136](spec/136-proposed-places-with-proofs.md)).
+
+### Closures list everything they use (RFC 0123, accepted, not built)
+
+- The list in front of a run-time closure names the permissions and facts that
+  its body uses, as well as the values
+  ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
+  took its permissions from what the body needed.
+- An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
+
+### Labels in asm code (RFC 0130, accepted, not built)
+
+- Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
+  from RFC 0097, which stays proposed.
+- An entry of a label's `needs` may have a name, and may be an erased value that is not a
+  proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
+- A label that nothing names is reported with a warning. Before, it was an error.
+
+### Asm code (RFC 0121, accepted, not built)
+
+- An `asm x86_64 { .. }` block runs exactly the instructions that it names, for
+  x86-64 and aarch64 ([chapter 121](spec/121-proposed-asm-code.md)).
+  Registers are places, each instruction is a function of `foundation::arch` with
+  a trusted contract, and control flow is labels and jumps. The rest is proved.
+- An `if` whose test is `cfg!(..)` leaves out the branch that is not selected, in
+  all code (`cfg.helpers`). Before, both branches were checked.
+- `cfg!` is an error in a signature or a contract (`cfg.placement`). Before, a
+  contract could contain it.
+- A contract may speak of the address of a parameter, `xs.ptr().addr()`
+  (`asm.mem.address`).
+
 ## 2026-12-24
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)
@@ -85,6 +123,37 @@ only the current rules; the history lives here.
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
 
+### A range of the whole array has the array's contents (RFC 0106, accepted, being built)
+
+- `a[..]`, `a[0..]` and `a[0..3]` on an array of 3 have the array's own
+  element list in Core, so facts carry between them and `a`
+  (`core.check.element`, `core.check.call.part`, `core.check.alias`). Before,
+  Core described them by a different term, and `sort(&mut a[..])` followed by
+  `binary_search(&a[..], &key)` was refused.
+- A contract about `a[0..hi]` called with `hi` equal to the full length no
+  longer matches the caller's `a[..]` by itself.
+
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
+
+### Slice chapter for methods
+
+- `spec/slice.md` states what holds for every slice method and where they
+  differ from Rust. It no longer repeats about 100 signatures, which std's own
+  source states and the compiler checks. `spec/array.md` drops the cursor
+  functions that are gone.
+- `spec/index.md` lists `splice_list`, the snapshots a released range leaves.
+
 ### A `using` block may use up its permission (RFC 0109, accepted, being built)
 
 - The block may pass the permission `enter` gave it by value. It must hold
@@ -105,6 +174,19 @@ only the current rules; the history lives here.
   join the names of `mod.prelude`.
 - A proposition refers to itself only as a whole part of a condition,
   possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
+
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
 
 ### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
 
@@ -180,6 +262,27 @@ only the current rules; the history lives here.
   its own trait (`ops.using.head`). An entry uses the held place as an
   argument is used, so an earlier hold of it excludes the entry
   (`core.check.enter`).
+
+## 2026-12-21
+
+### Bounded indexing (`ops.index`)
+
+`Index::index_value` now takes a proof of validity. Previously it required
+a result even for invalid indices. `IndexMut` now specifies the selected
+cell on entry and release and requires preservation of every other
+valid element. One bound and one call suffice.
+
+Runtime element brackets on arrays and slices now select the std
+accessors, including for elements without `Discard`. The checked
+projection keeps a loan on the selected cell. Returning two exclusive
+element loans requires evidence that their indices differ.
+
+### Accessor release proofs (RFC 0102)
+
+An explicit proof closure at an accessor return can bind the future
+snapshots left by the borrower. The slice library uses these proofs to
+derive its read guarantees from the logical list operations. For raw
+writes, pass the list proofs explicitly or use a checked accessor.
 
 ## 2026-12-20
 

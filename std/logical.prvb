@@ -1,856 +1,248 @@
-// `Model`: the logical value a runtime value stands for in contracts
-// (`types.logical.model`). Every type has its structural model unless it
-// implements `Model`, which replaces it (`types.logical.model.replace`).
+// `std::logical` re-exports `foundation::logical` (RFC 0085
+// `mod.foundation.basics`): one declaration, two paths.
 //
 // `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
-use std::proof::Goal;
+pub use foundation::logical::{
+    Model,
+    PartialEquiv,
+    Equiv,
+    ExactEquiv,
+    DecidableEq,
+    exact,
+    pow,
+    pow2,
+    pow_int,
+    remainder_is,
+    to_nat,
+    integer_bits,
+    bit_and,
+    bit_or,
+    bit_xor,
+    bit_not,
+    shl,
+    shr,
+    bit,
+    count_finite,
+    Sum,
+    Difference,
+    Product,
+    Quotient,
+    Remainder,
+    Negation,
+    Intersection,
+    Union,
+    SymmetricDifference,
+    ShiftLeft,
+    ShiftRight,
+    Complement,
+    Widen,
+    widen,
+    Or,
+    Exists,
+    List,
+    len,
+    get,
+    sym,
+    trans,
+    congr,
+    subst,
+    refute,
+    renumber,
+    length,
+    read_at,
+    modify,
+    snapshots,
+    index_cases,
+    modified_length,
+    restore_at,
+    written,
+    kept,
+    project,
+    project_length,
+    project_read,
+    take_list,
+    drop_list,
+    take_length,
+    drop_length,
+    project_view,
+    view_length,
+    drop_zero,
+    take_index,
+    drop_next,
+    drop_index,
+    join_at,
+    take_whole,
+    join_at_split,
+};
 
-#[attr(Lang { item: "model" })]
-pub trait Model {
-    type M;
+// Total order up to logical equivalence (gen.std.logical).
+#[attr(Lang { item: "logic.total_order" })]
+pub trait TotalOrder: Equiv {
+    logic fn le(a: Self, b: Self) -> Prop;
 
-    logic fn model(s: Snap<Self>) -> M;
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
+    logic fn le_refl(a: Self) -> @(Self::le(a, a));
+
+    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
+
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(
+        Self::le(a, c)
+    );
+
+    logic fn le_antisym(a: Self, b: Self, ab: @(Self::le(a, b)), ba: @(Self::le(b, a))) -> @(
+        a == b
+    );
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
 }
 
-// Logical equality (logic.eq.equiv). Implementations must be symmetric
-// and transitive. Only exact equality (`===`) supports substitution.
-#[attr(Lang { item: "logic.partial_equiv" })]
-pub trait PartialEquiv: Logical {
-    logic fn equiv(a: Self, b: Self) -> Prop;
-
-    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
-
-    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
-}
-
-impl PartialEquiv for Nat {
-    logic fn equiv(a: Nat, b: Nat) -> Prop {
-        a === b
+impl TotalOrder for Nat {
+    logic fn le(a: Nat, b: Nat) -> Prop {
+        a <= b
     }
 
-    logic fn symm(a: Nat, b: Nat, h: @(a == b)) -> @(b == a) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-
-    logic fn trans(a: Nat, b: Nat, c: Nat, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-}
-
-impl PartialEquiv for Int {
-    logic fn equiv(a: Int, b: Int) -> Prop {
-        a === b
-    }
-
-    logic fn symm(a: Int, b: Int, h: @(a == b)) -> @(b == a) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-
-    logic fn trans(a: Int, b: Int, c: Int, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-}
-
-impl PartialEquiv for bool {
-    logic fn equiv(a: bool, b: bool) -> Prop {
-        a === b
-    }
-
-    logic fn symm(a: bool, b: bool, h: @(a == b)) -> @(b == a) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-
-    logic fn trans(a: bool, b: bool, c: bool, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
-    }
-}
-
-// Reflexivity adds the direction from sameness to equivalence
-// (`gen.std.logical.refl`).
-#[attr(Lang { item: "logic.equiv" })]
-pub trait Equiv: PartialEquiv {
-    logic fn refl(a: Self) -> @(a == a);
-}
-
-impl Equiv for Nat {
-    logic fn refl(a: Nat) -> @(a == a) {
-        _
-    }
-}
-
-impl Equiv for Int {
-    logic fn refl(a: Int) -> @(a == a) {
-        _
-    }
-}
-
-impl Equiv for bool {
-    logic fn refl(a: bool) -> @(a == a) {
-        _
-    }
-}
-
-// A type whose `==` is its sameness: equivalent values are the same value
-// (`gen.std.exact-equiv`).
-#[attr(Lang { item: "logic.exact_equiv" })]
-pub trait ExactEquiv: Equiv {
-    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
-}
-
-impl ExactEquiv for Nat {
-    logic fn exact(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
-        _
-    }
-}
-
-impl ExactEquiv for Int {
-    logic fn exact(a: Int, b: Int, h: @(a == b)) -> @(a === b) {
-        _
-    }
-}
-
-impl ExactEquiv for bool {
-    logic fn exact(a: bool, b: bool, h: @(a == b)) -> @(a === b) {
-        _
-    }
-}
-
-// `a == b` read as `a === b` at an exact type, to replace `a` by `b`
-// (`gen.std.exact-equiv.helper`).
-pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
-    T::exact(a, b, h)
-}
-
-// The logic functions on `Nat` that state the results of the bit
-// operators (`ops.int.bits`), and the powers of two the wrapping methods
-// are stated with (`ops.int.variants`).
-
-// `b` to the power `e`. Ordinary logical code with a checked body, like
-// every library fn; the kernel unfolds it at closed arguments, and proofs
-// about a variable exponent open it with `unfold!`.
-#[attr(Lang { item: "logic.pow" })]
-#[decreases(e)]
-pub logic fn pow(b: Nat, e: Nat) -> Nat {
-    if decide!(e === 0) {
-        1
-    } else {
-        b * pow(b, e - 1)
-    }
-}
-
-pub logic fn pow2(n: Nat) -> Nat {
-    pow(2, n)
-}
-
-// `b` to the power `e` over the integers, for the signed `pow` methods.
-#[decreases(e)]
-pub logic fn pow_int(b: Int, e: Nat) -> Int {
-    if decide!(e === 0) {
-        1
-    } else {
-        b * pow_int(b, e - 1)
-    }
-}
-
-// `(x + y) * m` is `x * m + y * m`.
-#[decreases(m)]
-logic fn times_adds(x: Nat, y: Nat, m: Nat) -> @((x + y) * m === x * m + y * m) {
-    if decide!(m === 0) {
-        times_adds_none(x, y, m, _)
-    } else {
-        times_adds_more(x, y, m - 1, m, _, times_adds(x, y, m - 1))
-    }
-}
-
-logic fn times_adds_none(x: Nat, y: Nat, m: Nat, none: @(m === 0)) -> @(
-    (x + y) * m === x * m + y * m
-) {
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-logic fn times_adds_more(
-    x: Nat,
-    y: Nat,
-    n: Nat,
-    m: Nat,
-    next: @(m === n + 1),
-    before: @((x + y) * n === x * n + y * n),
-) -> @((x + y) * m === x * m + y * m) {
-    let sum: @((x + y) * (n + 1) === (x + y) * n + (x + y)) = _;
-    let left: @(x * (n + 1) === x * n + x) = _;
-    let right: @(y * (n + 1) === y * n + y) = _;
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-// `p * m + m <= q * m` for `p < q`.
-logic fn times_apart(p: Nat, q: Nat, m: Nat, less: @(p < q)) -> @(p * m + m <= q * m) {
-    times_apart_by(p, q, q - p - 1, m, _)
-}
-
-logic fn times_apart_by(p: Nat, q: Nat, d: Nat, m: Nat, by_d: @(q === p + (1 + d))) -> @(
-    p * m + m <= q * m
-) {
-    let all = times_adds(p, 1 + d, m);
-    let rest = times_adds(1, d, m);
-    let one: @(1 * m === m) = _;
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-// `a % m` is `r` where `a` is a multiple of `m` plus an `r` below `m`.
-pub logic fn remainder_is(
-    a: Nat,
-    m: Nat,
-    q: Nat,
-    r: Nat,
-    below: @(r < m),
-    sum: @(a === q * m + r),
-) -> @(a % m === r) {
-    let parts: @(a === (a / m) * m + a % m) = _;
-    let less: @(a % m < m) = _;
-    if decide!(a / m < q) {
-        let apart = times_apart(a / m, q, m, _);
-        _
-    } else if decide!(q < a / m) {
-        let apart = times_apart(q, a / m, m, _);
-        _
-    } else {
-        let same: @(a / m === q) = _;
-        let times: @((a / m) * m === q * m) = congr(same, |x: Nat| x * m);
-        _
-    }
-}
-
-// An `Int` known to be at least zero, as a `Nat`. Where logical code has an
-// `Int` and a `Nat` is expected, the typer calls it, and its proof is found
-// by search (issues/narrowing-conversions.md).
-#[attr(Lang { item: "int.to_nat" })]
-pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) {
-    ..
-}
-
-// Core's unsigned representation at modulus m = 2^max(source width, destination width).
-#[attr(Lang { item: "int.to_bits" })]
-pub logic fn integer_bits(m: Nat, x: Int) -> Nat {
-    ..
-}
-
-pub logic fn bit_and(a: Nat, b: Nat) -> Nat {
-    a & b
-}
-
-pub logic fn bit_or(a: Nat, b: Nat) -> Nat {
-    a | b
-}
-
-pub logic fn bit_xor(a: Nat, b: Nat) -> Nat {
-    a ^ b
-}
-
-// the complement within `w` bits: each of the low `w` bits of `a` flipped
-#[decreases(w)]
-pub logic fn bit_not(a: Nat, w: Nat) -> Nat {
-    if decide!(w === 0) {
-        0
-    } else {
-        (
-            if decide!(a % 2 === 0) {
-                1
-            } else {
-                0
-            }
-        )
-            + 2 * bit_not(a / 2, w - 1)
-    }
-}
-
-pub logic fn shl(a: Nat, n: Nat) -> Nat {
-    a * pow2(n)
-}
-
-// floor division: `/` on `Nat` rounds down
-pub logic fn shr(a: Nat, n: Nat) -> Nat {
-    a / pow2(n)
-}
-
-// bit `i` of `n`
-pub logic fn bit(n: Nat, i: Nat) -> bool {
-    if decide!((n / pow2(i)) % 2 === 1) {
-        true
-    } else {
-        false
-    }
-}
-
-// Finite-bit population count used by public method contracts. The odd
-// branch removes its low bit before division, so negative inputs sign-extend.
-// This is ordinary logical code; it adds no trusted primitive.
-#[decreases(w)]
-pub logic fn count_finite(a: Int, w: Nat) -> Nat {
-    if decide!(w === 0) {
-        0
-    } else if decide!(a % 2 === 0) {
-        count_finite(a / 2, w - 1)
-    } else {
-        1 + count_finite((a - 1) / 2, w - 1)
-    }
-}
-
-// The operators of logic code (`ops.trait.logic`, RFC 0037). On `Nat` and
-// `Int` they are built in, with the meanings of `logic.ops.total`; on any
-// other logical type an operator is a call of its trait's member, as `==`
-// is the type's `PartialEquiv` relation (`logic.eq.equiv`). A package may
-// implement them for the models of its own types (`ops.trait.model`).
-// Each trait is named for its result.
-
-// `a + b`
-#[attr(Lang { item: "logic.sum" })]
-pub trait Sum<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn sum(a: Self, b: Rhs) -> Output;
-}
-
-// `a - b`
-#[attr(Lang { item: "logic.difference" })]
-pub trait Difference<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn difference(a: Self, b: Rhs) -> Output;
-}
-
-// `a * b`
-#[attr(Lang { item: "logic.product" })]
-pub trait Product<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn product(a: Self, b: Rhs) -> Output;
-}
-
-// `a / b`
-#[attr(Lang { item: "logic.quotient" })]
-pub trait Quotient<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn quotient(a: Self, b: Rhs) -> Output;
-}
-
-// `a % b`
-#[attr(Lang { item: "logic.remainder" })]
-pub trait Remainder<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn remainder(a: Self, b: Rhs) -> Output;
-}
-
-// `-a`
-#[attr(Lang { item: "logic.negation" })]
-pub trait Negation: Logical {
-    type Output: Logical;
-
-    logic fn negation(a: Self) -> Output;
-}
-
-// `a & b`: on bits, the positions set in both
-#[attr(Lang { item: "logic.intersection" })]
-pub trait Intersection<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn intersection(a: Self, b: Rhs) -> Output;
-}
-
-// `a | b`: the positions set in either. The member is `unite`, since
-// `union` is a keyword.
-#[attr(Lang { item: "logic.union" })]
-pub trait Union<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn unite(a: Self, b: Rhs) -> Output;
-}
-
-// `a ^ b`: the positions set in exactly one
-#[attr(Lang { item: "logic.symmetric_difference" })]
-pub trait SymmetricDifference<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn symmetric_difference(a: Self, b: Rhs) -> Output;
-}
-
-// `a << n`
-#[attr(Lang { item: "logic.shift_left" })]
-pub trait ShiftLeft<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn shift_left(a: Self, n: Rhs) -> Output;
-}
-
-// `a >> n`
-#[attr(Lang { item: "logic.shift_right" })]
-pub trait ShiftRight<Rhs: Logical + Copy = Self>: Logical {
-    type Output: Logical;
-
-    logic fn shift_right(a: Self, n: Rhs) -> Output;
-}
-
-// `!a`: the positions not set
-#[attr(Lang { item: "logic.complement" })]
-pub trait Complement: Logical {
-    type Output: Logical;
-
-    logic fn complement(a: Self) -> Output;
-}
-
-// A logical value of a narrower type read as a wider one: the identity on
-// every type, and the inclusion of `Nat` in `Int`. An operator trait
-// states its result with it where the logic's result is wider than the
-// output's model, as `u32 - u32`: a `u32`, whose model is a `Nat`, but
-// logic `Nat - Nat` is an `Int`.
-pub trait Widen<T: Logical + Copy>: Logical {
-    logic fn widen(a: Self) -> T;
-}
-
-pub logic fn widen<A: Widen<B> + Copy, B: Logical + Copy>(a: A) -> B {
-    A::widen(a)
-}
-
-impl Widen<Nat> for Nat {
-    logic fn widen(a: Nat) -> Nat {
-        a
-    }
-}
-
-impl Widen<Int> for Int {
-    logic fn widen(a: Int) -> Int {
-        a
-    }
-}
-
-impl Widen<Int> for Nat {
-    logic fn widen(a: Nat) -> Int {
-        a
-    }
-}
-
-// `Nat`: every operator but `!`, since a complement of a `Nat` is not a
-// `Nat`. `Nat - Nat` is an `Int`. A shift count is a `Nat`.
-impl Sum for Nat {
-    type Output = Nat;
-
-    logic fn sum(a: Nat, b: Nat) -> Nat {
-        a + b
-    }
-}
-
-impl Difference for Nat {
-    type Output = Int;
-
-    logic fn difference(a: Nat, b: Nat) -> Int {
-        a - b
-    }
-}
-
-impl Product for Nat {
-    type Output = Nat;
-
-    logic fn product(a: Nat, b: Nat) -> Nat {
-        a * b
-    }
-}
-
-impl Quotient for Nat {
-    type Output = Nat;
-
-    logic fn quotient(a: Nat, b: Nat) -> Nat {
-        a / b
-    }
-}
-
-impl Remainder for Nat {
-    type Output = Nat;
-
-    logic fn remainder(a: Nat, b: Nat) -> Nat {
-        a % b
-    }
-}
-
-impl Intersection for Nat {
-    type Output = Nat;
-
-    logic fn intersection(a: Nat, b: Nat) -> Nat {
-        a & b
-    }
-}
-
-impl Union for Nat {
-    type Output = Nat;
-
-    logic fn unite(a: Nat, b: Nat) -> Nat {
-        a | b
-    }
-}
-
-impl SymmetricDifference for Nat {
-    type Output = Nat;
-
-    logic fn symmetric_difference(a: Nat, b: Nat) -> Nat {
-        a ^ b
-    }
-}
-
-// `a * pow2(n)`
-impl ShiftLeft for Nat {
-    type Output = Nat;
-
-    logic fn shift_left(a: Nat, n: Nat) -> Nat {
-        a << n
-    }
-}
-
-// the floor of `a / pow2(n)`
-impl ShiftRight for Nat {
-    type Output = Nat;
-
-    logic fn shift_right(a: Nat, n: Nat) -> Nat {
-        a >> n
-    }
-}
-
-// `Int`: every operator, on bits in infinite two's complement.
-impl Sum for Int {
-    type Output = Int;
-
-    logic fn sum(a: Int, b: Int) -> Int {
-        a + b
-    }
-}
-
-impl Difference for Int {
-    type Output = Int;
-
-    logic fn difference(a: Int, b: Int) -> Int {
-        a - b
-    }
-}
-
-impl Product for Int {
-    type Output = Int;
-
-    logic fn product(a: Int, b: Int) -> Int {
-        a * b
-    }
-}
-
-impl Quotient for Int {
-    type Output = Int;
-
-    logic fn quotient(a: Int, b: Int) -> Int {
-        a / b
-    }
-}
-
-impl Remainder for Int {
-    type Output = Int;
-
-    logic fn remainder(a: Int, b: Int) -> Int {
-        a % b
-    }
-}
-
-impl Negation for Int {
-    type Output = Int;
-
-    logic fn negation(a: Int) -> Int {
-        -a
-    }
-}
-
-impl Intersection for Int {
-    type Output = Int;
-
-    logic fn intersection(a: Int, b: Int) -> Int {
-        a & b
-    }
-}
-
-impl Union for Int {
-    type Output = Int;
-
-    logic fn unite(a: Int, b: Int) -> Int {
-        a | b
-    }
-}
-
-impl SymmetricDifference for Int {
-    type Output = Int;
-
-    logic fn symmetric_difference(a: Int, b: Int) -> Int {
-        a ^ b
-    }
-}
-
-impl ShiftLeft<Nat> for Int {
-    type Output = Int;
-
-    logic fn shift_left(a: Int, n: Nat) -> Int {
-        a << n
-    }
-}
-
-impl ShiftRight<Nat> for Int {
-    type Output = Int;
-
-    logic fn shift_right(a: Int, n: Nat) -> Int {
-        a >> n
-    }
-}
-
-// `-a - 1`
-impl Complement for Int {
-    type Output = Int;
-
-    logic fn complement(a: Int) -> Int {
-        !a
-    }
-}
-
-// `p || q` is `Or(p, q)` (`logic.prop.or`): Core's disjunction, whose
-// readable source this is, as `List` below is of Core's list. A `match` on
-// a proof of `p || q` has these two arms.
-#[attr(Lang { item: "or" })]
-pub prop Or(p: Prop, q: Prop) {
-    Left => {
-        p
-    }
-    Right => {
-        q
-    }
-}
-
-// `exists |x: T| p` is `Exists<T>(|x: T| p)` (`logic.prop.exists`).
-#[attr(Lang { item: "exists" })]
-pub prop Exists<T: Logical>(p: T -> Prop) {
-    Witness(x: T) => {
-        p(x)
-    }
-}
-
-// The logical model of array and slice contents (RFC 0031): Core's
-// prelude list, the logical twin of arrays and slices. This declaration is
-// its readable source: the compiler checks it is exactly Core's, then uses
-// Core's. `len` and `get` are ordinary logic fns; proof search knows that
-// `len` agrees with Core's own length.
-#[attr(Lang { item: "list" })]
-#[derive(Logical)]
-pub enum List<T> {
-    Nil,
-    Cons(T, List<T>),
-}
-
-// Arrays and slices compare their models element by element.
-logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
-    match a {
-        List::Nil => match b {
-            List::Nil => true === true,
-            List::Cons(_, _) => true === false,
-        },
-        List::Cons(x, xs) => match b {
-            List::Nil => true === false,
-            List::Cons(y, ys) => x == y && list_equiv(xs, ys),
-        },
-    }
-}
-
-// `list_equiv` is symmetric, by induction on the lists
-logic fn list_symm<T: PartialEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(
-    list_equiv(b, a)
-) {
-    match a {
-        List::Nil => match b {
-            List::Nil => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-            List::Cons(_, _) => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-        },
-        List::Cons(x, xs) => match b {
-            List::Nil => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-            List::Cons(y, ys) => {
-                let f: @(x == y && list_equiv(xs, ys)) = prove!(_)
-                    by |g: Goal| g.learn(names!(list_equiv)).check();
-                let e: @(y == x) = T::symm(x, y, _);
-                let r: @(list_equiv(ys, xs)) = list_symm(xs, ys, _);
-                prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
-            },
-        },
-    }
-}
-
-// `list_equiv` is transitive, by induction on the lists
-logic fn list_trans<T: PartialEquiv>(
-    a: List<T>,
-    b: List<T>,
-    c: List<T>,
-    h1: @(list_equiv(a, b)),
-    h2: @(list_equiv(b, c)),
-) -> @(list_equiv(a, c)) {
-    match a {
-        List::Nil => match b {
-            List::Nil => match c {
-                List::Nil => {
-                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
-                },
-                List::Cons(_, _) => {
-                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
-                },
-            },
-            List::Cons(_, _) => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-        },
-        List::Cons(x, xs) => match b {
-            List::Nil => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-            List::Cons(y, ys) => match c {
-                List::Nil => {
-                    prove!(_) by |g: Goal| g.search(names!(list_equiv))
-                },
-                List::Cons(z, zs) => {
-                    let f1: @(x == y && list_equiv(xs, ys)) = prove!(_)
-                        by |g: Goal| g.learn(names!(list_equiv)).check();
-                    let f2: @(y == z && list_equiv(ys, zs)) = prove!(_)
-                        by |g: Goal| g.learn(names!(list_equiv)).check();
-                    let e: @(x == z) = T::trans(x, y, z, _, _);
-                    let r: @(list_equiv(xs, zs)) = list_trans(xs, ys, zs, _, _);
-                    prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
-                },
-            },
-        },
-    }
-}
-
-impl<T: PartialEquiv> PartialEquiv for List<T> {
-    logic fn equiv(a: Self, b: Self) -> Prop {
-        list_equiv(a, b)
-    }
-
-    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let l1: @(list_equiv(a, b)) = prove!(_)
-            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
-        let l = list_symm(a, b, l1);
-        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
-    }
-
-    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let l1: @(list_equiv(a, b)) = prove!(_)
-            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
-        let l2: @(list_equiv(b, c)) = prove!(_)
-            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
-        let l = list_trans(a, b, c, l1, l2);
-        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
-    }
-}
-
-impl<T: Equiv> Equiv for List<T> {
-    logic fn refl(a: Self) -> @(a == a) {
-        list_refl(a)
-    }
-}
-
-logic fn list_refl<T: Equiv>(a: List<T>) -> @(list_equiv(a, a)) {
-    match a {
-        List::Nil => {
-            prove!(_) by |g: Goal| g.search(names!(list_equiv))
+    logic fn le_decidable(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
         }
-        List::Cons(x, xs) => {
-            let e = T::refl(x);
-            let r = list_refl(xs);
-            prove!(_) by |g: Goal| g.open(names!(list_equiv)).check()
-        },
     }
-}
 
-impl<T: ExactEquiv> ExactEquiv for List<T> {
-    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        list_exact(a, b, h)
+    logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
+        rewrite <Nat as TotalOrder>::le(a, a) => unfold!(<Nat as TotalOrder>::le(a, a));
+        _
     }
-}
 
-logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(a === b) {
-    match a {
-        List::Nil => match b {
-            List::Nil => _,
-            List::Cons(_, _) => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            },
-        },
-        List::Cons(x, xs) => match b {
-            List::Nil => {
-                prove!(_) by |g: Goal| g.search(names!(list_equiv))
-            }
-            List::Cons(y, ys) => {
-                let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
-                    by |g: Goal| g.learn(names!(list_equiv)).check();
-                let hx = prove!(x == y);
-                let hr = prove!(list_equiv(xs, ys));
-                let e = T::exact(x, y, hx);
-                let r = list_exact(xs, ys, hr);
-                _
-            },
-        },
-    }
-}
-
-// the number of elements
-#[attr(Lang { item: "list.len" })]
-pub logic fn len<T: Logical + Copy>(l: List<T>) -> Nat {
-    match l {
-        List::Nil => 0,
-        List::Cons(_, rest) => len(rest) + 1,
-    }
-}
-
-// the element at `i`, which must be within the list
-#[attr(Lang { item: "list.get" })]
-pub logic fn get<T: Logical + Copy>(l: List<T>, i: Nat) -> T needs(@(i < len(l))) {
-    match l {
-        List::Nil => {
-            // one layer of `len`: `len(l) === 0`, so `i < len(l)` is false
-            let z = prove!(len(l) === unfold!(len(l)));
-            unreachable(_)
+    logic fn le_total(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
         }
-        List::Cons(x, rest) => {
-            // one layer of `len`: `len(l) === len(rest) + 1`, so `i - 1 < len(rest)`
-            let e = prove!(len(List::Cons(x, rest)) === unfold!(len(List::Cons(x, rest))));
-            if decide!(i === 0) {
-                x
-            } else {
-                get(rest, i - 1)
-            }
-        },
+    }
+
+    logic fn le_trans(
+        a: Nat,
+        b: Nat,
+        c: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        bc: @(<Nat as TotalOrder>::le(b, c)),
+    ) -> @(<Nat as TotalOrder>::le(a, c)) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, c) => unfold!(<Nat as TotalOrder>::le(b, c));
+        rewrite <Nat as TotalOrder>::le(a, c) => unfold!(<Nat as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Nat,
+        b: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        ba: @(<Nat as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Nat, b: Nat, eq: @(a == b)) -> @(
+        <Nat as TotalOrder>::le(a, b) && <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
     }
 }
 
-// The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
-// bodies: each replaces along its equation and leaves the rest to `check`.
-pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {
-    prove!(_) by |g: Goal| g.substitute().check()
+impl TotalOrder for Int {
+    logic fn le(a: Int, b: Int) -> Prop {
+        a <= b
+    }
+
+    logic fn le_decidable(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
+        rewrite <Int as TotalOrder>::le(a, a) => unfold!(<Int as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_trans(
+        a: Int,
+        b: Int,
+        c: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        bc: @(<Int as TotalOrder>::le(b, c)),
+    ) -> @(<Int as TotalOrder>::le(a, c)) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, c) => unfold!(<Int as TotalOrder>::le(b, c));
+        rewrite <Int as TotalOrder>::le(a, c) => unfold!(<Int as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Int,
+        b: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        ba: @(<Int as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Int, b: Int, eq: @(a == b)) -> @(
+        <Int as TotalOrder>::le(a, b) && <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
 }
 
-pub logic fn trans<A: Logical, x: A, y: A, z: A>(e: @(x === y), f: @(y === z)) -> @(x === z) {
-    prove!(_) by |g: Goal| g.substitute().check()
+// Expose the comparison on numeric carriers without opening an implementation
+// body in a client of the logical module.
+impl Nat {
+    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        _
+    }
 }
 
-pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B) -> @(
-    f(x) === f(y)
-) {
-    prove!(_) by |g: Goal| g.substitute().check()
-}
-
-pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
-    prove!(_) by |g: Goal| g.search(names!())
+impl Int {
+    pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        _
+    }
 }

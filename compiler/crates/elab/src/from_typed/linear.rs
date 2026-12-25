@@ -44,7 +44,7 @@ use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::Store;
+use proverb_store::terms::{Store, Sym};
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -344,7 +344,7 @@ impl Atoms {
                 } else if let Some(k) = numeral(st, *b) {
                     (*b, k, *a, true)
                 } else {
-                    return self.nonlinear(t);
+                    return self.nonlinear(st, t);
                 };
                 Ok(Kind::Mul {
                     k,
@@ -353,13 +353,24 @@ impl Atoms {
                     right,
                 })
             }
-            ("Nat.div" | "Nat.mod", _) => self.nonlinear(t),
+            ("Nat.div" | "Nat.mod", _) => self.nonlinear(st, t),
             _ => Ok(Kind::Atom(self.index(t)?)),
         }
     }
 
-    fn nonlinear(&mut self, t: Tm) -> Result<Kind, GaveUp> {
-        self.nonlinear.push(t);
+    /// `t` as an atom that the error names if the goal is not proved, unless
+    /// it is of numerals. An `Int` is divided by dividing its two parts,
+    /// which is one quotient as written.
+    fn nonlinear(&mut self, st: &Store, t: Tm) -> Result<Kind, GaveUp> {
+        let named = spine(st, t).is_none_or(|(_, of)| {
+            !of.iter().all(|&a| numeral(st, a).is_some())
+                && !of
+                    .first()
+                    .is_some_and(|&a| matches!(spine(st, a), Some(("Lin.ineg", _))))
+        });
+        if named {
+            self.nonlinear.push(t);
+        }
         Ok(Kind::Atom(self.index(t)?))
     }
 
@@ -878,11 +889,18 @@ fn search(
 }
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
-/// proofs) and `!(s = t)`.
+/// proofs) and `!(s = t)`. A range (`uW.fits s`) states one too.
 fn comparisons(st: &mut Store, h: Tm, prop: Tm) -> Vec<Fact> {
     let mut out = vec![];
     let refuted = term::negation(st, prop);
     let no = refuted.is_some();
+    // a range the prelude names: that a const parameter fits `usize`
+    if !no
+        && let View::App { f, a } = st.tm_view(prop)
+        && let Some(bound) = unsigned_range_bound(st, f)
+    {
+        return vec![Fact::Le(a, bound, h)];
+    }
     let Some((head, args)) = spine(st, refuted.unwrap_or(prop)) else {
         return out;
     };
@@ -1234,6 +1252,13 @@ impl<'a, 'k> Scope<'a, 'k> {
             // unfolds the fields under it.
             View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.read(st, t),
             View::Model { r, .. } if is_const(st, r, "Nat") => self.read(st, t),
+            // A variable defined as another one, as a captured local is, is
+            // that one: the kernel reads it so (zeta), and facts about either
+            // name one atom.
+            View::Var { x } => match alias(st, self.l, x) {
+                Some(y) => self.normal(st, y),
+                None => t,
+            },
             _ => t,
         };
         self.normal.insert(t, r);
@@ -1256,7 +1281,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
         if let View::App { f, a } = st.tm_view(t)
-            && is_const(st, f, "std::logical::pow2")
+            && is_const(st, f, "foundation::logical::pow2")
             && let Some(value) = power_of_two(st, a)
         {
             let value = num(st, value);
@@ -1323,7 +1348,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// A `Nat` atom's own facts: an integer snapshot's bound and that of a
+    /// const parameter, what the
     /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
@@ -1334,6 +1360,15 @@ impl<'a, 'k> Scope<'a, 'k> {
         };
         if let Some(value) = self.definition(st, a) {
             same(st, value, taken);
+        }
+        if let View::Var { x } = st.tm_view(a) {
+            let name = st.name(x).to_owned();
+            if let Some((fits, range)) = self.k.const_param_fits(st, &name)
+                && let Some(bound) = unsigned_range_bound(st, range)
+            {
+                taken.push(Fact::Le(a, bound, fits));
+            }
+            return;
         }
         let Some((head, args)) = spine(st, a) else {
             return;
@@ -1456,6 +1491,21 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
     Some(case)
 }
 
+/// What the variable `x` is defined as, where its definition is a path:
+/// a variable or a field of one, as a pattern's binders are.
+fn alias(st: &Store, l: &[(String, c::LogicalTy)], x: Sym) -> Option<Tm> {
+    let x = st.name(x);
+    let (_, a) = l.iter().rev().find(|(y, _)| y == x)?;
+    let c::LogicalTy::Defined { value, .. } = a else {
+        return None;
+    };
+    let mut p = *value;
+    while let View::Field { t, .. } = st.tm_view(p) {
+        p = t;
+    }
+    mk::as_var(st, p).map(|_| *value)
+}
+
 /// Whether a field of constructor `j` of `ind` mentions `ind` itself.
 fn recursive(ind: &Inductive, j: usize) -> bool {
     let mut ty = &ind.ctors[j].r#type;
@@ -1524,9 +1574,10 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
 }
 
 /// The facts of an `Int` term `x`'s parts (`Lin.*_pn`): a sum's,
-/// difference's, negation's and multiple's by a numeral are equations of
-/// its operands' parts; `m - n` of naturals', of `m` and `n`; a signed
-/// snapshot's are its bound (`Lin.mag_pos`, `Lin.mag_neg`).
+/// difference's, negation's, multiple's, quotient's and remainder's by a
+/// numeral are equations of its operands' parts; `m - n` of naturals', of
+/// `m` and `n`; a signed snapshot's are its bound (`Lin.mag_pos`,
+/// `Lin.mag_neg`).
 fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
     let (px, nx) = int_parts(st, x);
     // A constructor's parts are naturals by computing (`Eq.refl`).
@@ -1565,11 +1616,7 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
             eq_facts(st, nx, pa, h, out);
         }
         ("Int.mul", &[a, b]) => {
-            let lit = |t: Tm| match spine(st, int_value(st, t)) {
-                Some(("Int.ofNat", a)) if a.len() == 1 && numeral(st, a[0]).is_some() => Some(a[0]),
-                _ => None,
-            };
-            let (k, t, [lp, ln]) = match (lit(a), lit(b)) {
+            let (k, t, [lp, ln]) = match (literal(st, a), literal(st, b)) {
                 (Some(k), _) => (k, b, ["Lin.mul_pos", "Lin.mul_neg"]),
                 (None, Some(k)) => (k, a, ["Lin.mul_pos_r", "Lin.mul_neg_r"]),
                 (None, None) => return,
@@ -1580,6 +1627,24 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
                 let lemma = konst(st, lemma);
                 let h = tm!(st, [lemma k t]);
                 eq_facts(st, part, product, h, out);
+            }
+        }
+        // Rounding toward zero divides the two parts: each is a quotient or
+        // remainder on `Nat`, which has its own facts ([`quotient_facts`]).
+        (op @ ("Int.tdiv" | "Int.tmod"), &[a, m]) => {
+            let Some(m) = literal(st, m).filter(|m| numeral(st, *m) > Some(Z::zero())) else {
+                return;
+            };
+            let (op, lemmas) = match op {
+                "Int.tdiv" => ("Nat.div", ["Lin.tdiv_pos", "Lin.tdiv_neg"]),
+                _ => ("Nat.mod", ["Lin.tmod_pos", "Lin.tmod_neg"]),
+            };
+            let (pa, na) = int_parts(st, a);
+            for ((part, of), lemma) in [(px, pa), (nx, na)].into_iter().zip(lemmas) {
+                let (op, lemma) = (konst(st, op), konst(st, lemma));
+                let value = tm!(st, [op of m]);
+                let h = tm!(st, [lemma m a]);
+                eq_facts(st, part, value, h, out);
             }
         }
         ("Int.subNatNat", &[m, n]) => {
@@ -1598,6 +1663,16 @@ fn int_facts(st: &mut Store, x: Tm, out: &mut Vec<Fact>) {
             out.push(Fact::Le(nx, succ(st, bound), h));
         }
         _ => {}
+    }
+}
+
+/// The natural that the `Int` numeral `t` is, where it is not negative.
+fn literal(st: &Store, t: Tm) -> Option<Tm> {
+    match spine(st, int_value(st, t)) {
+        Some(("Int.ofNat", args)) if args.len() == 1 && numeral(st, args[0]).is_some() => {
+            Some(args[0])
+        }
+        _ => None,
     }
 }
 

@@ -213,33 +213,23 @@ pub(super) fn instantiate(
         x: sig.result.clone(),
     };
     let parts = tys.result_part_terms(f, &result);
-    // The implementation's own parameters come first in each of its members:
-    // here a run-time function's, whose types are read as their models.
-    let types: Vec<_> = tys
-        .generic_binders(node, &f.type_params)?
-        .into_iter()
-        .map(|(x, ty)| Term::Var {
-            x: match ty {
-                Term::Sort { .. } => c::kernel::model_name(&x),
-                _ => x,
-            },
-        })
-        .collect();
     for (call, (slot, ty)) in calls.iter().zip(entries) {
         let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
             continue;
         };
+        // The implementation's own parameters come first in each of its
+        // members, a run-time type parameter as the variables that Core's
+        // scope gives it (`Env::runtime_params`).
+        let types: Vec<_> = (tys.own_generic_vars(pred).into_iter())
+            .map(|x| Term::Var { x })
+            .collect();
         let mut actual = types.clone();
-        // then its logical parameters, but those its type already fixes
-        // (`Env::member_indices`)
+        // then its logical parameters
         let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
-        let fixed = tys.env.member_indices.get(pred.as_str());
         actual.extend(
             f.generic
                 .iter()
-                .enumerate()
-                .filter(|&(i, _)| !super::fixed_index(f, fixed, i))
-                .map(|(_, (x, _))| *x)
+                .map(|(x, _)| *x)
                 .take(arity.saturating_sub(types.len() + args.len()))
                 .map(local),
         );
@@ -351,6 +341,16 @@ pub(super) fn written(
     if call == *prop {
         return Ok(None);
     }
+    // The same predicate at arguments spelled another way (a member of a
+    // `where` bound's trait named through the implementation that meets
+    // it): no opening; the kernel converts the arguments.
+    let mut written_head = prop;
+    while let Term::App { f, .. } = written_head {
+        written_head = f;
+    }
+    if *written_head == head {
+        return Ok(None);
+    }
     let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };
@@ -368,6 +368,7 @@ pub(super) fn written(
         call,
         body,
         ty: Some(Term::Sort { u: 0 }),
+        level: 1,
         proof,
     }))
 }
@@ -394,6 +395,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
+                level: step.level,
                 proof: up(&step.proof),
             };
             step.open(&arg)
@@ -437,9 +439,10 @@ pub(super) fn runtime(
     opened: &Sites,
 ) -> super::R<Adapter> {
     use c::{Arg, Mode, Operand, Place, Stmt};
-    let c::FnResult::Owned { ty } = &sig.ret else {
-        return super::unsupported(node, "an accessor with a restated contract");
-    };
+    let accessor = matches!(sig.ret, c::FnResult::Places { .. });
+    if accessor && sig.gives.len() != f.gives.len() {
+        return super::unsupported(node, "a restated accessor with a value beside its place");
+    }
     let local = |x: &str| Place::Loc { x: x.to_owned() };
     let operand = |x: &str, ty| {
         if env.classes(&sig.type_params).copy(ty) {
@@ -475,24 +478,42 @@ pub(super) fn runtime(
         });
     }
     // The result's type may name the logical results, by the names the
-    // call below binds them to.
+    // call below binds them to. An accessor's place has no type of its own.
     let named: Vec<_> = sig.gives[..sig.results]
         .iter()
         .enumerate()
         .map(|(i, (x, _))| (x.clone(), c::tree::id(st, &Term::Var { x: given(i) })))
         .collect();
-    let returned = ty.subst(st, &[], &named);
+    let returned = match &sig.ret {
+        c::FnResult::Owned { ty } => Some(ty.subst(st, &[], &named)),
+        c::FnResult::Places { .. } => None,
+    };
     let mut contract = sig.clone();
     let mut binds = vec![];
     let mut gives = vec![];
     let mut casts = vec![];
     // The wrapper declares the result and assigns the call before
     // converting proofs. Only converted guarantees emit a let.
-    let mut statements = vec![None, None];
+    let mut statements = if accessor {
+        vec![None]
+    } else {
+        vec![None, None]
+    };
     for (i, (x, a)) in contract.gives.iter_mut().enumerate() {
         let c::LogicalTy::Ty { r#type } = a else {
             return super::unsupported(node, "a restated contract returning a permission");
         };
+        // HoldCall only names immediate evidence. RetPlaces unwinds the
+        // loan first, so release facts are available at that return.
+        if accessor && f.gives[i].at_release {
+            if opened.contains_key(&Slot::Give(i)) {
+                return super::unsupported(node, "a restated release predicate");
+            }
+            gives.push(c::LArg::Term {
+                t: c::tree::id(st, &Term::Hole { id: i as u32 }),
+            });
+            continue;
+        }
         let var = given(binds.len());
         let proof = Term::Var { x: var.clone() };
         let goal = c::tree::tree(st, *r#type);
@@ -543,40 +564,47 @@ pub(super) fn runtime(
         });
     }
     let mut term = |x: &str| c::tree::id(st, &Term::Var { x: x.into() });
-    let call = c::RVal::Call {
-        f: c::Target {
-            callee: c::Callee::Fn { g: path.into() },
-            types: sig
-                .type_params
-                .iter()
-                .map(|p| c::Ty::Param {
-                    name: p.name.clone(),
+    let target = c::Target {
+        callee: c::Callee::Fn { g: path.into() },
+        types: sig
+            .type_params
+            .iter()
+            .map(|p| c::Ty::Param {
+                name: p.name.clone(),
+            })
+            .collect(),
+        indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
+        // each bound by itself (`core.check.evidence`)
+        evidence: sig
+            .type_params
+            .iter()
+            .flat_map(|p| {
+                (0..p.bounds.len()).map(|k| c::Ev::Bound {
+                    recv: c::Ty::Param {
+                        name: p.name.clone(),
+                    },
+                    k,
+                    via: vec![],
                 })
-                .collect(),
-            indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
-            // each bound by itself (`core.check.evidence`)
-            evidence: sig
-                .type_params
-                .iter()
-                .flat_map(|p| {
-                    (0..p.bounds.len()).map(|k| c::Ev::Bound {
-                        recv: c::Ty::Param {
-                            name: p.name.clone(),
-                        },
-                        k,
-                        via: vec![],
-                    })
-                })
-                .collect(),
-        },
-        args,
-        binds,
-        apart: vec![],
-        largs,
+            })
+            .collect(),
     };
-    let mut rest = Stmt::Ret {
-        o: operand(result, &returned),
-        gives,
+    // Several places are bound together, as a tuple of them.
+    let yielded = match &sig.ret {
+        c::FnResult::Places { components } if components.len() > 1 => (0..components.len())
+            .map(|i| Place::Field {
+                p: Box::new(local(result)),
+                f: i.to_string(),
+            })
+            .collect(),
+        _ => vec![local(result)],
+    };
+    let mut rest = match &returned {
+        None => Stmt::RetPlaces { ps: yielded, gives },
+        Some(ty) => Stmt::Ret {
+            o: operand(result, ty),
+            gives,
+        },
     };
     for (x, ty, value) in casts.into_iter().rev() {
         rest = Stmt::LetE {
@@ -586,14 +614,33 @@ pub(super) fn runtime(
             rest: Box::new(rest),
         };
     }
-    let body = Stmt::Var {
-        x: result.into(),
-        ty: returned,
-        rest: Box::new(Stmt::Assign {
-            p: local(result),
-            r: call,
+    let body = match returned {
+        // Keep the concrete call held through the return. Core checks
+        // the origin and transfers its restoration obligations.
+        None => Stmt::HoldCall {
+            x: result.into(),
+            f: target,
+            args,
+            binds,
+            apart: vec![],
+            largs,
             rest: Box::new(rest),
-        }),
+        },
+        Some(ty) => Stmt::Var {
+            x: result.into(),
+            ty,
+            rest: Box::new(Stmt::Assign {
+                p: local(result),
+                r: c::RVal::Call {
+                    f: target,
+                    args,
+                    binds,
+                    apart: vec![],
+                    largs,
+                },
+                rest: Box::new(rest),
+            }),
+        },
     };
     Ok(Adapter {
         sig: contract,
