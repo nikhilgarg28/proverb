@@ -28,6 +28,14 @@ only the current rules; the history lives here.
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
 
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
+
 ### Asm code (RFC 0121, accepted, not built)
 
 - An `asm x86_64 { .. }` block runs exactly the instructions that it names, for
@@ -41,13 +49,12 @@ only the current rules; the history lives here.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
 
-### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+### Small values travel in registers (RFC 0129, accepted, not built)
 
-- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
-  lost asks that no other claim owns a part of the place (`corp.owns`). A program
-  can then no longer lose such a value through a Corp it writes itself.
-- A place that several claims own, like the inside of a lock, can't take such a
-  value until a later RFC. std has no such type.
+- Ordinary functions will pass and return values of up to four words in registers,
+  and arrays of small numbers in vector registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
 
 ## 2026-12-24
 
