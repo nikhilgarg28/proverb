@@ -182,6 +182,19 @@ pub struct TraitApplication {
 }
 
 impl TraitApplication {
+    /// Instantiate a requirement in the declaring trait's parameter order.
+    pub(crate) fn instantiate(&self, store: &mut impl Store, args: &[Ty]) -> Self {
+        Self {
+            interface: self.interface,
+            receiver: store.subst(self.receiver, args),
+            arguments: self
+                .arguments
+                .iter()
+                .map(|&t| store.subst(t, args))
+                .collect(),
+        }
+    }
+
     /// The same, with every type mapped; `None` if one does not map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
         Some(TraitApplication {
@@ -596,11 +609,6 @@ pub struct Sigs {
     /// (`logic.unreachable.logic`)
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
-    /// `StaticBlock::uninit` (of the lang item `mem.static_block`), which
-    /// is the initializer of a `static mut` and nothing else
-    /// (`static.mut.block`)
-    #[serde(skip)]
-    pub(crate) static_uninit: Option<FnId>,
     pub adts: crate::record::ItemTable<AdtSig>,
     pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
     pub traits: crate::record::ItemTable<TraitSig>,
@@ -2344,6 +2352,69 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         out
     }
 
+    /// Resolve the transitive supertraits of a short associated path,
+    /// preserving distinct applications of the same interface.
+    fn inherited_applications(&mut self, applications: &mut Vec<TraitApplication>) -> bool {
+        let mut next = 0;
+        while next < applications.len() {
+            if applications.len() > crate::queries::CLOSURE_LIMIT {
+                return false;
+            }
+            let app = &applications[next];
+            next += 1;
+            let item = self.reader.item(app.interface);
+            let Some(bounds) = self.reader.node(item.file, item.node).child(K::Bounds) else {
+                continue;
+            };
+            let nodes: Vec<_> = bounds
+                .children()
+                .filter(|b| b.kind() == K::Bound)
+                .map(|b| b.index())
+                .collect();
+            let mut params = vec![self_generic()];
+            params.extend(generics_of(self.reader, app.interface));
+            let args: Vec<_> = std::iter::once(app.receiver)
+                .chain(app.arguments.iter().copied())
+                .collect();
+            if args.len() != params.len() {
+                continue;
+            }
+            let receiver = self.mk(Kind::Param(0));
+            let mut inner = Lower {
+                heads: self.heads,
+                reader: self.reader,
+                target: self.target,
+                interner: &mut *self.interner,
+                file: item.file,
+                generics: &params,
+                scoped_indices: None,
+                value_params: Vec::new(),
+                body_locals: false,
+                field_params: Vec::new(),
+                components: Vec::new(),
+                self_ty: Some(receiver),
+                diags: &mut Vec::new(),
+                aliases: self.aliases,
+                expanding: self.expanding.clone(),
+                binders: Vec::new(),
+                extra_bounds: &[],
+                own_indices: Vec::new(),
+                keep_own_indices: false,
+                trait_context: None,
+                short_queries: self.short_queries.clone(),
+                filled: None,
+                equalities: Vec::new(),
+            };
+            for parent in inner.requirements(receiver, &nodes) {
+                let inherited = parent.instantiate(self.interner, &args);
+                if !applications.contains(&inherited) {
+                    applications.push(inherited);
+                }
+            }
+        }
+        true
+    }
+
     fn short_associated(&mut self, path: Node<'r>) -> Ty {
         if self.short_queries.contains(&(self.file, path.index())) {
             return self.unknown();
@@ -2485,6 +2556,13 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 receiver,
                 arguments: vec![],
             }));
+        }
+        // Signature shards can precede the merged trait table. Read the
+        // same supertrait headers in their declaring scope, then substitute
+        // the actual receiver and arguments before selecting a projection.
+        if !concrete_receiver && !self.inherited_applications(&mut applications) {
+            self.short_queries.pop();
+            return self.unknown();
         }
         let mut candidates = vec![];
         for app in applications {
@@ -3778,7 +3856,13 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             && imp.file.0 >= done
         {
             let all = imp.generics.len();
-            explicit_supers(&sigs.interner, &sigs.traits, model, all, &mut imp.bounds);
+            explicit_supers(
+                &mut sigs.interner,
+                &sigs.traits,
+                model,
+                all,
+                &mut imp.bounds,
+            );
         }
     }
     for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
@@ -3789,7 +3873,13 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         } else {
             continue;
         };
-        explicit_supers(&sigs.interner, &sigs.traits, model, explicit, &mut f.bounds);
+        explicit_supers(
+            &mut sigs.interner,
+            &sigs.traits,
+            model,
+            explicit,
+            &mut f.bounds,
+        );
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
@@ -3797,24 +3887,14 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
-    sigs.static_uninit = resolved
-        .world
-        .lang_item("mem.static_block")
-        .and_then(|block| sigs.adt_methods.get(&block)?.get("uninit")?.first())
-        .map(|&(_, (uninit, _))| uninit);
     sigs
 }
 
-/// A logical signature names a run-time type parameter only through its
-/// model (`types.logical.model`): a by-value parameter or result whose
-/// type is the parameter itself, or a logical type built from it, needs
-/// the parameter to be `Logical`. A borrowed parameter is a place, read
-/// through its model or snapshot where it is used (`logic.capture`).
 /// `bounds` with, after each bound on one of the first `upto` parameters,
-/// the simple supertraits of its trait at that parameter, transitively,
-/// each once.
+/// the supertraits of its trait at that parameter and the bound's
+/// arguments, transitively, each once.
 fn explicit_supers(
-    interner: &crate::ty::Interner,
+    interner: &mut crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
     upto: usize,
@@ -3831,17 +3911,17 @@ fn explicit_supers(
         let Some(tr) = traits.get(&b.interface) else {
             continue;
         };
+        // the trait's own parameters: `Self`, then its arguments
+        let args: Vec<Ty> = std::iter::once(receiver)
+            .chain(b.arguments.iter().copied())
+            .collect();
         for parent in &tr.bounds {
-            if !parent.arguments.is_empty()
-                || !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
+            if !matches!(interner.global_kind(parent.receiver), Kind::Param(0))
                 || Some(parent.interface) == model
             {
                 continue;
             }
-            let bound = TraitApplication {
-                receiver,
-                ..parent.clone()
-            };
+            let bound = parent.instantiate(interner, &args);
             if !bounds.contains(&bound) {
                 bounds.insert(i, bound);
             }
@@ -3849,6 +3929,11 @@ fn explicit_supers(
     }
 }
 
+/// A logical signature names a run-time type parameter only through its
+/// model (`types.logical.model`): a by-value parameter or result whose
+/// type is the parameter itself, or a logical type built from it, needs
+/// the parameter to be `Logical`. A borrowed parameter is a place, read
+/// through its model or snapshot where it is used (`logic.capture`).
 fn runtime_parameters_in_logic(sigs: &mut Sigs, done: u32) {
     let mut found = Vec::new();
     for f in sigs.fns.iter().filter(|f| f.file.0 >= done && f.logic) {
@@ -4991,10 +5076,18 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
         let primitive = matches!(head, Kind::Std(..))
             || matches!(
                 head,
-                Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
+                Kind::Int(_)
+                    | Kind::Nat
+                    | Kind::LogicInt
+                    | Kind::Bool
+                    | Kind::Char
+                    | Kind::Float(_)
+                    | Kind::Str
+                    | Kind::Never
             )
             || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
-        if primitive || matches!(head, Kind::Adt(..)) {
+        let sequence = imp.interface.is_none() && matches!(head, Kind::Array(..) | Kind::Slice(_));
+        if primitive || sequence || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);
             let declaration = imp.interface.as_ref().and_then(|(def, _)| match def {
                 Def::Item(id) if imp.interface_args.is_some() => out.traits.get(id),
@@ -5014,7 +5107,7 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                         .push((implementation, (f, owner)));
                 } else {
                     out.primitive_methods
-                        .entry(head)
+                        .entry(head.method_key())
                         .or_default()
                         .entry(name)
                         .or_default()
@@ -5405,6 +5498,12 @@ fn function(
             }
         }
     }
+    // Result projections can also inherit from a where predicate.
+    // Lower the predicates once all value parameters are in scope.
+    let bounds = lower.bounds(n);
+    if n.child(K::WhereClause).is_some() {
+        lower.extra_bounds = &bounds;
+    }
     let (ret, ret_mode, ret_places, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -5521,7 +5620,7 @@ fn function(
             }
         }
     }
-    let mut bounds = lower.bounds(n);
+    let mut bounds = bounds.clone();
     let mut equalities = std::mem::take(&mut lower.equalities);
     // Use a directly fixed input consistently in both a bound and its
     // binding keys. For S: Source<Value = A>, F: Op<S::Value, Output = B>,

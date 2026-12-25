@@ -264,6 +264,9 @@ fn made(
     let mut st = c::new_store();
     let (program, env) =
         proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
+    }
     Ok((st, program, env))
 }
 

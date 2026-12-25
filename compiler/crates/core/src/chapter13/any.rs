@@ -636,7 +636,24 @@ fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec<&'t Ty>) {
     }
 }
 
+impl super::Bound {
+    /// The types the bound mentions (`Bound.tys`).
+    pub(super) fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.args.iter().chain(self.bindings.iter().map(|b| &b.1))
+    }
+}
+
 impl FnSig {
+    /// The types a call replaces the generic parameters in: those of the
+    /// parameters' bounds, then [`Self::signature_types`].
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.type_params
+            .iter()
+            .flat_map(|q| &q.bounds)
+            .flat_map(super::Bound::types)
+            .chain(self.signature_types())
+    }
+
     /// Parameter types followed by the owned result or each place result.
     pub fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {
@@ -652,10 +669,9 @@ impl FnSig {
 }
 
 /// The program with the kernel's constant for each trait value type it
-/// writes (`core.any.kernel`), one per skeleton, and for each static block
-/// (`Program.prepareTypes`). A skeleton does not change under substitution,
-/// so the types a program writes give every constant its checking needs. A
-/// program that writes neither is itself.
+/// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
+/// substitution, so the types a program writes give every constant its
+/// checking needs. A program that writes no trait value type is itself.
 pub(super) fn prepare_types<'p>(
     functions: &super::functions::Functions,
     st: &mut Store,
@@ -706,11 +722,7 @@ pub(super) fn prepare_types<'p>(
         }
     }
     nodes.retain(|t| matches!(t, Ty::Any { .. }));
-    let blocks: Vec<Definition> = (p.statics.iter())
-        .filter(|d| d.init.is_none())
-        .flat_map(|d| super::kernel::block_definitions(p, d))
-        .collect();
-    if nodes.is_empty() && blocks.is_empty() {
+    if nodes.is_empty() {
         return Ok(Cow::Borrowed(p));
     }
     let k = Kernel::new(st, p);
@@ -727,7 +739,6 @@ pub(super) fn prepare_types<'p>(
     }
     let mut p = p.clone();
     p.definitions.extend(defs);
-    p.definitions.extend(blocks);
     Ok(Cow::Owned(p))
 }
 

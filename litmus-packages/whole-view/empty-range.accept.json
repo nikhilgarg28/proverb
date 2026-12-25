@@ -1,0 +1,12 @@
+{
+  "question": "Is an empty range at the end of an array apart from a whole view of it?",
+  "spec": [
+    "core.check.apart"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(s: &mut [u32], t: &mut [u32]) {}\n\nfn go() {\n    let mut a = [7u32, 1u32, 2u32];\n    both(&mut a[..], &mut a[3..3]);\n}\n"
+  }
+}

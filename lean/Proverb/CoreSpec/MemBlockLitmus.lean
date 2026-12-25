@@ -20,8 +20,7 @@ namespace Proverb.CoreSpec.Kernel.MemBlockLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 open Proverb.CoreSpec.Kernel.MemRunLitmus (unit memSig let_ op p_)
 open Proverb.CoreSpec.Kernel.GenericRunLitmus (int call T)
-open Proverb.CoreSpec.Kernel.StaticBlockLitmus (held)
-open Proverb.CoreSpec.Kernel.ConstParamLitmus (constParam lit N A bytes lenN)
+open Proverb.CoreSpec.Kernel.ConstParamLitmus (held constParam lit N A bytes lenN)
 
 def block (n a : Ty) : Ty := .named "MemBlock" [n, a] [] []
 def blockDecl : StructDecl :=
@@ -83,7 +82,7 @@ def within : KernelLitmus.Sig × Option S :=
       leave "a" (.field (loc "w") "block") 64 64 <| ret 7)
 
 def case_ (name : String) (body : S) (expect : String := "ok") (enter := enterSig) (leave := leaveSig) : TraitCase :=
-  { name, body, expect, structs := [blockDecl, besideDecl, { lineDecl with plain := true }, StaticBlockLitmus.heldDecl], enums := [slotDecl true]
+  { name, body, expect, structs := [blockDecl, besideDecl, { lineDecl with plain := true }, ConstParamLitmus.heldDecl], enums := [slotDecl true]
     sig := { params := [], ret := .owned u8 }
     fns := [("pair_get", pairGetSig), ("enter", enter), ("leave", leave), ("within", within.1),
       ("load", memSig .load), ("store", memSig .store), ("ptr_cast", memSig .ptrCast)]

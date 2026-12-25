@@ -1,0 +1,19 @@
+{
+  "question": "On x86-64, may an ordinary function ask its caller for an aligned buffer, which a load then needs?",
+  "spec": [
+    "asm.mem.address",
+    "builtin.syntax",
+    "syntax.expr.builtin",
+    "asm.operand.form"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{movq, pxor, zero_xmm};\nuse std::mem::aligned;\nfn low(xs: &[u8]) -> u64\n    needs(@(xs.len() === 16), h: @aligned(xs.ptr(), 16))\n{\n    let at: @unfold!(aligned(xs.ptr(), 16)) = h;\n    asm x86_64 [rdi = xs.ptr()] {\n        zero_xmm(&mut xmm0);\n        pxor(&mut xmm0, rdi.mem(&xs[0..16]));\n        movq(&mut rax, xmm0);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

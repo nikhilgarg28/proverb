@@ -3,7 +3,7 @@
   "paths": [
     "arrow_field_argument::P"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 1,
   "tys": [],
@@ -35,7 +35,7 @@
     "arrow_field_argument::S",
     "arrow_field_argument::P"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 55,
   "tys": [
@@ -83,7 +83,7 @@
     "arrow_field_argument::k",
     "arrow_field_argument::P"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 23,
   "tys": [
@@ -170,7 +170,7 @@
     "arrow_field_argument::P",
     "arrow_field_argument::k"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 83,
   "tys": [
@@ -318,7 +318,7 @@
     "arrow_field_argument::P",
     "arrow_field_argument::k"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 142,
   "tys": [
@@ -473,7 +473,7 @@
   "paths": [
     "arrow_field_argument::main"
   ],
-  "file": 52,
+  "file": 59,
   "module": "arrow_field_argument",
   "node": 210,
   "tys": [

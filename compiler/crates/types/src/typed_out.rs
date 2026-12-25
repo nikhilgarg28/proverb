@@ -4124,6 +4124,13 @@ impl<'a> Emit<'a> {
         })
     }
 
+    fn element_base(&self, n: Node<'_>) -> Option<Node<'a>> {
+        let &(crate::BuiltinOp::Element, receiver) = self.body.builtins.get(&n.index())? else {
+            return None;
+        };
+        Some(self.node(receiver))
+    }
+
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
         match n.kind() {
@@ -4136,6 +4143,7 @@ impl<'a> Emit<'a> {
                     || matches!(self.variant_def(n), Some(Def::Item(id))
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
+            K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
             K::FieldExpr | K::IndexExpr => n
                 .children()
                 .find(|c| !c.is_token())
@@ -4158,7 +4166,7 @@ impl<'a> Emit<'a> {
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.accessor_call(c));
         }
-        matches!(n.kind(), K::CallExpr | K::MethodCall)
+        matches!(n.kind(), K::CallExpr | K::MethodCall | K::IndexExpr)
             && self
                 .body
                 .calls
@@ -4361,6 +4369,12 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if n.kind() == K::ClosureExpr && self.is_proof(n) {
+            let was = std::mem::replace(&mut self.logic, true);
+            let e = self.term(n);
+            self.logic = was;
+            return e;
+        }
         if matches!(n.kind(), K::FieldExpr | K::PathExpr)
             && self
                 .body
@@ -4511,22 +4525,11 @@ impl<'a> Emit<'a> {
                 };
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
+                } else if self.projects_element(n) {
+                    let (_, callee) = self.callee(n)?;
+                    self.element_place(n, base, index, Some(callee))?
                 } else {
-                    let base_ty = self.body.exprs.get(&base.index()).copied();
-                    if !base_ty.is_some_and(|t| {
-                        matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))
-                    }) {
-                        return unsupported(n, "an index of a value that is not an array or slice");
-                    }
-                    if !self.place_expr(base) {
-                        return unsupported(n, "an index of a value that is not a place");
-                    }
-                    t::ExprKind::Index {
-                        base: Box::new(self.expr(base)?),
-                        index: Box::new(self.value(index)?),
-                        via: None,
-                        proof: None,
-                    }
+                    self.operator_member_call(n, &[base, index])?
                 }
             }
             K::MatchExpr => self.match_expr(n)?,
@@ -4677,6 +4680,30 @@ impl<'a> Emit<'a> {
                 Some(lit) => t::ExprKind::Lit(lit?),
                 None => self.prefix(n)?,
             },
+            K::MethodCall if let Some(base) = self.element_base(n) => {
+                let indices = n
+                    .child(K::Args)
+                    .map(crate::check::exprs)
+                    .unwrap_or_default();
+                let [index] = indices.as_slice() else {
+                    return unsupported(n, "an index with a missing part");
+                };
+                self.element_place(n, base, *index, None)?
+            }
+            K::MethodCall
+                if matches!(
+                    self.body.builtins.get(&n.index()),
+                    Some((
+                        crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize,
+                        _
+                    ))
+                ) =>
+            {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
             K::MethodCall
@@ -4889,9 +4916,7 @@ impl<'a> Emit<'a> {
         | t::ExprKind::CompoundAssign { proof, .. }
         | t::ExprKind::Cast { proof, .. }
         | t::ExprKind::IndexRange { proof, .. }
-        | t::ExprKind::Index {
-            proof, via: None, ..
-        }) = &mut target.kind
+        | t::ExprKind::Index { proof, .. }) = &mut target.kind
         else {
             return unsupported(n, "a proof given with `by` to this operation");
         };
@@ -5733,6 +5758,10 @@ impl<'a> Emit<'a> {
         let Some(v) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "`#` with no value");
         };
+        // Evidence wraps the yielded place without reading it by value.
+        if self.yields.contains(&n.index()) {
+            yielded(v, true, &mut self.yields);
+        }
         let value = self.value(v)?;
         let ty = value.ty;
         Ok(self.node_expr(
@@ -6903,6 +6932,13 @@ impl<'a> Emit<'a> {
             let Some(&ty) = self.body.exprs.get(&place.index()) else {
                 return unsupported(place, "a place the compiler could not type");
             };
+            if matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt) {
+                let value = self.logic_compound(n, binary, place, *rhs)?;
+                return Ok(t::ExprKind::Assign {
+                    place: target,
+                    value: Box::new(value),
+                });
+            }
             let op = self.primitive_operator(n, binary, ty)?;
             return Ok(t::ExprKind::CompoundAssign {
                 place: target,
@@ -6915,6 +6951,47 @@ impl<'a> Emit<'a> {
             place: target,
             value: rhs,
         })
+    }
+
+    /// The number of the logic that `n`, which is `place op= rhs`, assigns:
+    /// `place op rhs`.
+    fn logic_compound(
+        &mut self,
+        n: Node<'a>,
+        op: &str,
+        place: Node<'a>,
+        rhs: t::Expr,
+    ) -> R<t::Expr> {
+        let op = match op {
+            "+" => t::LogicOp::Add,
+            "-" => t::LogicOp::Sub,
+            "*" => t::LogicOp::Mul,
+            _ => return unsupported(n, "this operator on a number of the logic"),
+        };
+        let place = self.term(place)?;
+        let of_nats = self.tys[place.ty.0 as usize] == t::Ty::Nat;
+        // the difference of two `Nat`s is an `Int`
+        let difference = of_nats && op == t::LogicOp::Sub;
+        let value = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: if difference {
+                self.intern(t::Ty::IntLogic)
+            } else {
+                place.ty
+            },
+            role: t::Role::Term,
+            kind: t::ExprKind::LogicOp {
+                op,
+                args: vec![place, rhs],
+            },
+        };
+        if !difference {
+            return Ok(value);
+        }
+        if self.resolved.world.lang_item("int.to_nat").is_none() {
+            return unsupported(n, "a difference as a `Nat` without std's `to_nat`");
+        }
+        Ok(self.convert_to_nat(n, value))
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -7065,6 +7142,69 @@ impl<'a> Emit<'a> {
             callee,
             args,
             needs,
+        })
+    }
+
+    /// Specialize only a selected sequence implementation with unit
+    /// permission. IndexMut inherits Needs from the matching Index head.
+    /// Abstract witnesses and permission-bearing calls keep the ordinary
+    /// call path. Elaboration separately verifies the selected body.
+    fn projects_element(&self, n: Node<'a>) -> bool {
+        let Some(CallImpl::Impl { id, .. }) = self
+            .body
+            .calls
+            .get(&n.index())
+            .and_then(|call| call.impls.as_deref()?.first())
+        else {
+            return false;
+        };
+        let imp = &self.sigs.impls[id.0 as usize];
+        if !matches!(
+            self.view.kind(imp.self_ty),
+            Kind::Array(..) | Kind::Slice(_)
+        ) {
+            return false;
+        }
+        let Some(heads) = self
+            .resolved
+            .world
+            .std_item("ops", "Index")
+            .and_then(|tr| self.sigs.impls_of_trait.get(&tr))
+        else {
+            return false;
+        };
+        let mut matching = heads
+            .iter()
+            .map(|i| &self.sigs.impls[i.0 as usize])
+            .filter(|other| {
+                other.self_ty == imp.self_ty && other.interface_args == imp.interface_args
+            });
+        let (Some(shared), None) = (matching.next(), matching.next()) else {
+            return false;
+        };
+        shared.associated_value("Needs").is_some_and(|ty|
+            matches!(self.view.kind(ty), Kind::Tuple(parts) if self.view.list(parts).is_empty()))
+    }
+
+    fn element_place(
+        &mut self,
+        n: Node<'a>,
+        base: Node<'a>,
+        index: Node<'a>,
+        via: Option<t::Callee>,
+    ) -> R<t::ExprKind> {
+        let base_ty = self.body.exprs.get(&base.index()).copied();
+        if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
+            return unsupported(n, "an index of a value that is not an array or slice");
+        }
+        if !self.place_expr(base) {
+            return unsupported(n, "an index of a value that is not a place");
+        }
+        Ok(t::ExprKind::Index {
+            base: Box::new(self.expr(base)?),
+            index: Box::new(self.value(index)?),
+            via,
+            proof: None,
         })
     }
 
@@ -7394,7 +7534,7 @@ fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
     };
     let mut start = None;
     let mut end = None;
-    for part in range.children().filter(|c| is_expr(c.kind())) {
+    for part in range.children().filter(|c| !c.is_token()) {
         if part.span().start < dots.span().start {
             start = Some(part);
         } else {
@@ -7829,13 +7969,9 @@ fn emit_static(
     let item = resolved.world.item(id);
     let reader = crate::items::Reader::new(resolved);
     let decl = reader.node(item.file, item.node);
-    // the initializer of a static block says no value (`static.mut.block`)
-    let block = matches!(crate::ty::Store::kind(&sigs.interner, sigs.values[&id]), Kind::Adt(ty, _)
-        if resolved.world.is_lang(ty, "mem.static_block"));
-    let value = crate::check::literal_initializer(&reader, id);
-    if value.is_none() && !block {
+    let Some(value) = crate::check::literal_initializer(&reader, id) else {
         return unsupported(decl, "this static initializer");
-    }
+    };
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
     let path = e.path(item_path(resolved, sigs, id));
@@ -7851,7 +7987,7 @@ fn emit_static(
         .skip_while(|n| n.kind() != K::Eq)
         .find(|n| !n.is_token())
         .unwrap_or(decl);
-    let init = value.map(|value| e.node_expr(at, ty, t::ExprKind::Lit(literal(value))));
+    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
     Ok(e.finish(
         path,
         item.file,

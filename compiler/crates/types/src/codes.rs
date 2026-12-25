@@ -44,6 +44,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// a `static` assigned or borrowed by `&mut` (`static.read`)
+pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -115,9 +117,6 @@ pub const INVALID_AMBIENT: Code = Code(282);
 /// gives or changes another module's permission, or takes a block without
 /// naming its allocator
 pub const FOREIGN_PERMISSION: Code = Code(290);
-/// a static block outside a `static mut`, or of a size or an alignment no
-/// block has (`static.mut.block`)
-pub const STATIC_BLOCK: Code = Code(291);
 pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
 pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
@@ -170,6 +169,7 @@ pub const ALL: &[Code] = &[
     NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    STATIC_WRITTEN,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
@@ -207,7 +207,6 @@ pub const ALL: &[Code] = &[
     INVALID_AMBIENT,
     TRY_CARRIER,
     FOREIGN_PERMISSION,
-    STATIC_BLOCK,
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,

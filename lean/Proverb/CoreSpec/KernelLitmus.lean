@@ -526,6 +526,50 @@ def siblingEvidenceCases : List TraitCase :=
     case_ "a bounded component whose evidence is at another index" (v "k") (tup (.nat 3)) "1"
       "core.syntax.places" ]
 
+/-- Evidence for an implementation of arrays (`core.check.evidence`):
+`impl<T: Flag, const N: usize> Flag for [T; N] { type Out = [T; N]; .. }`.
+Evidence gives the length as the const argument it is; its head, and what
+it defines, are at that length. -/
+def arrayEvidenceCases : List TraitCase :=
+  let own : Ty := .array (.param "T") (.param "N")
+  let params : List TyParam := [{ name := "T", bounds := ["Flag"] }, { name := "N", const := true }]
+  let flagArray : Impl :=
+    { name := "flag_array", typeParams := params
+      ty := own, trait := "Flag", witness := star, assocTys := [("Out", own)], members := [("get", "array_get")] }
+  let arrayGet : Sig := { typeParams := params, params := [("x", .shr, own)], ret := .owned .bool }
+  let ev (T : Ty) (n : Len) (e : Ev := flagEv pair) : Ev := .impl "flag_array" [T, .const n] [] [e]
+  let base (sig : Sig) (body : S) (name expect : String) : TraitCase :=
+    { name, impls := [flagImpl, flagArray], sig, body, expect
+      fns := [("pair_get", pairGetSig), ("array_get", arrayGet)]
+      bodies := [("pair_get", pairGetBody), ("array_get", retBool true)] }
+  let call (T : Ty) (e : Ev) (consts : List String := []) :=
+    base { typeParams := consts.map fun x => { name := x, const := true }
+           params := [("p", .val, T)], ret := .owned .bool } (getOf T "p" e)
+  let project (T : Ty) (e : Ev) :=
+    base { params := [("p", .val, T)], ret := .owned (.assoc "Flag" "Out" [T] [] [e]) } (.ret (.move (loc "p")) [])
+  let declare (T : Ty) (name : String) : TraitCase :=
+    { call pair (flagEv pair) (name := name) (expect := "ok") with
+        impls := [flagImpl, { flagArray with ty := T }]
+        fns := [("pair_get", pairGetSig), ("array_get", { arrayGet with params := [("x", .shr, T)] })] }
+  let two : Ty := .array pair (.lit 2)
+  let grid : Ty := .array two (.lit 3)
+  let open_ (x : String) : Ty := .array pair (.param x)
+  [ call two (ev pair (.lit 2)) (name := "an array's evidence at its length") (expect := "ok"),
+    call two (ev pair (.lit 3)) (name := "an array's evidence at another length") (expect := "core.check.evidence"),
+    call grid (ev two (.lit 3) (ev pair (.lit 2))) (name := "the evidence of an array of arrays") (expect := "ok"),
+    call grid (ev two (.lit 3) (ev pair (.lit 3))) (name := "the evidence of an array of arrays at another inner length")
+      (expect := "core.check.evidence"),
+    call (open_ "M") (ev pair (.param "M")) (consts := ["M"])
+      (name := "an array's evidence at the caller's length") (expect := "ok"),
+    -- the implementation's `N` is not the caller's
+    call (open_ "N") (ev pair (.param "M")) (consts := ["N", "M"])
+      (name := "an array's evidence at another length of the caller's") (expect := "core.check.evidence"),
+    project two (ev pair (.lit 2)) (name := "an associated type at an array's length") (expect := "ok"),
+    project grid (ev two (.lit 3) (ev pair (.lit 2))) (name := "an associated type at an array of arrays")
+      (expect := "ok"),
+    declare (.tuple [own, .bool] []) "an implementation whose length stands inside a tuple",
+    declare (.array own (.lit 2)) "an implementation whose length stands inside another array" ]
+
 /-- Logical indices of traits and implementations (`core.check.trait`,
 `gen.impl.coherence`): an implementation is selected by types, its indices
 take the terms its head stands at, and every other index position must
@@ -1624,7 +1668,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -1645,7 +1689,7 @@ def limit (init : Const := .int 5 8 false false) (mutable := false) : StaticDecl
   { name := "LIMIT", ty := u8, init, mutable }
 
 /-- A string literal's static: `str`, initialized with its text. -/
-def hello : StaticDecl := { name := "%str0", ty := .str, init := some (.str "hello") }
+def hello : StaticDecl := { name := "%str0", ty := .str, init := .str "hello" }
 
 /-! ## Joins (`core.check.join`, `values.open.join`) -/
 
@@ -3891,6 +3935,57 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
+/-- An array length is replaced at any depth in a type (`core.syntax.types`).
+`carriers` are types that hold an array:
+`fn relay<const N: usize>(x: C<[bool; N]>) -> C<[bool; N]> { x }` is called
+at each. -/
+def arrayLengthCases : List TraitCase :=
+  let const_ (x : String) : TyParam := { name := x, const := true }
+  let gopt (T : Ty) : Ty := .named "GOpt" [T] [] []
+  let goptDecl : EnumDecl :=
+    { name := "GOpt", typeParams := [{ name := "T" }], plain := true,
+      variants := [("None", []), ("Some", [.param "T"])] }
+  -- each with whether it is copied, not moved
+  let carriers : List (String × (Ty → Ty) × Bool) :=
+    [("an array", id, true), ("an array in an enum", gopt, false), ("an array in a struct", wrapOf, false),
+     ("an array in a tuple", fun T => .tuple [.bool, T], true),
+     ("an array in an array", fun T => .array T (.lit 2), true)]
+  let arr (n : Len) : Ty := .array .bool n
+  -- `main` has const parameters `N` and `M`; `relay` binds its own `N`
+  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len arg : Len)
+      (expect : String) : TraitCase :=
+    let use (x : String) := if copy then .copy (loc x) else .move (loc x)
+    let T := C (arr len)
+    let P := C (arr (.param "N"))
+    { name, structs := [wrapDecl], enums := [goptDecl], expect
+      fns := [("pair_get", pairGetSig),
+              ("relay", { typeParams := [const_ "N"], params := [("x", .val, P)], ret := .owned P })]
+      bodies := [("pair_get", pairGetBody), ("relay", .ret (use "x") [])]
+      sig := { typeParams := [const_ "N", const_ "M"], params := [("o", .val, T)], ret := .owned T }
+      body := .var "r" T (.assign (loc "r")
+        (.call { callee := .fn "relay", types := [.const arg] } [.val (use "o")] [] [] [])
+        (.ret (use "r") [])) }
+  -- `struct Held<const N: usize> { p: (bool, [bool; N]) }` and
+  -- `fn main(x: Held<arg>) -> (bool, [bool; len]) { x.p }`
+  let held (name : String) (arg len : Len) (expect : String) : TraitCase :=
+    let field (n : Len) : Ty := .tuple [.bool, arr n]
+    { name, expect
+      structs := [{ name := "Held", typeParams := [const_ "N"], plain := true, fields := [("p", field (.param "N"))] }]
+      sig := { typeParams := [const_ "N", const_ "M"],
+               params := [("x", .val, .named "Held" [.const arg] [] [])], ret := .owned (field len) }
+      body := .unpack (loc "x") (.ret (.copy (.field (loc "x") "p")) []) }
+  carriers.flatMap (fun (what, C, copy) =>
+    let case_ := case_ C copy
+    [ case_ s!"{what} at a literal" (.lit 2) (.lit 2) "ok",
+      case_ s!"{what} at the caller's parameter" (.param "M") (.param "M") "ok",
+      case_ s!"{what} at another literal" (.lit 2) (.lit 3) "core.check.call",
+      -- the caller's `N` is not the callee's
+      case_ s!"{what} of the caller's own length of the same name" (.param "N") (.param "M") "core.check.call" ]) ++
+  [ held "an array in a field's tuple at a parameter" (.param "M") (.param "M") "ok",
+    held "an array in a field's tuple at another literal" (.lit 2) (.lit 3) "core.check.return",
+    held "an array in a field's tuple keeping the struct's own length" (.param "M") (.param "N")
+      "core.check.return" ]
+
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
 /-- `fn main<T>() -> bool gives(@(fact)) { true # proof }` about the layout
@@ -4129,6 +4224,142 @@ def sliceLengthAt (width : Nat) : TraitCase :=
       (.ret (.copy (loc "r")) [.term (refl (c "Nat") n)]))
     expect := "ok" }
 
+/-- A range that covers an array has the array's contents
+(`core.check.element`, `core.check.call.part`). `take` leaves the elements
+of `s` in `x`, and `main` states what an array lent to it then holds. -/
+def coverCases : List TraitCase :=
+  let E := intTy 32 false
+  let arr (n : Len) : Ty := .array u32 n
+  let three := arr (.lit 3)
+  let listOf (T : Ty) (t : KTm) : KTm :=
+    match T with
+    | .array _ n => seqList E (arrayRange E (lenTm n)) t
+    | _ => seqList E (sliceRange 64 E) t
+  let sl : Ty := .slice u32
+  let same (a b : KTm) : KTy := .ty (eq (listTy E) a b)
+  /- `fn take(x: &mut [u32], s: &[u32]) -> ((); h: @(final x's elements = s's))` -/
+  let take : Sig :=
+    { params := [("x", .mut, sl), ("s", .shr, sl)], ret := .owned (.tuple [])
+      gives := [("h", same (listOf sl (v (finalName "x"))) (listOf sl (v "s")))] }
+  /- `fn take2(p: &mut ([u32], [u32]), s: &[u32])`, which does so with `p.0` -/
+  let take2 : Sig :=
+    { params := [("p", .mut, .tuple [sl, sl]), ("s", .shr, sl)], ret := .owned (.tuple [])
+      gives := [("h", same (listOf sl (.field (v (finalName "p")) "0")) (listOf sl (v "s")))] }
+  let inside (lo hi n : Nat) : KTm :=
+    apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat n),
+      embed (numeralLe lo hi), embed (numeralLe hi n)]
+  let part (p : Place KTm KTy) (lo hi : Nat) (n : Nat := 3) : Place KTm KTy :=
+    .range p (ixc lo) (ixc hi) (inside lo hi n)
+  let fns := [("pair_get", pairGetSig), ("take", take), ("take2", take2)]
+  let call (f : String) (as : List (Arg KTm KTy)) (h : String) (us : List KTm) (rest : S) : S :=
+    .var ("u" ++ h) (.tuple []) (.assign (loc ("u" ++ h)) (.call { callee := .fn f } as [] [h] us) rest)
+  let done (h : KTm) : S := .ret (.const .unit) [.term h]
+  let main (ps : List (String × Mode × Ty)) (a b : KTm) : Sig :=
+    { params := ps, ret := .owned (.tuple []), gives := [("pf", same a b)] }
+  let fin (x : String) := v (finalName x)
+  let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, fns, sig, body, expect }
+  let lent := [("a", Mode.mut, three), ("s", .shr, sl)]
+  let left := main lent (listOf three (fin "a")) (listOf sl (v "s"))
+  let read := [("a", Mode.shr, three), ("b", .mut, sl)]
+  let pair := .tuple [three, .bool]
+  let rows := arr (.lit 3)
+  let grid : Ty := .array rows (.lit 2)
+  let gridE := seqTy E (arrayRange E (.nat 3))
+  let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
+    apps (c "List.get") [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
+  let n : Len := .param "n"
+  let wide := arr n
+  [ case "an array lent whole as a slice holds what the callee left" left
+      (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "an array lent whole, said to keep its old elements"
+      (main lent (listOf three (fin "a")) (listOf three (v "a")))
+      (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "an array of which a range is lent does not hold only what the callee left" left
+      (call "take" [.mut (part (loc "a") 0 2), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "a range that starts past the first element does not cover its array" left
+      (call "take" [.mut (part (loc "a") 1 3), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "a range past the end of its array" left
+      (call "take" [.mut (part (loc "a") 0 4), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.element",
+    case "an array read whole as a slice has its own elements"
+      (main read (listOf sl (fin "b")) (listOf three (v "a")))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 3)] "h" [] (done (v "h"))) "ok",
+    case "a range of an array read as a slice has not all its elements"
+      (main read (listOf sl (fin "b")) (listOf three (v "a")))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "core.check.join",
+    case "a range of an array read as a slice has the elements of that range"
+      (main read (listOf sl (fin "b"))
+        (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
+    -- `new` holds and `old` does not: were the array not covered, the
+    -- message would name `new`, and the compiler's checker is compared on
+    -- the message
+    case "an array of a const length lent whole, said to keep its old elements"
+      { typeParams := [{ name := "n", const := true }], params := [("a", .mut, wide), ("s", .shr, sl)]
+        ret := .owned (.tuple [])
+        gives := [("new", same (listOf wide (fin "a")) (listOf sl (v "s"))),
+          ("old", same (listOf wide (fin "a")) (listOf wide (v "a")))] }
+      (call "take" [.mut (.range (loc "a") (.const (.int 0 64 false true)) (.param "n")
+          (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
+            apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
+        .shr (loc "s")] "h" [] (.ret (.const .unit) [.term (v "h"), .term (v "h")])) "core.check.join",
+    case "a range up to a value only proved to be the length does not cover the array"
+      { params := [("a", .mut, three), ("k", .val, .int 64 false false), ("s", .shr, sl)]
+        needs := [{ name := "e", ty := .ty (andProp (natLe (.nat 0) (intModel 64 false "k"))
+            (natLe (intModel 64 false "k") (.nat 3))) },
+          { name := "q", ty := .ty (eq (c "Nat") (intModel 64 false "k") (.nat 3)) }]
+        ret := .owned (.tuple [])
+        gives := [("pf", same (listOf three (fin "a")) (listOf sl (v "s")))] }
+      (call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "k")) (v "e")), .shr (loc "s")] "h" []
+        (done (v "h"))) "core.check.join",
+    case "an array in a tuple lent whole as a slice"
+      (main [("a", .mut, pair), ("s", .shr, sl)] (listOf three (.field (fin "a") "0")) (listOf sl (v "s")))
+      (call "take" [.mut (part (.field (loc "a") "0") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "an array lent whole through a hold of it" left
+      (.hold "x" true (loc "a") [] (call "take" [.mut (part (loc "x") 0 3), .shr (loc "s")] "h" []
+        (.release "x" [] (done (v "h"))))) "ok",
+    case "an array used while a range of the whole of it is lent" left
+      (call "take" [.mut (part (loc "a") 0 3), .shr (part (loc "a") 0 3)] "h" [] (done (v "h")))
+      "core.check.apart",
+    case "one array of an array lent whole as a slice, not another"
+      (main [("a", .mut, grid), ("s", .shr, sl)]
+        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt") [gridE,
+          seqList gridE (arrayRange gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
+          seqProof gridE (arrayRange gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
+      (call "take" [.mut (part (.elem (loc "a") (ixc 0) (embed (numeralLe 1 2))) 0 3), .shr (loc "s")]
+        "h" [] (done (v "h"))) "core.check.join",
+    case "an array lent whole in a tuple of places"
+      (main [("a", .mut, three), ("b", .mut, sl), ("s", .shr, sl)]
+        (listOf three (fin "a")) (listOf sl (v "s")))
+      (call "take2" [.muts [part (loc "a") 0 3, loc "b"], .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "the other place of a tuple of places does not hold it"
+      (main [("a", .mut, three), ("b", .mut, sl), ("s", .shr, sl)]
+        (listOf sl (fin "b")) (listOf sl (v "s")))
+      (call "take2" [.muts [part (loc "a") 0 3, loc "b"], .shr (loc "s")] "h" [] (done (v "h")))
+      "core.check.join" ]
+
+/-- What an accessor yields when its place is held as a descriptor, the
+address of its data and a length: a slice, text, or a struct around a slice.
+`caller` holds the place that `back` yields and reads its length. -/
+def descriptorCases : List TraitCase :=
+  let case (name : String) (t : Ty) (ex : Bool) (p : Place KTm KTy → Place KTm KTy) : TraitCase :=
+    let mode : Mode := if ex then .mut else .shr
+    let lend : Arg KTm KTy := if ex then .mut (loc "x") else .shr (loc "x")
+    { name, structs := [wrapDecl]
+      fns := [("pair_get", pairGetSig),
+        ("back", { params := [("x", mode, t)], ret := .places [(ex, t)] })]
+      bodies := [("pair_get", pairGetBody), ("back", .retPlaces [loc "x"] [])]
+      sig := { params := [("x", mode, t)], ret := .owned usz }
+      body := .var "r" usz (.holdCall "y" { callee := .fn "back" } [lend] [] [] []
+        (.assign (loc "r") (.len (p (loc "y"))) (.release "y" [] (.ret (.copy (loc "r")) []))))
+      expect := "ok" }
+  [ case "an accessor yields a slice" (.slice u32) false id,
+    case "an accessor yields a slice exclusively" (.slice u32) true id,
+    case "an accessor yields text" .str false id,
+    case "an accessor yields a struct around a slice" (wrapOf (.slice u32)) false (.field · "v"),
+    case "an accessor yields a struct around a slice exclusively" (wrapOf (.slice u32)) true
+      (.field · "v") ]
+
 /-- The contents of slices, ranges and array values (`core.check.len`,
 `core.check.element`): lists of the prelude, which the kernel computes
 where they are built of constants. -/
@@ -4152,7 +4383,7 @@ def seqCases : List TraitCase :=
     { name, sig, body, expect }
   let textLength (want : Nat) (expect : String) : TraitCase :=
     { name := s!"UTF8 text length claimed to be {want}"
-      statics := [{ name := "%text", ty := .str, init := some (.str "é🙂") }]
+      statics := [{ name := "%text", ty := .str, init := .str "é🙂" }]
       sig := { ret := .owned usz
                gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
@@ -4175,7 +4406,8 @@ def seqCases : List TraitCase :=
    { name := "an element written through by a call", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 1 (v "h"))), expect := "ok" },
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
-     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }]
+     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }] ++ coverCases ++
+  descriptorCases
 
 /-- `fn f(a: &mut [Opt; 2], i: u64, j: u64; hi: @(i < 2), hj: @(j < 2)) -> bool` -/
 def twoIndexSig : Sig :=
@@ -4580,6 +4812,7 @@ def programs (base : Program) : List (String × Program) :=
   depTupleCases.map (fun t => (s!"dependent tuples, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
+  arrayLengthCases.map (fun t => (s!"array lengths, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++

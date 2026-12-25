@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 1,
   "tys": [
@@ -60,7 +60,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 32,
   "tys": [
@@ -109,7 +109,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 52,
   "tys": [
@@ -508,7 +508,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 162,
   "tys": [
@@ -730,7 +730,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 238,
   "tys": [
@@ -1093,9 +1093,13 @@
 {
   "path": 0,
   "paths": [
-    "matching::first"
+    "matching::first",
+    "std::ops::Index::index",
+    "std::ops::Proved",
+    "std::slice::impl#f82220ec3c7751a146cbd713965b22c1c06503eac9b6f8c3f67eb96dd824ea6e",
+    "std::ops::impl#edcab743bc2f06d16f2f5c78fb989d3587c0bd9c8dcd029b89d0684542646141"
   ],
-  "file": 52,
+  "file": 59,
   "module": "matching",
   "node": 345,
   "tys": [
@@ -1112,6 +1116,18 @@
     },
     {
       "int": "usize"
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "const": {
+        "lit": 3
+      }
     }
   ],
   "terms": [],
@@ -1187,7 +1203,34 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 1,
+                              "types": [
+                                1,
+                                2,
+                                3
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 3,
+                                    "args": [
+                                      0,
+                                      4
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }
@@ -1225,7 +1268,34 @@
                                 }
                               }
                             },
-                            "via": null
+                            "via": {
+                              "item": 1,
+                              "types": [
+                                1,
+                                2,
+                                3
+                              ],
+                              "logical": [],
+                              "impls": [
+                                {
+                                  "impl": {
+                                    "path": 3,
+                                    "args": [
+                                      0,
+                                      4
+                                    ],
+                                    "impls": []
+                                  }
+                                },
+                                {
+                                  "impl": {
+                                    "path": 4,
+                                    "args": [],
+                                    "impls": []
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       }

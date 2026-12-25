@@ -3112,7 +3112,7 @@ impl<'w> R<'w> {
                 })
             {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
-            } else if (self.in_header || in_std) && has_body {
+            } else if self.in_header && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
             } else if !note
                 .child(Kind::Str)

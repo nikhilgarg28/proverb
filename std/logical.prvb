@@ -47,4 +47,201 @@ pub use foundation::logical::{
     trans,
     congr,
     subst,
+    refute,
+    renumber,
+    length,
+    read_at,
+    modify,
+    snapshots,
+    index_cases,
+    modified_length,
+    restore_at,
+    written,
+    kept,
+    project,
+    project_length,
+    project_read,
+    take_list,
+    drop_list,
+    take_length,
+    drop_length,
+    project_view,
+    view_length,
+    drop_zero,
+    take_index,
+    drop_next,
+    drop_index,
+    join_at,
+    take_whole,
+    join_at_split,
 };
+
+// Total order up to logical equivalence (gen.std.logical).
+#[attr(Lang { item: "logic.total_order" })]
+pub trait TotalOrder: Equiv {
+    logic fn le(a: Self, b: Self) -> Prop;
+
+    logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
+
+    logic fn le_refl(a: Self) -> @(Self::le(a, a));
+
+    logic fn le_total(a: Self, b: Self) -> @(Self::le(a, b) || Self::le(b, a));
+
+    logic fn le_trans(a: Self, b: Self, c: Self, ab: @(Self::le(a, b)), bc: @(Self::le(b, c))) -> @(
+        Self::le(a, c)
+    );
+
+    logic fn le_antisym(a: Self, b: Self, ab: @(Self::le(a, b)), ba: @(Self::le(b, a))) -> @(
+        a == b
+    );
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(Self::le(a, b) && Self::le(b, a));
+}
+
+impl TotalOrder for Nat {
+    logic fn le(a: Nat, b: Nat) -> Prop {
+        a <= b
+    }
+
+    logic fn le_decidable(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || !<Nat as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_refl(a: Nat) -> @(<Nat as TotalOrder>::le(a, a)) {
+        rewrite <Nat as TotalOrder>::le(a, a) => unfold!(<Nat as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Nat, b: Nat) -> @(
+        <Nat as TotalOrder>::le(a, b) || <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_trans(
+        a: Nat,
+        b: Nat,
+        c: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        bc: @(<Nat as TotalOrder>::le(b, c)),
+    ) -> @(<Nat as TotalOrder>::le(a, c)) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, c) => unfold!(<Nat as TotalOrder>::le(b, c));
+        rewrite <Nat as TotalOrder>::le(a, c) => unfold!(<Nat as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Nat,
+        b: Nat,
+        ab: @(<Nat as TotalOrder>::le(a, b)),
+        ba: @(<Nat as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Nat, b: Nat, eq: @(a == b)) -> @(
+        <Nat as TotalOrder>::le(a, b) && <Nat as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        rewrite <Nat as TotalOrder>::le(b, a) => unfold!(<Nat as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+impl TotalOrder for Int {
+    logic fn le(a: Int, b: Int) -> Prop {
+        a <= b
+    }
+
+    logic fn le_decidable(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || !<Int as TotalOrder>::le(a, b)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_refl(a: Int) -> @(<Int as TotalOrder>::le(a, a)) {
+        rewrite <Int as TotalOrder>::le(a, a) => unfold!(<Int as TotalOrder>::le(a, a));
+        _
+    }
+
+    logic fn le_total(a: Int, b: Int) -> @(
+        <Int as TotalOrder>::le(a, b) || <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        if decide!(a <= b) {
+            _
+        } else {
+            _
+        }
+    }
+
+    logic fn le_trans(
+        a: Int,
+        b: Int,
+        c: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        bc: @(<Int as TotalOrder>::le(b, c)),
+    ) -> @(<Int as TotalOrder>::le(a, c)) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, c) => unfold!(<Int as TotalOrder>::le(b, c));
+        rewrite <Int as TotalOrder>::le(a, c) => unfold!(<Int as TotalOrder>::le(a, c));
+        _
+    }
+
+    logic fn le_antisym(
+        a: Int,
+        b: Int,
+        ab: @(<Int as TotalOrder>::le(a, b)),
+        ba: @(<Int as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
+
+    logic fn le_of_equiv(a: Int, b: Int, eq: @(a == b)) -> @(
+        <Int as TotalOrder>::le(a, b) && <Int as TotalOrder>::le(b, a)
+    ) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        rewrite <Int as TotalOrder>::le(b, a) => unfold!(<Int as TotalOrder>::le(b, a));
+        _
+    }
+}
+
+// Expose the comparison on numeric carriers without opening an implementation
+// body in a client of the logical module.
+impl Nat {
+    pub logic fn order_le(a: Nat, b: Nat) -> @(<Nat as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Nat as TotalOrder>::le(a, b) => unfold!(<Nat as TotalOrder>::le(a, b));
+        _
+    }
+}
+
+impl Int {
+    pub logic fn order_le(a: Int, b: Int) -> @(<Int as TotalOrder>::le(a, b) <==> a <= b) {
+        rewrite <Int as TotalOrder>::le(a, b) => unfold!(<Int as TotalOrder>::le(a, b));
+        _
+    }
+}

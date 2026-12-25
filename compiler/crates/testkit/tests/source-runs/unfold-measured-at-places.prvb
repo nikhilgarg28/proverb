@@ -1,0 +1,41 @@
+//~ exit 42
+// `unfold!` of a logic fn with a measure, at run-time values: its recursion
+// is stated under binders, and the values are read outside them.
+
+#[decreases(n)]
+logic fn sum(n: Nat) -> Nat {
+    if decide!(n === 0) { 0 } else { sum(n - 1) + n }
+}
+
+#[decreases(m)]
+logic fn times(k: Nat, m: Nat) -> Nat {
+    if decide!(m === 0) { 0 } else { times(k, m - 1) + k }
+}
+
+fn none(n: u32) needs(@(n === 0)) gives(@(sum(n) === 0)) {
+    prove!(sum(n) === unfold!(sum(n)));
+}
+
+// in a loop, at the value the counter has then
+fn count(n: u32) -> (i: u32) needs(@(n <= 100)) gives(@(i === n)) {
+    let mut i: u32 = 0;
+    let mut inv: @(i <= n) = _;
+    while h: i < n {
+        i = i + 1;
+        prove!(sum(i) === unfold!(sum(i)));
+        inv = _;
+    }
+    i
+}
+
+fn once(k: &u32, m: u32) needs(@(m === 0)) {
+    prove!(times(k, m) === unfold!(times(k, m)));
+    prove!(times(k, m) === 0);
+}
+
+fn main() -> u32 {
+    let k: u32 = 3;
+    once(&k, 0);
+    none(0);
+    count(42)
+}

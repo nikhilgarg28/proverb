@@ -242,6 +242,11 @@ pub(crate) fn check_chapter13<'p>(
     timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    if options.core {
+        // loading follows the instances of a source program
+        crate::core_io::follow_instances(checked.program(), source.library_kernel.is_some())
+            .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    }
     finish_chapter13_check(source, loaded, options, &checked)?;
     Ok(checked)
 }
@@ -846,7 +851,7 @@ pub(crate) fn cranelift_objects(
             &program.types,
             &program.structs,
             &program.enums,
-            (program.statics.iter().map(|s| (s.ty, s.block))).collect::<Vec<_>>(),
+            program.statics.iter().map(|s| s.ty).collect::<Vec<_>>(),
         ),
     );
     for f in &program.functions {

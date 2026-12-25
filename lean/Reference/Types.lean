@@ -472,6 +472,10 @@ structure World where
   ptrIfaceMethods : Array Nat := #[]
   /-- Implementation blocks whose heads are declared in a paired spec. -/
   completions : Std.HashMap (Nat × Nat) Unit := {}
+  sequenceMethods : Std.HashMap (Bool × String) (Array Nat) := {}
+  /-- Inherent functions on fixed scalar carriers, including the logical
+  integer types. Their receiver has no type parameters. -/
+  scalarMethods : Std.HashMap String (Array Nat) := {}
   intMethods : Std.HashMap String (Array Nat) := {}
   /-- the language items `std` marks with `#[attr(Lang { item: ".." })]`
   (`mod.std.lang`), by item name -/
@@ -2151,6 +2155,17 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with ptrIfaceMethods := w.ptrIfaceMethods.push id }
             else
               w := { w with ptrMethods := w.ptrMethods.push id }
+          if !iface then
+            if [.nat, .logicInt, .bool, .char].contains selfTy then
+              let k := selfTy.text
+              w := { w with scalarMethods := w.scalarMethods.insert k ((w.scalarMethods.getD k #[]).push id) }
+            let sequence := match selfTy with
+              | .array .. => some true
+              | .slice _ => some false
+              | _ => none
+            if let some array := sequence then
+              let k := (array, sig.name)
+              w := { w with sequenceMethods := w.sequenceMethods.insert k ((w.sequenceMethods[k]?.getD #[]).push id) }
           if let .int name := selfTy then
             if iface then
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }

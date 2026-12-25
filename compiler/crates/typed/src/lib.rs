@@ -95,9 +95,7 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
-        /// `None` for a static block, whose bytes hold no value until the
-        /// program writes one (`static.mut.block`).
-        init: Option<Expr>,
+        init: Expr,
     },
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -273,6 +271,15 @@ pub struct FnAttrs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
 }
+
+/// The language items of the only functions that build a `Ref` or a `RefMut`
+/// from its fields (`mod.std.trusted.checked`). Type checking holds every
+/// other function to that.
+pub const PROJECTIONS: [&str; 3] = [
+    "lifetime.project_ref",
+    "lifetime.project_mut",
+    "lifetime.split_mut",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
@@ -498,7 +505,9 @@ pub struct ImplDecl {
     /// trait, and with associated types where that trait has logical
     /// members, at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary or names its types takes them too (`core.check.trait`).
+    /// dictionary takes it too (`core.check.trait`). Those the trait
+    /// declares come first, in its order; one trait may be there at
+    /// several arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
     /// Each associated type of those supertraits at this implementation's
@@ -564,7 +573,7 @@ impl Expr {
 }
 
 /// A literal, typed after literal fallback.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
     /// Decimal digits, so a literal of any width round-trips.
@@ -813,6 +822,14 @@ pub enum ExprKind {
         end: Option<Box<Expr>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<PrimProof>,
+    },
+    /// A logical update of one element, or a bounded overwrite of
+    /// `start..end`. Both preserve the original sequence length.
+    SequenceWrite {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        value: Box<Expr>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.

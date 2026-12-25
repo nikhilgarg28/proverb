@@ -197,6 +197,14 @@ recommendations?". W3 to W6 are (a). What is left is the build: std
 ([#607](https://github.com/nikhilgarg28/proverb/pull/607)), then the litmus files, the
 compiler's test programs and the examples, and last the statement itself.
 
+### 2026-12-24, project thread "Build proof strategies": five examples proved again
+
+Five of the litmus files that main can't check were converted wrongly. Their `rewrite`
+changed the type of the proof after it, and the `let known = ..` in its place doesn't.
+The Box/Vec branch showed it, and with their last lines proved from the facts above them
+they check there. Whoever converts a `rewrite` that a returned proof follows should state
+a proof, `prove!(_) by |g: Goal| g.substitute().check()`, not the name of the old one.
+
 ### 2026-12-24, std with `Box`, `Vec` and the arenas
 
 The owner chose W1 (a), and RFC 0120 removes the statement (pull request 604). This
@@ -223,11 +231,3 @@ type is opened at a claim. Two are left:
   P0907. std's `logical::sym`, `trans` and `subst` work there.
 - a tuple of claims, as in `p((x, y))` for `p: (HeapStake, HeapStake) -> Prop`, can't be
   replaced in, by `rewrite` or by a strategy. `p(x)(y)` works.
-
-### 2026-12-24, project thread "Build proof strategies": five examples proved again
-
-Five of the litmus files that main can't check were converted wrongly. Their `rewrite`
-changed the type of the proof after it, and the `let known = ..` in its place doesn't.
-The Box/Vec branch showed it, and with their last lines proved from the facts above them
-they check there. Whoever converts a `rewrite` that a returned proof follows should state
-a proof, `prove!(_) by |g: Goal| g.substitute().check()`, not the name of the old one.

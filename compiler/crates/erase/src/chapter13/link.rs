@@ -31,17 +31,6 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         e.function = Some(inst.name.clone());
         e
     })?;
-    if item
-        .slots
-        .callees
-        .iter()
-        .any(|callee| too_large(&callee.types))
-    {
-        return Err(ever_larger(format!(
-            "{} is called at ever larger types",
-            inst.name
-        )));
-    }
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
     }
@@ -906,13 +895,12 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
     }
 }
 
-/// The deepest type argument that a function or a declared type may take,
-/// and the most types one may be made of. A generic function that calls
-/// itself at ever larger types, or a struct that holds itself so, asks for
-/// instances without end. The type checker rejects both (`gen.recursion`),
-/// but Core does not, so erasure stops here. The depth alone is no bound:
-/// `(T, T)` doubles a type and nests it only once more.
-const ARGUMENT_DEPTH: usize = 64;
+/// The deepest type argument that a declared type may take, and the most
+/// types one may be made of. A struct that holds itself at ever larger types
+/// has no end. The type checker rejects it (`gen.recursion`), but Core does
+/// not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles
+/// a type and nests it only once more.
+const ARGUMENT_DEPTH: usize = 128;
 const ARGUMENT_SIZE: usize = 1 << 16;
 
 /// Whether a type argument is over either limit. It visits no more types
@@ -942,7 +930,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         .any(|t| !fits(t, ARGUMENT_DEPTH, &mut { ARGUMENT_SIZE }))
 }
 
-/// The error of a program that asks for instances at ever larger types.
+/// The error of a program with a declared type at ever larger types.
 fn ever_larger(what: String) -> crate::Error {
     crate::Error {
         kind: crate::ErrorKind::Unsupported,

@@ -349,12 +349,19 @@ def package (w : World) (name : String) : Option Nat :=
   else if name == "foundation" && w.foundation.isSome then w.foundation
   else (List.range w.pkgs.size).find? (fun i => w.pkgs[i]!.name == name)
 
-/-- Whether a declaration can be seen from a file (`mod.vis`). -/
+/-- Whether the module `m` is below the module `above`. -/
+def below (w : World) (m above : Nat) : Bool :=
+  let a := w.modules[above]!
+  let b := w.modules[m]!
+  a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
+
+/-- Whether a declaration can be seen from a file (`mod.vis`). A private one
+is seen in the modules below its own too (`mod.vis.default`). -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
   -- A completed declaration remains visible in the spec that declares it.
-  | .file => it.file == file || it.spec.any (·.1 == file)
+  | .file => it.spec.any (·.1 == file) || w.below fm it.module
   | .modl => it.module == fm
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
@@ -488,6 +495,22 @@ def packagePath (w : World) (fi : Nat) (words : List String) : Option Def := do
   let pi ← w.package first
   w.follow fi (.module w.roots[pi]!) words.tail
 
+/-- The module that directly holds `m`, where one does. -/
+def parentModule (w : World) (m : Nat) : Option Nat :=
+  (List.range w.modules.size).find? fun p => w.modules[p]!.children.any (·.2 == m)
+
+/-- What the leading words `self`, `super` and `crate` of a path in the
+module `m` name, and the words after them. -/
+def anchored (w : World) (m : Nat) : List String → Option (Nat × List String)
+  | "self" :: rest => some (m, rest)
+  | "crate" :: rest => some (w.roots[w.modules[m]!.pkg]!, rest)
+  | words@("super" :: _) => climb m words
+  | _ => none
+where
+  climb (m : Nat) : List String → Option (Nat × List String)
+    | "super" :: rest => do climb (← w.parentModule m) rest
+    | rest => some (m, rest)
+
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
@@ -501,15 +524,21 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
     (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
     let u := f.useParts n
-    let source := w.absolute w.files[j]!.module (u.segs.toList.map f.text)
+    let source := u.segs.toList.map f.text
+    let target := fun (path : List String) => match w.anchored w.files[j]!.module path with
+      | some (m, rest) => w.follow fi (.module m) rest
+      | none => w.packagePath fi path
     match u.list with
     | some es =>
       for (t, a) in es do
-        if f.text (a.getD t) == name then return w.packagePath fi (source ++ [f.text t])
+        -- `self` is the module before the list, under that module's name
+        let own := f.kind t == "SelfLower"
+        let dest := if own then source.getLast?.getD "" else f.text t
+        if (a.map f.text).getD dest == name then
+          return target (if own then source else source ++ [f.text t])
       return none
     | none =>
-      if ((u.alias.map f.text).getD (source.getLast?.getD "")) == name then
-        return w.packagePath fi source
+      if ((u.alias.map f.text).getD (source.getLast?.getD "")) == name then return target source
       else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
@@ -816,10 +845,18 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   let c ← read
   let here := c.w.files[c.fi]!.module
   if let some d ← inModule here name ty then return some d
+  -- a child module is a declaration of the module, in the namespace of types
+  -- alone: a function of the same name does not hide it (`mod.names.module`)
+  if ty then
+    if let some (_, m) := c.w.modules[here]!.children.find? (·.1 == name) then
+      return some (.module m)
   if !quiet then
     if let some i ← hidden here name ty then
       report "P0102" tok
       return some (.item i)
+  -- a module of `std` has the names it declares with no source
+  if let some d := c.w.byRule here name then
+    if ← fits d ty then return some d
   if ty && primitives.contains name then return some (.builtin "prim" name)
   if let some (_, d) := c.prelude.find? (·.1 == name) then
     if ← fits d ty then return some d
@@ -1354,7 +1391,7 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   if let some t := note then
     let hasBody := f.has n "Block"
     let invalid := match origin with
-      | .source => if hasBody then standard || c.inHeader else !standard
+      | .source => if hasBody then c.inHeader else !standard
       | .header => hasBody || f.has n "Logic"
       | .localHeader => hasBody || f.has n "Logic" || !standard
     if invalid ||
@@ -1498,7 +1535,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             let file := c.w.files[item.file]!
             let (af, an) := item.attributed
             if c.w.isLibrary file.pkg &&
-                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"].contains ((c.w.files[af]!.src.langAttr an).getD "") then
+                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].contains ((c.w.files[af]!.src.langAttr an).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then
@@ -1899,12 +1936,12 @@ def imports : M Unit := do
     let segs := u.segs
     let alias := u.alias
     if segs.isEmpty then continue
-    -- `self::` starts at the file's module
-    let here := c.w.files[c.fi]!.module
-    let some mod0 := (if f.text segs[0]! == "self" then some here
-      else (c.w.package (f.text segs[0]!)).map (c.w.roots[·]!))
-      | report "P0103" segs[0]!; continue
-    let mut mod := mod0
+    let mut mod := c.w.files[c.fi]!.module
+    match c.w.anchored mod [f.text segs[0]!] with
+    | some (m, _) => mod := m
+    | none =>
+      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+      mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1914,6 +1951,12 @@ def imports : M Unit := do
     for k in [1:count] do
       let t := segs[k]!
       if !ok then continue
+      -- only `super` repeats: `super::super::name`
+      if f.text t == "super" && f.text segs[k-1]! == "super" then
+        match c.w.parentModule mod with
+        | some m => mod := m; use t (.module m)
+        | none => report "P0103" t; ok := false
+        continue
       match c.w.modules[mod]!.children.find? (·.1 == f.text t) with
       | some (_, m) => mod := m; use t (.module m)
       | none => report "P0103" t; ok := false

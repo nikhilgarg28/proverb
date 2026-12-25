@@ -103,6 +103,9 @@ struct Condition<'e> {
 }
 
 enum Form<'e> {
+    /// A `matches!` that states a proposition: a `match` that branches on it
+    /// ([`Body::test_pattern`]).
+    Matches(&'e t::Expr),
     /// A single test and the proposition it states; its value, where that
     /// is made already ([`Body::first_test`]).
     Test(&'e t::Expr, Option<c::Tm>, Option<c::Operand>),
@@ -126,7 +129,7 @@ impl Condition<'_> {
     /// of its own.
     fn often_not(&self, on: bool) -> bool {
         match &self.form {
-            Form::Test(..) => false,
+            Form::Test(..) | Form::Matches(_) => false,
             Form::Not(a) => a.often_not(!on),
             Form::Pair { and, second, .. } => *and == on || second.often_not(on),
         }
@@ -199,7 +202,7 @@ impl Condition<'_> {
 
 /// That the single test which states `states` came to `value`, by `h`, that
 /// its `bool` did.
-fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
+pub(super) fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
     // `x != y` states `!(x === y)`, and its `bool` is `!` of the one of `x == y`
     let (compared, negated) = match term::pi(st, states) {
         Some((equal, never)) if term::is_const(st, never, "False") => (equal, true),
@@ -231,7 +234,7 @@ fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm>
     })
 }
 
-fn lemma(st: &mut Store, name: &str, args: &[c::Tm]) -> c::Tm {
+pub(super) fn lemma(st: &mut Store, name: &str, args: &[c::Tm]) -> c::Tm {
     let lemma = mk::c(st, name, &[]);
     mk::apps(st, lemma, args.iter().copied())
 }
@@ -241,7 +244,7 @@ fn pair(st: &mut Store, connective: &str, a: c::Tm, b: c::Tm) -> c::Tm {
     lemma(st, connective, &[a, b])
 }
 
-fn not(st: &mut Store, p: c::Tm) -> c::Tm {
+pub(super) fn not(st: &mut Store, p: c::Tm) -> c::Tm {
     let never = mk::c(st, "False", &[]);
     mk::pi(st, p, never)
 }
@@ -291,6 +294,8 @@ struct Asked<'e> {
     in_place: bool,
     /// What that branch knows at a join point, besides what `name` proves.
     knows: Knows,
+    /// Whether the branches use a proof of what the condition came to.
+    proved: bool,
 }
 
 /// What the branch at the join point of a condition's paths knows of it.
@@ -308,6 +313,8 @@ struct Decided<T> {
     shared: Option<Shared>,
     /// What each writing of it gave.
     outs: Vec<T>,
+    /// The proof, where the tests go on, of what the condition came to.
+    proof: Option<c::Tm>,
 }
 
 /// The branch of a compound condition that more than one path reaches.
@@ -339,17 +346,127 @@ impl Shared {
     }
 }
 
-impl Body<'_> {
+/// Whether `e` is a local or a part of one.
+fn place(e: &t::Expr) -> bool {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Local(_) => true,
+        K::Use { place: p, .. } | K::Field { base: p, .. } | K::Deref { base: p, via: None } => {
+            place(p)
+        }
+        _ => false,
+    }
+}
+
+impl Types<'_> {
+    /// The proposition a condition states: of a single test, a comparison of
+    /// numbers that the code computes from places ([`Self::number`]), a `bool`
+    /// place, or that a place matches a pattern. Reading it runs nothing, so
+    /// it says the same wherever those places keep their values.
+    fn states(&self, e: &t::Expr, s: &mut logic::Scope) -> Option<TmTree> {
+        use t::PrimOp as P;
+        match parts(e) {
+            Some(Parts::Not(a)) => return Some(tr::not_prop(self.states(a, s)?)),
+            Some(Parts::Pair {
+                and, first, second, ..
+            }) => {
+                let operands = [self.states(first, s)?, self.states(second, s)?];
+                let connective = if and { "And" } else { "Or" };
+                return Some(tr::apps(tr::c(connective, &[]), operands));
+            }
+            None => {}
+        }
+        match &e.kind {
+            t::ExprKind::Prim {
+                op: op @ (P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge),
+                args,
+                ..
+            } => {
+                let [a, b] = &args[..] else { return None };
+                let (sort, a) = self.number(a, s)?;
+                let (other, b) = self.number(b, s)?;
+                (sort == other).then(|| logic::compared(*op, sort, a, b))?
+            }
+            t::ExprKind::Matches {
+                scrutinee,
+                pat,
+                guard,
+            } if place(scrutinee) => {
+                let ty = self.model_type(scrutinee.node, scrutinee.ty).ok()?;
+                let value = self.model(scrutinee, s).ok()?;
+                let prop = TmTree::Sort { u: 0 };
+                let guard = &mut |s: &mut logic::Scope| match guard {
+                    None => Ok(tr::c("True", &[])),
+                    Some(g) => match self.states(g, s) {
+                        Some(states) => Ok(states),
+                        None => unsupported(g.node, "what this guard states"),
+                    },
+                };
+                self.matched_prop(ty, value, pat, prop, s, guard).ok()
+            }
+            _ => {
+                let (sort, b) = self.number(e, s)?;
+                (sort == Sort::Bool).then(|| tr::eq(tr::bool_ty(), b, tr::c("Bool.true", &[])))
+            }
+        }
+    }
+
+    /// The model of a literal, of a local or a field of one, of a length, and
+    /// of what primitive operations and casts make of those. Core gives the
+    /// result of each as the term that logic writes for it, so a test of these
+    /// values proves what it states by conversion. Two do not: a `-` of
+    /// unsigned numbers, which in logic is an `Int`, and a cast from a signed
+    /// type to an unsigned one.
+    fn number(&self, e: &t::Expr, s: &mut logic::Scope) -> Option<(Sort, TmTree)> {
+        use t::ExprKind as K;
+        let sort = self.model_sort(e.node, e.ty).ok()?;
+        if !matches!(sort, Sort::Nat | Sort::Int | Sort::Bool) {
+            return None;
+        }
+        let model = match &e.kind {
+            K::Lit(l) => self.lit_at(e.node, e.ty, l).ok()?,
+            K::Len { base } if place(base) => self.term(e, s).ok()?,
+            K::Prim { op, args, .. } => match &args[..] {
+                [a] if *op == t::PrimOp::Neg && sort == Sort::Int => {
+                    let (_, a) = self.number(a, s)?;
+                    tr::app(tr::c("Int.neg", &[]), a)
+                }
+                [a, b] => {
+                    let ((_, a), (_, b)) = (self.number(a, s)?, self.number(b, s)?);
+                    logic::arithmetic(op.in_logic()?, sort, a, b)?
+                }
+                _ => return None,
+            },
+            K::Cast { value, .. } => match (self.number(value, s)?, sort) {
+                ((from, x), _) if from == sort => x,
+                ((Sort::Nat, x), Sort::Int) => tr::int_of_nat(x),
+                _ => return None,
+            },
+            _ if place(e) => self.model(e, s).ok()?,
+            _ => return None,
+        };
+        Some((sort, model))
+    }
+}
+
+/// What stands where a condition came to a value, given the value and, where
+/// asked for, the proof of that.
+type Branch<'b, 'f> = dyn FnMut(&mut Body<'b>, bool, Option<c::Tm>) -> R<()> + 'f;
+
+impl<'b> Body<'b> {
     /// The condition `e`, with what it states where a proof of that is
     /// `wanted`.
     fn condition<'e>(&mut self, e: &'e t::Expr, wanted: bool) -> Condition<'e> {
         let Some(parts) = parts(e) else {
-            let states = if wanted { self.states(e) } else { None };
+            // a pattern's branches know nothing of it but what it states
+            let pattern = matches!(e.kind, t::ExprKind::Matches { .. });
+            let states = (wanted || pattern).then(|| self.states(e)).flatten();
             let states = states.map(|p| self.id(&p));
-            return Condition {
-                states,
-                form: Form::Test(e, states, None),
+            let form = match pattern && states.is_some() {
+                true => Form::Matches(e),
+                false => Form::Test(e, states, None),
             };
+            return Condition { states, form };
         };
         match parts {
             Parts::Not(a) => {
@@ -392,77 +509,23 @@ impl Body<'_> {
                 Ok(())
             }
             Form::Not(a) => self.first_test(a),
-            Form::Pair { .. } => Ok(()),
+            Form::Matches(_) | Form::Pair { .. } => Ok(()),
         }
     }
 
-    /// The proposition a single test states: a comparison of numbers that the
-    /// code computes from places ([`Self::number`]), or a `bool` place.
-    /// Reading it runs nothing, so it says the same wherever those places keep
-    /// their values.
+    /// The proposition that `e` is true, over the places as they are here,
+    /// where it states one.
+    pub(super) fn stated(&mut self, e: &t::Expr) -> Option<c::Tm> {
+        self.condition(e, true).states
+    }
+
+    /// What `e` states ([`Types::states`]), over the places as they are here.
     fn states(&mut self, e: &t::Expr) -> Option<TmTree> {
-        use t::PrimOp as P;
-        if let t::ExprKind::Prim {
-            op: op @ (P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge),
-            args,
-            ..
-        } = &e.kind
-        {
-            let [a, b] = &args[..] else { return None };
-            let (sort, a) = self.number(a)?;
-            let (other, b) = self.number(b)?;
-            return (sort == other).then(|| logic::compared(*op, sort, a, b))?;
-        }
-        let (sort, b) = self.number(e)?;
-        (sort == Sort::Bool).then(|| tr::eq(tr::bool_ty(), b, tr::c("Bool.true", &[])))
-    }
-
-    /// The model of a literal, of a local or a field of one, of a length, and
-    /// of what primitive operations and casts make of those. Core gives the
-    /// result of each as the term that logic writes for it, so a test of these
-    /// values proves what it states by conversion. Two do not: a `-` of
-    /// unsigned numbers, which in logic is an `Int`, and a cast from a signed
-    /// type to an unsigned one.
-    fn number(&mut self, e: &t::Expr) -> Option<(Sort, TmTree)> {
-        use t::ExprKind as K;
-        fn place(e: &t::Expr) -> bool {
-            match &e.kind {
-                K::Local(_) => true,
-                K::Use { place: p, .. }
-                | K::Field { base: p, .. }
-                | K::Deref { base: p, via: None } => place(p),
-                _ => false,
-            }
-        }
-        let sort = self.tys.model_sort(e.node, e.ty).ok()?;
-        if !matches!(sort, Sort::Nat | Sort::Int | Sort::Bool) {
-            return None;
-        }
-        let model = match &e.kind {
-            K::Lit(l) => self.tys.lit_at(e.node, e.ty, l).ok()?,
-            K::Len { base } if place(base) => {
-                self.read_logic(None, |tys, s| tys.term(e, s)).ok()?.0
-            }
-            K::Prim { op, args, .. } => match &args[..] {
-                [a] if *op == t::PrimOp::Neg && sort == Sort::Int => {
-                    let (_, a) = self.number(a)?;
-                    tr::app(tr::c("Int.neg", &[]), a)
-                }
-                [a, b] => {
-                    let ((_, a), (_, b)) = (self.number(a)?, self.number(b)?);
-                    logic::arithmetic(op.in_logic()?, sort, a, b)?
-                }
-                _ => return None,
-            },
-            K::Cast { value, .. } => match (self.number(value)?, sort) {
-                ((from, x), _) if from == sort => x,
-                ((Sort::Nat, x), Sort::Int) => tr::int_of_nat(x),
-                _ => return None,
-            },
-            _ if place(e) => self.read_logic(None, |tys, s| tys.model(e, s)).ok()?.0,
-            _ => return None,
-        };
-        Some((sort, model))
+        let read = self.read_logic(None, |tys, s| match tys.states(e, s) {
+            Some(states) => Ok(states),
+            None => unsupported(e.node, "what this condition states"),
+        });
+        Some(read.ok()?.0)
     }
 
     /// Go on along the current path where `cond` comes to `on`; each path on
@@ -504,6 +567,7 @@ impl Body<'_> {
                 self.at = at;
                 return Ok(holds);
             }
+            Form::Matches(e) => return self.test_pattern(cond, e, on, other),
             Form::Not(a) => {
                 let p = self.test(a, !on, refuted, &mut |fx, p| {
                     let proof = p.and_then(|p| cond.by_negated(fx.st, !on, p));
@@ -589,6 +653,117 @@ impl Body<'_> {
         Ok(proof)
     }
 
+    /// [`Self::test`] of a `matches!` that states a proposition. Several
+    /// paths of the `match` can reach each side, so each is a join point, with
+    /// what the `matches!` came to.
+    fn test_pattern<'e>(
+        &mut self,
+        cond: &Condition<'_>,
+        e: &'e t::Expr,
+        on: bool,
+        other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<()>,
+    ) -> R<Option<c::Tm>> {
+        let t::ExprKind::Matches {
+            scrutinee,
+            pat,
+            guard,
+        } = &e.kind
+        else {
+            return unsupported(e.node, "this test of a pattern");
+        };
+        let sides = [on, !on].map(|value| (value, self.fresh("j")));
+        let arm = |value: bool, matched: &Matched<'e>| ArmRef {
+            commit: None,
+            node: pat.node,
+            pat: value.then_some(pat),
+            guard: guard.as_deref().filter(|_| value),
+            code: ArmCode::Tested,
+            fact: cond.states.map(|prop| ArmFact {
+                states: States::Came(prop),
+                holds: value,
+                matched: matched.clone(),
+            }),
+        };
+        let exit = |value: bool| {
+            let (_, j) = sides.iter().find(|(v, _)| *v == value).expect("a side");
+            ArmExit::Join(j.clone())
+        };
+        let exits = [exit(true), exit(false)];
+        let scope = self.seg.flow.scope.clone();
+        let [(_, goes_on), (_, leaves)] = &sides;
+        let ((tree, written, left), went_on) = self.with_drops(goes_on, &scope, |fx| {
+            let ((tree, written, went_on), left) = fx.with_drops(leaves, &scope, |fx| {
+                let mut arrivals = vec![];
+                let (tree, written) = fx.path_w(|fx| {
+                    let (place, by_value) = fx.matched(scrutinee)?;
+                    let matched = fx.matched_value(pat, 0, &place);
+                    let arms = [arm(true, &matched), arm(false, &matched)];
+                    let tested = Col {
+                        place,
+                        by_value,
+                        ty: scrutinee.ty,
+                        pat,
+                        known: None,
+                        copied: false,
+                    };
+                    let row = |cols, arm| Row {
+                        cols,
+                        binds: vec![],
+                        arm,
+                    };
+                    let rows = fx.normalize(vec![row(vec![tested], 0), row(vec![], 1)])?;
+                    let rows = fx.hoist(rows)?;
+                    let depth = scope.len();
+                    fx.tree(
+                        rows,
+                        &arms,
+                        &exits,
+                        "",
+                        depth,
+                        &Dest::Discard,
+                        &mut arrivals,
+                    )
+                })?;
+                let to = |side: &String| {
+                    let there = arrivals.iter().filter(|(j, _)| j == side);
+                    there.map(|(_, flow)| flow.clone()).collect::<Vec<Flow>>()
+                };
+                Ok(((tree, written, to(goes_on)), to(leaves)))
+            })?;
+            Ok(((tree, written, left), went_on))
+        })?;
+        let came = |fx: &mut Self, value: bool| {
+            let outcome = cond.outcome(fx.st, value);
+            let outcome = outcome.map(|p| Carried::Came(fx.read_again(p)));
+            let params = fx.carry(outcome.as_ref());
+            let proof = params.first().map(|(x, _)| mk::var(fx.st, x));
+            (params, proof)
+        };
+        let mut rest = tree;
+        if !left.is_empty() {
+            let (params, proof) = came(self, !on);
+            let (joined, wrote) = self.join_path(
+                leaves.clone(),
+                &scope,
+                &left,
+                &written,
+                params,
+                rest,
+                |fx| other(fx, proof),
+            )?;
+            rest = joined;
+            self.seg.written.extend(wrote);
+        }
+        self.seg.written.extend(written.iter().cloned());
+        if went_on.is_empty() {
+            self.seg.tail = Some(rest);
+            return Ok(None);
+        }
+        let (params, proof) = came(self, on);
+        self.join_with(goes_on.clone(), &scope, &went_on, &written, params, rest)?;
+        Ok(proof)
+    }
+
     /// The parameter by which a join point has what is carried to it.
     fn carry(&mut self, carried: Option<&Carried>) -> Vec<(String, c::LogicalTy)> {
         let Some(carried) = carried else {
@@ -626,10 +801,7 @@ impl Body<'_> {
         let mut args = vec![];
         if let Some(prop) = carried {
             let prop = self.carried(prop);
-            let proof = proof.unwrap_or_else(|| {
-                self.next_id += 1;
-                mk::hole(self.st, self.next_id - 1)
-            });
+            let proof = proof.unwrap_or_else(|| self.hole());
             let x = self.fresh("came");
             self.let_known(x.clone(), prop, proof);
             args.push(c::LArg::Term {
@@ -655,9 +827,10 @@ impl Body<'_> {
         name: Option<t::LocalId>,
         small: bool,
         knows: Knows,
+        proved: bool,
     ) -> R<Asked<'e>> {
         let in_place = !compound(e) || (small && name.is_none());
-        let mut cond = self.condition(e, name.is_some() || compound(e));
+        let mut cond = self.condition(e, proved || name.is_some() || compound(e));
         self.first_test(&mut cond)?;
         Ok(Asked {
             node: e.node,
@@ -666,44 +839,55 @@ impl Body<'_> {
             name,
             in_place,
             knows,
+            proved: proved || name.is_some(),
         })
     }
 
     /// The tests of a condition, a path that goes on where it comes to its
-    /// `on`. `other` writes the branch for the other value, and ends it.
+    /// `on`. `other` writes the branch for the other value, given the proof of
+    /// it where the branches use one, and ends it.
     fn decide<T>(
         &mut self,
         asked: &Asked<'_>,
-        other: &mut dyn FnMut(&mut Self) -> R<T>,
+        other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<T>,
     ) -> R<Decided<T>> {
-        let &Asked { node, on, name, .. } = asked;
+        let &Asked {
+            node,
+            on,
+            name,
+            proved,
+            ..
+        } = asked;
         if asked.in_place {
             let mut outs = vec![];
-            let ((), tests) = self.aside(|fx| {
-                let proof = fx.test(&asked.cond, on, name.is_some(), &mut |fx, p| {
+            let (proof, tests) = self.aside(|fx| {
+                let proof = fx.test(&asked.cond, on, proved, &mut |fx, p| {
                     if let Some(h) = name {
                         fx.named_fact_by(h, node, !on, p)?;
                     }
-                    outs.push(other(fx)?);
+                    outs.push(other(fx, p)?);
                     Ok(())
                 })?;
-                match name {
-                    Some(h) if !fx.ended() => fx.named_fact_by(h, node, on, proof),
-                    _ => Ok(()),
+                if let Some(h) = name
+                    && !fx.ended()
+                {
+                    fx.named_fact_by(h, node, on, proof)?;
                 }
+                Ok(proof)
             })?;
             return Ok(Decided {
                 tests,
                 shared: None,
                 outs,
+                proof,
             });
         }
         let (mut cond, mut to) = (&asked.cond, on);
         let carried = match (cond.outcome(self.st, !on), name) {
-            (Some(p), Some(_)) => Some(Carried::Came(p)),
+            (Some(p), _) if proved => Some(Carried::Came(p)),
             (None, Some(h)) => Some(Carried::Named(self.named_prop(h, node, !on)?)),
-            (_, None) if asked.knows == Knows::Nothing => None,
-            (_, None) => {
+            _ if asked.knows == Knows::Nothing => None,
+            _ => {
                 // `!c` is false where `c` is true, which says more than `!!c`
                 while let Form::Not(c) = &cond.form {
                     (cond, to) = (c, !to);
@@ -718,8 +902,9 @@ impl Body<'_> {
                 if let Some(h) = name {
                     fx.named_fact_by(h, node, !on, came)?;
                 }
-                other(fx)
+                other(fx, came)
             })?;
+        decided.proof = proof;
         if let Some(h) = name
             && !decided.tests.ended()
         {
@@ -760,6 +945,7 @@ impl Body<'_> {
                 tests,
                 shared: None,
                 outs: vec![],
+                proof: None,
             };
             return Ok((proof, decided));
         }
@@ -788,6 +974,7 @@ impl Body<'_> {
             tests,
             shared: Some(shared),
             outs: vec![out],
+            proof: None,
         };
         Ok((proof, decided))
     }
@@ -820,7 +1007,7 @@ impl Body<'_> {
                 true => els.is_none_or(plain_expr),
                 false => plain_block(then),
             };
-        let asked = self.ask(e, on, name, small, Knows::Outcome)?;
+        let asked = self.ask(e, on, name, small, Knows::Outcome, false)?;
         if self.ended() {
             return Ok(());
         }
@@ -837,7 +1024,7 @@ impl Body<'_> {
             fx.leave_arm(depth, Exit::Jump(j.clone()))
         };
         let ((decided, single), arrivals) = self.with_drops(&j, &scope, |fx| {
-            let mut decided = fx.decide(&asked, &mut |fx| branch(fx, !on, scope.len()))?;
+            let mut decided = fx.decide(&asked, &mut |fx, _| branch(fx, !on, scope.len()))?;
             let mut arrivals: Vec<Flow> = decided.outs.drain(..).flatten().collect();
             let end = &decided.tests.end;
             // Where the other branch does not finish, the code after the `if`
@@ -920,28 +1107,30 @@ impl Body<'_> {
 
     /// The tests of the condition `e`, then what `branch` writes for each
     /// value of it, which ends the path. `name` proves in each what `e` came
-    /// to. `when_not` is what else `branch` knows of a compound `e` where that
-    /// is false.
+    /// to, and where `proved` it is given a proof of that, if `e` states a
+    /// proposition. `when_not` is what else `branch` knows of a compound `e`
+    /// where that is false.
     pub(super) fn branches(
         &mut self,
         e: &t::Expr,
         name: Option<t::LocalId>,
         when_not: Knows,
-        branch: &mut dyn FnMut(&mut Self, bool) -> R<()>,
+        proved: bool,
+        branch: &mut Branch<'b, '_>,
     ) -> R<()> {
         // the branch at the join point is the one that may know nothing
         let on = compound(e) && (when_not == Knows::Nothing || one_way(e));
-        let asked = self.ask(e, on, name, false, when_not)?;
+        let asked = self.ask(e, on, name, false, when_not, proved)?;
         if self.ended() {
             return Ok(());
         }
-        let decided = self.decide(&asked, &mut |fx| branch(fx, !on))?;
+        let decided = self.decide(&asked, &mut |fx, came| branch(fx, !on, came))?;
         self.push_shared(decided.shared);
         self.go_on(decided.tests);
         if self.ended() {
             return Ok(());
         }
-        branch(self, on)
+        branch(self, on, decided.proof)
     }
 
     /// A link of a condition on the current path: it goes on where `e`

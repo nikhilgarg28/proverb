@@ -1,52 +1,91 @@
-error[P0290]: a trusted declaration outside `rejected::files` cannot give `Open`
-  --> rejected/main.prvb:15:24
+warning[W0002]: the parameter `key` is never used
+  --> rejected/main.prvb:20:20
    |
-15 |     fn files_open() -> Open;
+20 |     logic fn named(key: Nat) -> AllocId { INLINE }
+   |                    ^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+20 |     logic fn named(_key: Nat) -> AllocId { INLINE }
+
+error[P0290]: a trusted declaration outside `rejected::files` cannot give `Open`
+  --> rejected/main.prvb:30:24
+   |
+30 |     fn files_open() -> Open;
    |                        ^^^^ `Open` is in this type
    |
    = `Open` has private fields, so only `rejected::files` can say when one exists
 help: use a type of this module, or `foundation::corp::Fresh` for a new block of memory
 
 error[P0290]: a trusted declaration outside `rejected::files` cannot change `Open`
-  --> rejected/main.prvb:17:26
+  --> rejected/main.prvb:32:26
    |
-17 |     fn files_reset(file: &mut Open);
+32 |     fn files_reset(file: &mut Open);
    |                          ^^^^^^^^^ `Open` is in this type
    |
    = `Open` has private fields, so only `rejected::files` can say when one changes
 help: take it by value or by `&`, which leaves it as it is
 
 error[P0290]: a trusted declaration outside `rejected::files` cannot give `Open`
-  --> rejected/main.prvb:19:33
+  --> rejected/main.prvb:34:33
    |
-19 |     fn files_find(at: usize) -> (u32, Found);
+34 |     fn files_find(at: usize) -> (u32, Found);
    |                                 ^^^^^^^^^^^^ `Open` is in this type
    |
    = `Open` has private fields, so only `rejected::files` can say when one exists
 help: use a type of this module, or `foundation::corp::Fresh` for a new block of memory
 
 error[P0290]: a trusted declaration outside `std::heap` cannot give `Grant`
-  --> rejected/main.prvb:26:23
+  --> rejected/main.prvb:41:23
    |
-26 |     fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
+41 |     fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Grant` is in this type
    |
    = `Grant` has private fields, so only `std::heap` can say when one exists
 help: use a type of this module, or `foundation::corp::Fresh` for a new block of memory
 
 error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
-  --> rejected/main.prvb:28:55
+  --> rejected/main.prvb:43:55
    |
-28 |     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
+43 |     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
    |                                                       ^^^^^^^^^^^^^^^^^^^^^ `from` can be any allocator
 help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
 
 error[P0290]: a trusted declaration cannot take the bytes of a `MemBlock`
-  --> rejected/main.prvb:31:40
+  --> rejected/main.prvb:46:40
    |
-31 |     fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
-   |                                        ^^^^^^^^^^^^^^^^^^^^^^^ `INLINE` is not an allocator
+46 |     fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
+   |                                        ^^^^^^^^^^^^^^^^^^^^^^^ the allocator here is `INLINE`, which is none
    |
    = the bytes are part of the block, and go back to it where its `using` block ends
 help: lend them: take the `Fresh` by `&`
+
+error[P0290]: a trusted declaration cannot take the bytes of a `MemBlock`
+  --> rejected/main.prvb:49:41
+   |
+49 |     fn pool_gulp<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, MINE>)
+   |                                         ^^^^^^^^^^^^^^^^^^^^^ the allocator here is `INLINE`, which is none
+   |
+   = the bytes are part of the block, and go back to it where its `using` block ends
+help: lend them: take the `Fresh` by `&`
+
+error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
+  --> rejected/main.prvb:52:41
+   |
+52 |     fn pool_call<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, CALLED>)
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^ `CALLED` is not defined by `AllocId::named`
+help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+
+error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
+  --> rejected/main.prvb:55:42
+   |
+55 |     fn pool_named<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, NAMED>)
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^ `NAMED` is not defined by `AllocId::named`
+help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
+
+error[P0290]: a trusted declaration that takes a `Fresh` must name the allocator it goes back to
+  --> rejected/main.prvb:58:40
+   |
+58 |     fn pool_own<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, OWN>)
+   |                                        ^^^^^^^^^^^^^^^^^^^^ `OWN` is not defined by `AllocId::named`
+help: declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as the last argument of `Fresh`
 

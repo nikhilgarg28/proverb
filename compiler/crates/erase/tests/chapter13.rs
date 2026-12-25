@@ -21,12 +21,16 @@ fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) 
 /// Keep only the prelude across fixtures. Each case owns a child store,
 /// so temporary terms and the expanded program leave with that iteration.
 fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
+    programs_of(".accept.json")
+}
+
+fn programs_of(kind: &str) -> impl ExactSizeIterator<Item = (Store, String, Program)> + use<> {
     let mut prelude = c::prelude().clone();
     prelude.freeze();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().ends_with(".accept.json"))
+        .filter(|p| p.to_string_lossy().ends_with(kind))
         .collect();
     paths.sort();
     paths.into_iter().map(move |path| {
@@ -209,6 +213,28 @@ fn every_accepted_program_erases_to_verified_ir() {
             "{totals:?}"
         );
     }
+}
+
+/// The accepted programs that erasure cannot lower yet are kept apart, so that
+/// a new gap elsewhere is seen. One that erases belongs with the others: the
+/// model says which are apart (`InstanceLitmus`, `lowered`).
+#[test]
+fn programs_that_are_only_checked_do_not_erase() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let mut count = 0;
+    for (mut st, name, program) in programs_of(".check.json") {
+        let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let erases = [
+            Specialization::AlwaysSpecialize,
+            Specialization::AlwaysShare,
+            Specialization::Threshold(3),
+        ]
+        .into_iter()
+        .all(|policy| erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).is_ok());
+        assert!(!erases, "{name} erases now");
+        count += 1;
+    }
+    assert!(count > 0);
 }
 
 #[test]
@@ -1030,9 +1056,9 @@ fn static_redirects_relocate_even_when_local_operands_match() {
         .unwrap()
         .clone();
     other.name = "%str1".into();
-    other.init = Some(c::Const::Str {
+    other.init = c::Const::Str {
         value: "world".into(),
-    });
+    };
     p.statics.push(other);
     let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
     let target = Target::LITTLE_64;
@@ -1085,7 +1111,7 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     let extra = p.statics.len();
     p.statics.push(other);
     let set = |p: &mut Program, index: usize, n: &str| {
-        let Some(c::Const::Int { value, .. }) = &mut p.statics.make_mut()[index].init else {
+        let c::Const::Int { value, .. } = &mut p.statics.make_mut()[index].init else {
             unreachable!()
         };
         *value = n.parse().unwrap();
@@ -1789,9 +1815,9 @@ fn share_only_frozen_roots_between_sibling_targets() {
         run(&sealed, client.clone(), target, AlwaysSpecialize),
         (roots, 1)
     );
-    client.statics[0].init = Some(c::Const::Str {
+    client.statics[0].init = c::Const::Str {
         value: "longer string".into(),
-    });
+    };
     assert_eq!(collect(&batch, &client, AlwaysSpecialize), 0);
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
     let (other, independent) = fixture();
@@ -1858,7 +1884,7 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
     for (i, text) in ["short", "a much longer string"].into_iter().enumerate() {
         let mut st = Store::over_sealed(sealed.clone());
         let mut p = program.clone();
-        p.statics[0].init = Some(c::Const::Str { value: text.into() });
+        p.statics[0].init = c::Const::Str { value: text.into() };
         let mut session = LiveSession::with_search(NoFacts, None);
         let rev = session
             .check_and_fill(&mut st, &mut p, 2)

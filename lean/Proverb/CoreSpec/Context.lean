@@ -437,8 +437,13 @@ structure Logic (Tm LT : Type) where
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
   /-- The content of the range `lo..hi` of an array or a slice of content
   `t`, a slice, given `f`, a proof that `hi` fits `usize`
-  (`core.check.element`). -/
+  (`core.check.element`). A range that `covers` an array has the element
+  list of `t` itself. -/
   range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The range `lo..hi` covers an array of length `n`
+  (`core.check.element`): `lo` is the literal 0 and `hi` is `n`, the same
+  literal or the same const parameter. Nothing is computed or proved. -/
+  covers : Tm → Tm → Tm → Bool := fun _ _ _ => false
   /-- The proof that the model of an index, a snapshot of the unsigned type
   of the width given, fits `usize`. -/
   indexFits : Nat → Tm → Tm
@@ -465,6 +470,8 @@ structure Logic (Tm LT : Type) where
   given, a natural: what an index stands for in a path and in the
   propositions below (`core.check.element`). -/
   indexModel : Nat → Tm → Tm
+  /-- Exclusive upper endpoint of an element, in mathematical naturals. -/
+  nextIndex : Tm → Option Tm := fun _ => none
   /-- The value a primitive operation computes, over its parameters `x..`
   of the types given, where the logic states it (`core.check.prim`): a
   comparison's is its decider, a `Bool` that is `true` exactly when the

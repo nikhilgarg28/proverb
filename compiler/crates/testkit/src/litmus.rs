@@ -267,7 +267,7 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
     }) {
         Ok(None) => {}
         Ok(Some(error)) => out.elaboration.push(error),
-        Err(Rejection::Growth(d)) => out.elaboration.push(reported(*d)),
+        Err(Rejection::Instances(d)) => out.elaboration.push(reported(*d)),
         Err(Rejection::Elaboration(stop)) => {
             out.elaboration
                 .push(reported(diagnostics::elaboration(&stop, &resolved)));

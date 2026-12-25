@@ -336,8 +336,10 @@ fn fill_check(p: &c::Program) -> Result<(), c::error::CoreError> {
     check(&p)
 }
 
+/// The view of the program that is elaborated, not of a finished library
+/// (`Env::of`): its models are this program's own.
 fn env(decls: &[t::TypedDecl]) -> Env {
-    st(|st| Env::of(st, 64, decls))
+    st(|st| Env::empty(64).with(st, decls))
 }
 
 fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
@@ -4216,4 +4218,44 @@ fn semantic_equality_specializes_only_the_carrier_level() {
             assert_eq!(term, app(c(name, expected), c(carrier, &[])));
         }
     }
+}
+
+#[test]
+fn closing_frames_preserves_origin_order_across_a_guard() {
+    fn end(n: u32) -> (NodeId, Frame) {
+        (NodeId(n), Frame::End { x: format!("x{n}") })
+    }
+    fn tail(n: u32) -> Closed {
+        (
+            c::Stmt::Ret {
+                o: c::Operand::Const { c: c::Const::Unit },
+                gives: vec![],
+            },
+            vec![Origin {
+                node: NodeId(n),
+                value: NodeId(n),
+                children: vec![],
+            }],
+        )
+    }
+    fn nodes(chain: &[Origin]) -> Vec<u32> {
+        chain.iter().map(|o| o.node.0).collect()
+    }
+    let guard = Frame::Guard {
+        o: c::Operand::Copy {
+            p: c::Place::Loc {
+                x: "condition".into(),
+            },
+        },
+        h: "h".into(),
+        continues_on_true: false,
+        exit: close(vec![end(4)], tail(5)),
+    };
+    let (_, origins) = close(
+        vec![end(1), end(2), (NodeId(3), guard), end(6)],
+        close(vec![end(7)], tail(8)),
+    );
+    assert_eq!(nodes(&origins), [1, 2, 3]);
+    assert_eq!(nodes(&origins[2].children[0]), [4, 5]);
+    assert_eq!(nodes(&origins[2].children[1]), [6, 7, 8]);
 }

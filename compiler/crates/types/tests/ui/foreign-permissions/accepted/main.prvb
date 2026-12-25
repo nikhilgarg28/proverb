@@ -5,7 +5,8 @@ use foundation::mem::Loc;
 use std::heap::Grant;
 use std::mem::Ptr;
 
-const POOL: AllocId = AllocId::named(1);
+const POOL: AllocId = (AllocId::named(1));
+const SAME: AllocId = (POOL);
 
 #[derive(Phantom, !Discard)]
 pub struct Open { _seal: () }
@@ -24,6 +25,8 @@ use "pool.h" {
     fn pool_get() -> (a: Loc, p: Ptr<u8>, f: Fresh<a, 64, 8, POOL>);
     trusted "pool_put: takes them back"
     fn pool_put<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, POOL>) needs(@(p.loc() === a));
+    trusted "pool_back: the same allocator, by another name"
+    fn pool_back<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, SAME>) needs(@(p.loc() === a));
     trusted "pool_read: reads a slot the program lends"
     fn pool_read<a: Loc>(p: Ptr<u32>, g: &Grant<u32, a, 1>) needs(@(p.loc() === a));
 }
