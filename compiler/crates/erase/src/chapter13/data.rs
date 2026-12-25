@@ -163,7 +163,7 @@ fn method_arguments(st: &proverb_store::terms::Store, args: &[Ty]) -> Result<Vec
         return Ok(vec![]);
     }
     let mut args = args.to_vec();
-    let mut local = c::new_store();
+    let mut local = proverb_store::terms::Store::new();
     let mut moved = c::ids::Moved::new(st, &mut local);
     for ty in &mut args {
         ty.ids(&mut moved);
