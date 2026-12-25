@@ -1432,6 +1432,11 @@ def patternArm (p : Nat) : B (Option (String × PropDecl × Nat)) := do
 def takesProof (p : Nat) : B Bool := do
   return (← patternArm (armPattern (← file) p)).isSome
 
+/-- The pattern `p` takes a proof apart at an arm with witnesses. -/
+def takesWitness (p : Nat) : B Bool := do
+  let some (_, of, i) ← patternArm (armPattern (← file) p) | return false
+  return ((of.arms.getD #[])[i]?).any (!·.witnesses.isEmpty)
+
 /-- The arms of a `match` on a proof (`logic.prop.match`): one for each way
 the proposition is proved. -/
 def checkProofArms (n : Nat) (arms : Array Nat) : B Unit := do
@@ -3219,11 +3224,11 @@ partial def block (n : Nat) (exp : Option Ty) (res : Bool := false) : B Ty := do
   let t ← blockInner n exp res
   modify fun st => { st with lexicalBlock := parent }
   let f ← file
-  -- `let P::Arm(w) @ h = e;` is a match whose arm is the rest
-  -- (`logic.prop.match.proof`)
+  -- `let P::Arm(w) @ h = e;` is a match whose arm is the rest; without
+  -- witnesses it only names proofs (`logic.prop.match.let`)
   if ← (f.nodes n).anyM (fun c => do
       if f.kind c != "LetStmt" then return false
-      (patternsIn f c).anyM takesProof) then
+      (patternsIn f c).anyM takesWitness) then
     proofGivesValue (((f.nodes n).back?).getD n) t
   endOpened n t (f.elems[n]!.next - 1)
   return t
@@ -4332,22 +4337,40 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
-/-- One argument against a parameter of mode `m` and type `t`
-(`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+/-- One argument, or one part of it, for a parameter of mode `m`: a value, or
+a borrow of a place in that mode (`values.modes.call-site`). Its type. -/
+partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let f ← file
   let (written, inner) :=
     if f.kind g == "RefExpr" then
       (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
-    else if m == .shr && t == .str && f.kind g == "Lit" && (f.child g "Str").isSome then
+    else if m == .shr && exp == some .str && f.kind g == "Lit" && (f.child g "Str").isSome then
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
-  let _ ← expr inner (some t)
+  let t ← expr inner exp
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
+  return t
+
+/-- One argument against a parameter of mode `m` and type `t`: a value, a
+place, or a tuple of places, each lent in the parameter's mode
+(`values.place.tuple`). -/
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+  let f ← file
+  let parts := f.nodes g
+  if m == .val || f.kind g != "TupleExpr" || !parts.any (f.kind · == "RefExpr") then
+    let _ ← lentPlace g m (some t)
+    return
+  let expected : List (Option Ty) := match t with
+    | .tuple ts => if ts.length == parts.size then ts.map some else parts.toList.map fun _ => none
+    | _ => parts.toList.map fun _ => none
+  let ts ← (parts.toList.zip expected).mapM fun (p, e) => lentPlace p m e
+  let whole := Ty.tuple ts
+  expect g whole (some t)
+  record g whole
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/

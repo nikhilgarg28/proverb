@@ -522,6 +522,13 @@ impl<'r> Fcx<'_, 'r> {
         self.arm_of(self.pattern_def(arm_pattern(p))).is_some()
     }
 
+    /// Whether the pattern `p` takes a proof apart at an arm with witnesses.
+    pub(super) fn takes_witness(&self, p: Node<'r>) -> bool {
+        self.arm_of(self.pattern_def(arm_pattern(p)))
+            .and_then(|(prop, i)| self.cx.sigs.props[&prop].arms.as_ref()?.get(i))
+            .is_some_and(|arm| !arm.witnesses.is_empty())
+    }
+
     /// `let P::Arm(..) @ h = e;`: `P` has no other arm.
     pub(super) fn only_arm(&mut self, p: Node<'r>) {
         let Some((prop, i)) = self.arm_of(self.pattern_def(arm_pattern(p))) else {
