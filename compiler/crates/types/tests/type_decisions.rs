@@ -541,6 +541,7 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
         fn g() -> u32 { 3 }
         fn f(c: bool, n: u32, a: Abort) { ";
     for (body, wanted) in [
+        ("let _r # _b = stamp(a);", None),
         ("let _r # _b = { let _k = 3; stamp(a) };", None),
         ("let _r # _b = if c { stamp(a) } else { return };", None),
         ("let _r # _h = { let _k = g(); same(n) };", None),

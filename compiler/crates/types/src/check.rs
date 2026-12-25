@@ -835,9 +835,9 @@ struct Fcx<'c, 'r> {
     /// Only this call receives the written evidence. Calls nested in
     /// its arguments still have to determine their own contract indices.
     contract_call: Option<(u32, Node<'r>)>,
-    /// The call whose outputs the `let` being checked names, kept for
-    /// [`Self::bind_given_outputs`].
-    named_call: Option<u32>,
+    /// The value whose outputs the `let` being checked names: the calls and
+    /// types in it are kept for [`Self::bind_given_outputs`].
+    named_value: Option<Span>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
@@ -1209,7 +1209,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
-            named_call: None,
+            named_value: None,
             for_iterator: None,
             mutable_place: None,
             reference_fields: Vec::new(),
@@ -5235,7 +5235,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             t = self.error_ty();
         }
 
-        if self.cx.locals {
+        if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
         t
@@ -5898,7 +5898,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 why: self.why(span, Reason::Annotated),
             });
             if s.child(K::PermBinds).is_some() {
-                self.named_call = init.map(|e| Self::outermost_call(e).index());
+                self.named_value = init.map(Node::span);
             }
             let ty = match init {
                 Some(e) => self.check(e, exp.as_ref()),
@@ -6926,7 +6926,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
         }
-        if self.cx.locals {
+        if self.keeps(n) {
             self.exprs.push((n.index(), t));
         }
         if self.by_operands {
@@ -7785,11 +7785,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         matches!(self.kind(t), Kind::Unknown | Kind::Error)
     }
 
+    /// Whether the type of `n`, and the call it is, are kept.
+    fn keeps(&self, n: Node<'r>) -> bool {
+        self.cx.locals
+            || (self.named_value.as_ref())
+                .is_some_and(|v| v.start <= n.span().start && n.span().end <= v.end)
+    }
+
     /// The call of `Try`'s member `name` at `carrier` that `key` makes,
     /// kept for elaboration (`ops.try`, `ops.try.block`), and what it
     /// returns.
     fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) -> Option<Ty> {
-        if !self.cx.locals && self.named_call != Some(key.index()) {
+        if !self.keeps(key) {
             return None;
         }
         let id = self.cx.reader.std().lang_item("try")?;
@@ -10111,7 +10118,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if self
             .contract_call
             .is_some_and(|(call, _)| call == n.index())
-            || self.named_call == Some(n.index())
+            || self.keeps(n)
         {
             // `f(..) # (..)`: its contract arguments are checked against it,
             // and the names of `let y # (..) = f(..)`
