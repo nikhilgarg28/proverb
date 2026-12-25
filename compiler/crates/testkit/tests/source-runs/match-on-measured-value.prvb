@@ -198,6 +198,23 @@ logic fn first(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
         }
 }
 
+// the decider of such a fn matches as the fn does
+#[decidable]
+#[decreases(size(xs))]
+logic fn ends(xs: List<Nat>) -> Prop {
+    match xs {
+        List::Nil => true === true,
+        List::Cons(x, rest) => {
+            let less: @(size(rest) < size(List::Cons(x, rest))) = smaller(x, rest);
+            ends(rest)
+        },
+    }
+}
+
+logic fn decided(xs: List<Nat>, h: @(decide!(ends(xs)) === true)) -> @(ends(xs)) {
+    _
+}
+
 fn main() -> u32 {
     42
 }
