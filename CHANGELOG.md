@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### What `needs` and `gives` are
+
+- Chapter 4 says that they are sugar for a longer parameter and result list, and
+  that `Fungible` is the only extra requirement on an entry. No rule changes. The
+  rules that differ are in `issues/contracts-differ-from-parameters.md`.
+
 ### Tuples of places that carry proofs (RFC 0136, accepted, not built)
 
 - A tuple of borrowed places may carry proofs about them, `(&xs, &i, h)`, as a
@@ -20,6 +26,7 @@ only the current rules; the history lives here.
   as `&T` is held while the closure lives, like any borrow, and a fact is proved
   where the closure is written.
 
+<<<<<<< claude/rfc-0128-static-mut
 ### `static mut` for every type (RFC 0128, accepted, being built)
 
 - `COUNT.acquire()` returns an `Option<StaticCell<T>>`, one linear value that
@@ -33,6 +40,14 @@ only the current rules; the history lives here.
 - A union may declare `Literal` if every payload has it; RFC 0052 allowed none.
 - A program with a static aligned to more than 4096, or one that hands out the
   bytes of an empty `MemBlock`, is not built.
+=======
+### Asm code in the core (RFC 0140, accepted, not built)
+
+- A `match` on a union by `&` or `&mut` tells what the union holds, as a `match` on an enum does
+  ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
+  nothing about the union.
+- The core writes an asm block as two statements, and its labels as a group of join points.
+>>>>>>> origin/main
 
 ### Labels in asm code (RFC 0130, accepted, not built)
 
@@ -41,6 +56,14 @@ only the current rules; the history lives here.
 - An entry of a label's `needs` may have a name, and may be an erased value that is not a
   proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
 - A label that nothing names is reported with a warning. Before, it was an error.
+
+### A Corp says who owns each stored value (RFC 0118, accepted, not built)
+
+- `trait Corp` gets `owns` and three laws, and a store of a value that may not be
+  lost asks that no other claim owns a part of the place (`corp.owns`). A program
+  can then no longer lose such a value through a Corp it writes itself.
+- A place that several claims own, like the inside of a lock, can't take such a
+  value until a later RFC. std has no such type.
 
 ### Asm code (RFC 0121, accepted, not built)
 
@@ -54,6 +77,12 @@ only the current rules; the history lives here.
   contract could contain it.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
+
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
 
 ### Small values travel in registers (RFC 0129, accepted, not built)
 

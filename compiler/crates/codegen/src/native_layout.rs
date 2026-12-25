@@ -559,6 +559,7 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            shared_writes: false,
             fields: fields
                 .iter()
                 .map(|&t| Field {
