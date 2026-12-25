@@ -129,8 +129,8 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             {
                 return Err(format!("type {i}: invalid or noncanonical integer type"));
             }
-            Type::Array(_, n) if *n > u64::from(u32::MAX) => {
-                return Err(format!("type {i}: array length exceeds u32"));
+            Type::Array(_, n) if p.pointer_bits() == 32 && u32::try_from(*n).is_err() => {
+                return Err(format!("type {i}: array length exceeds usize"));
             }
             Type::Array(t, _) | Type::Slice(t) if t.0 >= i => {
                 return Err(format!("type {i}: element must precede its container type"));

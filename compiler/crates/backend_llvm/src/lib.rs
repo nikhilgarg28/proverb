@@ -309,11 +309,12 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     }
     if let Some(id) = entry {
         let ret = abi::scalar(p, p.functions[id].result);
+        let convention = abi::CONVENTION;
         if let Some(ret) = ret {
-            ir.push_str(&format!("define i32 @main() {{\n %r = call {ret} @pv_f{id}()\n %status = and i32 %r, 255\n ret i32 %status\n}}\n"));
+            ir.push_str(&format!("define i32 @main() {{\n %r = call {convention}{ret} @pv_f{id}()\n %status = and i32 %r, 255\n ret i32 %status\n}}\n"));
         } else {
             ir.push_str(&format!(
-                "define i32 @main() {{\n call void @pv_f{id}()\n ret i32 0\n}}\n"
+                "define i32 @main() {{\n call {convention}void @pv_f{id}()\n ret i32 0\n}}\n"
             ));
         }
     }

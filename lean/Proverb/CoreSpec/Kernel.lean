@@ -4672,9 +4672,28 @@ partial def assocGoals : Ty → List (List Ty)
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
   | _ => []
 
-/-- Each implementation's head names no associated type, each bound is
-below the head and names no associated type, its parameters in the head
-(`core.check.impl.founded`), and each associated type it gives names
+/-- The type parameters of an implementation that only a binding fixes, `X`
+in `a: Source<Item = X>`: found in rounds, from those its type and arguments
+name, each by a bound whose own parameters are known. -/
+def Impl.fixedParams (i : Impl) : List String := Id.run do
+  let vars := (i.typeParams.filter (!·.const)).map (·.name)
+  let mut known := (i.ty :: i.args).flatMap (tyParamsIn vars)
+  let mut fixed := []
+  for _ in vars do
+    let round := (i.typeParams.filter fun q => known.contains q.name).flatMap fun q =>
+      (q.bounds.filter fun b => (b.args.flatMap (tyParamsIn vars)).all known.contains).flatMap fun b =>
+        b.bindings.filterMap fun (_, u) => match u with
+          | .param a => if known.contains a then none else some a
+          | _ => none
+    known := known ++ round
+    fixed := fixed ++ round
+  return fixed
+
+/-- Each implementation's head names no associated type; each bound names
+only parameters in the head or that a binding fixes, and is below the head
+unless it names an associated type or a fixed parameter
+(`core.check.impl.founded`): Core follows the evidence it is given, so such
+a bound may be any size here; and each associated type it gives names
 associated types only of goals below the head, not nested
 (`core.check.impl.founded.assoc`). Checked once per implementation; no
 other termination analysis runs. -/
@@ -4689,28 +4708,27 @@ def Program.foundedOk (P : Program) : Chk Unit := do
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let vars := (i.typeParams.filter (!·.const)).map (·.name)
-    let inHead := head.flatMap (tyParamsIn vars)
+    let fixed := i.fixedParams
+    let known := head.flatMap (tyParamsIn vars) ++ fixed
     let constInHead := head.flatMap constParamsOf
     for q in i.typeParams do
       for b in q.bounds do
         let goal := (CTy.param q.name : Ty) :: b.args
-        if b.args.any namesAssoc then
-          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names an associated type"
-        unless (goal.flatMap (tyParamsIn vars)).all inHead.contains
-            && (goal.flatMap constParamsOf).all constInHead.contains do
+        let named := goal.flatMap (tyParamsIn vars)
+        unless named.all known.contains && (goal.flatMap constParamsOf).all constInHead.contains do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
-        unless goalBelow vars goal head do
+        unless b.args.any namesAssoc || named.any fixed.contains || goalBelow vars goal head do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
         -- a binding `N = U` names no associated type, and only parameters
-        -- of the head
+        -- of the head or that a binding fixes
         for (n, u) in b.bindings do
           if namesAssoc u then
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names an associated type"
-          unless (tyParamsIn vars u).all inHead.contains && (constParamsOf u).all constInHead.contains do
+          unless (tyParamsIn vars u).all known.contains && (constParamsOf u).all constInHead.contains do
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names a parameter not in its type or arguments"
     for (N, T) in i.assocTys do
       for g in assocGoals T do
-        if g.any namesAssoc then
+        if g.any namesAssoc || (g.flatMap (tyParamsIn vars)).any fixed.contains then
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of an associated type"
         unless goalBelow vars g head do
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
@@ -4808,7 +4826,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       let vars := i.typeParams.map (·.name)
       let head := i.ty :: i.args
       unless i.typeParams.all fun q =>
-          (head.flatMap (if q.const then constParamsOf else tyParamsIn vars)).contains q.name do
+          (head.flatMap (if q.const then constParamsOf else tyParamsIn vars)).contains q.name ||
+            (!q.const && i.fixedParams.contains q.name) do
         throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
       if i.traitIndices.length != t.indices.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")

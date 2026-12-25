@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1318;
+const CORPUS_SIZE: usize = 1319;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -480,7 +480,7 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
     p.definitions.push(Definition {
         name: "ok".into(),
-        r#type: Term::Sort { level: 0 },
+        r#type: Term::Sort { level: 0 }.into(),
         value: k("Bool.true").into(),
         opaque_body: false,
     });
