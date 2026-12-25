@@ -703,6 +703,7 @@ mod-method/method-outside-not-imported.reject.prvb:11 P0203: stopped: P0100 on l
 mod-method/one-trait-ambiguous-arguments.reject.prvb:9 P0225: reported
 mod-method/one-trait-no-application.reject.prvb:9 P0225: reported
 mod-method/primitive-private-trait.reject.prvb:8 P0204: reported
+mod-method/tuple-trait-method.reject.prvb:8 P0203: reported
 mod-method/two-traits-still-clash.reject.prvb:11 P0219: reported
 mod-prelude/memory-primitive-needs-import.reject.prvb:5 P0100: reported
 mod-std/body-to-come-outside-std.reject.prvb:4 P0111: reported
