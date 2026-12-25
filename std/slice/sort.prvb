@@ -11,7 +11,6 @@
 use super::{
     SliceOrder,
     apply_swap,
-    check_sorted,
     exclude_interval,
     flip_bound,
     inverted,
@@ -21,7 +20,6 @@ use super::{
     read_same_list,
     relabel,
     same_cell,
-    swap,
     swapped_frame,
     swapped_index,
     unchanged,
@@ -1708,7 +1706,7 @@ fn sink_once<T: ?Discard + Model + Ord, original: List<Snap<T>>, start: Nat, end
     let pair: @(
         <ModelOf<T> as TotalOrder>::le(T::model(read_at(xs, j, a)), T::model(read_at(xs, m, b)))
     ) = _;
-    swap(&mut s, j, m);
+    s.swap(j, m);
     let ys: List<Snap<T>> = snapshots<T>(snap!(s));
     let same: @(length(ys) === length(xs)) = _;
     let exact: @(
@@ -1962,7 +1960,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     )
 {
     let original: List<Snap<T>> = snapshots<T>(snap!(s));
-    if check_sorted(&s) {
+    if s.check_sorted() {
         let _perm = unchanged(original);
         return;
     }
@@ -1990,7 +1988,7 @@ pub(super) fn unstable<T: ?Discard + Model + Ord>(s: &mut [T])
         let xs: List<Snap<T>> = snapshots<T>(snap!(s));
         let a: @(0 < s.len()) = _;
         let b: @(e < s.len()) = _;
-        swap(&mut s, 0, e);
+        s.swap(0, e);
         let ys: List<Snap<T>> = snapshots<T>(snap!(s));
         let same: @(length(ys) === length(xs)) = _;
         let exact: @(
@@ -2103,7 +2101,7 @@ fn sink_once_by<T: ?Discard + Model, F: SliceOrder<T>, original: List<Snap<T>>>(
     let xs: List<Snap<T>> = snapshots<T>(snap!(s));
     let a: @(j < s.len()) = _;
     let b: @(m < s.len()) = _;
-    swap(&mut s, j, m);
+    s.swap(j, m);
     let ys: List<Snap<T>> = snapshots<T>(snap!(s));
     let exact: @(
         ys
@@ -2192,7 +2190,7 @@ pub(super) fn unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], co
         let xs: List<Snap<T>> = snapshots<T>(snap!(s));
         let a: @(0 < s.len()) = _;
         let b: @(end < s.len()) = _;
-        swap(&mut s, 0, end);
+        s.swap(0, end);
         let ys: List<Snap<T>> = snapshots<T>(snap!(s));
         let exact: @(
             ys

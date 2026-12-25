@@ -409,10 +409,10 @@ What the foreign function does with a callback is part of its trusted
 declaration, since only its author knows. The frame below says what it may
 always do.
 
-### Rights that a foreign caller lends (`foreign.roots`)
+### Rights that a foreign caller lends or gives (`foreign.roots`)
 
 An exported function may borrow root permissions with `&` in its `needs`
-block, and nothing else:
+block, or take them by value as `main` does, and nothing else:
 
 ```proverb
 pub extern fn table_check(t: &[u8]) needs(&Abort) { assert(t.len() >= 48); .. }
@@ -430,8 +430,21 @@ RFC adds that calling a Proverb function counts as doing what that function
 needs. So an import that calls `table_check` must itself borrow `&Abort`. Where the
 type of a callback parameter lists a root, the compiler sees this and demands it.
 
-A root by value or by `&mut` stays an error, since nothing stops foreign code from
-calling twice.
+A function that borrows a root has it for the length of the call. One that starts work
+which goes on after it returns needs its own, so it takes the root by value:
+
+```proverb
+pub extern fn pool_start(threads: u32) -> Box<Pool> needs(Heap, Abort, Spawn) { .. }
+```
+
+Each call gets new ones. This RFC first refused it, because nothing stops foreign code
+from calling twice, and then the program has two. That is harmless now: RFC 0134 lets a
+program make a second `Heap`, `Abort`, `Spawn` or `Globals` from one that it has
+(`duplicate(&mut self)`), so holding one never meant that nobody else does. What a root
+means is that the program allows the thing. Here the foreign program does, for as long as
+it runs, and the header says so. An import that calls such a function takes the root by
+value too. `Current<t>` is still only lent, and `&mut` on a root stays an error, since a
+function that wants more than a borrow takes the root.
 
 ### What a foreign caller promises (`foreign.caller`)
 
@@ -451,13 +464,20 @@ by name or through a pointer, it promises:
    the object is still live. A `Box` was given out as one and has not been given back
    since. An `Own` has no other owner. Neither overlaps another argument or is used
    afterwards.
-4. **Rights.** The program may do what the borrowed roots allow.
+4. **Rights.** The program may do what the roots allow, during the call and, for a root
+   that the function takes by value, also after it.
 5. **Threads.** All this holds against other threads too. A function that borrows
    `Current<t>` is called on thread `t`, with objects that were given out for that thread,
    and stays on it until it returns.
    No signal handler calls a
    Proverb function: it might interrupt the allocator, or a C function that the Proverb
-   function calls too.
+   function calls too. Nothing cancels a thread in the middle of a Proverb function, since
+   what the function holds would never be given back.
+6. **The process.** The library is not unloaded while its code or a thread that it started
+   runs, or before the threads that called it have ended: RFC 0134's `ThreadLocal<T>` is
+   made on a foreign thread when it is first used there, and cleaned up by the operating
+   system's hook at the end of that thread. A child made by `fork` calls no Proverb
+   function, since it has only one of the parent's threads and locks may stay held.
 
 These are the only promises. They follow from the signature, so the source
 needs no further mark, and the generated header states them above each
@@ -802,8 +822,8 @@ functions with variable arguments.
 | `foreign.callback.generic` | `litmus-packages/foreign-boundary/closure-as-context.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/exported-generic.reject.json` |
 | `foreign.callback.type` | `litmus-packages/foreign-boundary/callback-in-a-variable.accept.json`, `litmus-packages/foreign-boundary/callback-left-out.accept.json`, `litmus-packages/foreign-boundary/callback-variable-of-another-type.reject.json` |
 | `foreign.callback.pointer` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/pointer-type-in-parentheses.accept.json`, `litmus-packages/foreign-boundary/callback-needs-more.reject.json`, `litmus-packages/foreign-boundary/callback-on-a-pool.reject.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json`, `litmus-packages/foreign-boundary/window-used-by-workers.reject.json` |
-| `foreign.roots` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/exported-index.reject.json`, `litmus-packages/foreign-boundary/exported-thread-that-nothing-names.reject.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json` |
-| `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json` |
+| `foreign.roots` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/roots-taken.accept.json`, `litmus-packages/foreign-boundary/exported-index.reject.json`, `litmus-packages/foreign-boundary/exported-thread-that-nothing-names.reject.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json` |
+| `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json`, `litmus-packages/foreign-boundary/callback-takes-what-is-lent.reject.json` |
 | `foreign.thread` | `litmus-packages/foreign-boundary/library-state.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/library-state-shared.reject.json` |
 | `foreign.thread.current` | `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/current-given-back.reject.json`, `litmus-packages/foreign-boundary/current-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/current-taken.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
 | `types.class.send` | `litmus-packages/foreign-boundary/closure-with-a-current.accept.json`, `litmus-packages/foreign-boundary/current-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/permission-of-a-job.accept.json`, `litmus-packages/foreign-boundary/current-as-a-context.reject.json`, `litmus-packages/foreign-boundary/current-behind-a-ref.reject.json`, `litmus-packages/foreign-boundary/current-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/current-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/mark-beside-an-unmarked-trait.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json` |
@@ -846,7 +866,7 @@ They stay as they are until the owner decides.
 | `litmus-packages/rust-spellings/import-c-keyword.reject.json` | stays rejected, for a missing language; its error text changes |
 | `litmus/conservative-extern/extern-enum.reject.prvb` | stays rejected, for a missing `repr`; its error text changes |
 | `litmus/conservative-extern/needs-proof.reject.prvb` | stays rejected; its error text, "no nonempty needs block", changes |
-| `litmus-packages/fn-entry/extern-cannot-request-root.reject.json` | stays rejected, since it asks for `Abort` by value; its error text changes |
+| `litmus-packages/fn-entry/extern-cannot-request-root.reject.json` | becomes accepted: an exported function may take `Abort` by value |
 | each of the 16 other examples with a C block | the spelling only |
 
 ## Interactions
@@ -855,7 +875,7 @@ They stay as they are until the owner decides.
 |---|---|
 | Types and interfaces | `Own<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. `Current<t>` and `ThreadId` in `std::thread`, and a class `Send` that every type but `Current<t>` has. |
 | Contracts, logic and proofs | Contracts on imports speak of a foreign object's logical fields as of any value's. No new form of proof. |
-| Ownership and permissions | Loans across the boundary are ordinary loans. `Own` is linear. No permission crosses except borrowed roots and, to a callback, what the import borrows. |
+| Ownership and permissions | Loans across the boundary are ordinary loans. `Own` is linear. No permission crosses except roots and, to a callback, what the import borrows. |
 | Erasure and runtime behavior | Logical fields and rights erase. `Option` and `Result` are converted at a crossing call. Nothing is checked at run time. |
 | Modules, compilation and caching | `use` no longer takes a header. A provider's output is cached by the block, the foreign compiler and its inputs (`pkg.build-task.inputs`), so an edit elsewhere builds no foreign code. |
 | C interoperability | This RFC. |
@@ -940,6 +960,10 @@ anywhere.
 **`&mut Globals` for a library that must be alone.** A callback that a library keeps and
 calls from its own thread is lent `&Globals` there, whatever the rest of the program has.
 So a root can give leave and never exclusion.
+
+**Only borrowed roots for exported functions**, which was the rule until 2026-12-25. A
+library that keeps threads or grows a pool after the call would need an import that hands
+it a root, with a trusted claim in each such library.
 
 **A mark for foreign types that change behind `&`.** `shared struct regex;` would
 make the author say that `&` does not mean read-only. It would add a word to most C++
@@ -1038,7 +1062,7 @@ worth a proof in Lean when it is built.
   as in a callback without a context. `std::thread` can later have a key for the thread
   that runs, and two equal keys then prove that two threads are one.
 - A right that the host of a program has when it calls, such as that Python's global lock
-  is held or that a graphics context is current. A foreign caller lends only roots and the
+  is held or that a graphics context is current. A foreign caller gives only roots and the
   `Current`. For now such a right is the result of an imported function that asks for it, as
   `PyGILState_Ensure` does. The functions that use it also borrow `&Current<t>`, since the
   right itself is `Send`.
@@ -1060,7 +1084,7 @@ The build, in order:
 
 1. The `import c` spelling, with every block in the repository rewritten in
    the same change.
-2. Plain values, borrowed parameters and borrowed roots in defined
+2. Plain values, borrowed parameters and roots in defined
    `extern fn`s, in the Lean model's foreign entry first. The LevelDB port
    then builds without a patch.
 3. Borrowed parameters in imports, foreign objects, `Own` and `Current`. The
