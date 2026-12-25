@@ -2141,7 +2141,7 @@ def arg (mode : Mode) (t : Kernel.Ty) : Arg KTm KTy → LM (List IArg)
     match ← operand P o with
     | some o => pure [.value o]
     | none => pure []
-  | .group ps _ | .shrs ps => do
+  | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
     return (← ps.mapM fun p => do sharedPlaces P (← place P p)).flatten
   | .muts ps => do
