@@ -2376,9 +2376,9 @@ fn size_member(adt: &AdtSig, name: &str) -> bool {
             }))
 }
 
-/// Two own methods of a type with one name: an error at the later
-/// (`mod.method.clash`). A type's own methods are those of its `impl`
-/// blocks in the module that declares it, traits' included.
+/// Two own members of a type with one name: an error at the later
+/// (`mod.method.clash`). A type's own members are the methods and constants
+/// of its `impl` blocks in the module that declares it, traits' included.
 fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
     let mut out = Vec::new();
@@ -2387,7 +2387,8 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|(id, _)| id.0);
     for (adt, impls) in adts {
         let module = world.item(*adt).module;
-        let mut seen: Vec<&items::FnSig> = Vec::new();
+        // each member's kind, name, file and the span of its name
+        let mut seen: Vec<(&str, &str, FileId, Span)> = Vec::new();
         for imp in impls {
             let imp = &sigs.impls[imp.0 as usize];
             if imp.interface.is_some()
@@ -2396,48 +2397,59 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             {
                 continue;
             }
-            for f in &imp.methods {
+            let methods = imp.methods.iter().map(|f| {
                 let f = &sigs.fns[f.0 as usize];
-                if sigs.adts.get(adt).is_some_and(|a| size_member(a, &f.name)) {
+                ("method", f.name.as_str(), f.file, f.name_span)
+            });
+            let constants = imp.consts.iter().map(|c| {
+                let decl = reader.node(imp.file, c.node);
+                let span = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
+                ("constant", c.name.as_str(), imp.file, span)
+            });
+            for member @ (what, name, file, span) in methods.chain(constants) {
+                if sigs.adts.get(adt).is_some_and(|a| size_member(a, name)) {
                     out.push((
-                        f.file,
+                        file,
                         Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a logical size declaration named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a logical size declaration named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
+                            span,
                             "this declaration is supplied by the compiler",
                         ),
                     ));
                     continue;
                 }
-                match seen.iter().find(|g| g.name == f.name) {
-                    Some(first) => {
+                match seen.iter().find(|(_, other, ..)| *other == name) {
+                    Some(&(first, _, first_file, first_span)) => {
+                        let second = if first == what {
+                            format!("a second {what} of this name")
+                        } else {
+                            format!("a {what} of the same name")
+                        };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
                             format!(
-                                "`{}` already has a method named `{}`",
-                                world.item(*adt).name,
-                                f.name
+                                "`{}` already has a {first} named `{name}`",
+                                world.item(*adt).name
                             ),
-                            f.name_span,
-                            "a second method of this name",
+                            span,
+                            second,
                         );
-                        d = if first.file == f.file {
-                            d.also(first.name_span, "the first")
+                        d = if first_file == file {
+                            d.also(first_span, "the first")
                         } else {
-                            let other = world.file(first.file);
-                            d.related(&other.source(), first.name_span, "the first")
+                            let other = world.file(first_file);
+                            d.related(&other.source(), first_span, "the first")
                         };
                         d = d
-                            .note("ordinary methods in the type's own module must have distinct names; trait members retain their trait application identity")
+                            .note("ordinary methods and constants in the type's own module must have distinct names; trait members retain their trait application identity")
                             .help("rename one of them");
-                        out.push((f.file, d));
+                        out.push((file, d));
                     }
-                    None => seen.push(f),
+                    None => seen.push(member),
                 }
             }
         }

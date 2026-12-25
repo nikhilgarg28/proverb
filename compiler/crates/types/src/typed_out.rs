@@ -4632,17 +4632,8 @@ impl<'a> Emit<'a> {
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
                         let sigs = self.sigs;
-                        // the one its type selects, or else the only one
-                        let named = match self.body.calls.get(&n.index()) {
-                            Some(call) => {
-                                crate::items::fn_const(sigs, &sigs.fns[call.function.0 as usize])
-                            }
-                            None => {
-                                crate::items::path_consts(&reader, sigs, self.file, n, self.owner)
-                                    .first()
-                                    .copied()
-                            }
-                        };
+                        let named =
+                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
                         let Some((imp, k)) = named else {
                             return unsupported(n, "this name as a value");
                         };

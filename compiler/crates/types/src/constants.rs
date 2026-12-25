@@ -57,7 +57,7 @@ pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Cons
 }
 
 /// The value of an implementation's associated constant, `usize::MAX`
-/// ([`crate::items::path_consts`]).
+/// ([`crate::items::path_const`]).
 pub(crate) fn associated_value(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -238,13 +238,10 @@ impl<'e, 'r> Eval<'e, 'r> {
         let tok = last_name(e).ok_or(NoValue::Unsupported)?;
         match self.reader.def(file, tok.index()) {
             Some(Def::Member) => {
-                let named =
-                    crate::items::path_consts(self.reader, self.sigs, file, e, self.owner);
-                // which of several is meant depends on the type
-                match named.as_slice() {
-                    [(imp, k)] => self.associated(*imp, *k),
-                    _ => Err(NoValue::Unsupported),
-                }
+                let (imp, k) =
+                    crate::items::path_const(self.reader, self.sigs, file, e, self.owner)
+                        .ok_or(NoValue::Unsupported)?;
+                self.associated(imp, k)
             }
             _ => self.named(file, tok, e.span()),
         }

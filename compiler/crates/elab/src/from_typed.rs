@@ -115,6 +115,9 @@ pub struct StructFields {
     /// it names each (`types.logical.opaque`).
     #[serde(default)]
     indices: usize,
+    /// The module that alone builds it (`core.check.sealed`).
+    #[serde(default)]
+    sealed: Option<String>,
     pub fields: Vec<(String, bool)>,
 }
 
@@ -1711,6 +1714,7 @@ impl Env {
                             ambient: s.ambient,
                             value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
                             indices: s.indices.len(),
+                            sealed: s.sealed.clone(),
                             fields,
                         },
                     );

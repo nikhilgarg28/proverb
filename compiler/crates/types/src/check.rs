@@ -8203,42 +8203,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(d);
     }
 
-    /// The type of `Type::NAME`: the type the constant is declared with, in
-    /// the implementation for the type's arguments here.
+    /// The type of `Type::NAME`: the type the constant is declared with, at
+    /// the type's arguments here.
     fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let sigs = self.cx.sigs;
-        let named =
-            crate::items::path_consts(&self.cx.reader, sigs, self.file, path, self.f.owner);
-        let names = segments(path);
-        let written = match names.as_slice() {
-            [.., qualifier, _] => match self.cx.reader.def(self.file, qualifier.index()) {
-                Some(Def::SelfType) => self.f.self_ty,
-                Some(Def::Item(id)) if !named.is_empty() => self.qualifier_type(path, id),
-                _ => None,
-            },
-            _ => None,
-        };
-        // the implementations for the arguments written; the coherence of
-        // inherent members leaves one
-        let fits: Vec<(ImplId, usize)> = match written {
-            Some(actual) if named.len() > 1 => named
-                .iter()
-                .copied()
-                .filter(|(imp, _)| self.may_be_of(*imp, actual))
-                .collect(),
-            _ => named.clone(),
-        };
-        let [(imp, k)] = fits.as_slice() else {
-            if !named.is_empty() && fits.is_empty() {
-                return self.no_constant(path, last);
-            }
+        let Some((imp, k)) =
+            crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
+        else {
             return self.unknown();
         };
         let owner = &sigs.impls[imp.0 as usize];
-        let constant = &owner.consts[*k];
+        let constant = &owner.consts[k];
         let decl = self.cx.reader.node(owner.file, constant.node);
-        let vis = self.cx.reader.unrecorded().world.visibility_of(owner.file, decl);
-        if !self.visible(vis, owner.file) {
+        let world = &self.cx.reader.unrecorded().world;
+        if !self.visible(world.visibility_of(owner.file, decl), owner.file) {
             self.report(Diagnostic::new(
                 codes::MEMBER_NOT_VISIBLE,
                 format!("the constant `{}` is not visible here", constant.name),
@@ -8246,28 +8224,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "used outside its visibility",
             ));
         }
+        let names = segments(path);
+        let written = match names.as_slice() {
+            [.., qualifier, _] => match self.cx.reader.def(self.file, qualifier.index()) {
+                Some(Def::SelfType) => self.f.self_ty,
+                Some(Def::Item(id)) => self.qualifier_type(path, id),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(actual) = written
+            && !self.may_be_of(imp, actual)
+        {
+            let shown = self.show(actual);
+            self.report(Diagnostic::new(
+                codes::NO_MEMBER,
+                format!("`{shown}` has no constant `{}`", constant.name),
+                path.span(),
+                "it is declared for other arguments of the type",
+            ));
+            return self.error_ty();
+        }
         match constant.function {
-            Some(fid) => {
-                if let Some(actual) = written
-                    && !self.may_be_of(*imp, actual)
-                {
-                    return self.no_constant(path, last);
-                }
-                self.call_selected_on(path, fid, None, last, &[], None, written)
-            }
+            Some(fid) => self.call_selected_on(path, fid, None, last, &[], None, written),
             None => constant.ty,
         }
-    }
-
-    fn no_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
-        let name = last.text(self.text);
-        self.report(Diagnostic::new(
-            codes::NO_MEMBER,
-            format!("the constant `{name}` is declared for other arguments of this type"),
-            path.span(),
-            "not declared for these arguments",
-        ));
-        self.error_ty()
     }
 
     /// Whether the implementation `imp` may be the one of a type `actual`:

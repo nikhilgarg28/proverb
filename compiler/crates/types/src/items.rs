@@ -508,8 +508,8 @@ pub struct ConstSig {
     /// the type it is declared with
     pub ty: Ty,
     /// The constant as a function ([`constant_fn`]): one whose value has
-    /// parts, or that a type with arguments has, which selects the
-    /// implementation and instantiates its parameters.
+    /// parts, or whose implementation has parameters, which a use
+    /// instantiates.
     pub function: Option<FnId>,
 }
 
@@ -5328,11 +5328,10 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
-    let applied = matches!(sigs.interner.kind(self_ty), Kind::Adt(_, args) if !sigs.interner.global_list(args).is_empty());
     for k in 0..sigs.impls[id.0 as usize].consts.len() {
         let imp = &sigs.impls[id.0 as usize];
         let constant = &imp.consts[k];
-        if applied || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
+        if !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
             let decl = reader.node(file, constant.node);
             let f = constant_fn(reader, file, decl, constant.ty, false, Some((id, imp)));
             let fid = FnId(sigs.fns.unrecorded().len() as u32);
@@ -5411,17 +5410,17 @@ fn impl_head(reader: &Reader<'_>, imp: &ImplSig) -> Option<Def> {
     reader.def(imp.file, tok.index())
 }
 
-/// The associated constants a value path `Type::NAME` in `file` may name,
-/// `usize::MAX`: each implementation with no trait that declares the name
-/// for the type, whatever its arguments. `Self` is the type of `owner`, the
-/// implementation the path stands in.
-pub(crate) fn path_consts(
+/// The associated constant a value path `Type::NAME` in `file` names,
+/// `usize::MAX`, and the implementation with no trait that declares it. A
+/// type has one of the name, whatever its arguments (`mod.method.clash`).
+/// `Self` is the type of `owner`, the implementation the path stands in.
+pub(crate) fn path_const(
     reader: &Reader<'_>,
     sigs: &Sigs,
     file: FileId,
     path: Node<'_>,
     owner: Option<ImplId>,
-) -> Vec<(ImplId, usize)> {
+) -> Option<(ImplId, usize)> {
     let names: Vec<Node<'_>> = path
         .children()
         .filter(|c| c.kind() == K::PathSeg)
@@ -5431,35 +5430,21 @@ pub(crate) fn path_consts(
         })
         .collect();
     let [.., qualifier, last] = names.as_slice() else {
-        return Vec::new();
+        return None;
     };
-    let base = match reader.def(file, qualifier.index()) {
-        Some(Def::SelfType) => {
-            owner.and_then(|id| impl_head(reader, &sigs.impls[id.0 as usize]))
-        }
+    let base = match reader.def(file, qualifier.index())? {
+        Def::SelfType => impl_head(reader, &sigs.impls[owner?.0 as usize])?,
         base => base,
     };
-    if base.is_none() {
-        return Vec::new();
-    }
     let name = last.text(reader.text(file));
     let declared = |(i, imp): (usize, &ImplSig)| {
         if imp.interface.is_some() {
             return None;
         }
         let k = imp.consts.iter().position(|c| c.name == name)?;
-        (impl_head(reader, imp) == base).then_some((ImplId(i as u32), k))
+        (impl_head(reader, imp) == Some(base)).then_some((ImplId(i as u32), k))
     };
-    sigs.impls.iter().enumerate().filter_map(declared).collect()
-}
-
-/// The associated constant declared at the node of the function `f`
-/// ([`constant_fn`]).
-pub(crate) fn fn_const(sigs: &Sigs, f: &FnSig) -> Option<(ImplId, usize)> {
-    let owner = f.owner?;
-    let consts = &sigs.impls[owner.0 as usize].consts;
-    let k = consts.iter().position(|c| c.node == f.node)?;
-    Some((owner, k))
+    sigs.impls.iter().enumerate().find_map(declared)
 }
 
 /// Each generic's type where it is a logical parameter that is not an

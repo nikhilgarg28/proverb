@@ -2015,25 +2015,7 @@ impl Fx<'_, '_> {
                     root: path.root,
                     path: fixed,
                 };
-                match &t {
-                    Ty::Tuple { elems, .. } => {
-                        let rts = elems
-                            .iter()
-                            .map(|t| self.rty(t))
-                            .collect::<Result<Vec<_>>>()?;
-                        let parts = rts
-                            .iter()
-                            .enumerate()
-                            .map(|(i, rt)| {
-                                rt.is_runtime().then(|| {
-                                    path.clone().then(Proj::Field(runtime_position(&rts, i)))
-                                })
-                            })
-                            .collect();
-                        Bind::Split(parts, t)
-                    }
-                    _ => Bind::Place(path, t),
-                }
+                Bind::Place(path, t)
             }
             PlaceL::Group(bs, t) => Bind::Group(bs, t),
             PlaceL::Split(parts, t) => Bind::Split(parts, t),

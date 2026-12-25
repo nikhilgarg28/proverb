@@ -3186,13 +3186,7 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
           | .element ix => do pure (Proj.element (← fixed ix))
           | other => pure other]
       let path : Path := ⟨path.root, proj⟩
-      match t with
-      | .tuple elems .. => do
-        let rts ← elems.mapM fun t => liftE (rty P t)
-        let parts := rts.zipIdx.map fun (rt, i) =>
-          if rt.isRuntime then some (path.then (.field (runtimePosition rts i))) else none
-        pure (Bind.split parts t)
-      | _ => pure (.place path t)
+      pure (Bind.place path t)
     | .group bs t => pure (.group bs t)
     | .split parts t => pure (.split parts t)
     | .erased t => pure (.erased t)
