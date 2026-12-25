@@ -3761,9 +3761,17 @@ partial def asmRegister (arch : String) (tok : Nat) : B Ty := do
 partial def registerHolds (t : Ty) : B (Option Ty) := do
   let some (adt, args) ← adtOf t | return none
   let tf := (← read).w.files[adt.file]!
-  if !(tf.standard && tf.src.dirs.head? == some "arch") then return none
+  if !(tf.standard && tf.src.dirs.head? == some "arch") || adt.name == "Mem" then return none
   let some (_, payload) := adt.variants.find? (·.1 == "Set") | return none
   return payload.head?.map (·.subst args.toArray)
+
+/-- The type of the place in memory that an argument for a parameter of this
+type is: `T` for a `Mem<T>` (`asm.operand.memory`). -/
+partial def asmMemory (t : Ty) : B (Option Ty) := do
+  let some (adt, args) ← adtOf t | return none
+  let tf := (← read).w.files[adt.file]!
+  if tf.standard && tf.src.dirs == ["arch"] && adt.name == "Mem" then return args.head?
+  return none
 
 partial def namesRegister (n : Nat) : B Bool := do
   let f ← file
@@ -4676,10 +4684,21 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   expect n unit exp
   return unit
 
+/-- An operand of an instruction that is a place, and no register, is one of
+the function's own (`asm.operand`). -/
+partial def inFrame (e : Nat) (t : Ty) : B Unit := do
+  let some (some d) ← placeRoot e | return
+  let some l := (← get).locals[d]? | return
+  if l.mode == .val || (← registerHolds l.ty).isSome || (← asmLogical t) then return
+  report "P0299" e
+
 /-- One argument against a parameter of mode `m` and type `t`
 (`values.modes.call-site`). -/
 partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
   let f ← file
+  let code := (← get).asmCode && !(← get).logic
+  let place ← if code then asmMemory t else pure none
+  let t := place.getD t
   let (written, inner) :=
     if f.kind g == "RefExpr" then
       (if f.has g "Mut" then Mode.mut else .shr, (f.nodes g)[0]!)
@@ -4687,19 +4706,32 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
       (.shr, g)
     else (.val, g)
   if written != m then report "P0202" g
-  if (← get).asmCode && !(← get).logic && m == .val && written == .val
+  if code && m == .val && written == .val
       && (← registerHolds t).isNone then
     -- a register given for a value stands for what it holds (`asm.operand`)
     if ← namesRegister g then
       let register ← expr g none
       let held := (← registerHolds register).getD .error
       expect g held (some t)
-      return held
+      return
     let operands := ["PathExpr", "Lit", "FieldExpr", "IndexExpr", "RefExpr", "LabelExpr"]
     if !operands.contains (f.kind g) && !(← readsRegister g) then
       asmOther g
       let _ ← expr g (some .unknown)
-      return t
+      return
+  if place.isSome then
+    -- the place in memory that an instruction writes
+    if !(← isPlaceExpr inner) || (← namesRegister inner) then
+      let _ ← expr inner none
+      report "P0200" inner
+      return
+    changesPlace inner
+    let found ← expr inner none
+    changeable inner inner
+    inFrame inner t
+    if !(← unify t found) then report "P0200" inner
+    return
+  if code && m == .val && (← isPlaceExpr inner) then inFrame inner t
   if written == .mut && m == .mut then changeable inner g
   if written == .mut then changesPlace inner
   let _ ← expr inner (some t)

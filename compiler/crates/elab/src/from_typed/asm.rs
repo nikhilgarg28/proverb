@@ -2,12 +2,15 @@
 //! before it: the inputs are set there, by ordinary code, and those that its
 //! value reads live until the value is made.
 
+use std::ops::Range;
+
 use super::{
     Body, Closed, Dest, Frame, LogicalParams, R, SourceError, SourceMessage, Unsupported, close,
     listed_core, payload_place, unsupported,
 };
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A label of the asm code being lowered (`asm.label`).
 #[derive(Clone)]
@@ -19,9 +22,71 @@ pub(super) struct Label {
     /// The kept bindings that the paths to it assign: each way in passes the
     /// proof or value it has.
     kept: Vec<t::LocalId>,
+    /// The variables that some way in has given no value.
+    unset: BTreeSet<t::LocalId>,
 }
 
-/// The registers that a statement of asm code writes.
+/// The variables among `unset`, which have no value before asm code, that may
+/// have none at each of its labels, by the labels' places in `stmts`. Only an
+/// instruction that writes a variable whole gives it one.
+fn unset_at_labels(
+    asm: &t::Asm,
+    locals: &[t::LocalDecl],
+    unset: BTreeSet<t::LocalId>,
+    never: impl Fn(&t::Jump) -> bool,
+) -> BTreeMap<usize, BTreeSet<t::LocalId>> {
+    let stmts = &asm.body.stmts;
+    let places: BTreeMap<&str, usize> = (stmts.iter().enumerate())
+        .filter_map(|(i, s)| Some((label_of(s)?.name.as_str(), i)))
+        .collect();
+    let mut at: BTreeMap<usize, BTreeSet<t::LocalId>> = BTreeMap::new();
+    if unset.is_empty() || places.is_empty() {
+        return at;
+    }
+    // What a label lacks only grows, until no way in adds to it.
+    let mut todo = vec![(0, unset)];
+    while let Some((mut i, mut unset)) = todo.pop() {
+        while let Some(s) = stmts.get(i) {
+            if label_of(s).is_some() {
+                let known = at.get(&i);
+                if known.is_some_and(|known| unset.is_subset(known)) {
+                    break;
+                }
+                unset.extend(known.into_iter().flatten());
+                at.insert(i, unset.clone());
+            }
+            let mut written = vec![];
+            writes(asm, locals, s, &mut written);
+            for x in written {
+                unset.remove(&x);
+            }
+            if let t::Stmt::Expr(e) = s
+                && let t::ExprKind::Jump(jump) = &e.kind
+                && let Some(to) = places.get(jump.to.as_str())
+            {
+                todo.push((*to, unset.clone()));
+                if never(jump) {
+                    break;
+                }
+            }
+            i += 1;
+        }
+    }
+    at
+}
+
+/// The variable that a place is, or is a part of.
+fn variable(mut place: &t::Expr) -> Option<t::LocalId> {
+    loop {
+        place = match &place.kind {
+            t::ExprKind::Local(x) => return Some(*x),
+            t::ExprKind::Field { base, .. } | t::ExprKind::Index { base, .. } => base,
+            _ => return None,
+        };
+    }
+}
+
+/// The registers and variables that a statement of asm code writes.
 fn writes(asm: &t::Asm, locals: &[t::LocalDecl], s: &t::Stmt, out: &mut Vec<t::LocalId>) {
     let (t::Stmt::Expr(e) | t::Stmt::Let { init: Some(e), .. }) = s else {
         return;
@@ -38,9 +103,9 @@ fn writes(asm: &t::Asm, locals: &[t::LocalDecl], s: &t::Stmt, out: &mut Vec<t::L
             mode: t::Mode::Mut,
             place,
         } = &a.kind
-            && let t::ExprKind::Local(register) = place.kind
+            && let Some(x) = variable(place)
         {
-            out.push(register);
+            out.push(x);
         }
     }
     let registers = asm.inputs.iter().map(|(register, _)| register);
@@ -119,7 +184,7 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
         if p.frame_root().is_none() {
             return unsupported(
                 e.borrow().node,
-                "an operand in memory outside the function's frame",
+                "an operand in memory that is behind a borrow, or at an index that is not a number",
             );
         }
         let p = p.clone();
@@ -136,7 +201,27 @@ pub(super) fn operands<E: std::borrow::Borrow<t::Expr>>(
 }
 
 impl Body<'_> {
+    /// An asm block for its value, which goes to `dest`.
     pub(super) fn asm(&mut self, asm: &t::Asm, dest: Dest) -> R<()> {
+        // what the function's value needs stays known (see `block_into`)
+        let result = matches!(&dest, Dest::Place(c::Place::Loc { x }, _)
+            if self.result_temp.as_ref() == Some(x));
+        self.asm_with(asm, result, |this, tail| {
+            match tail {
+                Some(value) => this.expr_into(value, dest)?,
+                None => this.unit_into(dest),
+            }
+            Ok(())
+        })
+    }
+
+    /// An asm block whose value `finish` takes, at the end of its code.
+    pub(super) fn asm_with(
+        &mut self,
+        asm: &t::Asm,
+        result: bool,
+        finish: impl FnOnce(&mut Self, Option<&t::Expr>) -> R<()>,
+    ) -> R<()> {
         let depth = self.seg.flow.scope.len();
         let mut inputs = vec![];
         for (register, set) in &asm.inputs {
@@ -166,13 +251,30 @@ impl Body<'_> {
             new,
         });
         let facts = self.scoped_facts.len();
+        let first = self.seg.frames.len();
         self.level += 1;
         let level = self.level;
-        let done = self.asm_body(asm, gone, dest);
+        let mut code = (facts, first);
+        let done = self.asm_code(asm);
+        self.asm_registers = None;
+        self.asm_labels.clear();
+        let done = done.and_then(|()| {
+            self.end_asm(gone);
+            code = (self.scoped_facts.len(), self.seg.frames.len());
+            let held = self.holds.len();
+            finish(self, asm.body.tail.as_deref())?;
+            self.released(held)
+        });
         self.level -= 1;
+        let mut changed = std::mem::take(&mut self.asm_changed);
         done?;
+        let own = self.seg.flow.scope.get(depth..).unwrap_or_default();
+        changed.retain(|x| !own.contains(x));
+        if !result && !self.ended() {
+            self.end_changed(facts..code.0, first..code.1, &changed);
+        }
         // The code has no inner scopes, so what is known at its end is known
-        // after it (`asm.block.facts`).
+        // after it, and what its value says is known where that goes.
         for (_, known) in &mut self.scoped_facts[facts..] {
             *known = self.level;
         }
@@ -184,25 +286,59 @@ impl Body<'_> {
         Ok(())
     }
 
-    /// The instructions, the end of the asm code, and its value.
-    fn asm_body(&mut self, asm: &t::Asm, gone: Vec<String>, dest: Dest) -> R<()> {
-        let done = self.asm_code(asm);
-        self.asm_registers = None;
-        self.asm_labels.clear();
-        done?;
-        self.end_asm(gone);
-        let held = self.holds.len();
-        match asm.body.tail.as_deref() {
-            Some(value) => self.expr_into(value, dest)?,
-            None => self.unit_into(dest),
+    /// End those of a block's `facts`, bound by its `frames`, that name a
+    /// variable among `changed`, which the block changed (`asm.block.facts`).
+    fn end_changed(&mut self, facts: Range<usize>, frames: Range<usize>, changed: &[String]) {
+        if changed.is_empty() {
+            return;
         }
-        self.released(held)
+        let names = |x: Option<&str>| x.is_some_and(|x| changed.iter().any(|y| y == x));
+        let mut ended: Vec<String> = vec![];
+        for (_, f) in &self.seg.frames[frames] {
+            match f {
+                Frame::Assign {
+                    r: c::RVal::Call { args, binds, .. },
+                    ..
+                }
+                | Frame::Branch {
+                    r: c::RVal::Call { args, binds, .. },
+                    ..
+                } if args
+                    .iter()
+                    .any(|a| matches!(a, c::Arg::Mem { p, .. } if names(super::root(p)))) =>
+                {
+                    ended.extend(binds.iter().cloned());
+                }
+                Frame::LetE {
+                    x,
+                    ty: c::LogicalTy::Ty { r#type },
+                    ..
+                } if (r#type.holes(self.st).iter()).any(|(_, now)| names(now.as_deref())) => {
+                    ended.push(x.clone());
+                }
+                _ => {}
+            }
+        }
+        let known: Vec<_> = self.scoped_facts.drain(facts.clone()).collect();
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            known.into_iter().partition(|(x, _)| ended.contains(x));
+        self.scoped_facts.splice(facts.start..facts.start, kept);
+        for (x, _) in gone {
+            self.end_fact(&x);
+        }
     }
 
     /// The statements of asm code. Its labels become points that the code
     /// before them jumps to: the code of a point ends where control goes to
     /// another.
     fn asm_code(&mut self, asm: &t::Asm) -> R<()> {
+        // Stack data is the block's from its start, so that it is there on
+        // every way into a label. It holds nothing until it is written.
+        for s in &asm.body.stmts {
+            if self.is_stack_data(s) {
+                self.stmt(s)?;
+            }
+        }
         for s in &asm.body.stmts {
             if let t::Stmt::Label(label) = s {
                 let name = self.fresh(&label.name);
@@ -211,8 +347,21 @@ impl Body<'_> {
                     name,
                     needs: label.needs.clone(),
                     kept: vec![],
+                    unset: BTreeSet::new(),
                 });
             }
+        }
+        let mut written = vec![];
+        for s in &asm.body.stmts {
+            writes(asm, self.locals, s, &mut written);
+        }
+        let unset = written.into_iter();
+        let unset = unset.filter(|x| !self.seg.flow.whole.contains(&self.local(*x)));
+        let unset = unset_at_labels(asm, self.locals, unset.collect(), |jump| {
+            self.tys.d.ty(jump.call.ty) == &t::Ty::Never
+        });
+        for (label, unset) in self.asm_labels.iter_mut().zip(unset.into_values()) {
+            label.unset = unset;
         }
         let to_end = labels_to_end(&asm.body.stmts);
         self.asm_from(asm, 0, true, &to_end)
@@ -239,11 +388,18 @@ impl Body<'_> {
                 {
                     self.asm_jump(jump)?;
                 }
+                s if self.is_stack_data(s) => {}
                 s => self.stmt(s)?,
             }
             i += 1;
         }
         Ok(())
+    }
+
+    /// `let mut s: T;` (`asm.stack`).
+    fn is_stack_data(&self, s: &t::Stmt) -> bool {
+        matches!(s, t::Stmt::Let { pat, init: None, .. }
+            if !matches!(self.tys.d.ty(pat.ty), t::Ty::Proof(_)))
     }
 
     /// Open the labels whose paths split before statement `at`
@@ -331,13 +487,23 @@ impl Body<'_> {
         written: &[t::LocalId],
     ) -> R<(c::LabelHead, Vec<(t::LocalId, c::TmTree)>)> {
         self.at = label.node;
+        let Label {
+            name, kept, unset, ..
+        } = self.asm_labels[order].clone();
         let mut listed = vec![];
-        for register in written {
-            let x = self.local(*register);
-            listed.push((x.clone(), self.fresh("v")));
+        let mut gone = vec![];
+        for x in written {
+            let whole = !unset.contains(x);
+            let x = self.local(*x);
+            if whole {
+                listed.push((x.clone(), self.fresh("v")));
+                self.seg.flow.whole.insert(x.clone());
+            } else {
+                gone.push(x.clone());
+                self.seg.flow.whole.remove(&x);
+            }
             self.wrote(x);
         }
-        let Label { name, kept, .. } = self.asm_labels[order].clone();
         let (values, proofs): (Vec<_>, Vec<_>) =
             kept.into_iter().partition(|h| self.holds_value(*h));
         let mut params: LogicalParams = vec![];
@@ -370,7 +536,7 @@ impl Body<'_> {
         let head = c::LabelHead {
             name,
             order: order + 1,
-            gone: vec![],
+            gone,
             listed: listed_core(listed),
             params,
         };
@@ -507,15 +673,14 @@ impl Body<'_> {
         Ok(x)
     }
 
-    /// The end of the asm code, where the registers in `gone` end too.
+    /// The end of the asm code, where the registers in `gone` lose what they
+    /// hold. Their locals end with the scope of the block.
     fn end_asm(&mut self, gone: Vec<String>) {
         if self.ended() {
             return;
         }
-        let flow = &mut self.seg.flow;
-        flow.scope.retain(|x| !gone.contains(x));
         for x in &gone {
-            flow.whole.remove(x);
+            self.seg.flow.whole.remove(x);
         }
         self.push(Frame::EndAsm { gone });
     }

@@ -190,6 +190,7 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   that outlasts the read. -/
   | memRead {S S2 p rp x T P t as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
+      D.register T = none →
       S.canRead K rp → K.convTy S.logic [] T (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
       ArgsOk S (.mem .val p :: as) ((x, .val, P) :: ps) σ S2 σ2 ws used held
@@ -197,6 +198,7 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   which holds the place's content. -/
   | memShr {S S2 p rp x T P U V t as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T (.whole t) → OnFrame S rp → D.copy T → T.unsized = false →
+      D.register T = none →
       S.canRead K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
       ArgsOk S as ps (σ.bind x (K.variant (K.substTy σ P) V [t])) S2 σ2 ws used held →
       ArgsOk S (.mem .shr p :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws ((rp, .shr) :: used)
@@ -206,6 +208,7 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
   value, and the operand holds it. -/
   | memMut {S S2 p rp x T P U V c d L v as ps σ σ2 ws used held} :
       PlaceOk K D S p rp T c → OnFrame S rp → D.copy T → T.unsized = false →
+      D.register T = none →
       S.canWrite K rp → D.memory (K.substTy σ P) = some (U, V) → K.convTy S.logic [] T U →
       MemBefore K S (K.substTy σ P) V c d L → (S.addLogic L).fresh v →
       ArgsOk ((S.addLogic L).addLogic [(v, K.snap T)]) as ps

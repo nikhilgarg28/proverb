@@ -50,7 +50,11 @@ impl Emit<'_> {
         let mut free = ADDRESS_REGISTERS
             .iter()
             .filter(|n| asm.registers.iter().all(|r| r.name != **n));
-        let mut addresses = vec![];
+        let mut operands = vec![];
+        let layouts = match asm.memory.is_empty() {
+            true => vec![],
+            false => native_layout::layouts(self.p).expect("the program has been laid out"),
+        };
         for (n, m) in asm.memory.iter().enumerate() {
             let Some(register) = free.next() else {
                 self.line("#error \"asm code that leaves no register for a place in memory\"");
@@ -65,7 +69,8 @@ impl Emit<'_> {
                 true => outputs.push(format!("\"+m\"({place})")),
                 false => inputs.push(format!("\"m\"({place})")),
             }
-            addresses.push(register);
+            let size = layouts[self.p.place_ty(self.f, &m.place).0].size;
+            operands.push(format!("{} [{register}]", operand_size(size)));
         }
         let x86 = asm.arch == "x86_64";
         let before = x86.then_some(".intel_syntax noprefix");
@@ -75,7 +80,7 @@ impl Emit<'_> {
             .map(str::to_owned)
             .chain(asm.lines.iter().map(|l| {
                 Asm::text(l, str::to_owned, |n| {
-                    addresses.get(n).map_or(String::new(), |r| format!("[{r}]"))
+                    operands.get(n).cloned().unwrap_or_default()
                 })
             }))
             .chain(after.map(str::to_owned))

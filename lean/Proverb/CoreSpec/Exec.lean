@@ -898,6 +898,7 @@ where
         | .stat _ => false)
       (err "core.asm.mem" "a place in memory that is not one of the function's own")
     need (O.copy T && !T.unsized) (err "core.asm.mem" "a place in memory whose type is not Copy")
+    need (D.register T).isNone (err "core.asm.mem" "a register as a place in memory")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (rp, T, c)
 

@@ -1,0 +1,25 @@
+use foundation::arch::x86_64::{add, mov_mem};
+
+struct Pair { a: u64, b: u32 }
+
+fn stores(x: u64, p: &Pair, q: &mut u64) {
+    let y: u64 = 0;
+    let mut z: u64 = 0;
+    let mut pair = Pair { a: 1, b: 2 };
+    asm x86_64 [rax = x] {
+        mov_mem(&mut z, rax);
+        mov_mem(&mut pair.a, rax);
+        // of another size
+        mov_mem(&mut pair.b, rax);
+        // not declared `mut`
+        mov_mem(&mut y, rax);
+        // a register is none
+        mov_mem(&mut rax, 1);
+        // not the function's own
+        mov_mem(&mut q, rax);
+        add(&mut rax, p.a);
+        mov_mem(z, rax);
+    }
+}
+
+fn main() {}

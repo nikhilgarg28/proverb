@@ -267,6 +267,12 @@ impl<'s> Walk<'_, '_, 's> {
                 Rule::AsmInstr,
                 format!("an instruction of {} in asm code for {}", i.arch, b.arch),
             ),
+            (Some(_), Some(_)) if jumps && args.iter().any(|a| matches!(a, Arg::Mem { .. })) => {
+                fault(
+                    Rule::AsmOperand,
+                    "a jump with a place in memory as an operand",
+                )
+            }
             (Some(_), Some(b)) if !args.iter().all(|a| b.operand(a)) => fault(
                 Rule::AsmOperand,
                 "an operand is neither a register of the block, what one holds, nor a constant",

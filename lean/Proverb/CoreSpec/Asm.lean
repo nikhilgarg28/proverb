@@ -113,6 +113,11 @@ def Arg.isAsmOperand (regs : List String) : Arg Tm LT → Bool
   | .mem _ p => p.frameRoot.any (!regs.contains ·)
   | _ => false
 
+/-- A place in memory (`core.asm.mem`), which no jump takes. -/
+def Arg.isMem : Arg Tm LT → Bool
+  | .mem .. => true
+  | _ => false
+
 /-- A call of a function with the signature `fs`, as a jump or not. -/
 def callFault (A : AsmScope) (jumps : Bool) (fs : FnSig Tm LT) (args : List (Arg Tm LT)) : AsmFault :=
   match fs.instruction, A.block with
@@ -124,6 +129,8 @@ def callFault (A : AsmScope) (jumps : Bool) (fs : FnSig Tm LT) (args : List (Arg
     else if i.jump.isSome != jumps then
       some ("asm.jump", if jumps then "an instruction that does not jump as a jump" else "a jump that goes nowhere")
     else if i.arch != arch then some ("asm.instr", s!"an instruction of {i.arch} in asm code for {arch}")
+    else if jumps && args.any (·.isMem) then
+      some ("asm.operand", "a jump with a place in memory as an operand")
     else if !args.all (·.isAsmOperand regs) then
       some ("asm.operand", "an operand is neither a register of the block, what one holds, nor a constant")
     else none

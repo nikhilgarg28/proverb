@@ -1,8 +1,8 @@
 exit: 1
-error[P0300]: the compiler does not support an instruction on anything but registers and constants yet
- --> app/main.prvb:4:32
+error[P0300]: the compiler does not support an operand in memory that is behind a borrow, or at an index that is not a number yet
+ --> app/main.prvb:6:36
   |
-4 |     asm x86_64 { mov(&mut rax, x); rax.get() }
-  |                                ^ not supported yet
+6 |     asm x86_64 [rax = x] { mov_mem(&mut a[i], rax); }
+  |                                    ^^^^^^^^^ not supported yet
 help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
 

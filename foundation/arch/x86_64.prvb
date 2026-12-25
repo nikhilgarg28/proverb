@@ -178,7 +178,7 @@ pub type Parity = Flag<names::Parity>;
 pub trusted "Intel SDM, MOV"
 fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
 
-#[instruction("mov qword ptr {d}, {s}")]
+#[instruction("mov {d}, {s}")]
 pub trusted "Intel SDM, MOV"
 fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
 

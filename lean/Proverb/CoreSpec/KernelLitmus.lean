@@ -4852,6 +4852,9 @@ def asmFns : List (String × Sig) :=
       { params := [("d", .mut, memTy word)], needs := [{ name := "h", ty := memFull "d" }] }),
    ("store2", on "x86_64" "store2 {d}, {e}"
       { params := [("d", .mut, memTy word), ("e", .mut, memTy word)] }),
+   ("storex", on "x86_64" "storex {d}" { params := [("d", .mut, memTy (reg "X0"))] }),
+   ("jmpmem", { params := [("s", .shr, memTy word)], ret := .owned .never
+                instruction := some { arch := "x86_64", text := "jmp {s}", jump := some "to" } }),
    ("plainread", { params := [("s", .val, word)] }),
    ("nop", on "x86_64" "nop" {}),
    ("jfull", { params := [("d", .shr, anyReg)], typeParams := [{ name := "R" }], ret := .owned .bool
@@ -4946,6 +4949,12 @@ def asmCases : List TraitCase :=
       (n true (open_ (store (.mut (loc "rax")) one "h" (close done)))) "core.check.call",
     case_ "a register of the block as a place in memory"
       (n true (open_ (call "read" [] [mem .shr "rax"] [] [] (close done)))) "asm.operand",
+    case_ "a register that is none of the block's as a place in memory"
+      (n true (open_ (call "storex" [] [mem .mut "x0"] [] [] (close done)))) "core.asm.mem",
+    case_ "a jump with a place in memory" (n true (open_ (.labels
+      [lab "end" 1 [] [] (close done)]
+      (.goto (.call { callee := .fn "jmpmem" } [mem .shr "n"] [] [] []) (.jump "end" [])))))
+      "asm.operand",
     case_ "a place in memory for an ordinary function"
       (n true (call "plainread" [] [mem .val "n"] [] [] done)) "core.asm.mem",
     { case_ "a borrowed place in memory with no address"

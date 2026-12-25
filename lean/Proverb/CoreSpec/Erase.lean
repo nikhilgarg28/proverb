@@ -233,6 +233,9 @@ structure IPlace where
   path : List Proj := []
   deriving BEq, Inhabited
 
+/-- `p` is `q` or a part of it. -/
+def IPlace.partOf (p q : IPlace) : Bool := p.root == q.root && q.path.isPrefixOf p.path
+
 inductive IOperand where
   | read (p : IPlace)
   | function (name : String)
@@ -1159,12 +1162,18 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
     | .ok members => members.any fun m => (m.2.ret matches .places _)
     | .error _ => false
 
+def isInstruction (f : Target KTm KTy) : Bool :=
+  match f.callee with
+  | .fn g => (P.fns.lookup g).any (·.instruction.isSome)
+  | _ => false
+
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A declaration without a body has only its declared
 ABI, so there is no shared definition to call. A body that writes a type
 which is refused (`rty`) is specialized too, since a shared one need not
-lay it out. Intrinsics lower directly.
+lay it out, and so is one with asm code, whose lines name places at offsets
+that a shared body would compute. Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -1183,7 +1192,9 @@ partial def forcedSpecialize : List String :=
         sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
     else match P.bodies.lookup n with
       | none => some n
-      | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
+      | some b =>
+        if (sigTys sig ++ stmtTys b).any (misaligned P) || (bodyTargets b).any (isInstruction P) then some n
+        else none
   go required
 
 /-- The structs and enums of the program, as they are first met. -/
@@ -3381,6 +3392,9 @@ def asmOperand : Arg KTm KTy → LM String
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure s!"\{{n}}"
     | none =>
+      -- a part of a listed place would be an operand of its own
+      if b.memory.any fun e => e.place.partOf path.ir || path.ir.partOf e.place then
+        throwE (unsupported "a place in memory and a part of it in one block")
       let memory := b.memory ++ [{ place := path.ir, written }]
       modifyThe Fx fun fx => { fx with asm := some { b with memory } }
       pure s!"\{{b.memory.length}}"

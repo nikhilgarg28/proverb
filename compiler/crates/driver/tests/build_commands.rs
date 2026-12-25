@@ -11469,6 +11469,224 @@ fn main() { }
     assert!(!failed.status.success(), "{}", text(&failed));
 }
 
+/// Variables and stack data as operands in memory (`asm.operand.memory`):
+/// read, written, a field and an element among them, and what is known of
+/// what a block stored passed on as its value (`asm.block.facts`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_reads_and_writes_the_functions_variables() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, mov, mov_mem, mul};
+
+struct Pair { a: u64, b: u64 }
+
+fn wide(x: u64, y: u64) -> (lo: u64, hi: u64)
+    gives(@(lo + hi * 18446744073709551616 === x * y))
+{
+    let mut low: u64;
+    let mut high: u64;
+    let h: @(low + high * 18446744073709551616 === x * y) = asm x86_64 [rax = x, rcx = y] {
+        mul(rcx);
+        mov_mem(&mut low, rax);
+        mov_mem(&mut high, rdx);
+        _
+    };
+    (low, high)
+}
+
+fn parts(x: u64) -> (r: u64) needs(@(x < 9)) gives(@(r === x + 5)) {
+    let mut p = Pair { a: 1, b: 5 };
+    let h: @(p.a === x + 5) = asm x86_64 [rax = x] {
+        add(&mut rax, p.b);
+        mov_mem(&mut p.a, rax);
+        _
+    };
+    p.a
+}
+
+// `rax` has no input and is set before a part of `p` is read
+fn fresh(x: u64) -> (r: u64) {
+    let p = Pair { a: x, b: 5 };
+    asm x86_64 {
+        mov(&mut rax, p.a);
+        add(&mut rax, p.b);
+        rax.get()
+    }
+}
+
+fn element(x: u64) -> (u64, u64) {
+    let mut k: [u64; 3] = [7, 8, 9];
+    asm x86_64 [rax = x] {
+        add(&mut rax, k[1]);
+        mov_mem(&mut k[2], rax);
+    }
+    (k[0], k[2])
+}
+
+fn main() -> u32 {
+    let (lo, hi) = wide(18446744073709551615, 3);
+    if lo != 18446744073709551613 { return 1; }
+    if hi != 2 { return 2; }
+    if parts(4) != 9 { return 4; }
+    let (first, last) = element(4);
+    if first != 7 { return 5; }
+    if last != 12 { return 6; }
+    if fresh(4) != 9 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+    // These leave no register for an address, which the C backend needs.
+    let full = "use foundation::arch::x86_64::{add, mov, mov_mem, mul};
+
+struct Pair { a: u64, b: u64 }
+
+// every register that a block may use holds something
+fn spill(x: u64, y: u64) -> (r: u64) needs(@(x < 100), @(y < 100)) gives(@(r === x + y)) {
+    asm x86_64 [rax = x, rbx = 1, rcx = 2, rdx = 3, rsi = 4, rdi = 5, r8 = 6, r9 = 7, r10 = 8,
+        r11 = 9, r12 = 10, r13 = 11, r14 = 12, r15 = 13]
+    {
+        let mut s: u64;
+        mov_mem(&mut s, rax);
+        mov(&mut rax, y);
+        add(&mut rax, s);
+        rax.get()
+    }
+}
+
+// the operand of `mul` alone does not say how wide it is
+fn full(x: u64) -> (r: u64) {
+    let p = Pair { a: 1, b: 5 };
+    asm x86_64 [rax = x, rbx = 1, rcx = 2, rdx = 3, rsi = 4, rdi = 5, r8 = 6, r9 = 7, r10 = 8,
+        r11 = 9, r12 = 10, r13 = 11, r14 = 12]
+    {
+        mul(p.b);
+        mov(&mut r15, p.a);
+        add(&mut rax, r15);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if full(4) != 21 { return 1; }
+    if spill(30, 12) != 42 { return 2; }
+    42
+}
+";
+    w.write("full.prvb", full);
+    for backend in ["cranelift", "llvm"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "full.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A block may stand in a branch and in a loop, whose other path or next turn
+/// has none of its registers. A variable that only one way into a label writes
+/// has no value there. A part of a variable of a generic type is at another
+/// offset for each type.
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn an_asm_block_runs_in_branches_loops_and_generic_functions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use foundation::arch::x86_64::{add, cmp, je, mov, mov_mem};
+
+fn branch(n: u64) -> u64 {
+    let mut i: u64 = 1;
+    if n > 3 {
+        asm x86_64 [rcx = n] { mov_mem(&mut i, rcx); }
+    }
+    i
+}
+
+fn count(n: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < n {
+        i = asm x86_64 [rax = i] {
+            add(&mut rax, 1);
+            rax.get()
+        };
+    }
+    i
+}
+
+fn one_way(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        cmp(rax, 7);
+        je('no);
+        let mut s: u64;
+        mov_mem(&mut s, 4);
+        mov(&mut rax, s);
+    'no: needs(@(matches!(rax, Set(_))))
+        rax.get()
+    }
+}
+
+fn second<T: Copy>(p: (T, u64)) -> u64 {
+    asm x86_64 {
+        mov(&mut rax, p.1);
+        rax.get()
+    }
+}
+
+fn main() -> u32 {
+    if branch(2) != 1 { return 1; }
+    if branch(9) != 9 { return 2; }
+    if count(5) != 5 { return 3; }
+    if one_way(7) != 7 { return 4; }
+    if one_way(8) != 4 { return 5; }
+    if second((1u32, 6)) != 6 { return 6; }
+    if second(((1u64, 2u64), 7)) != 7 { return 7; }
+    42
+}
+",
+    );
+    for backend in ["cranelift", "llvm", "c"] {
+        for profile in ["dev", "release"] {
+            let (backend, profile) = (
+                format!("--backend={backend}"),
+                format!("--profile={profile}"),
+            );
+            let out = w.run(&["run", "main.prvb", &backend, &profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Labels and jumps (`asm.label`, `asm.jump`): a loop with a proof of what it
 /// counts, a jump over a write, a jump out of two loops, and an instruction
 /// that counts and jumps. A path that lacks what the label asks for is an

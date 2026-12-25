@@ -1,0 +1,19 @@
+use foundation::arch::x86_64::{add, mov_mem};
+
+// what a block stored in a variable is not known after it
+fn ends(x: u64) -> (r: u64) gives(@(r === x)) {
+    let mut y: u64 = 0;
+    asm x86_64 [rax = x] { mov_mem(&mut y, rax); }
+    y
+}
+
+// stack data is written before it is read
+fn unwritten(x: u64) -> u64 {
+    asm x86_64 [rax = x] {
+        let mut s: u64;
+        add(&mut rax, s);
+        rax.get()
+    }
+}
+
+fn main() {}

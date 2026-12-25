@@ -17,7 +17,8 @@ and falls short of a rule or an example.
 
 1. **A constant that does not fit.** `add(&mut rax, 4294967296)` passes every check. The assembler
    then refuses the line, with its own message. The rule is that the contract of `add` asks for
-   `imm32(operand!(s))`, and `operand!` is not built.
+   `imm32(operand!(s))`, and `operand!` is not built. The same goes for a store of such a constant,
+   `mov_mem(&mut y, 4294967296)`.
 2. **`by` and a read.** After `let () # (same) = mov(&mut rax, rcx);`,
    `prove!(rax === Set(rcx.get())) by same` is refused, and the same without `by same` is accepted.
    `by` compares the two propositions as written, and does not know that `rcx.get()` is what `rcx`
@@ -36,6 +37,22 @@ and falls short of a rule or an example.
    other blocks are compiled again. Caching each block by itself would end that. Checking is the larger
    part: 50 blocks of two instructions add about 0.5 s to a build that has nothing cached. A test that
    reaches a block is not run by the just-in-time path (`UnitCatalog`), but built and linked.
+7. **Operands in memory** (`asm.operand.memory`, the build of RFC 0142). Instructions name variables and
+   stack data of the function, and parts of them.
+   - Two operands of one instruction in memory are refused with P0300, for every instruction.
+     That goes when `operand!` lets an instruction say so itself.
+   - A C build needs a free register for the address of each place, because GCC writes a memory operand
+     in the other assembler syntax than the lines have. A block that leaves too few is a `#error`.
+   - Two places of a block that overlap, such as a pair and its field, are refused. No instruction takes
+     an operand wide enough to get there from source.
+   - After the block, all that an instruction proved goes if it names a variable in memory that the
+     block changed, also what it proved of registers and flags alone. So after
+     `let v = asm .. { mov_mem(&mut s, 9); mov(&mut rax, s); rax.get() }` it is not known that `v` is 9,
+     which `asm.block.facts` promises. What a label's `needs` say of such
+     a variable stays, about the value it had there.
+   - A part of a variable or an element of stack data can't be the first thing written, since the core
+     does not follow an array by its elements.
+   - A closure whose block has instructions that write the flags is refused with P0225.
 
 ## Verification
 
@@ -56,3 +73,6 @@ Opened with the state above.
 ### 2026-12-25, development builds
 The owner wants blocks to run in development builds before asm code counts as done. They do now, and in
 `proverb test`.
+
+### 2026-12-25, operands in memory
+Variables and stack data of the function are operands, in every backend. What is missing is in 7.

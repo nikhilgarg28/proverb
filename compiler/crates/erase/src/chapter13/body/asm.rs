@@ -285,6 +285,18 @@ impl<'p> Fx<'_, 'p> {
                     return Err(unsupported("an operand in memory that is not whole"));
                 };
                 let written = *m == CMode::Mut;
+                // One place is the operand of all lines that name it, so what
+                // one of them writes is there for the next. A part of a place
+                // would be an operand of its own.
+                let overlaps = |e: &AsmMemory| {
+                    let (a, b) = (&e.place, &place);
+                    a != b && a.root == b.root && a.path.iter().zip(&b.path).all(|(x, y)| x == y)
+                };
+                if b.memory.iter().any(overlaps) {
+                    return Err(unsupported(
+                        "a place in memory and a part of it in one block",
+                    ));
+                }
                 let n = match b.memory.iter().position(|e| e.place == place) {
                     Some(n) => n,
                     None => {

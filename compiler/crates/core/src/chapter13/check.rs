@@ -2122,6 +2122,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a place in memory whose type is not Copy"
         );
         need!(
+            self.k.register(self.st, &t).is_none(),
+            Rule::AsmMem,
+            "a register as a place in memory"
+        );
+        need!(
             self.can_read(s, &rp),
             Rule::CheckHold,
             "the place is held by &mut"

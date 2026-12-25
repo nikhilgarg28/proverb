@@ -1,7 +1,9 @@
-use foundation::arch::x86_64::mov;
+use foundation::arch::x86_64::mov_mem;
 
-fn variable(x: u64) -> u64 {
-    asm x86_64 { mov(&mut rax, x); rax.get() }
+// which element is known only when the program runs
+fn store(x: u64, i: usize) needs(@(i < 4)) {
+    let mut a: [u64; 4] = [0, 0, 0, 0];
+    asm x86_64 [rax = x] { mov_mem(&mut a[i], rax); }
 }
 
 fn main() {}

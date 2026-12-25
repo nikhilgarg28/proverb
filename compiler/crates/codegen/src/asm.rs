@@ -13,6 +13,21 @@ use std::collections::BTreeMap;
 /// Bytes of a register's slot in the frame.
 pub const ASM_SLOT_BYTES: u32 = 8;
 
+/// What Intel syntax writes before an operand in memory, to say how many bytes
+/// the instruction works on. Many lines give no other hint of it.
+pub fn operand_size(bytes: u32) -> &'static str {
+    match bytes {
+        1 => "byte ptr",
+        2 => "word ptr",
+        4 => "dword ptr",
+        8 => "qword ptr",
+        16 => "xmmword ptr",
+        32 => "ymmword ptr",
+        64 => "zmmword ptr",
+        _ => "",
+    }
+}
+
 /// A block with the frame that its function works on.
 pub struct AsmFrame<'a> {
     pub asm: &'a Asm,

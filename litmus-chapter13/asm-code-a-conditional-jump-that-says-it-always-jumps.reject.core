@@ -97,6 +97,12 @@ fn bump(d: &mut Mem<u64>; h: Eq.{1} Bool cases d : (fun _: Snap(Mem) => Bool) {B
 #[instruction(x86_64, "store2 {d}, {e}")]
 fn store2(d: &mut Mem<u64>, e: &mut Mem<u64>) -> (result: val ());
 
+#[instruction(x86_64, "storex {d}")]
+fn storex(d: &mut Mem<Reg<X0, u64>>) -> (result: val ());
+
+#[instruction(x86_64, "jmp {s}", jump to)]
+fn jmpmem(s: &Mem<u64>) -> (result: val !);
+
 fn plainread(s: u64) -> (result: val ());
 
 #[instruction(x86_64, "nop")]

@@ -9755,6 +9755,8 @@ struct Body<'a> {
     /// The registers of the asm block whose instructions these are
     /// (`asm.code`).
     asm_registers: Option<Vec<String>>,
+    /// The variables that the asm code written writes in memory.
+    asm_changed: Vec<String>,
     /// The labels of its asm code, in the order of the text.
     asm_labels: Vec<asm::Label>,
     /// The accessor calls an alias names, each with the depth of the block
@@ -10033,6 +10035,16 @@ impl<'a> Body<'a> {
                 let Some(tail) = tail else {
                     return unsupported(value.node, "a logical block without a result");
                 };
+                this.at = tail.node;
+                this.kept_assign(h, tail)
+            });
+        }
+        if let t::ExprKind::Asm(asm) = &value.kind {
+            return self.asm_with(asm, false, |this, tail| {
+                let Some(tail) = tail else {
+                    return unsupported(value.node, "a logical block without a result");
+                };
+                this.at = tail.node;
                 this.kept_assign(h, tail)
             });
         }
@@ -10521,6 +10533,7 @@ impl<'a> Body<'a> {
             },
             holds: vec![],
             asm_registers: None,
+            asm_changed: vec![],
             asm_labels: vec![],
             alias_holds: vec![],
             found: vec![],
@@ -13779,7 +13792,10 @@ impl<'a> Body<'a> {
             } if e.role == t::Role::Proof
                 || (matches!(
                     e.kind,
-                    t::ExprKind::Block(_) | t::ExprKind::If { .. } | t::ExprKind::Match { .. }
+                    t::ExprKind::Block(_)
+                        | t::ExprKind::Asm(_)
+                        | t::ExprKind::If { .. }
+                        | t::ExprKind::Match { .. }
                 ) && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
             {
                 let x = self.local(*local);
@@ -17219,6 +17235,16 @@ impl<'a> Body<'a> {
                 let Some(tail) = tail else {
                     return unsupported(e.node, "a proof block without a result");
                 };
+                this.at = tail.node;
+                this.fact_value(x, tail, written)
+            });
+        }
+        if let t::ExprKind::Asm(asm) = &e.kind {
+            return self.asm_with(asm, false, |this, tail| {
+                let Some(tail) = tail else {
+                    return unsupported(e.node, "a proof block without a result");
+                };
+                this.at = tail.node;
                 this.fact_value(x, tail, written)
             });
         }
@@ -17809,7 +17835,18 @@ impl<'a> Body<'a> {
             });
         }
         match &self.asm_registers {
-            Some(registers) => asm::operands(registers, es, &mut args)?,
+            Some(registers) => {
+                asm::operands(registers, es, &mut args)?;
+                for a in &args {
+                    if let c::Arg::Mem {
+                        m: c::Mode::Mut, p, ..
+                    } = a
+                        && let Some(x) = root(p)
+                    {
+                        self.asm_changed.push(x.to_string());
+                    }
+                }
+            }
             None => self.reads_first(es, &mut args)?,
         }
         Ok(args)

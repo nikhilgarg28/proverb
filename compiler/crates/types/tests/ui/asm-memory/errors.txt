@@ -1,0 +1,53 @@
+error[P0200]: `mov_mem` writes a `u64`, and `pair.b` is a `u32`
+  --> app/main.prvb:13:22
+   |
+13 |         mov_mem(&mut pair.b, rax);
+   |                      ^^^^^^ this is `u32`
+
+error[P0210]: `y` is not declared `mut`, so `y` cannot be borrowed by `&mut`
+  --> app/main.prvb:15:22
+   |
+ 6 |     let y: u64 = 0;
+   |         - declared here
+...
+15 |         mov_mem(&mut y, rax);
+   |                      ^ borrowed by `&mut` here
+help: declare `y` with `mut`
+   |
+ 6 |     let mut y: u64 = 0;
+
+error[P0200]: `mov_mem` writes a place in memory, and `rax` is none
+  --> app/main.prvb:17:22
+   |
+17 |         mov_mem(&mut rax, 1);
+   |                      ^^^ not a place in memory
+
+error[P0299]: `q` is borrowed, and an instruction names only the function's own variables
+  --> app/main.prvb:19:22
+   |
+19 |         mov_mem(&mut q, rax);
+   |                      ^ not in the frame of this function
+help: give its value to the block as an input, as in `asm x86_64 [rax = x]`
+
+error[P0299]: `p.a` is borrowed, and an instruction names only the function's own variables
+  --> app/main.prvb:20:23
+   |
+20 |         add(&mut rax, p.a);
+   |                       ^^^ not in the frame of this function
+help: give its value to the block as an input, as in `asm x86_64 [rax = x]`
+
+error[P0202]: `mov_mem` takes `d` by `&mut`, and the argument is passed by value
+   --> app/main.prvb:21:17
+    |
+ 21 |         mov_mem(z, rax);
+    |                 ^ passed by value
+   ::: foundation/arch/x86_64.prvb:183:15
+    |
+183 | fn mov_mem(d: &mut Mem<u64>, s: u64) gives(@(final!(d) === Mem::Set(s)));
+    |               ------------- taken by `&mut`
+    |
+    = an argument is written with the mode of its parameter
+help: borrow it exclusively
+    |
+ 21 |         mov_mem(&mut z, rax);
+

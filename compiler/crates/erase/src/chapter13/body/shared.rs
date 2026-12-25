@@ -3338,6 +3338,15 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if concrete || sig.signature_types().any(|t| cx.is_misaligned(t)) {
         return Some(Requirement::Concrete);
     }
+    // An instruction names its operands at offsets that are written in its
+    // line, and a shared body computes those of a value of dynamic type.
+    let instruction = |target: &c::Target| match &target.callee {
+        Callee::Fn { g } => cx.signature(g).is_some_and(|s| s.instruction.is_some()),
+        _ => false,
+    };
+    if targets.iter().any(|target| instruction(target)) {
+        return Some(Requirement::Concrete);
+    }
     let mut ended = vec![];
     for t in sig.signature_types() {
         drop_targets(cx, t, &mut ended);
