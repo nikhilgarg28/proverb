@@ -10,7 +10,7 @@ Two words may stand before a call. Each is a promise about how that one call is 
 
 ```
 let r = inline add_mod(a, b);    // the body of `add_mod` stands here, with no call
-jump word(&xs, i + 1, n)         // `word` takes over the stack frame: a call that never returns here
+jump word(&xs, i + 1, n)         // `word` takes over the stack frame: this function is left for good
 ```
 
 Neither changes what a program means, and proofs see the contract of the function as at any call.
@@ -31,7 +31,7 @@ each helper:
 | | Time |
 |---|---|
 | The helpers inlined | 23 ns |
-| The helpers called | 95 ns |
+| The helpers called | 96 ns |
 
 Clang 18 inlined these helpers without being told, at `-O2`. GCC 13 made a call for each. So what
 happens depends on the compiler's guess, and a program that needs the 23 ns cannot say so.
@@ -72,7 +72,7 @@ not two spellings of one thing:
 | Where it cannot be done | nothing is said, since a hint is advice | the program is an error |
 | Without it | the same program, perhaps slower | the same program, perhaps slower |
 
-The division is that a hint never makes a program an error and a word may. So this RFC adds no hint
+The division is that a hint that is not followed is no error, and a word that cannot be kept is one. So this RFC adds no hint
 for a call, and the hints RFC needs no change. Where both speak of one call, as with
 `#[hint(inline(never))]` on `f`, the word decides, because it is about that call and a promise.
 
@@ -82,9 +82,10 @@ advice (choice Q1).
 
 ### What `inline` refuses
 
-- A function that is not known: a C function, a function pointer, a closure, a trait value.
+- A function that is not known: a C function, a function pointer, a trait value. A closure that is a
+  parameter is known in each instance and may be inlined.
 - A circle of `inline` calls. LLVM leaves such a call as it is, without a message, so the compiler
-  has to find it. A function that calls itself with a plain call may be inlined elsewhere.
+  has to find it.
 - A function that needs a CPU feature, in one that is compiled without it. LLVM 18 did put an
   AVX2 block into a baseline function when told so for the call, and then failed on the registers.
   The message says to put the hot loop into a function with the feature in its `needs`.
@@ -95,8 +96,7 @@ its callers again. In a release build it does.
 ### What `jump` means
 
 `jump f(..)` is `return f(..)`, and is checked as that is. The proofs, the borrows of what the
-function was lent, and the permissions need no new rule. Three things are added, since the frame is
-gone when `f` starts:
+function was lent, and the permissions need no new rule. Three things are added, since the frame may be gone when `f` starts:
 
 1. **Nothing refers to the function's own storage** (`call.jump.storage`). A borrow of a local is an
    error, and the message says to pass the value.
@@ -120,17 +120,25 @@ jump digit(x)          // its contract gives `r < 10`, and `all` gives `small(r)
 
 | Backend | `inline` | `jump` |
 |---|---|---|
-| LLVM | `alwaysinline` on the call. LLVM 18 did it at `-O0` too | `musttail` with the convention `tailcc` |
+| LLVM | `alwaysinline` on the call, which LLVM 18 did at `-O0` too. It leaves a function that calls itself as a call, so there the compiler makes a copy whose inner calls go to the function | `musttail` with the convention `tailcc` |
 | Cranelift | a call | `return_call` with the convention `tail` |
-| C | a second copy of the function, `static inline` and always inlined | the functions that jump to each other become one C function with a `goto` for each jump |
+| C | a second copy of the function, `static inline` and always inlined | all functions that jumps connect, in either direction, become one C function with a `goto` for each jump |
 
 With `tailcc`, LLVM 18 made a jump to a function with ten arguments from one with one, and passed a
-struct of four words, on x86-64 and aarch64, also without optimization. On riscv64 it knows no
-`tailcc`. In C, clang asks for equal parameters on both sides, and GCC 13 has no such form, so the
-C backend uses `goto`, which every compiler has.
+struct of four words, on x86-64 and aarch64, also without optimization. On riscv64 LLVM 18 knows no
+`tailcc`, so there a build uses the C backend or is an error. In C, clang asks for equal parameters
+on both sides, and GCC 13 has no such form, so the C backend uses `goto`, which every compiler has.
+The frame of such a C function has room for all its parts, so it is larger, and jumps add nothing
+to it. A target in another package, `std` included, is compiled into it from its checked body.
 
-A function that jumps, or is jumped to, uses the new convention. Its large arguments then travel by
-value and not through a pointer into the caller's frame, which is gone. Its address, where the
+A function that jumps, or is jumped to, uses the new convention. Nothing it is passed may lie in the
+frame of the function that jumps. Today a slice travels as a pointer to a pair of address and length
+that the caller made, so `jump sum(&xs[1..])` would leave that pointer hanging. All such records of
+the compiler, and all large arguments, travel by value: as plain LLVM values, since LLVM 18
+overwrote `byval` arguments that change places in a jump. A large result goes through the pointer
+that the function was given for its own. A jump between two functions of type `!` works alike. One
+from a function with a result to one of type `!` is an ordinary call, as LLVM wants equal results;
+such a function cannot jump back, so this happens once in a chain at most. Its address, where the
 program takes it, is that of a small function with the usual convention that calls it.
 
 ## Rules
@@ -138,13 +146,13 @@ program takes it, is that of a small function with the usual convention that cal
 | Rule | Examples |
 |---|---|
 | `call.word` | `litmus-packages/call-qualifiers/both-words.reject.json`, `litmus-packages/call-qualifiers/inline-in-logic.reject.json`, `litmus-packages/call-qualifiers/inline-last-call.accept.json`, `litmus-packages/call-qualifiers/inline-one-call.accept.json`, `litmus-packages/call-qualifiers/inline-without-a-call.reject.json`, `litmus-packages/call-qualifiers/words-are-names.accept.json` |
-| `call.known` | `litmus-packages/call-qualifiers/inline-function-pointer.reject.json`, `litmus-packages/call-qualifiers/inline-trait-method.accept.json`, `litmus-packages/call-qualifiers/jump-to-a-c-function.reject.json` |
+| `call.known` | `litmus-packages/call-qualifiers/inline-closure-parameter.accept.json`, `litmus-packages/call-qualifiers/inline-function-pointer.reject.json`, `litmus-packages/call-qualifiers/inline-trait-method.accept.json`, `litmus-packages/call-qualifiers/jump-to-a-c-function.reject.json` |
 | `call.inline` | `litmus-packages/call-qualifiers/inline-one-call.accept.json` |
-| `call.inline.cycle` | `litmus-packages/call-qualifiers/inline-in-a-circle.reject.json`, `litmus-packages/call-qualifiers/inline-itself.reject.json`, `litmus-packages/call-qualifiers/inline-one-step-of-recursion.accept.json` |
+| `call.inline.cycle` | `litmus-packages/call-qualifiers/inline-a-recursive-function.accept.json`, `litmus-packages/call-qualifiers/inline-in-a-circle.reject.json`, `litmus-packages/call-qualifiers/inline-itself.reject.json`, `litmus-packages/call-qualifiers/inline-one-step-of-recursion.accept.json` |
 | `call.inline.features` | `litmus-packages/call-qualifiers/inline-after-a-feature-test.reject.json`, `litmus-packages/call-qualifiers/inline-with-the-feature.accept.json` |
 | `call.jump` | `litmus-packages/call-qualifiers/jump-and-then.reject.json`, `litmus-packages/call-qualifiers/jump-between-states.accept.json`, `litmus-packages/call-qualifiers/jump-large-values.accept.json`, `litmus-packages/call-qualifiers/jump-missing-gives.reject.json`, `litmus-packages/call-qualifiers/jump-missing-need.reject.json`, `litmus-packages/call-qualifiers/jump-with-a-fact-for-all.accept.json` |
-| `call.jump.storage` | `litmus-packages/call-qualifiers/jump-between-states.accept.json`, `litmus-packages/call-qualifiers/jump-lends-a-local.reject.json`, `litmus-packages/call-qualifiers/jump-lends-a-parameter.reject.json`, `litmus-packages/call-qualifiers/jump-lends-on.accept.json` |
-| `call.jump.rest` | `litmus-packages/call-qualifiers/jump-after-a-drop.accept.json`, `litmus-packages/call-qualifiers/jump-before-a-drop.reject.json`, `litmus-packages/call-qualifiers/jump-moves-a-droppable-value.accept.json`, `litmus-packages/call-qualifiers/jump-past-a-type-parameter.reject.json` |
+| `call.jump.storage` | `litmus-packages/call-qualifiers/jump-between-states.accept.json`, `litmus-packages/call-qualifiers/jump-lends-a-local.reject.json`, `litmus-packages/call-qualifiers/jump-lends-a-parameter.reject.json`, `litmus-packages/call-qualifiers/jump-lends-on.accept.json`, `litmus-packages/call-qualifiers/jump-out-of-a-match.accept.json`, `litmus-packages/call-qualifiers/jump-with-a-part-of-a-slice.accept.json` |
+| `call.jump.rest` | `litmus-packages/call-qualifiers/jump-after-a-drop.accept.json`, `litmus-packages/call-qualifiers/jump-before-a-drop.reject.json`, `litmus-packages/call-qualifiers/jump-moves-a-droppable-value.accept.json`, `litmus-packages/call-qualifiers/jump-past-a-type-parameter.reject.json`, `litmus-packages/call-qualifiers/jump-past-an-associated-type.reject.json` |
 | `call.jump.place` | `litmus-packages/call-qualifiers/jump-in-a-loop.accept.json`, `litmus-packages/call-qualifiers/jump-out-of-a-closure.reject.json` |
 | `syntax.lex.contextual` | `litmus-packages/call-qualifiers/words-are-names.accept.json` |
 | `ops.reachable` | `litmus-packages/call-qualifiers/jump-and-then.reject.json`, `litmus-packages/call-qualifiers/jump-between-states.accept.json`, `litmus-packages/call-qualifiers/jump-in-a-loop.accept.json` |
@@ -209,6 +217,11 @@ Order of the build, if it is accepted:
 2. `inline` in LLVM and in the C backend. A test reads the machine code and finds no call.
 3. `jump` in Cranelift, LLVM and the C backend. A test makes ten million jumps with a small stack in
    each build, with arguments that do not fit in registers.
+
+One fresh review has read the draft, on paper and with small LLVM programs. It found no wrong proof,
+and four places where a backend could not have kept the promise as described: the slice header, a
+function that calls itself, the grouping for C, and targets without `tailcc`. They are answered
+above.
 
 What has run: the C and LLVM programs named above, and today's compiler on three programs with
 `return` in place of `jump`. Not tried: Cranelift's `return_call` in our backend, the C backend's

@@ -19,62 +19,73 @@ prefix      = .. | `inline` postfix
 The word qualifies the last call or method call of the `postfix`: in `inline a.f().g(x)?` that is
 `g`. After it, `inline` allows what a `postfix` allows, and `jump` allows only a list after `#` for
 the `needs` of the call. No call among the arguments or before the last one is qualified. Both words
-are names except directly before a name that begins a path. They do not stand in logical code, in
-proofs or in asm code, nor together before one call.
+are names except directly before the start of a path, other than the word `by`. They do not stand in
+logical code, in proofs or in asm code, nor together before one call.
 
 r[call.known]
-The function called after either word is a function or method with a body in Proverb. Which one it is
-follows from the source and, in generic code, from the types and const arguments of the instance
-(`gen.recursion`). So it is not a C function, a function without a body, a closure, a function
-pointer or a method of a trait value.
+The function called after either word is a function or method with a body in Proverb. Which one it
+is follows from the source and, in generic code, from the types and const arguments of the instance
+(`gen.recursion`). So it is not a C function, a function without a body, a function pointer or a
+method of a trait value. It is not an erased function either, whose call does not run. A closure
+that is a parameter may be called after `inline`, as the instance decides which closure it is, and
+not after `jump`.
 
 r[call.inline]
 In a release build, the code of the function stands in place of the call `inline f(..)`, and no call
-instruction is made for it. A development build may make an ordinary call, and checks the same rules.
-The arguments are evaluated, and the contract is used, as for `f(..)`. The word says nothing of other
-calls of `f`, or of calls in the body of `f`.
+instruction is made for it. A development build may make an ordinary call, and checks the same
+rules. The arguments are evaluated, and the contract is used, as for `f(..)`. The word says nothing
+of other calls of `f`, or of calls in the body of `f`.
 
 r[call.inline.cycle]
 No instance is reached from itself through `inline` calls alone. The error is at one of the calls
-and names the others in order.
+and names the others in order. A function that calls itself with a plain call may be inlined
+elsewhere: the calls in the copy are plain calls of the function itself.
 
 r[call.inline.features]
-Where the `needs` of `f` hold `Has(F)` for a CPU feature `F`, an `inline` call of `f` stands in a
-function whose own `needs` hold `Has(F)`, or in a build for CPUs that have `F`. A proof of `Has(F)`
-from a test in the calling function is not enough: the code before the test must run on CPUs without
-`F`, and one function is compiled for one set of features.
+Where the signature of `f` asks for `Has(F)` for a CPU feature `F`, in `needs` or as a parameter, an
+`inline` call of `f` stands in a function whose own signature asks for features that imply `F`, or
+in a build for CPUs that have `F`. A closure counts as part of the function it is written in. A
+proof of `Has(F)` from a test in the calling function is not enough: the code before the test must
+run on CPUs without `F`, and one function is compiled for one set of features.
 
 r[call.jump]
 `jump f(..)` is accepted where `return f(..)` is, with the same meaning and the same proofs, if the
-three rules below hold as well. The storage of the function that jumps is given up before the body of
-`f` starts, in every build. So functions that go on by jumps alone use the stack of one of them at a
-time, however many jumps there are.
+three rules below hold as well. A jump adds nothing to the stack, in every build: `f` may use the
+storage of the function that jumps for its own. So functions that go on by jumps alone run in
+bounded stack, however many jumps there are. Only a jump from a function with a result to one of
+type `!` may keep its storage: no chain of jumps has two of them. For a target on which the chosen
+backend cannot do this, a program with a jump is an error that names the target.
 
 `jump f(..)` cannot finish (`ops.reachable`) and has the type `!`. A list after `#` is for the
-`needs` of `f`. The `gives` of the function that jumps are holes, as at a `return`, and no proof can
-be attached to the result. Where one takes an argument, a fact about every result that `f` may give
-is proved before the jump, and the search uses it.
+`needs` of `f`. The `gives` of the function that jumps are met as at a `return`: proofs are holes,
+and permissions are found among those that `f` gives. No proof can be attached to the result. Where
+the search does not find a proof by itself, a fact about every result that `f` may give is proved
+before the jump, and the search uses it.
+
+Where a function that jumps is itself inlined, its jump in the copy is a call, and what the function
+around it holds stays on the stack.
 
 r[call.jump.storage]
-When `f` starts, nothing may refer to the storage of the function that jumps: its local variables,
-its by-value parameters and its temporaries. So no argument is a borrow of a place in it, or holds
-one, and no such place is still lent. What the function was lent itself may be lent on: `jump g(&xs)`
-is accepted for a parameter `xs: &[u8]`. A value may be passed by value.
+No argument, and no permission that goes to `f`, refers to the storage of the function that jumps:
+its local variables, its by-value parameters and its temporaries. So no argument is a borrow of a
+place there, or a value that depends on one. A borrow that no argument depends on, such as that of a
+`match`, ends before the jump. What the function was lent itself may be lent on, whole or in part:
+`jump g(&xs[1..])` is accepted for a parameter `xs: &[u8]`. A value may be passed by value.
 
 r[call.jump.rest]
 Nothing is left to do after the call. No value that would be dropped at `return f(..)` after the
 call, a temporary of the arguments among them, has a type that implements `Drop` or holds a value of
-one. A type parameter counts as such a type unless its bounds say that it is `Copy`. The jump does
-not stand in the body of a `using` block, whose `exit` would have to run.
+one. A type that is not known here, such as a type parameter, an associated type or the type behind
+a trait value, counts as such a type unless its bounds say that it is `Copy`. The jump does not
+stand in the body of a `using` block, whose `exit` would have to run.
 
 r[call.jump.place]
 A jump leaves a function. It is an error in the body of a closure.
 
 ## Revisions of existing rules
 
-- `syntax.expr`: `prefix` gains the two forms of `call.word`. `jump` takes everything to its right
-  that a `postfix` takes, and `(inline f(x)) + 1` needs no parentheses.
+- `syntax.expr`: `prefix` gains the two forms of `call.word`. `inline f(x) + 1` adds 1 to the
+  result.
 - `syntax.lex.contextual`: `inline` and `jump` join the names that have a meaning in one position.
 - `ops.reachable`: a statement that is a `jump` cannot finish.
-- `fn.contract.return`: also at a `jump`.
-- `fn.erase`: a call of an erased function takes neither word, since it is no call.
+- `fn.contract.return`: it holds at a `jump` too, except that nothing can be attached with `#`.

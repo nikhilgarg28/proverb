@@ -8,11 +8,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trusted \"C library\" extern fn labs(x: i64) -> i64;\nfn f(x: i64) -> i64 { jump labs(x) }\n"
+    "app/src/lib.prvb": "use std::ffi::c_int;\nuse \"stdlib.h\" {\n    trusted \"C standard: any argument above INT_MIN is allowed\"\n    fn abs(n: c_int) -> c_int;\n}\nfn f(x: c_int) -> c_int { jump abs(x) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`labs` is a C function, and only a function written in Proverb takes over the frame: use `return`"
+    "contains": "`abs` is a C function, and only a function written in Proverb takes over the frame: use `return`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0126 call words are not parsed yet; this is paper source."
