@@ -10,15 +10,21 @@
 //! A Core node also reads the snapshot shapes of the binders it is under,
 //! and is lowered once for each list of them ([`Under`]).
 //!
+//! A closed part reads nothing from around it, so it is lowered once for
+//! every scope ([`Closed`]). An enum's snapshot type and its model grow with
+//! its variants, and each arm of a `match` in run-time code has a scope of
+//! its own that names them again.
+//!
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{lookup, model_fn_name};
 use super::terms::{Parts, ShapeView, Terms, TmId, View, mk, shape_bound_below};
 use super::{LogicalTy, Program, Shape};
 use crate::proof_kernel::stored;
-use crate::runtime_model::{Build, ModelOrigin, Moved};
+use crate::runtime_model::{Build, EnumTypes, ModelOrigin, Moved};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store, Sym, View as KernelView};
+use proverb_store::terms::{Id, Info, Store, Sym, View as KernelView};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What lowering needs to know besides the term: the program, for its
@@ -42,10 +48,45 @@ pub struct Memo {
     /// A record shape's field types and pair families where it is read,
     /// built once: a term reads many fields of one shape.
     products: FxMap<(Shape, Under, At), Rc<Product>>,
+    /// What the payloads of an enum shape are built from, where it is read:
+    /// each value of the enum names the types of all its variants.
+    enums: FxMap<(Shape, Under), Rc<EnumTypes>>,
     /// Whether a shape holds a value with its own model
     /// ([`Lower::holds_own_model`]).
     own: FxMap<Shape, bool>,
     moved: Moved,
+    closed: Rc<RefCell<Closed>>,
+}
+
+impl Memo {
+    /// An empty memo for another scope, with what `self` holds of closed
+    /// parts.
+    pub fn beside(&self) -> Memo {
+        Memo {
+            closed: Rc::clone(&self.closed),
+            ..Memo::default()
+        }
+    }
+}
+
+/// What was lowered of closed parts, the same in every [`Scope`] of one
+/// program in one store.
+#[derive(Default)]
+struct Closed {
+    terms: FxMap<TmId, Id>,
+    /// The types of the snapshots of these shapes.
+    shapes: FxMap<Shape, Id>,
+    /// What the payloads of these enum shapes are built from.
+    enums: FxMap<Shape, Rc<EnumTypes>>,
+    /// The model of a snapshot of a shape at a type, as a function's body:
+    /// the snapshot is its bound variable 0.
+    models: FxMap<(Shape, TmId), Id>,
+}
+
+/// Whether a part with this information is closed: it names no variable and
+/// mentions no binder around it.
+fn closed(info: Info) -> bool {
+    info.closed() && !info.has_var()
 }
 
 /// The binders a part is under inside the term being lowered, by number:
@@ -435,7 +476,15 @@ impl Lower<'_> {
         if !info.has_core() {
             return Ok(t.0);
         }
-        if info.has_other_core() {
+        if closed(info) {
+            let known = self.memo.closed.borrow().terms.get(&t).copied();
+            if let Some(r) = known {
+                return Ok(r);
+            }
+            let r = self.node(at, t)?;
+            self.memo.closed.borrow_mut().terms.insert(t, r);
+            Ok(r)
+        } else if info.has_other_core() {
             if let Some(&r) = self.memo.shaped.get(&(t, at)) {
                 return Ok(r);
             }
@@ -519,9 +568,9 @@ impl Lower<'_> {
                     .iter()
                     .position(|e| e.0 == v)
                     .ok_or_else(|| format!("no variant {}", self.st.name(v)))?;
-                let payloads = self.payloads(at, &variants)?;
+                let types = self.enum_types(at, s, &variants)?;
                 let values = self.tms(at, &self.st.tms_items(values))?;
-                self.build().enum_payload_value(&payloads, i, &values)?
+                self.build().enum_payload_value(&types, i, &values)?
             }
             View::IsBool { t: inner, value } => {
                 let inner = self.tm(at, inner)?;
@@ -535,12 +584,11 @@ impl Lower<'_> {
                 let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
-                let payloads = self.payloads(at, &self.st.parts_items(variants))?;
+                let types = self.enum_types(at, s, &self.st.parts_items(variants))?;
                 let arms = self.tms(at, &self.st.tms_items(arms))?;
                 let family = self.tm(at, r)?;
                 let value = self.tm(at, t)?;
-                self.build()
-                    .enum_cases(&payloads, family, u, &arms, value)?
+                self.build().enum_cases(&types, family, u, &arms, value)?
             }
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(at, inner)?;
@@ -633,6 +681,10 @@ impl Lower<'_> {
         r: TmId,
     ) -> Result<Id, String> {
         let Some((target, fields)) = self.tuple_model(r) else {
+            if closed(self.st.info(source.0)) && closed(self.st.info(r.0)) {
+                let body = self.closed_model(source, r)?;
+                return self.build().instantiate(0, value, body);
+            }
             let shape = self.lowered_at(at, k, source)?;
             let model = self.model_here(at, m, r)?;
             return self.model(&shape, value, model);
@@ -669,6 +721,22 @@ impl Lower<'_> {
         self.product(at, m, target, &values)
     }
 
+    /// The model at `r` of a snapshot of shape `source`, both closed, where
+    /// the snapshot is the bound variable 0.
+    fn closed_model(&mut self, source: Shape, r: TmId) -> Result<Id, String> {
+        let known = self.memo.closed.borrow().models.get(&(source, r)).copied();
+        if let Some(body) = known {
+            return Ok(body);
+        }
+        let shape = self.lowered(Under::NONE, source)?;
+        let model = self.tm(Under::NONE, r)?;
+        let value = self.st.bound(0);
+        let body = self.model(&shape, value, model)?;
+        let mut kept = self.memo.closed.borrow_mut();
+        kept.models.insert((source, r), body);
+        Ok(body)
+    }
+
     /// The type `r`, written at `m`, lowered, here.
     fn model_here(&mut self, at: Under, m: At, r: TmId) -> Result<Id, String> {
         let written = self.context(at, m)?;
@@ -688,6 +756,19 @@ impl Lower<'_> {
 
     /// The type of the snapshots of shape `s`.
     fn shape(&mut self, at: Under, s: Shape) -> Result<Id, String> {
+        if !closed(self.st.info(s.0)) {
+            return self.shape_here(at, s);
+        }
+        let known = self.memo.closed.borrow().shapes.get(&s).copied();
+        if let Some(ty) = known {
+            return Ok(ty);
+        }
+        let ty = self.shape_here(at, s)?;
+        self.memo.closed.borrow_mut().shapes.insert(s, ty);
+        Ok(ty)
+    }
+
+    fn shape_here(&mut self, at: Under, s: Shape) -> Result<Id, String> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => self.tm(at, r#type),
             ShapeView::Record { name, fields } => {
@@ -701,8 +782,8 @@ impl Lower<'_> {
                 self.build().product_type(&types, tail)
             }
             ShapeView::Enum { variants, .. } => {
-                let payloads = self.payloads(at, &self.st.parts_items(variants))?;
-                self.build().enum_payload_type(&payloads)
+                let types = self.enum_types(at, s, &self.st.parts_items(variants))?;
+                Ok(types.payload())
             }
         }
     }
@@ -804,6 +885,34 @@ impl Lower<'_> {
             return None;
         };
         (mk::as_const(st, head) == Some("List")).then_some(e)
+    }
+
+    /// What the payloads of the enum shape `s`, of these `variants`, are
+    /// built from.
+    fn enum_types(
+        &mut self,
+        at: Under,
+        s: Shape,
+        variants: &[(Sym, Shape)],
+    ) -> Result<Rc<EnumTypes>, String> {
+        let closed = closed(self.st.info(s.0));
+        let known = if closed {
+            self.memo.closed.borrow().enums.get(&s).cloned()
+        } else {
+            self.memo.enums.get(&(s, at)).cloned()
+        };
+        if let Some(types) = known {
+            return Ok(types);
+        }
+        let payloads = self.payloads(at, variants)?;
+        let types = Rc::new(self.build().enum_types(payloads)?);
+        if closed {
+            let mut kept = self.memo.closed.borrow_mut();
+            kept.enums.insert(s, Rc::clone(&types));
+        } else {
+            self.memo.enums.insert((s, at), Rc::clone(&types));
+        }
+        Ok(types)
     }
 
     /// The types of each variant's payload's components.
@@ -1064,9 +1173,10 @@ impl Lower<'_> {
                 }
                 let payloads: Vec<Vec<Id>> = variants.iter().map(|v| Lowered::types(v)).collect();
                 let b = &mut self.build();
+                let types = b.enum_types(payloads)?;
                 let goal = b.shift(r, 1, 0)?;
                 let family = b.st.lam(x.ty, goal);
-                b.enum_cases(&payloads, family, 1, &arms, value)
+                b.enum_cases(&types, family, 1, &arms, value)
             }
         }
     }
@@ -1142,6 +1252,7 @@ impl Lower<'_> {
 mod tests {
     use super::*;
     use crate::chapter13::terms::{corpus_terms_for_tests, intern};
+    use crate::proof_kernel::{Ctor, Inductive, Term};
 
     fn alone(st: &mut Store, names: &[String], t: TmId) -> Result<Id, String> {
         let scope = Scope {
@@ -1203,6 +1314,69 @@ mod tests {
         // the first field of the binder, and the first of what is left of it
         assert_eq!(head(st, a), value.0);
         assert_ne!(head(st, b), value.0);
+    }
+
+    /// The model of a snapshot of a closed type is the term built for that
+    /// snapshot, and what it is made of is built once for every scope.
+    #[test]
+    fn the_model_of_a_closed_type_is_built_once() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let nat_shape = mk::scalar(st, nat);
+        let none = mk::record_shape(st, "E.None", &[]);
+        let some = mk::record_shape(st, "E.Some", &[("0".into(), nat_shape)]);
+        let shape = mk::enum_shape(st, "E", &[("None".into(), none), ("Some".into(), some)]);
+        let model = mk::c(st, "E", &[]);
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let ctor = |name: &str, r#type| Ctor {
+            name: name.into(),
+            r#type,
+        };
+        let from_nat = Term::Pi {
+            domain: Box::new(constant("Nat")),
+            body: Box::new(constant("E")),
+        };
+        let mut program = Program::default();
+        program.inductives.push(Inductive {
+            name: "E".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![ctor("E.None", constant("E")), ctor("E.Some", from_nat)],
+            after: None,
+        });
+
+        let first = Memo::default();
+        for names in [&["x"][..], &["x", "y"], &["y", "x", "z"]] {
+            let names: Vec<String> = names.iter().map(|x| x.to_string()).collect();
+            let snapshot = LogicalTy::Snap { s: shape };
+            let l = names.iter().map(|x| (x.clone(), snapshot.clone()));
+            let l: Vec<_> = l.collect();
+            let scope = &Scope {
+                program: &program,
+                l: &l,
+                names: &names,
+            };
+            let x = mk::var(st, "x");
+            let read = mk::model(st, x, model);
+            let under = mk::lam(st, nat, read);
+            let memo = &mut first.beside();
+            let kept = [read, under].map(|t| lower_id(st, scope, memo, t).unwrap());
+
+            let memo = &mut Memo::default();
+            let mut lower = Lower { st, scope, memo };
+            let types = lower.lowered(Under::NONE, shape).unwrap();
+            let mut built = |depth| {
+                let i = var_index(&names, depth, "x").unwrap();
+                let value = lower.st.bound(i);
+                lower.model(&types, value, model.0).unwrap()
+            };
+            let (here, inside) = (built(0), built(1));
+            assert_eq!(kept, [here, st.lam(nat.0, inside)]);
+            assert_eq!(first.closed.borrow().models.len(), 1);
+        }
     }
 
     /// What is kept from the terms lowered before never changes a term's

@@ -258,8 +258,9 @@ impl Known<'_> {
             let no = self.fails(st, a)?;
             return Some(tm!(st, [fun a ["False.elim" @[0] b [no {0}]]]));
         }
-        if let Some((b, value)) = decided(st, t) {
-            let decision = decisions::to_prove(self.k, st, b, value)?;
+        if let Some((b, value)) = decided(st, t)
+            && let Some(decision) = decisions::to_prove(self.k, st, b, value)
+        {
             let said = decision.said(st, value);
             let p = self.holds(st, said)?;
             return Some(decision.goal(st, value, p));
@@ -444,7 +445,8 @@ mod tests {
         let st = &mut c::new_store();
         let k = Kernel::new(st, c::prelude());
         let nat = prop(tm!(st, ["Nat"]));
-        let [x, y, z] = ["x", "y", "z"].map(|v| mk::var(st, v));
+        let bool = prop(tm!(st, ["Bool"]));
+        let [x, y, z, b] = ["x", "y", "z", "b"].map(|v| mk::var(st, v));
         let p = tm!(st, ["Nat.le" x y]);
         let q = tm!(st, ["Nat.le" y z]);
         let r = tm!(st, ["Nat.le" z x]);
@@ -468,6 +470,10 @@ mod tests {
         let isnt_turned = not(st, is_turned);
         let q_is = tm!(st, [pi q is]);
         let is_q = tm!(st, [pi is q]);
+        let [off, on] = [false, true].map(|v| bool_eq(st, b, v));
+        let off_turned = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.false"] b]);
+        let off_q = tm!(st, [pi off q]);
+        let p_on = tm!(st, [pi p on]);
         let cases = [
             (vec![p_q, p], vec![q]),
             (vec![p_q, no_q], vec![no_p]),
@@ -483,6 +489,8 @@ mod tests {
             (vec![not_no_q], vec![q]),
             (vec![q_is, isnt_turned], vec![no_q]),
             (vec![is_q, is_turned], vec![q]),
+            (vec![off_q, off_turned], vec![q]),
+            (vec![p_on, off_turned], vec![no_p]),
             (vec![neither], vec![no_p, no_q]),
             (vec![not_both, p], vec![no_q]),
             (vec![not_both, q], vec![no_p]),
@@ -496,6 +504,7 @@ mod tests {
         for (n, (given, expected)) in cases.into_iter().enumerate() {
             let mut l: Vec<(String, c::LogicalTy)> =
                 ["x", "y", "z"].map(|v| (v.into(), nat.clone())).into();
+            l.push(("b".into(), bool.clone()));
             l.extend((0..).zip(given).map(|(i, t)| (format!("h{i}"), prop(t))));
             let known = facts(&k, st, &l);
             let added = super::given(&k, st, &l, &known, vec![]);

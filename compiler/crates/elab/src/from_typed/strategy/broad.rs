@@ -28,6 +28,7 @@ use super::super::term::{
     Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each, eq_at,
     eq_parts, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine, tm,
 };
+use super::fields::types_of_pairs;
 use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
@@ -386,7 +387,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             View::App { .. } => {
                 let (of, args) = mk::spine(self.st(), t);
                 self.calls_in(of, seen, out);
-                for (i, a) in args.into_iter().enumerate() {
+                let types = types_of_pairs(self.st(), of);
+                for (i, a) in args.into_iter().enumerate().skip(types) {
                     if !self.logic().is_proof(of, i) {
                         self.calls_in(a, seen, out);
                     }
@@ -1183,7 +1185,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// each used from left to right. None if they change nothing, or go on
     /// too long to end.
     fn rewritten(&mut self, b: &Branch, goal: Tm, depth: u32) -> Option<Option<Tm>> {
-        let equations = data_equations(self.st(), b);
+        let equations = data_equations(self.logic(), b);
         let mut at = goal;
         let mut steps = vec![];
         let logic = &mut self.host.logic;
@@ -1591,7 +1593,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             }
             any |= self.open_facts(b);
             any |= self.apply(b);
-            let equations = data_equations(self.st(), b);
+            let equations = data_equations(self.logic(), b);
             if !equations.is_empty() {
                 any |= self.rewrites(b, goal, &equations);
                 any |= self.matches_read(b, &equations);
@@ -1865,25 +1867,27 @@ impl Variable {
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
 /// or enum literal. A call that opens to a `match` on a value not known yet
 /// stays as it is, and only the first of `x === y` and `y === x` counts.
-fn data_equations(st: &mut Store, b: &Branch) -> Vec<Equation> {
+fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
     for f in &b.facts {
-        let Some([ty, x, y]) = data_equation(st, f.says) else {
+        let Some([ty, x, y]) = data_equation(logic.st, f.says) else {
             continue;
         };
+        // the model of a run-time value, as `x` in `x === E::None`
+        let models = [x, y].map(|t| logic.is_model(&b.l, t));
+        let st = &mut *logic.st;
         if is_const(st, ty, "Bool") {
             continue;
         }
         let is_var = |t| matches!(st.tm_view(t), View::Var { .. });
-        // the model of a run-time value, as `x` in `x === E::None`
-        let is_model = |t| matches!(st.tm_view(t), View::Model { .. });
-        let known_as = |t| {
-            (is_var(t) || is_model(t) || is_value(st, t) || is_field(st, t) || is_call(st, t))
+        let known_as = |t, is_model| {
+            (is_var(t) || is_model || is_value(st, t) || is_field(st, t) || is_call(st, t))
                 && !is_literal(st, t, ty)
         };
-        let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known_as(y) && !known_as(x);
+        let known = [known_as(x, models[0]), known_as(y, models[1])];
+        let turned = is_var(y) && !is_var(x) && !occurs(st, y, x) || known[1] && !known[0];
         let (left, right) = if turned { (y, x) } else { (x, y) };
-        if known_as(left)
+        if known[turned as usize]
             && !occurs(st, left, right)
             && !waits(st, right)
             && !out.iter().any(|e| e.left == right && e.right == left)
@@ -1970,8 +1974,11 @@ fn is_call(st: &Store, t: Tm) -> bool {
     }
     let of = head(st, t);
     match st.tm_view(of) {
-        View::Const { name, .. } if st.name(name).ends_with(".rec") => of_field(st, t),
-        View::Const { .. } => is_value(st, of),
+        View::Const { name, .. } => match st.name(name) {
+            "PSigma.fst" => of_field(st, t),
+            name if name.ends_with(".rec") => of_field(st, t),
+            _ => is_value(st, of),
+        },
         View::Var { .. } => true,
         _ => false,
     }
@@ -2011,9 +2018,13 @@ fn stays(st: &Store, t: Tm, ty: Tm) -> bool {
     named && !is_literal(st, t, ty)
 }
 
-/// Whether `t` reads a field, `s.f`: `S.rec(params.., motive, |.., f, ..| f, s)`.
-/// A `match` on an enum has another arm where this has the motive.
+/// Whether `t` reads a field, `s.f`: `S.rec(params.., motive, |.., f, ..| f, s)`,
+/// or a projection where `s` is a tuple. A `match` on an enum has another arm
+/// where this has the motive.
 fn is_field(st: &Store, t: Tm) -> bool {
+    if args_of::<3>(st, t, "PSigma.fst").is_some() {
+        return true;
+    }
     let of = app(st, t).and_then(|(f, _)| app(st, f));
     let Some((f, mut arm)) = of else {
         return false;

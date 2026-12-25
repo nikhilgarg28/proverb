@@ -1809,36 +1809,33 @@ impl LibraryKernel {
         (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
     }
 
-    /// Called only after validating the prefix. Fresh admission puts all
-    /// inductives before all definitions. Preserve that order when the
-    /// client adds an inductive, and reserve the complete set of names.
+    /// The environment of `program`, whose prefix was validated before.
+    /// The library's declarations are not read in again. Fresh admission
+    /// takes all inductive types before the definitions, and says which of
+    /// two declarations is refused. So a program that adds one which cannot
+    /// come after the library's, or that reserves more names, is admitted
+    /// afresh.
     fn extended(&self, st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
         let nd = self.prefix.definitions.len();
-        if program.inductives.len() != self.prefix.inductives.len()
-            || program.reserved.len() != self.prefix.reserved.len()
-        {
+        let ni = self.prefix.inductives.len();
+        if program.reserved.len() != self.prefix.reserved.len() {
             return admit_after(st, program, nd);
         }
-        extend_definitions(st, program, self.env.fork(), nd)
-    }
-}
-
-fn extend_definitions(
-    st: &mut Store,
-    program: &Program,
-    mut env: CheckedLogicEnv,
-    nd: usize,
-) -> Result<CheckedLogicEnv, Unadmitted> {
-    if nd == program.definitions.len() {
-        return Ok(env);
-    }
-    let admitted = env.with_store(st, |env| {
-        for d in program.definitions.iter().skip(nd) {
-            admit_definition(env, d, false)?;
+        let mut env = self.env.fork();
+        if program.inductives.len() > ni {
+            let added = program.inductives.iter().skip(ni).cloned();
+            if env.with_store(st, |env| env.declare(added)).is_err() {
+                return admit_after(st, program, nd);
+            }
         }
-        Ok::<(), Unadmitted>(())
-    });
-    admitted.map(|()| env)
+        env.with_store(st, |env| {
+            for d in program.definitions.iter().skip(nd) {
+                admit_definition(env, d, false)?;
+            }
+            env.all_inductives_admitted().map_err(Unadmitted::inductive)
+        })?;
+        Ok(env)
+    }
 }
 
 use super::functions::Functions;
@@ -1896,7 +1893,87 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
+    /// The images of types found so far, under this `scope`.
+    images: Images,
     pub scope: Vec<TyParam>,
+}
+
+/// An enum type with the shape of its snapshots, if it has one, which names
+/// the types of all its variants: a `case` builds it once for its arms.
+#[derive(Clone, Copy)]
+pub struct EnumAt<'t> {
+    ty: &'t Ty,
+    shape: Option<Shape>,
+}
+
+/// The snapshots and models of types, each kept with the fuel it was found
+/// with, while the outermost of the calls that share them runs
+/// ([`Images::share`]). A type's image is made of its arguments' and its
+/// fields' images, and a field's type names the arguments again: without
+/// this, a type would take a multiple of the time of its argument.
+///
+/// They go with the outermost call, so no term is kept that the store has
+/// forgotten, and none that was found under another scope.
+#[derive(Default)]
+struct Images {
+    calls: std::cell::Cell<u32>,
+    shapes: ImagesOf<Shape>,
+    models: ImagesOf<Tm>,
+}
+
+/// By the type and the fuel. Two types that differ only in the evidence they
+/// carry are equal, and stand here side by side: an image holds the
+/// dictionaries that the evidence names.
+type ImagesOf<T> = RefCell<crate::intern::FxMap<(Ty, u32), Vec<(Ty, Option<T>)>>>;
+
+impl Images {
+    fn share(&self) -> SharedImages<'_> {
+        self.calls.set(self.calls.get() + 1);
+        SharedImages(self)
+    }
+}
+
+/// Shares the images found until it is dropped.
+struct SharedImages<'a>(&'a Images);
+
+impl Drop for SharedImages<'_> {
+    fn drop(&mut self) {
+        let calls = self.0.calls.get() - 1;
+        self.0.calls.set(calls);
+        if calls == 0 {
+            self.0.shapes.borrow_mut().clear();
+            self.0.models.borrow_mut().clear();
+        }
+    }
+}
+
+/// The image `of` the type `t` with `fuel`, or the one found before.
+fn image_once<T: Copy>(
+    kept: &ImagesOf<T>,
+    t: &Ty,
+    fuel: u32,
+    of: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let once = match t {
+        Ty::Named { args, .. } => !args.is_empty(),
+        Ty::Assoc { .. } => true,
+        _ => false,
+    };
+    if !once {
+        return of();
+    }
+    let key = (t.clone(), fuel);
+    let found = kept.borrow().get(&key).and_then(|same| {
+        let mut same = same.iter();
+        super::exactly(|| same.find(|(u, _)| u == t).map(|(_, image)| *image))
+    });
+    if let Some(image) = found {
+        return image;
+    }
+    let image = of();
+    let mut kept = kept.borrow_mut();
+    kept.entry(key).or_default().push((t.clone(), image));
+    image
 }
 
 /// The snapshots of the scalar constants met so far, each built once in the
@@ -1943,6 +2020,20 @@ struct Telescope {
     /// longer keeps goes from all of them.
     ids: Vec<Ids>,
     lineage: Vec<proverb_store::terms::Layer>,
+}
+
+impl Telescope {
+    /// Make the tables for up to `n` entries. What they hold of closed
+    /// terms they share.
+    fn tables(&mut self, n: usize) {
+        while self.ids.len() <= n {
+            let memo = self.ids.first().map(|ids| ids.memo.beside());
+            self.ids.push(Ids {
+                memo: memo.unwrap_or_default(),
+                ..Ids::default()
+            });
+        }
+    }
 }
 
 /// What deciding a type's classes needs: the declarations, the type
@@ -3887,6 +3978,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            images: Images::default(),
             scope: vec![],
         }
     }
@@ -3944,6 +4036,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            images: Images::default(),
             scope: vec![],
         }
     }
@@ -3960,6 +4053,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            images: Images::default(),
             scope,
         }
     }
@@ -4476,6 +4570,7 @@ impl<'p> Kernel<'p> {
         models: bool,
         evs: &[(String, Vec<super::Ev>)],
     ) -> Vec<(String, Tm)> {
+        let _shared = self.images.share();
         let vars = |st: &mut Store, out: &mut Vec<(String, Tm)>, v: String, t: &Ty| {
             out.push((v.clone(), image(st, t)));
             if models {
@@ -4710,6 +4805,13 @@ impl<'p> Kernel<'p> {
     }
 
     fn shape_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
+        let _shared = self.images.share();
+        image_once(&self.images.shapes, t, fuel, || {
+            self.find_shape(st, fuel, t)
+        })
+    }
+
+    fn find_shape(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
         let scalar = |st: &mut Store, t: Tm| Some(mk::scalar(st, t));
         match t {
             Ty::Bool => {
@@ -4884,6 +4986,13 @@ impl<'p> Kernel<'p> {
     }
 
     fn model_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
+        let _shared = self.images.share();
+        image_once(&self.images.models, t, fuel, || {
+            self.find_model(st, fuel, t)
+        })
+    }
+
+    fn find_model(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
             Ty::Bool => Some(bool_ty(st)),
@@ -5026,6 +5135,7 @@ impl<'p> Kernel<'p> {
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
     fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
+        let _shared = self.images.share();
         self.model_fn_fuel(st, FUEL, t)
     }
 
@@ -5462,9 +5572,10 @@ impl<'p> Kernel<'p> {
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
             let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let memo = Memo::default();
             for ids in &mut tele.ids {
                 ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-                ids.memo = Memo::default();
+                ids.memo = memo.beside();
             }
         }
         tele.lineage = lineage;
@@ -5475,16 +5586,14 @@ impl<'p> Kernel<'p> {
         for (x, a) in wanted.skip(p) {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
+            let before = tele.full.len() - 1;
+            tele.tables(before);
             // an entry is lowered under those before it, as `telescope`
             let scope = Scope {
                 program,
                 l: &tele.full,
                 names: &tele.names,
             };
-            let before = tele.full.len() - 1;
-            if tele.ids.len() <= before {
-                tele.ids.resize_with(before + 1, Ids::default);
-            }
             let memo = &mut tele.ids[before].memo;
             if let Ok(t) = lower_ty_id(st, &scope, memo, a) {
                 let value = match a {
@@ -5502,9 +5611,7 @@ impl<'p> Kernel<'p> {
                 return Err(why);
             }
             let at = tele.full.len();
-            if tele.ids.len() <= at {
-                tele.ids.resize_with(at + 1, Ids::default);
-            }
+            tele.tables(at);
             let scope = Scope {
                 program,
                 l: &tele.full,
@@ -6328,8 +6435,14 @@ impl<'p> Kernel<'p> {
             .filter(|s| matches!(st.shape_view(*s), ShapeView::Enum { .. }))
     }
 
-    pub fn variant(&self, st: &mut Store, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
-        if let Ty::Bool = t {
+    /// The enum type `ty` for the values its variants make.
+    pub fn enum_at<'t>(&self, st: &mut Store, ty: &'t Ty) -> EnumAt<'t> {
+        let shape = self.enum_shape_of(st, ty);
+        EnumAt { ty, shape }
+    }
+
+    pub fn variant(&self, st: &mut Store, e: EnumAt, v: &str, ys: Vec<Tm>) -> Tm {
+        if let Ty::Bool = e.ty {
             return c(
                 st,
                 if v == "true" {
@@ -6340,18 +6453,18 @@ impl<'p> Kernel<'p> {
                 &[],
             );
         }
-        match self.enum_shape_of(st, t) {
+        match e.shape {
             Some(s) => mk::variant(st, s, v, &ys),
             None => mk::unrepresented(st, "an enum value"),
         }
     }
 
     /// `@(t === V(y..))` (`Logic.variantEq`).
-    pub fn variant_eq(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
-        if let Ty::Bool = ty {
-            return self.is_variant(st, ty, t, v);
+    pub fn variant_eq(&self, st: &mut Store, e: EnumAt, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
+        if let Ty::Bool = e.ty {
+            return self.is_variant(st, e.ty, t, v);
         }
-        match self.enum_shape_of(st, ty) {
+        match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
                 let w = mk::variant(st, s, v, &ys);
@@ -6981,6 +7094,68 @@ fn fields_bound(st: &mut Store, d: &StructDecl) -> StructDecl {
 }
 
 #[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::chapter13::{Ev, Evidence};
+
+    fn named(name: &str, args: Vec<Ty>, evidence: Evidence) -> Ty {
+        Ty::Named {
+            name: name.into(),
+            args,
+            indices: vec![],
+            evidence,
+        }
+    }
+
+    /// `struct Two<T> { a: T, b: T }`, 40 deep: read once for each field, the
+    /// innermost type would be read 2^40 times.
+    #[test]
+    fn a_nested_type_is_read_once_per_level() {
+        let mut program = crate::chapter13::prelude().clone();
+        let two = serde_json::json!({
+            "name": "Two",
+            "typeParams": [{ "name": "T", "bounds": [] }],
+            "indices": [],
+            "fields": [
+                ["a", { "param": { "name": "T" } }],
+                ["b", { "param": { "name": "T" } }],
+            ],
+            "plain": true,
+        });
+        program.structs.push(serde_json::from_value(two).unwrap());
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, &program);
+        let nested = (0..40).fold(Ty::Bool, |t, _| named("Two", vec![t], Evidence::default()));
+        assert!(k.shape_of_ty(st, &nested).is_some());
+        assert_eq!(k.images.calls.get(), 0);
+        assert!(k.images.shapes.borrow().is_empty() && k.images.models.borrow().is_empty());
+    }
+
+    /// Types that differ only in their evidence are equal, and still have an
+    /// image each.
+    #[test]
+    fn an_image_is_kept_for_the_evidence_it_was_made_with() {
+        let with = |by: &str| {
+            let e = Ev::Impl {
+                name: by.into(),
+                types: vec![],
+                indices: vec![],
+                reqs: vec![],
+            };
+            named("Two", vec![Ty::Bool], Evidence(vec![e]))
+        };
+        let (one, other) = (with("one"), with("other"));
+        assert_eq!(one, other);
+        let kept = ImagesOf::default();
+        assert_eq!(image_once(&kept, &one, 1, || Some(1)), Some(1));
+        assert_eq!(image_once(&kept, &other, 1, || Some(2)), Some(2));
+        assert_eq!(image_once(&kept, &one, 1, || None), Some(1));
+        assert_eq!(image_once(&kept, &other, 1, || None), Some(2));
+        assert_eq!(image_once(&kept, &one, 2, || Some(3)), Some(3));
+    }
+}
+
+#[cfg(test)]
 mod graph_tests {
     use super::*;
 
@@ -6995,6 +7170,118 @@ mod graph_tests {
             let expected = env.take_here(|st| lower_id(st, &scope, &mut Memo::default(), t));
             assert_eq!(got, expected);
         });
+    }
+
+    /// A program over a library is admitted, or refused for the same
+    /// reason, as when all of its declarations are read in afresh, whatever
+    /// inductive types it adds.
+    #[test]
+    fn a_program_over_a_library_is_admitted_as_it_is_afresh() {
+        use crate::proof_kernel::{Ctor, Inductive};
+        let c = |name: &str, level: &[u32]| Term::Constant {
+            name: name.into(),
+            levels: level.to_vec(),
+        };
+        let over = |domain, body| Term::Pi {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        // `name`, made from one value of `field`
+        let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: over(field, c(name, &[])),
+            }],
+            after: after.map(str::to_string),
+        };
+        let define = |name: &str, r#type: Term, value: Term| Definition {
+            name: name.into(),
+            r#type,
+            value: value.into(),
+            opaque_body: false,
+        };
+        let is_type = |name: &str, value| define(name, Term::Sort { level: 1 }, value);
+        let nat = || c("Nat", &[]);
+        let mut library = crate::chapter13::prelude().clone();
+        library.inductives.push(holder("Lib", nat(), None));
+        library.definitions.push(is_type("Size", nat()));
+        library.freeze();
+        let mut st = crate::chapter13::new_store();
+        let kernel = LibraryKernel::admit(&mut st, &library).unwrap();
+        let mut st = Store::over_sealed(std::sync::Arc::new(st));
+        let uses = |of: &str| is_type("Uses", c(of, &[]));
+        let (mut accepted, mut quick) = (0, 0);
+        for (inductives, definitions) in [
+            (vec![], vec![]),
+            (vec![], vec![uses("Size")]),
+            (vec![holder("A", nat(), None)], vec![uses("A")]),
+            (vec![holder("A", c("Lib", &[]), None)], vec![uses("A")]),
+            (
+                vec![holder("A", nat(), None), holder("B", c("A", &[]), None)],
+                vec![uses("B")],
+            ),
+            // a type that comes after a definition of the program
+            (
+                vec![holder("A", c("Uses", &[]), Some("Uses"))],
+                vec![uses("Size"), is_type("Then", c("A", &[]))],
+            ),
+            (
+                vec![holder("A", nat(), Some("Uses"))],
+                vec![is_type("Uses", c("A", &[]))],
+            ),
+            (vec![holder("A", nat(), Some("Missing"))], vec![]),
+            // one that rests on a definition of the library
+            (vec![holder("A", c("Size", &[]), None)], vec![uses("A")]),
+            (vec![holder("A", nat(), Some("Size"))], vec![uses("A")]),
+            (vec![holder("A", c("Size", &[]), Some("Size"))], vec![]),
+            // a name the library has
+            (vec![holder("Lib", nat(), None)], vec![]),
+            (vec![holder("Size", nat(), None)], vec![]),
+            (vec![holder("Nat", nat(), None)], vec![]),
+            (vec![holder("A", nat(), None)], vec![is_type("A", nat())]),
+            (vec![], vec![is_type("Lib.mk", nat())]),
+            // one that is no type
+            (vec![holder("A", c("Nat.zero", &[]), None)], vec![]),
+        ] {
+            let mut p = library.clone();
+            p.inductives.extend(inductives);
+            p.definitions.extend(definitions);
+            let nd = library.definitions.len();
+            let afresh = admit_after(&mut st, &p, nd);
+            let extended = kernel.extended(&mut st, &p);
+            let at = format!(
+                "{:?} {:?}",
+                p.inductives.last(),
+                p.definitions.last().map(|d| &d.name)
+            );
+            match (afresh, extended) {
+                (Ok(mut afresh), Ok(mut extended)) => {
+                    accepted += 1;
+                    let (is, rs) = (p.inductives.iter(), p.reserved.iter());
+                    assert!(extended.declared_after(&st, is, rs), "{at}");
+                    for d in p.definitions.iter() {
+                        let [x, y] = [&mut afresh, &mut extended].map(|env| {
+                            env.with_store(&mut st, |env| env.body_of(&d.name, &mut |_| ()))
+                        });
+                        assert_eq!(x, y, "{at}: {}", d.name);
+                    }
+                    let added = p.inductives.iter().skip(library.inductives.len());
+                    let mut env = kernel.env.fork();
+                    let declared = env.with_store(&mut st, |env| env.declare(added.cloned()));
+                    quick += usize::from(declared.is_ok());
+                }
+                (Err(afresh), Err(extended)) => {
+                    assert_eq!(format!("{afresh:?}"), format!("{extended:?}"), "{at}");
+                }
+                (afresh, extended) => {
+                    panic!("{at}: {:?} but {:?}", afresh.err(), extended.err())
+                }
+            }
+        }
+        assert_eq!((accepted, quick), (8, 6));
     }
 
     #[test]
