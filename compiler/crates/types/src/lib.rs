@@ -2137,7 +2137,7 @@ fn declaration_reports(
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
     const PASSES: [Pass; 10] = [
-        classes,
+        erased_signatures,
         growth::check,
         own_clashes,
         coherence::check,
@@ -2148,7 +2148,18 @@ fn declaration_reports(
         foreign::trusted_roots,
         contract_permissions,
     ];
-    proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
+    // One pass asks the trait solver about every implementation.
+    let impls = sigs.pending_impls();
+    let runs: Vec<_> = impls.chunks(64).collect();
+    let jobs = 1 + runs.len() + PASSES.len();
+    let found = proverb_resolve::in_parallel(jobs, threads, |i| match i.checked_sub(1) {
+        None => classes(reader, sigs),
+        Some(i) => match runs.get(i) {
+            Some(run) => associated_classes(reader, sigs, run),
+            None => PASSES[i - runs.len()](reader, sigs),
+        },
+    });
+    found.concat()
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`
@@ -2657,8 +2668,6 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             _ => {}
         }
     }
-    out.extend(associated_classes(reader, sigs));
-    out.extend(erased_signatures(reader, sigs));
     out
 }
 
@@ -2862,9 +2871,13 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
 /// An implementation's associated value has the classes its trait declares
 /// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
 /// discardable unless the trait declares it `?Discard`.
-fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn associated_classes(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    impls: &[usize],
+) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for i in sigs.pending_impls() {
+    for &i in impls {
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
         let Some((proverb_resolve::Def::Item(interface), _)) = &imp.interface else {

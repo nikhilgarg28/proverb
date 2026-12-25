@@ -396,7 +396,7 @@ impl Cx<'_> {
             indices: vec![],
             reqs: parts.iter().map(met).collect(),
         };
-        let mut sig = body::close_sig_ev_over(
+        let closed = body::close_sig_ev_over(
             self,
             msig,
             &c::kernel::lead_at(t, vec![]),
@@ -404,7 +404,12 @@ impl Cx<'_> {
             &vec![("Self".to_string(), vec![me])],
             &i.type_params,
         );
-        sig.type_params = i.type_params.clone();
+        let mut sig = c::FnSig {
+            type_params: i.type_params.clone(),
+            params: closed.params,
+            ret: closed.ret,
+            ..msig.clone()
+        };
         let n = parts.len();
         // a component's associated type, its index erased
         let of = |name: &str, j: usize| Ty::Assoc {

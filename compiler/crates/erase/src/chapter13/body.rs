@@ -2171,11 +2171,68 @@ pub(crate) fn member_fn(
 
 /// What a call runs: the function, its type arguments, the evidence for
 /// its bounds there, and its signature at them.
-pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, c::FnSig);
+pub(crate) type Resolved = (String, Vec<Ty>, Vec<c::Ev>, RuntimeSig);
 /// [`Resolved`] without the signature.
 pub(crate) type Resolved3 = (String, Vec<Ty>, Vec<c::Ev>);
 
-pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst, evs: &EvSubst) -> c::FnSig {
+/// What translation needs of a signature at closed types: no contract, and
+/// no type parameters.
+pub(crate) struct RuntimeSig {
+    pub params: Vec<(String, (CMode, Ty))>,
+    pub ret: FnResult,
+    pub intrinsic: Option<c::Intrinsic>,
+}
+
+/// What the shared body of a function needs of its signature, whose types
+/// may name its type parameters.
+pub(crate) struct SharedSig {
+    pub type_params: Vec<c::TyParam>,
+    pub params: Vec<(String, (CMode, Ty))>,
+    pub ret: FnResult,
+    pub intrinsic: Option<c::Intrinsic>,
+}
+
+impl RuntimeSig {
+    /// These parameters and this result with every type as `close` gives it.
+    fn closed(
+        params: &[(String, (CMode, Ty))],
+        ret: &FnResult,
+        intrinsic: Option<c::Intrinsic>,
+        close: impl Fn(&Ty) -> Ty,
+    ) -> RuntimeSig {
+        let ret = match ret {
+            FnResult::Owned { ty } => FnResult::Owned { ty: close(ty) },
+            FnResult::Places { components } => FnResult::Places {
+                components: components.iter().map(|(m, t)| (*m, close(t))).collect(),
+            },
+        };
+        let params = params.iter();
+        let params = params.map(|(x, (mode, t))| (x.clone(), (*mode, close(t))));
+        RuntimeSig {
+            params: params.collect(),
+            ret,
+            intrinsic,
+        }
+    }
+}
+
+impl SharedSig {
+    /// With the type parameters replaced as `s` says, each carrying the
+    /// evidence `evs` gives its bounds, under the type parameters `scope`.
+    pub(crate) fn at(
+        &self,
+        cx: &Cx<'_>,
+        s: &Subst,
+        evs: &EvSubst,
+        scope: &[c::TyParam],
+    ) -> RuntimeSig {
+        RuntimeSig::closed(&self.params, &self.ret, self.intrinsic, |t| {
+            cx.close_ev(t, s, evs, &self.type_params, scope)
+        })
+    }
+}
+
+pub(crate) fn close_sig(cx: &Cx<'_>, sig: &c::FnSig, s: &Subst, evs: &EvSubst) -> RuntimeSig {
     close_sig_ev(cx, sig, s, evs, &[])
 }
 
@@ -2185,7 +2242,7 @@ pub(crate) fn close_sig_in(
     sig: &c::FnSig,
     s: &Subst,
     scope: &[c::TyParam],
-) -> c::FnSig {
+) -> RuntimeSig {
     close_sig_ev(cx, sig, s, &EvSubst::new(), scope)
 }
 
@@ -2198,7 +2255,7 @@ pub(crate) fn close_sig_ev(
     s: &Subst,
     evs: &EvSubst,
     scope: &[c::TyParam],
-) -> c::FnSig {
+) -> RuntimeSig {
     close_sig_ev_over(cx, sig, &sig.type_params, s, evs, scope)
 }
 
@@ -2211,19 +2268,10 @@ pub(crate) fn close_sig_ev_over(
     s: &Subst,
     evs: &EvSubst,
     scope: &[c::TyParam],
-) -> c::FnSig {
-    let close = |t: &Ty| cx.close_ev(t, s, evs, params, scope);
-    let mut out = sig.clone();
-    for p in &mut out.params {
-        p.1.1 = close(&p.1.1);
-    }
-    out.ret = match &sig.ret {
-        FnResult::Owned { ty } => FnResult::Owned { ty: close(ty) },
-        FnResult::Places { components } => FnResult::Places {
-            components: components.iter().map(|(m, t)| (*m, close(t))).collect(),
-        },
-    };
-    out
+) -> RuntimeSig {
+    RuntimeSig::closed(&sig.params, &sig.ret, sig.intrinsic, |t| {
+        cx.close_ev(t, s, evs, params, scope)
+    })
 }
 
 /// The runtime result of a function: its value, or a pointer per yielded
@@ -2471,7 +2519,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.body(&inst.name) {
         Some(b) => Some(fx.block(&b)?),
-        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
+        None => fx.lifetime_binding(&inst.name, &sig, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2488,7 +2536,8 @@ impl Fx<'_, '_> {
     fn lifetime_binding(
         &mut self,
         name: &str,
-        sig: &c::FnSig,
+        decl: &c::FnSig,
+        sig: &RuntimeSig,
         params: &[Param],
         result: TypeId,
     ) -> Result<Option<StmtId>> {
@@ -2543,10 +2592,10 @@ impl Fx<'_, '_> {
             }
             _ => return Err(invalid()),
         };
-        let ([param], [t]) = (params, sig.type_params.as_slice()) else {
+        let ([param], [t]) = (params, decl.type_params.as_slice()) else {
             return Err(invalid());
         };
-        if sig.c_abi || sig.erased || sig.intrinsic.is_some() || !sig.needs.is_empty() {
+        if decl.c_abi || decl.erased || decl.intrinsic.is_some() || !decl.needs.is_empty() {
             return Err(invalid());
         }
         // The `Alive` a lifetime operation takes or gives is Phantom: only
@@ -2564,7 +2613,7 @@ impl Fx<'_, '_> {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
             (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
-                if sig.results == 1 =>
+                if decl.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());

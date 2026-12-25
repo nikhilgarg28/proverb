@@ -337,6 +337,32 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
 pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
 
+/// Whether a type has no part that replacing type parameters or normalizing
+/// can change: a parameter, an associated type or a trait value type.
+fn concrete(t: &Ty) -> bool {
+    match t {
+        Ty::Int { .. } | Ty::Bool | Ty::Char | Ty::Float { .. } | Ty::Str | Ty::Never => true,
+        Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => concrete(t),
+        Ty::Tuple { elems, .. } => elems.iter().all(concrete),
+        Ty::Named { args, evidence, .. } => {
+            args.iter().all(concrete) && evidence.0.iter().all(concrete_evidence)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            params.iter().all(concrete) && concrete(ret)
+        }
+        Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
+    }
+}
+
+fn concrete_evidence(e: &c::Ev) -> bool {
+    match e {
+        c::Ev::Impl { types, reqs, .. } => {
+            types.iter().all(concrete) && reqs.iter().all(concrete_evidence)
+        }
+        c::Ev::Bound { .. } => false,
+    }
+}
+
 impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
@@ -347,6 +373,10 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
+        if concrete(t) {
+            debug_assert!(c::exactly(|| *t == self.norm(&t.subst_types(s), scope, &[])));
+            return t.clone();
+        }
         self.norm(&t.subst_types(s), scope, &[])
     }
 
@@ -366,6 +396,12 @@ impl<'p> Cx<'p> {
         params: &[c::TyParam],
         scope: &[c::TyParam],
     ) -> Ty {
+        if concrete(t) {
+            debug_assert!(c::exactly(|| {
+                *t == self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
+            }));
+            return t.clone();
+        }
         self.norm(&self.subst_ty_ev(t, s, evs, params), scope, &[])
     }
 

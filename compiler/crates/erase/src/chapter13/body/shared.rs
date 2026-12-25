@@ -30,10 +30,16 @@ pub(crate) use constraints::Constraints;
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
-fn shared_sig(cx: &Cx<'_>, sig: Option<std::borrow::Cow<'_, c::FnSig>>) -> Result<c::FnSig> {
+fn shared_sig(cx: &Cx<'_>, sig: Option<std::borrow::Cow<'_, c::FnSig>>) -> Result<SharedSig> {
     let sig =
         sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    Ok(close_sig_in(cx, &sig, &Subst::new(), &sig.type_params))
+    let closed = close_sig_in(cx, &sig, &Subst::new(), &sig.type_params);
+    Ok(SharedSig {
+        type_params: sig.type_params.clone(),
+        params: closed.params,
+        ret: closed.ret,
+        intrinsic: closed.intrinsic,
+    })
 }
 
 /// Each open snapshots the package's static addresses at that program
@@ -1125,7 +1131,7 @@ impl Fx<'_, '_> {
     fn call_shared_fn(
         &mut self,
         g: &str,
-        sig: &c::FnSig,
+        sig: &SharedSig,
         types: &[Ty],
         evidence: &[c::Ev],
         args: &[CArg],
@@ -1143,7 +1149,7 @@ impl Fx<'_, '_> {
     /// parameter a shared body keeps, no implementation is chosen yet: it
     /// is the one the trait declares, as for any member called through a
     /// bound ([`Self::call_shared`]).
-    pub(super) fn enter_sig(&mut self, f: &c::Target) -> Result<Option<c::FnSig>> {
+    pub(super) fn enter_sig(&mut self, f: &c::Target) -> Result<Option<RuntimeSig>> {
         if let Callee::Member {
             r#trait, args, m, ..
         } = &f.callee
@@ -1169,14 +1175,14 @@ impl Fx<'_, '_> {
     /// declared types. Also `sig` closed at `types`.
     fn shared_fn_args(
         &mut self,
-        sig: &c::FnSig,
+        sig: &SharedSig,
         types: &[Ty],
         evs: &[c::Ev],
         args: &[CArg],
-    ) -> Result<(c::FnSig, Vec<Arg>)> {
+    ) -> Result<(RuntimeSig, Vec<Arg>)> {
         let s = bind(&sig.type_params, types)?;
         let es = c::kernel::evidence_for(&sig.type_params, evs);
-        let closed = close_sig_ev(self.cx, sig, &s, &es, &self.scope);
+        let closed = sig.at(self.cx, &s, &es, &self.scope);
         let mut out = vec![];
         for t in types {
             let r = self.record(t)?;
@@ -2020,7 +2026,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let evs = c::kernel::evidence_for(&sig.type_params, &inst.evidence);
-    let closed = close_sig(cx, sig, &s, &evs);
+    let closed = sig.at(cx, &s, &evs, &[]);
     let mut fx = Fx::new(cx, s.clone());
     fx.params = sig.type_params.clone();
     fx.evs = evs.clone();
@@ -2348,7 +2354,7 @@ fn thunk_fx<'a, 'p>(
     r#trait: &str,
     sig: &c::FnSig,
     s: &Subst,
-) -> Result<(Fx<'a, 'p>, c::FnSig)> {
+) -> Result<(Fx<'a, 'p>, RuntimeSig)> {
     let lead = c::kernel::lead_at(trait_decl(cx, r#trait)?, vec![]);
     let evs = c::kernel::evidence_for(&lead, &inst.evidence);
     let mut fx = Fx::new(cx, s.clone());
@@ -2605,7 +2611,7 @@ fn lower_generic_thunk(
     Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)))
 }
 
-fn ret_closed(sig: &c::FnSig) -> &Ty {
+fn ret_closed(sig: &RuntimeSig) -> &Ty {
     match &sig.ret {
         FnResult::Owned { ty } => ty,
         FnResult::Places { .. } => unreachable!("an owned result"),
@@ -2807,7 +2813,7 @@ impl<'p> Fx<'_, 'p> {
 
     /// Whether this body has or can name the table of every bound that a
     /// call at `types` passes ([`Self::table_of`]).
-    fn can_pass(&self, sig: &c::FnSig, types: &[Ty], evidence: &[c::Ev]) -> bool {
+    fn can_pass(&self, sig: &SharedSig, types: &[Ty], evidence: &[c::Ev]) -> bool {
         let Ok(s) = bind(&sig.type_params, types) else {
             return false;
         };

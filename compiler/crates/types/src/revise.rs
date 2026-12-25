@@ -7,7 +7,7 @@
 use crate::associated::Root;
 use crate::items::{
     AdtSig, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
-    inherit_bounds, inherit_values, runtime_parameters_in_logic,
+    inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
 };
 use crate::record::{Dep, Recording};
 use crate::ty::{FastMap, Kind, Store, Ty};
@@ -423,14 +423,9 @@ impl Sigs {
                 self.aliases.insert(item, (d.file, d.node));
             }
         }
-        let mut part = Sigs {
-            short_heads: self.short_heads.clone(),
-            ..Default::default()
-        };
-        for d in &changes.collect {
-            let decl = reader.node(d.file, d.node);
-            collect_declaration(&reader, &mut part, &self.aliases, d.item, d.file, decl);
-        }
+        // A few are done before another thread has started.
+        let threads = if changes.files.len() < 8 { 1 } else { threads };
+        let part = self.collect_again(&reader, &changes.collect, threads);
         if !part.diags.is_empty() || part.impls.unrecorded().iter().any(|imp| imp.derived) {
             return None;
         }
@@ -512,11 +507,32 @@ impl Sigs {
             pending.order();
             self.pending = Some(pending);
         }
-        // A few are done before another thread has started.
-        let threads = if changes.files.len() < 8 { 1 } else { threads };
         let found = self.examine(&reader, known_values, threads);
         self.pending = None;
         found.then_some(revised)
+    }
+
+    /// What the declarations of `collect` say, which are in the order of
+    /// their files.
+    fn collect_again(&self, reader: &Reader<'_>, collect: &[Declared], threads: usize) -> Sigs {
+        let collected = |of: &[Declared]| {
+            let mut part = Sigs {
+                short_heads: self.short_heads.clone(),
+                ..Default::default()
+            };
+            for d in of {
+                let decl = reader.node(d.file, d.node);
+                collect_declaration(reader, &mut part, &self.aliases, d.item, d.file, decl);
+            }
+            part
+        };
+        if threads == 1 {
+            return collected(collect);
+        }
+        let files: Vec<_> = collect.chunk_by(|a, b| a.file == b.file).collect();
+        let parts = proverb_resolve::in_parallel(files.len(), threads, |i| collected(files[i]));
+        let world = &reader.resolved().world;
+        joined(Sigs::default(), parts, |id| world.item(id).file)
     }
 
     /// Whether every pass goes through what is pending without a report.

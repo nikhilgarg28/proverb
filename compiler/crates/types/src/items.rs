@@ -4657,13 +4657,26 @@ fn proposition(
 /// cut into runs, and so however many threads collected them.
 /// Merge the signatures of runs of files, after those of `out`'s files.
 fn merge(
-    mut out: Sigs,
+    out: Sigs,
     parts: impl IntoIterator<Item = Sigs>,
     aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
     // what `out` starts with is indexed already
     let indexed = out.impls.len();
+    let mut out = joined(out, parts, file_of);
+    index_impls_from(&mut out, indexed);
+    out.aliases = aliases;
+    out
+}
+
+/// The rows of `parts` after those of `out`, with nothing that finds an
+/// implementation.
+pub(crate) fn joined(
+    mut out: Sigs,
+    parts: impl IntoIterator<Item = Sigs>,
+    file_of: impl Fn(ItemId) -> FileId,
+) -> Sigs {
     for part in parts {
         let fn_base = out.fns.len() as u32;
         let impl_base = out.impls.len() as u32;
@@ -4776,8 +4789,6 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
-    index_impls_from(&mut out, indexed);
-    out.aliases = aliases;
     out
 }
 
