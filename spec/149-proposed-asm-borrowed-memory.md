@@ -22,23 +22,31 @@ the end of one allocation may be the start of another.
 ## The pointer of a place
 
 r[core.place.ptr]
-Each local, each parameter by `&` or `&mut`, and each place that an accessor lends has a logical variable
-`ptr x : Ptr<T>`, declared with `x` and of which nothing is known. It goes with the name, as `final x`
-does, and a write to `x` leaves it as it is. The core declares it only where the function's signature or
-body mentions it, so a function without addresses has no more variables than before. For a place `p` with the root `x`, `ptr p` is
+`asm.mem.address` says which names have an address in source. In the core each of them is a logical
+variable `ptr x : Ptr<T>`, declared with the local, the parameter by `&` or `&mut`, or the place `x` that
+an accessor lends, and of which nothing is known. For a slice or an array `T` is the element's type. It
+goes with the name, as `final x` does, and a write to `x` leaves it as it is. The core declares it only
+where the function's signature or body mentions it, so a function without addresses has no more variables
+than before.
+
+A parameter whose type is a tuple may be places that lie apart. It has one variable for each component,
+`ptr x.0`, and so on inwards, and none for the whole.
+
+For a place `p` with the root `x`, `ptr p` is
 
 - `ptr x` for `x` itself;
 - the pointer at the offset of the field, for a field of a struct or a tuple;
-- the pointer `i` elements further, for the element `i` of an array or a slice.
+- the pointer `i` elements further, for the element `i` of an array or a slice, or a range from `i`.
 
-An enum's payload and a local that is a register have none. At a call, `ptr x` of a parameter that is
-passed `&p` or `&mut p` is replaced by `ptr p` in the contract if the callee's signature mentions it.
-Then the call passes the address of `p`. If the signature does not mention it, the callee may get a
-copy.
+An enum's payload, a place of a type without bytes that is no slice or array, and a local that is a
+register have none. At a call, `ptr x` of a parameter that is passed `&p` or `&mut p` is replaced by
+`ptr p` in the contract if the callee's signature mentions it. Then the call passes the address of `p`.
+If the signature does not mention it, the callee may get a copy.
 
 r[core.place.ptr.facts]
 Where a place `p` of a type of `n` bytes and alignment `a` may be read, or may be given a value, these
-hold of `x = (ptr p).addr()`: `0 < x`, `x + n + 4096 <= 2^64`, and, if `0 < n`, `x % a === 0`. For a
+hold of `x = (ptr p).addr()`: `0 < x`, `x + n + 4096 <= 2^64`, and, if `0 < n`, also `4096 <= x` and
+`x % a === 0`. They are the facts that `asm.mem.address` lets `linear` use. For a
 slice `n` is its length times the size of an element.
 
     s ::= .. | let h = address p
