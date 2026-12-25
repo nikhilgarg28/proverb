@@ -67,18 +67,17 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `st`, its
-    /// logical declarations admitted in a layer over `st`.
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over it.
     fn new(
         target: Target,
-        st: Store,
+        terms: Arc<Store>,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
     ) -> Library {
         // shared by each build's view, not copied into it
         env.freeze();
         program.freeze();
-        let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
         let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
             .ok()
@@ -131,15 +130,75 @@ impl Library {
 /// The standard library resolved and its signatures collected, for a
 /// target: the fixed prefix every program's resolution and type checking
 /// start from (`proverb_resolve::resolve_beside`,
-/// `proverb_types::check_beside_prefix`). Built once per process and
-/// target; building it costs about as little as loading it would, so it is
-/// not stored.
+/// `proverb_types::check_beside_prefix`). Stored in a file of its own
+/// beside the checked library, which is made with it: reading it takes a
+/// small part of the time that parsing and resolving the library does.
 pub struct Prefix {
     pub resolved: proverb_resolve::StdPrefix,
     pub types: proverb_types::TypesPrefix,
 }
 
-/// The [`Prefix`] for `target`, built on first use in this process, of
+impl Prefix {
+    fn make(target: Target) -> Prefix {
+        let resolved = proverb_resolve::StdPrefix::organized(target, 0);
+        let types = proverb_types::TypesPrefix::new(&resolved, 0);
+        Prefix { resolved, types }
+    }
+
+    fn write(&self) -> Option<Vec<u8>> {
+        Some(container::write(
+            Header {
+                key: STAMP,
+                width: self.resolved.target().pointer_width.bits(),
+            },
+            &[
+                (kind::RESOLVED_PREFIX, &self.resolved.write()?),
+                (kind::SIGNATURES, &self.types.write()?),
+            ],
+        ))
+    }
+
+    /// The prefix stored in `bytes`, or `None` when it is of another
+    /// compiler or target or damaged.
+    fn read(bytes: &[u8], target: Target) -> Option<Prefix> {
+        let file = container::open(bytes)?;
+        let width = target.pointer_width.bits();
+        if file.header != (Header { key: STAMP, width }) {
+            return None;
+        }
+        let resolved = file.section(kind::RESOLVED_PREFIX)?;
+        let types = file.section(kind::SIGNATURES)?;
+        let (resolved, types) = std::thread::scope(|s| {
+            let types = s.spawn(|| proverb_types::LibrarySignatures::read(types));
+            let resolved = proverb_resolve::StdPrefix::read(resolved, 0);
+            (resolved, types.join().ok().flatten())
+        });
+        let resolved = resolved?;
+        if resolved.target() != target {
+            return None;
+        }
+        let types = types?.beside(&resolved)?;
+        Some(Prefix { resolved, types })
+    }
+
+    fn load_or_make(target: Target) -> Prefix {
+        let path = dir().map(|dir| file(&dir, target).with_extension("source"));
+        let stored = path.as_deref().and_then(Bytes::map);
+        if let Some(prefix) = stored.and_then(|bytes| Prefix::read(&bytes, target)) {
+            return prefix;
+        }
+        let prefix = Prefix::make(target);
+        // A build does without the file: `ensure` warns of a directory that
+        // cannot be written.
+        if let (Some(path), Some(bytes)) = (path, prefix.write()) {
+            let _ = path.parent().map(std::fs::create_dir_all);
+            let _ = replace(&path, &bytes);
+        }
+        prefix
+    }
+}
+
+/// The [`Prefix`] for `target`, read or made on first use in this process, of
 /// the library in its own module tree (`std::range::Range`): what every
 /// build resolves beside (`proverb_resolve::resolve_organized_beside` for
 /// packages with manifests and single files, `proverb_resolve::resolve_beside`
@@ -152,11 +211,7 @@ pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
     let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
     built
         .entry(target)
-        .or_insert_with(|| {
-            let resolved = proverb_resolve::StdPrefix::organized(target, 0);
-            let types = proverb_types::TypesPrefix::new(&resolved, 0);
-            Arc::new(Prefix { resolved, types })
-        })
+        .or_insert_with(|| Arc::new(Prefix::load_or_make(target)))
         .clone()
 }
 
@@ -262,7 +317,7 @@ fn load_or_make(
 /// `threads` is a worker count (0 uses every core).
 pub fn make(target: Target, threads: usize) -> Result<Library, String> {
     let (st, program, env) = made(target, threads)?;
-    Ok(Library::kept(target, &st, program, env))
+    Library::kept(target, &st, program, env)
 }
 
 /// Use exactly the same target for source selection and proof checking.
@@ -272,7 +327,7 @@ fn made(
     target: Target,
     threads: usize,
 ) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
-    let (resolved, checked) = checked_source(target)?;
+    let (resolved, checked) = checked_source(&prefix(target))?;
     let mut st = c::new_store();
     let (program, env) =
         proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
@@ -283,7 +338,7 @@ fn made(
 }
 
 fn checked_source(
-    target: proverb_target::Target,
+    prefix: &Prefix,
 ) -> Result<(proverb_resolve::Resolved, proverb_types::Checked), String> {
     // The library as every build resolves it (its own module tree), beside
     // one package: only a world with a package beside the library names
@@ -294,7 +349,7 @@ fn checked_source(
         &Default::default(),
     )
     .map_err(|e| format!("the package beside the library: {e}"))?;
-    let prefix = prefix(target);
+    let target = prefix.resolved.target();
     let resolved = proverb_resolve::resolve_organized_beside(
         &prefix.resolved,
         vec![script.source],
@@ -321,12 +376,19 @@ impl Library {
         st: &Store,
         mut program: c::Program,
         mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    ) -> Result<Library, String> {
         let mut kept = c::new_store();
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(target, kept, program, env)
+        let models = env.model_inductives.iter().flat_map(|i| i.terms());
+        for t in program.shared().chain(models) {
+            t.intern(&mut kept)?;
+        }
+        for t in env.shared() {
+            t.intern(&mut kept)?;
+        }
+        Ok(Library::new(target, Arc::new(kept), program, env))
     }
 }
 
@@ -341,16 +403,21 @@ pub fn rebuild(target: Target) -> Result<(PathBuf, u64), String> {
     Ok((path, size))
 }
 
-/// Written whole, then moved in place, so no reader sees half a library
-/// (and a reader that mapped the old file keeps its contents).
 fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     let bytes = library.write().map_err(std::io::Error::other)?;
-    let part = path.with_extension(format!("part{}", std::process::id()));
-    let mut f = File::create(&part)?;
-    f.write_all(&bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&part, path)?;
+    replace(path, &bytes)?;
     Ok(bytes.len() as u64)
+}
+
+/// Written whole, then moved in place, so no reader sees half a file (and a
+/// reader that mapped the old one keeps its contents).
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".part{}", std::process::id()));
+    let mut f = File::create(&part)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)
 }
 
 /// The library at `path` if it is stored under this compiler's stamp,
@@ -360,9 +427,11 @@ fn load(path: &Path, target: Target) -> Option<Library> {
 }
 
 /// The library stored in `bytes`, or `None` when it is of another
-/// compiler or target or damaged. The term store is checked whole and must
-/// hold the prelude's terms at their ids; each term of the program and of
-/// the view is a checked id in it. Core bodies nest deeply: the decoding
+/// compiler or target or damaged. The term store is checked whole, and each
+/// term of the program and of the view is a checked id in it. It holds the
+/// prelude's terms at their ids, since [`Library::kept`] made it over the
+/// prelude's store and the stamp covers the prelude: a load need not read
+/// the prelude. Core bodies nest deeply: the decoding
 /// thread gets the stack that nesting needs.
 fn decode(bytes: Bytes, target: Target) -> Option<Library> {
     let file = container::open(&bytes)?;
@@ -382,15 +451,12 @@ fn decode(bytes: Bytes, target: Target) -> Option<Library> {
         at(kind::ELAB_ENV)?,
     );
     let frozen = Frozen::open(bytes.clone(), terms).ok()?;
-    let mut st = Store::over(Arc::new(frozen));
-    if !st.extends(c::prelude_store()) {
-        return None;
-    }
+    let st = Arc::new(Store::over(Arc::new(frozen)));
     let (program, env) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
+                c::terms::with_stored(&st, || {
                     Some((
                         postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
                         postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
@@ -430,7 +496,16 @@ mod tests {
     #[test]
     fn building_with_the_prefix_keeps_every_standard_library_body() {
         for target in TARGETS {
-            let (resolved, checked) = checked_source(target).unwrap();
+            // as a build finds it: written once and read back
+            let bytes = Prefix::make(target).write().unwrap();
+            let prefix = Prefix::read(&bytes, target).expect("the prefix reads back");
+            for other in TARGETS {
+                assert_eq!(Prefix::read(&bytes, other).is_some(), other == target);
+            }
+            let mut stale = bytes;
+            stale[16] ^= 1; // in the stamp
+            assert!(Prefix::read(&stale, target).is_none());
+            let (resolved, checked) = checked_source(&prefix).unwrap();
             assert_eq!(checked.sigs.target, target);
             let whole = proverb_types::check_for_target(&resolved, 1, true, target);
             assert_eq!(whole.errors(), 0, "{}", whole.render(&resolved));
@@ -460,7 +535,7 @@ mod tests {
                 p.inductives.push(Inductive {
                     name: name.into(),
                     params: 0,
-                    r#type: Term::Sort { level: 1 },
+                    r#type: Term::Sort { level: 1 }.into(),
                     ctors: vec![],
                     after: after.map(str::to_owned),
                 });
@@ -478,6 +553,8 @@ mod tests {
             decode(Bytes::from(bytes.clone()), library.target).expect("the library reads back");
         assert_eq!(back.program, library.program);
         assert_eq!(back.env, library.env);
+        // what a load relies on without checking it
+        assert!(back.terms.extends(c::prelude_store()));
         // written again from what was read: the same bytes
         assert_eq!(back.write().unwrap(), bytes);
         for other in TARGETS {
@@ -525,7 +602,10 @@ mod tests {
         let bytes = |threads| {
             let target = Target::LITTLE_64;
             let (st, program, env) = made(target, threads).expect("the standard library is made");
-            Library::kept(target, &st, program, env).write().unwrap()
+            Library::kept(target, &st, program, env)
+                .unwrap()
+                .write()
+                .unwrap()
         };
         // one after the other: making it takes several gigabytes
         let (one, many) = (bytes(1), bytes(8));
@@ -546,7 +626,8 @@ mod tests {
                 .any(|s| s.name == "std::range::Range"),
             "the library is not named by its own module tree"
         );
-        let library = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let kept = Library::kept(Target::LITTLE_64, &st, program.clone(), env.clone());
+        let library = kept.unwrap();
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {

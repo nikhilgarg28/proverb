@@ -14,7 +14,7 @@ basic blocks for structured control flow. Aggregate values in private calls
 use addresses and a result destination; callee parameters are copied on entry.
 Zero-sized locals, fields, array elements, arguments and results have no storage
 or ABI payload. Their calls and other effects remain; no runtime ownership flags
-or logical cell identifiers are added. Slices retain a pointer and a u32 length.
+or logical cell identifiers are added. Slices retain a pointer and a `usize` length.
 Function addresses use internal adapters, including for explicitly bound trusted
 functions, so indirect calls share the ordinary calling convention.
 Only approved extern adapters implement the public System V C ABI. Functions

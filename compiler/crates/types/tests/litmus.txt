@@ -61,7 +61,6 @@ gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
 gen-equiv-laws/symm-missing.reject.prvb: P0225
 gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
-gen-exact-equiv/float-not-exact.reject.prvb: P0225
 gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
 gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0205 P0206 P0206 P0206 P0225
@@ -93,6 +92,7 @@ gen-trait/required-member-no-default.reject.prvb: P0225
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
+gen-trait/supertrait-type-from-its-impl.reject.prvb: P0200
 impl-evidence/logical-head-growing-bound.reject.prvb: P0236
 impl-evidence/missing-implementation.reject.prvb: P0225
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
@@ -186,6 +186,7 @@ mem-alloc/free-interior.reject.prvb: P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
+mod-method/primitive-private-trait.reject.prvb: P0204
 mod-method/two-traits-still-clash.reject.prvb: P0219
 mod-prelude/prelude-names-need-no-import.accept.prvb: P0200 P0225
 mod-vis/field-other-file.reject.prvb: P0204

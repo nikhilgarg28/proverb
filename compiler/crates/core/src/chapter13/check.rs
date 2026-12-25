@@ -5448,7 +5448,10 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             true => const_head.contains(&q.name),
             false => head.contains(&q.name),
         };
-        if !i.type_params.iter().all(placed) {
+        if !i.type_params.iter().all(placed)
+            && let fixed = super::founded::fixed_params(st, i)
+            && !(i.type_params.iter()).all(|q| placed(q) || fixed.contains(&q.name))
+        {
             fail!(
                 Rule::CheckTrait,
                 "a parameter of an implementation of {} is not in its type or arguments",
@@ -7449,9 +7452,9 @@ fn bound_ok(p: &Program) -> Chk<()> {
 /// constructors by position: each arm's name is the source's
 /// (`Kernel.isDisjunction`).
 fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
-    use super::tree::{apps, bound, c, lower_closed, pi};
+    use super::tree::{apps, bound, c, lower_under, pi};
     let prop = || TT::Sort { u: 0 };
-    let over = |body| lower_closed(&pi(prop(), pi(prop(), body)));
+    let over = |body| lower_under(&[], &pi(prop(), pi(prop(), body)));
     // under `p`, `q` and a proof of the side
     let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
     let [left, right] = &d.ctors[..] else {
@@ -7459,9 +7462,9 @@ fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
     };
     d.params == 2
         && d.after.is_none()
-        && Ok(&d.r#type) == over(prop()).as_ref()
-        && Ok(&left.r#type) == over(side(1)).as_ref()
-        && Ok(&right.r#type) == over(side(0)).as_ref()
+        && over(prop()).is_ok_and(|t| d.r#type == t)
+        && over(side(1)).is_ok_and(|t| left.r#type == t)
+        && over(side(0)).is_ok_and(|t| right.r#type == t)
 }
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
@@ -8676,6 +8679,9 @@ fn check_local(
         let locate = |key: &[u8; 32], offset| positions.get(key, offset);
         let jobs = &jobs;
         let shared = &parent;
+        // Each worker copies the admitted logic once. Its cached
+        // judgments and telescope never leave its own term store.
+        let logic = k.shared();
         let result = schedule.ordered_with_index(
             first + jobs.len(),
             |i| match i.checked_sub(first) {
@@ -8687,11 +8693,9 @@ fn check_local(
             },
             Some(&locate),
             || {
-                // Fork the admitted logic once per worker. What it caches
-                // never leaves its own term store.
-                let logic = k.worker();
+                let worker = logic.worker();
                 move || {
-                    let mut kernel = logic();
+                    let mut kernel = worker();
                     if tracking {
                         kernel.record_reads();
                     }
