@@ -213,18 +213,6 @@ def moduleAt (w : World) (pkg : Nat) (dirs : List String) : World × Nat := Id.r
       m := c
   return (w, m)
 
-/-- Imported C declarations belong to the surrounding module. The header
-itself introduces neither a module nor a source function body. -/
-partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
-  let nodes := f.nodes root
-  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
-  let mut out := #[]
-  for n in nodes do
-    if f.kind n == "ForeignBlock" then
-      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
-    else out := out.push n
-  return out
-
 def build (pkgs : Array SPackage) (planned : Array (String × String)) : World := Id.run do
   let mut w : World := { pkgs, roots := #[], modules := #[], files := #[], items := #[],
                          std := none, planned }

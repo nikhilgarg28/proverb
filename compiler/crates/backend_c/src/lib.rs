@@ -217,7 +217,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
                 f.name
             ));
         }
-        writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
+        writeln!(out, "extern {};", foreign::imported(p, f, symbol)).unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
@@ -236,7 +236,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         )
         .unwrap(),
         Binding::External(symbol) => {
-            let args = (0..f.params.len()).filter(|i| !p.zero_sized(f.locals[f.params[*i].local.0].ty)).map(arg).collect::<Vec<_>>().join(", ");
+            let args = foreign::passed(p, f);
             if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }
             else { writeln!(out, "  return {symbol}({args});").unwrap(); }
         },

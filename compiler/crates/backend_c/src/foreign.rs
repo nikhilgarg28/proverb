@@ -148,6 +148,57 @@ fn signature(
         }
     )
 }
+/// The elements of a slice that is empty where they are null: neither side of a
+/// foreign call sees null (`foreign.borrow.empty`).
+fn not_null(element: TypeId, elements: &str) -> String {
+    let element = c_type(element);
+    format!("{elements} ? ({element} *){elements} : ({element} *)_Alignof({element})")
+}
+/// The parameters that C sees, each with its C type and what the wrapper of an
+/// imported function, whose locals hold Proverb's arguments, passes for it.
+fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for a in &f.params {
+        let (ty, x) = (f.locals[a.local.0].ty, local(a));
+        match (a.mode, &p.types[ty.0]) {
+            (Mode::Value, _) if p.zero_sized(ty) => (),
+            (Mode::Value, _) => out.push((c_type(ty), x)),
+            // a slice is its address and its length (`foreign.borrow`)
+            (mode, Type::Slice(element)) => {
+                let shared = if mode == Mode::Mutable { "" } else { "const " };
+                out.push((
+                    format!("{shared}{} *", c_type(*element)),
+                    not_null(*element, &format!("{x}->data")),
+                ));
+                out.push(("size_t".into(), format!("{x}->len")));
+            }
+            _ if p.zero_sized(ty) => (),
+            _ => out.push((format!("{} *", c_type(ty)), x)),
+        }
+    }
+    out
+}
+/// The C prototype of an imported function.
+pub(super) fn imported(p: &Program, f: &Function, symbol: &str) -> String {
+    let params: Vec<_> = import_parameters(p, f)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    let params = if params.is_empty() {
+        "void".into()
+    } else {
+        params.join(", ")
+    };
+    format!("{} {symbol}({params})", c_type(f.result))
+}
+/// The arguments of the call to an imported function.
+pub(super) fn passed(p: &Program, f: &Function) -> String {
+    let args: Vec<_> = import_parameters(p, f)
+        .into_iter()
+        .map(|(_, x)| x)
+        .collect();
+    args.join(", ")
+}
 pub(super) fn type_aliases(p: &Program, out: &mut String) {
     for (id, d) in p.structs.iter().enumerate() {
         if let Linkage::Export(name) = &d.linkage {
@@ -195,10 +246,10 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
                 // C may pass null for an empty slice (`foreign.borrow.empty`),
                 // and no Proverb pointer is null. A slice stores a length of
                 // 32 bits (`issues/target-width-slice-lengths.md`).
-                let (slice, element) = (c_type(ty), c_type(element));
+                let (slice, elements) = (c_type(ty), not_null(element, x));
                 writeln!(
                     out,
-                    "  if ({x}_len > UINT32_MAX) pv_abort(\"a slice from foreign code has more than 4294967295 elements\");\n  {slice} {x}_slice = {{{x} ? ({element} *){x} : ({element} *)_Alignof({element}), (uint32_t){x}_len}};"
+                    "  if ({x}_len > UINT32_MAX) pv_abort(\"a slice from foreign code has more than 4294967295 elements\");\n  {slice} {x}_slice = {{{elements}, (uint32_t){x}_len}};"
                 )
                 .unwrap();
             }
@@ -220,11 +271,12 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             .join(", ");
         if p.types[f.result.0] == Type::Unit {
             writeln!(out, "  (void){}({args});", c_function(id)).unwrap();
-        } else if let Type::Slice(_) = p.types[f.result.0] {
+        } else if let Type::Slice(element) = p.types[f.result.0] {
             let (slice, call) = (c_type(f.result), c_function(id));
+            let elements = not_null(element, "pv_result.data");
             writeln!(
                 out,
-                "  {slice} pv_result = {call}({args});\n  return (pv_view){{pv_result.data, pv_result.len}};"
+                "  {slice} pv_result = {call}({args});\n  return (pv_view){{{elements}, pv_result.len}};"
             )
             .unwrap();
         } else {

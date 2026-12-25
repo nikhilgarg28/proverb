@@ -101,6 +101,23 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
     return some (ret.getD kw)
   return none
 
+/-- `foreign.borrow.result`: a declaration without a body returns `&mut` only if
+it borrows something with `&mut`, a parameter or an entry of `needs`. -/
+def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
+  let f := w.files[s.file]!.src
+  if !f.has s.node "TrustedNote" || f.has s.node "Block" then none
+  if s.retMode != .mut && !s.retPlaces.contains .mut then none
+  if (s.receiver.map (·.1)) == some .mut || s.params.any (·.mode == .mut) then none
+  let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
+  let lends := needs.any fun item => f.kind item == "ContractItem" &&
+    match (f.nodes item).find? (fun t => isType (f.kind t)) with
+    | some t => (modeTy w { file := s.file, generics := s.generics, selfTy := s.owner } t).1 == .mut
+    | none => false
+  if lends then none
+  let ret := (f.child s.node "Ret").bind fun n =>
+    (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
+  return ret.getD s.node
+
 /-- Annotated types are checked even when no function refers to them. -/
 def externTypeErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]

@@ -1820,14 +1820,14 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   -- the kinds of declarations first, for reading types
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
   -- the structs, enums and unions, with placeholders so that types refer
   -- to one another
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
         -- Implementation heads already read omitted arguments. Default
         -- nodes are relative to this declaration's file.
@@ -1874,7 +1874,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           w := {w with comparisonIfaces := w.comparisonIfaces.insert owner entries}
   for fi in [0:files.size] do
     let tf := files[fi]!
-    for n in tf.src.nodes 0 do
+    for n in fileDecls tf.src 0 do
       if adtKinds.contains (tf.src.kind n) then
         w := { w with adts := w.adts.insert (keyOf tf n) (collectAdt w fi n) }
   -- functions, and the methods of `impl` blocks

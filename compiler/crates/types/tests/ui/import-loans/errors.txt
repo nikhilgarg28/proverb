@@ -1,0 +1,14 @@
+error[P0332]: a `&mut` result needs something that `shared` borrows with `&mut`
+  --> app/main.prvb:10:59
+   |
+10 |     trusted "out of a shared loan" fn shared(p: &pair) -> &mut i32;
+   |                                                           ^^^^^^^^ nothing says that no other borrow has this
+help: borrow what the result is a part of with `&mut`, or return `&`
+
+error[P0332]: a `&mut` result needs something that `nothing` borrows with `&mut`
+  --> app/main.prvb:11:46
+   |
+11 |     trusted "out of nothing" fn nothing() -> (r: &mut i32);
+   |                                              ^^^^^^^^^^^^^ nothing says that no other borrow has this
+help: borrow what the result is a part of with `&mut`, or return `&`
+

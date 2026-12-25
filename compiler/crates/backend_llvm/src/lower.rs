@@ -329,9 +329,22 @@ impl Lower<'_> {
     /// The address and the length by which C knows a slice.
     fn foreign_parts(&mut self, slice: &Val) -> [String; 2] {
         let elements = self.expr(format!("load ptr, ptr {}, align 1", slice.v));
+        let elements = self.not_null(slice.ty, &elements);
         let len = self.offset(&slice.v, 8);
         let len = self.expr(format!("load i32, ptr {len}, align 1"));
         [elements, self.expr(format!("zext i32 {len} to i64"))]
+    }
+    /// The elements of a slice that is empty where they are null: neither side
+    /// of a foreign call sees null (`foreign.borrow.empty`).
+    fn not_null(&mut self, slice: TypeId, elements: &str) -> String {
+        let Type::Slice(element) = self.p.types[slice.0] else {
+            unreachable!()
+        };
+        let null = self.expr(format!("icmp eq ptr {elements}, null"));
+        self.expr(format!(
+            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
+            self.layouts[element.0].align
+        ))
     }
     fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
         let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
@@ -1119,16 +1132,9 @@ impl Lower<'_> {
     /// pointer is null. A slice stores a length of 32 bits
     /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
     fn foreign_slice(&mut self, slice: &str, ty: TypeId, elements: &str, len: &str) {
-        let Type::Slice(element) = self.p.types[ty.0] else {
-            unreachable!()
-        };
         let fits = self.expr(format!("icmp ule i64 {len}, {}", u32::MAX));
         self.require(&fits, 15);
-        let null = self.expr(format!("icmp eq ptr {elements}, null"));
-        let elements = self.expr(format!(
-            "select i1 {null}, ptr inttoptr (i64 {} to ptr), ptr {elements}",
-            self.layouts[element.0].align
-        ));
+        let elements = self.not_null(ty, elements);
         self.ins(format!("store ptr {elements}, ptr {slice}, align 8"));
         let short = self.expr(format!("trunc i64 {len} to i32"));
         let place = self.offset(slice, 8);
