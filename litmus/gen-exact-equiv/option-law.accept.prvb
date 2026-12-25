@@ -1,0 +1,27 @@
+//~ question: Is the model of an Option or Result exact where the models of what it holds are?
+//~ spec: gen.std.exact-equiv
+
+use std::logical::{ExactEquiv, ModelOf};
+logic fn nested(
+    a: ModelOf<Option<Option<u32>>>,
+    b: ModelOf<Option<Option<u32>>>,
+    h: @(a == b),
+) -> @(a === b) {
+    <ModelOf<Option<Option<u32>>> as ExactEquiv>::exact(a, b, h)
+}
+logic fn of_result(
+    a: ModelOf<Result<bool, u32>>,
+    b: ModelOf<Result<bool, u32>>,
+    h: @(a == b),
+) -> @(a === b) {
+    <ModelOf<Result<bool, u32>> as ExactEquiv>::exact(a, b, h)
+}
+logic fn generic<T: ?Discard + Eq>(
+    a: ModelOf<Option<T>>,
+    b: ModelOf<Option<T>>,
+    h: @(a == b),
+) -> @(a === b)
+    where ModelOf<T>: ExactEquiv
+{
+    <ModelOf<Option<T>> as ExactEquiv>::exact(a, b, h)
+}
