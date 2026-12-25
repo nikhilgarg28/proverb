@@ -1,0 +1,10 @@
+// A function-valued field applied as the argument of another call is an
+// application in the logic, whatever type the parameter has.
+#[derive(Logical)]
+enum P { A, B }
+logic fn k(a: P, b: P) -> P { a }
+#[derive(Logical)]
+struct S { f: Nat -> P }
+logic fn at(x: S, i: Nat) -> P { k(P::A, (x.f)(i)) }
+logic fn each(x: S) -> Nat -> P { |i: Nat| k((x.f)(i), P::B) }
+fn main() {}
