@@ -712,7 +712,9 @@ impl<'w> R<'w> {
             self.missing.truncate(save.2);
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
-                Def::Builtin(i) => ["Nat", "Int", "Prop", "Set"].contains(&BUILTIN[i as usize].0),
+                Def::Builtin(i) => {
+                    ["Nat", "Int", "Prop", "Set", "Seq", "Snap"].contains(&BUILTIN[i as usize].0)
+                }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
@@ -1287,6 +1289,14 @@ impl<'w> R<'w> {
         {
             definitions[0] = Some(Def::Module(child));
         }
+        // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+        if let Some(&definition) = self.w.reexports.get(&(module, text.to_string())) {
+            for (slot, ty) in definitions.iter_mut().zip([true, false]) {
+                if self.in_namespace(definition, ty) {
+                    slot.get_or_insert(definition);
+                }
+            }
+        }
         if definitions.iter().any(Option::is_none)
             && let Some(definition) = self.w.std_by_rule(module, text)
         {
@@ -1406,6 +1416,13 @@ impl<'w> R<'w> {
                 return Def::Module(child);
             }
             if let Some(def) = self.w.std_by_rule(module, text)
+                && self.in_namespace(def, self.type_namespace)
+            {
+                self.used(name, def);
+                return def;
+            }
+            // a standard crate's re-export (RFC 0085 `mod.foundation.basics`)
+            if let Some(&def) = self.w.reexports.get(&(module, text.to_string()))
                 && self.in_namespace(def, self.type_namespace)
             {
                 self.used(name, def);
@@ -3200,9 +3217,17 @@ impl<'w> R<'w> {
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
+        if let Some(generics) = n.child(Kind::Generics) {
+            self.generics(generics);
+        }
+        // `#[repr(align(e))]` is over the struct's const parameters
+        // (`layout.repr.align`)
+        if let Some(align) = proverb_syntax::declared_align(n) {
+            self.walk(align);
+        }
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {}
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();

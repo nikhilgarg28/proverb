@@ -13,7 +13,7 @@ use std::marker::Copy;
 trait Allowed {}
 struct Tag<T> {}
 impl<T: Allowed> Fungible for Tag<T> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 trait Conditional {
     fn invalid<T>() needs(&Tag<T>);
@@ -21,7 +21,7 @@ trait Conditional {
 }
 struct Token<T> {}
 impl<T: Copy> Fungible for Token<T> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 trait Classes {
     fn invalid<T>() needs(&Token<T>);
@@ -29,7 +29,7 @@ trait Classes {
 }
 struct Guard<T> {}
 impl<T> Fungible for Guard<T> where T: Copy {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 trait WhereBound {
     fn invalid<T>() needs(&Guard<T>);

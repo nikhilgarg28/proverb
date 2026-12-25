@@ -1,0 +1,56 @@
+//~ question: May an implementation's law name a member of its `where` bound's trait through its own associated type?
+//~ spec: gen.trait.laws, gen.impl
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+trait Ledger where Self::Part: Charter {
+    type Part;
+    logic fn ok(x: Self::Part) -> Prop;
+    logic fn keep(x: Self::Part, y: Self::Part, h: @(Self::ok(<Self::Part as Charter>::join(x, y)))) -> @(Self::ok(x));
+}
+
+struct Book {}
+
+impl Ledger for Book {
+    type Part = Piece;
+    logic fn ok(x: Piece) -> Prop { x === x }
+    logic fn keep(x: Piece, y: Piece, h: @(Self::ok(<Self::Part as Charter>::join(x, y)))) -> @(Self::ok(x)) {
+        rewrite Self::ok(x) => (x === x) by prove!(Self::ok(x) === unfold!(Self::ok(x)));
+        _
+    }
+}
+
+fn main() {}

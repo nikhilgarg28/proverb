@@ -1,0 +1,17 @@
+//~ question: Is joining two ranges that may not meet rejected?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join};
+
+fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, FULL>, r: Grants<T, b, m, FULL>)
+    -> (k: Nat, g: Grants<T, a, k, FULL>)
+{
+    join(l, r) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: one permission would claim two blocks as if they were one
