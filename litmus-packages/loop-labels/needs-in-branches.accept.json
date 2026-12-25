@@ -1,0 +1,17 @@
+{
+  "question": "May a branch that ends the pass prove the `needs` with a `continue`, where the end of the body could not?",
+  "spec": [
+    "ops.label.needs",
+    "ops.loop.label.continue"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32], k: u32) -> usize {\n    let mut i = 0usize;\n    'next: needs(@(i <= v.len()))\n    while i < v.len() {\n        if v[i] == k { return i; } else { i = i + 1; continue; }\n    }\n    i\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

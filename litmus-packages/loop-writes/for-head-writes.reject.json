@@ -1,0 +1,17 @@
+{
+  "question": "Is what the head of a `for` writes forgotten in the body, though no path back writes it?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn count(m: &mut u32) -> u32 { m = 9; 3 }\n\nfn f() {\n    let mut m = 0u32;\n    for _i in 0u32..count(&mut m) {\n        small(m);\n        return;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}

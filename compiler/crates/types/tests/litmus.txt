@@ -99,8 +99,7 @@ logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
 logic-call-infer/written-form-only.reject.prvb: P0281
-logic-decide/generic-equality.accept.prvb: P0225
-logic-decide/generic-lemma-at-nat.accept.prvb: P0225 P0225
+logic-decide/derived-over-a-field-without-it.reject.prvb: P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
@@ -313,6 +312,12 @@ types-class/structural-written-eq.accept.prvb: P0206
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
+types-groups/literals-of-syntax.accept.prvb: P0203 P0203 P0203 P0203 P0203
+types-groups/logical-function-of-other.reject.prvb: P0239 P0239
+types-groups/logical-group.accept.prvb: P0239 P0239
+types-groups/logical-proof-about-other.reject.prvb: P0239 P0239
+types-groups/logical-through-list.accept.prvb: P0239 P0239
+types-groups/other-parameters.reject.prvb: P0239 P0239
 types-logical/aggregate-model-visibility.reject.prvb: P0204
 types-logical/enum-model-annotations-variant-2.reject.prvb: P0225
 types-logical/enum-model-annotations.reject.prvb: P0225
@@ -370,6 +375,7 @@ types-logical/snapshots-in-signatures-variant-9.reject.prvb: P0200
 types-param/logical-type-arguments.reject.prvb: P0200
 types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
+types-recursive/values-of-a-list.accept.prvb: P0203 P0203 P0203
 types-static/reference-field.reject.prvb: P0217
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250

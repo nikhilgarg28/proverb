@@ -1,0 +1,16 @@
+{
+  "question": "May the end of the body prove a label's `needs` from a fact known since before the loop?",
+  "spec": [
+    "ops.label.needs"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) needs(@(n < 100)) {\n    let mut i = 0u32;\n    let mut s = 0u32;\n    'next: needs(@(s < 100))\n    while i < 5 {\n        i = i + 1;\n        s = n;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}
