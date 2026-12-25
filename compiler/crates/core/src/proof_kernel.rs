@@ -11,6 +11,8 @@ mod inductive;
 pub use inductive::{Ctor, Inductive};
 mod memo;
 mod prelude;
+mod record;
+pub use record::{Judgement, Judgements};
 pub mod seal;
 pub mod stored;
 pub mod unfold;
@@ -2367,6 +2369,7 @@ pub struct CheckedLogicEnv {
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
     telescope: Context,
+    record: record::Record,
     /// In a trial ([`Self::start_trial`]), how many definitions and
     /// inductive declarations there were before it.
     before_trial: Option<(usize, usize)>,
@@ -2558,6 +2561,7 @@ impl CheckedLogicEnv {
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
+            record: record::Record::default(),
             before_trial: None,
         })
     }
@@ -2754,6 +2758,7 @@ impl CheckedLogicEnv {
             reserved: self.reserved.clone(),
             kernel,
             telescope: Context::default(),
+            record: self.record.clone(),
             before_trial: None,
         }
     }
@@ -3257,16 +3262,24 @@ impl CheckedLogicEnv {
         ty: &Term,
     ) -> Result<()> {
         self.own();
-        self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
+        let record = self.record.clone();
+        self.in_telescope(extra, |k, c| {
+            check_judgements(k, c, [(term, ty)])?;
+            let (term, ty) = (k.input(term)?, k.input(ty)?);
+            record.typed(k, c, term, ty);
+            Ok(())
+        })
     }
 
     /// The type of `term` under the kept telescope, and the universe that
     /// type is in: `term : A : Sort u`.
     pub fn infer_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
         self.own();
+        let record = self.record.clone();
         self.in_telescope(&[], |k, c| {
             let a = k.infer(c, term)?;
             let u = k.sort_of(c, a)?;
+            record.typed(k, c, term, a);
             Ok((a, u))
         })
     }
@@ -3274,7 +3287,13 @@ impl CheckedLogicEnv {
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.own();
-        self.in_telescope(&[], |k, c| k.sort_of(c, ty))
+        let record = self.record.clone();
+        self.in_telescope(&[], |k, c| {
+            let u = k.sort_of(c, ty)?;
+            let sort = k.intern(Node::Sort(u));
+            record.typed(k, c, ty, sort);
+            Ok(u)
+        })
     }
 
     /// [`Self::equal_under`] under the kept telescope.
@@ -3305,12 +3324,14 @@ impl CheckedLogicEnv {
     /// [`Self::check_here`] at interned terms, with no extra entries.
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
+        let record = self.record.clone();
         self.in_telescope(&[], |k, c| {
             let sort = k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
                 return Err(mismatch(sort));
             }
+            record.typed(k, c, term, ty);
             Ok(())
         })
     }
@@ -3319,20 +3340,30 @@ impl CheckedLogicEnv {
     /// telescope.
     pub fn equal_types_here(&mut self, a: Id, b: Id) -> Result<bool> {
         self.own();
+        let record = self.record.clone();
         self.in_telescope(&[], |k, c| {
             k.sort_of(c, a)?;
             k.sort_of(c, b)?;
-            k.equal(c, a, b)
+            let equal = k.equal(c, a, b)?;
+            if equal {
+                record.equal(k, c, a, b)?;
+            }
+            Ok(equal)
         })
     }
 
     /// [`Self::equal_here`] at interned terms ([`Self::input_here`]).
     pub fn equal_ids_here(&mut self, left: Id, right: Id) -> Result<bool> {
         self.own();
+        let record = self.record.clone();
         self.in_telescope(&[], |k, c| {
             let left_type = k.infer(c, left)?;
             let right_type = k.infer(c, right)?;
-            Ok(k.equal(c, left_type, right_type)? && k.equal(c, left, right)?)
+            let equal = k.equal(c, left_type, right_type)? && k.equal(c, left, right)?;
+            if equal {
+                record.equal(k, c, left, right)?;
+            }
+            Ok(equal)
         })
     }
 
@@ -3340,10 +3371,12 @@ impl CheckedLogicEnv {
     /// not type check is passed over.
     pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
         self.own();
+        let record = self.record.clone();
         self.in_telescope(&[], |k, c| {
             k.infer(c, target)?;
             for (i, &u) in candidates.iter().enumerate() {
                 if checked_equal(k, c, u, target) {
+                    record.equal(k, c, u, target)?;
                     return Ok(Some(i));
                 }
             }
