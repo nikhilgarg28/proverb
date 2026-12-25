@@ -1149,6 +1149,11 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+types-recursive/array-of-itself.reject.prvb:10 P0291: not yet: this type
+types-recursive/list-wrong-value.reject.prvb:11 P0312: not yet: this type
+types-recursive/proof-about-children.reject.prvb:12 P0291: not yet: this type
+types-recursive/proof-about-length.reject.prvb:14 P0291: not yet: this type
+types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: this type
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
