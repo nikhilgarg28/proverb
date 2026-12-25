@@ -96,7 +96,9 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
-            | Stmt::Clear { rest, .. } => rest,
+            | Stmt::Clear { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest } => rest,
             Stmt::SelectVal { h, binds, rest, .. } => {
                 f(h);
                 binds.iter().for_each(|x| f(x));

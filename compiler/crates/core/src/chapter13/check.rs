@@ -13,6 +13,7 @@
 //!   stable under checking the body;
 //! - the holds an accessor passes to its caller are released innermost first.
 
+use super::asm;
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -1756,6 +1757,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     !sig.erased,
                     Rule::FnEraseSignature,
                     "an erased function has no address"
+                );
+                need!(
+                    sig.instruction.is_none(),
+                    Rule::AsmInstr,
+                    "an instruction has no address"
                 );
                 need!(
                     sig.needs.is_empty() && sig.gives.is_empty(),
@@ -4708,6 +4714,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(!s.holds_on(x), Rule::CheckEnd, "a hold is in force on {x}");
                 Ok(Some((s.remove_local(x), rest)))
             }
+            // a register is an ordinary local: what may stand in asm code is
+            // `asm::asm_code`'s to say
+            Stmt::Asm { rest, .. } | Stmt::EndAsm { rest } => Ok(Some((s, rest))),
             Stmt::Clear { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 need!(
@@ -5076,6 +5085,7 @@ fn check_pass<'k>(
         erase::erased_sig(k, st, sig)?;
         erase::erased_body(k, st, body)?;
     }
+    asm::asm_code(k, st, body)?;
     let entry = entry_state(k, st, sig);
     let logic = entry.logic.clone();
     let mut c = Checker::new(k, st);
@@ -5715,6 +5725,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                     Rule::FnErase,
                     "{f} is erased exactly when {}::{m} is",
                     i.r#trait
+                )
+            }
+            if fs.instruction.is_some() {
+                fail!(
+                    Rule::AsmInstr,
+                    "{f} is an instruction, which implements no member"
                 )
             }
             Ok(())
@@ -8142,8 +8158,20 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
+    for (name, (sig, body)) in &p.erased_fns {
+        asm::instruction_sig(sig, body.is_some()).map_err(|e| e.in_decl(name))?;
+    }
+    for t in &p.traits {
+        if t.members.iter().any(|(_, sig)| sig.instruction.is_some()) {
+            return Err(
+                CoreError::new(Rule::AsmInstr, "a member of a trait is an instruction")
+                    .in_decl(&t.name),
+            );
+        }
+    }
     // `core.check.logical-results`: the logical results are among the gives
     for (name, sig, defined) in k.functions().ordinary() {
+        asm::instruction_sig(sig, defined).map_err(|e| e.in_decl(name))?;
         if sig.c_abi && defined {
             check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
         }

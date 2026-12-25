@@ -77,6 +77,7 @@ fn fields_left_out_of_json_read_back() {
         erased: false,
         intrinsic: None,
         closed,
+        instruction: None,
         module: None,
     };
     round_trip(st, &sig(vec![]));
@@ -85,6 +86,7 @@ fn fields_left_out_of_json_read_back() {
             st,
             &c::StructDecl {
                 c_abi,
+                register: None,
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],

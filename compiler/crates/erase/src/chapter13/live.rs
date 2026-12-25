@@ -500,6 +500,7 @@ fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
         drop_def,
         erased,
         intrinsic,
+        instruction,
         closed,
         module
     ) || old.needs.len() != new.needs.len()

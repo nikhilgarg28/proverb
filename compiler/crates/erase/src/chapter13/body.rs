@@ -1757,6 +1757,9 @@ impl Fx<'_, '_> {
                     out.push(id);
                     return Ok(None);
                 }
+                c::Stmt::Asm { .. } | c::Stmt::EndAsm { .. } => {
+                    return Err(unsupported("asm code"));
+                }
                 c::Stmt::SelectVal { o, v, binds, rest, .. } => {
                     self.select_val(o, v, binds, out)?;
                     rest

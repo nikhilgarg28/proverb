@@ -188,6 +188,7 @@ fn granting(
         erased: false,
         intrinsic: None,
         closed: vec![],
+        instruction: None,
         module: None,
     };
     Some((entry, body))

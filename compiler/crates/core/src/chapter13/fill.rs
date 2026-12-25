@@ -269,6 +269,7 @@ impl Stmt {
                     *proof = m.tm(*proof);
                     rest
                 }
+                Stmt::Asm { rest, .. } | Stmt::EndAsm { rest } => rest,
                 Stmt::Unpack { p, rest }
                 | Stmt::Destruct { p, rest }
                 | Stmt::Clear { p, rest }
@@ -405,6 +406,8 @@ impl Stmt {
             | Stmt::Pack { rest, .. }
             | Stmt::Select { rest, .. }
             | Stmt::SelectVal { rest, .. }
+            | Stmt::Asm { rest, .. }
+            | Stmt::EndAsm { rest }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. }
             | Stmt::Bind { rest, .. }

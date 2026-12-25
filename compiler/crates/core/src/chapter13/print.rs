@@ -722,6 +722,12 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
+            Stmt::Asm {
+                arch,
+                registers,
+                rest,
+            } => (format!("asm {arch} [{}];", registers.join(", ")), rest),
+            Stmt::EndAsm { rest } => ("end asm;".to_string(), rest),
             Stmt::Select { p, v, proof, rest } => (
                 format!("select {} as {v} using {};", place(st, p), term(st, proof)),
                 rest,
@@ -1047,9 +1053,14 @@ fn flags(s: &FnSig) -> String {
     let intrinsic = s
         .intrinsic
         .map(|i| format!("#[intrinsic({})]", intrinsic(i)));
+    let instruction = s
+        .instruction
+        .as_ref()
+        .map(|i| format!("#[instruction({}, {:?})]", i.arch, i.text));
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
+        (instruction.is_some(), instruction.unwrap_or_default()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
     ] {

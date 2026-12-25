@@ -737,6 +737,7 @@ pub fn drop_sig() -> c::FnSig {
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
+        instruction: None,
         module: None,
     }
 }
@@ -2449,6 +2450,7 @@ fn elaborate_with_reads(
             });
             Ok(Elaborated::Struct(c::StructDecl {
                 c_abi: s.c_abi,
+                register: None,
                 model,
                 own,
                 name,
@@ -2492,6 +2494,7 @@ fn elaborate_with_reads(
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 union: e.union,
+                in_register: false,
                 phantom: e.phantom,
             }))
         }
@@ -4731,6 +4734,7 @@ fn intrinsic_sig(
         erased: false,
         intrinsic: Some(i),
         closed: vec![],
+        instruction: None,
         module: None,
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
@@ -6044,6 +6048,7 @@ impl Types<'_> {
             gives.push((name, ty));
         }
         let sig = c::FnSig {
+            instruction: None,
             type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
             params,

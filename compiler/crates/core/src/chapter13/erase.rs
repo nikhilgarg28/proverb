@@ -176,6 +176,10 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             Rule::FnEraseBody,
             "an accessor call in an erased body",
         )),
+        Stmt::Asm { .. } | Stmt::EndAsm { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "asm code in an erased body",
+        )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
         Stmt::OpenAny { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -205,6 +209,8 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Pack { rest, .. }
                 | Stmt::Select { rest, .. }
                 | Stmt::SelectVal { rest, .. }
+                | Stmt::Asm { rest, .. }
+                | Stmt::EndAsm { rest }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
                 | Stmt::Bind { rest, .. }

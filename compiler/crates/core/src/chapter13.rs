@@ -927,6 +927,17 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
+    /// `asm A [x, ..]; s` (`asm.code`): asm code for the architecture `A`
+    /// starts, where each local `x` is a register.
+    Asm {
+        arch: String,
+        registers: Vec<String>,
+        rest: Box<Stmt>,
+    },
+    /// `end asm; s`.
+    EndAsm {
+        rest: Box<Stmt>,
+    },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
     /// `Scope::enter` call for the hold `x`.
     Enter {
@@ -1178,6 +1189,10 @@ pub struct FnSig {
     /// (`core.check.prim`).
     #[serde(default)]
     pub intrinsic: Option<Intrinsic>,
+    /// The machine instruction the function is, which has no body
+    /// (`asm.instr`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub instruction: Option<Instruction>,
     /// The type parameters, logical parameters and `gives` names of class
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
@@ -1187,6 +1202,23 @@ pub struct FnSig {
     /// module.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub module: Option<String>,
+}
+
+/// A machine instruction (`asm.instr`): its architecture and its text for the
+/// assembler, in which `{x}` stands for the operand `x`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instruction {
+    pub arch: String,
+    pub text: String,
+}
+
+/// A register of an architecture (`asm.reg`), by the assembler's name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Register {
+    pub arch: String,
+    pub name: String,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1386,6 +1418,10 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
+    /// A register's type (`asm.reg`): in asm code a value is in the
+    /// register that its first type argument names.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub in_register: bool,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
@@ -1399,6 +1435,9 @@ pub struct EnumDecl {
 pub struct StructDecl {
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
+    /// The register the struct names (`asm.reg`).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub register: Option<Register>,
     pub name: String,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<String>,
@@ -2002,6 +2041,7 @@ impl<'de> Deserialize<'de> for Integer {
 }
 
 pub mod any;
+pub mod asm;
 pub mod check;
 pub mod context;
 pub mod erase;

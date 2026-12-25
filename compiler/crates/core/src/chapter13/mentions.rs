@@ -178,6 +178,7 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::Asm { rest, .. } | Stmt::EndAsm { rest } => rest,
                 Stmt::Bind { x, p: q, rest } => {
                     if p.var(x) || q.mentions(p) {
                         return true;

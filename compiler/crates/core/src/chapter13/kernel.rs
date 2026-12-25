@@ -6664,6 +6664,27 @@ impl<'p> Kernel<'p> {
         Some(row.sig.clone())
     }
 
+    /// The machine instruction that a callee is (`asm.instr`). No member of a
+    /// trait is one.
+    pub(super) fn instruction(&self, f: &Callee) -> Option<&super::Instruction> {
+        let Callee::Fn { g } = f else { return None };
+        self.functions().get(g)?.sig.instruction.as_ref()
+    }
+
+    /// The register that a value of the type is in, in asm code (`asm.reg`):
+    /// the one that the first type argument of a register's type names.
+    pub(super) fn register(&self, st: &mut Store, t: &Ty) -> Option<&super::Register> {
+        let Ty::Named { name, args, .. } = self.norm_ty(st, t) else {
+            return None;
+        };
+        let Some(Ty::Named { name: r, .. }) = args.first() else {
+            return None;
+        };
+        let p = &self.program;
+        p.enums.iter().find(|d| d.name == name && d.in_register)?;
+        p.structs.iter().find(|d| &d.name == r)?.register.as_ref()
+    }
+
     pub(super) fn functions(&self) -> &Functions<'p> {
         &self.declarations.functions
     }
