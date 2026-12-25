@@ -1,0 +1,94 @@
+# RFC 0149: Memory behind a borrow in asm code
+
+- **Status:** draft
+- **Issue:** issues/asm-memory-behind-a-borrow.md
+- **Supersedes:** none
+
+## Summary
+
+RFC 0121 lets an instruction read or write memory that a borrow gives access to:
+`mov(&mut rax, rdi.at(8).mem(&n))`. RFC 0142 gave the core a form for places in the function's own
+frame, and left this out, because it needs an address and a proof that the address is that of the place.
+This RFC adds both.
+
+1. `p.addr()`, for a pointer `p`, is its virtual address, a `u64`. The owner decided this on 2026-12-25.
+   The pair of allocation and offset that has this name on main is renamed to `p.block_addr()`.
+2. Every name of a place in memory has a pointer in logic, `x.ptr()`. It belongs to the name, not to the
+   value.
+3. The core's argument `mem` of RFC 0142 may carry an address and its proof: `mem &p at t # h`.
+
+## Motivation
+
+```
+fn third(xs: &[u64]) -> (r: u64)
+    needs(@(2 < xs.len()))
+    gives(@(r === xs[2]))
+{
+    asm x86_64 [rdi = xs.ptr()] {
+        mov(&mut rax, rdi.at(16).mem(&xs[2]));      // mov rax, [rdi+16]
+        rax.get()
+    }
+}
+```
+
+Two different things allow this load. `&xs[2]` is an ordinary borrow, and it is what gives the right to
+the memory. The proof that `rdi + 16` is the address of `xs[2]` is what makes the instruction read that
+memory and no other. A register that holds the right number, without the borrow, allows nothing.
+
+## Design
+
+### The address of a pointer
+
+On main `p.addr()` is a pair: the allocation, and the byte within it. It exists only in proofs. It
+stays, as `p.block_addr()` of type `BlockAddr`, since the heap's proofs depend on it. The number is
+
+```
+p.addr() === (base(p.block_addr().blk) + p.block_addr().off) mod 2^64
+```
+
+where `base` is a logic function of `foundation::bytes` of which nothing is known. So:
+
+- pointers into one allocation differ by the difference of their offsets;
+- equal pointers have equal addresses. The converse is not provable and must not be: a freed allocation's
+  address can come back, and the end of one allocation can be the start of the next;
+- an address alone gives no pointer and no right.
+
+### The pointer of a place
+
+`x.ptr()` in a contract or a body stands for a logical variable that goes with the name `x`, as
+`final!(x)` does. It exists for parameters by `&` and `&mut` that are in memory, for locals, and for
+statics. A call binds the callee's to the pointer of the place that is lent, if the callee's signature
+mentions it. Otherwise it is a fresh one, since the call may pass a copy.
+
+At run time `xs.ptr()` stands in the inputs of a block only. There it is the address of the place.
+
+### The argument
+
+`mem p at t # h`, `mem &p at t # h` and `mem &mut p at t # h` differ from the forms of RFC 0142 in where
+`p` may be: it may also be behind a borrow. `t` is the sum that the operand's registers and constants
+make, and `h` proves that `t` equals the address of `p`. What the call reads, writes and learns is as in
+RFC 0142.
+
+### What is known of an address
+
+For a place that may be read or written now, of `n` bytes and alignment `a`: `0 < x`,
+`x + n + 4096 <= 2^64`, and, if `0 < n`, `x % a === 0`. The core gives these for a place in scope and for
+nothing else.
+
+## Alternatives
+
+**Keep `p.addr()` as the pair, and add `p.addr().bits()`.** It changes nothing on main. The owner
+preferred that `addr` means the virtual address, which is what readers expect.
+
+**Trust the program's address.** The proof `h` would not be needed, and one wrong constant would read or
+write other memory.
+
+**A pointer as part of the value of a borrow.** Then `a === b` for two slices would say that they are the
+same memory, and no two equal slices in different places could be proved equal.
+
+## Unresolved questions
+
+- `foundation::mem` has `aligned(a: Loc, al: Nat)` on main, and RFC 0121 has `aligned(p: Ptr<T>, n)`. One
+  of them has to change.
+- Whether the rename lands before this RFC's build. The thread that owns the heap asks for a change of its
+  own, after PRs 754, 765 and 723.
