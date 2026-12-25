@@ -1,0 +1,8 @@
+logic fn below(n: Nat) -> @(forall |k: Nat| k <= n ==> k < n + 1) { |_k, _h| _ }
+
+logic fn beyond(n: Nat) -> @(n + 1 < n + 1) {
+    let all = below(n);
+    all(n + 1, _)
+}
+
+fn main() -> i32 { 0i32 }

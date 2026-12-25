@@ -1,0 +1,17 @@
+{
+  "question": "May a value with a `drop` be moved on one path to the end of a labeled block, as in one branch of an `if`?",
+  "spec": [
+    "ops.block.label",
+    "values.open.join"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tracked { id: u32 }\nimpl Drop for Tracked { fn drop(&mut self) {} }\nfn eat(_t: Tracked) {}\nfn f(c: bool, t: Tracked) {\n    'a: {\n        if c { break 'a; }\n        eat(t);\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

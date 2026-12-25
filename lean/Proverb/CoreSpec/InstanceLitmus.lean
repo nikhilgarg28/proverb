@@ -214,14 +214,16 @@ def makeHeld : String × Sg × S :=
 
 /-- `impl<T: Walk, const N: usize> Walk for [T; N]`, whose member each program
 writes, and the evidence for `[t; 2]: Walk`. -/
-def sized (t : Ty) : Ty := .array t (.word "N" 64)
+def sized (t : Ty) : Ty := .array t (.param "N")
+/-- `const N: usize` -/
+def lengthN : TyParam := { name := "N", const := true }
 def walkArray : Impl :=
-  { name := "walk_array", typeParams := [walker], indices := [("N", .ty (intTy 64 false))], ty := sized T
+  { name := "walk_array", typeParams := [walker, lengthN], ty := sized T
     trait := "Walk", witness := star, members := [("walk", "array_walk")] }
 def two (t : Ty) : Ty := .array t (.lit 2)
-def twoEv (t : Ty) : Ev := .impl "walk_array" [t] [intConst 2 64 false] [walkEv t]
+def twoEv (t : Ty) : Ev := .impl "walk_array" [t, .const (.lit 2)] [] [walkEv t]
 def arrayWalk (body : S) : String × Sg × S :=
-  ("array_walk", { typeParams := [walker, tyParam "K"], generic := [("N", .ty (intTy 64 false))], params := []
+  ("array_walk", { typeParams := [walker, lengthN, tyParam "K"], params := []
                    ret := .owned u32 }, body)
 /-- `<[t; 2] as Walk>::walk::<k>()` as the result. -/
 def walkTwo (t k : Ty) : S :=
@@ -388,7 +390,7 @@ def cases : List Case := [
     fns := [wrapWalk zero, keepDrop "f" [keep T],
       fn "f" [tyParam "K"] (hide "v" walking u8 [walkEv u8] <| opened walking (callWalk hiddenS (keep (keep K))))]
     tooDeep := some "f" },
-  { name := "a member called through a bound with a record that would grow", lowered := false
+  { name := "a member called through a bound with a record that would grow"
     fns := [wrapWalk zero, keepDrop "need" [T], need,
       fn "f" [walker, tyParam "K"] (walk T (keep (keep K)))]
     main := go "f" [u8, u8] [walkEv u8] },

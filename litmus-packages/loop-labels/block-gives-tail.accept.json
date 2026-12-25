@@ -1,0 +1,16 @@
+{
+  "question": "May the end of a labeled block pass its `gives` with `() # (p)`?",
+  "spec": [
+    "ops.block.gives"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn cap(n: u32) -> (r: u32) gives(@(r <= 10)) {\n    let mut r = 0u32;\n    'done: gives(@(r <= 10)) {\n        if n > 10 { break 'done; }\n        r = n;\n        let le: @(r <= 10) = _;\n        () # (le)\n    }\n    r\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

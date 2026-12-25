@@ -2114,8 +2114,8 @@ impl<A, I: Iterator<Item = A> + Back> Back for FiniteRepeat<I, A> {
     }
 }
 
-fn back_fold<I: Iterator + Back, B>(input: I, initial: B, f: |B, I::Item| -> B) -> B
-    needs(&I::Needs)
+fn back_fold<I: Back, B>(input: I, initial: B, f: |B, <I as Iterator>::Item| -> B) -> B
+    needs(&<I as Iterator>::Needs)
 {
     let mut it = input;
     let mut n = initial;

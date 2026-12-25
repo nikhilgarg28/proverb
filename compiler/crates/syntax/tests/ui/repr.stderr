@@ -1,0 +1,61 @@
+error[P0296]: `repr` takes `align(n)` and nothing else
+ --> repr.prvb:1:3
+  |
+1 | #[repr(C)]
+  |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]`, with a power of two for `n`
+
+error[P0296]: `repr` takes `align(n)` and nothing else
+ --> repr.prvb:4:3
+  |
+4 | #[repr(align(8), packed)]
+  |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]`, with a power of two for `n`
+
+error[P0296]: `repr` takes `align(n)` and nothing else
+ --> repr.prvb:7:3
+  |
+7 | #[repr(align)]
+  |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]`, with a power of two for `n`
+
+error[P0296]: `repr` takes `align(n)` and nothing else
+  --> repr.prvb:10:3
+   |
+10 | #[repr(align(8) align(9))]
+   |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]`, with a power of two for `n`
+
+error[P0296]: `repr` takes `align(n)` and nothing else
+  --> repr.prvb:13:3
+   |
+13 | #[repr]
+   |   ^^^^ no other layout can be asked for
+help: write `#[repr(align(n))]`, with a power of two for `n`
+
+error[P0296]: a struct has one `repr`
+  --> repr.prvb:17:1
+   |
+17 | #[repr(align(16))]
+   | ^^^^^^^^^^^^^^^^^^ the second one
+help: remove one of the two
+
+error[P0296]: `repr` is for a struct
+  --> repr.prvb:20:3
+   |
+20 | #[repr(align(8))]
+   |   ^^^^ not on a struct
+
+error[P0296]: `repr` is for a struct
+  --> repr.prvb:23:3
+   |
+23 | #[repr(align(8))]
+   |   ^^^^ not on a struct
+
+error[P0018]: unsupported conditional attribute `repr`
+  --> repr.prvb:26:1
+   |
+26 | #[cfg_attr(test, repr(align(8)))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid configuration
+help: Use declared flags and values and check the predicate's spelling and arguments.
+

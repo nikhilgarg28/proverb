@@ -12,6 +12,8 @@ use std::fmt;
 pub enum ErrorKind {
     Rejected,
     Unsupported,
+    /// A rule of the language says that the program is not built.
+    Refused,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Error {
@@ -27,6 +29,16 @@ pub struct Error {
 }
 
 impl Error {
+    /// The code and the help that a user is given with the message of a
+    /// program which a rule refuses to build, or nothing where the compiler
+    /// is at its limits.
+    pub fn refusal(&self) -> Option<(u16, &'static str)> {
+        (self.kind == ErrorKind::Refused).then_some((
+            901,
+            "Give `align(..)` a power of two of at most 2^28; see `proverb explain P0296`.",
+        ))
+    }
+
     /// The error as one raised in the `i`th nested chain of the statement
     /// at the front of its path.
     pub(crate) fn child(mut self, i: u32) -> Self {

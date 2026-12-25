@@ -1,0 +1,8 @@
+exit: 1
+error[P0313]: a private field of this value depends on the field assigned
+  --> app/main.prvb:26:5
+   |
+26 |     c.state = d.state;
+   |     ^^^^^^^^^^^^^^^^^ here
+help: Change it through the functions of the module that declares its type.
+

@@ -1,0 +1,32 @@
+//~ question: Does a kept binding whose proposition has a proof under a left side or a quantifier prove its template wherever paths meet?
+//~ spec: logic.kept, logic.kept.loop, logic.facts.flow, logic.hole
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+logic fn low(a: Nat, b: Nat) -> Nat needs(@(a < b)) { a }
+
+fn in_a_loop(a: u32, b: u32) needs(@(b < a)) {
+    let mut i: u32 = b;
+    let mut both: @(i <= a && sub(a, i) === sub(a, i)) = _;
+    let mut every: @(forall |x: Nat| x <= i ==> sub(i, x) === sub(i, x)) = _;
+    while i < a { i = i + 1; both = _; every = _; }
+    let _both: @(i <= a && sub(a, i) === sub(a, i)) = both;
+    let _every: @(forall |x: Nat| x <= i ==> sub(i, x) === sub(i, x)) = every;
+}
+
+fn after_if(a: u32, b: u32, c: bool) needs(@(b < a)) {
+    let mut i: u32 = b;
+    let mut both: @(i <= a && sub(a, i) === sub(a, i)) = _;
+    if c { i = a; both = _; }
+    let _both: @(i <= a && sub(a, i) === sub(a, i)) = both;
+}
+
+// what a proof needs may follow from a remainder that its own proposition has
+fn of_a_remainder(a: u32, b: u32) needs(@(0 < b)) {
+    let mut i: u32 = 0;
+    let mut plain: @(low(i % b, b) === low(i % b, b)) = _;
+    let mut under: @(i <= a ==> low(i % b, b) === low(i % b, b)) = _;
+    while i < a { i = i + 1; plain = _; under = _; }
+}
+
+fn main() {}

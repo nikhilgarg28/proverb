@@ -1,0 +1,11 @@
+//~ question: Is a method of a primitive type ambiguous with one of a trait that is private to std?
+//~ spec: mod.method.outside, mod.method.clash
+
+// `std` also gives integers a `size`, through a trait that only it can name.
+trait Size { fn size(&self) -> u32; }
+impl Size for u64 { fn size(&self) -> u32 { 42 } }
+
+fn main() -> u32 {
+    let n = 5u64;
+    n.size()
+}

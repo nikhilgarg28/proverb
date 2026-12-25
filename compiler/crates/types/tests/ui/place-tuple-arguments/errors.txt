@@ -1,0 +1,121 @@
+error[P0200]: expected `(u32, u32)`, found `(u32, u32, u32)`
+  --> app/main.prvb:12:9
+   |
+ 2 | fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+   |           --------------- the parameter `p` is `(u32, u32)`
+...
+12 |     set((&mut a, &mut b, &mut a));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^ this is `(u32, u32, u32)`
+
+error[P0200]: expected `(u32, u32)`, found `(u32, bool)`
+  --> app/main.prvb:13:9
+   |
+ 2 | fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+   |           --------------- the parameter `p` is `(u32, u32)`
+...
+13 |     set((&mut a, &mut c));
+   |         ^^^^^^^^^^^^^^^^ this is `(u32, bool)`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:13:23
+   |
+ 2 | fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+   |           --------------- the parameter `p` is `u32`
+...
+13 |     set((&mut a, &mut c));
+   |                       ^ this is `bool`
+
+error[P0210]: `c` is not declared `mut`, so `c` cannot be borrowed by `&mut`
+  --> app/main.prvb:13:23
+   |
+ 9 |     let c = true;
+   |         - declared here
+...
+13 |     set((&mut a, &mut c));
+   |                       ^ borrowed by `&mut` here
+help: declare `c` with `mut`
+   |
+ 9 |     let mut c = true;
+
+error[P0200]: expected `(u32, bool)`, found `(u32, u32)`
+  --> app/main.prvb:14:10
+   |
+ 3 | fn read(p: &(u32, bool)) -> u32 { p.0 }
+   |            ------------ the parameter `p` is `(u32, bool)`
+...
+14 |     read((&a, &b));
+   |          ^^^^^^^^ this is `(u32, u32)`
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:14:16
+   |
+ 3 | fn read(p: &(u32, bool)) -> u32 { p.0 }
+   |            ------------ the parameter `p` is `bool`
+...
+14 |     read((&a, &b));
+   |                ^ this is `u32`
+
+error[P0200]: expected `u32`, found `(u32, u32)`
+  --> app/main.prvb:15:9
+   |
+ 4 | fn one(p: &mut u32) { p = 1u32; }
+   |           -------- the parameter `p` is `u32`
+...
+15 |     one((&mut a, &mut b));
+   |         ^^^^^^^^^^^^^^^^ this is `(u32, u32)`
+
+error[P0202]: `set` takes `p` by `&mut`, and the argument is passed by `&`
+  --> app/main.prvb:16:10
+   |
+ 2 | fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+   |           --------------- taken by `&mut`
+...
+16 |     set((&a, &b));
+   |          ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it exclusively
+   |
+16 |     set((&mut a, &b));
+
+error[P0202]: `set` takes `p` by `&mut`, and the argument is passed by `&`
+  --> app/main.prvb:16:14
+   |
+ 2 | fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
+   |           --------------- taken by `&mut`
+...
+16 |     set((&a, &b));
+   |              ^^ passed by `&`
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it exclusively
+   |
+16 |     set((&a, &mut b));
+
+warning[W0003]: `kept` is never used
+  --> app/main.prvb:17:9
+   |
+17 |     let kept = (&a, &b);
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+17 |     let _kept = (&a, &b);
+
+error[P0211]: a borrow is not a value
+  --> app/main.prvb:17:17
+   |
+17 |     let kept = (&a, &b);
+   |                 ^^ a borrow where a value is needed
+   |
+   = `&x` and `&mut x` are written as arguments, as the scrutinee of a `match`, and in `let y = &x;`, which names the place; no expression has a borrow as its value
+help: pass the value itself, or name the place with `let`
+
+error[P0211]: a borrow is not a value
+  --> app/main.prvb:17:21
+   |
+17 |     let kept = (&a, &b);
+   |                     ^^ a borrow where a value is needed
+   |
+   = `&x` and `&mut x` are written as arguments, as the scrutinee of a `match`, and in `let y = &x;`, which names the place; no expression has a borrow as its value
+help: pass the value itself, or name the place with `let`
+

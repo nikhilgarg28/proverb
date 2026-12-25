@@ -1,0 +1,8 @@
+//~ question: Is a false claim about the equality of two tuples refused?
+//~ spec: logic.decide.known, gen.std.decidable-eq
+
+logic fn wrong() -> @(decide!((1, 2) === (1, 3)) === true) {
+    prove!(decide!((1, 2) === (1, 3)) === true) by compute //~ error[P0312]: cannot prove decide!((1, 2) === (1, 3)) === true by compute
+}
+
+fn main() {}

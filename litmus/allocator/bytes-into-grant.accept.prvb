@@ -1,0 +1,16 @@
+//~ question: Does Bytes that exactly fit a T become an empty Grant of T, and come back whole?
+//~ spec: heap.bytes
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::{Loc, layout_align, layout_size};
+use std::heap::Bytes;
+
+fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (r: Bytes<a, n>)
+    needs(@(layout_size<T>() === n && layout_align<T>() <= b.align()))
+{
+    let (g, rest) = b.into_grant<T>();
+    Bytes::from_grant<T>(g, rest)
+}
+
+fn main() -> u32 { 0 }

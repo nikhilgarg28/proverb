@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: no fact in scope proves what this needs
+ --> app/main.prvb:2:47
+  |
+2 | logic fn before(r: Nat) -> Option<Nat> { Some(r - 1) }
+  |                                               ^^^^^ here
+help: Establish the fact with `needs` or an `if` around the call, or pass its proof: `to_nat(..) # (h)`.
+

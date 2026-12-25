@@ -1,0 +1,22 @@
+//~ question: Is releasing a block with another block's stake rejected?
+//~ spec: corp.adopt
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Born, Corp, Fresh, Holding, clean_on_return, release};
+use foundation::logical::Nat;
+use foundation::mem::{Addr, Loc};
+use foundation::perm::Charter;
+
+#[attr(Erase)]
+fn crossed<S: Charter, K: Corp<Stake = S>, a: Loc, b: Loc, n: Nat, al: Nat, from: AllocId, y: S>(
+    born: Born<K, a, n, al, from>,
+    claim: Holding<S, K, y>,
+) -> Fresh<a, n, al, from>
+    needs(@(y === K::born(Addr { blk: b.addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.addr().blk, y)))
+{
+    release(born, claim) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: block a would leave the Corp's books while the claim to its bytes still exists, so a later write through that claim would hit memory given back to C

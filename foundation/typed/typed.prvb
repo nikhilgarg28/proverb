@@ -1,0 +1,1654 @@
+// Layer 1 of the machine model (RFC 0082 `mach.model`): typed memory.
+// Layer 0's raw blocks, each block's tag (the Corp it was born into), and
+// one ghost record per location: the logical part of the value stored
+// there. Ghost records erase; they have no bytes and no run-time cost.
+// While layouts are opaque (D167) a record holds the whole value, so the
+// load, take and store relations check the live block's extent and alignment.
+// A store must cover every overlapping record, including those that start earlier.
+
+use foundation::proof::Goal;
+use foundation::logical::{
+    Nat,
+    funext,
+    cell_ends_inside,
+    add_mul,
+    mul_le,
+    pow,
+    pow2_grows,
+    pow2_next,
+    pow2_pos,
+    pow_zero,
+    pred,
+    pred_pos,
+    succ_mul,
+    sym,
+    trans,
+    zero_mul,
+};
+use foundation::marker::{Copy, Logical, TypeId};
+use foundation::option::Option;
+use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
+use foundation::bytes::Mem as Raw;
+use foundation::mem::{
+    layout_size,
+    layout_align,
+    layout_count,
+    is_pow2,
+    layout_align_is_pow2,
+    pow2_from,
+    pow2_is_pow2,
+    pow2_says,
+};
+
+// A location (`mach.model`): an address and a cell identity, so that
+// zero-sized cells side by side are distinct.
+#[derive(Logical, Copy)]
+pub struct Loc {
+    addr: Addr,
+    cell: Nat,
+}
+
+impl Loc {
+    pub logic fn addr(self) -> Addr {
+        self.addr
+    }
+
+    // Which cell of its address it is.
+    pub logic fn cell(self) -> Nat {
+        self.cell
+    }
+
+    // A positive step changes the identity even at zero stride.
+    pub logic fn elem_other<T: ?Discard>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(a !== a.elem<T>(j)) {
+        let index: @(a.elem<T>(j).cell() === a.cell() + j) = {
+            _
+        };
+        |e: @(a === a.elem<T>(j))| {
+            let eq: @(a === a.elem<T>(j)) = e;
+            let known = sym(eq);
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        }
+    }
+
+    // Element `i` of a run of `T` from `self` (`Loc.elem`): `i` sizes of
+    // `T` further, and `i` cells further, so that zero-sized elements are
+    // distinct.
+    pub logic fn elem<T: ?Discard>(self, i: Nat) -> Loc {
+        Loc {
+            addr: Addr { blk: self.addr.blk, off: self.addr.off + i * layout_size<T>() },
+            cell: self.cell + i,
+        }
+    }
+
+    // Element 0 of a run is where the run starts.
+    pub logic fn elem_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
+        let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
+        let m: @(
+            Loc {
+                addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() },
+                cell: a.cell + 0,
+            }
+                === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+        ) =
+            loc_parts(
+                a.addr.blk,
+                a.addr.off + 0 * layout_size<T>(),
+                a.addr.off,
+                a.cell + 0,
+                a.cell,
+                _,
+                _,
+            );
+        trans(m, sym(loc_eta(a)))
+    }
+
+    // Element `i` of the run from element `k` is element `k + i`.
+    pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(
+        a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)
+    ) {
+        let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) =
+            add_mul(k, i, layout_size<T>());
+        loc_parts(
+            a.addr.blk,
+            a.addr.off + k * layout_size<T>() + i * layout_size<T>(),
+            a.addr.off + (k + i) * layout_size<T>(),
+            a.cell + k + i,
+            a.cell + (k + i),
+            _,
+            _,
+        )
+    }
+}
+
+impl Loc {
+    // `k` cells of `size` bytes further on: `elem`, for a size known only
+    // as a number.
+    pub logic fn step(self, size: Nat, k: Nat) -> Loc {
+        Loc {
+            addr: Addr { blk: self.addr.blk, off: self.addr.off + k * size },
+            cell: self.cell + k,
+        }
+    }
+
+    pub logic fn step_addr(a: Loc, size: Nat, k: Nat) -> @(
+        a.step(size, k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k * size }
+    ) {
+        _
+    }
+
+    pub logic fn step_cell(a: Loc, size: Nat, k: Nat) -> @(
+        a.step(size, k).cell() === a.cell() + k
+    ) {
+        _
+    }
+
+    // The byte `k` past this one.
+    pub logic fn byte(self, k: Nat) -> Loc {
+        self.step(1, k)
+    }
+
+    pub logic fn byte_zero(a: Loc) -> @(a.byte(0) === a) {
+        Loc::step_zero(a, 1)
+    }
+
+    // Byte `k` of the bytes from byte `j` is byte `j + k`.
+    pub logic fn byte_add(a: Loc, j: Nat, k: Nat) -> @(a.byte(j).byte(k) === a.byte(j + k)) {
+        loc_parts(
+            a.addr.blk,
+            a.addr.off + j * 1 + k * 1,
+            a.addr.off + (j + k) * 1,
+            a.cell + j + k,
+            a.cell + (j + k),
+            _,
+            _,
+        )
+    }
+
+    // An element one byte wide is a byte.
+    pub logic fn elem_byte<T: ?Discard>(a: Loc, k: Nat, one: @(layout_size<T>() === 1)) -> @(
+        a.elem<T>(k) === a.byte(k)
+    ) {
+        let known: @(a.elem<T>(k) === unfold!(a.elem<T>(k))) = _;
+        let known2: @(a.byte(k) === a.step(1, k)) = _;
+        let known3: @(a.step(1, k) === unfold!(a.step(1, k))) = _;
+        let known4: @(layout_size<T>() === 1) = _;
+        _
+    }
+
+    pub logic fn byte_addr(a: Loc, k: Nat) -> @(
+        a.byte(k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
+    ) {
+        let one: @(k * 1 === k) = _;
+        let known = Loc::step_addr(a, 1, k);
+        prove!(_) by |g: Goal| g.open(names!(Loc::byte)).substitute().check()
+    }
+
+    pub logic fn step_zero(a: Loc, size: Nat) -> @(a.step(size, 0) === a) {
+        let z: @(0 * size === 0) = zero_mul(size);
+        let m: @(
+            Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * size }, cell: a.cell + 0 }
+                === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+        ) =
+            loc_parts(a.addr.blk, a.addr.off + 0 * size, a.addr.off, a.cell + 0, a.cell, _, _);
+        trans(m, sym(loc_eta(a)))
+    }
+
+    pub logic fn elem_step<T: ?Discard>(a: Loc, i: Nat) -> @(
+        a.elem<T>(i) === a.step(layout_size<T>(), i)
+    ) {
+        _
+    }
+}
+
+// Equal offsets and cells in one block are one location.
+logic fn loc_parts(
+    b: Nat,
+    o1: Nat,
+    o2: Nat,
+    c1: Nat,
+    c2: Nat,
+    e1: @(o1 === o2),
+    e2: @(c1 === c2),
+) -> @(
+    Loc { addr: Addr { blk: b, off: o1 }, cell: c1 }
+        === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 }
+) {
+    _
+}
+
+// Cell `k` of block `blk` cut into cells of `size` bytes from offset 0:
+// `k` sizes in, and cell `k`, as `Loc.elem` counts from the block's start.
+pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
+    Loc { addr: Addr { blk: blk, off: k * size }, cell: k }
+}
+
+// The block, offset and cell of a carved cell.
+pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(
+    cell_at(blk, size, k).addr().blk === blk
+) {
+    _
+}
+
+pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(
+    cell_at(blk, size, k).addr().off === k * size
+) {
+    _
+}
+
+pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).cell() === k) {
+    _
+}
+
+impl Loc {
+    // A carve starts at offset and cell zero regardless of the block size.
+    pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat) -> @(
+        cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j)
+    ) {
+        let zero = zero_mul(n);
+        loc_parts(i, 0 * n + j * layout_size<T>(), j * layout_size<T>(), 0 + j, j, _, _)
+    }
+}
+
+// Locations in different blocks are not the same.
+pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) -> @(
+    same(a, b) === false
+) {
+    same_other(
+        a,
+        b,
+        |e: @(a === b)| {
+            let k: @(a.addr().blk !== b.addr().blk) = d;
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        },
+    )
+}
+
+// Two locations are the same: same block, offset and cell.
+pub logic fn same(a: Loc, b: Loc) -> bool {
+    if decide!(a.addr.blk === b.addr.blk) {
+        if decide!(a.addr.off === b.addr.off) {
+            decide!(a.cell === b.cell)
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
+// A semantic record carries the snapshot type, the snapshot itself and
+// the copy flag. The payload is private to the proof kernel. Rec lives
+// above the types it can hold, so it cannot itself be a payload.
+#[derive(Logical, Copy)]
+#[attr(Lang { item: "typed.record" })]
+pub struct Rec {
+    _seal: (),
+    pub copyable: bool,
+    pub width: Nat,
+}
+
+// The footprint of an old record is needed even when the next write has
+// a different type. Only this module may supply the width to the constructor.
+#[attr(Lang { item: "typed.record.mk" })]
+logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec {
+    ..
+}
+
+pub logic fn rec_of<T: ?Discard>(v: Snap<T>, copyable: bool) -> Rec {
+    pack_record<Snap<T>>(v, copyable, layout_size<T>())
+}
+
+pub logic fn record_width<T: ?Discard>(v: Snap<T>, cp: bool) -> @(
+    rec_of(v, cp).width === layout_size<T>()
+) {
+    _
+}
+
+// Typed memory.
+#[derive(Logical, Copy)]
+pub struct Mem {
+    pub raw: Raw,
+    pub tags: Nat -> TypeId,
+    pub recs: Loc -> Option<Rec>,
+}
+
+// `m` with the record at `a` replaced by `r`.
+pub logic fn with_rec(m: Mem, a: Loc, r: Option<Rec>) -> Mem {
+    Mem {
+        raw: m.raw,
+        tags: m.tags,
+        recs: |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        },
+    }
+}
+
+// `a` is in a live block.
+pub logic fn alive(m: Mem, a: Loc) -> bool {
+    match live(m.raw, a.addr.blk) {
+        Option::Some(_) => true,
+        Option::None => false,
+    }
+}
+
+// Divisibility in the form a caller can prove by supplying a factor.
+// Machine.fits_by_multiples relates both tests to the raw byte guard.
+pub logic fn multiple(n: Nat, a: Nat) -> Prop {
+    !(forall |k: Nat| n !== k * a)
+}
+
+#[decreases(i)]
+logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
+    if decide!(i === 0) {
+        let known = zero_mul(n);
+        let known2 = zero_mul(a);
+        let known3 = zero_mul(n * a);
+        prove!(_) by |g: Goal| g.substitute().check()
+    } else {
+        let k: Nat = i - 1;
+        let e: @(k + 1 === i) = _;
+        let ih: @(k * (n * a) === (k * n) * a) = mul_assoc(k, n, a);
+        let step: @((k + 1) * (n * a) === ((k + 1) * n) * a) = prove!(_)
+            by |g: Goal| g.simplify(names!(succ_mul, add_mul)).check();
+        foundation::logical::subst(e, |q: Nat| q * (n * a) === (q * n) * a, step)
+    }
+}
+
+// Every cell of a run starts on an alignment boundary, including
+// distinct zero-sized cells at offset zero.
+pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(
+    multiple(i * layout_size<T>(), layout_align<T>())
+) {
+    let opened: @(unfold!(multiple(i * layout_size<T>(), layout_align<T>()))) =
+        |h: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>())| {
+            let all: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>()) = h;
+            let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) =
+                all(i * layout_count<T>());
+            let yes: @(i * layout_size<T>() === (i * layout_count<T>()) * layout_align<T>()) = {
+                mul_assoc(i, layout_count<T>(), layout_align<T>())
+            };
+            unreachable(_)
+        };
+    opened
+}
+
+// The two forms are equivalent to divisibility (Machine.blockAligned_iff).
+// Heap gets powers of two at allocation. A different Corp can exhibit
+// the factor directly, even if it uses a different allocation scheme.
+pub logic fn block_aligned(al: Nat, req: Nat) -> Prop {
+    (is_pow2(al) && is_pow2(req) && req <= al) || multiple(al, req)
+}
+
+pub logic fn block_alignment<T: ?Discard>(
+    al: Nat,
+    p: @(is_pow2(al)),
+    enough: @(layout_align<T>() <= al),
+) -> @(block_aligned(al, layout_align<T>())) {
+    let valid = layout_align_is_pow2<T>();
+    prove!(_) by |g: Goal| g.search(names!(block_aligned))
+}
+
+pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req)) -> @(
+    block_aligned(al, req)
+) {
+    let factor: @(multiple(al, req)) = {
+        let opened: @(unfold!(multiple(al, req))) =
+            |h: @(forall |q: Nat| al !== q * req)| {
+                let all: @(forall |q: Nat| al !== q * req) = h;
+                let no: @(al !== k * req) = all(k);
+                unreachable(_)
+            };
+        opened
+    };
+    prove!(_) by |g: Goal| g.search(names!(block_aligned))
+}
+
+// ---------------------------------------------------------------------
+// The alignment of an offset in a block
+// ---------------------------------------------------------------------
+
+pub logic fn multiple_of(n: Nat, a: Nat, k: Nat, e: @(n === k * a)) -> @(multiple(n, a)) {
+    let found: @((unfold!(multiple(n, a)))) =
+        |h: @(forall |q: Nat| n !== q * a)| {
+            let all: @(forall |q: Nat| n !== q * a) = h;
+            let no: @(n !== k * a) = all(k);
+            unreachable(_)
+        };
+    found
+}
+
+logic fn multiple_says(n: Nat, a: Nat, h: @(multiple(n, a))) -> @(!(forall |k: Nat| n !== k * a)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn multiple_zero(a: Nat) -> @(multiple(0, a)) {
+    multiple_of(0, a, 0, sym(zero_mul(a)))
+}
+
+pub logic fn multiple_add(m: Nat, n: Nat, a: Nat, x: @(multiple(m, a)), y: @(multiple(n, a))) -> @(
+    multiple(m + n, a)
+) {
+    let found: @((unfold!(multiple(m + n, a)))) =
+        |h: @(forall |q: Nat| m + n !== q * a)| {
+            let all: @(forall |q: Nat| m + n !== q * a) = h;
+            let left: @(!(forall |k: Nat| m !== k * a)) = multiple_says(m, a, x);
+            let none: @(forall |k: Nat| m !== k * a) =
+                |k: Nat| |e: @(m === k * a)| {
+                    let right: @(!(forall |j: Nat| n !== j * a)) = multiple_says(n, a, y);
+                    let no: @(forall |j: Nat| n !== j * a) =
+                        |j: Nat| |f: @(n === j * a)| {
+                            let sum: @((k + j) * a === k * a + j * a) = add_mul(k, j, a);
+                            let not: @(m + n !== (k + j) * a) = all(k + j);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    found
+}
+
+// A multiple of a multiple.
+pub logic fn multiple_through(
+    n: Nat,
+    b: Nat,
+    a: Nat,
+    x: @(multiple(n, b)),
+    y: @(multiple(b, a)),
+) -> @(multiple(n, a)) {
+    let opened: @(unfold!(multiple(n, a))) =
+        |h: @(forall |q: Nat| n !== q * a)| {
+            let all: @(forall |q: Nat| n !== q * a) = h;
+            let left: @(!(forall |k: Nat| n !== k * b)) = multiple_says(n, b, x);
+            let none: @(forall |k: Nat| n !== k * b) =
+                |k: Nat| |e: @(n === k * b)| {
+                    let right: @(!(forall |j: Nat| b !== j * a)) = multiple_says(b, a, y);
+                    let no: @(forall |j: Nat| b !== j * a) =
+                        |j: Nat| |f: @(b === j * a)| {
+                            let not: @(n !== (k * j) * a) = all(k * j);
+                            let same: @(k * b === (k * j) * a) = scaled(k, b, j, a, f);
+                            let outer: @(n === k * b) = e;
+                            let yes: @(n === (k * j) * a) = trans(outer, same);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    opened
+}
+
+logic fn scaled(k: Nat, b: Nat, j: Nat, a: Nat, f: @(b === j * a)) -> @(k * b === (k * j) * a) {
+    let found = mul_assoc(k, j, a);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn rem_multiple(n: Nat, a: Nat, p: @(0 < a), e: @(n % a === 0)) -> @(multiple(n, a)) {
+    multiple_of(n, a, n / a, _)
+}
+
+logic fn multiple_rem(n: Nat, a: Nat, p: @(0 < a), m: @(multiple(n, a))) -> @(n % a === 0) {
+    if decide!(n % a === 0) {
+        _
+    } else {
+        let some: @(!(forall |k: Nat| n !== k * a)) = multiple_says(n, a, m);
+        let none: @(forall |k: Nat| n !== k * a) =
+            |k: Nat| |e: @(n === k * a)| {
+                let whole: @(n === (n / a) * a + n % a) = _;
+                let small: @(n % a < a) = _;
+                if decide!(k <= n / a) {
+                    let le: @(k * a <= (n / a) * a) = mul_le(k, n / a, a, _);
+                    unreachable(_)
+                } else {
+                    let end: @((n / a) * a + a <= k * a) = cell_ends_inside(n / a, k, a, _);
+                    unreachable(_)
+                }
+            };
+        unreachable(_)
+    }
+}
+
+// Powers of two divide the larger ones.
+#[decreases(j)]
+logic fn pow2_divides(i: Nat, j: Nat, h: @(i <= j)) -> @(multiple(pow(2, j), pow(2, i))) {
+    if decide!(i === j) {
+        let found = multiple_of(pow(2, j), pow(2, j), 1, _);
+        prove!(_) by |g: Goal| g.search(names!())
+    } else {
+        let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
+        let less: @(multiple(pow(2, pred(j)), pow(2, i))) = pow2_divides(i, pred(j), _);
+        let twice: @(pow(2, j) === pow(2, pred(j)) + pow(2, pred(j))) = {
+            let next = pow2_next(j, pred(j), dec);
+            _
+        };
+        let found = multiple_add(pow(2, pred(j)), pow(2, pred(j)), pow(2, i), less, less);
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+}
+
+pub logic fn pow2_multiple(
+    big: Nat,
+    small: Nat,
+    x: @(is_pow2(big)),
+    y: @(is_pow2(small)),
+    le: @(small <= big),
+) -> @(multiple(big, small)) {
+    let found: @((unfold!(multiple(big, small)))) =
+        |h: @(forall |q: Nat| big !== q * small)| {
+            let not: @(!multiple(big, small)) =
+                |m: @(multiple(big, small))| {
+                    let says: @(!(forall |q: Nat| big !== q * small)) =
+                        multiple_says(big, small, m);
+                    let all: @(forall |q: Nat| big !== q * small) = h;
+                    unreachable(_)
+                };
+            let left: @(!(forall |j: Nat| big !== pow(2, j))) = pow2_says(big, x);
+            let none: @(forall |j: Nat| big !== pow(2, j)) =
+                |j: Nat| |e: @(big === pow(2, j))| {
+                    let right: @(!(forall |i: Nat| small !== pow(2, i))) = pow2_says(small, y);
+                    let no: @(forall |i: Nat| small !== pow(2, i)) =
+                        |i: Nat| |f: @(small === pow(2, i))| {
+                            let m: @(multiple(big, small)) =
+                                pow2_multiple_at(big, small, i, j, e, f, le);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    found
+}
+
+logic fn pow2_multiple_at(
+    big: Nat,
+    small: Nat,
+    i: Nat,
+    j: Nat,
+    e: @(big === pow(2, j)),
+    f: @(small === pow(2, i)),
+    le: @(small <= big),
+) -> @(multiple(big, small)) {
+    let order: @(i <= j) = pow2_order(i, j, _);
+    let found = pow2_divides(i, j, order);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn pow2_order(i: Nat, j: Nat, h: @(pow(2, i) <= pow(2, j))) -> @(i <= j) {
+    if decide!(i <= j) {
+        _
+    } else {
+        let more: @(2 * pow(2, j) <= pow(2, i)) = pow2_grows(j, i, _);
+        let some: @(1 <= pow(2, j)) = pow2_pos(j);
+        unreachable(_)
+    }
+}
+
+// The largest power of two that divides both `al`, a power of two, and
+// `off`: what `off` bytes into a block aligned to `al` are aligned to.
+#[decreases(al)]
+pub logic fn common_align(al: Nat, off: Nat) -> Nat {
+    if decide!(al <= 1) {
+        al
+    } else {
+        if decide!(off % al === 0) {
+            al
+        } else {
+            common_align(al / 2, off)
+        }
+    }
+}
+
+// The start of a block has the block's alignment.
+pub logic fn common_align_start(al: Nat) -> @(common_align(al, 0) === al) {
+    if decide!(al <= 1) {
+        common_align_one(al, 0, _)
+    } else {
+        common_align_hit(al, 0, _, _)
+    }
+}
+
+logic fn common_align_is(al: Nat, off: Nat) -> @(
+    common_align(al, off)
+        === if decide!(al <= 1) {
+            al
+        } else {
+            if decide!(off % al === 0) {
+                al
+            } else {
+                common_align(al / 2, off)
+            }
+        }
+) {
+    prove!(common_align(al, off) === unfold!(common_align(al, off)))
+}
+
+// What the definition says at a power of two.
+logic fn common_align_one(al: Nat, off: Nat, one: @(al <= 1)) -> @(common_align(al, off) === al) {
+    prove!(_) by |g: Goal| g.search(names!(common_align_is))
+}
+
+logic fn common_align_hit(al: Nat, off: Nat, more: @(1 < al), h: @(off % al === 0)) -> @(
+    common_align(al, off) === al
+) {
+    prove!(_) by |g: Goal| g.search(names!(common_align_is))
+}
+
+logic fn common_align_miss(
+    al: Nat,
+    off: Nat,
+    half: Nat,
+    more: @(1 < al),
+    e: @(al === 2 * half),
+    h: @(off % al !== 0),
+) -> @(common_align(al, off) === common_align(half, off)) {
+    let known = common_align_is(al, off);
+    let some: @(decide!(al <= 1) === false) = _;
+    let miss: @(decide!(off % al === 0) === false) = _;
+    let open: @(common_align(al, off) === common_align(al / 2, off)) = prove!(_)
+        by |g: Goal| g.search(names!());
+    let two: @(al / 2 === half) = _;
+    let same: @(common_align(al / 2, off) === common_align(half, off)) =
+        foundation::logical::congr(two, |q: Nat| common_align(q, off));
+    _
+}
+
+// It is a power of two and divides `off`.
+#[decreases(e)]
+logic fn common_align_pow(e: Nat, off: Nat) -> @(
+    is_pow2(common_align(pow(2, e), off)) && multiple(off, common_align(pow(2, e), off))
+        && common_align(pow(2, e), off) <= pow(2, e)
+) {
+    let own: @(is_pow2(pow(2, e))) = pow2_is_pow2(e);
+    if decide!(e === 0) {
+        let one: @(pow(2, e) === 1) = {
+            let found = pow_zero(2);
+            prove!(_) by |g: Goal| g.substitute().check()
+        };
+        let m: @(multiple(off, pow(2, e))) = multiple_of(off, pow(2, e), off, _);
+        prove!(_) by |g: Goal| g.open(names!(common_align_one)).check()
+    } else {
+        let dec: @(pred(e) + 1 === e) = pred_pos(e, _);
+        let next: @(pow(2, e) === 2 * pow(2, pred(e))) = pow2_next(e, pred(e), dec);
+        let some: @(1 <= pow(2, pred(e))) = pow2_pos(pred(e));
+        if decide!(off % pow(2, e) === 0) {
+            let m: @(multiple(off, pow(2, e))) = rem_multiple(off, pow(2, e), _, _);
+            prove!(_) by |g: Goal| g.open(names!(common_align_hit)).check()
+        } else {
+            let less: @(
+                is_pow2(common_align(pow(2, pred(e)), off))
+                    && multiple(off, common_align(pow(2, pred(e)), off))
+                    && common_align(pow(2, pred(e)), off) <= pow(2, pred(e))
+            ) =
+                common_align_pow(pred(e), off);
+            prove!(_) by |g: Goal| g.search(names!(common_align_miss))
+        }
+    }
+}
+
+pub logic fn common_align_ok(al: Nat, off: Nat, p: @(is_pow2(al))) -> @(
+    is_pow2(common_align(al, off)) && multiple(off, common_align(al, off))
+        && common_align(al, off) <= al
+) {
+    let some: @(!(forall |e: Nat| al !== pow(2, e))) = pow2_says(al, p);
+    let power: @(is_pow2(common_align(al, off))) =
+        pow2_from(
+            common_align(al, off),
+            |h: @(forall |k: Nat| common_align(al, off) !== pow(2, k))| {
+                let none: @(forall |e: Nat| al !== pow(2, e)) =
+                    |e: Nat| |q: @(al === pow(2, e))| {
+                        let facts = common_align_at(al, off, e, q);
+                        let one: @(is_pow2(common_align(al, off))) = _;
+                        let says: @(!(forall |k: Nat| common_align(al, off) !== pow(2, k))) =
+                            pow2_says(common_align(al, off), one);
+                        let all: @(forall |k: Nat| common_align(al, off) !== pow(2, k)) = h;
+                        unreachable(_)
+                    };
+                unreachable(_)
+            },
+        );
+    let divides: @(multiple(off, common_align(al, off))) = {
+        let opened: @(unfold!(multiple(off, common_align(al, off)))) =
+            |h: @(forall |k: Nat| off !== k * common_align(al, off))| {
+                let none: @(forall |e: Nat| al !== pow(2, e)) =
+                    |e: Nat| |q: @(al === pow(2, e))| {
+                        let facts = common_align_at(al, off, e, q);
+                        let one: @(multiple(off, common_align(al, off))) = _;
+                        let says: @(!(forall |k: Nat| off !== k * common_align(al, off))) =
+                            multiple_says(off, common_align(al, off), one);
+                        let all: @(forall |k: Nat| off !== k * common_align(al, off)) = h;
+                        unreachable(_)
+                    };
+                unreachable(_)
+            };
+        opened
+    };
+    let under: @(common_align(al, off) <= al) = if decide!(common_align(al, off) <= al) {
+        _
+    } else {
+        let none: @(forall |e: Nat| al !== pow(2, e)) =
+            |e: Nat| |q: @(al === pow(2, e))| {
+                let facts = common_align_at(al, off, e, q);
+                unreachable(_)
+            };
+        unreachable(_)
+    };
+    _
+}
+
+logic fn common_align_at(al: Nat, off: Nat, e: Nat, q: @(al === pow(2, e))) -> @(
+    is_pow2(common_align(al, off)) && multiple(off, common_align(al, off))
+        && common_align(al, off) <= al
+) {
+    let found = common_align_pow(e, off);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Any power of two that divides both divides it.
+#[decreases(e)]
+logic fn common_align_over(
+    e: Nat,
+    off: Nat,
+    i: Nat,
+    le: @(i <= e),
+    m: @(multiple(off, pow(2, i))),
+) -> @(pow(2, i) <= common_align(pow(2, e), off)) {
+    if decide!(e === 0) {
+        let one: @(pow(2, e) === 1) = {
+            let found = pow_zero(2);
+            prove!(_) by |g: Goal| g.substitute().check()
+        };
+        let known3 = common_align_one(pow(2, e), off, _);
+        prove!(_) by |g: Goal| g.search(names!(common_align_one))
+    } else {
+        let dec: @(pred(e) + 1 === e) = pred_pos(e, _);
+        let next: @(pow(2, e) === 2 * pow(2, pred(e))) = pow2_next(e, pred(e), dec);
+        let some: @(1 <= pow(2, pred(e))) = pow2_pos(pred(e));
+        if decide!(off % pow(2, e) === 0) {
+            let found = pow2_keeps(i, e, le);
+            prove!(_) by |g: Goal| g.open(names!(common_align_hit)).check()
+        } else {
+            let ne: @(i !== e) =
+                |q: @(i === e)| {
+                    let same: @(i === e) = q;
+                    let own: @(multiple(off, pow(2, e))) = {
+                        let found = m;
+                        prove!(_) by |g: Goal| g.search(names!())
+                    };
+                    let zero: @(off % pow(2, e) === 0) = multiple_rem(off, pow(2, e), _, own);
+                    unreachable(_)
+                };
+            let less: @(pow(2, i) <= common_align(pow(2, pred(e)), off)) =
+                common_align_over(pred(e), off, i, _, m);
+            let found = less;
+            prove!(_) by |g: Goal| g.search(names!(common_align_miss))
+        }
+    }
+}
+
+logic fn pow2_keeps(i: Nat, j: Nat, h: @(i <= j)) -> @(pow(2, i) <= pow(2, j)) {
+    if decide!(i === j) {
+        prove!(_) by |g: Goal| g.search(names!())
+    } else {
+        let more: @(2 * pow(2, i) <= pow(2, j)) = pow2_grows(i, j, _);
+        _
+    }
+}
+
+// The alignment of an offset is at least any that the block has and the
+// offset is a multiple of.
+pub logic fn common_align_most(
+    al: Nat,
+    off: Nat,
+    d: Nat,
+    p: @(is_pow2(al)),
+    q: @(is_pow2(d)),
+    le: @(d <= al),
+    m: @(multiple(off, d)),
+) -> @(d <= common_align(al, off)) {
+    if decide!(d <= common_align(al, off)) {
+        _
+    } else {
+        let left: @(!(forall |e: Nat| al !== pow(2, e))) = pow2_says(al, p);
+        let none: @(forall |e: Nat| al !== pow(2, e)) =
+            |e: Nat| |x: @(al === pow(2, e))| {
+                let right: @(!(forall |i: Nat| d !== pow(2, i))) = pow2_says(d, q);
+                let no: @(forall |i: Nat| d !== pow(2, i)) =
+                    |i: Nat| |y: @(d === pow(2, i))| {
+                        let more: @(d <= common_align(al, off)) =
+                            common_align_most_at(al, off, d, e, i, x, y, le, m);
+                        unreachable(_)
+                    };
+                unreachable(_)
+            };
+        unreachable(_)
+    }
+}
+
+// Going `k` further keeps any alignment that `k` is a multiple of.
+pub logic fn common_align_further(
+    al: Nat,
+    off: Nat,
+    k: Nat,
+    d: Nat,
+    p: @(is_pow2(al)),
+    q: @(is_pow2(d)),
+    le: @(d <= common_align(al, off)),
+    m: @(multiple(k, d)),
+) -> @(d <= common_align(al, off + k)) {
+    let c = common_align(al, off);
+    let ok = common_align_ok(al, off, p);
+    let near: @(multiple(off, d)) = multiple_through(off, c, d, _, pow2_multiple(c, d, _, q, le));
+    common_align_most(al, off + k, d, p, q, _, multiple_add(off, k, d, near, m))
+}
+
+logic fn common_align_most_at(
+    al: Nat,
+    off: Nat,
+    d: Nat,
+    e: Nat,
+    i: Nat,
+    x: @(al === pow(2, e)),
+    y: @(d === pow(2, i)),
+    le: @(d <= al),
+    m: @(multiple(off, d)),
+) -> @(d <= common_align(al, off)) {
+    let order: @(i <= e) = pow2_order(i, e, _);
+    let known: @(pow(2, e) === pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
+    let known2: @(pow(2, i) === pow(2, i)) = prove!(_) by |g: Goal| g.search(names!());
+    let known3: @(pow(2, i) <= pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
+    let known4: @(multiple(off, pow(2, i))) = prove!(_) by |g: Goal| g.search(names!());
+    let found = common_align_over(e, off, i, order, _);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The same predicate works on a Corp's visible blocks and on raw memory.
+pub logic fn fits_in(blocks: Nat -> Option<Block>, a: Loc, sz: Nat, al: Nat) -> Prop {
+    match blocks(a.addr.blk) {
+        Option::Some(b) => b.live === true && a.addr.off + sz <= b.size && multiple(a.addr.off, al)
+            && block_aligned(b.align, al),
+        Option::None => true === false,
+    }
+}
+
+pub logic fn fits<T: ?Discard>(m: Mem, a: Loc) -> Prop {
+    fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
+}
+
+// A Corp establishes the guard from the selected block. Its local
+// cell size and alignment have to be those of the snapshot being read.
+pub logic fn fits_of<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    h: @(
+        match (m.raw.blocks)(a.addr().blk) {
+            Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+                && multiple(a.addr().off, layout_align<T>())
+                && block_aligned(b.align, layout_align<T>()),
+            Option::None => true === false,
+        }
+    ),
+) -> @(fits<T>(m, a)) {
+    h
+}
+
+// In a positive-width write, count a previously stored zero-sized
+// record if its address is inside the byte range.
+pub logic fn span(width: Nat) -> Nat {
+    if decide!(width === 0) {
+        1
+    } else {
+        width
+    }
+}
+
+logic fn overlaps(left: Nat, size: Nat, right: Nat, width: Nat) -> bool {
+    if decide!(0 < size) {
+        if decide!(right < left + size) {
+            decide!(left < right + span(width))
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
+// Is `b` one of the `width` bytes from `a`? A range of no bytes covers the
+// one address it is at, as it does for `store_hits`.
+pub logic fn covers(a: Addr, width: Nat, b: Addr) -> bool {
+    if decide!(a.blk === b.blk) {
+        if decide!(a.off <= b.off) {
+            decide!(b.off < a.off + span(width))
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
+pub logic fn covers_of(
+    a: Addr,
+    width: Nat,
+    b: Addr,
+    blk: @(a.blk === b.blk),
+    from: @(a.off <= b.off),
+    to: @(b.off < a.off + span(width)),
+) -> @(covers(a, width, b) === true) {
+    prove!(_) by |g: Goal| g.search(names!(covers))
+}
+
+pub logic fn covers_is(a: Addr, width: Nat, b: Addr, h: @(covers(a, width, b) === true)) -> @(
+    a.blk === b.blk && a.off <= b.off && b.off < a.off + span(width)
+) {
+    prove!(_) by |g: Goal| g.search(names!(covers))
+}
+
+pub logic fn span_none(width: Nat, z: @(width === 0)) -> @(span(width) === 1) {
+    _
+}
+
+pub logic fn span_some(width: Nat, z: @(width !== 0)) -> @(span(width) === width) {
+    prove!(_) by |g: Goal| g.open(names!(span, ne_decide)).check()
+}
+
+// A range covers the address it is at.
+pub logic fn covers_start(a: Addr, width: Nat) -> @(covers(a, width, a) === true) {
+    if decide!(width === 0) {
+        let s = span_none(width, _);
+        covers_of(a, width, a, _, _, _)
+    } else {
+        let s = span_some(width, _);
+        covers_of(a, width, a, _, _, _)
+    }
+}
+
+logic fn overlap_is(
+    left: Nat,
+    size: Nat,
+    right: Nat,
+    width: Nat,
+    h: @(overlaps(left, size, right, width) === true),
+) -> @(size !== 0 && right < left + size && left < right + span(width)) {
+    prove!(_) by |g: Goal| g.search(names!(overlaps))
+}
+
+logic fn ranges_apart(
+    a: Addr,
+    size: Nat,
+    b: Addr,
+    width: Nat,
+    blk: @(a.blk === b.blk),
+    apart: @(forall |c: Addr| covers(a, size, c) === true ==> covers(b, width, c) === false),
+) -> @(overlaps(a.off, size, b.off, width) === false) {
+    let no: @(
+        forall |c: Addr| covers(a, size, c) === true ==> covers(b, width, c) === false
+    ) = apart;
+    if overlaps(a.off, size, b.off, width) {
+        let over = overlap_is(a.off, size, b.off, width, _);
+        let wide = span_some(size, _);
+        if decide!(a.off <= b.off) {
+            let first = covers_of(a, size, b, blk, _, _);
+            let next = covers_start(b, width);
+            let n: @(covers(b, width, b) === false) = no(b)(first);
+            unreachable(_)
+        } else {
+            let after: @(b.off <= a.off) = _;
+            let first = covers_start(a, size);
+            let next = covers_of(b, width, a, sym(blk), after, _);
+            let n: @(covers(b, width, a) === false) = no(a)(first);
+            unreachable(_)
+        }
+    } else {
+        _
+    }
+}
+
+// Two ranges with no byte in common: a write to one misses a record at the
+// other.
+pub logic fn apart_misses(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    apart: @(
+        forall |c: Addr| covers(a.addr(), size, c) === true ==> covers(b.addr(), width, c) === false
+    ),
+) -> @(store_hits(a, size, b, width) === false) {
+    let no: @(
+        forall |c: Addr| covers(a.addr(), size, c) === true ==> covers(b.addr(), width, c) === false
+    ) = apart;
+    let mine = covers_start(a.addr(), size);
+    if same(a, b) {
+        let theirs = covers_start(b.addr(), width);
+        let n: @(covers(b.addr(), width, a.addr()) === false) = no(a.addr())(mine);
+        let known3 = same_eq(a, b, _);
+        unreachable(prove!(_) by |g: Goal| g.search(names!()))
+    } else {
+        let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
+        let known2: @(same(a, b) === false) = _;
+        if decide!(a.addr.blk === b.addr.blk) {
+            let clear: @(overlaps(a.addr().off, size, b.addr().off, width) === false) =
+                ranges_apart(a.addr(), size, b.addr(), width, _, no);
+            _
+        } else {
+            _
+        }
+    }
+}
+
+// A zero-byte write replaces only its own cell. A positive-width write
+// clears zero-sized records in the written byte range too (D147).
+pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
+    if same(a, b) {
+        true
+    } else {
+        if decide!(a.addr.blk === b.addr.blk) {
+            overlaps(a.addr.off, size, b.addr.off, width)
+        } else {
+            false
+        }
+    }
+}
+
+// A record map need not enumerate its domain. Quantify over lookups.
+pub logic fn clearable(m: Mem, a: Loc, size: Nat) -> Prop {
+    forall |b: Loc|
+        forall |r: Rec|
+            (m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                ==> r.copyable === true
+}
+
+pub logic fn clearable_record(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    r: Rec,
+    safe: @(clearable(m, a, size)),
+    prior: @((m.recs)(b) === Option::Some(r)),
+    hit: @(store_hits(a, size, b, r.width) === true),
+) -> @(r.copyable === true) {
+    prove!(_) by |g: Goal| g.search(names!(clearable))
+}
+
+logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
+    match old {
+        Option::None => Option::None,
+        Option::Some(r) => if store_hits(a, size, b, r.width) {
+            Option::None
+        } else {
+            old
+        },
+    }
+}
+
+pub logic fn after_store(m: Mem, a: Loc, fresh: Rec) -> Mem {
+    with_rec(
+        Mem {
+            raw: m.raw,
+            tags: m.tags,
+            recs: |b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)),
+        },
+        a,
+        Option::Some(fresh),
+    )
+}
+
+// Heap proves this stronger condition for an empty cell. Other Corps
+// may instead discharge clearable by accounting for overwritten copies.
+pub logic fn misses(m: Mem, a: Loc, size: Nat) -> Prop {
+    forall |b: Loc|
+        forall |r: Rec|
+            (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+}
+
+pub logic fn misses_of(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    h: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+    ),
+) -> @(misses(m, a, size)) {
+    h
+}
+
+pub logic fn clear_of_misses(m: Mem, a: Loc, size: Nat, h: @(misses(m, a, size))) -> @(
+    clearable(m, a, size)
+) {
+    prove!(_) by |g: Goal| g.search(names!(misses, clearable))
+}
+
+logic fn keep_missed(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    old: Option<Rec>,
+    h: @(forall |r: Rec| old === Option::Some(r) ==> store_hits(a, size, b, r.width) === false),
+) -> @(keep_record(a, size, b, old) === old) {
+    match old {
+        Option::None => prove!(_) by |g: Goal| g.search(names!(keep_record)),
+        Option::Some(_r) => prove!(_) by |g: Goal| g.search(names!(keep_record)),
+    }
+}
+
+pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.width))) -> @(
+    after_store(m, a, fresh) === with_rec(m, a, Option::Some(fresh))
+) {
+    let miss: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) ==> store_hits(a, fresh.width, b, r.width) === false
+    ) = h;
+    let eq: @(forall |b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)) === (m.recs)(b)) =
+        |b: Loc| keep_missed(a, fresh.width, b, (m.recs)(b), miss(b));
+    let recs: @((|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b))) === m.recs) =
+        funext(|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)), m.recs, eq);
+    let flat: @(Mem { raw: m.raw, tags: m.tags, recs: m.recs } === m) = match m {
+        Mem { raw: _raw, tags: _tags, recs: _recs } => _,
+    };
+    let whole: @(
+        with_rec(Mem { raw: m.raw, tags: m.tags, recs: m.recs }, a, Option::Some(fresh))
+            === with_rec(m, a, Option::Some(fresh))
+    ) = prove!(_) by |g: Goal| g.substitute().check();
+    prove!(_) by |g: Goal| g.open(names!(after_store)).substitute().check()
+}
+
+// Exact observation is a relation. The proposed result must match the
+// stored record, including the type and copy flag.
+pub logic fn observe<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Prop {
+    (m.recs)(a) === Option::Some(rec_of(v, cp))
+}
+
+// As with take, the result is deterministic. Callers must prove that
+// storing the record at this location is a permitted step.
+pub logic fn stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Mem {
+    after_store(m, a, rec_of(v, cp))
+}
+
+pub logic fn store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
+    fits<T>(m, a) && clearable(m, a, layout_size<T>()) && after === stored(m, a, v, cp)
+}
+
+pub logic fn store_clearable<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    after: Mem,
+    h: @(store(m, a, v, cp, after)),
+) -> @(clearable(m, a, layout_size<T>())) {
+    let ok: @(unfold!(store(m, a, v, cp, after))) = h;
+    _
+}
+
+pub logic fn store_fits<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    after: Mem,
+    h: @(store(m, a, v, cp, after)),
+) -> @(fits<T>(m, a)) {
+    let ok: @(unfold!(store(m, a, v, cp, after))) = h;
+    _
+}
+
+// A take additionally clears the record. The caller must establish
+// the observation, never supply a default value on a mismatched read.
+pub logic fn take<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
+    fits<T>(m, a) && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
+}
+
+pub logic fn take_fits<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    after: Mem,
+    h: @(take(m, a, v, cp, after)),
+) -> @(fits<T>(m, a)) {
+    let ok: @(unfold!(take(m, a, v, cp, after))) = h;
+    _
+}
+
+pub logic fn load<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>) -> Prop {
+    fits<T>(m, a) && observe(m, a, v, true)
+}
+
+pub logic fn load_fits<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v))) -> @(
+    fits<T>(m, a)
+) {
+    let ok: @(unfold!(load(m, a, v))) = h;
+    _
+}
+
+// Whether a value of `T` may be copied or overwritten where it is stored:
+// it holds nothing linear and no Share (`mach.model`). The compiler knows
+// it of each type; the logic sees no more than its name.
+pub logic fn copyable<T: ?Discard>() -> bool {
+    ..
+}
+
+// The memory before any block is born.
+pub logic fn empty() -> Mem {
+    Mem {
+        raw: Raw { blocks: |_i: Nat| Option::None, next: 0 },
+        tags: |_i: Nat| TypeId::Atom(0),
+        recs: |_a: Loc| Option::None,
+    }
+}
+
+// The next block is born with `n` bytes, alignment `al`, into the Corp
+// whose tag is `tag` (`env.birth`). Its address is `next_block(m)`.
+pub logic fn birth(m: Mem, n: Nat, al: Nat, tag: TypeId) -> Mem {
+    Mem {
+        raw: grow(m.raw, Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+        tags: upd(m.tags, m.raw.next, tag),
+        recs: m.recs,
+    }
+}
+
+// The base address of the next block to be born.
+pub logic fn next_block(m: Mem) -> Addr {
+    Addr { blk: m.raw.next, off: 0 }
+}
+
+// Block `i` is retired; nothing changes if it is not live.
+pub logic fn retire(m: Mem, i: Nat) -> Mem {
+    match live(m.raw, i) {
+        Option::Some(b) => Mem {
+            raw: set(m.raw, i, Block { size: b.size, align: b.align, live: false, bytes: b.bytes }),
+            tags: m.tags,
+            recs: m.recs,
+        },
+        Option::None => m,
+    }
+}
+
+// Equal numbers decide equal.
+pub logic fn eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
+    prove!(decide!(i === j) === true)
+        by {
+            if decide!(i === j) {
+                _
+            } else {
+                unreachable(_)
+            }
+        }
+}
+
+// Unequal numbers decide unequal.
+logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
+    prove!(decide!(i === j) === false)
+        by {
+            if decide!(i === j) {
+                unreachable(_)
+            } else {
+                _
+            }
+        }
+}
+
+// A location is itself.
+pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
+    prove!(_) by |g: Goal| g.simplify(names!(same, eq_decide)).check()
+}
+
+// A location is built from its parts.
+logic fn loc_eta(a: Loc) -> @(
+    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+) {
+    match a {
+        Loc { addr: x, cell: _i } => match x {
+            Addr { blk: _p, off: _o } => _,
+        },
+    }
+}
+
+// Locations built from equal parts are equal.
+logic fn loc_mk_eq(
+    p: Nat,
+    q: Nat,
+    o: Nat,
+    r: Nat,
+    i: Nat,
+    j: Nat,
+    f1: @(p === q),
+    f2: @(o === r),
+    f3: @(i === j),
+) -> @(
+    Loc { addr: Addr { blk: p, off: o }, cell: i }
+        === Loc { addr: Addr { blk: q, off: r }, cell: j }
+) {
+    _
+}
+
+// Locations that are the same are equal.
+pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
+    if decide!(a.addr.blk === b.addr.blk) {
+        let e1: @(a.addr.blk === b.addr.blk) = _;
+        if decide!(a.addr.off === b.addr.off) {
+            let e2: @(a.addr.off === b.addr.off) = _;
+            if decide!(a.cell === b.cell) {
+                let e3: @(a.cell === b.cell) = _;
+                let la: @(
+                    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+                ) =
+                    loc_eta(a);
+                let lb: @(
+                    b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
+                ) =
+                    loc_eta(b);
+                let found =
+                    loc_mk_eq(
+                        a.addr.blk,
+                        b.addr.blk,
+                        a.addr.off,
+                        b.addr.off,
+                        a.cell,
+                        b.cell,
+                        e1,
+                        e2,
+                        e3,
+                    );
+                prove!(_) by |g: Goal| g.search(names!())
+            } else {
+                let d3: @(a.cell !== b.cell) = _;
+                let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
+                unreachable(_)
+            }
+        } else {
+            let d2: @(a.addr.off !== b.addr.off) = _;
+            let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
+            unreachable(_)
+        }
+    } else {
+        let d1: @(a.addr.blk !== b.addr.blk) = _;
+        let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
+        unreachable(_)
+    }
+}
+
+// Two different locations are not the same.
+pub logic fn same_other(a: Loc, b: Loc, d: @(a !== b)) -> @(same(a, b) === false) {
+    if same(a, b) {
+        let t: @(same(a, b) === true) = _;
+        let e: @(a === b) = same_eq(a, b, t);
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// What `with_rec` makes of the records.
+pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>) -> @(
+    with_rec(m, a, r).recs
+        === |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        }
+) {
+    _
+}
+
+// A record written elsewhere leaves this one as it was.
+pub logic fn with_rec_other(
+    m: Mem,
+    a: Loc,
+    r: Option<Rec>,
+    b: Loc,
+    d: @(same(a, b) === false),
+) -> @((with_rec(m, a, r).recs)(b) === (m.recs)(b)) {
+    prove!(_) by |g: Goal| g.search(names!(with_rec_recs))
+}
+
+// Writing a record changes no block and no tag.
+pub logic fn with_rec_raw(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).raw === m.raw) {
+    _
+}
+
+pub logic fn with_rec_tags(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).tags === m.tags) {
+    _
+}
+
+// A location in a live block is alive.
+pub logic fn alive_of(
+    m: Mem,
+    a: Loc,
+    b: Block,
+    e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)),
+    l: @(b.live === true),
+) -> @(alive(m, a) === true) {
+    let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
+    prove!(_) by |g: Goal| g.search(names!(alive, live_some))
+}
+
+// A store may overwrite copies, but no part of a linear record.
+pub logic fn store_of<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    fit: @(fits<T>(m, a)),
+    safe: @(clearable(m, a, layout_size<T>())),
+) -> @(store(m, a, v, cp, stored(m, a, v, cp))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn stored_record<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    miss: @(misses(m, a, layout_size<T>())),
+) -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) {
+    let width: @(rec_of(v, cp).width === layout_size<T>()) = record_width(v, cp);
+    let d: @(misses(m, a, rec_of(v, cp).width)) = {
+        miss
+    };
+    after_misses(m, a, rec_of(v, cp), d)
+}
+
+// A take is justified by a fitting location and its exact typed record.
+pub logic fn take_stored<T: ?Discard>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    fit: @(fits<T>(m, a)),
+    e: @((m.recs)(a) === Option::Some(rec_of(v, cp))),
+) -> @(take(m, a, v, cp, with_rec(m, a, Option::None))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The record just written is the one read back.
+pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, r).recs)(a) === r) {
+    prove!(_) by |g: Goal| g.search(names!(with_rec_recs, same_refl))
+}
+
+// A freshly stored record witnesses its own observation.
+pub logic fn observe_stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, c: bool) -> @(
+    observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c)
+) {
+    let r = Option::Some(rec_of(v, c));
+    with_rec_same(m, a, r)
+}
+
+// Carving at a regular stride is sufficient for disjointness.
+logic fn not_lt(x: Nat, y: Nat, le: @(x <= y)) -> @(decide!(y < x) === false) {
+    if decide!(y < x) {
+        let clash: @(y < x) = _;
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+    overlaps(j * size, size, k * size, size) === false
+) {
+    if decide!(size === 0) {
+        prove!(_) by |g: Goal| g.search(names!(overlaps))
+    } else {
+        let known = span_some(size, _);
+        let some: @(decide!(0 < size) === true) = _;
+        if decide!(j < k) {
+            let ends = not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
+            prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+        } else {
+            let ends = not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
+            if decide!(k * size < j * size + size) {
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+            } else {
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+            }
+        }
+    }
+}
+
+logic fn miss_of(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    other: @(same(a, b) === false),
+    gap: @(overlaps(a.addr.off, size, b.addr.off, width) === false),
+) -> @(store_hits(a, size, b, width) === false) {
+    prove!(_) by |g: Goal| g.search(names!(store_hits))
+}
+
+// Two cells of a run never overlap, wherever the run starts.
+logic fn apart_from(base: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+    overlaps(base + j * size, size, base + k * size, size) === false
+) {
+    if decide!(size === 0) {
+        prove!(_) by |g: Goal| g.search(names!(overlaps))
+    } else {
+        let known = span_some(size, _);
+        let some: @(decide!(0 < size) === true) = _;
+        if decide!(j < k) {
+            let ends: @(j * size + size <= k * size) = cell_ends_inside(j, k, size, _);
+            let known2 = not_lt(base + j * size + size, base + k * size, _);
+            prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+        } else {
+            let ends: @(k * size + size <= j * size) = cell_ends_inside(k, j, size, _);
+            let known2 = not_lt(base + k * size + size, base + j * size, _);
+            if decide!(base + k * size < base + j * size + size) {
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+            } else {
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
+            }
+        }
+    }
+}
+
+impl Loc {
+    // A write to one cell of a run misses a record at another, even when
+    // the cells have no bytes.
+    pub logic fn steps_miss(a: Loc, size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+        store_hits(a.step(size, j), size, a.step(size, k), size) === false
+    ) {
+        let off: @(same(a.step(size, j), a.step(size, k)) === false) =
+            same_other(
+                a.step(size, j),
+                a.step(size, k),
+                |e: @(a.step(size, j) === a.step(size, k))| {
+                    let p: @(a.step(size, j).cell() === a.cell() + j) = Loc::step_cell(a, size, j);
+                    let q: @(a.step(size, k).cell() === a.cell() + k) = Loc::step_cell(a, size, k);
+                    unreachable(prove!(_) by |g: Goal| g.search(names!()))
+                },
+            );
+        let gap: @(
+            overlaps(a.step(size, j).addr.off, size, a.step(size, k).addr.off, size) === false
+        ) = {
+            apart_from(a.addr.off, size, j, k, d)
+        };
+        miss_of(a.step(size, j), size, a.step(size, k), size, off, gap)
+    }
+}
+
+pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+    store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === false
+) {
+    let off: @(same(cell_at(i, size, j), cell_at(i, size, k)) === false) =
+        same_other(
+            cell_at(i, size, j),
+            cell_at(i, size, k),
+            |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
+                let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
+                let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
+                unreachable(prove!(_) by |g: Goal| g.search(names!()))
+            },
+        );
+    let eq: @(
+        store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
+            === overlaps(j * size, size, k * size, size)
+    ) = prove!(_) by |g: Goal| g.simplify(names!(store_hits)).check();
+    let found = separate(size, j, k, d);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// A record in another block is never cleared by this store.
+pub logic fn misses_block(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a.addr().blk !== b.addr().blk),
+) -> @(store_hits(a, size, b, width) === false) {
+    let off = same_blocks(a, b, d);
+    let diff: @(a.addr.blk !== b.addr.blk) = d;
+    prove!(_) by |g: Goal| g.open(names!(store_hits, ne_decide)).check()
+}
+
+logic fn indexed_miss(
+    a: Loc,
+    b: Loc,
+    i: Nat,
+    size: Nat,
+    j: Nat,
+    k: Nat,
+    first: @(a === cell_at(i, size, j)),
+    next: @(b === cell_at(i, size, k)),
+    different: @(a !== b),
+) -> @(store_hits(a, size, b, size) === false) {
+    let no: @(same(a, b) === false) = same_other(a, b, different);
+    let d: @(j !== k) =
+        |e: @(j === k)| {
+            let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) =
+                same_refl(cell_at(i, size, k));
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
+        };
+    let found = distinct_cells(i, size, j, k, d);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Two indexed cells, even at stride zero, can only collide at equal indices.
+pub logic fn neighbors(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    first: @(a === cell_at(a.addr().blk, size, a.cell())),
+    next: @(b === cell_at(b.addr().blk, size, b.cell())),
+    equal: @(width === size),
+    different: @(a !== b),
+) -> @(store_hits(a, size, b, width) === false) {
+    if decide!(a.addr().blk === b.addr().blk) {
+        let blk: @(a.addr().blk === b.addr().blk) = _;
+        let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = prove!(_)
+            by |g: Goal| g.substitute().check();
+        let found =
+            indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different);
+        prove!(_) by |g: Goal| g.search(names!())
+    } else {
+        misses_block(a, size, b, width, _)
+    }
+}

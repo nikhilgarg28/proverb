@@ -57,6 +57,18 @@ def suffix (types : List Term) (tail value : Term) (count : Nat) : Except String
   let family := .lam first (shift 1 (productType rest tail))
   suffix rest tail (apps (.constant "PSigma.snd" [1,1]) [first,family,value]) (count-1)
 
+/-- `term` with each variable free at binder depth `d`, `i ≥ d`, replaced
+by `f (i - d) d`. -/
+def mapBound (d : Nat) (f : Nat → Nat → Term) (term : Term) : Term :=
+  let rec go (depth : Nat) : Term → Term
+    | .bound i => if i ≥ depth then f (i - depth) depth else .bound i
+    | .app g a => .app (go depth g) (go depth a)
+    | .lam a b => .lam (go depth a) (go (depth + 1) b)
+    | .pi a b => .pi (go depth a) (go (depth + 1) b)
+    | .letE a v b => .letE (go depth a) (go depth v) (go (depth + 1) b)
+    | t => t
+  go d term
+
 /-- `term` with the variable `j` binders out replaced by `value`, written
 outside the term, and the variables beyond it moved one binder in. -/
 def instantiateAt (j : Nat) (value : Term) (term : Term) : Term :=

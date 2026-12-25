@@ -1,0 +1,22 @@
+//~ question: Is a cell at an offset that may be misaligned one a store may not use?
+//~ spec: mach.model, corp.trait
+//~ rfc: 0090
+
+use foundation::bytes::Block;
+use foundation::marker::Copy;
+use foundation::mem::{layout_align, layout_size};
+use foundation::option::Option;
+use foundation::typed::{Loc, Mem, block_aligned, fits, fits_of};
+
+logic fn placed<T: Logical + Copy>(m: Mem, a: Loc, b: Block,
+    at: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), live: @(b.live === true),
+    inside: @(a.addr().off + layout_size<T>() <= b.size),
+    base: @(block_aligned(b.align, layout_align<T>())))
+    -> @(fits<T>(m, a))
+{
+    fits_of<T>(m, a, _) //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}
+
+//~ if-run: a store at offset 1 would write a `u32` across its alignment

@@ -82,4 +82,65 @@ def externTypeErrors (w : World) : Array (Nat × Nat) := Id.run do
       if !accepted then out := out.push (fi, (f.child n "Ident").getD n)
   return out
 
+/-! `env.birth`: only the module that declares a permission may say, in a
+trusted declaration, that one appears or changes. A declaration whose types
+have logical arguments is outside this reference, and with it the rule for
+the allocator a `Fresh` goes back to (`env.fresh`). -/
+
+/-- Whether code in file `here` could build an `a`: its module, or one
+around it, declares `a`, or it sees every field (`mod.vis`). -/
+private def seesFields (w : World) (a : Adt) (here : Nat) : Bool :=
+  let (decl, use) := (w.files[a.file]!, w.files[here]!)
+  let near := decl.pkg == use.pkg
+  let within := near && decl.src.dirs.isPrefixOf use.src.dirs
+  let sees (vis : Nat) := vis == 3 || within || (vis == 2 && near)
+  sees (visibility decl.src a.node) && a.fields.all (sees ·.vis)
+
+/-- Whether a `t` holds in place a type whose fields `here` does not see.
+`around` are the types it is in, so a type that holds itself ends. -/
+private partial def holdsSealed (w : World) (here : Nat) (exempt : List String)
+    (around : List Ty) (t : Ty) : Bool :=
+  let inside := holdsSealed w here exempt (t :: around)
+  match t with
+  | .tuple ts => ts.any inside
+  | .array e _ | .slice e => inside e
+  | .adt key args => match w.adts[key]? with
+    | none => false
+    | some a =>
+      if around.contains t || around.length > w.adts.size then false
+      else if hasClass w a.file a.node "Logical" ||
+        exempt.any (w.lang.get? · == some key) then false
+      else if !seesFields w a here then true
+      else
+        let held := a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)
+        held.any fun t => inside (t.subst args.toArray)
+  | _ => false
+
+/-- The nodes at which a trusted declaration without a body gives or
+changes a permission of another module (`P0290`). -/
+def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.run do
+  let f := w.files[s.file]!.src
+  if !f.has s.node "TrustedNote" || f.has s.node "Block" ||
+    (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
+  then return #[]
+  let roots := ["root.abort", "root.heap", "root.globals"]
+  let given := holdsSealed w s.file ("mem.fresh" :: "share" :: roots) []
+  let changed := holdsSealed w s.file ("share" :: roots) []
+  let name := (f.child s.node "Ident").getD s.node
+  let written := (f.child s.node "Ret").bind fun n =>
+    (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (isType <| f.kind ·)
+  let mut out := #[]
+  if given s.ret then out := out.push (written.getD name)
+  if let some (.mut, _) := s.receiver then
+    if (s.writtenReceiver.orElse fun _ => s.owner).any changed then out := out.push name
+  for p in s.params do
+    if p.mode == .mut && changed p.ty then out := out.push p.decl
+  for kind in ["Needs", "Gives"] do
+    for entry in ((f.child s.node kind).map f.nodes).getD #[] do
+      let some written := (f.nodes entry).find? (isType <| f.kind ·) | continue
+      let (mode, ty) := modeTy w sc written
+      if if kind == "Gives" then given ty else mode == .mut && changed ty then
+        out := out.push entry
+  return out
+
 end Reference.Types

@@ -1,0 +1,11 @@
+// Operations, in `foundation` (RFC 0085 `mod.foundation.basics`): those
+// `foundation`'s own code uses. `std::ops` re-exports them and declares the
+// rest.
+
+use foundation::logical::False;
+
+// Eliminating the supplied proof leaves no returning path (logic.unreachable).
+#[attr(Lang { item: "unreachable" })]
+pub fn unreachable(p: @False) -> ! {
+    match p {}
+}

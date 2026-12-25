@@ -1,0 +1,8 @@
+//~ question: Can a method of a primitive type be called through a trait that is private to another file?
+//~ spec: mod.vis, mod.method.outside
+
+// file: library/definitions.prvb
+trait Hidden { fn secret(&self) -> u32; }
+impl Hidden for u64 { fn secret(&self) -> u32 { 7 } }
+// file: library/client.prvb
+fn leak(n: u64) -> u32 { n.secret() } //~ error[P0204]: the method `secret` of `u64` is visible only in its file

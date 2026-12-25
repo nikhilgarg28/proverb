@@ -1,0 +1,3 @@
+logic fn flag(r: bool) -> Option<Nat> { Some(r) }
+
+fn main() -> i32 { 0i32 }

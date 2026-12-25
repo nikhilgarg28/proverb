@@ -1,0 +1,17 @@
+{
+  "question": "Can a closure inside a closure list what the outer one does not?",
+  "spec": [
+    "fn.capture.all"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn check(limit: u32) -> bool needs(&Abort) {\n    both([limit] |x| both([limit, x, &Abort] |y| { assert!(x < limit); true }))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no local of type `Abort` is in scope"
+  }
+}

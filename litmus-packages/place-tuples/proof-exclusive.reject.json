@@ -1,0 +1,17 @@
+{
+  "question": "Can a tuple of places passed by `&mut` carry a proof?",
+  "spec": [
+    "values.place.tuple.proofs"
+  ],
+  "rfc": "0136",
+  "issue": "issues/facts-about-borrowed-captures.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn clear(p: &mut (n: u32, i: u32, @(i < n))) {}\n\nfn apart(n: &mut u32, i: &mut u32) needs(h: @(i < n)) {\n    clear((&mut n, &mut i, h))\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a tuple of places passed by `&mut` cannot carry a proof"
+  }
+}

@@ -2,7 +2,8 @@
   "question": "On x86-64, do two uses of one piece of asm code share it as an ordinary function, and see only its contract?",
   "spec": [
     "asm.code",
-    "asm.block"
+    "asm.block",
+    "core.asm.block"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

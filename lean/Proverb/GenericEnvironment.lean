@@ -148,6 +148,7 @@ partial def evidence (p : Program) (s : Scope) (a : TraitApplication) : Except S
     -- bound or implementation may still discharge the goal.
     if let .ok b := normalized then
       if applicationEqual s b a then return .bound
+  if p.traits.any (fun d => d.name == a.name && d.typed) then return ← typedEvidence p s a
   let selected ← select p a
   let m := selected.substitution
   if !indexConstraints s.rewrites m then throw s!"{a.name}: logical indices do not agree"
@@ -165,6 +166,24 @@ partial def evidence (p : Program) (s : Scope) (a : TraitApplication) : Except S
         (← normalize p s (subst m.types m.indices y)) then
       throw s!"{selected.implementation.name}: an associated equality is not established"
   pure (.implementation selected)
+
+/-- `Typed` by the type's structure (`logic.typeid`): no logical indices, no
+function type and no trait value, and every type it is made of `Typed` in
+turn. A parameter has a key only by a bound, which was looked for already. -/
+partial def typedEvidence (p : Program) (s : Scope) (a : TraitApplication) : Except String Evidence := do
+  let indexed (n : String) := p.genericStructs.any (fun d => d.definition.name == n && !d.indices.isEmpty) ||
+    p.genericEnums.any (fun d => d.definition.name == n && !d.indices.isEmpty)
+  let parts ← match a.receiver with
+    | .int _ | .sint _ | .targetInt .. | .char | .float _ | .bool | .str | .unit => pure []
+    | .ptr t | .array t _ | .slice t => pure [t]
+    | .named n | .apply n _ [] =>
+      -- the logic's function type (the reference's name for it)
+      if indexed n || n == "source arrow" then throw s!"{a.name}: {n} has no type key"
+      pure (match a.receiver with | .apply _ ts _ => ts | _ => [])
+    | .param n => throw s!"{a.name}: {n} is not known to have a type key"
+    | _ => throw s!"{a.name}: the receiver has no type key"
+  for t in parts do discard <| evidence p s {name := a.name, receiver := t}
+  return .bound
 
 partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except String Classes := do
   let query := (t,s.toQueryContext)
@@ -375,6 +394,20 @@ private def associatedEvidenceProgram : Program := {
     name := "factory-bool",application := {name := "Factory",receiver := .bool}
     associated := [{name := "Out",value := .int 32}]},
     {name := "read-u32",application := {name := "Read",receiver := .int 32}}] }
+-- `Typed` follows the type's structure, and is never assumed of a parameter.
+private def typedProgram : Program := {
+  traits := [{name := "Typed",typed := true},
+    {name := "Corp",bounds := [{name := "Typed",receiver := .param "Self"}]}]
+  genericStructs := [{parameters := [{name := "T"}],definition := {name := "Box",fields := [("t",.param "T")]}},
+    {parameters := [],indices := ["a"],definition := {name := "At",fields := []}}] }
+private def typed (receiver : Ty) (bounds : List TraitApplication := []) : Bool :=
+  (evidence typedProgram {parameters := [{name := "T"}],bounds} {name := "Typed",receiver}).isOk
+#guard typed (.apply "Box" [.ptr .bool] [])
+#guard !typed (.apply "At" [] [.const "x"])
+#guard !typed (.apply "Box" [.apply "At" [] [.const "x"]] [])
+#guard !typed (.fnPtr [] .unit)
+#guard !typed (.apply "Box" [.param "T"] [])
+#guard typed (.apply "Box" [.param "T"] []) [{name := "Corp",receiver := .param "T"}]
 private def outputRead (receiver : Ty) : TraitApplication := {
   name := "Read",receiver := .assoc "Factory" receiver [] [] "Out" [] }
 #guard boundEvidence associatedEvidenceProgram

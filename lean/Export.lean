@@ -40,6 +40,8 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.InstanceLitmus
@@ -62,7 +64,7 @@ end Export
 
 /-- The prelude every exported program is checked against. -/
 def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
-  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters {env}))))
+  CoreSpec.Kernel.Lists.withLists (CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.Shares.withWitnesses (CoreSpec.Kernel.Shares.withCharters (CoreSpec.Kernel.Shares.withTypeIds {env})))))
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -119,6 +121,8 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
+        ++ CoreSpec.Kernel.ConstParamLitmus.programs base
+        ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
         ++ CoreSpec.Kernel.InstanceLitmus.programs base
       let programs := programs.map fun (name, P) =>

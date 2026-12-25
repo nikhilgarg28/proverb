@@ -1,8 +1,8 @@
 exit: 1
-error[P0321]: the call does not determine the lifetime its `needs` entry names
+error[P0321]: the call does not determine `k`, which an entry of its `needs` names
  --> app/main.prvb:4:5
   |
 4 |     touch();
   |     ^^^^^^^ here
-help: Write the lifetime as a generic argument to the call.
+help: Write it as a generic argument to the call, or pass the permission with `#`.
 

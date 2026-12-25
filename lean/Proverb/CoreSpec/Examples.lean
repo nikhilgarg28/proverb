@@ -55,7 +55,7 @@ def toy : Logic String LTy where
   count _ t := "len " ++ t
   lenOf
     | .lit n => toString n
-    | .param n | .word n _ => n
+    | .param n => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
@@ -63,12 +63,13 @@ def toy : Logic String LTy where
   variant _ v ts := v ++ "(" ++ ", ".intercalate ts ++ ")"
   tuple _ ts := "(" ++ ", ".intercalate ts ++ ")"
   array _ ts := "[" ++ ", ".intercalate ts ++ "]"
-  repeated _ t n := "[" ++ t ++ "; " ++ toString n ++ "]"
+  repeated _ t n := "[" ++ t ++ "; " ++ (match n with | .lit n => toString n | .param n => n) ++ "]"
+  constParam n := n
   isVariant _ t v := .prop (t ++ " is " ++ v)
   variantEq _ t v _ := .prop (t ++ " is " ++ v)
   falseProp := .prop "false"
   indexModel _ i := i
-  primValue _ _ _ _ := none
+  primValue _ _ _ _ _ := none
   defined A _ := A
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
@@ -181,8 +182,8 @@ example : FnChecks toy decls mainSig useOnce := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
-      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -469,8 +470,8 @@ example : FnChecks toy decls pairSig takeApart := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
-      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -592,8 +593,8 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply RValOk.call
     · apply Passes.intro
       · rfl
-      · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
-      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨True.intro, rfl, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.mutElem (v := "x'")

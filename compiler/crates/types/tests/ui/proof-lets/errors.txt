@@ -1,0 +1,27 @@
+error[P0232]: a match on a proof must produce a proof
+  --> app/main.prvb:23:5
+   |
+23 |     k
+   |     ^ this is a `Nat`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+error[P0232]: a match on a proof must produce a proof
+  --> app/main.prvb:28:5
+   |
+28 |     true
+   |     ^^^^ this is a `bool`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+warning[W0003]: `k` is never used
+  --> app/main.prvb:33:19
+   |
+33 |     let Above::Is(k) @ next = h;
+   |                   ^ unused name
+help: begin the name with `_`, or remove it
+   |
+33 |     let Above::Is(_k) @ next = h;
+

@@ -1,0 +1,9 @@
+//~ question: Does a proof about a logical constant see its value, and only its value?
+//~ spec: const.logical, logic.unfold.application
+//~ rfc: 0094
+
+const THREE: Nat = 3;
+
+fn main() {
+    let h = prove!(unfold!(THREE) === 4); //~ error[P0312]: no fact in scope proves what this needs
+}

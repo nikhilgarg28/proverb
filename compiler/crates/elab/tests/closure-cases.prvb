@@ -1,0 +1,25 @@
+//~ exit 42
+// Proofs by cases in a closure of a run-time function. What each case proves
+// speaks of `s[j]`, and so holds a proof that `j` is in range.
+fn small(s: &[u32], n: u32, q: bool) needs(all: @(forall |j: Nat| j < s.len() ==> s[j] < n)) {
+    let _call_in_each: @(forall |j: Nat| j < s.len() ==> s[j] < n) =
+        |j, b| if q {
+            all(j, b)
+        } else {
+            all(j, b)
+        };
+    let _found_in_each: @(forall |j: Nat| j < s.len() ==> s[j] < n + 1) =
+        |j, b| {
+            let _at = all(j, _);
+            let next: @(s[j] < n + 1) = if decide!(j === 0) {
+                _
+            } else {
+                _
+            };
+            next
+        };
+}
+
+fn main() -> u32 {
+    42
+}

@@ -4,14 +4,14 @@ use crate::{FileId, FileNames, ItemId, PackageId, Vis, World, codes};
 use proverb_syntax::{Diagnostic, Kind, Span};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Owner {
     Item(ItemId),
     Impl(FileId, u32),
     ForeignMethod(FileId, u32),
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SignatureUse {
     pub owner: Owner,
     pub target: ItemId,
@@ -20,7 +20,7 @@ pub(crate) struct SignatureUse {
     pub foreign: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Implementation {
     pub owner: Owner,
     pub local_inputs: Vec<ItemId>,

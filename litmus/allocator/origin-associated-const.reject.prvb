@@ -1,0 +1,19 @@
+//~ question: May a C declaration name its block's origin through an associated constant?
+//~ spec: env.fresh, mem.block
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Fresh};
+use std::mem::{INLINE, Ptr};
+
+struct Pool { len: usize }
+
+impl Pool { const OWN: AllocId = INLINE; }
+
+const MINE: AllocId = Pool::OWN;
+
+use "pool.h" {
+    trusted "takes back a block"
+    fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>); //~ error[P0290]: a stack block never goes back to C
+}
+
+fn main() {}

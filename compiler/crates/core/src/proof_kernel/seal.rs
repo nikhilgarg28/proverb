@@ -262,7 +262,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
     }
     let mut output = vec![Definition {
         name: bundle_name.clone(),
-        r#type: bundle_type(fields, &mut vec![]),
+        r#type: bundle_type(fields, &mut vec![]).into(),
         value: bundle_value(fields, &mut vec![]).into(),
         opaque_body: true,
     }];
@@ -284,7 +284,7 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
             let tail_name = format!("{bundle_name} tail {}", i + 1);
             output.push(Definition {
                 name: tail_name.clone(),
-                r#type: bundle_type(&fields[i + 1..], &mut vec![]),
+                r#type: bundle_type(&fields[i + 1..], &mut vec![]).into(),
                 value: apps("PSigma.snd", levels, args).into(),
                 opaque_body: false,
             });

@@ -1,0 +1,55 @@
+//~ exit 42
+// Loans from an arena by hand: one from the first page, one that needs a
+// new page, and one aligned to more than either loan before it. They come
+// back in another order (`mem.alloc.arena`).
+use foundation::logical;
+use foundation::mem::{is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Global, Issuer, System};
+use std::arena::{Arena, ArenaKey};
+use std::heap::Receipt;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+
+fn three_loans<k: ArenaKey>(arena: &mut Arena<k>) needs(&Heap, &Abort) {
+    let four: @(is_pow2(4)) = pow2_is_pow2(2);
+    let many: @(is_pow2(64)) = pow2_is_pow2(6);
+    match arena.alloc(8, 4) {
+        None => abort(),
+        Some((_a, _n, small, _h)) => match arena.alloc(1000, 4) {
+            None => abort(),
+            Some((_b, _m, large, _i)) => match arena.alloc(100, 64) {
+                None => abort(),
+                Some((_c, _l, aligned, _j)) => {
+                    arena.free(large);
+                    arena.free(small);
+                    arena.free(aligned);
+                },
+            },
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = System {};
+    let power: @(is_pow2(16)) = pow2_is_pow2(4);
+    match system.alloc(64, 16) {
+        None => 1,
+        Some((a, n, block, _facts)) => {
+            // the arena gives its first page back to where it came from
+            let issuer: Issuer = Receipt::issuer(snap!(block.ticket));
+            let from: @(issuer === System::id()) = _;
+            let (k, arena) = Arena::start_in(block, 64, 16, Global {});
+            let kept: @(k.source === issuer) = _;
+            let back: @(k.source === System::id()) = logical::trans(kept, from);
+            let mut arena = arena;
+            three_loans(&mut arena);
+            if !arena.is_unused() {
+                abort()
+            }
+            let (first, _global) = arena.finish_in<a, n>();
+            let whole: @(first.ticket.issuer() === System::id()) = logical::trans(_, back);
+            system.free(first);
+            42
+        },
+    }
+}

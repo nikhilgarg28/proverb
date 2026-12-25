@@ -1,0 +1,18 @@
+error[P0288]: finding the implementation that gives `Wrap<Loop>: Show` goes on too long
+  --> app/main.prvb:15:34
+   |
+15 | fn body(w: &Wrap<Loop>) -> u32 { w.show() }
+   |                                  ^^^^^^^^ needed here
+   |
+   = the search goes through implementations that require a trait of an associated type, and it needs too many of them, or meets a type too large
+help: change an associated type that leads back to the type it belongs to, or implement the trait for one of the types without that requirement
+
+error[P0288]: finding the implementation that gives `Wrap<Other>: Show` goes on too long
+  --> app/main.prvb:19:1
+   |
+19 | impl Sub for Wrap<Other> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ needed here
+   |
+   = the search goes through implementations that require a trait of an associated type, and it needs too many of them, or meets a type too large
+help: change an associated type that leads back to the type it belongs to, or implement the trait for one of the types without that requirement
+

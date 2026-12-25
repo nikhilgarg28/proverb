@@ -78,7 +78,7 @@ impl Big for u64 {
     witness := Bool.true;
 }
 
-fn relay<; N: Nat>(o: GOpt<[u32; N]>) -> (result: val GOpt<[u32; N]>) {
+fn relay<const N: usize>(o: GOpt<[u32; N]>) -> (result: val GOpt<[u32; N]>) {
     return (move o)
 }
 
@@ -326,7 +326,7 @@ fn main() -> (result: val u32) {
     var xo: GOpt<[u32; 2]>;
     xo := GOpt<[u32; 2]>::Some(copy xa);
     var xp: GOpt<[u32; 2]>;
-    xp := relay<; 2>(move xo);
+    xp := relay<2>(move xo);
     var xb: [u32; 2];
     xb := get_or<[u32; 2]>(move xp, copy xa);
     var x: u32;
@@ -336,7 +336,7 @@ fn main() -> (result: val u32) {
     var yo: GOpt<[u32; 3]>;
     yo := GOpt<[u32; 3]>::Some(copy ya);
     var yp: GOpt<[u32; 3]>;
-    yp := relay<; 3>(move yo);
+    yp := relay<3>(move yo);
     var yb: [u32; 3];
     yb := get_or<[u32; 3]>(move yp, copy ya);
     var y: u32;

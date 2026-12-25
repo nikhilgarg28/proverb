@@ -1,0 +1,9 @@
+//~ question: Is a logical constant's initializer logical code, so that it may not call a runtime fn?
+//~ spec: const.logical.expr
+//~ rfc: 0094
+
+fn same(n: Nat) -> Nat { n }
+
+const N: Nat = same(3); //~ error[P0230]: logical code cannot call a runtime function
+
+fn main() {}

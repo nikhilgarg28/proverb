@@ -1,0 +1,88 @@
+//~ exit 42
+// An index written as a term, `{home()}`, names the same
+// index each time (`types.param.index`): in a type's own arguments, in a
+// call's, in a type written in a body, and where a call looks for the
+// permission it needs.
+use foundation::corp::AllocId;
+use foundation::logical::Nat;
+use foundation::perm::Fungible;
+
+logic fn home() -> AllocId {
+    AllocId::named(7)
+}
+
+logic fn away() -> AllocId {
+    AllocId::named(8)
+}
+
+// A claim to `n` bytes that go back to `from`.
+#[derive(Phantom, !Discard)]
+struct Claim<n: Nat, al: Nat, from: AllocId> {}
+
+impl<n: Nat, al: Nat, from: AllocId> Fungible for Claim<n, al, from> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+struct Sized<n: Nat> {
+    x: u32,
+}
+
+impl<n: Nat> Sized<n> {
+    fn found<al: Nat, from: AllocId>() -> (r: u32, f: Claim<n, al, from>)
+        needs(f: Claim<n, al, from>)
+    {
+        (20, f)
+    }
+}
+
+fn given<n: Nat, from: AllocId>(f: Claim<n, 16, from>) -> (r: u32, f: Claim<n, 16, from>) {
+    (22, f)
+}
+
+fn give_back(
+    f: Claim<
+        64,
+        16,
+        {
+            home()
+        },
+    >,
+) {
+    let Claim {} = f;
+}
+
+fn main() -> u32 {
+    let claim: Claim<
+        64,
+        16,
+        {
+            home()
+        },
+    > = Claim {};
+    let named: Claim<
+        64,
+        16,
+        {
+            home()
+        },
+    > = claim;
+    let moved = named;
+    let (x, claim) =
+        Sized<64>::found<
+            16,
+            {
+                home()
+            },
+        >();
+    let (y, claim) =
+        given<
+            64,
+            {
+                home()
+            },
+        >(claim);
+    give_back(claim);
+    x.wrapping_add(y)
+}

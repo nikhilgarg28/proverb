@@ -1,0 +1,13 @@
+//~ question: Does `#[decidable]` decide a fn that recurses on a measure?
+//~ spec: logic.decide.fn
+
+#[decidable]
+#[decreases(n)]
+logic fn even(n: Nat) -> Prop { if decide!(n < 2) { n === 0 } else { even(n - 2) } }
+
+logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } }
+
+logic fn holds(n: Nat, h: @(decide!(even(n)) === true)) -> @(even(n)) { _ }
+logic fn fails(n: Nat, h: @(decide!(even(n)) === false)) -> @(!even(n)) { _ }
+
+fn main() {}

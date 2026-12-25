@@ -1,0 +1,41 @@
+//~ exit 7
+// The bound of a struct's or an enum's type parameter fixes an associated
+// type. Its arguments meet the bound, whether they are known types or the
+// parameters of the function that builds the value.
+struct Held<J: Iterator<Item = u32>> {
+    source: J,
+    count: u32,
+}
+
+struct Empty<J: Iterator> {}
+
+enum Maybe<J: Iterator<Item = u32>> {
+    Source(J),
+    Missing(u32),
+}
+
+fn held<I: Iterator<Item = u32>>(it: I) -> u32 {
+    let h: Held<I> = Held { source: it, count: 1 };
+    h.count
+}
+
+fn chosen<I: Iterator<Item = u32>>(it: I) -> u32 {
+    let _known: Maybe<I> = Maybe::Source(it);
+    let m: Maybe<I> = Maybe::Missing(2);
+    match m {
+        Maybe::Source(_) => 0,
+        Maybe::Missing(n) => n,
+    }
+}
+
+fn main() -> u32 {
+    let _empty: Empty<std::range::Range<u32>> = Empty {};
+    let h: Held<std::range::Range<u32>> = Held { source: 0u32..4u32, count: 4 };
+    let a = held(0u32..4u32);
+    let b = chosen(0u32..4u32);
+    if a == 1 && b == 2 && h.count == 4 {
+        7
+    } else {
+        0
+    }
+}

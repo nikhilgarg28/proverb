@@ -41,6 +41,34 @@ impl Constraints {
         graph
     }
 
+    pub(crate) fn demand(&mut self, cx: &Cx<'_>, name: &str) -> bool {
+        self.discover(name, |n| requirement(cx, n))
+    }
+
+    // Before each query the existing graph is closed under outgoing
+    // edges. Newly interned names form a queue, including cycles only
+    // once. An edge to the old graph can import a forced answer but
+    // cannot change one: no old node has an edge into this suffix.
+    fn discover(&mut self, name: &str, mut read: impl FnMut(&str) -> Option<Requirement>) -> bool {
+        if let Some(&id) = self.ids.get(name) {
+            return self.nodes[id].forced;
+        }
+        let root = self.id(name);
+        let mut next = root;
+        let mut work = vec![];
+        while next < self.nodes.len() {
+            let name = self.nodes[next].name.clone();
+            self.set(&name, read(&name));
+            let node = &self.nodes[next];
+            if node.concrete || node.callees.iter().any(|&j| self.nodes[j].forced) {
+                work.push(next);
+            }
+            next += 1;
+        }
+        self.propagate(work);
+        self.nodes[root].forced
+    }
+
     fn id(&mut self, name: &str) -> usize {
         if let Some(&i) = self.ids.get(name) {
             return i;
@@ -199,6 +227,44 @@ mod tests {
                 delta & (1 << i) != 0,
                 "{old:?} -> {new:?}, {name}"
             );
+        }
+    }
+
+    #[test]
+    fn every_three_function_graph_matches_demand_in_every_order() {
+        for code in 0..729 {
+            let rows = [(code % 9) as u8, (code / 9 % 9) as u8, (code / 81) as u8];
+            let expected = solve(rows);
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let mut graph = Constraints::default();
+                let mut visited = 0u8;
+                let mut reachable = 0u8;
+                for i in order {
+                    reachable |= 1 << i;
+                    for _ in 0..3 {
+                        for (j, row) in rows.iter().enumerate() {
+                            if reachable & (1 << j) != 0 {
+                                reachable |= if *row == 8 { 0 } else { *row };
+                            }
+                        }
+                    }
+                    let got = graph.discover(NAMES[i], |name| {
+                        let j = NAMES.iter().position(|&n| n == name).unwrap();
+                        assert_eq!(visited & (1 << j), 0);
+                        visited |= 1 << j;
+                        decode(rows[j])
+                    });
+                    assert_eq!(got, expected & (1 << i) != 0, "{rows:?} {order:?}");
+                    assert_eq!(visited, reachable);
+                }
+            }
         }
     }
 

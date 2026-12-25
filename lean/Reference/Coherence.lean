@@ -51,11 +51,8 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t (some size) => do
-    let len : Pattern := match size with
-      | .lit n => .node s!"length:{n}" []
-      | .param i => .variable i
-    return .node "array" [← headPattern w t, len]
+  | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
+  | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
@@ -67,9 +64,10 @@ partial def headPattern (w : World) : Ty → Option Pattern
       let mut out := []
       for (g,t) in adt.generics.toList.zip args do
         if g.kind == .logical then continue
-        if g.kind == .const then return ← none
         out := out ++ [← headPattern w t]
       return .node k out
+  | .proof => some (.node "@" [])
+  | .arrow a b => do return .node "arrow" [← headPattern w a, ← headPattern w b]
   | t => do return .node "structural-model" [← headPattern w (← structuralSource w t)]
 
 partial def rigidReceiver : Pattern → Pattern
@@ -131,7 +129,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
-            if g.kind == .const then return ← none
+            if g.kind matches .const | .other then return ← none
             parts := parts ++ [← headPattern w (readTy w sc a)]
           return parts
       match found with
@@ -147,6 +145,48 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
     if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
+
+/-- The const arguments a type gives to structs and enums. -/
+partial def constArguments (w : World) : Ty → List Ty
+  | .adt k ts =>
+    let gs := ((w.adts[k]?).map (·.generics)).getD #[]
+    ts.zipIdx.flatMap fun (t, i) =>
+      if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
+  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
+  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .arrow a b => constArguments w a ++ constArguments w b
+  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | _ => []
+
+/-- `gen.impl.const`: in the head of an implementation each const argument
+of a struct or enum is a const parameter, written once (`P0295`), as (file,
+the type that holds a wrong one). -/
+def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  for fi in [:w.files.size] do
+    let tf := w.files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      if f.kind n != "ImplItem" || w.completions.contains (fi,n) then continue
+      let sc : TyScope := { file := fi, generics := genericsOf w fi n, selfTy := none }
+      let heads := (f.nodes n).filter (fun c => isType (f.kind c))
+      let mut seen : List Ty := []
+      for (head, i) in heads.toList.zipIdx.reverse do
+        -- the implemented trait is no type: its arguments are
+        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
+        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
+          match a with
+          -- the first wrong one of each type is reported
+          | .number _ =>
+            out := out.push (fi, head)
+            break
+          | .param _ =>
+            if seen.contains a then
+              out := out.push (fi, head)
+              break
+            seen := a :: seen
+          | _ => pure ()
+  return out
 
 /-- The parameter a written argument names when it is a lone parameter:
 the token that declares it. -/

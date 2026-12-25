@@ -55,12 +55,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn relay<; N: Nat>(x: Wrap<[bool; N]>) -> (result: val Wrap<[bool; N]>) {
+fn relay<const N: usize>(x: Wrap<[bool; N]>) -> (result: val Wrap<[bool; N]>) {
     return (move x)
 }
 
-fn main<; N: Nat, M: Nat>(o: Wrap<[bool; 2]>) -> (result: val Wrap<[bool; 2]>) {
+fn main<const N: usize, const M: usize>(o: Wrap<[bool; 2]>) -> (result: val Wrap<[bool; 2]>) {
     var r: Wrap<[bool; 2]>;
-    r := relay<; 3>(move o);
+    r := relay<3>(move o);
     return (move r)
 }

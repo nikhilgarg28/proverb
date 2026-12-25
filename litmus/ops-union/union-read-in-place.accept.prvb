@@ -1,0 +1,15 @@
+//~ question: Does a match on a union by reference tell what the union holds?
+//~ spec: ops.union, core.asm.select
+//~ rfc: 0140
+
+union Slot { Empty, Full(u32) }
+
+fn read(s: &Slot) -> (v: u32)
+    needs(@(matches!(s, Slot::Full(_))))
+    gives(@(s === Slot::Full(v)))
+{
+    match s {
+        Slot::Full(v) => v,
+        Slot::Empty => unreachable(_),
+    }
+}

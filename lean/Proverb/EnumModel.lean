@@ -75,26 +75,6 @@ def cases : List (List Term) → Term → Nat → List Term → Term → Except 
 termination_by vs => vs.length
 decreasing_by simp [List.length_map]
 
-/-- A snapshot shape with its kernel types: each node's type, and a
-record's fields and marker or an enum's variants. -/
-inductive Lowered where
-  /-- A scalar, with the model function of its type when that is a type
-  variable (`a::model_of`), and the shape of its elements when it is an
-  array's or a slice's snapshot. -/
-  | scalar (ty : Term) (modelOf : Option Term) (elem : Option Lowered)
-  | record (ty : Term) (fields : List Lowered) (tail : Term)
-  | enum (ty : Term) (variants : List (List Lowered))
-  deriving Inhabited
-
-def Lowered.ty : Lowered → Term
-  | .scalar t _ _ | .record t _ _ | .enum t _ => t
-
-/-- The same shape under `n` more binders. -/
-partial def Lowered.shift (n : Nat) : Lowered → Lowered
-  | .scalar t f e => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n)) (e.map (·.shift n))
-  | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
-  | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
-
 /-- The head of an application and its arguments. -/
 def spine (t : Term) : Term × List Term :=
   let rec go : Term → List Term → Term × List Term
@@ -138,60 +118,38 @@ def ctorsAt (inds : List ProofKernel.Inductive) (r : Term) :
     pure (k.name, fieldsOf ty)
   return (ctors, args)
 
-/-- The model of `v`, a snapshot of shape `x`, at the type `r`
-(`KTm.model`): an integer snapshot's value, any other scalar itself, and
-a struct or enum value the constructor of `r` for its variant applied to
-`r`'s arguments and the fields' models. -/
-partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term → Term → Except String Term
-  -- a value of a type variable `a` at `a`'s model type is `a::model_of`
-  -- of it
-  | .scalar ty (some f) _, v, r =>
-    if r != ty then pure (.app f v) else pure v
-  | .scalar ty none elem, v, r => match spine ty, elem, spine r with
-    -- an integer's value, or an array's or a slice's list where each
-    -- element is its own model
-    | (.constant "PSigma" [1, 0], [a, b]), _, _ =>
-      if a == r then pure (apps (.constant "PSigma.fst" [1, 0]) [a, b, v]) else
-      match spine a, elem, spine r with
-      -- an array's or a slice's list of its elements' models
-      -- (`types.logical.model.structural`): each element mapped to its
-      -- model by the list's recursor
-      | (.constant "List" [], [E]), some x, (.constant "List" [], [M]) => do
-        let g ← modelTerm inds (x.shift 3) (.bound 2) (RuntimeModel.shift 3 M)
-        let list := .app (.constant "List" []) E
-        pure (apps (.constant "List.rec" [1])
-          [E, .lam list (.app (.constant "List" []) (RuntimeModel.shift 1 M)),
-           .app (.constant "List.Nil" []) M,
-           .lam E (.lam (RuntimeModel.shift 1 list) (.lam (.app (.constant "List" []) (RuntimeModel.shift 2 M))
-             (apps (.constant "List.Cons" []) [RuntimeModel.shift 3 M, g, .bound 0]))),
-           apps (.constant "PSigma.fst" [1, 0]) [a, b, v]])
-      | _, _, _ => pure v
-    | _, _, _ => pure v
-  | .record _ fields tail, v, r => do
-    let (ctors, args) ← ctorsAt inds r
-    let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
-    unless rs.length == fields.length do throw s!"the model {ctor} has a different number of fields"
-    let types := fields.map (·.ty)
-    let mut parts := args
-    for ((f, r), i) in (fields.zip rs).zipIdx do
-      parts := parts ++ [← modelTerm inds f (← RuntimeModel.project types tail v i) r]
-    return apps (.constant ctor []) parts
-  | .enum ty variants, v, r => do
-    let (ctors, args) ← ctorsAt inds r
-    unless ctors.length == variants.length do
-      throw "the model of an enum at a type with other constructors"
-    let mut arms := []
-    for ((ctor, rs), fields) in ctors.zip variants do
-      unless rs.length == fields.length do throw s!"the model {ctor} has a different number of fields"
-      -- `fun c0 .. cn => ctor args (model c0) .. (model cn)`
-      let n := fields.length
-      let mut parts := args.map (RuntimeModel.shift n)
-      for ((f, r), j) in (fields.zip rs).zipIdx do
-        parts := parts ++ [← modelTerm inds (f.shift n) (.bound (n - 1 - j)) (RuntimeModel.shift n r)]
-      let mut arm := apps (.constant ctor []) parts
-      for (f, j) in fields.zipIdx.reverse do
-        arm := .lam (RuntimeModel.shift j f.ty) arm
-      arms := arms ++ [arm]
-    cases (variants.map (·.map (·.ty))) (.lam ty (RuntimeModel.shift 1 r)) 1 arms v
+/-- `t` under one binder less, when it does not mention that binder. -/
+private def dropBinder (t : Term) : Option Term :=
+  let rec go (depth : Nat) : Term → Option Term
+    | .bound i => if i < depth then some (.bound i) else if i == depth then none else some (.bound (i - 1))
+    | .app f a => return .app (← go depth f) (← go depth a)
+    | .lam d b => return .lam (← go depth d) (← go (depth + 1) b)
+    | .pi d b => return .pi (← go depth d) (← go (depth + 1) b)
+    | .letE d v b => return .letE (← go depth d) (← go depth v) (← go (depth + 1) b)
+    | t => some t
+  go 0 t
+
+/-- A marker type (`RuntimeModel.marker`): functions ending in `PUnit`. -/
+private def isMarker : Term → Bool
+  | .pi _ b => isMarker b
+  | .constant "PUnit" [1] => true
+  | _ => false
+
+/-- The one value of a marker type. -/
+def markerValue : Term → Except String Term
+  | .pi d b => return .lam d (← markerValue b)
+  | .constant "PUnit" [1] => pure (.constant "PUnit.unit" [1])
+  | _ => throw "a marker that is not a marker type"
+
+/-- The components of `r` where it is the type of a tuple's models, pairs
+ending in the tuple's marker (`RuntimeModel.productType`), when no
+component's type depends on those before it; and the marker. -/
+partial def tupleParts (r : Term) : Option (List Term × Term) :=
+  let rec go (acc : List Term) (t : Term) : Option (List Term × Term) :=
+    match spine t with
+    | (.constant "PSigma" [1, 1], [a, .lam _ b]) => do
+      go (acc ++ [a]) (← dropBinder b)
+    | _ => if !acc.isEmpty && isMarker t then some (acc, t) else none
+  go [] r
 
 end Proverb.EnumModel

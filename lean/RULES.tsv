@@ -22,6 +22,7 @@ perm.charter	proved	Ledger.lean Charter
 perm.invariant	proved	Ledger.lean step_inv
 perm.rules	proved	Ledger.lean step_inv, validate
 perm.rules.validate-two	proved	Ledger.lean validate_two
+perm.rules.validate-two.borrowed	proved	Ledger.lean one_or_two, validate_two_borrowed
 ops.split	modelled	Check.lean evalR (division)
 ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt
@@ -38,3 +39,4 @@ core.ctx.initialized	modelled	Check.lean pack and operands (represented active f
 mem.cell.identity	modelled	Identity.lean Pointer.slot (ghost fragment; not full memory refinement)
 mem.cell.origin	modelled	Identity.lean Charter.WorldStep, no_reuse (ghost fragment)
 types.zero-size	modelled	Litmus.stateTests, runtime IR/C tests (represented types only)
+asm.label.facts	modelled	AsmLabel.lean sound, spec_region (facts and changes; not which places are initialized or lent)

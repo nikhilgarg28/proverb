@@ -1,0 +1,15 @@
+//~ question: Can a synthetic empty allocation be given back to the allocator it names?
+//~ spec: heap.bytes
+//~ rfc: 0090
+
+use std::alloc::{Allocator, Raw, System, is_pow2};
+use std::heap::nothing;
+
+fn fake(sys: &mut System, align: usize) needs(@(is_pow2(align))) {
+    let (a, ptr, bytes, ticket) = nothing(align);
+    sys.free(Raw { ptr, at: _, bytes, ticket, paired: _ }) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the C allocator would receive a pointer it never issued

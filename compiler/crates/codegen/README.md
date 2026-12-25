@@ -25,8 +25,8 @@ signature types precede their container; nominal aggregate references may point
 forward. Integer constants retain their signedness, width and checked range.
 Static initializers are closed scalar constants (or arrays of them), and direct
 static writes and mutable arguments are rejected. Array/range shapes and indirect
-call signatures are checked. The current runtime length representation is u32;
-arrays longer than that representation are unsupported. The verifier checks
+call signatures are checked. Lengths are a `usize`, so a target with 32-bit
+pointers rejects longer arrays. The verifier checks
 initializer lengths before expanding any element checks. A verified local
 patch preserves unchanged initializers only when function signatures match,
 since a table may hold any function address. By-value aggregate cycles

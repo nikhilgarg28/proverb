@@ -32,6 +32,8 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
     for (i, f) in sigs.fns.iter().enumerate() {
+        // The shared prefix has already paired its declarations. Writing
+        // those pairs again would copy all its frozen signatures.
         if !sigs.done(f.file)
             && let Some(&spec) = world.completions.get(&(f.file, f.node))
         {
@@ -178,12 +180,16 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
 /// `mod.spec.fields`), once the signatures are complete: the defaults of
 /// generic parameters are lowered by then.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
-    if reader.unrecorded().world.spec_blocks.is_empty() {
+    // the prefix compared its own copies, and no spec has its implementation
+    // in another crate
+    let blocks = &reader.unrecorded().world.spec_blocks;
+    if blocks.keys().all(|&f| sigs.done(f)) {
         return;
     }
     let mut diags = Vec::new();
     for (i, f) in sigs.fns.iter().enumerate() {
         if let Some(spec) = f.restates
+            && !sigs.done(f.file)
             && let Some(d) = Compare::new(reader, sigs, spec, FnId(i as u32)).run()
         {
             diags.push((f.file, d));
@@ -292,12 +298,8 @@ fn incomplete_declarations(
                 continue;
             };
             if !matches!(
-                crate::items::std_name(reader.def(item.file, name.index())),
-                Some((
-                    "size_of" | "align_of",
-                    proverb_resolve::names::Standing::Function,
-                    _
-                ))
+                reader.def(item.file, name.index()),
+                Some(Def::Item(id)) if crate::check::is_layout_fn(world, id)
             ) {
                 continue;
             }

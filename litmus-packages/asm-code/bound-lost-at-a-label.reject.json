@@ -2,7 +2,8 @@
   "question": "On x86-64, is a bound on a register forgotten after a label where a round changes it and the label does not ask for it?",
   "spec": [
     "asm.reg.facts",
-    "asm.label.facts"
+    "asm.label.facts",
+    "core.asm.labels"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

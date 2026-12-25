@@ -91,6 +91,60 @@ impl AdmissionOrder {
     }
 }
 
+/// What is admitted at once: the names it admits and those it uses.
+pub(super) struct Item<'a> {
+    pub(super) names: Vec<&'a str>,
+    pub(super) uses: BTreeSet<&'a str>,
+}
+
+impl<'a> Item<'a> {
+    /// An item does not wait for its own names.
+    pub fn new(names: impl IntoIterator<Item = &'a str>, mut uses: BTreeSet<&'a str>) -> Self {
+        let names = Vec::from_iter(names);
+        names.iter().for_each(|name| {
+            uses.remove(name);
+        });
+        Item { names, uses }
+    }
+}
+
+/// An item in admission order.
+pub(super) struct Step {
+    pub item: usize,
+    /// How many steps come before every name of this batch the item uses
+    /// is admitted. An item that breaks a cycle waits for its own turn.
+    pub after: usize,
+}
+
+/// The order in which [`AdmissionOrder`] gives out `items` when all of
+/// them are admitted.
+pub(super) fn steps(items: &[Item<'_>], fallback: usize) -> Vec<Step> {
+    let names = || items.iter().flat_map(|item| item.names.iter().copied());
+    let mut order = AdmissionOrder::new(names(), fallback);
+    for item in items {
+        order.push(item.uses.clone());
+    }
+    // the step that admits each name, once it has come
+    let mut admitted: BTreeMap<&str, Option<usize>> = names().map(|name| (name, None)).collect();
+    let mut steps = Vec::with_capacity(items.len());
+    while let Some(item) = order.next() {
+        let turn = steps.len();
+        let Item { names, uses } = &items[item];
+        let after = uses
+            .iter()
+            .filter_map(|used| admitted.get(used))
+            .map(|step| step.map_or(turn, |step| step + 1))
+            .max()
+            .unwrap_or(0);
+        for name in names {
+            admitted.get_mut(name).unwrap().get_or_insert(turn);
+            order.resolve(name);
+        }
+        steps.push(Step { item, after });
+    }
+    steps
+}
+
 /// Trait interfaces observe complete rounds in source order. If a cycle
 /// stalls the pass, try all remaining declarations once in source order.
 /// As in the source scan, a ready declaration retires its entire name.
@@ -217,6 +271,50 @@ mod tests {
             }
             assert_eq!(actual, expected, "graph {edges:016b}");
         }
+    }
+
+    /// Every item a step's `after` lets start has all it uses admitted,
+    /// and could not have started a step sooner.
+    #[test]
+    fn a_step_may_start_once_all_it_uses_is_admitted() {
+        let names = ["a", "b", "c", "d"];
+        for edges in 0..=u16::MAX {
+            let uses = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let items: Vec<_> = (0..4)
+                .map(|i| {
+                    let used = (0..4).filter(|&j| uses(i, j));
+                    Item::new([names[i]], used.map(|j| names[j]).collect())
+                })
+                .collect();
+            let steps = steps(&items, 0);
+            let mut order = AdmissionOrder::new(names.into_iter(), 0);
+            items.iter().for_each(|item| order.push(item.uses.clone()));
+            let turn = |i| steps.iter().position(|s| s.item == i).unwrap();
+            for (at, step) in steps.iter().enumerate() {
+                assert_eq!(order.next(), Some(step.item), "graph {edges:016b}");
+                order.resolve(names[step.item]);
+                let last = (0..4)
+                    .filter(|&j| j != step.item && uses(step.item, j))
+                    .map(|j| turn(j) + 1)
+                    .max()
+                    .unwrap_or(0);
+                // in a cycle, an item waits for its own turn at the latest
+                assert_eq!(step.after, last.min(at), "graph {edges:016b}");
+            }
+        }
+    }
+
+    /// A user of any of an item's names starts right after that item.
+    #[test]
+    fn an_item_admits_all_its_names_at_once() {
+        let items = [
+            Item::new(["user"], BTreeSet::from(["P.Arm", "lemma"])),
+            Item::new(["lemma"], BTreeSet::new()),
+            Item::new(["P", "P.Arm"], BTreeSet::from(["P", "P.Arm", "lemma"])),
+            Item::new(["last"], BTreeSet::new()),
+        ];
+        let steps: Vec<_> = steps(&items, 0).iter().map(|s| (s.item, s.after)).collect();
+        assert_eq!(steps, [(1, 0), (2, 1), (0, 2), (3, 0)]);
     }
 
     #[test]

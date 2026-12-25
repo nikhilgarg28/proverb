@@ -1,0 +1,22 @@
+//~ question: Does `unfold!` give the equation of a `bool` fn that calls itself on the right of `&&`?
+//~ spec: logic.unfold.application
+
+#[decreases(n)]
+logic fn small(n: Nat) -> bool {
+    if decide!(n < 1) { true } else { decide!(n <= 9 && small(n - 1) === true) }
+}
+
+// the left side proves that the measure is smaller
+#[decreases(n)]
+logic fn none(n: Nat) -> bool { decide!(0 < n && none(n - 1) === true) }
+
+#[decreases(n)]
+logic fn both(n: Nat) -> bool {
+    if decide!(n < 1) { true } else { decide!(both(n - 1) === true && both(n / 2) === true) }
+}
+
+logic fn opens_small(n: Nat) -> @(small(n) === unfold!(small(n))) { _ }
+logic fn opens_none(n: Nat) -> @(none(n) === unfold!(none(n))) { _ }
+logic fn opens_both(n: Nat) -> @(both(n) === unfold!(both(n))) { _ }
+
+fn main() {}

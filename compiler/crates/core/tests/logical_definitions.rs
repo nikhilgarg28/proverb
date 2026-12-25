@@ -15,7 +15,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
     let mut extended = env
         .with_definition(Definition {
             name: "law".into(),
-            r#type: c("True"),
+            r#type: c("True").into(),
             value: c("True.intro").into(),
             opaque_body: true,
         })
@@ -29,7 +29,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
         extended
             .with_definition(Definition {
                 name: "bad".into(),
-                r#type: c("False"),
+                r#type: c("False").into(),
                 value: c("law").into(),
                 opaque_body: true,
             })
@@ -44,7 +44,7 @@ fn extending_an_environment_preserves_the_original_certificate_snapshot() {
 fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
     let definition = Definition {
         name: "law".into(),
-        r#type: c("True"),
+        r#type: c("True").into(),
         value: c("True.intro").into(),
         opaque_body: false,
     };
@@ -54,7 +54,7 @@ fn extending_cannot_replace_a_definition_or_assume_the_new_one() {
     assert!(
         env.with_definition(Definition {
             name: "law".into(),
-            r#type: c("False"),
+            r#type: c("False").into(),
             value: c("law").into(),
             opaque_body: false,
         })
@@ -80,7 +80,8 @@ fn source_comparison_preserves_names_without_changing_kernel_conversion() {
         r#type: Term::Pi {
             domain: Box::new(c("Nat")),
             body: Box::new(c("Nat")),
-        },
+        }
+        .into(),
         value: Term::Lam {
             domain: Box::new(c("Nat")),
             body: Box::new(Term::Bound { index: 0 }),
@@ -194,7 +195,7 @@ fn explicit_unfolding_reads_a_checked_body_on_first_use_and_respects_opacity() {
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
         let definition = Definition {
             name: "predicate".into(),
-            r#type: Term::Sort { level: 0 },
+            r#type: Term::Sort { level: 0 }.into(),
             value: c("True").into(),
             opaque_body,
         };
@@ -228,13 +229,13 @@ fn explicit_unfolding_preserves_argument_order_and_stops_at_the_next_definition(
     let mut env = CheckedLogicEnv::new(vec![
         Definition {
             name: "zero".into(),
-            r#type: c("Nat"),
+            r#type: c("Nat").into(),
             value: Term::Nat { value: "0".into() }.into(),
             opaque_body: false,
         },
         Definition {
             name: "first".into(),
-            r#type: pi(pi(c("Nat"))),
+            r#type: pi(pi(c("Nat"))).into(),
             value: lam(lam(Term::Bound { index: 1 })).into(),
             opaque_body: false,
         },

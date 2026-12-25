@@ -70,6 +70,10 @@ pub fn read(text: &str) -> Result<Chapter13> {
         target.pointer_width = proverb_target::PointerWidth::from_bits(width)
             .ok_or_else(|| invalid("invalid pointer width"))?;
     }
+    if input.target.is_some() && target.scalar_align != input.program.scalar_align {
+        return Err(invalid("target and Core scalar alignments disagree"));
+    }
+    target.scalar_align = input.program.scalar_align;
     let prefix = library
         .as_ref()
         .map_or_else(|| c::prelude(), |l| &l.program);

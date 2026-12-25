@@ -1,0 +1,17 @@
+//~ question: May a logical constant be a logical type argument, the same argument wherever it is named?
+//~ spec: const.logical.index, types.param.index
+//~ rfc: 0094
+
+#[derive(Logical)]
+struct Pt { x: Nat, y: Nat }
+
+const ORIGIN: Pt = Pt { x: 0, y: 3 };
+
+struct Tag<p: Pt> { v: u8 }
+
+fn same(t: Tag<ORIGIN>) -> Tag<ORIGIN> { t }
+
+fn main() {
+    let t: Tag<ORIGIN> = Tag { v: 1 };
+    let u = same(t);
+}

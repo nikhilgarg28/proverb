@@ -1,0 +1,11 @@
+{
+  "question": "May a `gives` match an `Option` of a tuple with a tuple pattern?",
+  "spec": [
+    "types.tuple.dependent",
+    "logic.match.refine"
+  ],
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn pair() -> (r: Option<(u8, u8)>)\n    gives(@(match r { Some((a, _b)) => a === 1u8, None => true }))\n{\n    Some((1u8, 2u8))\n}\n\nlogic fn first(o: Option<(Nat, Nat)>) -> Nat {\n    match o {\n        Some((a, _b)) => a,\n        None => 0,\n    }\n}\n\nfn main() {\n    let r = pair();\n    let k = prove!(unfold!(first(Some((1, 2)))) === 1);\n}\n"
+  }
+}

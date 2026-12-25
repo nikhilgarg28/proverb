@@ -8,7 +8,9 @@ use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
+use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
+use std::collections::BTreeSet;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
@@ -173,6 +175,30 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
     ))
 }
 
+/// The proof that the literal const argument `n` fits a `usize` of `width`
+/// bits (`Kernel.constVarTerms`).
+pub fn const_fits(width: u32, n: u64) -> Tm {
+    let max = super::kernel::usize_max(width);
+    embed(&numeral_le(u128::from(n), max))
+}
+
+/// The proposition that the number `n` fits a `usize` of `width` bits.
+pub fn fits_usize(width: u32, n: Tm) -> Tm {
+    app(c(&super::kernel::fits_name(width, false), &[]), n)
+}
+
+/// The `usize` of `width` bits whose model is the number `n`, by the proof
+/// that it fits (`Kernel.constArg`).
+pub fn usize_snap(width: u32, n: Tm, fits: Tm) -> Tm {
+    match int_parts(width, false) {
+        Ok((domain, range)) => apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), n, fits],
+        ),
+        Err(e) => Tm::Unrepresented { what: e },
+    }
+}
+
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
 pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
@@ -320,7 +346,8 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 }
 
 // Array and slice contents (RFC 0031), as [`super::kernel::list_ty`] ..
-// make them in the store.
+// make them in the store. An element type names the binders outside it
+// here, by name and not by index, so it reads the same under these binders.
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
@@ -592,6 +619,16 @@ impl Tm {
             Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
             _ => false,
         }
+    }
+
+    /// The names of the constants the term uses.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        let mut names = BTreeSet::new();
+        self.any_const(&mut |name| {
+            names.insert(name);
+            false
+        });
+        names
     }
 
     /// The hole that `self` is, alone or applied to its request: what the
@@ -911,12 +948,34 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 /// ([`super::kernel::lower_under`]), for a tree built outside a program's
 /// store: it is put in a store of its own for the lowering.
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    let mut st = super::new_store();
+    let mut st = Store::new();
     let t = intern(&mut st, t)?;
     super::kernel::lower_under(&mut st, names, t)
 }
 
-/// [`lower_under`] with no binder in scope.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower_under(&[], t)
+/// The kernel term of the closed tree `t`, as [`lower_under`] reads it.
+pub fn lower_closed(t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed(&mut st, t)
+}
+
+/// [`lower_under`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]).
+pub fn lower_under_at(
+    types: super::lower::TypeDecls<'_>,
+    names: &[String],
+    t: &Tm,
+) -> Result<Term, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_under_at(&mut st, types, names, t)
+}
+
+/// [`lower_closed`] in a program that declares `types`
+/// ([`super::kernel::lower_closed_at`]).
+pub fn lower_closed_at(types: super::lower::TypeDecls<'_>, t: &Tm) -> Result<SharedTerm, String> {
+    let mut st = Store::new();
+    let t = intern(&mut st, t)?;
+    super::kernel::lower_closed_at(&mut st, types, t)
 }

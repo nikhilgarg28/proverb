@@ -120,8 +120,17 @@ impl Report<'_> {
     }
 }
 
-pub(crate) fn report(world: &World, files: &mut [FileNames]) {
-    if world.spec_blocks.is_empty() {
+/// Every rule on the spec blocks of the crates being resolved.
+///
+/// The files before `done_files` belong to the resolved library, which
+/// reported on its own specs. No spec has its implementation in another
+/// crate, so a client without specs has nothing to check.
+pub(crate) fn report(world: &World, files: &mut [FileNames], done_files: usize) {
+    if world
+        .spec_blocks
+        .keys()
+        .all(|f| (f.0 as usize) < done_files)
+    {
         return;
     }
     let inside: HashSet<FileId> = (0..world.files.len() as u32)
@@ -351,11 +360,6 @@ fn closed(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repor
 fn unfolds(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Report) {
     let f = world.file(spec);
     let exempt = bodies(&f.parsed.tree, false);
-    let uses: HashMap<u32, Def> = out.files[spec.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
     for unfold in f.parsed.tree.all().filter(|n| n.kind() == Kind::UnfoldExpr) {
         if within(&exempt, unfold.span()) {
             continue;
@@ -368,7 +372,8 @@ fn unfolds(world: &World, inside: &HashSet<FileId>, spec: FileId, out: &mut Repo
         else {
             continue;
         };
-        let Some(&Def::Item(target)) = uses.get(&callee.index()) else {
+        let Some(Def::Item(target)) = definition(&out.files[spec.0 as usize], callee.index())
+        else {
             continue;
         };
         let item = world.item(target);
@@ -596,8 +601,18 @@ fn wider_than(world: &World, vis: Vis, module: ModuleId, owner: ModuleId) -> boo
     }
 }
 
+/// Resolution sorts uses by token, including after merging imports.
+/// Keep the final entry for a token, as collecting into a map would.
+fn definition(names: &FileNames, token: u32) -> Option<Def> {
+    let end = names.uses.partition_point(|u| u.at <= token);
+    names.uses[..end]
+        .last()
+        .filter(|u| u.at == token)
+        .map(|u| u.def)
+}
+
 /// The item the last segment of a path type names.
-fn path_item(uses: &HashMap<u32, Def>, ty: Node<'_>) -> Option<ItemId> {
+fn path_item(names: &FileNames, ty: Node<'_>) -> Option<ItemId> {
     if ty.kind() != Kind::PathType {
         return None;
     }
@@ -606,8 +621,8 @@ fn path_item(uses: &HashMap<u32, Def>, ty: Node<'_>) -> Option<ItemId> {
         .filter(|c| c.kind() == Kind::PathSeg)
         .last()?
         .child(Kind::Ident)?;
-    match uses.get(&last.index()) {
-        Some(Def::Item(id)) => Some(*id),
+    match definition(names, last.index()) {
+        Some(Def::Item(id)) => Some(id),
         _ => None,
     }
 }
@@ -645,12 +660,21 @@ pub(crate) fn declared_impl(world: &World, file: FileId, n: Node<'_>) -> Option<
             if d.kind() != Kind::ImplItem || (d.child(Kind::For).is_some()) != trait_impl {
                 return None;
             }
+            // two blocks for one type with different parameters or bounds
+            // are different implementations
+            let bounds = |x: Node<'_>, text: &str| -> Vec<String> {
+                x.children()
+                    .filter(|c| matches!(c.kind(), Kind::Generics | Kind::WhereClause))
+                    .map(|c| written(c, text))
+                    .collect()
+            };
             let dh = head_types(d);
             let same = dh.len() == heads.len()
                 && dh
                     .iter()
                     .zip(&heads)
-                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text));
+                    .all(|(a, b)| written(*a, &sf.text) == written(*b, &f.text))
+                && bounds(d, &sf.text) == bounds(n, &f.text);
             same.then_some((spec, d.index()))
         })
     })
@@ -785,11 +809,7 @@ fn private_impl(
 ) -> Vec<Diagnostic> {
     let f = world.file(file);
     let n = f.parsed.tree.node(node);
-    let uses: HashMap<u32, Def> = files[file.0 as usize]
-        .uses
-        .iter()
-        .map(|u| (u.at, u.def))
-        .collect();
+    let names = &files[file.0 as usize];
     let declared_inside_item = |id: ItemId| {
         !world.spec_declarations.contains_key(&id) && inside.contains(&world.item(id).file)
     };
@@ -802,14 +822,19 @@ fn private_impl(
         let (Some(tr), Some(head)) = (types.first(), types.get(1)) else {
             return Vec::new();
         };
-        let trait_inside = path_item(&uses, *tr).is_some_and(declared_inside_item);
+        let trait_inside = path_item(names, *tr).is_some_and(declared_inside_item);
         // a type of the implementation inside a head other modules can
         // name: the impl cannot be declared, since the spec cannot name it
-        let hidden_argument = uses.iter().any(|(&at, &def)| {
-            let span = f.parsed.tree.node(at).span();
-            within(&[head.span()], span) && declared_inside(world, inside, def)
-        });
-        if !trait_inside && !head_inside && hidden_argument {
+        if trait_inside || head_inside {
+            return Vec::new();
+        }
+        // The subtree occupies a contiguous interval of token indices.
+        let first = names.uses.partition_point(|u| u.at < head.index());
+        let hidden_argument = names.uses[first..]
+            .iter()
+            .take_while(|u| u.at < head.end_index())
+            .any(|u| declared_inside(world, inside, u.def));
+        if hidden_argument {
             let t = head.text(&f.text);
             let cut = t
                 .split('<')
@@ -828,7 +853,7 @@ fn private_impl(
                 ),
                 "an implementation for a type other modules can name",
             ));
-        } else if !trait_inside && !head_inside {
+        } else {
             // the type as written, without the path that leads to it
             let text = |x: Node<'_>| {
                 let t = x.text(&f.text);

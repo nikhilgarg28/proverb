@@ -1,0 +1,12 @@
+error[P0100]: nothing named `k` is in scope
+  --> app/main.prvb:12:16
+   |
+12 |     cell: Cell<k>,
+   |                ^ not found
+13 |     pointer: Ptr<k>,
+   |                  - and here
+14 |     snapshot: Snap<k>,
+   |                    - and here
+   |
+   = it is used 4 times in this file
+

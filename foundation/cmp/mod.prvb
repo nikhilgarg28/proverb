@@ -1,0 +1,41 @@
+// Equality (`gen.std`), in `foundation` (RFC 0085 `mod.foundation.basics`)
+// so that `Option`'s model equivalence can name it; `std::cmp` re-exports
+// it and declares the orders. Each trait states its law against the model.
+// In a contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
+
+use foundation::logical::{ModelOf, PartialEquiv, Equiv};
+
+// `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
+// 0037). `ne` is provided and is not overridden.
+#[attr(Lang { item: "cmp.partial_eq" })]
+pub trait PartialEq: Model where ModelOf<Self>: PartialEquiv {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
+
+    fn ne(&self, other: &Self) -> (r: bool) gives(@(r <==> !(self == other))) {
+        !self.eq(&other)
+    }
+}
+
+#[attr(Lang { item: "cmp.eq" })]
+pub trait Eq: PartialEq where ModelOf<Self>: Equiv {}
+
+// `bool` and `char` implement equality, so generic code with `T: PartialEq`
+// runs at them, as at the integers (whose impls are in `int`). Each body is
+// the primitive comparison.
+impl PartialEq for bool {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self == other
+    }
+}
+
+impl Eq for bool {}
+
+impl PartialEq for char {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self == other
+    }
+}
+
+impl Eq for char {}
+
+// `PartialEq` and `Eq` for each integer type are in `int.prvb`, generated.

@@ -134,15 +134,32 @@ pub fn parse_module(text: &str) -> Parsed {
     parse_file(text, true, false)
 }
 
+/// Parse a file of a standard crate (`std` or `foundation`) loaded without
+/// its module roots: one source file, whose `pub use` re-exports a basic
+/// from the crate below (RFC 0085 `mod.foundation.basics`).
+pub fn parse_library(text: &str) -> Parsed {
+    parse_with(text, false, true, false)
+}
+
 /// Parse a manifest source with RFC 0091 direct capture headers.
 pub fn parse_direct_captures(text: &str) -> Parsed {
     parse_file(text, true, true)
 }
 
 fn parse_file(text: &str, explicit_modules: bool, direct_captures: bool) -> Parsed {
+    parse_with(text, explicit_modules, explicit_modules, direct_captures)
+}
+
+fn parse_with(
+    text: &str,
+    explicit_modules: bool,
+    reexports: bool,
+    direct_captures: bool,
+) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
     p.explicit_modules = explicit_modules;
+    p.reexports = reexports;
     p.direct_captures = direct_captures;
     p.file();
     let (tree, mut diags) = p.finish();
@@ -183,12 +200,34 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
     path.children().next().filter(|t| t.kind() == Kind::Const)
 }
 
-/// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
-/// whose argument parses as an expression, so the only `Attr` with a node
-/// among its children; the others hold tokens alone.
+/// The measure of `#[decreases(e)]` (`logic.fn.total`), an expression.
+/// Other attributes hold tokens alone, a `Decidable` or a `ReprAlign`.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
-    attr.children().find(|c| !c.is_token())
+    attr.children()
+        .find(|c| !c.is_token() && !matches!(c.kind(), Kind::Decidable | Kind::ReprAlign))
+}
+
+/// The alignment that a declaration asks for with `#[repr(align(e))]`
+/// (`layout.repr.align`).
+pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {
+    let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
+    let align = attrs.find_map(|a| a.child(Kind::ReprAlign))?;
+    align.children().find(|c| !c.is_token())
+}
+
+/// The `#[decidable]` of a function (`logic.decide.fn`).
+pub fn decidable(function: Node<'_>) -> Option<Node<'_>> {
+    function
+        .children()
+        .filter(|c| c.kind() == Kind::Attr)
+        .find_map(|attr| attr.child(Kind::Decidable))
+}
+
+/// The proof that `#[decidable(p)]` names (`logic.decide.fn.proof`), of
+/// the attribute's `Decidable`.
+pub fn decidable_proof(decidable: Node<'_>) -> Option<Node<'_>> {
+    decidable.children().find(|c| !c.is_token())
 }

@@ -1,0 +1,18 @@
+//~ question: May a range of cells be split at an index and joined back?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join, split_at};
+
+fn round<T, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>, k: Nat)
+    -> (m: Nat, h: Grants<T, a, m, FULL>)
+    needs(@(k <= n))
+    gives(@(m === n))
+{
+    let (b, rest, l, r) = split_at(g, k);
+    join(l, r)
+}
+
+fn main() -> u32 { 0 }

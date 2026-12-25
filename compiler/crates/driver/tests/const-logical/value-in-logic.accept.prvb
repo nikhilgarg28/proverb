@@ -1,0 +1,15 @@
+//~ question: May a constant of a logical type stand for its value in logical code, and may a proof open it with `unfold!`?
+//~ spec: const.logical, logic.unfold.application
+//~ rfc: 0094
+
+#[derive(Logical)]
+struct Pt { x: Nat, y: Nat }
+
+const ORIGIN: Pt = Pt { x: 0, y: 3 };
+const THREE: Nat = ORIGIN.y;
+
+logic fn ys() -> Nat { ORIGIN.y + THREE }
+
+fn main() {
+    let h = prove!(unfold!(THREE) === ORIGIN.y);
+}

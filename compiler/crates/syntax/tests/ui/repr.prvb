@@ -1,0 +1,27 @@
+#[repr(C)]
+struct Other { n: u32 }
+
+#[repr(align(8), packed)]
+struct More { n: u32 }
+
+#[repr(align)]
+struct NoNumber { n: u32 }
+
+#[repr(align(8) align(9))]
+struct Run { n: u32 }
+
+#[repr]
+struct NoLayout { n: u32 }
+
+#[repr(align(8))]
+#[repr(align(16))]
+struct Twice { n: u32 }
+
+#[repr(align(8))]
+enum Choice { One }
+
+#[repr(align(8))]
+fn call() {}
+
+#[cfg_attr(test, repr(align(8)))]
+struct Conditional { n: u32 }

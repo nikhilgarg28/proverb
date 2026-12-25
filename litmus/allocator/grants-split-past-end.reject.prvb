@@ -1,0 +1,16 @@
+//~ question: Is splitting a range past its end rejected?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join, split_at};
+
+fn past<T, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (k: Nat, h: Grants<T, a, k, FULL>) {
+    let (b, m, l, r) = split_at(g, n + 1); //~ error[P0312]: cannot prove
+    join(l, r)
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the right part would claim cells beyond the block

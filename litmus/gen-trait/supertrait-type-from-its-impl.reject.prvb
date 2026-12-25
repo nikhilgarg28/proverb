@@ -1,0 +1,19 @@
+//~ question: Must an implementation's logic fn take the type that the supertrait's implementation gives?
+//~ spec: gen.trait.super, gen.trait.contract
+
+use std::logical::{ModelOf, Nat};
+
+trait Store { type Key; }
+
+trait Owned: Store {
+    logic fn owns(k: ModelOf<<Self as Store>::Key>) -> Prop;
+}
+
+struct Table {}
+impl Store for Table { type Key = bool; }
+impl Owned for Table {
+    logic fn owns(k: Nat) -> Prop { k === 0 } //~ error[P0200]: `owns` takes `k` as `Nat` here, and as `bool` in `Owned`
+}
+
+fn main() {}
+//~ if-run: a fact about a number would pass for one about the table's key

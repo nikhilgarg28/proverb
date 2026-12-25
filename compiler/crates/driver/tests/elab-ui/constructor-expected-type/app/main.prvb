@@ -1,0 +1,43 @@
+// A constructor's arguments are read at the type its value has to have, as
+// a logic fn's arguments are read at its parameters.
+use std::logical::{Model, ModelOf, Snap};
+
+#[derive(Logical)]
+enum Shift { By(Int), None }
+
+#[derive(Logical)]
+struct Offset { by: Int }
+
+logic fn before(r: Nat, h: @(r >= 1)) -> Option<Nat> { Some(r - 1) }
+
+logic fn nested(r: Nat, h: @(r >= 1)) -> Option<Option<Nat>> { Some(Some(r - 1)) }
+
+// a `Nat` where an `Int` is due
+logic fn signed(r: Nat) -> Option<Int> { Some(r) }
+logic fn shift(r: Nat) -> Shift { Shift::By(r) }
+logic fn offset(r: Nat) -> Offset { Offset { by: r } }
+
+// a run-time value where its model is due
+logic fn is_three(r: Option<Nat>) -> Prop { match r { None => 1 === 2, Some(j) => j === 3 } }
+
+fn given(j: usize) needs(@(is_three(Some(j)))) {
+    let _p: @(is_three(Some(j))) = _;
+}
+
+// an argument with run-time values may be given as its model, also inside a
+// tuple or an array
+struct Counter { count: u32, cache: u32 }
+impl Model for Counter {
+    type M = Snap<u32>;
+    logic fn model(s: Snap<Self>) -> Snap<u32> { s.count }
+}
+
+fn counter(o: &Option<Counter>, i: Snap<u32>) needs(@(o === Option::Some(i))) {}
+fn in_a_tuple(o: &Option<(Counter, u32)>, i: Snap<u32>, n: u32)
+    needs(@(o === Option::Some((i, n)))) {}
+fn in_an_array(o: &Option<[Counter; 2]>, i: ModelOf<[Counter; 2]>)
+    needs(@(o === Option::Some(i))) {}
+fn less_one(o: &Option<(u32, u32)>, n: u32)
+    needs(@(o === Option::Some((n - 1, n))), @(n > 0)) {}
+
+fn main() -> i32 { 0i32 }

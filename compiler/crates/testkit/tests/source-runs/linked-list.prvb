@@ -1,0 +1,26 @@
+//~ exit 42
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node>> }
+
+fn cons(value: u32, next: Option<Box<Node>>) -> Box<Node> needs(&Heap, &Abort) {
+    Box::new(Node { value, next })
+}
+
+// Frees the list and gives its last value.
+fn last(list: Box<Node>) -> u32 needs(&Heap) {
+    let Node { value, next } = list.into_inner();
+    match next {
+        Some(rest) => last(rest),
+        None => value,
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let list = cons(42, None);
+    let list = cons(2, Some(list));
+    let list = cons(1, Some(list));
+    if list.get().value == 1 { last(list) } else { last(list); 0 }
+}

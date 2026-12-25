@@ -198,6 +198,27 @@ def run : IO Unit := do
     ((discard (.adt (keyOf f ds[3]!) [.int "u32"])).toOption == some none)
   assertThat "a type not meeting its where clause is refused"
     ((discard (.adt (keyOf f ds[3]!) [.bool])).toOption != some none)
+  -- `T: Logical` is asked where the type is written: it adds nothing to the
+  -- data's other classes, and hides no requirement written next to it
+  let marked (bounds : List Tree) (arg : Ty) := Id.run do
+    let data := node "StructItem" [tok "Struct" "struct",tok "Ident" "Marked",
+      node "Generics" [node "GenericParam" [tok "Ident" "T",node "Bounds" (bounds.map fun b => node "Bound" [b])]],
+      node "FieldList" [node "Field" [tok "Ident" "mark",ty "u8"]]]
+    let f := named (sourceFile [data,tag,tagImpl]) "Logical" (.builtin "marker" "Logical")
+    let ds := f.src.nodes 0
+    let w := prepare (build #[f])
+    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[0]!) [arg],false,true)] #[]
+  assertThat "a logical type parameter leaves its struct Discard"
+    ((marked [ty "Logical"] .nat).toOption == some none)
+  assertThat "a trait next to Logical is still required"
+    ((marked [ty "Logical",ty "Tag"] .nat).toOption != some none)
+  -- `Ambient` is checked on the declaration, as `Phantom` is
+  let ambient := node "StructItem" [tok "Struct" "struct",tok "Ident" "Empty",
+    node "Bounds" [node "Bound" [ty "Ambient"]],node "FieldList" []]
+  let f := named (sourceFile [ambient]) "Ambient" (.builtin "marker" "Ambient")
+  let w := prepare (build #[f])
+  assertThat "an ambient struct is Discard"
+    ((Queries.checkRequirements w plainScope #[] [(.adt (keyOf f (f.src.nodes 0)[0]!) [],false,true)] #[]).toOption == some none)
   IO.println "Source generic query adapter regressions passed"
 
 #eval run

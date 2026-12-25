@@ -1,10 +1,11 @@
 # 121. Proposed: asm code (RFC 0121)
 
-**Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md), which the owner
-accepted on 2026-12-25. None is implemented yet.** It uses the bytes of a value from chapter 111
-(RFC 0111, not accepted yet), the labels of chapter 97 (RFC 0097, not accepted yet) and the memory
-rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what changes in
-other chapters when this is built. What may be added later is on [asm-code](../issues/asm-code.md).
+**Every rule in this chapter is from [RFC 0121](../design/rfcs/0121-asm-code.md) or, for labels,
+[RFC 0130](../design/rfcs/0130-asm-labels.md). The owner accepted both on 2026-12-25. None is
+implemented yet.** It uses the bytes of a value from chapter 111 (RFC 0111, not accepted yet) and
+the memory rights of [chapter 82](82-proposed-machine-model.md). The revisions at the end say what
+changes in other chapters when this is built. What may be added later is on
+[asm-code](../issues/asm-code.md).
 
 *Asm code* is the inside of an `asm` block. An *instruction* is a function that `foundation::arch`
 declares for one machine instruction (`asm.instr`).
@@ -18,15 +19,20 @@ the block:
 ```
 asm-block   = `asm` name inputs? `{` asm-item* expr? `}`
 inputs      = `[` (name `=` expr),* `]`
-asm-item    = attr* lifetime `:` needs? | statement
-label-table = `let` name `=` `[` lifetime,* `]` `;`
+asm-item    = attr* label `:` needs? | statement
+label-table = `let` name `=` `[` label,* `]` `;`
 ```
 
-In asm code a lifetime alone is also an expression in the arguments of a call, for a parameter of
+In asm code a label alone is also an expression in the arguments of a call, for a parameter of
 type `Label` (`asm.jump`). An `asm` block is an expression wherever an `if` is one, and needs no `;`
 as a statement. It runs, so it is an error in logical code.
 
 ## What asm code contains
+
+r[syntax.asm.label]
+In asm code a label is `'` and a name directly after it, with no `'` directly after the name:
+`'next` is a label, and `'n'` is a character. The name is not a keyword and not `_` alone. A label
+stands where `syntax.asm` and `asm.label.table` have one, and nowhere else.
 
 r[asm.code]
 *Asm code* is what stands between the braces of an `asm` block. The parts of it that run are these
@@ -349,7 +355,7 @@ errors. A block whose end no path reaches has no value there and the type `!`.
 
 To the code around it, a block changes the registers and flags that its instructions take by `&mut`,
 that an address in them writes back, or that are its inputs, the places it lends by `&mut`, what its
-logical code assigns, takes by `&mut` or moves out, and nothing else.
+logical code or a way into a label assigns, takes by `&mut` or moves out, and nothing else.
 
 r[asm.block.facts]
 What is known at a block's end about its value, and about things that the block does not change, is
@@ -749,24 +755,39 @@ at run time. Only an instruction has a parameter of it.
 ```
 
 r[asm.label]
-A *label*, `'next:`, names the place where it stands. It may have a contract, `'next: needs(..)`, a
-list of propositions that is a signature for `unfold!` (`logic.unfold.scope`). It emits nothing.
+A *label*, `'next:`, names the place where it stands. It may have a contract, `'next: needs(..)`,
+which is a signature for `unfold!` (`logic.unfold.scope`). The contract is a list of entries as a
+function's `needs` has (`fn.contract.entries`), each owned, with no `&` or `&mut`, and of a type
+that is erased whatever its type arguments are. An entry may have a name, and a later entry may
+depend on an earlier one. An entry may not read a place that the way in moves into another entry: it
+reads that entry by its name. A label emits nothing.
 Control goes on into it from the line above, where that line can finish, and arrives by the jumps
 that name it. Each of these is a *way in*.
 
 The labels of a block are distinct. They are in scope in all of it,
 before and after, and nowhere else: a block does not see the labels around it. A label that no path
-from the start reaches is an error (`ops.reachable`), and so is one that nothing names. A jump that
-`cfg` leaves out names nothing, so a label that only such a jump names has the same `#[cfg]`.
+from the start reaches is an error (`ops.reachable`), so one that only a jump under a `cfg` reaches
+has the same `#[cfg]`. A label that nothing names is reported with a warning, as an unused name is,
+unless its name begins with `_`, it has a `needs`, or what `cfg` leaves out has a jump to it or a
+table with it.
 
 That a program ends is not proved, as it is not for a loop.
 
 r[asm.label.facts]
 Each way into a label proves the label's `needs`, for the registers, places and logical variables as
-they are then, and with what the jump says where it jumps. It does so with `_`. A list after `#` at
-a jump holds the entries of the instruction's own `needs`, and may go on with those of the label, as
-in `jne('next) # (_, h)`. The line above a label and a jump through a table use `_` alone. The code
-after the label is checked once, whatever the number of ways in.
+they are then, and with what the jump says where it jumps. It proves the propositions with `_`. Any
+other entry is found by exactly its type (`fn.contract.find`) and moved into the label. A list after
+`#` at a jump holds the entries of the instruction's own `needs`, and may go on with those of the
+label, as in `jne('next) # (_, h)`. The line above a label and a jump through a table have no list.
+The code after the label is checked once, whatever the number of ways in.
+
+What a jump's list holds for the label belongs to the way into the label. It is evaluated, and what
+it uses is moved, only where the jump is taken. The line that follows a conditional jump has
+everything as it was before that part of the list. What a way in moves counts as changed on that
+path, so after the label it is known only as the entry.
+
+The name of an entry is in scope after the label and nowhere before it. A jump back to the label may
+use it, for the entry as the code there still holds it.
 
 The *branch point* of a label is the last point that every path from the start to the label passes
 before it arrives, wherever that point stands in the text: the start of the block, after a jump and
@@ -899,8 +920,8 @@ Accepting the RFC changes these rules in their own chapters:
   label in asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains `cfg!`, and still has no
   `if`: two constants, each with its `#[cfg]`, give one name two values. So the text of a signature
   says the same in every configuration, as far as the declarations that it names do.
-- `syntax.lex.label` of chapter 97: in asm code a label also stands before any item, among the
-  arguments of a call, and in a table. There it stands before no loop and no block.
+- `syntax.rust`: a lifetime `'a` is an error but where it is a label of asm code
+  (`syntax.asm.label`).
 - `syntax.attr`: `#[instruction(..)]`, and `#[align(N)]` before a label in asm code, join the
   table.
 - `builtin.syntax` and `syntax.expr.builtin`: `operand!`, of one register or operand, joins the

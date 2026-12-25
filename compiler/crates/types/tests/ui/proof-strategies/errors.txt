@@ -96,7 +96,7 @@ error[P0203]: `u32` has no method `lowest`
   --> app/main.prvb:26:87
    |
 26 | logic fn missing(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::lowest)) }
-   |                                                                                       ^^^^^^ no such integer method
+   |                                                                                       ^^^^^^ no such method
 
 error[P0249]: the implementation takes the trait's default for `u32::same`
   --> app/main.prvb:27:87

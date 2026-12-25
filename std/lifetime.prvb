@@ -61,7 +61,7 @@ pub struct Alive<k: Lifetime> {
 
 // Its snapshot says nothing its type does not (`perm.fungible`).
 impl<k: Lifetime> Fungible for Alive<k> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }

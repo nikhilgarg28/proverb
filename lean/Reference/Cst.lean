@@ -28,11 +28,13 @@ structure Elem where
 and its tree. -/
 structure SFile where
   path : String
-  block : Option String := none
   bytes : ByteArray
   elems : Array Elem
   /-- the byte offset at which each line starts -/
   lines : Array Nat
+  /-- The block of a module with a spec that the file holds (`mod.spec`):
+  `spec` or `impl`; none for a plain module's file. -/
+  block : Option String := none
   deriving Inhabited
 
 structure SPackage where
@@ -69,10 +71,20 @@ def child (f : SFile) (i : Nat) (k : String) : Option Nat :=
 
 def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
 
+/-- The alignment that a declaration asks for with `#[repr(align(e))]`
+(`layout.repr.align`). -/
+def declaredAlign (f : SFile) (n : Nat) : Option Nat :=
+  ((f.nodes n).filter (f.kind · == "Attr")).findSome? fun a =>
+    (f.child a "ReprAlign").bind fun r => (f.nodes r)[0]?
+
 /-- A permission record, `perm Name(indices) { fields }`: a struct in the
 tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=
   f.kind n == "StructItem" && f.has n "PermWord"
+
+/-- The `const N: T` whose name is the token `decl`. -/
+def constParam (f : SFile) (decl : Nat) : Option Nat :=
+  (List.range decl).reverse.find? fun j => f.kind j == "ConstParam" && f.elems[j]!.next > decl
 
 /-- The type a parenthesized type `(T)` stands for; any other type is
 itself. -/
@@ -125,7 +137,61 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
 
+/-- An import's parts (`mod.use`): its path's name tokens, its `as` name,
+and its list's entries, each a name token and that entry's `as` name. A
+file read without module declarations writes these as the item's own tokens;
+one read with them (a standard crate's module) as a use tree. -/
+structure UseParts where
+  segs : Array Nat := #[]
+  alias : Option Nat := none
+  list : Option (Array (Nat × Option Nat)) := none
+
+/-- The parts of the import `it` ([`UseParts`]). -/
+def useParts (f : SFile) (it : Nat) : UseParts := Id.run do
+  let tree := f.child it "UseTree"
+  let top := tree.getD it
+  let mut out : UseParts := {}
+  let mut afterAs := false
+  for t in f.children top do
+    if f.kind t == "As" then afterAs := true
+    else if f.kind t == "Ident" || (tree.isSome && f.kind t == "SelfLower") then
+      if afterAs then out := { out with alias := some t } else out := { out with segs := out.segs.push t }
+  if let some l := f.child top "ImportList" then
+    let mut entries := #[]
+    if tree.isSome then
+      for e in f.nodes l do
+        if f.kind e != "UseTree" then continue
+        let ts := f.children e
+        -- `self` is the prefix the list follows (`mod.use`)
+        let names := ts.filter (fun t => f.kind t == "Ident" || f.kind t == "SelfLower")
+        let as := ts.any (fun t => f.kind t == "As")
+        match names[0]? with
+        | some n => entries := entries.push (n, if as then names[1]? else none)
+        | none => pure ()
+    else
+      let ts := f.children l
+      let mut i := 0
+      while i < ts.size do
+        let t := ts[i]!
+        i := i + 1
+        if f.kind t != "Ident" then continue
+        if i + 1 < ts.size && f.kind ts[i]! == "As" then
+          entries := entries.push (t, some ts[i+1]!)
+          i := i + 2
+        else entries := entries.push (t, none)
+    out := { out with list := some entries }
+  return out
+
 end SFile
+
+/-- The relations on models that a derive writes, by their language items
+(`gen.derive.model.relations`, `gen.derive.decidable-eq`). -/
+def modelRelations : List String := 
+  ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.decidable_eq"]
+
+/-- The traits of the standard library that a type implements for its own
+model, by their language items. -/
+def ownModelTraits : List String := modelRelations ++ ["logic.total_order"]
 
 /-- The byte offsets at which lines start. -/
 def lineStarts (b : ByteArray) : Array Nat := Id.run do

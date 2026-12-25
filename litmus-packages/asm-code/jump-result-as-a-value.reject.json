@@ -2,7 +2,8 @@
   "question": "On x86-64, may the result of a jump be bound to a name?",
   "spec": [
     "asm.jump",
-    "asm.code"
+    "asm.code",
+    "core.asm.jump"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

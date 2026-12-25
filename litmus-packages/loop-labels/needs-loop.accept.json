@@ -1,0 +1,17 @@
+{
+  "question": "Does an entry of a loop label's `needs` hold at the top of each pass, proved on entry and at the end of the body?",
+  "spec": [
+    "ops.label.needs",
+    "syntax.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32], k: u32) -> usize {\n    let mut i = 0usize;\n    'next: needs(@(i <= v.len()))\n    while i < v.len() {\n        if v[i] == k { return i; }\n        i = i + 1;\n    } else {\n        prove!(i === v.len());\n    }\n    i\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

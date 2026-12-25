@@ -1,0 +1,18 @@
+//~ question: May the first cell of a range be taken out as a Grant and put back?
+//~ spec: heap.grants
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join, range, single, split_at};
+
+fn first<T, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (m: Nat, h: Grants<T, a, m, FULL>)
+    needs(@(1 <= n))
+    gives(@(m === n))
+{
+    let (b, rest, front, back) = split_at(g, 1);
+    let cell = single(front); // one ordinary cell of T
+    join(range(cell), back)
+}
+
+fn main() -> u32 { 0 }

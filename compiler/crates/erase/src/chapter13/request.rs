@@ -8,7 +8,8 @@ use crate::{Function, Program, Result};
 use std::collections::HashSet;
 
 /// Shared immutable environment for a checked revision. Building this
-/// index computes specialization constraints, but lowers no instances.
+/// index lowers no instances. Which functions must be specialized is found
+/// as they are met.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
     policy: Specialization,
@@ -36,20 +37,9 @@ pub enum DataRef<'a> {
     Record(&'a c::Ty),
 }
 
-/// A proof-only generic does not prevent object emission. A length
-/// binder used by the ABI does: its declaration has been checked, but
-/// it has no concrete layout until a caller supplies the length.
-pub(super) fn has_open_length(sig: &c::FnSig) -> bool {
-    !super::ty::length_params(sig).is_empty()
-}
-
 impl Instance {
     pub(super) fn root(name: &str, sig: &c::FnSig) -> Option<Self> {
-        if sig.erased
-            || sig.intrinsic.is_some()
-            || !sig.type_params.is_empty()
-            || has_open_length(sig)
-        {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             return None;
         }
         Some(Self {
@@ -67,12 +57,13 @@ impl<'p> Erasure<'p> {
         target: proverb_target::Target,
         policy: Specialization,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy, None, true).map(|(plan, _)| plan)
     }
 
     /// Live checking supplies changes only under an unchanged declaration
     /// environment. Return names whose sharing constraints changed,
-    /// including unedited callers that depend on a shared callee.
+    /// including unedited callers that depend on a shared callee. A
+    /// `projected` plan serves one revision and is not kept for the next.
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
@@ -82,6 +73,7 @@ impl<'p> Erasure<'p> {
             super::functions::Rows,
             &c::check::Changes,
         )>,
+        projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
@@ -90,6 +82,11 @@ impl<'p> Erasure<'p> {
         {
             return Err(unsupported(
                 "a program checked for a different pointer width",
+            ));
+        }
+        if checked.program.scalar_align != target.scalar_align {
+            return Err(unsupported(
+                "a program checked for a different alignment of scalars",
             ));
         }
         let (prior, rows) = match prior {
@@ -104,9 +101,11 @@ impl<'p> Erasure<'p> {
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
                 changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
-                graph
+                super::Sharing::Complete(graph)
+            } else if projected {
+                super::Sharing::Projected(Default::default())
             } else {
-                body::Constraints::new(&cx)
+                super::Sharing::Complete(body::Constraints::new(&cx))
             };
         }
         Ok((Self { cx, policy }, changed))
@@ -248,7 +247,7 @@ impl DataKey {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
-        let mut local = c::new_store();
+        let mut local = proverb_store::terms::Store::new();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
         let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
@@ -369,7 +368,7 @@ mod tests {
             [1; 32]
         );
         let tuple = InstanceKey::SharedTupleGlue(3);
-        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
+        let named = InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]);
         assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
         assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
     }
@@ -384,7 +383,7 @@ mod tests {
             InstanceKey::root("$drop.none")
         );
         assert_ne!(
-            InstanceKey::SharedNamedGlue("tuple 3".into()),
+            InstanceKey::SharedNamedGlue("tuple 3".into(), vec![]),
             InstanceKey::SharedTupleGlue(3)
         );
     }

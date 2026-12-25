@@ -31,6 +31,7 @@ fn scalar(kind: Kind) -> Option<Tokens> {
         Kind::Int(i) => Tokens::ident(i.name()),
         Kind::Bool => Tokens::literal("bool"),
         Kind::Char => Tokens::literal("char"),
+        Kind::Str => Tokens::literal("str"),
         Kind::Float(32) => Tokens::literal("f32"),
         Kind::Float(64) => Tokens::literal("f64"),
         _ => return None,
@@ -115,6 +116,7 @@ fn indexed_type(
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        // an array's length or a const argument
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
             let mut out = path(id)?;
@@ -141,10 +143,14 @@ fn indexed_type(
                 quote!("&"[ty])
             });
         }
-        Kind::Array(elem, Some(len)) => {
+        Kind::Array(elem, len) => {
             let elem = indexed_type(view, elem, scope, path, index)?;
-            let len = Tokens::index(len.literal()?.try_into().ok()?);
+            let len = indexed_type(view, len, scope, path, index)?;
             return Some(quote!("[" [elem] ";" [len] "]"));
+        }
+        Kind::Slice(elem) => {
+            let elem = indexed_type(view, elem, scope, path, index)?;
+            return Some(quote!("[" [elem] "]"));
         }
         Kind::Tuple(l) => (Tokens::literal("("), l, ")"),
         _ => return scalar(kind),

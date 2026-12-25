@@ -1,0 +1,12 @@
+//~ question: Is a decidable fn's `needs` still due where `decide!` calls it?
+//~ spec: logic.decide.fn
+use std::logical::{List, len};
+
+#[decidable]
+logic fn small_at(l: List<Nat>, i: Nat) -> Prop needs(@(i < len(l))) { l[i] < 10 }
+
+logic fn first(l: List<Nat>) -> bool {
+    decide!(small_at(l, 0)) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

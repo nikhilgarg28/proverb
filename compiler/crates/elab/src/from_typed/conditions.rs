@@ -521,7 +521,7 @@ impl<'b> Body<'b> {
 
     /// What `e` states ([`Types::states`]), over the places as they are here.
     fn states(&mut self, e: &t::Expr) -> Option<TmTree> {
-        let read = self.read_logic(|tys, s| match tys.states(e, s) {
+        let read = self.read_logic(None, |tys, s| match tys.states(e, s) {
             Some(states) => Ok(states),
             None => unsupported(e.node, "what this condition states"),
         });

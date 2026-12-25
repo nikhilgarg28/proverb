@@ -1,0 +1,69 @@
+error[P0296]: a value cannot be aligned to 12
+  --> app/main.prvb:16:14
+   |
+16 | #[repr(align(12))]
+   |              ^^ not a power of two
+   |
+   = an alignment is a power of two of at most 268435456, which is 2^28
+
+error[P0296]: a value cannot be aligned to 0
+  --> app/main.prvb:19:14
+   |
+19 | #[repr(align(0))]
+   |              ^ not a power of two
+   |
+   = an alignment is a power of two of at most 268435456, which is 2^28
+
+error[P0296]: a value cannot be aligned to 536870912
+  --> app/main.prvb:22:14
+   |
+22 | #[repr(align(536870912))]
+   |              ^^^^^^^^^ over the largest alignment
+   |
+   = an alignment is a power of two of at most 268435456, which is 2^28
+
+error[P0294]: a constant expression cannot use the const parameter `A`
+  --> app/main.prvb:25:14
+   |
+25 | #[repr(align(A + 1))]
+   |              ^ `A` has no value here
+   |
+   = a const argument is `A` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
+help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `A` in `needs`
+
+error[P0200]: expected `usize`, found `u32`
+  --> app/main.prvb:28:14
+   |
+28 | #[repr(align(8u32))]
+   |              ^^^^ this is `u32`
+
+error[P0296]: `Nothing` has no field with bytes
+  --> app/main.prvb:31:14
+   |
+31 | #[repr(align(8))]
+   |              ^ a value without bytes is not aligned
+help: remove the attribute
+
+error[P0296]: `Mark` has no field with bytes
+  --> app/main.prvb:34:14
+   |
+34 | #[repr(align(8))]
+   |              ^ a value without bytes is not aligned
+help: remove the attribute
+
+error[P0296]: `Wire` is an `extern struct`, which has C's alignment
+  --> app/main.prvb:38:14
+   |
+38 | #[repr(align(8))]
+   |              ^ not the alignment that C gives it
+help: remove the attribute, or declare the struct without `extern`
+
+error[P0222]: `Wire` cannot have an extern interface
+  --> app/main.prvb:39:15
+   |
+39 | extern struct Wire { n: u32 }
+   |               ^^^^ extern structs must be Copy and Discard
+   |
+   = extern type declarations are validated even when private or unused
+help: remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types
+

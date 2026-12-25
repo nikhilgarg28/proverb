@@ -36,8 +36,10 @@ impl std::hash::Hasher for FastHasher {
     fn write_usize(&mut self, n: usize) {
         self.add(n as u64);
     }
+    /// The high bits, which depend on every bit hashed, go where a table
+    /// looks first: a multiply carries nothing down to the low ones.
     fn finish(&self) -> u64 {
-        self.0
+        self.0.rotate_left(26)
     }
 }
 

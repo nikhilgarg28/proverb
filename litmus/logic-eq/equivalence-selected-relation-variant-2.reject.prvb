@@ -16,7 +16,7 @@ use std::proof::Goal;
                 prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
             }
         }
-        logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(a === b) { h } //~ error[P0312]: this proof could not be checked against the declared result
+        logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(a === b) { h } //~ error[P0312]: a proof in this definition does not prove the proposition it is passed for
         logic fn apart(a: Flag, b: Flag, h: @(a != b)) -> @(!Flag::equiv(a,b)) { h }
         logic fn generic<T: Logical + Copy + PartialEquiv>(a:T,b:T,h:@(a == b))->@(T::equiv(a,b)) { h }
         logic fn related<T: Logical + Copy + PartialEquiv>(a:T,b:T)->Prop { a == b }

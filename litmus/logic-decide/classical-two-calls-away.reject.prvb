@@ -1,0 +1,10 @@
+//~ question: Is a decider written from a body rejected when a call in that body leads to `classical!`?
+//~ spec: logic.decide.computes
+
+logic fn holds(p: Prop) -> bool { classical!(p) }
+logic fn deep(p: Prop) -> bool { holds(p) }
+
+#[decidable] //~ error[P0325]: `decide!(low(..))` does not compute: it calls `deep`, which calls `holds`, which uses `classical!`
+logic fn low(n: Nat) -> Prop { deep(n < 3) === true }
+
+fn main() {}

@@ -1,0 +1,12 @@
+//~ exit 42
+// Vec uses both doubling and element-size multiplication before it
+// requests a block. Overflow must take the failure arm, even for MAX.
+fn main() -> u32 {
+    match usize::MAX.checked_mul(2) {
+        Some(_) => 1,
+        None => match 6usize.checked_mul(7) {
+            Some(v) => if v == 42 { 42 } else { 2 },
+            None => 3,
+        },
+    }
+}

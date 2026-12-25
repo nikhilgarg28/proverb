@@ -41,7 +41,7 @@ fn store_independent(ty: &c::Ty) -> bool {
     !super::ty::any_component(ty, &|t| match t {
         Ty::Named { indices, .. } | Ty::Assoc { indices, .. } => !indices.is_empty(),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
-        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. } | c::Len::Word { .. }),
+        Ty::Array { len, .. } | Ty::Const { arg: len } => len.param().is_some(),
         Ty::Int { .. }
         | Ty::Bool
         | Ty::Char
@@ -629,7 +629,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 delta,
             )
         });
-        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
+        let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, false)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
         // An adapter may become a direct implementation or vice versa.
@@ -643,7 +643,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 || old
                     .by_name
                     .keys()
-                    .all(|name| old.constraints.contains(name) == cx.constraints.contains(name)))
+                    .all(|name| old.constraints.contains(name) == cx.forced(name)))
         {
             let base = Arc::downgrade(&old.ir);
             match old.patch(cx, delta, &signatures, schedule) {
@@ -658,7 +658,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         relinked_from: None,
                         patch: Some((base, linked)),
                     };
-                    old.constraints = plan.cx.constraints;
+                    old.constraints = plan.cx.constraints.into_complete();
                     old.functions = plan.cx.functions.finish();
                     *publish = last;
                     return Ok(revision);
@@ -684,7 +684,7 @@ impl<'p> PendingRevision<'_, 'p> {
             let name = input.name.as_str();
             if !signatures.is_empty()
                 && (entry.reads_changed(cx, &signatures)
-                    || snapshot.constraints.contains(name) != cx.constraints.contains(name))
+                    || snapshot.constraints.contains(name) != cx.forced(name))
             {
                 return None;
             }
@@ -763,7 +763,7 @@ impl<'p> PendingRevision<'_, 'p> {
             scalars,
             target,
             policy,
-            constraints: plan.cx.constraints,
+            constraints: plan.cx.constraints.into_complete(),
             functions: plan.cx.functions.finish(),
             slots,
             by_name,

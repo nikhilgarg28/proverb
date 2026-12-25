@@ -1,0 +1,33 @@
+//~ question: Does a strategy open what decides a recursive or a generic fn, by the fn's name?
+//~ spec: logic.decide.fn, logic.decide.known
+
+use std::logical::{DecidableEq, List};
+use std::proof::Goal;
+
+#[decidable]
+logic fn all_even(l: List<Nat>) -> Prop {
+    match l { List::Nil => true === true, List::Cons(x, xs) => x % 2 === 0 && all_even(xs) }
+}
+
+logic fn count(l: List<Nat>) -> Nat { if decide!(all_even(l)) { 1 } else { 0 } }
+
+logic fn one(x: Nat, xs: List<Nat>, h: @(x % 2 === 0), t: @(all_even(xs))) -> @(count(List::Cons(x, xs)) === 1) {
+    prove!(_) by |g: Goal| g.open(names!(count, all_even)).simplify(names!()).check()
+}
+
+#[decidable]
+#[decreases(n)]
+logic fn odd(n: Nat) -> Prop { if decide!(n < 2) { n === 1 } else { odd(n - 2) } }
+
+logic fn down(n: Nat, h: @(n > 1), o: @(odd(n - 2))) -> @(decide!(odd(n)) === true) {
+    prove!(_) by |g: Goal| g.open(names!(odd)).check()
+}
+
+#[decidable]
+logic fn only<T: Copy + DecidableEq>(l: List<T>, x: T) -> Prop { l === List::Cons(x, List::Nil) }
+
+logic fn found<T: Copy + DecidableEq>(x: T) -> @(decide!(only(List::Cons(x, List::Nil), x)) === true) {
+    prove!(_) by |g: Goal| g.open(names!(only)).check()
+}
+
+fn main() {}

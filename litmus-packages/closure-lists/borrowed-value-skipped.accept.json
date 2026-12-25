@@ -1,0 +1,13 @@
+{
+  "question": "Does a call skip a permission that is borrowed when another of its type is free?",
+  "spec": [
+    "fn.contract.find.choice"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom)]\nstruct Book { _seal: () }\nimpl Fungible for Book {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }\n}\n\nfn write() needs(&mut Book) {}\n\nfn both() needs(first: &mut Book, second: &mut Book) {\n    let held = &mut second;\n    write();     // takes `first`: `second` is held\n}\n"
+  }
+}

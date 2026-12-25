@@ -178,6 +178,23 @@ record which witness it was built with. `Among::At(0) @ _` and
 `Among::At(1) @ _` are one proof of `Among(5, [5, 5])`; a function that
 returned "the" index would have to return both.
 
+r[logic.prop.match.let]
+Where the declaration has one arm and that arm has no witnesses, a `let` that
+takes a proof apart binds only proofs. It may stand wherever a `let` may, also
+in a function that runs, and the code after it may produce any value: each
+part is a fact there, as in the arm of a match, and each name is bound to the
+proof of its part. If the arm has witnesses, the code after the `let` is the arm of a
+match, so it produces a proof (`logic.prop.match.proof`).
+
+```
+prop Within(n: Nat, low: Nat, high: Nat) { Is => { low <= n && n < high } }
+
+fn read(xs: &[u32], i: usize, h: @Within(i, 0, xs.len())) -> u32 {
+    let Within::Is @ (_, below) = h;    // below: @(i < xs.len())
+    xs[i]
+}
+```
+
 r[logic.prop.witness]
 When a caller needs a witness as a value, the value is returned as a value:
 a logical result ([fn.result.logical](04-functions.md)), a logical field, or

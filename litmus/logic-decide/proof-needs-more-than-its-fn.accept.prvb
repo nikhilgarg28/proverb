@@ -1,0 +1,18 @@
+//~ question: May the proof of a decider ask for a bound that the fn does not?
+//~ spec: logic.decide.fn.proof
+use std::logical::{DecidableEq, List};
+use std::proof::Goal;
+
+#[decidable(only_ok)]
+logic fn only<T: Logical + Copy>(l: List<T>, x: T) -> Prop { l === List::Cons(x, List::Nil) }
+
+logic fn is_only<T: Copy + DecidableEq>(l: List<T>, x: T) -> bool {
+    decide!(l === List::Cons(x, List::Nil))
+}
+logic fn only_ok<T: Copy + DecidableEq>(l: List<T>, x: T) -> @(is_only(l, x) === true <==> only(l, x)) {
+    prove!(_) by |g: Goal| g.open(names!(is_only, only)).check()
+}
+
+logic fn at_nat(l: List<Nat>) -> bool { decide!(only(l, 3)) }
+
+fn main() {}

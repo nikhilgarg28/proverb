@@ -1,0 +1,17 @@
+{
+  "question": "Can a closure list a proof about a value that its variable no longer has?",
+  "spec": [
+    "fn.capture.fact"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn apply(f: |u32| -> u32) -> u32 { f(1) }\n\nfn pick(xs: &[u32; 4]) -> u32 {\n    let mut i = 0usize;\n    let h: @(i < 4) = _;\n    i = 9;\n    apply([&xs, i, h] |x| xs[i])\n}\n// reads past the end of `xs`\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`i` has changed since `h` was proved"
+  }
+}

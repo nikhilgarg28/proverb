@@ -1,0 +1,345 @@
+//~ exit 42
+// A user's own type lends a heap cell through a claim (`corp.claim`,
+// `ptr.borrow`), beside a field that no write through the cell changes.
+use foundation::corp::{
+    claim,
+    holding as unclaim,
+    borrow,
+    borrow_mut,
+    may_read,
+    may_read_of,
+    may_write,
+    may_write_of,
+    reads,
+    writes,
+    Claim,
+    State,
+};
+use foundation::logical::{trans, Snap};
+use foundation::marker::Phantom;
+use foundation::mem::{
+    align_of,
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    size_of,
+    FULL,
+    Loc,
+};
+use foundation::typed::copyable;
+use std::alloc::{Allocator, Raw, System};
+use std::perm::Abort;
+use std::heap::{
+    Bytes,
+    cell_of,
+    cell_reads,
+    cell_writes,
+    filled,
+    filled_is,
+    Grant,
+    init,
+    take,
+    Heap,
+    HeapStake,
+    Slot,
+};
+
+// What the claim says: the cell at the index holds this value.
+#[derive(Phantom)]
+pub struct Value<T: ?Discard> {
+    pub now: Snap<T>,
+}
+
+pub logic fn holding<T: ?Discard>(now: Snap<T>) -> Snap<Value<T>> {
+    Value { now }
+}
+
+impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        a === a
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake {
+        cell_of<T>(a, filled<T>(self.now))
+    }
+}
+
+logic fn holding_is<T: ?Discard>(now: Snap<T>) -> @(holding<T>(now).now === now) {
+    rewrite holding<T>(now) => unfold!(holding<T>(now));
+    _
+}
+
+impl<T: ?Discard> Value<T> {
+    logic fn valid(self: Snap<Self>, a: Loc) -> @(Self::holds(self, a)) {
+        rewrite Self::holds(self, a) => unfold!(Self::holds(self, a));
+        _
+    }
+
+    logic fn stake_is(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
+        Self::stake(self, a) === cell_of<T>(a, filled<T>(now))
+    ) {
+        rewrite Self::stake(self, a) => unfold!(Self::stake(self, a));
+        rewrite self.now => now by at;
+        _
+    }
+
+    logic fn is_stake(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
+        cell_of<T>(a, filled<T>(now)) === Self::stake(self, a)
+    ) {
+        rewrite Self::stake(self, a)
+            => cell_of<T>(a, filled<T>(now))
+            by Self::stake_is(self, a, now, at);
+        _
+    }
+
+    logic fn reads(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
+        may_read<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now)
+    ) {
+        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
+            rewrite Self::stake(self, a)
+                => cell_of<T>(a, filled<T>(now))
+                by Self::stake_is(self, a, now, at);
+            cell_reads<T>(a, now)
+        };
+        may_read_of<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now, ok)
+    }
+
+    logic fn write(
+        self: Snap<Self>,
+        a: Loc,
+        old: Snap<T>,
+        at: @(self.now === old),
+        v: Snap<T>,
+        next: Snap<Self>,
+        to: @(next.now === v),
+    ) -> @(
+        writes<Heap, T>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a))
+    ) {
+        rewrite Self::stake(self, a)
+            => cell_of<T>(a, filled<T>(old))
+            by Self::stake_is(self, a, old, at);
+        rewrite Self::stake(next, a)
+            => cell_of<T>(a, filled<T>(v))
+            by Self::stake_is(next, a, v, to);
+        cell_writes<T>(a, old, v)
+    }
+
+    logic fn writes(self: Snap<Self>, a: Loc, old: Snap<T>, at: @(self.now === old)) -> @(
+        may_write<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, old, |v: Snap<T>| holding<T>(v))
+    ) {
+        may_write_of<T, HeapStake, Heap, Loc, Value<T>>(
+            self,
+            a,
+            a,
+            old,
+            |v: Snap<T>| holding<T>(v),
+            |v: Snap<T>| Self::valid(holding<T>(v), a),
+            |v: Snap<T>| Self::write(self, a, old, at, v, holding<T>(v), holding_is<T>(v)),
+        )
+    }
+}
+
+logic fn holding_all<T: ?Discard>() -> @(forall |v: Snap<T>| holding<T>(v).now === v) {
+    |v: Snap<T>| holding_is<T>(v)
+}
+
+logic fn at_state<T: ?Discard>(
+    s: Snap<Value<T>>,
+    t: Snap<Value<T>>,
+    same: @(s === t),
+    now: Snap<T>,
+    at: @(t.now === now),
+) -> @(s.now === now) {
+    rewrite s => t by same;
+    at
+}
+
+// A cell and a count of the writes made to it.
+#[derive(!Discard)]
+pub struct Counted<T: ?Discard, a: Loc> {
+    pub writes: u32,
+    pub cell: Claim<Heap, Loc, Value<T>, a>,
+}
+
+impl<T: ?Discard, a: Loc> Counted<T, a> {
+    pub fn of(g: Grant<T, a, FULL>, now: Snap<T>) -> (c: Self)
+        needs(@(g.slot() === filled<T>(now)))
+        gives(@(c.cell.state.now === now))
+    {
+        let h = g.into_holding(filled<T>(now));
+        let start = holding<T>(now);
+        let is_now: @(start.now === now) = holding_is<T>(now);
+        let fits: @(cell_of<T>(a, filled<T>(now)) === Value::stake(start, a)) =
+            Value::is_stake(start, a, now, is_now);
+        let cell = claim<
+            HeapStake,
+            Heap,
+            Loc,
+            Value<T>,
+            {
+                cell_of<T>(a, filled<T>(now))
+            },
+            a,
+        >(h, start)
+            # (Value::valid(start, a), fits);
+        let begun: @(cell.state === start) = _;
+        let made: @(cell.state.now === now) = at_state<T>(cell.state, start, begun, now, is_now);
+        Counted { writes: 0, cell }
+    }
+
+    pub fn end(self, now: Snap<T>) -> (g: Grant<T, a, FULL>)
+        needs(at: @(self.cell.state.now === now))
+        gives(@(g.slot() === filled<T>(now)))
+    {
+        let same: @(Value::stake(self.cell.state, a) === cell_of<T>(a, filled<T>(now))) =
+            Value::stake_is(self.cell.state, a, now, at);
+        let Counted { writes: _, cell } = self;
+        let h = unclaim<
+            HeapStake,
+            Heap,
+            Loc,
+            Value<T>,
+            {
+                cell_of<T>(a, filled<T>(now))
+            },
+            a,
+        >(cell)
+            # (same);
+        Grant::from_holding(filled<T>(now), h)
+    }
+
+    pub fn get(&self, p: Ptr<T>, now: Snap<T>) -> (e: &T)
+        needs(@(p.loc() === a), at: @(self.cell.state.now === now))
+        gives(@(snap!(e) === now))
+    {
+        let ok: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, p.loc(), now)) = {
+            let there: @(may_read<T, HeapStake, Heap, Loc, Value<T>>(self.cell.state, a, a, now)) =
+                Value::reads(self.cell.state, a, now, at);
+            rewrite p.loc() => a;
+            _
+        };
+        let out = &borrow<T, HeapStake, Heap, Loc, Value<T>, a>(p, &self.cell, now) # (ok);
+        out
+    }
+
+    pub fn get_mut(&mut self, p: Ptr<T>, old: Snap<T>) -> (e: &mut T)
+        needs(@(p.loc() === a), at: @(self.cell.state.now === old))
+        gives(
+            @(snap!(e) === old),
+            @(final!(self).cell.state.now === snap!(final!(e))),
+            @(final!(self).writes === self.writes),
+        )
+    {
+        let ok: @(
+            may_write<T, HeapStake, Heap, Loc, Value<T>>(
+                self.cell.state,
+                a,
+                p.loc(),
+                old,
+                |v: Snap<T>| holding<T>(v),
+            )
+        ) = {
+            let there: @(
+                may_write<T, HeapStake, Heap, Loc, Value<T>>(
+                    self.cell.state,
+                    a,
+                    a,
+                    old,
+                    |v: Snap<T>| holding<T>(v),
+                )
+            ) =
+                Value::writes(self.cell.state, a, old, at);
+            rewrite p.loc() => a;
+            _
+        };
+        let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(
+            p,
+            &mut self.cell,
+            old,
+            |v: Snap<T>| holding<T>(v),
+            |s: Snap<Value<T>>, v: Snap<T>| s.now === v,
+        )
+            # (ok, holding_all<T>());
+        out
+    }
+}
+
+logic fn now_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
+    s === filled<T>(v)
+) {
+    rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
+    at
+}
+
+logic fn was_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === filled<T>(v))) -> @(
+    s === Slot::Init(v)
+) {
+    rewrite s => filled<T>(v) by at;
+    filled_is<T>(v)
+}
+
+// Writes through a loan of the claim, beside a field of the wrapper's own.
+fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) -> (
+    n: u32,
+    back: Grant<u32, a, FULL>,
+)
+    needs(@(g.slot() === Slot::Uninit))
+    gives(@(back.slot() === Slot::Uninit))
+{
+    let old: u32 = 5;
+    let new: u32 = 40;
+    let g = init(p, g, old);
+    let start = snap!(g);
+    let full: @(g.slot() === filled<u32>(snap!(old))) =
+        now_filled<u32>(Grant::slot(start), snap!(old), _);
+    let mut c = Counted::of(g, snap!(old));
+    c.writes = 2;
+    c.get_mut(p, snap!(old)) = new;
+    let n = c.get(p, snap!(new));
+    let n = n.wrapping_add(c.writes);
+    let g = c.end(snap!(new));
+    let end = snap!(g);
+    let has: @(g.slot() === Slot::Init(snap!(new))) =
+        was_filled<u32>(Grant::slot(end), snap!(new), _);
+    let (_v, g) = take(p, g);
+    (n, g)
+}
+
+logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+fn within(a: Loc, n: Nat, block: Raw<a, n>, system: &mut System) -> u32
+    needs(
+        @(n > 0),
+        @(n === layout_size<u32>()),
+        @(layout_align<u32>() <= block.bytes.align()),
+        @(block.ticket.issuer() === System::id()),
+    )
+{
+    let Raw { ptr: raw, at, bytes, ticket, paired } = block;
+    let (g, rest) = bytes.into_grant<u32>();
+    let p: Ptr<u32> = raw.cast();
+    let cast: @(p.loc() === raw.loc()) = _;
+    let there: @(p.loc() === a) = trans(cast, at);
+    let (n, empty) = pointed(p, there, g);
+    let bytes = Bytes::from_grant(empty, rest);
+    system.free(Raw { ptr: raw, at, bytes, ticket, paired: _ });
+    n
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = System {};
+    let size = size_of<u32>();
+    let align = align_of<u32>();
+    if size == 0 {
+        return 3;
+    }
+    let ok = power(align, layout_align<u32>(), _, layout_align_is_pow2<u32>());
+    match system.alloc(size, align) {
+        Some((a, n, block, facts)) => within(a, n, block, &mut system),
+        None => 1,
+    }
+}

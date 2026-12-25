@@ -1,0 +1,17 @@
+{
+  "question": "Does a loan by `&mut` on a path back count as a write, with nothing written through it?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(m: u32) needs(@(m < 2)) { let _m = m; }\n\nfn f(n: u32) {\n    let mut m = 0u32;\n    let mut i = 0u32;\n    while i < n {\n        small(m);\n        let _a = &mut m;\n        i = i + 1;\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove the condition required by this call"
+  }
+}

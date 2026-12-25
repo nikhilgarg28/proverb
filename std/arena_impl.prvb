@@ -1,0 +1,4762 @@
+// An arena: the implementation of arena.prvb.
+//
+// The arena holds one claim: to the unused rest of its page, and to every
+// piece it carved from its pages and still has. `slots` lists the pieces it
+// carved, newest first. A piece is out on loan, or kept: padding before a
+// loan, the end of a page it has left, or a loan that came back. The pages
+// are always the rest and the pieces together, so once nothing is out the
+// claim is to the pages themselves.
+//
+// An arena that was given no page starts with one of no bytes, so that both
+// kinds are one.
+
+use std::proof::Goal;
+
+// A piece of a page: out on loan, or kept.
+#[derive(Logical, Copy)]
+enum Slot {
+    Out(Span),
+    Kept(Span),
+}
+
+logic fn both(x: HeapStake, y: HeapStake) -> HeapStake {
+    <HeapStake as Charter>::join(x, y)
+}
+
+logic fn both_is(x: HeapStake, y: HeapStake) -> @(
+    both(x, y) === <HeapStake as Charter>::join(x, y)
+) {
+    prove!(both(x, y) === unfold!(both(x, y)))
+}
+
+// Stakes are above the level of the library's equality lemmas.
+logic fn back<x: HeapStake, y: HeapStake>(e: @(x === y)) -> @(y === x) {
+    _
+}
+
+logic fn follow<x: HeapStake, y: HeapStake, z: HeapStake>(e: @(x === y), f: @(y === z)) -> @(
+    x === z
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn no_bytes() -> HeapStake {
+    <HeapStake as Charter>::empty()
+}
+
+logic fn both_sym(x: HeapStake, y: HeapStake) -> @(both(x, y) === both(y, x)) {
+    <HeapStake as Charter>::comm(x, y)
+}
+
+logic fn both_assoc(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
+    both(both(x, y), z) === both(x, both(y, z))
+) {
+    <HeapStake as Charter>::assoc(x, y, z)
+}
+
+logic fn none_left(x: HeapStake) -> @(both(no_bytes(), x) === x) {
+    let found = none_right(x);
+    prove!(_) by |g: Goal| g.search(names!(both_sym, no_bytes))
+}
+
+logic fn none_right(x: HeapStake) -> @(both(x, no_bytes()) === x) {
+    <HeapStake as Charter>::unit(x)
+}
+
+// The second of three, first.
+logic fn both_swap(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
+    both(x, both(y, z)) === both(y, both(x, z))
+) {
+    prove!(_) by |g: Goal| g.search(names!(back, both_assoc, both_sym))
+}
+
+logic fn kept_of(s: Slot) -> HeapStake {
+    match s {
+        Slot::Out(_x) => no_bytes(),
+        Slot::Kept(x) => bytes_of(x),
+    }
+}
+
+logic fn all_of(s: Slot) -> HeapStake {
+    match s {
+        Slot::Out(x) => bytes_of(x),
+        Slot::Kept(x) => bytes_of(x),
+    }
+}
+
+// The bytes of the pieces the arena still has.
+logic fn kept(l: List<Slot>) -> HeapStake {
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(s, rest) => both(kept_of(s), kept(rest)),
+    }
+}
+
+// The bytes of every piece.
+logic fn all(l: List<Slot>) -> HeapStake {
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(s, rest) => both(all_of(s), all(rest)),
+    }
+}
+
+// How many pieces are out.
+logic fn count(l: List<Slot>) -> Nat {
+    match l {
+        List::Nil => 0,
+        List::Cons(s, rest) => match s {
+            Slot::Out(_x) => count(rest) + 1,
+            Slot::Kept(_x) => count(rest),
+        },
+    }
+}
+
+logic fn loan_of(s: Slot) -> Option<Span> {
+    match s {
+        Slot::Out(x) => Option::Some(x),
+        Slot::Kept(_x) => Option::None,
+    }
+}
+
+// The loan with number `i`, if it is out. A piece's number is how many
+// pieces are older.
+logic fn loan(l: List<Slot>, i: Nat) -> Option<Span> {
+    match l {
+        List::Nil => Option::None,
+        List::Cons(s, rest) => if decide!(i === len(rest)) {
+            loan_of(s)
+        } else {
+            loan(rest, i)
+        },
+    }
+}
+
+logic fn held(s: Slot) -> Slot {
+    match s {
+        Slot::Out(x) => Slot::Kept(x),
+        Slot::Kept(x) => Slot::Kept(x),
+    }
+}
+
+// `l` once the piece with number `i` is kept.
+logic fn mark(l: List<Slot>, i: Nat) -> List<Slot> {
+    match l {
+        List::Nil => List::Nil,
+        List::Cons(s, rest) => if decide!(i === len(rest)) {
+            List::Cons(held(s), rest)
+        } else {
+            List::Cons(s, mark(rest, i))
+        },
+    }
+}
+
+// The ledger that says what `l` has out.
+logic fn out_of(l: List<Slot>) -> Out {
+    Out { at: |i: Nat| loan(l, i) }
+}
+
+logic fn no_loan(l: List<Slot>, i: Nat, past: @(len(l) <= i)) -> @(loan(l, i) === Option::None) {
+    match l {
+        List::Nil => prove!(loan(List::Nil, i) === unfold!(loan(List::Nil, i))),
+        List::Cons(s, rest) => {
+            let size = len_cons(s, rest);
+            let found = no_loan(rest, i, _);
+            prove!(_) by |g: Goal| g.simplify(names!(loan_old)).check()
+        },
+    }
+}
+
+logic fn loan_new(s: Slot, rest: List<Slot>, i: Nat, new: @(i === len(rest))) -> @(
+    loan(List::Cons(s, rest), i) === loan_of(s)
+) {
+    prove!(_) by |g: Goal| g.search(names!(loan))
+}
+
+logic fn loan_old(s: Slot, rest: List<Slot>, i: Nat, old: @(i !== len(rest))) -> @(
+    loan(List::Cons(s, rest), i) === loan(rest, i)
+) {
+    prove!(_) by |g: Goal| g.search(names!(loan))
+}
+
+logic fn mark_new(s: Slot, rest: List<Slot>, i: Nat, new: @(i === len(rest))) -> @(
+    mark(List::Cons(s, rest), i) === List::Cons(held(s), rest)
+) {
+    prove!(_) by |g: Goal| g.search(names!(mark))
+}
+
+logic fn mark_old(s: Slot, rest: List<Slot>, i: Nat, old: @(i !== len(rest))) -> @(
+    mark(List::Cons(s, rest), i) === List::Cons(s, mark(rest, i))
+) {
+    prove!(_) by |g: Goal| g.search(names!(mark))
+}
+
+logic fn mark_nil(i: Nat) -> @(mark(List::Nil, i) === List::Nil) {
+    prove!(mark(List::Nil, i) === unfold!(mark(List::Nil, i)))
+}
+
+logic fn mark_len(l: List<Slot>, i: Nat) -> @(len(mark(l, i)) === len(l)) {
+    match l {
+        List::Nil => {
+            _
+        },
+        List::Cons(s, rest) => {
+            let size = len_cons(s, rest);
+            if decide!(i === len(rest)) {
+                let same = len_cons(held(s), rest);
+                prove!(_) by |g: Goal| g.simplify(names!(mark_new)).check()
+            } else {
+                let same = len_cons(s, mark(rest, i));
+                let ih = mark_len(rest, i);
+                prove!(_) by |g: Goal| g.simplify(names!(mark_old)).check()
+            }
+        },
+    }
+}
+
+// Only the piece's own number changes.
+logic fn mark_other(l: List<Slot>, i: Nat, j: Nat, other: @(j !== i)) -> @(
+    loan(mark(l, i), j) === loan(l, j)
+) {
+    match l {
+        List::Nil => {
+            _
+        },
+        List::Cons(s, rest) => if decide!(i === len(rest)) {
+            prove!(_) by |g: Goal| g.search(names!(mark_new, loan_old, held))
+        } else {
+            let size = mark_len(rest, i);
+            let known2: @(
+                loan(List::Cons(s, mark(rest, i)), j) === loan(List::Cons(s, rest), j)
+            ) = {
+                if decide!(j === len(rest)) {
+                    prove!(_) by |g: Goal| g.substitute().simplify(names!(loan_new, mark)).check()
+                } else {
+                    let found = mark_other(rest, i, j, other);
+                    prove!(_) by |g: Goal| g.search(names!(loan_old, mark))
+                }
+            };
+            prove!(_) by |g: Goal| g.search(names!(mark_old))
+        },
+    }
+}
+
+logic fn all_cons(s: Slot, rest: List<Slot>) -> @(
+    all(List::Cons(s, rest)) === both(all_of(s), all(rest))
+) {
+    prove!(all(List::Cons(s, rest)) === unfold!(all(List::Cons(s, rest))))
+}
+
+logic fn kept_cons(s: Slot, rest: List<Slot>) -> @(
+    kept(List::Cons(s, rest)) === both(kept_of(s), kept(rest))
+) {
+    prove!(kept(List::Cons(s, rest)) === unfold!(kept(List::Cons(s, rest))))
+}
+
+logic fn all_held(s: Slot) -> @(all_of(held(s)) === all_of(s)) {
+    match s {
+        Slot::Out(_x) => _,
+        Slot::Kept(_x) => _,
+    }
+}
+
+// The pieces are the same ones.
+logic fn mark_all(l: List<Slot>, i: Nat) -> @(all(mark(l, i)) === all(l)) {
+    match l {
+        List::Nil => prove!(_)
+            by |g: Goal| g
+                .search(names!(mark_nil, mark_new, all_cons, held, all_held, mark_old, mark)),
+        List::Cons(_s, _rest) => prove!(_)
+            by |g: Goal| g
+                .search(names!(mark_nil, mark_new, all_cons, held, all_held, mark_old, mark)),
+    }
+}
+
+logic fn out_is(s: Slot, x: Span) -> @(loan_of(s) === Option::Some(x) ==> s === Slot::Out(x)) {
+    match s {
+        Slot::Out(_y) => prove!(_) by |g: Goal| g.search(names!(loan_of)),
+        Slot::Kept(_y) => prove!(_) by |g: Goal| g.search(names!(loan_of)),
+    }
+}
+
+logic fn nil_loan(i: Nat, x: Span) -> @(loan(List::Nil, i) === Option::Some(x) ==> false) {
+    prove!(_) by |g: Goal| g.search(names!(loan))
+}
+
+// What comes back joins the claim.
+logic fn mark_kept(l: List<Slot>, i: Nat, x: Span, out: @(loan(l, i) === Option::Some(x))) -> @(
+    kept(mark(l, i)) === both(bytes_of(x), kept(l))
+) {
+    match l {
+        List::Nil => {
+            let none = nil_loan(i, x)(out);
+            unreachable(_)
+        },
+        List::Cons(s, rest) => if decide!(i === len(rest)) {
+            let is: @(loan_of(s) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.learn(names!(loan_new)).check();
+            let known9 = out_is(s, x)(is);
+            prove!(_)
+                by |g: Goal| g
+                    .open(names!(out_is, mark_new, held, kept_cons, kept_of, none_left, kept))
+                    .check()
+        } else {
+            let older: @(loan(rest, i) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.search(names!(loan_old));
+            let found = both_swap(kept_of(s), bytes_of(x), kept(rest));
+            prove!(_) by |g: Goal| g.search(names!(mark_old, kept_cons, mark))
+        },
+    }
+}
+
+logic fn count_out(x: Span, rest: List<Slot>) -> @(
+    count(List::Cons(Slot::Out(x), rest)) === count(rest) + 1
+) {
+    prove!(count(List::Cons(Slot::Out(x), rest)) === unfold!(count(List::Cons(Slot::Out(x), rest))))
+}
+
+logic fn count_kept(x: Span, rest: List<Slot>) -> @(
+    count(List::Cons(Slot::Kept(x), rest)) === count(rest)
+) {
+    prove!(
+        count(List::Cons(Slot::Kept(x), rest)) === unfold!(count(List::Cons(Slot::Kept(x), rest)))
+    )
+}
+
+// One piece fewer is out.
+logic fn mark_count(l: List<Slot>, i: Nat, x: Span, out: @(loan(l, i) === Option::Some(x))) -> @(
+    count(mark(l, i)) + 1 === count(l)
+) {
+    match l {
+        List::Nil => {
+            let none = nil_loan(i, x)(out);
+            unreachable(_)
+        },
+        List::Cons(s, rest) => if decide!(i === len(rest)) {
+            let is: @(loan_of(s) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.search(names!(loan_new));
+            let a = count_out(x, rest);
+            let b = count_kept(x, rest);
+            prove!(_) by |g: Goal| g.search(names!(out_is, mark_new, held))
+        } else {
+            let older: @(loan(rest, i) === Option::Some(x)) = prove!(_)
+                by |g: Goal| g.learn(names!(loan_old)).check();
+            let known = mark_old(s, rest, i, _);
+            let ih = mark_count(rest, i, x, older);
+            match s {
+                Slot::Out(y) => {
+                    let a = count_out(y, rest);
+                    let b = count_out(y, mark(rest, i));
+                    prove!(_) by |g: Goal| g.open(names!(mark_old)).check()
+                },
+                Slot::Kept(y) => {
+                    let a = count_kept(y, rest);
+                    let b = count_kept(y, mark(rest, i));
+                    prove!(_) by |g: Goal| g.open(names!(mark_old)).check()
+                },
+            }
+        },
+    }
+}
+
+// With nothing out, no piece is.
+logic fn none_first(s: Slot, rest: List<Slot>) -> @(
+    count(List::Cons(s, rest)) === 0 ==> kept_of(s) === all_of(s) && count(rest) === 0
+) {
+    match s {
+        Slot::Out(x) => {
+            let more = count_out(x, rest);
+            |h: @(count(List::Cons(Slot::Out(x), rest)) === 0)| unreachable(_)
+        },
+        Slot::Kept(_x) => {
+            |h: @(count(rest) === 0)| _
+        },
+    }
+}
+
+// So the claim is to every piece.
+logic fn none_out(l: List<Slot>, none: @(count(l) === 0)) -> @(kept(l) === all(l)) {
+    match l {
+        List::Nil => {
+            _
+        },
+        List::Cons(s, rest) => {
+            let first: @(kept_of(s) === all_of(s) && count(rest) === 0) = none_first(s, rest)(none);
+            prove!(_) by |g: Goal| g.open(names!(kept_cons, all_cons)).check()
+        },
+    }
+}
+
+// The claim an arena holds: to the unused rest of its page, and to the
+// pieces it still has.
+logic fn unused(rest: Span, l: List<Slot>) -> HeapStake {
+    both(bytes_of(rest), kept(l))
+}
+
+// The bytes of all its pages: the unused rest, and every piece.
+logic fn whole(rest: Span, l: List<Slot>) -> HeapStake {
+    both(bytes_of(rest), all(l))
+}
+
+// `size` bytes, `skip` bytes past the start of `x`.
+logic fn part(x: Span, skip: Nat, size: Nat) -> Span {
+    Span { at: x.at.byte(skip), len: size, align: x.align }
+}
+
+// The pieces of a page once a loan of `size` bytes is cut from `rest`, with
+// `pad` bytes of padding before it.
+logic fn cut(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> List<Slot> {
+    List::Cons(Slot::Out(part(rest, pad, size)), List::Cons(Slot::Kept(part(rest, 0, pad)), l))
+}
+
+logic fn part_is(x: Span, skip: Nat, size: Nat) -> @(
+    part(x, skip, size).at === x.at.byte(skip) && part(x, skip, size).len === size
+        && part(x, skip, size).align === x.align
+) {
+    _
+}
+
+logic fn part_first(x: Span, size: Nat) -> @(part(x, 0, size).at === x.at) {
+    let is = part_is(x, 0, size);
+    logical::trans(prove!(part(x, 0, size).at === x.at.byte(0)), Loc::byte_zero(x.at))
+}
+
+// The part of a part.
+logic fn part_next(x: Span, skip: Nat, size: Nat, left: Nat) -> @(
+    part(x, skip + size, left).at === x.at.byte(skip).byte(size)
+) {
+    let is = part_is(x, skip + size, left);
+    logical::trans(
+        prove!(part(x, skip + size, left).at === x.at.byte(skip + size)),
+        logical::sym(Loc::byte_add(x.at, skip, size)),
+    )
+}
+
+// What `rest` splits into when a loan is cut from it.
+logic fn cut_bytes(
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    total: @(pad + size + left === rest.len),
+) -> @(
+    bytes_of(rest)
+        === both(
+            bytes_of(part(rest, 0, pad)),
+            both(bytes_of(part(rest, pad, size)), bytes_of(part(rest, pad + size, left))),
+        )
+) {
+    let p = part_is(rest, 0, pad);
+    let first = part_first(rest, pad);
+    let m = part_is(rest, pad, size + left);
+    let x = part_is(rest, pad, size);
+    let q = part_is(rest, pad + size, left);
+    let next = part_next(rest, pad, size, left);
+    let a: @(
+        bytes_of(rest)
+            === <HeapStake as Charter>::join(
+                bytes_of(part(rest, 0, pad)),
+                bytes_of(part(rest, pad, size + left)),
+            )
+    ) =
+        bytes_cut(rest, part(rest, 0, pad), part(rest, pad, size + left), _, _, _);
+    let b: @(
+        bytes_of(part(rest, pad, size + left))
+            === <HeapStake as Charter>::join(
+                bytes_of(part(rest, pad, size)),
+                bytes_of(part(rest, pad + size, left)),
+            )
+    ) =
+        bytes_cut(
+            part(rest, pad, size + left),
+            part(rest, pad, size),
+            part(rest, pad + size, left),
+            _,
+            _,
+            _,
+        );
+    prove!(_) by |g: Goal| g.search(names!(both_is, part, both, back))
+}
+
+// `x` out of the middle of what holds it.
+logic fn both_pick(p: HeapStake, x: HeapStake, q: HeapStake, k: HeapStake) -> @(
+    both(both(p, both(x, q)), k) === both(x, both(q, both(p, k)))
+) {
+    let known5 = both_assoc(p, both(x, q), k);
+    let known6 = both_assoc(x, q, k);
+    let known7 = both_swap(p, x, both(q, k));
+    let known8 = both_swap(p, q, k);
+    prove!(_) by |g: Goal| g.search(names!(both_assoc, both, both_swap))
+}
+
+// The claim splits into the loan's part and what the arena still has.
+logic fn cut_unused(
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    l: List<Slot>,
+    total: @(pad + size + left === rest.len),
+) -> @(
+    unused(rest, l)
+        === both(
+            bytes_of(part(rest, pad, size)),
+            unused(part(rest, pad + size, left), cut(rest, pad, size, l)),
+        )
+) {
+    let p: HeapStake = bytes_of(part(rest, 0, pad));
+    let x: HeapStake = bytes_of(part(rest, pad, size));
+    let q: HeapStake = bytes_of(part(rest, pad + size, left));
+    let known = cut_kept(rest, pad, size, l);
+    let known2 = cut_bytes(rest, pad, size, left, total);
+    let found = both_pick(p, x, q, kept(l));
+    prove!(_) by |g: Goal| g.open(names!(unused)).substitute().check()
+}
+
+logic fn cut_kept(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
+    kept(cut(rest, pad, size, l)) === both(bytes_of(part(rest, 0, pad)), kept(l))
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn cut_all(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
+    all(cut(rest, pad, size, l))
+        === both(bytes_of(part(rest, pad, size)), both(bytes_of(part(rest, 0, pad)), all(l)))
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Its pages have the bytes they had.
+logic fn cut_whole(
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    l: List<Slot>,
+    total: @(pad + size + left === rest.len),
+) -> @(whole(part(rest, pad + size, left), cut(rest, pad, size, l)) === whole(rest, l)) {
+    let p: HeapStake = bytes_of(part(rest, 0, pad));
+    let x: HeapStake = bytes_of(part(rest, pad, size));
+    let q: HeapStake = bytes_of(part(rest, pad + size, left));
+    let known = cut_all(rest, pad, size, l);
+    let known2 = cut_bytes(rest, pad, size, left, total);
+    let known3 = both_swap(q, x, both(p, all(l)));
+    let found = back(both_pick(p, x, q, all(l)));
+    prove!(_) by |g: Goal| g.simplify(names!(whole)).substitute().check()
+}
+
+logic fn cut_len(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
+    len(cut(rest, pad, size, l)) === len(l) + 2
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn cut_count(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
+    count(cut(rest, pad, size, l)) === count(l) + 1
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// A kept piece answers to no number.
+logic fn kept_silent(x: Span, l: List<Slot>, j: Nat) -> @(
+    loan(List::Cons(Slot::Kept(x), l), j) === loan(l, j)
+) {
+    if decide!(j === len(l)) {
+        prove!(_) by |g: Goal| g.open(names!(no_loan, loan_new, loan_of)).check()
+    } else {
+        loan_old(Slot::Kept(x), l, j, _)
+    }
+}
+
+// The new loan's number, and no other number changed.
+logic fn cut_loan(rest: Span, pad: Nat, size: Nat, l: List<Slot>) -> @(
+    loan(cut(rest, pad, size, l), len(l) + 1) === Option::Some(part(rest, pad, size))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(cut, loan_new, part, loan_of)).check()
+}
+
+logic fn cut_other(
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    l: List<Slot>,
+    j: Nat,
+    other: @(j !== len(l) + 1),
+) -> @(loan(cut(rest, pad, size, l), j) === loan(l, j)) {
+    let found: @(loan((unfold!(cut(rest, pad, size, l))), j) === loan(l, j)) = {
+        let more = len_cons(Slot::Kept(part(rest, 0, pad)), l);
+        let found = kept_silent(part(rest, 0, pad), l, j);
+        prove!(_) by |g: Goal| g.open(names!(loan_old, part)).check()
+    };
+    found
+}
+
+logic fn out_at(l: List<Slot>, j: Nat) -> @((out_of(l).at)(j) === loan(l, j)) {
+    _
+}
+
+// What the ledger is told when a loan goes out.
+logic fn lend_free(
+    out: Out,
+    l: List<Slot>,
+    says: @(forall |j: Nat| (out.at)(j) === loan(l, j)),
+) -> @((out.at)(len(l) + 1) === Option::None) {
+    logical::trans(says(len(l) + 1), no_loan(l, len(l) + 1, _))
+}
+
+logic fn lend_add(
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    l: List<Slot>,
+    at: Loc,
+    n: Nat,
+    al: Nat,
+    here: @(at === rest.at.byte(pad)),
+    same: @(n === size),
+    align: @(al === rest.align),
+) -> @(
+    (out_of(cut(rest, pad, size, l)).at)(len(l) + 1)
+        === Option::Some(Span { at: at, len: n, align: al })
+) {
+    prove!(_) by |g: Goal| g.substitute().simplify(names!(out_at, cut, cut_loan, part)).check()
+}
+
+logic fn lend_keep(
+    out: Out,
+    rest: Span,
+    pad: Nat,
+    size: Nat,
+    l: List<Slot>,
+    says: @(forall |j: Nat| (out.at)(j) === loan(l, j)),
+) -> @(
+    forall |j: Nat| j !== len(l) + 1 ==> (out_of(cut(rest, pad, size, l)).at)(j) === (out.at)(j)
+) {
+    |j: Nat| |other: @(j !== len(l) + 1)| {
+        let found = cut_other(rest, pad, size, l, j, other);
+        prove!(_) by |g: Goal| g.search(names!(out_at, cut))
+    }
+}
+
+// And when loan `i` comes back.
+logic fn settle_keep(
+    out: Out,
+    l: List<Slot>,
+    i: Nat,
+    says: @(forall |j: Nat| (out.at)(j) === loan(l, j)),
+) -> @(forall |j: Nat| j !== i ==> (out_of(mark(l, i)).at)(j) === (out.at)(j)) {
+    |j: Nat| |other: @(j !== i)| {
+        let found = mark_other(l, i, j, other);
+        prove!(_) by |g: Goal| g.search(names!(out_at, mark))
+    }
+}
+
+logic fn settle_unused(
+    rest: Span,
+    l: List<Slot>,
+    i: Nat,
+    x: Span,
+    out: @(loan(l, i) === Option::Some(x)),
+) -> @(both(bytes_of(x), unused(rest, l)) === unused(rest, mark(l, i))) {
+    let found = both_swap(bytes_of(x), bytes_of(rest), kept(l));
+    prove!(_) by |g: Goal| g.search(names!(unused, mark_kept))
+}
+
+logic fn settle_whole(rest: Span, l: List<Slot>, i: Nat) -> @(
+    whole(rest, mark(l, i)) === whole(rest, l)
+) {
+    prove!(_) by |g: Goal| g.open(names!(whole, mark_all)).check()
+}
+
+// The arena goes on to another page and keeps the rest of the last one.
+logic fn turn_unused(page: Span, rest: Span, l: List<Slot>) -> @(
+    unused(page, List::Cons(Slot::Kept(rest), l)) === both(bytes_of(page), unused(rest, l))
+) {
+    _
+}
+
+logic fn turn_whole(page: Span, rest: Span, l: List<Slot>) -> @(
+    whole(page, List::Cons(Slot::Kept(rest), l)) === both(bytes_of(page), whole(rest, l))
+) {
+    _
+}
+
+logic fn turn_says(
+    out: Out,
+    rest: Span,
+    l: List<Slot>,
+    says: @(forall |j: Nat| (out.at)(j) === loan(l, j)),
+) -> @(forall |j: Nat| (out.at)(j) === loan(List::Cons(Slot::Kept(rest), l), j)) {
+    |j: Nat| logical::trans(says(j), logical::sym(kept_silent(rest, l, j)))
+}
+
+// With nothing out the claim is to the pages.
+logic fn end_unused(rest: Span, l: List<Slot>, none: @(count(l) === 0)) -> @(
+    unused(rest, l) === whole(rest, l)
+) {
+    prove!(_) by |g: Goal| g.open(names!(unused, whole, none_out)).check()
+}
+
+// A new arena has its page and no pieces.
+logic fn start_unused(page: Span) -> @(unused(page, List::Nil) === bytes_of(page)) {
+    none_right(bytes_of(page))
+}
+
+logic fn start_says(out: Out, new: @(out === loans::none())) -> @(
+    forall |j: Nat| (out.at)(j) === loan(List::Nil, j)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// ---------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------
+
+// `n` bytes from `a` on, in a block aligned to `al`.
+logic fn spans(a: Loc, n: Nat, al: Nat) -> Span {
+    Span { at: a, len: n, align: al }
+}
+
+logic fn spans_is(x: Span, a: Loc, n: Nat, al: Nat, is: @(x === spans(a, n, al))) -> @(
+    (x.at === a && x.len === n && x.align === al) && x === Span { at: a, len: n, align: al }
+) {
+    _
+}
+
+logic fn spans_at(
+    x: Span,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    b: Loc,
+    m: Nat,
+    bl: Nat,
+    is: @(x === spans(a, n, al)),
+    same: @((b === a && m === n) && bl === al),
+) -> @(x === spans(b, m, bl)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A page from the allocator `source`, which gets it back when the arena is
+// reset or ends. Its bytes are in the arena's own claim.
+#[derive(!Discard)]
+struct Page {
+    at: Loc,
+    len: Nat,
+    align: Nat,
+    source: Issuer,
+    ptr: Ptr<u8>,
+    here: @(ptr.loc() === at),
+    ticket: Receipt<at, len>,
+    names: @(ticket.issuer() === source && ticket.align() === align),
+    some: @(len > 0 && is_pow2(align)),
+}
+
+// Proofs see a page as the bytes it spans.
+impl Model for Page {
+    type M = Span;
+
+    logic fn model(s: Snap<Self>) -> Span {
+        spans(s.at, s.len, s.align)
+    }
+}
+
+// The bytes of a list of pages, `x` giving each one's place. The proofs
+// about it take any type of page, so that none of them repeats what a page
+// holds.
+logic fn pages<P: Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
+    match l {
+        List::Nil => no_bytes(),
+        List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)),
+    }
+}
+
+logic fn pages_nil<P: Logical + Copy>(x: P -> Span) -> @(pages<P>(List::Nil, x) === no_bytes()) {
+    prove!(pages<P>(List::Nil, x) === unfold!(pages<P>(List::Nil, x)))
+}
+
+logic fn pages_cons<P: Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
+    pages(List::Cons(p, more), x) === both(bytes_of(x(p)), pages(more, x))
+) {
+    prove!(pages(List::Cons(p, more), x) === unfold!(pages(List::Cons(p, more), x)))
+}
+
+// One page more at the end.
+logic fn pages_push<P: Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
+    pages(append(l, List::Cons(p, List::Nil)), x) === both(bytes_of(x(p)), pages(l, x))
+) {
+    match l {
+        List::Nil => {
+            pages_cons(p, List::Nil, x)
+        },
+        List::Cons(q, more) => {
+            let found = both_swap(bytes_of(x(q)), bytes_of(x(p)), pages(more, x));
+            prove!(_) by |g: Goal| g.search(names!(append_cons, pages_cons))
+        },
+    }
+}
+
+// A claim, its stake written another way.
+fn restate<x: HeapStake>(h: Holding<HeapStake, Heap, x>, y: HeapStake, same: @(x === y)) -> Holding<
+    HeapStake,
+    Heap,
+    y,
+> {
+    Holding::exchange(h, y, exchanges_equal<Heap>(x, y, same))
+}
+
+logic fn join_is<x: HeapStake>(a: HeapStake, b: HeapStake, e: @(x === both(a, b))) -> @(
+    x === <HeapStake as Charter>::join(a, b)
+) {
+    e
+}
+
+logic fn joined_is(
+    j: HeapStake,
+    a: HeapStake,
+    b: HeapStake,
+    x: HeapStake,
+    is: @(j === <HeapStake as Charter>::join(a, b)),
+    e: @(both(a, b) === x),
+) -> @(j === x) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Splits a claim written with `both`, and joins two.
+fn part_with<x: HeapStake>(
+    h: Holding<HeapStake, Heap, x>,
+    a: HeapStake,
+    b: HeapStake,
+    e: @(x === both(a, b)),
+) -> (l: Holding<HeapStake, Heap, a>, r: Holding<HeapStake, Heap, b>) {
+    Holding::split(a, b, h) # (join_is(a, b, e))
+}
+
+fn put_back<a: HeapStake, b: HeapStake>(
+    l: Holding<HeapStake, Heap, a>,
+    r: Holding<HeapStake, Heap, b>,
+    x: HeapStake,
+    e: @(both(a, b) === x),
+) -> Holding<HeapStake, Heap, x> {
+    let (j, is, h) = Holding::join(l, r);
+    let same = joined_is(j, a, b, x, is, e);
+    Holding::exchange(h, x, exchanges_equal<Heap>(j, x, same))
+}
+
+logic fn place(p: Snap<Page>) -> Span {
+    spans(p.at, p.len, p.align)
+}
+
+logic fn place_is(p: Snap<Page>) -> @(place(p) === spans(p.at, p.len, p.align)) {
+    prove!(place(p) === unfold!(place(p)))
+}
+
+logic fn later_pages(l: List<Snap<Page>>) -> HeapStake {
+    pages(l, |p: Snap<Page>| place(p))
+}
+
+logic fn later_none(l: List<Snap<Page>>, none: @(l === List::Nil)) -> @(
+    later_pages(l) === no_bytes()
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn later_push(
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    x: Span,
+    more: @(m === append(l, List::Cons(p, List::Nil))),
+    is: @(x === place(p)),
+) -> @(later_pages(m) === both(bytes_of(x), later_pages(l))) {
+    let found = pages_push(l, p, |p: Snap<Page>| place(p));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Every page of a list is from the allocator `from`, `by` giving each one's.
+// The proofs take any type of page, as those about `pages` do.
+logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(p, more) => by(p) === from && all_by(more, by, from),
+    }
+}
+
+logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
+    all_by<P>(List::Nil, by, from)
+) {
+    _
+}
+
+logic fn all_by_cons<P: Logical + Copy>(
+    p: P,
+    more: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    h: @(all_by(List::Cons(p, more), by, from)),
+) -> @(by(p) === from && all_by(more, by, from)) {
+    let step: @(unfold!(all_by(List::Cons(p, more), by, from))) = h;
+    _
+}
+
+logic fn all_by_prepend<P: Logical + Copy>(
+    p: P,
+    more: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    one: @(by(p) === from),
+    rest: @(all_by(more, by, from)),
+) -> @(all_by(List::Cons(p, more), by, from)) {
+    _
+}
+
+// One page more at the end, and one less.
+logic fn all_by_push<P: Logical + Copy>(
+    l: List<P>,
+    p: P,
+    by: P -> Issuer,
+    from: Issuer,
+    one: @(by(p) === from),
+) -> @(all_by(l, by, from) ==> all_by(append(l, List::Cons(p, List::Nil)), by, from)) {
+    match l {
+        List::Nil => |h: @(all_by<P>(List::Nil, by, from))| {
+            all_by_prepend(p, List::Nil, by, from, one, h)
+        },
+        List::Cons(q, more) => |h: @(all_by(List::Cons(q, more), by, from))| {
+            let parts: @(by(q) === from && all_by(more, by, from)) =
+                all_by_cons(q, more, by, from, h);
+            let rest: @(all_by(append(more, List::Cons(p, List::Nil)), by, from)) =
+                all_by_push(more, p, by, from, one)(_);
+            all_by_prepend(q, append(more, List::Cons(p, List::Nil)), by, from, _, rest)
+        },
+    }
+}
+
+logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: Issuer) -> @(
+    all_by(append(l, List::Cons(p, List::Nil)), by, from) ==> all_by(l, by, from) && by(p) === from
+) {
+    match l {
+        List::Nil => |h: @(all_by(append(List::Nil, List::Cons(p, List::Nil)), by, from))| {
+            let flat: @(all_by(List::Cons(p, List::Nil), by, from)) =
+                all_by_same(
+                    append(List::Nil, List::Cons(p, List::Nil)),
+                    List::Cons(p, List::Nil),
+                    by,
+                    from,
+                    append_nil(List::Cons(p, List::Nil)),
+                    h,
+                );
+            let parts: @(by(p) === from && all_by<P>(List::Nil, by, from)) =
+                all_by_cons(p, List::Nil, by, from, flat);
+            _
+        },
+        List::Cons(q, more) => |
+            h: @(all_by(append(List::Cons(q, more), List::Cons(p, List::Nil)), by, from)),
+        | {
+            let flat: @(all_by(List::Cons(q, append(more, List::Cons(p, List::Nil))), by, from)) =
+                all_by_same(
+                    append(List::Cons(q, more), List::Cons(p, List::Nil)),
+                    List::Cons(q, append(more, List::Cons(p, List::Nil))),
+                    by,
+                    from,
+                    append_cons(q, more, List::Cons(p, List::Nil)),
+                    h,
+                );
+            let parts: @(
+                by(q) === from && all_by(append(more, List::Cons(p, List::Nil)), by, from)
+            ) =
+                all_by_cons(q, append(more, List::Cons(p, List::Nil)), by, from, flat);
+            let rest: @(all_by(more, by, from) && by(p) === from) =
+                all_by_pop(more, p, by, from)(_);
+            let whole: @(all_by(List::Cons(q, more), by, from)) =
+                all_by_prepend(q, more, by, from, _, _);
+            _
+        },
+    }
+}
+
+logic fn all_by_same<P: Logical + Copy>(
+    l: List<P>,
+    m: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    same: @(l === m),
+    h: @(all_by(l, by, from)),
+) -> @(all_by(m, by, from)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn sourced(l: List<Snap<Page>>, from: Issuer) -> Prop {
+    all_by(l, |p: Snap<Page>| p.source, from)
+}
+
+logic fn sourced_none(l: List<Snap<Page>>, from: Issuer, none: @(l === List::Nil)) -> @(
+    sourced(l, from)
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(sourced)).check()
+}
+
+logic fn sourced_same(
+    l: List<Snap<Page>>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    same: @(m === l),
+) -> @(sourced(m, from)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn sourced_push(
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    more: @(m === append(l, List::Cons(p, List::Nil))),
+    one: @(p.source === from),
+) -> @(sourced(m, from)) {
+    let old: @(unfold!(sourced(l, from))) = was;
+    let found = all_by_push(l, p, |p: Snap<Page>| p.source, from, one)(old);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn sourced_pop(
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    last: @(l === append(m, List::Cons(p, List::Nil))),
+) -> @(sourced(m, from) && p.source === from) {
+    let apart: @(sourced(append(m, List::Cons(p, List::Nil)), from)) =
+        sourced_same(l, append(m, List::Cons(p, List::Nil)), from, was, logical::sym(last));
+    let old: @(unfold!(sourced(append(m, List::Cons(p, List::Nil)), from))) = apart;
+    all_by_pop(m, p, |p: Snap<Page>| p.source, from)(old)
+}
+
+// So is the page an arena lends from, if it is one of these.
+logic fn top_by(top: Snap<Option<Page>>, from: Issuer) -> Prop {
+    match top {
+        Option::None => true,
+        Option::Some(p) => p.source === from,
+    }
+}
+
+logic fn top_by_none(top: Snap<Option<Page>>, from: Issuer, none: @(top === Option::None)) -> @(
+    top_by(top, from)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn top_by_some(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    from: Issuer,
+    some: @(top === Option::Some(p)),
+    one: @(p.source === from),
+) -> @(top_by(top, from)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn top_by_is(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    from: Issuer,
+    some: @(top === Option::Some(p)),
+    was: @(top_by(top, from)),
+) -> @(p.source === from) {
+    let it: @(top_by(Option::Some(p), from)) =
+        top_by_same(top, Option::Some(p), from, was, logical::sym(some));
+    let one: @(unfold!(top_by(Option::Some(p), from))) = it;
+    one
+}
+
+logic fn top_by_same(
+    top: Snap<Option<Page>>,
+    now: Snap<Option<Page>>,
+    from: Issuer,
+    was: @(top_by(top, from)),
+    same: @(now === top),
+) -> @(top_by(now, from)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// ---------------------------------------------------------------------
+// The arena's books
+// ---------------------------------------------------------------------
+
+// What the arena knows and does not keep at run time: its page, the unused
+// rest of it, and the pieces.
+#[derive(Logical, Copy)]
+struct Books {
+    page: Span,
+    rest: Span,
+    l: List<Slot>,
+}
+
+// They agree with what it keeps: where the page starts, how many bytes it
+// has and an alignment of its start, how many are used, and how many loans
+// are out. And `out`, the loans its ledger has, are the pieces out.
+logic fn agree(g: Books, out: Out, base: Loc, end: Nat, align: Nat, used: Nat, live: Nat) -> Prop {
+    (base === g.page.at && end === g.page.len)
+        && (is_pow2(g.page.align) && align <= first_align(g.page))
+        && (
+            g.rest.at === g.page.at.byte(used) && g.rest.align === g.page.align
+                && used + g.rest.len === end
+        )
+        && live === count(g.l)
+        && (forall |j: Nat| (out.at)(j) === loan(g.l, j))
+}
+
+logic fn agree_parts(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    h: @(agree(g, out, base, end, align, used, live)),
+) -> @(
+    (base === g.page.at && end === g.page.len)
+        && (is_pow2(g.page.align) && align <= first_align(g.page))
+        && (
+            g.rest.at === g.page.at.byte(used) && g.rest.align === g.page.align
+                && used + g.rest.len === end
+        )
+        && live === count(g.l)
+        && (forall |j: Nat| (out.at)(j) === loan(g.l, j))
+) {
+    let open: @(unfold!(agree(g, out, base, end, align, used, live))) = h;
+    open
+}
+
+// A loan of `size` bytes goes out, `pad` bytes into the rest, and `left`
+// bytes stay.
+logic fn lent(g: Books, pad: Nat, size: Nat, left: Nat) -> Books {
+    Books { page: g.page, rest: part(g.rest, pad + size, left), l: cut(g.rest, pad, size, g.l) }
+}
+
+logic fn agree_lent(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    h: @(agree(g, out, base, end, align, used, live)),
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    total: @(pad + size + left === g.rest.len),
+) -> @(
+    agree(
+        lent(g, pad, size, left),
+        out_of(cut(g.rest, pad, size, g.l)),
+        base,
+        end,
+        align,
+        used + pad + size,
+        live + 1,
+    )
+) {
+    let was = agree_parts(g, out, base, end, align, used, live, h);
+    let here: @(g.rest.at === g.page.at.byte(used)) = _;
+    let is = part_is(g.rest, pad + size, left);
+    let at: @(part(g.rest, pad + size, left).at === g.page.at.byte(used + pad + size)) = {
+        let found = Loc::byte_add(g.page.at, used, pad + size);
+        prove!(_) by |g: Goal| g.search(names!())
+    };
+    let more = cut_count(g.rest, pad, size, g.l);
+    let says: @(
+        forall |j: Nat|
+            (out_of(cut(g.rest, pad, size, g.l)).at)(j) === loan(cut(g.rest, pad, size, g.l), j)
+    ) =
+        |j: Nat| out_at(cut(g.rest, pad, size, g.l), j);
+    prove!(_) by |g: Goal| g.simplify(names!(agree, lent)).check()
+}
+
+// Loan `i` comes back.
+logic fn returned(g: Books, i: Nat) -> Books {
+    Books { page: g.page, rest: g.rest, l: mark(g.l, i) }
+}
+
+logic fn agree_returned(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    h: @(agree(g, out, base, end, align, used, live)),
+    i: Nat,
+    x: Span,
+    is: @(loan(g.l, i) === Option::Some(x)),
+    fewer: Nat,
+    one: @(fewer + 1 === live),
+) -> @(agree(returned(g, i), out_of(mark(g.l, i)), base, end, align, used, fewer)) {
+    let was = agree_parts(g, out, base, end, align, used, live, h);
+    let less = mark_count(g.l, i, x, is);
+    let says: @(forall |j: Nat| (out_of(mark(g.l, i)).at)(j) === loan(mark(g.l, i), j)) =
+        |j: Nat| out_at(mark(g.l, i), j);
+    prove!(_) by |g: Goal| g.open(names!(agree, returned)).check()
+}
+
+// The arena goes on to a new page.
+logic fn turned(g: Books, page: Span) -> Books {
+    Books { page: page, rest: page, l: List::Cons(Slot::Kept(g.rest), g.l) }
+}
+
+logic fn agree_turned(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    h: @(agree(g, out, base, end, align, used, live)),
+    page: Span,
+    at: Loc,
+    size: Nat,
+    al: Nat,
+    here: @(at === page.at && size === page.len),
+    aligned: @(is_pow2(page.align) && al <= first_align(page)),
+) -> @(agree(turned(g, page), out, at, size, al, 0, live)) {
+    let was = agree_parts(g, out, base, end, align, used, live, h);
+    let first: @(page.at === page.at.byte(0)) = logical::sym(Loc::byte_zero(page.at));
+    let same = count_kept(g.rest, g.l);
+    let says = turn_says(out, g.rest, g.l, _);
+    prove!(_) by |g: Goal| g.open(names!(agree, turned)).check()
+}
+
+logic fn count_nil() -> @(count(List::Nil) === 0) {
+    _
+}
+
+// The books of a new arena.
+logic fn opened(page: Span) -> Books {
+    Books { page: page, rest: page, l: List::Nil }
+}
+
+logic fn agree_opened(
+    page: Span,
+    out: Out,
+    at: Loc,
+    size: Nat,
+    al: Nat,
+    here: @(at === page.at && size === page.len),
+    aligned: @(is_pow2(page.align) && al <= first_align(page)),
+    new: @(out === loans::none()),
+) -> @(agree(opened(page), out, at, size, al, 0, 0)) {
+    let first: @(page.at === page.at.byte(0)) = logical::sym(Loc::byte_zero(page.at));
+    let none = count_nil();
+    let says = start_says(out, new);
+    prove!(_) by |g: Goal| g.open(names!(agree, opened)).check()
+}
+
+// ---------------------------------------------------------------------
+// The arena's body
+// ---------------------------------------------------------------------
+
+// The page a caller gave the arena, and the receipt that gives it back to
+// whoever lent it.
+#[derive(!Discard)]
+struct Given {
+    at: Loc,
+    len: Nat,
+    align: Nat,
+    source: Issuer,
+    ptr: Ptr<u8>,
+    here: @(ptr.loc() === at),
+    ticket: Receipt<at, len>,
+    names: @(ticket.issuer() === source && ticket.align() === align),
+    some: @(len > 0 && is_pow2(align)),
+}
+
+impl Given {
+    logic fn root(self: Snap<Self>) -> Span {
+        spans(self.at, self.len, self.align)
+    }
+}
+
+// What never changes: the page the arena was made with, and the allocator
+// that the others come from.
+#[derive(Logical, Copy)]
+struct Home {
+    page: Span,
+    from: Issuer,
+}
+
+// What an arena says of its body: its ledger, its home, and how many loans
+// are out.
+#[derive(Logical, Copy)]
+struct Says {
+    loans: Asset<Loans>,
+    root: Home,
+    busy: Nat,
+}
+
+// The page an arena lends from now, the ones it has left, and what it lent.
+// `says` comes first: a proof that reads a field writes out the types of all
+// fields after it.
+#[derive(!Discard)]
+struct Body {
+    says: Says,
+    from: Issuer,
+    loans: Asset<Loans>,
+    g: Books,
+    out: Out,
+    // the page it lends from: its start, its size, an alignment of its
+    // start, and how much of it is used
+    base: Ptr<u8>,
+    end: usize,
+    align: usize,
+    used: usize,
+    live: usize,
+    said: @(says.loans === loans && says.busy === live && says.root.from === from),
+    // that page, if the arena took it from its allocator, and the ones it
+    // has left
+    top: Option<Page>,
+    left: Parts<Page>,
+    // they are all from its allocator, and so is the list itself
+    first_by: @(top_by(snap!(top), from)),
+    rest_by: @(sourced(Parts::elems(snap!(left)), from)),
+    kept: @(Parts::is_from(snap!(left), from)),
+    now: @(g.page === front(says.root.page, snap!(top))),
+    agree: @(agree(g, out, base.loc(), end, align, used, live)),
+    backed: @(
+        whole(g.rest, g.l)
+            === both(bytes_of(says.root.page), taken(snap!(top), Parts::elems(snap!(left))))
+    ),
+    free: Holding<
+        HeapStake,
+        Heap,
+        {
+            unused(g.rest, g.l)
+        },
+    >,
+    book: Ledger<loans, out>,
+}
+
+// Where a loan starts in what is left of the page.
+logic fn fits(used: Nat, end: Nat, size: Nat, align: Nat, pad: Nat) -> Prop {
+    multiple(used + pad, align) && used + pad + size <= end
+}
+
+logic fn padded(
+    used: Nat,
+    end: Nat,
+    size: Nat,
+    align: Nat,
+    over: Nat,
+    pad: Nat,
+    some: @(0 < align),
+    is: @(over === used % align),
+    none: @(over === 0 ==> pad === 0),
+    fill: @(over !== 0 ==> pad + over === align),
+    room: @(used + pad + size <= end),
+) -> @(fits(used, end, size, align, pad)) {
+    let q: Nat = used / align;
+    let all: @(used === q * align + used % align) = _;
+    let m: @(multiple(used + pad, align)) = if decide!(over === 0) {
+        multiple_of(used + pad, align, q, _)
+    } else {
+        let whole: @(pad + over === align) = fill(_);
+        let more: @((q + 1) * align === q * align + align) = logical::succ_mul(q, align);
+        multiple_of(used + pad, align, q + 1, _)
+    };
+    _
+}
+
+logic fn over_less(used: Nat, align: Nat, some: @(0 < align)) -> @(used % align < align) {
+    _
+}
+
+// How far the next multiple of `align` is, `over` past the last one.
+fn to_next(over: usize, align: usize) -> (pad: usize)
+    needs(@(over < align))
+    gives(@(over === 0 ==> pad === 0), @(over !== 0 ==> pad + over === align))
+{
+    if over == 0 {
+        0
+    } else {
+        align - over
+    }
+}
+
+// The padding before a loan of `size` bytes, if the page has room for both.
+// For an alignment known when the program is compiled the remainder is a
+// mask.
+fn padding(used: usize, end: usize, size: usize, align: usize) -> (ok: bool, pad: usize)
+    needs(@(used <= end), power: @(is_pow2(align)))
+    gives(@(ok ==> fits(used, end, size, align, pad)))
+{
+    let some = pow2_some(align, power);
+    let over = used % align;
+    let less = over_less(used, align, some);
+    let pad = to_next(over, align);
+    let left = end - used;
+    if pad > left {
+        return (false, 0);
+    }
+    let after = left - pad;
+    if size > after {
+        return (false, 0);
+    }
+    let is: @(over === used % align) = _;
+    let room: @(used + pad + size <= end) = _;
+    let ok = padded(used, end, size, align, over, pad, some, is, _, _, room);
+    (true, pad)
+}
+
+// What is left of `whole` without `taken`.
+fn left_of(whole: Nat, taken: Nat, le: @(taken <= whole)) -> (
+    left: Nat,
+    sum: @(taken + left === whole),
+) {
+    let left: Nat = logical::to_nat(whole - taken);
+    let sum: @(left + taken === whole) = _;
+    (left, _)
+}
+
+// The sums of a loan, away from the arena's many facts: where it starts and
+// where it ends in its page, and how much of the page stays.
+fn measure(
+    used: usize,
+    pad: usize,
+    size: usize,
+    end: usize,
+    rest: Nat,
+    filled: @(used + rest === end),
+    room: @(used + pad + size <= end),
+) -> (left: Nat, start: usize, to: usize)
+    gives(@(start === used + pad), @(to === used + pad + size), @(pad + size + left === rest))
+{
+    let start = used + pad;
+    let to = start + size;
+    let (left, sum) = left_of(rest, pad + size, _);
+    (left, start, to)
+}
+
+// Name a logical value before it is an index.
+logic fn as_loc(a: Loc) -> Loc {
+    a
+}
+
+logic fn as_loc_is(a: Loc) -> @(a === as_loc(a)) {
+    _
+}
+
+logic fn as_nat(n: Nat) -> Nat {
+    n
+}
+
+logic fn as_nat_is(n: Nat) -> @(n === as_nat(n)) {
+    _
+}
+
+// The number of the next loan.
+logic fn number(l: List<Slot>) -> Nat {
+    len(l) + 1
+}
+
+logic fn number_is(l: List<Slot>) -> @(number(l) === len(l) + 1) {
+    _
+}
+
+// What a loan does to the claim, the ledger and the pages, in the words of
+// the new books `b`.
+logic fn lent_unused(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    total: @(pad + size + left === g.rest.len),
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+) -> @(unused(g.rest, g.l) === both(bytes_of(part(g.rest, pad, size)), unused(b.rest, b.l))) {
+    let found = cut_unused(g.rest, pad, size, left, g.l, total);
+    prove!(_) by |g: Goal| g.simplify(names!(lent)).check()
+}
+
+logic fn lent_whole<sum: HeapStake>(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    total: @(pad + size + left === g.rest.len),
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    was: @(whole(g.rest, g.l) === sum),
+) -> @(whole(b.rest, b.l) === sum) {
+    let same: @(whole(b.rest, b.l) === whole(g.rest, g.l)) = {
+        let found = cut_whole(g.rest, pad, size, left, g.l, total);
+        prove!(_) by |g: Goal| g.simplify(names!(lent)).check()
+    };
+    follow(same, was)
+}
+
+logic fn lent_front(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    now: Span,
+    was: @(g.page === now),
+) -> @(b.page === now) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn lent_out(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    next: Out,
+    says: @(next === out_of(b.l)),
+) -> @(next === out_of(cut(g.rest, pad, size, g.l))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn lent_free(
+    g: Books,
+    out: Out,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    i: Nat,
+    last: @(i === len(g.l) + 1),
+) -> @((out.at)(i) === Option::None) {
+    let found = lend_free(out, g.l, says);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn lent_enter(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    next: Out,
+    is: @(next === out_of(cut(g.rest, pad, size, g.l))),
+    i: Nat,
+    last: @(i === len(g.l) + 1),
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    at: @(a === g.rest.at.byte(pad)),
+    count: @(n === size),
+    align: @(al === g.rest.align),
+) -> @((next.at)(i) === Option::Some(Span { at: a, len: n, align: al })) {
+    let found = lend_add(g.rest, pad, size, g.l, a, n, al, at, count, align);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn lent_keep(
+    g: Books,
+    out: Out,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    pad: Nat,
+    size: Nat,
+    next: Out,
+    is: @(next === out_of(cut(g.rest, pad, size, g.l))),
+    i: Nat,
+    last: @(i === len(g.l) + 1),
+) -> @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)) {
+    let found = lend_keep(out, g.rest, pad, size, g.l, says);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn lent_agree(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    was: @(agree(g, out, base, end, align, used, live)),
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    total: @(pad + size + left === g.rest.len),
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    next: Out,
+    says: @(next === out_of(cut(g.rest, pad, size, g.l))),
+    to: Nat,
+    up_to: @(to === used + pad + size),
+    more: Nat,
+    one: @(more === live + 1),
+) -> @(agree(b, next, base, end, align, to, more)) {
+    let found = agree_lent(g, out, base, end, align, used, live, was, pad, size, left, total);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The bytes of a loan out of the claim, and its entry in the ledger.
+fn lend_bytes<k: Asset<Loans>, out: Out>(
+    g: Books,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    power: @(is_pow2(g.rest.align)),
+    pad: Nat,
+    size: Nat,
+    some: @(size > 0),
+    left: Nat,
+    total: @(pad + size + left === g.rest.len),
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    next: Out,
+    new: @(next === out_of(cut(g.rest, pad, size, g.l))),
+    free: Holding<
+        HeapStake,
+        Heap,
+        {
+            unused(g.rest, g.l)
+        },
+    >,
+    book: Ledger<k, out>,
+) -> (
+    a: Loc,
+    n: Nat,
+    bytes: Bytes<a, n>,
+    ticket: Receipt<a, n>,
+    kept: Holding<
+        HeapStake,
+        Heap,
+        {
+            unused(b.rest, b.l)
+        },
+    >,
+    after: Ledger<k, next>,
+)
+    gives(
+        @(a === g.rest.at.byte(pad) && n === size),
+        @(ticket.issuer() === Issuer::Ledger(k)),
+        @(ticket.align() === bytes.block_align()),
+        @(bytes.align() === first_align(part(g.rest, pad, size))),
+    )
+{
+    let x: Span = part(g.rest, pad, size);
+    let shape = part_is(g.rest, pad, size);
+    let (mine, kept) =
+        part_with(
+            free,
+            bytes_of(x),
+            unused(b.rest, b.l),
+            lent_unused(g, pad, size, left, total, b, is),
+        );
+    let a: Loc = as_loc(x.at);
+    let at = as_loc_is(x.at);
+    let n: Nat = as_nat(size);
+    let count = as_nat_is(size);
+    let bytes: Bytes<a, n> = Bytes::from_holding(x, mine);
+    let al: Nat = as_nat(x.align);
+    let al_is = as_nat_is(x.align);
+    let i: Nat = number(g.l);
+    let last = number_is(g.l);
+    let clear: @((out.at)(i) === Option::None) = lent_free(g, out, says, i, last);
+    let enter: @((next.at)(i) === Option::Some(Span { at: a, len: n, align: al })) =
+        lent_enter(g, pad, size, next, new, i, last, a, n, al, _, _, _);
+    let keep: @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)) =
+        lent_keep(g, out, says, pad, size, next, new, i, last);
+    let (after, entry) = book.lend(clear, enter, keep);
+    let ticket = Receipt::of_loan(entry);
+    (a, n, bytes, ticket, kept, after)
+}
+
+// What a return does, in the words of the new books `b`.
+logic fn returned_unused(
+    g: Books,
+    i: Nat,
+    x: Span,
+    was: @(loan(g.l, i) === Option::Some(x)),
+    b: Books,
+    is: @(b === returned(g, i)),
+) -> @(both(bytes_of(x), unused(g.rest, g.l)) === unused(b.rest, b.l)) {
+    let found = settle_unused(g.rest, g.l, i, x, was);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn returned_front(
+    g: Books,
+    i: Nat,
+    b: Books,
+    is: @(b === returned(g, i)),
+    now: Span,
+    was: @(g.page === now),
+) -> @(b.page === now) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn returned_whole<sum: HeapStake>(
+    g: Books,
+    i: Nat,
+    b: Books,
+    is: @(b === returned(g, i)),
+    was: @(whole(g.rest, g.l) === sum),
+) -> @(whole(b.rest, b.l) === sum) {
+    let same: @(whole(b.rest, b.l) === whole(g.rest, g.l)) = {
+        let found = settle_whole(g.rest, g.l, i);
+        prove!(_) by |g: Goal| g.substitute().check()
+    };
+    follow(same, was)
+}
+
+logic fn returned_keep(
+    g: Books,
+    out: Out,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    i: Nat,
+    next: Out,
+    new: @(next === out_of(mark(g.l, i))),
+) -> @(forall |j: Nat| j !== i ==> (next.at)(j) === (out.at)(j)) {
+    let found = settle_keep(out, g.l, i, says);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn returned_agree(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    was: @(agree(g, out, base, end, align, used, live)),
+    i: Nat,
+    x: Span,
+    lent: @(loan(g.l, i) === Option::Some(x)),
+    fewer: Nat,
+    one: @(fewer + 1 === live),
+    b: Books,
+    is: @(b === returned(g, i)),
+    next: Out,
+    new: @(next === out_of(mark(g.l, i))),
+) -> @(agree(b, next, base, end, align, used, fewer)) {
+    let found = agree_returned(g, out, base, end, align, used, live, was, i, x, lent, fewer, one);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Whose loan `i` was.
+logic fn loan_was(
+    g: Books,
+    out: Out,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    i: Nat,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    x: Span,
+    is: @(x === Span { at: a, len: n, align: al }),
+    was: @((out.at)(i) === Option::Some(Span { at: a, len: n, align: al })),
+) -> @(loan(g.l, i) === Option::Some(x)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A loan's bytes go back to the claim, and its entry to the ledger. `x` is
+// what it was.
+fn settle_bytes<k: Asset<Loans>, out: Out, a: Loc, n: Nat, i: Nat, al: Nat>(
+    g: Books,
+    says: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)),
+    b: Books,
+    is: @(b === returned(g, i)),
+    next: Out,
+    new: @(next === out_of(mark(g.l, i))),
+    bytes: Bytes<a, n>,
+    some: @(n > 0),
+    paired: @(al === bytes.block_align()),
+    entry: Lent<k, i, a, n, al>,
+    free: Holding<
+        HeapStake,
+        Heap,
+        {
+            unused(g.rest, g.l)
+        },
+    >,
+    book: Ledger<k, out>,
+) -> (
+    x: Span,
+    kept: Holding<
+        HeapStake,
+        Heap,
+        {
+            unused(b.rest, b.l)
+        },
+    >,
+    after: Ledger<k, next>,
+)
+    gives(@(loan(g.l, i) === Option::Some(x)))
+{
+    let x: Span = spans(a, n, al);
+    let shape = spans_is(x, a, n, al, _);
+    let keep = returned_keep(g, out, says, i, next, new);
+    let after = book.settle(entry, keep);
+    let lent = loan_was(g, out, says, i, a, n, al, x, _, _);
+    let mine = bytes.into_holding(x);
+    let kept = put_back(mine, free, unused(b.rest, b.l), returned_unused(g, i, x, lent, b, is));
+    (x, kept, after)
+}
+
+logic fn returned_out(g: Books, i: Nat, b: Books, is: @(b === returned(g, i))) -> @(
+    out_of(b.l) === out_of(mark(g.l, i))
+) {
+    _
+}
+
+fn one_less(live: usize, left: Nat, is: @(left + 1 === live)) -> (fewer: usize)
+    gives(@(fewer + 1 === live))
+{
+    live - 1
+}
+
+// Where a loan starts, counted from the start of its page.
+logic fn lent_at(
+    g: Books,
+    base: Loc,
+    used: Nat,
+    pad: Nat,
+    a: Loc,
+    here: @(base === g.page.at),
+    rest: @(g.rest.at === g.page.at.byte(used)),
+    at: @(a === g.rest.at.byte(pad)),
+    start: Nat,
+    starts: @(start === used + pad),
+) -> @(base.byte(start) === a) {
+    let found = logical::sym(Loc::byte_add(g.page.at, used, pad));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn rest_power(
+    g: Books,
+    power: @(is_pow2(g.page.align)),
+    same: @(g.rest.align === g.page.align),
+) -> @(is_pow2(g.rest.align)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// It is aligned as it was asked to be.
+logic fn lent_align(
+    g: Books,
+    used: Nat,
+    pad: Nat,
+    size: Nat,
+    least: Nat,
+    align: Nat,
+    whole: @(is_pow2(g.page.align)),
+    power: @(is_pow2(align)),
+    le: @(align <= least && least <= first_align(g.page)),
+    m: @(multiple(used + pad, align)),
+    rest: @(g.rest.at === g.page.at.byte(used) && g.rest.align === g.page.align),
+) -> @(align <= first_align(part(g.rest, pad, size))) {
+    let is = part_is(g.rest, pad, size);
+    let at: @(part(g.rest, pad, size).at === g.page.at.byte(used + pad)) = {
+        let found = Loc::byte_add(g.page.at, used, pad);
+        prove!(_) by |g: Goal| g.search(names!())
+    };
+    first_align_least(g.page, part(g.rest, pad, size), used + pad, align, whole, power, _, m, _)
+}
+
+logic fn fits_parts(
+    used: Nat,
+    end: Nat,
+    size: Nat,
+    align: Nat,
+    pad: Nat,
+    h: @(fits(used, end, size, align, pad)),
+) -> @(multiple(used + pad, align) && used + pad + size <= end) {
+    let open: @(unfold!(fits(used, end, size, align, pad))) = h;
+    open
+}
+
+logic fn sixteen() -> @(is_pow2(16)) {
+    pow2_is_pow2(4)
+}
+
+// How long the next page is: twice the last one if a `usize` holds that, so
+// that there are few of them, at least 1024, and enough for the loan that
+// asks for it.
+fn next_len(end: usize, size: usize) -> (len: usize) gives(@(size <= len)) {
+    let twice = match end.checked_mul(2) {
+        Some(n) => n,
+        None => end,
+    };
+    let len = if twice < 1024 {
+        1024
+    } else {
+        twice
+    };
+    if len < size {
+        size
+    } else {
+        len
+    }
+}
+
+// Its alignment: 16, or more if the loan asks for more.
+fn next_align(align: usize, power: @(is_pow2(align))) -> (al: usize)
+    gives(@(is_pow2(al)), @(align <= al))
+{
+    if align < 16 {
+        let even = sixteen();
+        16
+    } else {
+        align
+    }
+}
+
+logic fn power_of(x: Span, al: Nat, power: @(is_pow2(x.align)), same: @(al === x.align)) -> @(
+    is_pow2(al)
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A block from the allocator `from`, as a page and the claim to its bytes,
+// and back.
+fn page_from<a: Loc, n: Nat>(
+    raw: Raw<a, n>,
+    x: Span,
+    from: Issuer,
+    is: @(x === spans(a, n, raw.bytes.block_align())),
+    some: @(n > 0),
+    issued: @(raw.ticket.issuer() === from),
+) -> (
+    start: Ptr<u8>,
+    page: Page,
+    claim: Holding<
+        HeapStake,
+        Heap,
+        {
+            bytes_of(x)
+        },
+    >,
+)
+    gives(
+        @(start.loc() === x.at && x.len === n),
+        @(is_pow2(x.align) && first_align(x) === raw.bytes.align()),
+        @(x === place(snap!(page)) && page.source === from),
+    )
+{
+    let shape = spans_is(x, a, n, Bytes::block_align(snap!(raw.bytes)), is);
+    let al: Nat = as_nat(Bytes::block_align(snap!(raw.bytes)));
+    let al_is = as_nat_is(Bytes::block_align(snap!(raw.bytes)));
+    let Raw { ptr, at, bytes, ticket, paired } = raw;
+    let mine = bytes.into_holding(x);
+    let claim = restate(mine, bytes_of(x), _);
+    let even = power_of(x, al, _, _);
+    let names: @(ticket.issuer() === from && ticket.align() === al) = _;
+    let page = Page {
+        at: a,
+        len: n,
+        align: al,
+        source: from,
+        ptr,
+        here: at,
+        ticket,
+        names,
+        some: _,
+    };
+    let seen = place_is(snap!(page));
+    (ptr, page, claim)
+}
+
+fn page_into(
+    page: Page,
+    x: Span,
+    from: Issuer,
+    is: @(x === place(snap!(page)) && page.source === from),
+    claim: Holding<
+        HeapStake,
+        Heap,
+        {
+            bytes_of(x)
+        },
+    >,
+) -> (a: Loc, n: Nat, raw: Raw<a, n>, h: @(n > 0 && raw.ticket.issuer() === from)) {
+    let seen = place_is(snap!(page));
+    let own: @(page.source === from) = _;
+    let Page { at: b, len: m, align: al, source, ptr, here, ticket, names, some } = page;
+    let mine: @(source === from) = own;
+    let taker: @(ticket.issuer() === source) = _;
+    let back: @(ticket.issuer() === from) = logical::trans(taker, mine);
+    let shape = spans_is(x, b, m, al, _);
+    let bytes: Bytes<b, m> = Bytes::from_holding(x, claim);
+    let even: @(x.align === al) = _;
+    let whole: @(bytes.block_align() === al) = _;
+    let paired: @(ticket.align() === bytes.block_align()) = _;
+    let block: Raw<b, m> = Raw { ptr, at: here, bytes, ticket, paired };
+    (b, m, block, _)
+}
+
+logic fn issued_by(
+    i: Issuer,
+    from: Issuer,
+    id: Issuer,
+    is: @(i === from),
+    named: @(id === from),
+) -> @(i === id) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Gives one page back.
+fn free_page<B: ?Discard + Allocator>(
+    page: Page,
+    x: Span,
+    from: Issuer,
+    is: @(x === place(snap!(page)) && page.source === from),
+    claim: Holding<
+        HeapStake,
+        Heap,
+        {
+            bytes_of(x)
+        },
+    >,
+    pages: &mut B,
+    named: @(B::id() === from),
+) {
+    let (_at, _size, raw, h) = page_into(page, x, from, is, claim);
+    let own = issued_by(Receipt::issuer(snap!(raw.ticket)), from, B::id(), _, named);
+    pages.free(raw)
+}
+
+// The bytes of the page an arena lends from, if it took that page from its
+// allocator, and of the pages it has left.
+logic fn taken(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> HeapStake {
+    match top {
+        Some(p) => both(bytes_of(place(p)), later_pages(l)),
+        None => later_pages(l),
+    }
+}
+
+// The page an arena lends from: the one it took last, or `root`, the one it
+// was made with.
+logic fn front(root: Span, top: Snap<Option<Page>>) -> Span {
+    match top {
+        Some(p) => place(p),
+        None => root,
+    }
+}
+
+logic fn taken_some(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    x: Span,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+) -> @(taken(top, l) === both(bytes_of(x), later_pages(l))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn taken_none(top: Snap<Option<Page>>, l: List<Snap<Page>>, is: @(top === Option::None)) -> @(
+    taken(top, l) === later_pages(l)
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn front_some(
+    root: Span,
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    x: Span,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+) -> @(front(root, top) === x) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn front_none(root: Span, top: Snap<Option<Page>>, is: @(top === Option::None)) -> @(
+    front(root, top) === root
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The page `p` was the one lent from, and goes on the list of those left.
+logic fn shelved(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    m: List<Snap<Page>>,
+    is: @(top === Option::Some(p)),
+    more: @(m === append(l, List::Cons(p, List::Nil))),
+) -> @(later_pages(m) === taken(top, l)) {
+    let two = taken_some(top, p, l, place(p), is, _);
+    let found = later_push(l, p, m, place(p), more, _);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn later_same(
+    m: List<Snap<Page>>,
+    now: List<Snap<Page>>,
+    all: HeapStake,
+    is: @(later_pages(m) === all),
+    same: @(now === m),
+) -> @(later_pages(now) === all) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn pushed_same(
+    before: List<Snap<Page>>,
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    alike: @(before === l),
+    pushed: @(m === append(before, List::Cons(p, List::Nil))),
+) -> @(m === append(l, List::Cons(p, List::Nil))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The page lent from is `p` again.
+logic fn some_again(
+    was: Snap<Option<Page>>,
+    p: Snap<Page>,
+    now: Snap<Option<Page>>,
+    q: Snap<Page>,
+    had: @(was === Option::Some(p)),
+    has: @(now === Option::Some(q)),
+    same: @(q === p),
+) -> @(now === was) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// What `shelve` says when the list has grown, and when it could not.
+logic fn shelf_grown(
+    ok: bool,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    was: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    is: @(ok === true),
+    gone: @(now === Option::None),
+    more: @(later_pages(m) === taken(was, l)),
+) -> @(
+    (ok ==> now === Option::None && later_pages(m) === taken(was, l))
+        && (ok === false ==> now === was && m === l)
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn shelf_kept(
+    ok: bool,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    was: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    is: @(ok === false),
+    again: @(now === was),
+    same: @(m === l),
+) -> @(
+    (ok ==> now === Option::None && later_pages(m) === taken(was, l))
+        && (ok === false ==> now === was && m === l)
+) {
+    _
+}
+
+// Puts the page lent from on the list of those left. If the list can't
+// grow, everything stays as it was.
+fn shelve<B: ?Discard + Allocator>(
+    top: Option<Page>,
+    left: Parts<Page>,
+    from: Issuer,
+    one: @(top_by(snap!(top), from)),
+    all: @(sourced(Parts::elems(snap!(left)), from)),
+    kept: @(Parts::is_from(snap!(left), from)),
+    pages: &mut B,
+    named: @(B::id() === from),
+) -> (ok: bool, now: Option<Page>, more: Parts<Page>)
+    needs(&Heap)
+    gives(
+        @(
+            ok
+                ==> snap!(now) === Option::None
+                    && later_pages(Parts::elems(snap!(more)))
+                        === taken(snap!(top), Parts::elems(snap!(left)))
+        ),
+        @(
+            ok === false
+                ==> snap!(now) === snap!(top)
+                    && Parts::elems(snap!(more)) === Parts::elems(snap!(left))
+        ),
+        @(sourced(Parts::elems(snap!(more)), from) && Parts::is_from(snap!(more), from)),
+    )
+{
+    let was: Snap<Option<Page>> = snap!(top);
+    let l: List<Snap<Page>> = Parts::elems(snap!(left));
+    match top {
+        None => {
+            let same = taken_none(was, l, _);
+            (true, None, left)
+        },
+        Some(page) => {
+            let p: Snap<Page> = snap!(page);
+            let own = top_by_is(was, p, from, _, one);
+            let mut list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+            let before: List<Snap<Page>> = Vec::elems(snap!(list));
+            let alike: @(before === l) = _;
+            match list.try_push(page) {
+                Ok(_) => {
+                    let m: List<Snap<Page>> = Vec::elems(snap!(list));
+                    let pushed = pushed_same(before, l, p, m, alike, _);
+                    let more = shelved(was, p, l, m, _, pushed);
+                    let listed = sourced_push(l, p, m, from, all, pushed, own);
+                    let list = list.into_parts(from, named);
+                    let same: @(Parts::elems(snap!(list)) === m) = _;
+                    let listed = sourced_same(m, Parts::elems(snap!(list)), from, listed, same);
+                    let more = later_same(m, Parts::elems(snap!(list)), taken(was, l), more, same);
+                    let now: Option<Page> = None;
+                    let gone: @(snap!(now) === Option::None) = _;
+                    let ok = true;
+                    let says =
+                        shelf_grown(
+                            ok,
+                            snap!(now),
+                            Parts::elems(snap!(list)),
+                            was,
+                            l,
+                            _,
+                            gone,
+                            more,
+                        );
+                    (ok, now, list)
+                },
+                Err(page) => {
+                    let m: List<Snap<Page>> = Vec::elems(snap!(list));
+                    let kept_all: @(m === before) = _;
+                    let list = list.into_parts(from, named);
+                    let moved: @(Parts::elems(snap!(list)) === m) = _;
+                    let whole: @(m === l) = logical::trans(kept_all, alike);
+                    let same: @(Parts::elems(snap!(list)) === l) = logical::trans(moved, whole);
+                    let listed = sourced_same(l, Parts::elems(snap!(list)), from, all, same);
+                    let q: Snap<Page> = snap!(page);
+                    let back: @(q === p) = _;
+                    let now: Option<Page> = Some(page);
+                    let again: @(snap!(now) === was) =
+                        some_again(was, p, snap!(now), q, _, _, back);
+                    let ok = false;
+                    let says =
+                        shelf_kept(
+                            ok,
+                            snap!(now),
+                            Parts::elems(snap!(list)),
+                            was,
+                            l,
+                            _,
+                            again,
+                            same,
+                        );
+                    (ok, now, list)
+                },
+            }
+        },
+    }
+}
+
+// A proof under an equation of its proposition, both ways.
+logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn opened_by<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// No page is left where there was none.
+fn no_page(top: Option<Page>, none: @(snap!(top) === Option::None)) {
+    match top {
+        None => (),
+        Some(_page) => unreachable(_),
+    }
+}
+
+// What a new page does, in the words of the new books `b`.
+logic fn turned_unused(
+    g: Books,
+    x: Span,
+    c: HeapStake,
+    made: @(c === bytes_of(x)),
+    b: Books,
+    is: @(b === turned(g, x)),
+) -> @(both(c, unused(g.rest, g.l)) === unused(b.rest, b.l)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The same books, over the same pages in other words.
+logic fn kept_whole<root: HeapStake>(
+    g: Books,
+    old: HeapStake,
+    new: HeapStake,
+    was: @(whole(g.rest, g.l) === both(root, old)),
+    same: @(new === old),
+) -> @(whole(g.rest, g.l) === both(root, new)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
+    g: Books,
+    x: Span,
+    b: Books,
+    is: @(b === turned(g, x)),
+    was: @(whole(g.rest, g.l) === both(root, old)),
+    more: @(new === both(bytes_of(x), old)),
+) -> @(whole(b.rest, b.l) === both(root, new)) {
+    let one: @(whole(b.rest, b.l) === both(bytes_of(x), whole(g.rest, g.l))) = {
+        let found = turn_whole(x, g.rest, g.l);
+        prove!(_) by |g: Goal| g.open(names!(turned)).check()
+    };
+    let two: @(both(bytes_of(x), whole(g.rest, g.l)) === both(root, both(bytes_of(x), old))) = {
+        let found = both_swap(bytes_of(x), root, old);
+        prove!(_) by |g: Goal| g.substitute().check()
+    };
+    let found = follow(one, two);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn turned_agree(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    was: @(agree(g, out, base, end, align, used, live)),
+    x: Span,
+    at: Loc,
+    size: Nat,
+    al: Nat,
+    here: @(at === x.at && size === x.len),
+    aligned: @(is_pow2(x.align) && al <= first_align(x)),
+    b: Books,
+    is: @(b === turned(g, x)),
+) -> @(agree(b, out, at, size, al, 0, live)) {
+    let found =
+        agree_turned(g, out, base, end, align, used, live, was, x, at, size, al, here, aligned);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The last page of the list, set apart from the rest of what `c` claims.
+logic fn popped(
+    root: HeapStake,
+    c: HeapStake,
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    x: Span,
+    was: @(c === both(root, later_pages(l))),
+    last: @(l === append(m, List::Cons(p, List::Nil))),
+    is: @(x === place(p)),
+) -> @(c === both(bytes_of(x), both(root, later_pages(m)))) {
+    let more = later_push(m, p, l, x, last, is);
+    let found = both_swap(root, bytes_of(x), later_pages(m));
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn same_pages(
+    c: HeapStake,
+    root: HeapStake,
+    l: List<Snap<Page>>,
+    m: List<Snap<Page>>,
+    was: @(c === both(root, later_pages(l))),
+    same: @(m === l),
+) -> @(c === both(root, later_pages(m))) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn no_later(
+    root: HeapStake,
+    c: HeapStake,
+    l: List<Snap<Page>>,
+    was: @(c === both(root, later_pages(l))),
+    none: @(l === List::Nil),
+) -> @(c === root) {
+    let found = none_right(root);
+    prove!(_) by |g: Goal| g.substitute().open(names!(later_none)).check()
+}
+
+// Gives the pages on the list back to their allocator, and leaves the claim
+// to `root`.
+fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
+    left: Vec<Page, B>,
+    root: HeapStake,
+    from: Issuer,
+    is: @(c === both(root, later_pages(Vec::elems(snap!(left))))),
+    all: @(sourced(Vec::elems(snap!(left)), from)),
+    claim: Holding<HeapStake, Heap, c>,
+    pages: &mut B,
+    named: @(B::id() === from),
+) -> (none: Vec<Page, B>, claim: Holding<HeapStake, Heap, root>)
+    gives(@(Vec::elems(snap!(none)) === List::Nil))
+{
+    let mut left = left;
+    let l: List<Snap<Page>> = Vec::elems(snap!(left));
+    match left.pop() {
+        Some(page) => {
+            let last: Snap<Page> = snap!(page);
+            let fewer: List<Snap<Page>> = Vec::elems(snap!(left));
+            let popped_is: @(l === append(fewer, List::Cons(last, List::Nil))) = _;
+            let x: Span = place(last);
+            let mine: @(x === place(last)) = _;
+            let parts: @(sourced(fewer, from) && last.source === from) =
+                sourced_pop(l, last, fewer, from, all, popped_is);
+            let rest: HeapStake = both(root, later_pages(fewer));
+            let (one, others) =
+                part_with(
+                    claim,
+                    bytes_of(x),
+                    rest,
+                    popped(root, c, l, last, fewer, x, is, popped_is, mine),
+                );
+            free_page(page, x, from, _, one, &mut pages, named);
+            free_pages(left, root, from, _, _, others, &mut pages, named)
+        },
+        None => {
+            let same = no_later(root, c, l, is, _);
+            (left, restate(claim, root, same))
+        },
+    }
+}
+
+logic fn opened_unused(x: Span, b: Books, is: @(b === opened(x))) -> @(
+    bytes_of(x) === unused(b.rest, b.l)
+) {
+    let found = back(start_unused(x));
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn opened_agree(
+    x: Span,
+    b: Books,
+    is: @(b === opened(x)),
+    out: Out,
+    at: Loc,
+    size: Nat,
+    al: Nat,
+    used: Nat,
+    live: Nat,
+    here: @(at === x.at && size === x.len),
+    aligned: @(is_pow2(x.align) && al <= first_align(x)),
+    new: @(out === loans::none()),
+    none: @(used === 0 && live === 0),
+) -> @(agree(b, out, at, size, al, used, live)) {
+    let first: @(used === 0) = _;
+    let last: @(live === 0) = _;
+    let known: @(0 === 0 && 0 === 0) = prove!(_) by |g: Goal| g.substitute().check();
+    let found = agree_opened(x, out, at, size, al, here, aligned, new);
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn opened_whole(
+    x: Span,
+    b: Books,
+    is: @(b === opened(x)),
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    bare: @(top === Option::None),
+    none: @(l === List::Nil),
+) -> @(whole(b.rest, b.l) === both(bytes_of(x), taken(top, l))) {
+    _
+}
+
+// The new arena lends from the page it was made with.
+logic fn opened_front(x: Span, b: Books, is: @(b === opened(x)), now: Span, at: @(now === x)) -> @(
+    b.page === now
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The same page and the same list, for a snapshot written another way.
+logic fn taken_same(
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    one: @(now === top),
+    two: @(m === l),
+) -> @(taken(now, m) === taken(top, l)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn front_same(
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: Snap<Option<Page>>,
+    page: Span,
+    was: @(page === front(root, top)),
+    same: @(now === top),
+) -> @(page === front(root, now)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// The arena goes on to the page `x`, with the last one on the list.
+logic fn taken_more(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    x: Span,
+    old: HeapStake,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+    listed: @(later_pages(l) === old),
+) -> @(taken(top, l) === both(bytes_of(x), old)) {
+    let found = taken_some(top, p, l, x, is, at);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn turned_front(
+    g: Books,
+    x: Span,
+    b: Books,
+    is: @(b === turned(g, x)),
+    now: Span,
+    at: @(now === x),
+) -> @(b.page === now) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The page it lends from, set apart from the others.
+logic fn taken_split(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> @(
+    taken(top, l) === both(taken(top, List::Nil), later_pages(l))
+) {
+    match top {
+        Some(p) => {
+            let is: @(top === Option::Some(p)) = _;
+            let known4 = taken_some(Option::Some(p), p, l, place(p), _, _);
+            let known5 = taken_one(p);
+            prove!(_) by |g: Goal| g.search(names!(taken_some, place, taken_one))
+        },
+        None => {
+            let is: @(top === Option::None) = _;
+            let found = back(none_left(later_pages(l)));
+            prove!(_) by |g: Goal| g.simplify(names!(taken_none, taken_nothing)).check()
+        },
+    }
+}
+
+logic fn taken_one(p: Snap<Page>) -> @(taken(Option::Some(p), List::Nil) === bytes_of(place(p))) {
+    let empty: @(later_pages(List::Nil) === no_bytes()) = later_none(List::Nil, _);
+    none_right(bytes_of(place(p)))
+}
+
+logic fn taken_nothing() -> @(taken(Option::None, List::Nil) === no_bytes()) {
+    later_none(List::Nil, _)
+}
+
+// The pages on the list, set apart from those the arena keeps when it is
+// emptied.
+logic fn taken_apart(
+    c: HeapStake,
+    root: Span,
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    was: @(c === both(bytes_of(root), taken(top, l))),
+) -> @(c === both(both(bytes_of(root), taken(top, List::Nil)), later_pages(l))) {
+    let split: @(taken(top, l) === both(taken(top, List::Nil), later_pages(l))) =
+        taken_split(top, l);
+    let found = back(both_assoc(bytes_of(root), taken(top, List::Nil), later_pages(l)));
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// The pieces of an arena that was emptied: the page it was made with, if it
+// lends from another.
+logic fn spare(root: Span, top: Snap<Option<Page>>) -> List<Slot> {
+    match top {
+        Some(_p) => List::Cons(Slot::Kept(root), List::Nil),
+        None => List::Nil,
+    }
+}
+
+logic fn spare_some(root: Span, p: Snap<Page>) -> @(
+    spare(root, Option::Some(p)) === List::Cons(Slot::Kept(root), List::Nil)
+) {
+    prove!(spare(root, Option::Some(p)) === unfold!(spare(root, Option::Some(p))))
+}
+
+logic fn spare_none(root: Span) -> @(spare(root, Option::None) === List::Nil) {
+    prove!(spare(root, Option::None) === unfold!(spare(root, Option::None)))
+}
+
+// Its books. All of the page it lends from is free again.
+logic fn cleared(g: Books, root: Span, top: Snap<Option<Page>>) -> Books {
+    Books { page: g.page, rest: g.page, l: spare(root, top) }
+}
+
+logic fn cleared_front(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+    was: @(g.page === front(root, top)),
+) -> @(b.page === front(root, top)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn spare_all(
+    page: Span,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(page === front(root, top)),
+) -> @(whole(page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) {
+    let found: @(
+        whole(front(root, top), spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))
+    ) = match top {
+        Some(p) => {
+            let is: @(top === Option::Some(p)) = _;
+            let known7 = front_some(root, Option::Some(p), p, place(p), _, _);
+            let known8 = spare_some(root, p);
+            let known9 = taken_one(p);
+            let found = both_sym(bytes_of(place(p)), bytes_of(root));
+            prove!(_)
+                by |g: Goal| g
+                    .search(
+                        names!(front_some, place, spare_some, taken_one, turn_whole, start_whole),
+                    )
+        },
+        None => {
+            let is: @(top === Option::None) = _;
+            let found = back(none_right(bytes_of(root)));
+            prove!(_)
+                by |g: Goal| g.learn(names!(front_none, spare_none, taken_nothing, start_whole))
+                    .check()
+        },
+    };
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn start_whole(page: Span) -> @(whole(page, List::Nil) === bytes_of(page)) {
+    start_unused(page)
+}
+
+// Nothing is lent of it.
+logic fn spare_count(root: Span, top: Snap<Option<Page>>) -> @(count(spare(root, top)) === 0) {
+    let none = count_nil();
+    match top {
+        Some(_p) => prove!(_)
+            by |g: Goal| g.open(names!(spare_some, count_kept, spare_none)).check(),
+        None => prove!(_) by |g: Goal| g.open(names!(spare_some, count_kept, spare_none)).check(),
+    }
+}
+
+// A list with nothing out has no loan under any number.
+logic fn none_lent(l: List<Slot>, i: Nat) -> @(count(l) === 0 ==> loan(l, i) === Option::None) {
+    match l {
+        List::Nil => |_none: @(count(List::Nil) === 0)| {
+            prove!(loan(List::Nil, i) === unfold!(loan(List::Nil, i)))
+        },
+        List::Cons(s, rest) => none_lent_of(s, rest, i, none_lent(rest, i)),
+    }
+}
+
+logic fn none_lent_of(
+    s: Slot,
+    rest: List<Slot>,
+    i: Nat,
+    more: @(count(rest) === 0 ==> loan(rest, i) === Option::None),
+) -> @(count(List::Cons(s, rest)) === 0 ==> loan(List::Cons(s, rest), i) === Option::None) {
+    match s {
+        Slot::Kept(x) => |none: @(count(List::Cons(Slot::Kept(x), rest)) === 0)| {
+            let same: @(count(List::Cons(Slot::Kept(x), rest)) === count(rest)) =
+                count_kept(x, rest);
+            let fewer: @(count(rest) === 0) = {
+                none
+            };
+            let found = more(fewer);
+            prove!(_) by |g: Goal| g.open(names!(kept_silent)).check()
+        },
+        Slot::Out(x) => |none: @(count(List::Cons(Slot::Out(x), rest)) === 0)| {
+            let one: @(count(List::Cons(Slot::Out(x), rest)) === count(rest) + 1) =
+                count_out(x, rest);
+            unreachable(_)
+        },
+    }
+}
+
+logic fn cleared_unused(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(g.page === front(root, top)),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+) -> @(both(bytes_of(root), taken(top, List::Nil)) === unused(b.rest, b.l)) {
+    let every: @(whole(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
+        spare_all(g.page, root, top, now);
+    let free: @(unused(g.page, spare(root, top)) === whole(g.page, spare(root, top))) =
+        end_unused(g.page, spare(root, top), spare_count(root, top));
+    let same: @(unused(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
+        follow(free, every);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn cleared_whole(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(g.page === front(root, top)),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+    l: List<Snap<Page>>,
+    bare: @(l === List::Nil),
+) -> @(whole(b.rest, b.l) === both(bytes_of(root), taken(top, l))) {
+    let found = spare_all(g.page, root, top, now);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn cleared_agree(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    ok: @(agree(g, out, base, end, align, used, live)),
+    none: @(live === 0),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+) -> @(agree(b, out, base, end, align, 0, live)) {
+    let was = agree_parts(g, out, base, end, align, used, live, ok);
+    let idle: @(count(g.l) === 0) = _;
+    let read: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)) = _;
+    let quiet: @(count(spare(root, top)) === 0) = spare_count(root, top);
+    let says: @(forall |j: Nat| (out.at)(j) === loan(spare(root, top), j)) =
+        |j: Nat| {
+            let one: @(loan(g.l, j) === Option::None) = none_lent(g.l, j)(idle);
+            let two: @(loan(spare(root, top), j) === Option::None) =
+                none_lent(spare(root, top), j)(quiet);
+            let known3 = read(j);
+            prove!(_) by |g: Goal| g.substitute().check()
+        };
+    let first: @(g.page.at === g.page.at.byte(0)) = logical::sym(Loc::byte_zero(g.page.at));
+    prove!(_) by |g: Goal| g.substitute().simplify(names!(agree, cleared)).check()
+}
+
+// What an arena with no pages on its list holds at the end: the page `x` it
+// was made with, and the one it took last.
+logic fn bare_root(
+    all: HeapStake,
+    c: HeapStake,
+    root: Span,
+    x: Span,
+    first: @(root === x),
+    is: @(c === bytes_of(x)),
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    was: @(all === both(bytes_of(root), taken(top, l))),
+    bare: @(top === Option::None),
+    gone: @(l === List::Nil),
+) -> @(all === c) {
+    let found = none_right(bytes_of(x));
+    prove!(_) by |g: Goal| g.substitute().open(names!(taken_none, later_none)).check()
+}
+
+logic fn bare_top(
+    all: HeapStake,
+    c: HeapStake,
+    root: Span,
+    x: Span,
+    first: @(root === x),
+    is: @(c === bytes_of(x)),
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    y: Span,
+    was: @(all === both(bytes_of(root), taken(top, l))),
+    last: @(top === Option::Some(p)),
+    at: @(y === place(p)),
+    gone: @(l === List::Nil),
+) -> @(all === both(bytes_of(y), c)) {
+    let known7 = taken_some(top, p, l, y, last, at);
+    let known8 = later_none(l, gone);
+    let known9 = none_right(bytes_of(y));
+    let found = both_sym(bytes_of(x), bytes_of(y));
+    prove!(_) by |g: Goal| g.search(names!(taken_some, later_none, none_right))
+}
+
+// All that the books held is back, once nothing is lent.
+logic fn ended(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    ok: @(agree(g, out, base, end, align, used, live)),
+    none: @(live === 0),
+) -> @(unused(g.rest, g.l) === whole(g.rest, g.l)) {
+    let parts = agree_parts(g, out, base, end, align, used, live, ok);
+    end_unused(g.rest, g.l, _)
+}
+
+// The page an arena is made with, `x`: its receipt, and its bytes.
+fn first_given<a: Loc, n: Nat, c: HeapStake>(
+    first: Raw<a, n>,
+    al: Nat,
+    al_is: @(al === first.bytes.block_align()),
+    x: Span,
+    is: @(x === spans(a, n, al)),
+    some: @(n > 0),
+    of: @(c === bytes_of(x)),
+) -> (given: Given, claim: Holding<HeapStake, Heap, c>)
+    gives(
+        @(given.at === a && given.len === n),
+        @(given.source === first.ticket.issuer() && given.align === al),
+        @(is_pow2(x.align) && first_align(x) === first.bytes.align()),
+    )
+{
+    let shape = spans_is(x, a, n, al, is);
+    let source: Issuer = Receipt::issuer(snap!(first.ticket));
+    let Raw { ptr, at, bytes, ticket, paired } = first;
+    let claim = bytes.into_holding(x);
+    let claim = restate(claim, c, back(of));
+    let given: Given = Given {
+        at: a,
+        len: n,
+        align: al,
+        source,
+        ptr,
+        here: at,
+        ticket,
+        names: _,
+        some: _,
+    };
+    (given, claim)
+}
+
+// The page the arena was made with, whole again.
+fn first_raw<a: Loc, n: Nat>(
+    given: Given,
+    here: @(given.at === a),
+    size: @(given.len === n),
+    x: Span,
+    is: @(x === given.root()),
+    claim: Holding<
+        HeapStake,
+        Heap,
+        {
+            bytes_of(x)
+        },
+    >,
+) -> (raw: Raw<a, n>)
+    gives(@(raw.ticket.issuer() === given.source), @(raw.bytes.block_align() === given.align))
+{
+    let x_is: @(x === spans(given.at, given.len, given.align)) = _;
+    let Given { at: b, len: m, align: al, source, ptr, here: at, ticket: old, names, some } = given;
+    let shape = spans_is(x, b, m, al, _);
+    let bytes: Bytes<a, n> = Bytes::from_holding(x, claim);
+    let was: Snap<Receipt<b, m>> = snap!(old);
+    let lent: @(Receipt::issuer(was) === source) = _;
+    let ticket = old.renamed(here, size);
+    let same: @(ticket.issuer() === Receipt::issuer(was)) = _;
+    let from: @(ticket.issuer() === source) = logical::trans(same, lent);
+    let level: @(ticket.align() === al) = _;
+    let whole: @(bytes.block_align() === al) = _;
+    let raw: Raw<a, n> = Raw { ptr, at: logical::trans(at, here), bytes, ticket, paired: _ };
+    raw
+}
+
+// The same arena with `busy` loans out.
+logic fn says_next(s: Says, busy: Nat) -> Says {
+    Says { loans: s.loans, root: s.root, busy: busy }
+}
+
+logic fn says_next_is(s: Says, busy: Nat) -> @(
+    (says_next(s, busy).loans === s.loans && says_next(s, busy).root === s.root)
+        && says_next(s, busy).busy === busy
+) {
+    _
+}
+
+logic fn page_same(now: Home, was: Home, x: Span, same: @(now === was), is: @(was.page === x)) -> @(
+    now.page === x
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The page `x` is the one that was given.
+logic fn root_is(
+    g: Snap<Given>,
+    x: Span,
+    at: @(g.at === x.at),
+    len: @(g.len === x.len),
+    align: @(g.align === x.align),
+) -> @(x === g.root()) {
+    let known: @(g.root() === spans(g.at, g.len, g.align)) = _;
+    let known2: @(
+        spans(g.at, g.len, g.align) === Span { at: x.at, len: x.len, align: x.align }
+    ) = prove!(_) by |g: Goal| g.open(names!(spans)).substitute().check();
+    let flat: @(x === Span { at: x.at, len: x.len, align: x.align }) = match x {
+        Span { at: _a, len: _n, align: _l } => _,
+    };
+    let whole: @(g.root() === Span { at: x.at, len: x.len, align: x.align }) = _;
+    _
+}
+
+impl Body {
+    // What it says of its ledger and its loans is so.
+    fn says_is(&self) -> @(
+        self.says.loans === self.loans && self.says.busy === self.live
+            && self.says.root.from === self.from
+    ) {
+        self.said
+    }
+
+    // Lends `size` bytes, `pad` bytes past what is used. `more` counts the
+    // loan.
+    fn lend(self, pad: usize, size: usize, align: usize, more: usize) -> (
+        lead: Loc,
+        many: Nat,
+        next: Body,
+        raw: Raw<lead, many>,
+        h: @(
+            many === size && raw.ticket.issuer() === Issuer::Ledger(self.loans)
+                && raw.bytes.align() >= align
+        ),
+    )
+        needs(
+            some: @(size > 0),
+            power: @(is_pow2(align)),
+            least: @(align <= self.align),
+            room: @(fits(self.used, self.end, size, align, pad)),
+            one: @(more === self.live + 1),
+            byte: @(layout_size<u8>() === 1),
+        )
+        gives(@(next.says.root === self.says.root && next.loans === self.loans))
+    {
+        let Body {
+            says,
+            from,
+            loans,
+            g,
+            out,
+            base,
+            end,
+            align: least_align,
+            used,
+            live,
+            said,
+            top,
+            left: old,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book,
+        } = self;
+        let was = agree_parts(g, out, base.loc(), end, least_align, used, live, ok);
+        let fit = fits_parts(used, end, size, align, pad, room);
+        let filled: @(used + g.rest.len === end) = _;
+        let enters: @(used + pad + size <= end) = _;
+        let (left, start, to) = measure(used, pad, size, end, g.rest.len, filled, enters);
+        let starts: @(start === used + pad) = _;
+        let ends: @(to === used + pad + size) = _;
+        let total: @(pad + size + left === g.rest.len) = _;
+        let b: Books = lent(g, pad, size, left);
+        let is: @(b === lent(g, pad, size, left)) = _;
+        let after: Out = out_of(b.l);
+        let new = lent_out(g, pad, size, left, b, is, after, _);
+        let reads: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)) = _;
+        let even = rest_power(g, _, _);
+        let (a, n, bytes, ticket, free, book) =
+            lend_bytes(g, reads, even, pad, size, some, left, total, b, is, after, new, free, book);
+        let here = lent_at(g, base.loc(), used, pad, a, _, _, _, start, starts);
+        let ptr = base.step_to(&bytes, start);
+        let enough = lent_align(g, used, pad, size, least_align, align, _, power, _, _, _);
+        let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
+        let next_says: Says = says_next(says, more);
+        let says_is = says_next_is(says, more);
+        let lends: @(b.page === front(says.root.page, snap!(top))) =
+            lent_front(g, pad, size, left, b, is, front(says.root.page, snap!(top)), now);
+        let next = Body {
+            says: next_says,
+            from,
+            loans,
+            g: b,
+            out: after,
+            base,
+            end,
+            align: least_align,
+            used: to,
+            live: more,
+            said: _,
+            top,
+            left: old,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
+            agree: lent_agree(
+                g,
+                out,
+                base.loc(),
+                end,
+                least_align,
+                used,
+                live,
+                ok,
+                pad,
+                size,
+                left,
+                total,
+                b,
+                is,
+                after,
+                new,
+                to,
+                ends,
+                more,
+                one,
+            ),
+            backed: lent_whole(g, pad, size, left, total, b, is, backed),
+            free,
+            book,
+        };
+        (a, n, next, raw, _)
+    }
+
+    // Takes a loan back.
+    fn settle<a: Loc, n: Nat>(self, raw: Raw<a, n>) -> (next: Body)
+        needs(some: @(n > 0), mine: @(raw.ticket.issuer() === Issuer::Ledger(self.loans)))
+        gives(@(next.says.root === self.says.root && next.loans === self.loans))
+    {
+        let Body {
+            says,
+            from,
+            loans,
+            g,
+            out,
+            base,
+            end,
+            align: least_align,
+            used,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book,
+        } = self;
+        let Raw { ptr: _ptr, at, bytes, ticket, paired } = raw;
+        let was = agree_parts(g, out, base.loc(), end, least_align, used, live, ok);
+        let reads: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)) = _;
+        let counted: @(live === count(g.l)) = _;
+        let (i, _al, entry) = ticket.into_loan();
+        let b: Books = returned(g, i);
+        let is: @(b === returned(g, i)) = _;
+        let after: Out = out_of(b.l);
+        let new = logical::trans(prove!(after === out_of(b.l)), returned_out(g, i, b, is));
+        let (x, free, book) =
+            settle_bytes(g, reads, b, is, after, new, bytes, some, _, entry, free, book);
+        let lent: @(loan(g.l, i) === Option::Some(x)) = _;
+        let less = mark_count(g.l, i, x, lent);
+        let fewer = one_less(live, count(mark(g.l, i)), _);
+        let next_says: Says = says_next(says, fewer);
+        let says_is = says_next_is(says, fewer);
+        let lends: @(b.page === front(says.root.page, snap!(top))) =
+            returned_front(g, i, b, is, front(says.root.page, snap!(top)), now);
+        Body {
+            says: next_says,
+            from,
+            loans,
+            g: b,
+            out: after,
+            base,
+            end,
+            align: least_align,
+            used,
+            live: fewer,
+            said: _,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
+            agree: returned_agree(
+                g,
+                out,
+                base.loc(),
+                end,
+                least_align,
+                used,
+                live,
+                ok,
+                i,
+                x,
+                lent,
+                fewer,
+                _,
+                b,
+                is,
+                after,
+                new,
+            ),
+            backed: returned_whole(g, i, b, is, backed),
+            free,
+            book,
+        }
+    }
+
+    // Goes on to a new page from `pages`, with room for `size` bytes aligned
+    // to `align`. What is left of the old one waits for the end. Nothing
+    // changes if there is no such page.
+    fn turn<B: ?Discard + Allocator>(
+        self,
+        size: usize,
+        align: usize,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (ok: bool, next: Body)
+        needs(&Heap, some: @(size > 0), power: @(is_pow2(align)))
+        gives(
+            @(next.says.root === self.says.root && next.loans === self.loans),
+            @(next.live === self.live),
+            @(ok ==> next.used === 0 && size <= next.end && align <= next.align),
+        )
+    {
+        let len = next_len(self.end, size);
+        let al = next_align(align, power);
+        if let Some((_a, _n, raw, h)) = pages.alloc(len, al) {
+            return self.onto(raw, len, al, &mut pages, named);
+        }
+        // There may still be room for this one loan.
+        if size < len {
+            if let Some((_a, _n, raw, h)) = pages.alloc(size, al) {
+                return self.onto(raw, size, al, &mut pages, named);
+            }
+        }
+        (false, self)
+    }
+
+    fn onto<B: ?Discard + Allocator, a: Loc, n: Nat>(
+        self,
+        raw: Raw<a, n>,
+        len: usize,
+        al: usize,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (ok: bool, next: Body)
+        needs(
+            &Heap,
+            some: @(len > 0 && n === len),
+            mine: @(raw.ticket.issuer() === B::id()),
+            least: @(al <= raw.bytes.align()),
+        )
+        gives(
+            @(next.says.root === self.says.root && next.loans === self.loans),
+            @(next.live === self.live),
+            @(ok ==> next.used === 0 && next.end === len && next.align === al),
+        )
+    {
+        let Body {
+            says,
+            from,
+            loans,
+            g,
+            out,
+            base,
+            end,
+            align,
+            used,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book,
+        } = self;
+        let before: HeapStake = taken(snap!(top), Parts::elems(snap!(left)));
+        let root: Span = says.root.page;
+        let was: @(whole(g.rest, g.l) === both(bytes_of(root), before)) = _;
+        let old_top: Snap<Option<Page>> = snap!(top);
+        let old_left: List<Snap<Page>> = Parts::elems(snap!(left));
+        let (ok_list, gone, left) =
+            shelve(top, left, from, first_by, rest_by, kept, &mut pages, named);
+        let rest_by: @(sourced(Parts::elems(snap!(left)), from)) = _;
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        if !ok_list {
+            pages.free(raw);
+            let same: @(taken(snap!(gone), Parts::elems(snap!(left))) === before) =
+                taken_same(old_top, old_left, snap!(gone), Parts::elems(snap!(left)), _, _);
+            let first_by: @(top_by(snap!(gone), from)) =
+                top_by_same(old_top, snap!(gone), from, first_by, _);
+            let lends: @(g.page === front(root, snap!(gone))) =
+                front_same(root, old_top, snap!(gone), g.page, now, _);
+            let backed =
+                kept_whole(g, before, taken(snap!(gone), Parts::elems(snap!(left))), was, same);
+            let next = Body {
+                says,
+                from,
+                loans,
+                g,
+                out,
+                base,
+                end,
+                align,
+                used,
+                live,
+                said,
+                top: gone,
+                left,
+                first_by,
+                rest_by,
+                kept,
+                now: lends,
+                agree: ok,
+                backed,
+                free,
+                book,
+            };
+            return (false, next);
+        }
+        let listed: @(later_pages(Parts::elems(snap!(left))) === before) = _;
+        no_page(gone, _);
+        let x: Span = spans(a, n, Bytes::block_align(snap!(raw.bytes)));
+        let first: Nat = as_nat(Bytes::align(snap!(raw.bytes)));
+        let first_is = as_nat_is(Bytes::align(snap!(raw.bytes)));
+        let low: @(al <= first) = _;
+        let issued: @(raw.ticket.issuer() === from) = logical::trans(mine, named);
+        let (start, page, claim) = page_from(raw, x, from, _, _, issued);
+        let here: @(start.loc() === x.at && len === x.len) = _;
+        let even: @(is_pow2(x.align)) = _;
+        let lead: @(first_align(x) === first) = _;
+        let wide: @(is_pow2(x.align) && al <= first_align(x)) = _;
+        let seen: Snap<Page> = snap!(page);
+        let mine: @(x === place(seen)) = _;
+        let c: HeapStake = bytes_of(x);
+        let made: @(c === bytes_of(x)) = _;
+        let claim = restate(claim, c, back(made));
+        let b: Books = turned(g, x);
+        let is: @(b === turned(g, x)) = _;
+        let free = put_back(claim, free, unused(b.rest, b.l), turned_unused(g, x, c, made, b, is));
+        let top: Option<Page> = Some(page);
+        let topped: @(snap!(top) === Option::Some(seen)) = _;
+        let own: @(seen.source === from) = _;
+        let first_by: @(top_by(snap!(top), from)) =
+            top_by_some(snap!(top), seen, from, topped, own);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let more = taken_more(snap!(top), seen, l, x, before, topped, mine, listed);
+        let none: usize = 0;
+        let sound: @(agree(b, out, start.loc(), len, al, none, live)) =
+            turned_agree(
+                g,
+                out,
+                base.loc(),
+                end,
+                align,
+                used,
+                live,
+                ok,
+                x,
+                start.loc(),
+                len,
+                al,
+                here,
+                wide,
+                b,
+                is,
+            );
+        let lends: @(b.page === front(root, snap!(top))) =
+            turned_front(
+                g,
+                x,
+                b,
+                is,
+                front(root, snap!(top)),
+                front_some(root, snap!(top), seen, x, topped, mine),
+            );
+        let next = Body {
+            says,
+            from,
+            loans,
+            g: b,
+            out,
+            base: start,
+            end: len,
+            align: al,
+            used: none,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
+            agree: sound,
+            backed: turned_whole(g, x, b, is, was, more),
+            free,
+            book,
+        };
+        (true, next)
+    }
+
+    // A new arena that lends from the page `x`, which starts at `base` and
+    // is aligned to `align`, and takes other pages from the allocator `from`.
+    fn open<c: HeapStake>(
+        x: Span,
+        from: Issuer,
+        base: Ptr<u8>,
+        size: usize,
+        align: usize,
+        claim: Holding<HeapStake, Heap, c>,
+        of: @(c === bytes_of(x)),
+        here: @(base.loc() === x.at && size === x.len),
+        wide: @(is_pow2(x.align) && align <= first_align(x)),
+    ) -> (body: Body)
+        gives(@(body.says.root.page === x && body.says.root.from === from), @(body.says.busy === 0))
+    {
+        let b: Books = opened(x);
+        let is: @(b === opened(x)) = _;
+        let all: HeapStake = unused(b.rest, b.l);
+        let spanned: @(bytes_of(x) === all) = opened_unused(x, b, is);
+        let same: @(c === all) = logical::trans(of, spanned);
+        let free = restate(claim, all, same);
+        let (loans, out, book) = loans::open();
+        let top: Option<Page> = None;
+        let left: Parts<Page> = Parts::new(from);
+        let none: usize = 0;
+        let sound: @(agree(b, out, base.loc(), size, align, none, none)) =
+            opened_agree(x, b, is, out, base.loc(), size, align, none, none, here, wide, _, _);
+        let bare: @(snap!(top) === Option::None) = _;
+        let first_by = top_by_none(snap!(top), from, bare);
+        let rest_by = sourced_none(Parts::elems(snap!(left)), from, _);
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        let full = opened_whole(x, b, is, snap!(top), Parts::elems(snap!(left)), bare, _);
+        let root: Home = Home { page: x, from: from };
+        let says: Says = Says { loans: loans, root: root, busy: 0 };
+        let lends: @(b.page === front(x, snap!(top))) =
+            opened_front(x, b, is, front(x, snap!(top)), front_none(x, snap!(top), bare));
+        Body {
+            says,
+            from,
+            loans,
+            g: b,
+            out,
+            base,
+            end: size,
+            align,
+            used: none,
+            live: none,
+            said: _,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
+            agree: sound,
+            backed: full,
+            free,
+            book,
+        }
+    }
+
+    // Empties the arena once nothing is lent. The page it lends from stays,
+    // and the page it was made with. The others go back.
+    fn clear<B: ?Discard + Allocator>(self, pages: &mut B, named: @(B::id() === self.from)) -> (
+        next: Body,
+    )
+        needs(none: @(self.says.busy === 0))
+        gives(
+            @(next.says.root === self.says.root && next.loans === self.loans),
+            @(next.says.busy === 0),
+            @(Parts::elems(snap!(next.left)) === List::Nil),
+            @(next.from === self.from),
+        )
+    {
+        let Body {
+            says,
+            from,
+            loans,
+            g,
+            out,
+            base,
+            end,
+            align,
+            used,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book,
+        } = self;
+        let idle: @(live === 0) = _;
+        let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);
+        let every = restate(free, whole(g.rest, g.l), same);
+        let root: Span = says.root.page;
+        let t: Snap<Option<Page>> = snap!(top);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let keep: HeapStake = both(bytes_of(root), taken(t, List::Nil));
+        let apart: @(whole(g.rest, g.l) === both(keep, later_pages(l))) =
+            taken_apart(whole(g.rest, g.l), root, t, l, backed);
+        let list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+        let m: List<Snap<Page>> = Vec::elems(snap!(list));
+        let same: @(m === l) = _;
+        let apart = same_pages(whole(g.rest, g.l), keep, l, m, apart, same);
+        let listed = sourced_same(l, m, from, rest_by, same);
+        let (list, claim) = free_pages(list, keep, from, apart, listed, every, &mut pages, named);
+        let last: List<Snap<Page>> = Vec::elems(snap!(list));
+        let none_left: @(last === List::Nil) = _;
+        let left = list.into_parts(from, named);
+        let moved: @(Parts::elems(snap!(left)) === last) = _;
+        let bare: @(Parts::elems(snap!(left)) === List::Nil) = logical::trans(moved, none_left);
+        let rest_by = sourced_none(Parts::elems(snap!(left)), from, bare);
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        let b: Books = cleared(g, root, t);
+        let is: @(b === cleared(g, root, t)) = _;
+        let free = restate(claim, unused(b.rest, b.l), cleared_unused(g, root, t, now, b, is));
+        let none: usize = 0;
+        let backed = cleared_whole(g, root, t, now, b, is, Parts::elems(snap!(left)), bare);
+        Body {
+            says,
+            from,
+            loans,
+            g: b,
+            out,
+            base,
+            end,
+            align,
+            used: none,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: cleared_front(g, root, t, b, is, now),
+            agree: cleared_agree(
+                g,
+                root,
+                t,
+                out,
+                base.loc(),
+                end,
+                align,
+                used,
+                live,
+                ok,
+                idle,
+                b,
+                is,
+            ),
+            backed,
+            free,
+            book,
+        }
+    }
+
+    // Everything back, once nothing is lent: `c` is the claim to `x`, the
+    // page it was made with.
+    fn end<B: ?Discard + Allocator>(
+        self,
+        x: Span,
+        c: HeapStake,
+        first: @(self.says.root.page === x),
+        is: @(c === bytes_of(x)),
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (claim: Holding<HeapStake, Heap, c>)
+        needs(none: @(self.says.busy === 0))
+    {
+        let same_from: Issuer = self.from;
+        let own = self.says_is();
+        let origin: @(self.says.root.from === same_from) = _;
+        let made_with: Home = self.says.root;
+        let begins: @(made_with.page === x) = _;
+        let bare = self.clear(&mut pages, named);
+        let still = bare.says_is();
+        let onward: @(bare.from === same_from) = _;
+        let same_home: @(bare.says.root === made_with) = _;
+        let now_home: Home = bare.says.root;
+        let same_home: @(now_home === made_with) = same_home;
+        let placed: @(now_home.page === x) = page_same(now_home, made_with, x, same_home, begins);
+        let mine: @(B::id() === bare.from) =
+            issued_by(B::id(), same_from, bare.from, named, onward);
+        let Body {
+            says,
+            from,
+            loans: _loans,
+            g,
+            out,
+            base,
+            end,
+            align,
+            used,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book: _book,
+        } = bare;
+        let named: @(B::id() === from) = mine;
+        let idle: @(live === 0) = _;
+        let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);
+        let every = restate(free, whole(g.rest, g.l), same);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let gone: @(l === List::Nil) = _;
+        let list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+        let moved: @(Vec::elems(snap!(list)) === l) = _;
+        let empty: @(Vec::elems(snap!(list)) === List::Nil) = logical::trans(moved, gone);
+        list.deinit();
+        let root: Span = says.root.page;
+        let home: @(root === x) = _;
+        let t: Snap<Option<Page>> = snap!(top);
+        match top {
+            None => {
+                let alone =
+                    bare_root(whole(g.rest, g.l), c, root, x, home, is, t, l, backed, _, gone);
+                restate(every, c, alone)
+            },
+            Some(page) => {
+                let p: Snap<Page> = snap!(page);
+                let y: Span = place(p);
+                let mine: @(y === place(p)) = _;
+                let own = top_by_is(t, p, from, _, first_by);
+                let parts =
+                    bare_top(
+                        whole(g.rest, g.l),
+                        c,
+                        root,
+                        x,
+                        home,
+                        is,
+                        t,
+                        l,
+                        p,
+                        y,
+                        backed,
+                        _,
+                        mine,
+                        gone,
+                    );
+                let (one, claim) = part_with(every, bytes_of(y), c, parts);
+                free_page(page, y, from, _, one, &mut pages, named);
+                claim
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// The arena's state, held whole by the arena
+// ---------------------------------------------------------------------
+
+// The arena as proofs see it: its body, and the page it was given, if any. A type
+// of its own, so that a proof about it names this type and does not write
+// out theirs.
+#[derive(Logical, Copy)]
+struct Seen {
+    body: Snap<Body>,
+    given: Snap<Option<Given>>,
+}
+
+#[derive(Logical, Copy)]
+enum State {
+    Nothing,
+    Is(Seen),
+    Bad,
+}
+
+struct ArenaBook {
+    of: State,
+}
+
+logic fn meet(x: State, y: State) -> State {
+    match x {
+        State::Nothing => y,
+        State::Is(b) => match y {
+            State::Nothing => State::Is(b),
+            State::Is(_c) => State::Bad,
+            State::Bad => State::Bad,
+        },
+        State::Bad => State::Bad,
+    }
+}
+
+logic fn meet_none(y: State) -> @(meet(State::Nothing, y) === y) {
+    prove!(meet(State::Nothing, y) === unfold!(meet(State::Nothing, y)))
+}
+
+logic fn meet_bad(y: State) -> @(meet(State::Bad, y) === State::Bad) {
+    prove!(meet(State::Bad, y) === unfold!(meet(State::Bad, y)))
+}
+
+logic fn meet_unit(x: State) -> @(meet(x, State::Nothing) === x) {
+    match x {
+        State::Nothing => _,
+        State::Is(_b) => _,
+        State::Bad => _,
+    }
+}
+
+logic fn meet_two(b: Seen, c: Seen) -> @(meet(State::Is(b), State::Is(c)) === State::Bad) {
+    prove!(meet(State::Is(b), State::Is(c)) === unfold!(meet(State::Is(b), State::Is(c))))
+}
+
+logic fn meet_clash(x: State) -> @(meet(x, State::Bad) === State::Bad) {
+    match x {
+        State::Nothing => _,
+        State::Is(_b) => _,
+        State::Bad => _,
+    }
+}
+
+logic fn meet_comm(x: State, y: State) -> @(meet(x, y) === meet(y, x)) {
+    match x {
+        State::Nothing => prove!(_)
+            by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+        State::Is(_b) => match y {
+            State::Nothing => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+            State::Is(_c) => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+            State::Bad => prove!(_)
+                by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+        },
+        State::Bad => prove!(_)
+            by |g: Goal| g.search(names!(meet_none, meet_unit, meet_two, meet_clash, meet_bad)),
+    }
+}
+
+logic fn meet_assoc(x: State, y: State, z: State) -> @(
+    meet(meet(x, y), z) === meet(x, meet(y, z))
+) {
+    match x {
+        State::Nothing => {
+            _
+        },
+        State::Is(_b) => match y {
+            State::Nothing => {
+                _
+            },
+            State::Is(_c) => {
+                match z {
+                    State::Nothing => {
+                        _
+                    },
+                    State::Is(_d) => {
+                        _
+                    },
+                    State::Bad => {
+                        _
+                    },
+                }
+            },
+            State::Bad => {
+                _
+            },
+        },
+        State::Bad => {
+            _
+        },
+    }
+}
+
+logic fn good(x: State) -> Prop {
+    match x {
+        State::Nothing => true,
+        State::Is(_b) => true,
+        State::Bad => false,
+    }
+}
+
+logic fn good_none() -> @(good(State::Nothing)) {
+    _
+}
+
+logic fn good_is(b: Seen) -> @(good(State::Is(b))) {
+    _
+}
+
+logic fn good_bad() -> @(good(State::Bad) ==> false) {
+    _
+}
+
+logic fn good_part(x: State, y: State) -> @(good(meet(x, y)) ==> good(x)) {
+    match x {
+        State::Nothing => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
+        State::Is(_b) => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
+        State::Bad => prove!(_) by |g: Goal| g.open(names!(meet_bad)).check(),
+    }
+}
+
+logic fn book_of(x: State, y: State, e: @(x === y)) -> @(
+    ArenaBook { of: x } === ArenaBook { of: y }
+) {
+    _
+}
+
+logic fn book_unit(x: ArenaBook) -> @(ArenaBook { of: meet(x.of, State::Nothing) } === x) {
+    match x {
+        ArenaBook { of } => book_of(meet(of, State::Nothing), of, meet_unit(of)),
+    }
+}
+
+impl Charter for ArenaBook {
+    logic fn empty() -> ArenaBook {
+        ArenaBook { of: State::Nothing }
+    }
+
+    logic fn join(x: ArenaBook, y: ArenaBook) -> ArenaBook {
+        ArenaBook { of: meet(x.of, y.of) }
+    }
+
+    logic fn valid(x: ArenaBook) -> Prop {
+        good(x.of)
+    }
+
+    logic fn comm(x: ArenaBook, y: ArenaBook) -> @(Self::join(x, y) === Self::join(y, x)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::join, meet_comm)).check()
+    }
+
+    logic fn assoc(x: ArenaBook, y: ArenaBook, z: ArenaBook) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        book_of(
+            meet(meet(x.of, y.of), z.of),
+            meet(x.of, meet(y.of, z.of)),
+            meet_assoc(x.of, y.of, z.of),
+        )
+    }
+
+    logic fn unit(x: ArenaBook) -> @(Self::join(x, Self::empty()) === x) {
+        book_unit(x)
+    }
+
+    logic fn valid_part(x: ArenaBook, y: ArenaBook, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    ) {
+        good_part(x.of, y.of)(v)
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        good_none()
+    }
+}
+
+impl ArenaBook {
+    logic fn valid_is(x: ArenaBook) -> @(<Self as Charter>::valid(x) === good(x.of)) {
+        _
+    }
+
+    logic fn join_is(x: ArenaBook, y: ArenaBook) -> @(
+        <Self as Charter>::join(x, y) === ArenaBook { of: meet(x.of, y.of) }
+    ) {
+        _
+    }
+}
+
+// The stake of an arena in the state `b`.
+logic fn all_of_it(b: Seen) -> ArenaBook {
+    ArenaBook { of: State::Is(b) }
+}
+
+logic fn all_valid(b: Seen, s: ArenaBook, is: @(s === all_of_it(b))) -> @(
+    <ArenaBook as Charter>::valid(s)
+) {
+    let found = good_is(b);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// Whoever holds all of the state holds the only part of it.
+logic fn step_part(b: Seen, c: Seen, f: State) -> @(
+    good(meet(State::Is(b), f)) ==> good(meet(State::Is(c), f))
+) {
+    match f {
+        State::Nothing => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
+        State::Is(_d) => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
+        State::Bad => prove!(_)
+            by |g: Goal| g.open(names!(meet_unit, meet_two, meet_clash)).check(),
+    }
+}
+
+logic fn valid_joined(b: Seen, f: ArenaBook) -> @(
+    <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), f))
+        === good(meet(State::Is(b), f.of))
+) {
+    _
+}
+
+logic fn step(
+    b: Seen,
+    c: Seen,
+    s: ArenaBook,
+    t: ArenaBook,
+    was: @(s === all_of_it(b)),
+    is: @(t === all_of_it(c)),
+) -> @(
+    forall |f: ArenaBook|
+        <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, f))
+            ==> <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(t, f))
+) {
+    let found: @(
+        forall |f: ArenaBook|
+            <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(b), f))
+                ==> <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(all_of_it(c), f))
+    ) =
+        |f: ArenaBook| {
+            step_part(b, c, f.of)
+        };
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn state_of(c: Seen, t: ArenaBook, is: @(t === all_of_it(c))) -> @(t.of === State::Is(c)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn state_same(b: Seen, c: Seen) -> @(State::Is(b) === State::Is(c) ==> b === c) {
+    |h: @(State::Is(b) === State::Is(c))| _
+}
+
+logic fn two_states(
+    b: Seen,
+    c: Seen,
+    s: ArenaBook,
+    t: ArenaBook,
+    was: @(s === all_of_it(b)),
+    is: @(t.of === State::Is(c)),
+) -> @(<ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, t)) ==> false) {
+    let found = good_bad();
+    prove!(_) by |g: Goal| g.substitute().open(names!(valid_joined, meet_two)).check()
+}
+
+logic fn same_state(
+    b: Seen,
+    c: Seen,
+    s: ArenaBook,
+    t: ArenaBook,
+    was: @(s.of === State::Is(b)),
+    is: @(t.of === State::Is(c)),
+) -> @(s === t ==> b === c) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// Two arenas of one key are one arena.
+logic fn one_state(
+    b: Seen,
+    c: Seen,
+    s: ArenaBook,
+    t: ArenaBook,
+    was: @(s === all_of_it(b)),
+    is: @(t === all_of_it(c)),
+) -> @((s === t || <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, t))) ==> b === c) {
+    let no = two_states(b, c, s, t, was, state_of(c, t, is));
+    let yes = same_state(b, c, s, t, state_of(b, s, was), state_of(c, t, is));
+    |either: @(s === t || <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(s, t)))| _
+}
+
+// ---------------------------------------------------------------------
+// A loan, on this page or a new one
+// ---------------------------------------------------------------------
+
+logic fn used_in(
+    g: Books,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    ok: @(agree(g, out, base, end, align, used, live)),
+) -> @(used <= end) {
+    let parts = agree_parts(g, out, base, end, align, used, live, ok);
+    _
+}
+
+logic fn fits_first(
+    used: Nat,
+    end: Nat,
+    size: Nat,
+    align: Nat,
+    new: @(used === 0),
+    room: @(size <= end),
+) -> @(fits(used, end, size, align, 0)) {
+    let first = multiple_zero(align);
+    _
+}
+
+// A block just lent by the ledger `loans`: `size` bytes aligned to `align`.
+#[derive(!Discard)]
+struct Lease<loans: Asset<Loans>, size: Nat, align: Nat> {
+    a: Loc,
+    n: Nat,
+    raw: Raw<a, n>,
+    h: @(n === size && raw.ticket.issuer() === Issuer::Ledger(loans) && raw.bytes.align() >= align),
+}
+
+// What a loan says, in the names its lease has for the size, the alignment
+// and the ledger.
+logic fn lease_is(
+    n: Nat,
+    i: Issuer,
+    b: Nat,
+    size: Nat,
+    align: Nat,
+    own: Asset<Loans>,
+    s: Nat,
+    al: Nat,
+    loans: Asset<Loans>,
+    h: @(n === size && i === Issuer::Ledger(own) && b >= align),
+    is: @(s === size && al === align),
+    mine: @(loans === own),
+) -> @(n === s && i === Issuer::Ledger(loans) && b >= al) {
+    _
+}
+
+impl Body {
+    // Lends `size` bytes aligned to `align`, if this page has room.
+    // Otherwise it goes on to a new page. None if there is no such page.
+    fn take<B: ?Discard + Allocator>(
+        self,
+        size: usize,
+        align: usize,
+        s: Nat,
+        al: Nat,
+        loans: Asset<Loans>,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (next: Body, r: Option<Lease<loans, s, al>>)
+        needs(
+            &Heap,
+            some: @(size > 0),
+            power: @(is_pow2(align)),
+            mine: @(loans === self.loans),
+            is: @(s === size && al === align),
+        )
+        gives(@(next.says.root === self.says.root && next.loans === loans))
+    {
+        let own: Asset<Loans> = self.loans;
+        let root: Home = self.says.root;
+        let ledger: @(self.loans === loans) = logical::sym(mine);
+        // The pointer into the page moves by bytes. No proof knows the size
+        // of `u8` yet (RFC 0112), so this asks for it. The answer is a
+        // constant, and the test compiles to nothing.
+        let width = size_of<u8>();
+        if width != 1 {
+            return (self, None);
+        }
+        let wide: @(width === layout_size<u8>()) = _;
+        let byte: @(layout_size<u8>() === 1) = logical::trans(logical::sym(wide), _);
+        if self.live == usize::MAX {
+            return (self, None);
+        }
+        let more = self.live + 1;
+        let within =
+            used_in(
+                self.g,
+                self.out,
+                self.base.loc(),
+                self.end,
+                self.align,
+                self.used,
+                self.live,
+                self.agree,
+            );
+        if align <= self.align {
+            let (ok, pad) = padding(self.used, self.end, size, align);
+            if ok {
+                let (a, n, next, raw, h) = self.lend(pad, size, align, more);
+                let first: @(next.says.root === root) = _;
+                let kept: @(next.loans === own) = _;
+                let ledger: @(next.loans === loans) = logical::trans(kept, logical::sym(mine));
+                let h =
+                    lease_is(
+                        n,
+                        Receipt::issuer(snap!(raw.ticket)),
+                        Bytes::align(snap!(raw.bytes)),
+                        size,
+                        align,
+                        own,
+                        s,
+                        al,
+                        loans,
+                        h,
+                        is,
+                        mine,
+                    );
+                return (next, Some(Lease { a, n, raw, h }));
+            }
+        }
+        let (ok, next) = self.turn(size, align, &mut pages, named);
+        let first: @(next.says.root === root) = _;
+        let kept: @(next.loans === own) = _;
+        let ledger: @(next.loans === loans) = logical::trans(kept, logical::sym(mine));
+        if !ok {
+            return (next, None);
+        }
+        let ready: @(next.used === 0 && size <= next.end && align <= next.align) = _;
+        let empty: @(next.used === 0) = _;
+        let ample: @(size <= next.end) = _;
+        let pad: usize = 0;
+        let room = fits_first(next.used, next.end, size, align, empty, ample);
+        let now: Asset<Loans> = next.loans;
+        let begun: Home = next.says.root;
+        let begins: @(begun === root) = _;
+        let own_now: @(loans === now) = logical::sym(ledger);
+        let now_own: @(now === loans) = logical::sym(own_now);
+        let (a, n, last, raw, h) = next.lend(pad, size, align, more);
+        let at: @(last.says.root === begun) = _;
+        let still: @(last.says.root === root) = logical::trans(at, begins);
+        let held: @(last.loans === now) = _;
+        let named: @(last.loans === loans) = logical::trans(held, now_own);
+        let h =
+            lease_is(
+                n,
+                Receipt::issuer(snap!(raw.ticket)),
+                Bytes::align(snap!(raw.bytes)),
+                size,
+                align,
+                now,
+                s,
+                al,
+                loans,
+                h,
+                is,
+                own_now,
+            );
+        (last, Some(Lease { a, n, raw, h }))
+    }
+}
+
+// ---------------------------------------------------------------------
+// The arena
+// ---------------------------------------------------------------------
+
+// The arena `k`, which takes its pages from the allocator `from`: what it says
+// of its body, and where the page it was made with is and what takes it back.
+logic fn home(page: Span, from: Issuer) -> Home {
+    Home { page: page, from: from }
+}
+
+logic fn home_is(h: Home, page: Span, from: Issuer, is: @(h === home(page, from))) -> @(
+    h.page === page && h.from === from
+) {
+    _
+}
+
+logic fn home_at(
+    h: Home,
+    x: Span,
+    y: Span,
+    from: Issuer,
+    same: @(y === x),
+    is: @(h === home(x, from)),
+) -> @(h === home(y, from)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn home_of(
+    h: Home,
+    page: Span,
+    from: Issuer,
+    one: @(h.page === page),
+    two: @(h.from === from),
+) -> @(h === home(page, from)) {
+    prove!(_) by |g: Goal| g.search(names!(home))
+}
+
+// The page the arena `k` was made with.
+logic fn first_page(k: ArenaKey) -> Span {
+    spans(k.page, k.room, k.align)
+}
+
+logic fn belongs(k: ArenaKey, from: Issuer, says: Says) -> Prop {
+    says.loans === k.loans && says.root === home(first_page(k), from)
+}
+
+// Whether `given` is the page `x` of the allocator `source`, or is no page
+// and `x` has no bytes.
+logic fn is_page(given: Snap<Option<Given>>, x: Span, source: Issuer) -> Prop {
+    match given {
+        None => x.len === 0,
+        Some(g) => (g.at === x.at && g.len === x.len)
+            && (g.align === x.align && g.source === source),
+    }
+}
+
+logic fn page_at(
+    given: Snap<Option<Given>>,
+    x: Span,
+    y: Span,
+    source: Issuer,
+    from: Issuer,
+    same: @(y === x),
+    by: @(from === source),
+    is: @(is_page(given, x, source)),
+) -> @(is_page(given, y, from)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn is_page_none(
+    given: Snap<Option<Given>>,
+    x: Span,
+    source: Issuer,
+    is: @(given === Option::None),
+) -> @(is_page(given, x, source) === (x.len === 0)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn is_page_some(
+    given: Snap<Option<Given>>,
+    g: Snap<Given>,
+    x: Span,
+    source: Issuer,
+    is: @(given === Option::Some(g)),
+) -> @(
+    is_page(given, x, source)
+        === ((g.at === x.at && g.len === x.len) && (g.align === x.align && g.source === source))
+) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// `says` comes first, as it does in the body.
+struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> {
+    says: Says,
+    body: Body,
+    // the page a caller gave it, if one did, and the receipt that gives it
+    // back
+    given: Option<Given>,
+    // where the others come from
+    pages: B,
+    same: @(body.says === says),
+    owned: @(belongs(k, B::id(), says)),
+    held: @(is_page(snap!(given), first_page(k), k.source)),
+    stake: ArenaBook,
+    is: @(stake === all_of_it(Seen { body: snap!(body), given: snap!(given) })),
+    share: Share<
+        ArenaBook,
+        {
+            k.state
+        },
+        stake,
+    >,
+}
+
+logic fn belongs_parts(k: ArenaKey, from: Issuer, says: Says, h: @(belongs(k, from, says))) -> @(
+    says.loans === k.loans && says.root === home(first_page(k), from)
+) {
+    let open: @(unfold!(belongs(k, from, says))) = h;
+    open
+}
+
+logic fn belongs_is(
+    k: ArenaKey,
+    from: Issuer,
+    says: Says,
+    ledger: @(says.loans === k.loans),
+    root: @(says.root === home(first_page(k), from)),
+) -> @(belongs(k, from, says)) {
+    _
+}
+
+// Two that say the same, part by part.
+logic fn says_same(a: Says, b: Says, e: @(a === b)) -> @(
+    (a.loans === b.loans && a.root === b.root) && a.busy === b.busy
+) {
+    _
+}
+
+// The arena's key names the ledger its body keeps.
+logic fn same_ledger(
+    a: Says,
+    b: Says,
+    k: Asset<Loans>,
+    own: Asset<Loans>,
+    e: @(a === b),
+    is: @(b.loans === k),
+    keeps: @(a.loans === own),
+) -> @(k === own) {
+    let alike = says_same(a, b, e);
+    let first: @(a.loans === b.loans) = _;
+    logical::trans(logical::sym(is), logical::trans(logical::sym(first), keeps))
+}
+
+logic fn ledger_named(
+    i: Issuer,
+    a: Asset<Loans>,
+    b: Asset<Loans>,
+    h: @(i === Issuer::Ledger(a)),
+    e: @(a === b),
+) -> @(i === Issuer::Ledger(b)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// The key of an arena that was made with the page `x` of `source`.
+logic fn key_of(loans: Asset<Loans>, state: Asset<ArenaBook>, x: Span, source: Issuer) -> ArenaKey {
+    ArenaKey { loans: loans, state: state, page: x.at, room: x.len, source: source, align: x.align }
+}
+
+logic fn key_is(
+    k: ArenaKey,
+    loans: Asset<Loans>,
+    state: Asset<ArenaBook>,
+    x: Span,
+    source: Issuer,
+    is: @(k === key_of(loans, state, x, source)),
+) -> @(
+    (k.loans === loans && k.state === state) && (k.page === x.at && k.room === x.len)
+        && (k.source === source && k.align === x.align)
+) {
+    _
+}
+
+#[attr(Erase)]
+fn share_at<at: Asset<ArenaBook>, s: ArenaBook>(
+    share: Share<ArenaBook, at, s>,
+    k: Asset<ArenaBook>,
+    e: @(at === k),
+) -> Share<ArenaBook, k, s> {
+    share by e
+}
+
+// The page of the key made for `x`.
+logic fn key_page(
+    k: ArenaKey,
+    loans: Asset<Loans>,
+    state: Asset<ArenaBook>,
+    x: Span,
+    source: Issuer,
+    is: @(k === key_of(loans, state, x, source)),
+) -> @(first_page(k) === x) {
+    prove!(_) by |g: Goal| g.search(names!(first_page, key_of, spans))
+}
+
+// The arena goes on with the body `next`, which says the same of its ledger
+// and its home.
+fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
+    seen: Seen,
+    is: @(s === all_of_it(seen)),
+    share: Share<
+        ArenaBook,
+        {
+            k.state
+        },
+        s,
+    >,
+    next: Body,
+    given: Option<Given>,
+    pages: B,
+    held: @(is_page(snap!(given), first_page(k), k.source)),
+    ledger: @(next.loans === k.loans),
+    root: @(next.says.root === home(first_page(k), B::id())),
+) -> (arena: Arena<k, B>)
+    gives(@(arena.live() === next.says.busy))
+{
+    let keeps = next.says_is();
+    let kept: @(next.says.loans === next.loans) = _;
+    let named: @(next.says.loans === k.loans) = logical::trans(kept, ledger);
+    let now: Seen = Seen { body: snap!(next), given: snap!(given) };
+    let stake: ArenaBook = all_of_it(now);
+    let is_now: @(stake === all_of_it(now)) = _;
+    let share = Share::update(share, stake, step(seen, now, s, stake, is, is_now));
+    let says: Says = next.says;
+    let owned = belongs_is(k, B::id(), says, named, root);
+    let arena: Arena<k, B> = Arena {
+        says,
+        body: next,
+        given,
+        pages,
+        same: _,
+        owned,
+        held,
+        stake,
+        is: _,
+        share,
+    };
+    let live = Arena::live_is(snap!(arena));
+    arena
+}
+
+// An arena that lends from the page `x`, which `source` takes back, and then
+// takes pages from `pages`. `x` starts at `base`, aligned to `align`.
+fn start<B: ?Discard + Allocator, c: HeapStake>(
+    x: Span,
+    source: Issuer,
+    given: Option<Given>,
+    claim: Holding<HeapStake, Heap, c>,
+    of: @(c === bytes_of(x)),
+    held: @(is_page(snap!(given), x, source)),
+    base: Ptr<u8>,
+    size: usize,
+    align: usize,
+    pages: B,
+    here: @(base.loc() === x.at && size === x.len),
+    wide: @(is_pow2(x.align) && align <= first_align(x)),
+) -> (key: ArenaKey, arena: Arena<key, B>)
+    gives(
+        @(key.page === x.at && key.room === x.len),
+        @(key.source === source && key.align === x.align),
+        @(arena.live() === 0),
+    )
+{
+    let body = Body::open(x, B::id(), base, size, align, claim, of, here, wide);
+    let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
+    let stake: ArenaBook = all_of_it(seen);
+    let is: @(stake === all_of_it(seen)) = _;
+    let (state, share) = Share::create(stake, all_valid(seen, stake, is));
+    let says: Says = body.says;
+    let key: ArenaKey = key_of(says.loans, state, x, source);
+    let made: @(key === key_of(says.loans, state, x, source)) = _;
+    let known = key_is(key, says.loans, state, x, source, made);
+    let first = key_page(key, says.loans, state, x, source, made);
+    let root: @(says.root === home(x, B::id())) = home_of(says.root, x, B::id(), _, _);
+    let root = home_at(says.root, x, first_page(key), B::id(), first, root);
+    let owned = belongs_is(key, B::id(), says, _, root);
+    let by: @(key.source === source) = _;
+    let held = page_at(snap!(given), x, first_page(key), source, key.source, first, by, held);
+    let arena: Arena<key, B> = Arena {
+        says,
+        body,
+        given,
+        pages,
+        same: _,
+        owned,
+        held,
+        stake,
+        is: _,
+        share: share_at(share, key.state, _),
+    };
+    let live = Arena::live_is(snap!(arena));
+    (key, arena)
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+    logic fn live(self: Snap<Self>) -> Nat {
+        self.says.busy
+    }
+
+    logic fn live_is(s: Snap<Self>) -> @(s.live() === s.says.busy) {
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+
+    fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
+        gives(@(key.room === 0), @(arena.live() === 0))
+    {
+        let even = sixteen();
+        let (a, base, bytes, ticket) = nothing(16);
+        forget_nothing(bytes, ticket);
+        let x: Span = spans(a, 0, 16);
+        let shape = spans_is(x, a, 0, 16, _);
+        let none = back(bytes_none(x, _));
+        let claim = claim_nothing();
+        let claim = restate(claim, bytes_of(x), none);
+        let given: Option<Given> = None;
+        let held = folded(is_page_none(snap!(given), x, Issuer::Nobody, _), _);
+        start(x, Issuer::Nobody, given, claim, _, held, base, 0, 0, pages, _, _)
+    }
+
+    fn start_in<page: Loc, room: Nat>(
+        first: Raw<page, room>,
+        size: usize,
+        align: usize,
+        pages: B,
+    ) -> (key: ArenaKey, arena: Arena<key, B>)
+        needs(some: @(room > 0 && size === room), least: @(align <= first.bytes.align()))
+        gives(
+            @(key.page === page && key.room === room),
+            @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
+            @(arena.live() === 0),
+        )
+    {
+        let al: Nat = as_nat(Bytes::block_align(snap!(first.bytes)));
+        let al_is = as_nat_is(Bytes::block_align(snap!(first.bytes)));
+        let x: Span = spans(page, room, al);
+        let shape = spans_is(x, page, room, al, _);
+        let base = first.ptr;
+        let at: @(first.ptr.loc() === page) = first.at;
+        let begins: @(base.loc() === page) = _;
+        let here: @(base.loc() === x.at && size === x.len) = _;
+        let lead: Nat = as_nat(Bytes::align(snap!(first.bytes)));
+        let lead_is = as_nat_is(Bytes::align(snap!(first.bytes)));
+        let least: @(align <= lead) = _;
+        let source: Issuer = Receipt::issuer(snap!(first.ticket));
+        let c: HeapStake = bytes_of(x);
+        let of: @(c === bytes_of(x)) = _;
+        let (page_given, claim) = first_given(first, al, _, x, _, _, of);
+        let starts: @(first_align(x) === lead) = _;
+        let wide: @(is_pow2(x.align) && align <= first_align(x)) = _;
+        let g: Snap<Given> = snap!(page_given);
+        let mine: @(
+            (g.at === x.at && g.len === x.len) && (g.align === x.align && g.source === source)
+        ) = _;
+        let given: Option<Given> = Some(page_given);
+        let held = folded(is_page_some(snap!(given), g, x, source, _), mine);
+        start(x, source, given, claim, of, held, base, size, align, pages, here, wide)
+    }
+
+    fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> self.live() === 0)) {
+        let live = Self::live_is(snap!(self));
+        let alike = says_same(self.body.says, self.says, self.same);
+        let said = self.body.says_is();
+        let busy: @(self.says.busy === self.body.live) = _;
+        if self.body.live == 0 {
+            return true;
+        }
+        false
+    }
+
+    fn reset(&mut self)
+        needs(none: @(self.live() === 0))
+        gives(@(Self::live(snap!(final!(self))) === 0))
+    {
+        self = self.cleared(none);
+    }
+
+    fn cleared(self, none: @(self.live() === 0)) -> (next: Self) gives(@(next.live() === 0)) {
+        let live = Self::live_is(snap!(self));
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
+        let alike = says_same(body.says, says, same);
+        let said = body.says_is();
+        let ledger: @(k.loans === body.loans) =
+            same_ledger(body.says, says, k.loans, body.loans, same, _, _);
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let own: Asset<Loans> = body.loans;
+        let ours: @(own === k.loans) = logical::sym(ledger);
+        let mut pages = pages;
+        let next = body.clear(&mut pages, from);
+        let same: @(next.says.root === root) = _;
+        let still: @(next.says.root === h) = logical::trans(same, first);
+        let kept: @(next.loans === own) = _;
+        let named: @(next.loans === k.loans) = logical::trans(kept, ours);
+        go_on(seen, _, share, next, given, pages, held, named, still)
+    }
+
+    // Ends it: the page it was made with, if it was given one, the claim to
+    // that, and the allocator the others came from.
+    fn ended(self, none: @(self.live() === 0)) -> (
+        given: Option<Given>,
+        claim: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(first_page(k))
+            },
+        >,
+        pages: B,
+    )
+        gives(@(is_page(snap!(given), first_page(k), k.source)))
+    {
+        let live = Self::live_is(snap!(self));
+        let Arena {
+            says,
+            body,
+            given,
+            pages,
+            same,
+            owned,
+            held,
+            stake: _stake,
+            is,
+            share: _share,
+        } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let alike = says_same(body.says, says, same);
+        let said = body.says_is();
+        let x: Span = first_page(k);
+        let c: HeapStake = bytes_of(x);
+        let of: @(c === bytes_of(x)) = _;
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let parts = home_is(root, first_page(k), B::id(), first);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let mut pages = pages;
+        let claim = body.end(x, c, _, of, &mut pages, from);
+        (given, restate(claim, bytes_of(first_page(k)), of), pages)
+    }
+
+    fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0)) {
+        let (given, claim, pages) = self.ended(none);
+        let x: Span = first_page(k);
+        let shape = spans_is(x, k.page, k.room, k.align, _);
+        let bare: @(x.len === 0) = _;
+        let g: Snap<Option<Given>> = snap!(given);
+        let held: @(is_page(g, x, k.source)) = _;
+        match given {
+            None => {
+                let claim =
+                    restate(
+                        claim,
+                        <HeapStake as Charter>::empty(),
+                        bytes_none(first_page(k), bare),
+                    );
+                forget_claim(claim);
+                pages
+            },
+            Some(page) => {
+                let p: Snap<Given> = snap!(page);
+                let parts = opened_by(is_page_some(g, p, x, k.source, _), held);
+                let some: @(p.len > 0 && is_pow2(p.align)) = page.some;
+                unreachable(_)
+            },
+        }
+    }
+
+    fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
+        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
+        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
+    {
+        let (given, claim, pages) = self.ended(none);
+        let x: Span = first_page(k);
+        let shape = spans_is(x, k.page, k.room, k.align, _);
+        let g: Snap<Option<Given>> = snap!(given);
+        let held: @(is_page(g, x, k.source)) = _;
+        match given {
+            None => {
+                let bare: @(x.len === 0) = opened_by(is_page_none(g, x, k.source, _), held);
+                unreachable(_)
+            },
+            Some(given) => {
+                let p: Snap<Given> = snap!(given);
+                let parts = opened_by(is_page_some(g, p, x, k.source, _), held);
+                let back: @(p.source === k.source) = _;
+                let level: @(p.align === k.align) = _;
+                let starts: @(p.at === k.page) = _;
+                let wide: @(p.len === k.room) = _;
+                let at_page: @(k.page === page) = _;
+                let of_room: @(k.room === room) = _;
+                let starts: @(p.at === page) = logical::trans(starts, at_page);
+                let wide: @(p.len === room) = logical::trans(wide, of_room);
+                let whole = root_is(p, x, _, _, _);
+                let first: Raw<page, room> = first_raw(given, starts, wide, x, whole, claim);
+                let from: @(first.ticket.issuer() === p.source) = _;
+                let even: @(first.bytes.block_align() === p.align) = _;
+                let named: @(first.ticket.issuer() === k.source) = logical::trans(from, back);
+                let whole: @(first.bytes.block_align() === k.align) = logical::trans(even, level);
+                (first, pages)
+            },
+        }
+    }
+
+    // The arena's loans are its body's.
+    logic fn id_is() -> @(<Self as Allocator>::id() === Issuer::Ledger(k.loans)) {
+        _
+    }
+
+    // A loan, with the arena in its new state.
+    fn alloc_from(self, size: usize, align: usize, s: Nat, al: Nat, loans: Asset<Loans>) -> (
+        next: Self,
+        r: Option<Lease<loans, s, al>>,
+    )
+        needs(
+            &Heap,
+            some: @(size > 0),
+            power: @(is_pow2(align)),
+            mine: @(loans === k.loans),
+            is: @(s === size && al === align),
+        )
+    {
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
+        let alike = says_same(body.says, says, same);
+        let said = body.says_is();
+        let ledger: @(k.loans === body.loans) =
+            same_ledger(body.says, says, k.loans, body.loans, same, _, _);
+        let owner: @(loans === body.loans) = logical::trans(mine, ledger);
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let mut pages = pages;
+        let (next, r) = body.take(size, align, s, al, loans, &mut pages, from);
+        let same: @(next.says.root === root) = _;
+        let still: @(next.says.root === h) = logical::trans(same, first);
+        let kept: @(next.loans === loans) = _;
+        let named: @(next.loans === k.loans) = logical::trans(kept, mine);
+        (go_on(seen, _, share, next, given, pages, held, named, still), r)
+    }
+
+    fn settle_from<a: Loc, n: Nat>(self, raw: Raw<a, n>) -> Self
+        needs(some: @(n > 0), mine: @(raw.ticket.issuer() === Issuer::Ledger(k.loans)))
+    {
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
+        let alike = says_same(body.says, says, same);
+        let said = body.says_is();
+        let ledger: @(k.loans === body.loans) =
+            same_ledger(body.says, says, k.loans, body.loans, same, _, _);
+        let named: @(raw.ticket.issuer() === Issuer::Ledger(body.loans)) =
+            ledger_named(Receipt::issuer(snap!(raw.ticket)), k.loans, body.loans, mine, ledger);
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let own: Asset<Loans> = body.loans;
+        let ours: @(own === k.loans) = logical::sym(ledger);
+        let next = body.settle(raw);
+        let same: @(next.says.root === root) = _;
+        let still: @(next.says.root === h) = logical::trans(same, first);
+        let kept: @(next.loans === own) = _;
+        let named: @(next.loans === k.loans) = logical::trans(kept, ours);
+        go_on(seen, _, share, next, given, pages, held, named, still)
+    }
+}
+
+// The body's pages come from the arena's allocator.
+logic fn body_from(
+    root: Home,
+    page: Span,
+    id: Issuer,
+    from: Issuer,
+    is: @(root === home(page, id)),
+    own: @(root.from === from),
+) -> @(id === from) {
+    let parts = home_is(root, page, id, is);
+    let mine: @(root.from === id) = _;
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn says_agree(
+    x: Snap<Body>,
+    y: Snap<Body>,
+    a: Says,
+    b: Says,
+    e: @(x === y),
+    first: @(x.says === a),
+    second: @(y.says === b),
+) -> @(a === b) {
+    let same: @(x.says === y.says) = _;
+    logical::trans(logical::sym(first), logical::trans(same, second))
+}
+
+logic fn stakes_agree(
+    x: Seen,
+    y: Seen,
+    a: ArenaBook,
+    b: ArenaBook,
+    e: @(x === y),
+    first: @(a === all_of_it(x)),
+    second: @(b === all_of_it(y)),
+) -> @(a === b) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn seen_body(x: Seen, y: Seen, e: @(x === y)) -> @(x.body === y.body) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+logic fn seen_given(x: Seen, y: Seen, e: @(x === y)) -> @(x.given === y.given) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        let either: @(
+            a.stake === b.stake
+                || <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(a.stake, b.stake))
+        ) =
+            Share::one_or_two(&a.share, &b.share);
+        let x: Seen = Seen { body: snap!(a.body), given: snap!(a.given) };
+        let y: Seen = Seen { body: snap!(b.body), given: snap!(b.given) };
+        let one: @(
+            (
+                a.stake === b.stake
+                    || <ArenaBook as Charter>::valid(<ArenaBook as Charter>::join(a.stake, b.stake))
+            )
+                ==> x === y
+        ) =
+            one_state(x, y, a.stake, b.stake, a.is, b.is);
+        let state: @(x === y) = one(either);
+        let body: @(snap!(a.body) === snap!(b.body)) = seen_body(x, y, state);
+        let given: @(snap!(a.given) === snap!(b.given)) = seen_given(x, y, state);
+        let says = says_agree(snap!(a.body), snap!(b.body), a.says, b.says, body, a.same, b.same);
+        let stake = stakes_agree(x, y, a.stake, b.stake, state, a.is, b.is);
+        let pages = B::same(&a.pages, &b.pages);
+        // an arena is its data: what its proofs and its share hold follows
+        let one: Snap<Self> = snap!(a);
+        let two: Snap<Self> = snap!(b);
+        let same: @(one === two) = match one {
+            Arena { .. } => match two {
+                Arena { .. } => _,
+            },
+        };
+        same
+    }
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+    logic fn id() -> Issuer {
+        Issuer::Ledger(k.loans)
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
+        let loans: Asset<Loans> = k.loans;
+        let s: Nat = as_nat(size);
+        let al: Nat = as_nat(align);
+        let sizes: @(s === size && al === align) = _;
+        let (next, r) = self.alloc_from(size, align, s, al, loans);
+        self = next;
+        match r {
+            Some(Lease { a, n, raw, h }) => Some((a, n, raw, _)),
+            None => None,
+        }
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
+        self = self.settle_from(raw);
+    }
+}

@@ -1,0 +1,41 @@
+// `#[repr(align(n))]`: the alignment that a struct's values have at least.
+
+#[repr(align(64))]
+struct Line { n: u32 }
+
+const PAGE: usize = 4096;
+#[repr(align(PAGE))]
+struct Page { bytes: [u8; 4096] }
+
+#[repr(align(A))]
+struct At<T, const A: usize> { v: T }
+
+#[repr(align({ A }))]
+struct Pair<const A: usize>(u8, u8);
+
+#[repr(align(12))]
+struct Twelve { n: u32 }
+
+#[repr(align(0))]
+struct Zero { n: u32 }
+
+#[repr(align(536870912))]
+struct Large { n: u32 }
+
+#[repr(align(A + 1))]
+struct Computed<const A: usize> { n: u32 }
+
+#[repr(align(8u32))]
+struct Suffix { n: u32 }
+
+#[repr(align(8))]
+struct Nothing {}
+
+#[repr(align(8))]
+#[derive(Phantom)]
+struct Mark { _seal: () }
+
+#[repr(align(8))]
+extern struct Wire { n: u32 }
+
+fn main() { }

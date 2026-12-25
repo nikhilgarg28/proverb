@@ -164,10 +164,10 @@ pub fn check_implementation(env: &mut Environment<'_>, d: &ImplDecl) -> Result<(
             d.name
         ));
     }
+    // a tuple's provided implementation can be of a trait of the base
     let t = env
         .program
-        .traits
-        .iter()
+        .interfaces()
         .find(|t| t.name == d.application.name)
         .ok_or_else(|| format!("{}: unknown trait {}", d.name, d.application.name))?;
     let scope = impl_scope(d);
@@ -302,7 +302,7 @@ pub(super) fn replace_type(t: &Ty, old: &Ty, new: &Ty) -> Ty {
             js.clone(),
         ),
         Ty::Ptr(t) => Ty::Ptr(Box::new(f(t))),
-        Ty::Array(t, n) => Ty::Array(Box::new(f(t)), n.clone()),
+        Ty::Array(t, n) => Ty::Array(Box::new(f(t)), Box::new(f(n))),
         Ty::Slice(t) => Ty::Slice(Box::new(f(t))),
         Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(|(m, t)| (*m, f(t))).collect(), Box::new(f(r))),
         Ty::ExternFn(ps, r) => Ty::ExternFn(ps.iter().map(f).collect(), Box::new(f(r))),

@@ -1,0 +1,11 @@
+exit: 1
+error[P0312]: cannot prove the function's guarantee at this return
+ --> app/main.prvb:7:5
+  |
+7 |     Node { value: x, next: None }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  |
+  = the function promises `gives(@(n.value === x))`
+  = the compiler does not support facts about values of this type yet, such as a type that contains itself
+help: Prove the guarantee before returning or supply its proof at the return.
+

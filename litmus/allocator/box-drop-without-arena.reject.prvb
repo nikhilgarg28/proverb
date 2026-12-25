@@ -1,0 +1,13 @@
+//~ question: Is dropping a box where its allocator is not in scope rejected?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::alloc::Allocator;
+use std::boxed::Box;
+
+fn lose<A: Allocator>(b: Box<u32, A>) { //~ error[P0311]: linear value
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the box's memory would never go back to its allocator, or would go back to one that was already ended

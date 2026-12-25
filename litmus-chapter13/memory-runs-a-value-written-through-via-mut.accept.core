@@ -1,3 +1,5 @@
+struct Permission {  }
+
 #[plain]
 struct GPair<T> { a: T, b: T }
 
@@ -335,10 +337,10 @@ fn move<T: ?Discard>(src: Ptr<T>, dst: Ptr<T>, n: usize) -> (result: val ());
 fn write_bytes<T: ?Discard>(dst: Ptr<T>, b: u8, n: usize) -> (result: val ());
 
 #[intrinsic(via)]
-fn via<T, P>(p: Ptr<T>, c: &P) -> (result: &T);
+fn via<T>(p: Ptr<T>, c: &Permission) -> (result: &T);
 
 #[intrinsic(via_mut)]
-fn via_mut<T, P>(p: Ptr<T>, c: &mut P) -> (result: &mut T);
+fn via_mut<T>(p: Ptr<T>, c: &mut Permission) -> (result: &mut T);
 
 #[intrinsic(size_of)]
 fn size_of<T: ?Discard>() -> (result: val usize);
@@ -378,12 +380,14 @@ fn dup<T>(p: Ptr<T>, q: Ptr<T>) -> (result: val ()) {
 }
 
 fn peek<T: Copy>(p: Ptr<T>) -> (result: val T) {
-    var c: u32;
-    c := 0u32;
-    hold h = via<T, u32>(copy p, &c);
+    var c: Permission;
+    c := Permission {  };
+    hold h = via<T>(copy p, &c);
     var r: T;
     r := copy h;
     release h;
+    var dropped: ();
+    dropped := drop<Permission>(move c);
     return (copy r)
 }
 
@@ -406,12 +410,14 @@ fn main() -> (result: val u64) {
     v := mk<u64>(3u64, 4u64);
     var s: ();
     s := store<GPair<u64>>(copy p, move v);
-    var c: u32;
-    c := 0u32;
-    hold h = via_mut<GPair<u64>, u32>(copy p, &mut c);
+    var c: Permission;
+    c := Permission {  };
+    hold h = via_mut<GPair<u64>>(copy p, &mut c);
     clear h;
     h := mk<u64>(9u64, 4u64);
     release h;
+    var dropped: ();
+    dropped := drop<Permission>(move c);
     var q: GPair<u64>;
     q := take<GPair<u64>>(copy p);
     var freed_p: ();

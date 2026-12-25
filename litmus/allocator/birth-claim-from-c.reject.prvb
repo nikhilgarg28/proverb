@@ -1,0 +1,16 @@
+//~ question: Is a trusted declaration that gives a claim to a user's state rejected?
+//~ spec: env.birth
+//~ rfc: 0090
+
+use foundation::corp::{Claim, Corp, State};
+use foundation::logical::Snap;
+
+use "pool.h" {
+    trusted "pool_state: a claim to any state at any index"
+    fn pool_state<K: ?Discard + Corp, I: Logical, G: ?Discard + State<K::Stake, I>, i: I, now: Snap<G>>()
+        -> Claim<K, I, G, i>; //~ error[P0290]: `Claim`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the C side would state facts about the Corp's books. Under RFC 0090 it gives a Fresh block, and `adopt` gives the claim.
