@@ -1,0 +1,13 @@
+use foundation::marker::{typeid, TypeId};
+
+struct Pair { a: u32, b: u32 }
+
+logic fn known(t: TypeId, h: @(typeid<Pair>() === t)) -> @(typeid<Pair>() === t) { h }
+
+logic fn other(s: TypeId, t: TypeId, h: @(typeid<Pair>() === s)) -> @(typeid<Pair>() === t) {
+    let whole: @(typeid<Pair>() === t) = {
+        let part: @(typeid<Pair>() === t) = known(s, h);
+        part
+    };
+    whole
+}

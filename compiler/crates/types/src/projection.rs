@@ -286,6 +286,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         Kind::Array(e, n) => {
             let e = walk(sigs, store, own, e, depth + 1);
+            let n = walk(sigs, store, own, n, depth + 1);
             store.mk(Kind::Array(e, n))
         }
         Kind::Slice(e) => {
@@ -356,7 +357,7 @@ fn declared_model(
         if store.kind(store.at(head, i)) != Kind::Param(i as u32)
             || formal.kind != actual.kind
             || formal.opaque_index != actual.opaque_index
-            || (formal.opaque_index.is_none() && formal.kind != crate::items::GenericKind::Type)
+            || (formal.opaque_index.is_none() && formal.kind == crate::items::GenericKind::Logical)
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
@@ -380,8 +381,8 @@ fn declared_model(
 
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
-/// `char`, `Int` for a signed integer, the type itself for `bool` and a
-/// logical type, part by part for a tuple, and std's `List` of the
+/// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
+/// pointer and a logical type, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -427,6 +428,8 @@ fn structural_model(
             Some(t)
         }
         k if k.logical() => Some(t),
+        // a raw pointer is read as itself: its address and its location
+        Kind::Std(Std::Ptr, _) => Some(t),
         _ => None,
     }
 }
