@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::slice::{binary_search, sort};\n\nfn find() -> bool {\n    let mut a: [u32; 0] = [];\n    let key = 2u32;\n    sort(&mut a[..]);\n    let (found, _i) = binary_search(&a[..], &key);\n    found\n}\n"
+    "app/main.prvb": "fn find() -> bool {\n    let mut a: [u32; 0] = [];\n    let key = 2u32;\n    a[..].sort();\n    a[..].binary_search(&key).is_ok()\n}\n"
   }
 }
