@@ -14,7 +14,7 @@ use foundation::mem::{layout_align, layout_size};
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
 #[derive(!Discard)]
-pub struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Box<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 
@@ -65,7 +65,7 @@ impl<T: ?Discard> Box<T, Global> {
 // An exclusive allocation between taking its old value and putting a
 // new one back. The receipt and empty cell stay together.
 #[derive(!Discard)]
-pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 

@@ -15,7 +15,7 @@ use std::perm::{Abort, Heap};
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
 #[derive(!Discard)]
-pub struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
+pub struct Vec<T: ?Discard, A: ?Discard + Allocator> {
     ..,
 }
 

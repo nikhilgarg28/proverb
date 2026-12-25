@@ -76,7 +76,7 @@ pub struct ArenaKey {
 // it a first page of its own. What comes back is used again only once the
 // arena is reset or ends.
 #[derive(!Discard)]
-pub struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> {
+pub struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
     ..,
 }
 
