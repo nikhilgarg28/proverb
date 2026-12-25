@@ -6,4 +6,5 @@ publish.workspace = true
 description = "Stored compiler artifacts: a sectioned container file and a shared term store read in place"
 
 [dependencies]
+hashbrown = { version = "0.17", default-features = false }
 memmap2 = "0.9"

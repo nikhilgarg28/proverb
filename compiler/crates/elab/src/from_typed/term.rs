@@ -7,7 +7,9 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{ShapeView, Terms, View, mk};
+use proverb_core::chapter13::snaps::{SnapDecl, field_names};
+use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::layered::LayeredVec;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
 
@@ -633,15 +635,15 @@ pub(super) fn plain_parts(st: &Store, t: Tm) -> Vec<Tm> {
 
 /// The field `f` of the value `t`, read through the updates and record values
 /// that write it.
-pub(super) fn field(st: &mut Store, t: Tm, f: Sym) -> Tm {
+pub(super) fn field(snaps: &LayeredVec<SnapDecl>, st: &mut Store, t: Tm, f: Sym) -> Tm {
     let mut of = t;
     loop {
         match st.tm_view(of) {
             View::SetField { f: g, v, .. } if g == f => return v,
             View::SetField { t, .. } => of = t,
             View::Record { s, values } => {
-                if let ShapeView::Record { fields, .. } = st.shape_view(s)
-                    && let Some(i) = st.parts_items(fields).iter().position(|(g, _)| *g == f)
+                if let Some(fields) = field_names(snaps, st, s)
+                    && let Some(i) = fields.iter().position(|g| *g == f)
                     && let Some(&v) = st.tms_items(values).get(i)
                 {
                     return v;
@@ -709,14 +711,9 @@ mod tests {
         let st = &mut c::new_store();
         let one = mk::nat(st, 1);
         let defs = ["scrutinee", "shape", "arm"].map(|x| (x.to_string(), one, one));
-        let shape = c::ShapeTree::Enum {
+        let shape = c::ShapeTree::Named {
             name: "E".into(),
-            variants: vec![(
-                "E::A".into(),
-                c::ShapeTree::Scalar {
-                    r#type: Box::new(var("shape")),
-                },
-            )],
+            args: vec![var("shape")],
         };
         let t = c::TmTree::Cases {
             s: shape,
@@ -766,29 +763,16 @@ mod tests {
     }
 
     #[test]
-    fn abstraction_counts_record_fields_but_not_enum_alternatives() {
+    fn abstraction_counts_record_fields_but_not_arguments() {
         use c::{ShapeTree as S, TmTree as T};
         let target = c::tree::var("P");
         let proof = |prop: T| S::Proof {
             prop: Box::new(prop),
         };
         let shape = |before: T, after: T| {
-            let x = S::Scalar {
-                r#type: Box::new(T::Bound { i: 0 }),
-            };
-            let variants = ["A", "B"].map(|name| {
-                let fields = vec![("x".into(), x.clone()), ("p".into(), proof(after.clone()))];
-                (
-                    name.into(),
-                    S::Record {
-                        name: name.into(),
-                        fields,
-                    },
-                )
-            });
-            let choice = S::Enum {
+            let choice = S::Named {
                 name: "Choice".into(),
-                variants: variants.into(),
+                args: vec![T::Bound { i: 0 }, after],
             };
             T::ShapeTy {
                 s: S::Record {
@@ -797,15 +781,15 @@ mod tests {
                 },
             }
         };
-        // Both alternatives see the outer first field and their own x.
+        // Both arguments see the outer first field.
         // The existing reference to the first field keeps its binder.
         let st = &mut c::new_store();
         let p = c::tree::id(st, &target);
         let both = c::tree::id(st, &shape(target.clone(), target.clone()));
-        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 3 }));
+        let expected = c::tree::id(st, &shape(T::Bound { i: 1 }, T::Bound { i: 2 }));
         assert_eq!(abstract_term(st, both, p, 1), Some(expected));
         // A match already equal to its replacement is not an occurrence.
-        for (i, found) in [(2, false), (1, true)] {
+        for (i, found) in [(1, false), (2, true)] {
             let bound = mk::bound(st, i);
             let u = c::tree::id(st, &shape(target.clone(), T::Bound { i }));
             assert_eq!(occurs(st, bound, u), found);
