@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Small values travel in registers (RFC 0129, accepted, not built)
+
+- Ordinary functions will pass and return values of up to four words in registers.
+  No rule changes: `trust.abi.foreign` leaves their convention to the
+  implementation, and `extern fn` keeps the C convention.
+
 ### Asm code (RFC 0121, accepted, not built)
 
 - An `asm x86_64 { .. }` block runs exactly the instructions that it names, for

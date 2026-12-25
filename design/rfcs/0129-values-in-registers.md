@@ -1,6 +1,6 @@
 # RFC 0129: small values travel in registers between Proverb functions
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/values-in-registers.md
 - **Supersedes:** none
 
@@ -13,8 +13,10 @@ its address is passed.
 There is no new syntax, and no program changes its meaning or its proofs. `trust.abi.foreign`
 already says that ordinary functions have an implementation-defined calling convention, so no rule
 changes either. Performance work needs no RFC by the [RFC process](README.md). The owner asked for
-one here, because the convention affects several builds in progress. Accepting it authorizes the
-build. Four choices are open, on [values-in-registers](../../issues/values-in-registers.md).
+one here, because the convention affects several builds in progress. The owner accepted it on
+2026-12-25, which authorizes the build, with
+[four choices](../../issues/values-in-registers.md): values up to four words, arguments as well as
+results, `swifttailcc` for jumps, and Cranelift only if measurements support it.
 
 Nothing is built. The measurements come from a throwaway change to the LLVM backend.
 
@@ -105,7 +107,7 @@ RFC 0126 gives functions that jump, or are jumped to, the convention `tailcc`. O
 refuses such a jump if the result has four words, because it would need memory. With `swifttailcc`,
 LLVM accepts it on both targets. We checked that it compiles, and did not run one.
 
-Two things follow for RFC 0126 (choice V3):
+Two things follow for RFC 0126 (choice V3, decided):
 
 - **It uses `swifttailcc`**, with the same words as here.
 - **Such a function has two entries.** A call has to use the convention of the function it calls.
@@ -228,10 +230,10 @@ to the implementation, and `trust.abi` fixes that of extern functions. Neither c
 
 ## Unresolved questions
 
-The choices V1 to V4 are on [values-in-registers](../../issues/values-in-registers.md), and block
-acceptance.
+None. The owner took the recommended option of V1 to V4 on
+[values-in-registers](../../issues/values-in-registers.md).
 
-Order of the build, if it is accepted, after PR 646:
+Order of the build, after PR 646:
 
 1. One function that gives the words of a type, with tests for padding, enums whose variants differ,
    nested structs and arrays.

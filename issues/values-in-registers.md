@@ -1,8 +1,9 @@
 # Which values travel in registers between Proverb functions
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0129, and its build
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0129 with option (a) of V1 to V4 (PR #687)
+- **Blocks:** the build of RFC 0129
 - **Rules:** `trust.abi.foreign`
 
 ## Question
@@ -50,4 +51,7 @@ The LLVM backend changes in both its profiles.
 ### 2026-12-25, project thread "Pass bigger values in registers"
 The owner asked for a separate RFC on the calling convention of bigger values between Proverb
 functions. Drafted with measurements from a throwaway change to the LLVM backend. The four choices
-are open.
+were open.
+
+### 2026-12-25 04:16Z, same thread
+The owner accepted the RFC on a decision card, with the recommended option (a) of each choice.

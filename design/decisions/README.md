@@ -320,5 +320,6 @@ when it is out of date.
 | [`unfold!` stays usable wherever a term is, in proofs and in signatures, also once strategies can open definitions](unfold-is-usable-anywhere.md) | 2026-12-23 09:02Z | `logic.unfold.application`, `logic.unfold.open`, `logic.unfold.signature` | — |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
+| [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
 | [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |
