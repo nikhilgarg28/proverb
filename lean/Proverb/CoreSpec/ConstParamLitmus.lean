@@ -37,7 +37,7 @@ def maybeDecl : EnumDecl :=
 /-- `struct Held<k: Nat> {}`: linear, with no run-time part. It stands for
 the `Fresh` the library's declarations give and take. -/
 def heldDecl : StructDecl :=
-  { name := "Held", indices := ["k"], fields := [], linear := true, phantom := true }
+  { name := "Held", indices := [("k", .ty (c "Nat"))], fields := [], linear := true, phantom := true }
 def held (k : KTm) : Ty := .named "Held" [] [k] []
 
 /-- `fn enter<T>(place: &mut T) -> (Ptr<u8>, Held<0>)` -/
@@ -94,7 +94,7 @@ def packedDecl : StructDecl :=
 
 /-- `struct Tag<k: Nat> {}` -/
 def tag (k : KTm) : Ty := .named "Tag" [] [k] []
-def tagDecl : StructDecl := { name := "Tag", indices := ["k"], fields := [], plain := true, phantom := true }
+def tagDecl : StructDecl := { name := "Tag", indices := [("k", .ty (c "Nat"))], fields := [], plain := true, phantom := true }
 
 /-- `N as u8` in `x`, then `rest`. -/
 def byteOfN (x : String) (rest : S) : S :=
@@ -303,7 +303,7 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "a length that is a type parameter" (ret 0) (structs :=
     [{ name := "Bad", typeParams := [{ name := "T" }], fields := [("x", bytes (.param "T"))] }]) "core.check.const", none),
   (case_ "a length that is a logical index" (ret 0) (structs :=
-    [{ name := "Bad", indices := ["k"], fields := [("x", bytes (.param "k"))] }]) "core.check.const", none),
+    [{ name := "Bad", indices := [("k", .ty (c "Nat"))], fields := [("x", bytes (.param "k"))] }]) "core.check.const", none),
   (case_ "the largest number that fits usize"
     (let_ "r" u8 (call "low_byte" [lit (2 ^ 64 - 1)] []) <| .ret (.copy (loc "r")) [])
     (more := [("low_byte", { typeParams := onN, params := [], ret := .owned u8 },

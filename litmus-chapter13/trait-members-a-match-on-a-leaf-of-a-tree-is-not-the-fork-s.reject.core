@@ -1,0 +1,77 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct Held<T> { at: Ptr<T>, value: T }
+
+struct Chain { v: u8, next: Maybe<Held<Chain>> }
+
+enum Opt { None, Some(bool) }
+
+enum Maybe<T> { None, Some(T) }
+
+enum Bush { Leaf(u8), Fork(Held<Bush>, Held<Bush>) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(x: &Bush) -> (result: val bool; p0: @9f36991c) {
+    return (true; @f6489148)
+}
+
+@1fe0c60e := fun _: Nat.le 7 (Nat.add 7 #0) => Nat.le.step 7 (Nat.add 7 #1) #0
+@d9ddd127 := fun _: Nat => @1fe0c60e
+@8f0c6123 := Nat.rec.{0} (fun _: Nat => Nat.le 7 (Nat.add 7 #0)) (Nat.le.refl 7) @d9ddd127 248
+@8878c1f7 := PSigma.mk.{1, 0} Nat u8.fits 7 @8f0c6123
+@0824994a := Bush::Leaf(@8878c1f7)
+@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
+@0f6ad77d := fun _: Nat => @95f59df2
+@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
+@53d1f868 := PSigma.mk.{1, 0} Nat u8.fits 0 @869daa86
+@ab3c8ca0 := fun _: Snap(Held<Snap(Bush)>) => @53d1f868
+@473f5382 := fun _: Snap(Held<Snap(Bush)>) => @ab3c8ca0
+@341ea088 := cases @0824994a : (fun _: Snap(Bush) => PSigma.{1, 0} Nat u8.fits) {fun _: PSigma.{1, 0} Nat u8.fits => #0, @473f5382}
+@9f36991c := Eq.{1} (PSigma.{1, 0} Nat u8.fits) @341ea088 @53d1f868
+@f6489148 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @341ea088
