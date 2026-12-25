@@ -365,9 +365,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     }
 }
 
-impl<T: ?Discard> Box<T, Global> {
+impl<T: ?Discard> Box<T, Malloc> {
     fn new(x: T) -> (b: Self)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
         match Self::try_new_in(x) {

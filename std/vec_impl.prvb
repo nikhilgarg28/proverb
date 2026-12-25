@@ -1555,9 +1555,9 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     }
 }
 
-impl<T: ?Discard> Vec<T, Global> {
+impl<T: ?Discard> Vec<T, Malloc> {
     fn push(&mut self, x: T)
-        needs(&Heap, &Abort, alloc: &mut Global)
+        needs(&Heap, &Abort, alloc: &mut Malloc)
         gives(
             @(
                 Self::elems(snap!(final!(self)))

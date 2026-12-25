@@ -7,7 +7,7 @@ use foundation::mem::{is_pow2, layout_size, pow2_is_pow2, pow2_some, size_of};
 use foundation::option::Option;
 use foundation::perm::{Asset, Charter, Fungible, Share};
 use foundation::typed::{Loc, multiple, multiple_of, multiple_zero};
-use std::alloc::{Allocator, Global, Issuer, Raw};
+use std::alloc::{Allocator, Issuer, Malloc, Raw};
 use std::heap::{
     Bytes,
     HeapStake,
