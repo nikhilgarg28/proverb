@@ -11076,10 +11076,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // types in it, so a name can have methods of `[u8]` and of `[u16]`
         // here (`mod.method.clash`).
         candidates.retain(|(fid, owner)| {
-            owner.or(sigs.fns[fid.0 as usize].owner).is_none_or(|owner| {
-                let head = sigs.impls[owner.0 as usize].self_ty;
-                crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
-            })
+            owner
+                .or(sigs.fns[fid.0 as usize].owner)
+                .is_none_or(|owner| {
+                    let head = sigs.impls[owner.0 as usize].self_ty;
+                    crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
+                })
         });
         let mut found = match self.methods_in_scope(&candidates, at, Some(receiver)) {
             Ok(found) => found,
