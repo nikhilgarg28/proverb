@@ -44,7 +44,8 @@ structure Local where
 structure BCx where
   /-- Source evidence for projections when an unrelated implementation
   uses requirements outside the generic query language. -/
-  project : Array TraitApplication → String → String → Ty → Option Ty := fun _ _ _ _ => none
+  project : Array TraitApplication → String → String → Ty → List Ty → Option Ty :=
+    fun _ _ _ _ _ => none
   /-- Only the immediate target of unfold! gets the opening diagnostic. -/
   opening : Option Nat := none
   /-- The call immediately under a written contract and its wrapper. -/
@@ -248,6 +249,20 @@ private partial def containsAssociated : Ty → Bool
   | .arrow a b => containsAssociated a || containsAssociated b
   | .fnPtr ps r _ => ps.any containsAssociated || containsAssociated r
   | _ => false
+
+/-- Each projection in a type replaced by the value `project` gives it, the
+innermost first: `ModelOf<<[T] as Index<usize>>::Output>` is `ModelOf<T>`. -/
+partial def selectedProjections (project : String → String → Ty → List Ty → Option Ty) : Ty → Ty
+  | .assoc key member (receiver :: arguments) =>
+    let receiver := selectedProjections project receiver
+    let arguments := arguments.map (selectedProjections project)
+    (project key member receiver arguments).getD (.assoc key member (receiver :: arguments))
+  | .adt key ts => .adt key (ts.map (selectedProjections project))
+  | .tuple ts => .tuple (ts.map (selectedProjections project))
+  | .ptr t => .ptr (selectedProjections project t)
+  | .slice t => .slice (selectedProjections project t)
+  | .array t n => .array (selectedProjections project t) n
+  | t => t
 
 /-- The value an implementation gives its associated member `member`, read
 in the implementation's scope. -/
@@ -457,15 +472,13 @@ partial def projectionsResolved (t : Ty) : B Ty := do
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
   match Queries.normalize cx.w (← scope) (← bounds) t with
   | .ok r => return equalitiesApplied (← equalities) r
-  | .error reason =>
+  | .error _ =>
+    -- The query reads every implementation of each trait it meets, and one
+    -- that it cannot represent stops it. The search with a count reads only
+    -- those of the projection's own trait.
     let t := directProjection cx.w cx.sig 65 t
-    -- the value a generic implementation gives, where the search with a
-    -- count answers the query
-    if reason != Queries.implementationRequirements then return t
-    if let .assoc key member [receiver] := t then
-      if (← scope).generics.all (·.kind == .type) then
-        return (cx.project (← bounds) key member receiver).getD t
-    return t
+    if (← scope).generics.any (!·.kind matches .type | .const) then return t
+    return directProjection cx.w cx.sig 65 (selectedProjections (cx.project (← bounds)) t)
 end
 
 /-- Whether two types agree, binding variables so that they do. A type
@@ -3527,7 +3540,7 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
     -- The source fallback can still decide an absent implementation
     -- when the receiver and its transitive field types are representable.
     -- Encoding just the head misses unsupported dependencies inside it.
-    if let some t := cx.project available key member receiver then return .ok (some t)
+    if let some t := cx.project available key member receiver [] then return .ok (some t)
     let .ok _ := Queries.build cx.w [receiver] sc available | return .error reason
     return .ok none
 
@@ -6170,7 +6183,7 @@ partial def contractEvidence (w : World) (tb : Tables) (sc : TyScope) (s : FnSig
 implementation. Keep the head substitution when reading the definition. -/
 def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
     (available : Array TraitApplication) (key member : String) (receiver : Ty)
-    (arguments : List Ty := []) : Option Ty := do
+    (arguments : List Ty) : Option Ty := do
   let mut roots := available
   if let .assoc owner name args := receiver then
     roots := roots ++ (w.associatedBounds.getD (owner,name) #[]).map (substApp args.toArray)
@@ -6592,9 +6605,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let _ ← exprR b (some s.ret) true
     finishChecks w tb s sc
     if runtime.isSome then unusedLocals
-  let project := fun available key member receiver =>
-    Founded.project w tb sc s available key member receiver
-  let ((), st) := (run { w, fi := s.file, sig := s, sc, project }).run {}
+  let ((), st) := (run { w, fi := s.file, sig := s, sc, project := Founded.project w tb sc s }).run {}
   match st.unsupported with
   | some why => some (.error why)
   | none =>
@@ -7662,13 +7673,7 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
       -- same bounds as the member being checked.
       let sc : TyScope := {file := own.file, generics := own.generics,
                            selfTy := own.owner, traitContext := own.traitContext}
-      let rec project : Ty → Ty
-        | .adt key ts => .adt key (ts.map project)
-        | .tuple ts => .tuple (ts.map project)
-        | .assoc key name (receiver :: arguments) =>
-          (Founded.project w tb sc own own.bounds key name receiver arguments).getD
-            (.assoc key name (receiver :: arguments))
-        | t => t
+      let project := selectedProjections (Founded.project w tb sc own own.bounds)
       let same (a b : Ty) : Bool :=
         let a := directProjection w own 65 a
         let b := directProjection w own 65 (b.subst args)
