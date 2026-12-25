@@ -14,7 +14,7 @@
  "entry": "app",
  "files": {
   "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }\n#[derive(!Discard)]\nstruct Slot { x: u32, t: Ticket }\nfn first(s: &mut Slot) -> (x: &mut u32, t: Ticket) { (s.x, s.t) }\n"
+  "app/src/lib.prvb": "use std::logical::Snap;\nuse std::perm::Fungible;\n#[derive(!Discard, Phantom)]\nstruct Ticket { }\nimpl Fungible for Ticket { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\n#[derive(!Discard)]\nstruct Slot { x: u32, t: Ticket }\nfn first(s: &mut Slot) -> (x: &mut u32, t: Ticket) { (s.x, s.t) }\n"
  },
  "error": {
   "path": "app/src/lib.prvb",
