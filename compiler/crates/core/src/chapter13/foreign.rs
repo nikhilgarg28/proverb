@@ -2,8 +2,8 @@
 //! declaration or body writes the type of one where a value stands
 //! (`Program.foreignOk` in the model).
 
-use super::any::Written;
 use super::check::Chk;
+use super::consts::{Written, written};
 use super::error::{CoreError, Rule};
 use super::functions::Functions;
 use super::terms::mk;
@@ -182,10 +182,11 @@ pub(super) fn check(st: &mut Store, p: &Program, functions: &Functions) -> Chk<(
         let params = |f: &str| functions.get(f).map_or(&[][..], |f| &f.sig.type_params);
         let here = foreign.within(params(name));
         let mut all = true;
-        super::any::stmt_tys(body, &mut |at, t| {
-            all &= match at {
-                Written::Argument(f, i) => here.argument(params(f), i, t),
-                Written::Elsewhere => here.sized(t),
+        written(body, &mut |w| {
+            all &= match w {
+                Written::Argument(f, i, t) => here.argument(params(f), i, t),
+                Written::Ty(t) => here.sized(t),
+                Written::Const(_) => true,
             }
         });
         ok(name, all)?;

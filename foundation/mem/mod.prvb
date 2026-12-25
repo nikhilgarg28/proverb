@@ -1,0 +1,145 @@
+// Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
+//
+// `Ptr` is declared by `mod.std.builtin` and has no source; it is found
+// here, and at `std::mem`, by rule. The machine model's typed memory (RFC
+// 0082 layer 1) will be written here.
+
+use foundation::proof::Goal;
+use foundation::logical::{Nat, pow, pow2_pos};
+
+// A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
+// alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
+// `u32`'s snapshot type and takes no bytes. Those of a type without type
+// parameters are computed, so `layout_size<(u8, u32)>() === 8`, and those of
+// a type parameter are unknown. Of any layout the alignment is a power of
+// two and divides the size (`layout_align_pow`, `layout_size_mul`).
+#[attr(Lang { item: "layout.size" })]
+pub logic fn layout_size<T: ?Discard>() -> Nat;
+
+#[attr(Lang { item: "layout.align" })]
+pub logic fn layout_align<T: ?Discard>() -> Nat;
+
+// The exponent of `T`'s alignment, and its size in units of its alignment:
+// the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
+// and `layout_size` are made.
+#[attr(Lang { item: "layout.log" })]
+pub logic fn layout_log<T: ?Discard>() -> Nat;
+
+#[attr(Lang { item: "layout.count" })]
+pub logic fn layout_count<T: ?Discard>() -> Nat;
+
+// `T`'s alignment is two to the power `layout_log<T>()`.
+pub logic fn layout_align_pow<T: ?Discard>() -> @(layout_align<T>() === pow(2, layout_log<T>())) {
+    _
+}
+
+// `T`'s size is a whole number of its alignments: the alignment divides it.
+pub logic fn layout_size_mul<T: ?Discard>() -> @(
+    layout_size<T>() === layout_count<T>() * layout_align<T>()
+) {
+    prove!(layout_size<T>() === layout_count<T>() * layout_align<T>())
+}
+
+// `n` is a power of two: not every exponent misses it.
+pub logic fn is_pow2(n: Nat) -> Prop {
+    !(forall |k: Nat| n !== pow(2, k))
+}
+
+// Every power of two is one.
+pub logic fn pow2_is_pow2(k: Nat) -> @(is_pow2(pow(2, k))) {
+    prove!(_) by |g: Goal| g.search(names!(is_pow2))
+}
+
+// To show a power of two, show that not every exponent misses it.
+pub logic fn pow2_from(n: Nat, h: @(!(forall |k: Nat| n !== pow(2, k)))) -> @(is_pow2(n)) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// What being a power of two says: some exponent gives it.
+pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== pow(2, k))) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// What equals a power of two is one.
+pub logic fn pow2_same(n: Nat, m: Nat, same: @(n === m), power: @(is_pow2(n))) -> @(is_pow2(m)) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// No power of two is zero.
+pub logic fn pow2_some(n: Nat, power: @(is_pow2(n))) -> @(0 < n) {
+    if decide!(n === 0) {
+        let some: @(!(forall |k: Nat| n !== pow(2, k))) = pow2_says(n, power);
+        let none: @(forall |k: Nat| n !== pow(2, k)) =
+            |k: Nat| {
+                let one: @(1 <= pow(2, k)) = pow2_pos(k);
+                _
+            };
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+// `T`'s alignment is a power of two.
+pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
+    let found = pow2_is_pow2(layout_log<T>());
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+// The size and alignment of `T` on the target, in bytes: constants of the
+// target (`mach.value`), the machine's `size_of` and `align_of`.
+#[attr(Lang { item: "mem.size_of" })]
+pub fn size_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_size<T>()));
+
+#[attr(Lang { item: "mem.align_of" })]
+pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
+
+// An address and a location are layer 0's and layer 1's (RFC 0082
+// `mach.model`).
+pub use foundation::bytes::Addr;
+pub use foundation::typed::Loc;
+
+// A fraction of a cell (RFC 0082 `heap.grant`).
+#[derive(Logical, Copy)]
+pub struct Frac {
+    num: Nat,
+    den: Nat,
+}
+
+// A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
+// `p.loc.addr() === p.addr()`.
+impl<T: ?Discard> Ptr<T> {
+    pub logic fn loc(self) -> Loc {
+        ..
+    }
+
+    pub logic fn addr(self) -> Addr {
+        self.loc().addr()
+    }
+}
+
+// The whole of a cell. The design writes it as the literal `1`; until
+// `Frac` has numerals it is this logical constant (`const.logical`).
+pub const FULL: Frac = Frac { num: 1, den: 1 };
+
+// Either independently readable share produced by Heap.halves.
+pub const HALF: Frac = Frac { num: 1, den: 2 };
+
+// Test the fraction without exposing Heap’s private choice of side.
+pub logic fn is_full(f: Frac) -> bool {
+    decide!(f.num === f.den)
+}
+
+// `a` is aligned to `al` (RFC 0082 `mach.model`).
+pub logic fn aligned(a: Loc, al: Nat) -> Prop {
+    ..
+}
+
+// The range-based add method lives in std::heap.
+// Its offset proof needs the bound and the stake of the borrowed run.
+impl<T: ?Discard> Ptr<T> {
+    // A pointer cast preserves the whole logical location, including the
+    // zero-size cell index. It neither accesses nor retags the allocation.
+    #[attr(Lang { item: "mem.ptr_cast" })]
+    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
+}

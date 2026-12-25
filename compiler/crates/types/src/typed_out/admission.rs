@@ -43,7 +43,11 @@ pub fn declaration_errors(
             if n.child(K::TrustedNote).is_none() {
                 untrusted.insert(FnId(i as u32));
             }
-        } else if n.child(K::Block).is_none() && !world.is_spec_block(f.file) {
+        } else if n.child(K::Block).is_none()
+            && !world.is_spec_block(f.file)
+            // a logical constant's body is its initializer (`const.logical`)
+            && n.kind() != K::ConstItem
+        {
             errors.push((
                 f.file,
                 Diagnostic::new(
@@ -125,6 +129,15 @@ pub fn declaration_errors(
         .values
         .iter()
         .filter(|(id, _)| !world.beside_std(world.item(**id).file))
+        // a logical constant is checked as the logic fn it is
+        // (`const.logical`), and has nothing to emit
+        .filter(|(id, _)| {
+            !checked
+                .sigs
+                .fn_of_item
+                .get(id)
+                .is_some_and(|f| checked.sigs.fns[f.0 as usize].logic)
+        })
         .peekable();
     if values.peek().is_some() {
         let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), &checked.sigs);

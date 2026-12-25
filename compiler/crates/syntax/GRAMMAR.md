@@ -373,6 +373,11 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(align(ALIGN))]
+struct Aligned<T, const ALIGN: usize> {
+    value: T,
+}
+
 enum Maybe<T> {
     No,
     Yes(T),

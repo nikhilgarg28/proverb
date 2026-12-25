@@ -1,0 +1,96 @@
+//~ question: May an allocator over C's pages hand out Heap memory through the Allocator trait?
+//~ spec: mem.alloc.trait
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical;
+use foundation::logical::Nat;
+use foundation::mem::{Loc, pow2_is_pow2};
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Issuer, Raw, is_pow2};
+use std::heap::Bytes;
+use std::ffi::c_void;
+use std::mem::Ptr;
+use std::perm::Heap;
+
+const LIBC: AllocId = AllocId::named(1);
+
+import c "stdlib.h" {
+    trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
+    fn aligned_alloc(align: usize, size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
+        needs(@(align === 4096 && size > 0));
+    trusted "free(3): takes back a block aligned_alloc gave"
+    fn free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, LIBC>)
+        needs(@(p.loc() === a));
+}
+
+fn page(size: usize)
+    -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
+        && raw.ticket.issuer() === Issuer::Direct(LIBC) && raw.bytes.align() >= 4096))>
+    needs(&Heap, @(size > 0))
+{
+    match aligned_alloc(4096, size) {
+        None => None,
+        Some((a, n, p, f, at)) => {
+            let size_is: @(n === size) = _;
+            let base: @(p.loc() === a) = _;
+            let q = p.cast<u8>();
+            let moved: @(q.loc() === p.loc()) = _;
+            let here: @(q.loc() === a) = logical::trans(moved, base);
+            let some: @(n > 0) = _;
+            let power: @(is_pow2(4096)) = pow2_is_pow2(12);
+            let raw = Raw<a, n>::adopt<4096, LIBC>(q);
+            let from: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = _;
+            let least: @(raw.bytes.align() >= 4096) = _;
+            Some((a, n, raw, _))
+        }
+    }
+}
+
+pub struct Pages {}
+
+impl Pages {
+    logic fn id_is() -> @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) {
+        prove!(<Pages as Allocator>::id() === unfold!(<Pages as Allocator>::id()))
+    }
+}
+
+impl Fungible for Pages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+impl Allocator for Pages {
+    logic fn id() -> Issuer { Issuer::Direct(LIBC) }
+
+    fn alloc(&mut self, size: usize, align: usize)
+        -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
+            && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
+        needs(&Heap, @(size > 0 && is_pow2(align)))
+    {
+        if align > 4096 { None } else { match page(size) {
+            None => None,
+            Some((a, n, raw, h)) => {
+                let from: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = _;
+                let id: @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) = Pages::id_is();
+                let whose: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = logical::trans(from, logical::sym(id));
+                let size_is: @(n === size) = _;
+                let least: @(raw.bytes.align() >= align) = _;
+                Some((a, n, raw, _))
+            }
+        } }
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        let id: @(<Pages as Allocator>::id() === Issuer::Direct(LIBC)) = Pages::id_is();
+        let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = _;
+        let whose: @(raw.ticket.issuer() === Issuer::Direct(LIBC)) = logical::trans(ours, id);
+        let al: Nat = Bytes::block_align(snap!(raw.bytes));
+        let (p, f) = raw.release<al, LIBC>();
+        free(p.cast<c_void>(), f)
+    }
+}
+
+fn main() -> u32 { 0 }
