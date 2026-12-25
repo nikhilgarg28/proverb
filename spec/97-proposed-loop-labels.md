@@ -24,7 +24,7 @@ is an expression of its own, and a label may follow `break` and
 ```
 labeled     = label `:` needs? (while | loop | for | gives? block)
 break       = `break` label? (expr | entries)?
-continue    = `continue` label? entries?
+continue    = `continue` label? (`#` proofs)?
 ```
 
 A labeled loop or block is an expression, also as a match arm or as the
@@ -34,7 +34,8 @@ and so is one where the grammar asks for a `block` and not an expression,
 as for a branch of an `if` or a function's body. A labeled loop or block as
 the value of a `break`, labeled or not, stands in parentheses:
 `break ('a: loop { .. })`. Without them a reader takes the label for the
-one that `break` leaves.
+one that `break` leaves. A `#` after `continue` belongs to it, as after
+`break`, and `proofs` is what stands there after `break`.
 
 ## What a label names
 
@@ -125,8 +126,9 @@ A labeled block may state what holds when it ends, `'a: gives(@Q) { .. }`.
 The `gives` holds what a loop's does and names what a loop's may
 (`ops.loop.gives`). Its entries are proved at each `break 'a`, as at a
 `break` of a loop, `break 'a # (p)` included, and at the end of the block,
-as at the end of a function. They are bound where the block is used, as a
-loop's are, or else known unnamed. A block without a label has no `gives`.
+as at the end of a loop's `else` block, where a last `() # (p)` passes them.
+They are bound where the block is used, as a loop's are, or else known
+unnamed. A block without a label has no `gives`.
 
 ```
 let () # (le) = 'done: gives(@(r <= 10)) {
@@ -140,35 +142,47 @@ let () # (le) = 'done: gives(@(r <= 10)) {
 r[ops.label.needs]
 A label is a point in the code, and may state what every way to that point
 brings: `'a: needs(..)`, before the loop or block. The list is what a
-function's `needs` is. An entry is of any `Fungible` type
-(`fn.contract.fungible`), a proof, a permission or a tuple of them. It may
-have a name, and a later entry may depend on an earlier one
-(`fn.contract.scope`). It is owned, with no `&` or `&mut`. An entry is a
-template over the places it reads, as a kept binding's type is
-(`logic.kept`), and may name only what is in scope before the loop: not the
-body's locals, nor the item of a `for`.
+function's `needs` is (`fn.contract.entries`): an entry is a proof or a
+value of any `Fungible` type, a permission or a tuple included, and is
+erased exactly when its type is. It may have a name, and a later entry may
+depend on an earlier one (`fn.contract.scope`). It is owned, with no `&` or
+`&mut`. An entry is a template over the places it reads, as a kept
+binding's type is (`logic.kept`), and may name only what is in scope before
+the loop: not the body's locals, nor the item of a `for`.
 
 The point of a loop is the top of each pass: before the test of a `while`,
-and before a `for` takes its next item. The ways to it are the way in from
-above, the end of the body, and each `continue` of the loop, labeled or
-not. Each of them passes every entry, for the places as they are then. The
-way in from above and the end of the body do so with holes: a proof is
-searched for, and a permission is found by its type, up to indices that
-are proved equal (`logic.kept.deed`). A `continue` may pass them explicitly, `continue 'a
-# (h, p)`, `continue 'a # {name: h}` or, for the innermost loop, `continue #
-(h, p)`. That is an error if the label has no `needs` or the loop no label.
-A permission passed in is no longer with who passed it.
+and before a `for` takes its next item, so after the head of the `for` has
+run. The ways to it are the way in from above, the end of the body, and
+each `continue` of the loop, labeled or not. The point of a block is its
+start, and the way in from above is the only one.
 
-After the point, in a loop's head, body and `else` block, the entries are
-in scope under their names, and unnamed as facts and permissions. In the
-`else` block and at the condition-false exit they are what the last arrival
-at the point brought. After the loop neither the names nor the facts are
-known: they leave through the `gives`, as `ops.loop.gives` says.
+Each way passes every entry, for the places as they are then. An entry not
+given is found as for a call: a proof is searched for, and another entry is
+found by exactly its type (`fn.contract.find`). At the end of the body and
+at a `continue`, only what came into scope at the point or after it is
+eligible for that, so that a pass does not take what the next one needs. A
+`continue` may pass the entries explicitly, `continue 'a # (h, p)` or
+`continue 'a # {name: h}`, or without the label for the innermost loop. It
+is an error if the label has no `needs` or the loop no label. A permission
+whose type differs in an index has to be moved to the right one first,
+`let q: P(i) = p by h;` (`logic.transport`).
 
-So a `needs` means what these kept bindings mean: one for each entry,
-declared before the loop and assigned at each way back, whose names end with
-the loop. The point of a block is its start, and the way in from above is
-the only one.
+The entries of a jump are evaluated and proved before any scope that it
+leaves ends, so they may use the locals of these scopes. They may not read
+a place that such a scope holds exclusively, nor take what its end needs.
+So it is at a `break`, too.
+
+From the point on, in the condition of a `while`, in the body and in the
+`else` block, the entries are in scope under their names, or else unnamed,
+as a function's are in its body. A name cannot be assigned. A condition
+that writes a place or takes an entry has done so in the body and in the
+`else` block. The names are not in scope in the head of a `for` or in the
+`gives` of the loop or block.
+
+After the loop or block neither the names nor the facts are known: they
+leave through its `gives` (`ops.loop.gives`). An entry that is still held
+at an exit, or at a jump out of the loop, goes out of scope there, which is
+an error if its type is `!Discard`.
 
 ```
 'next: needs(@(i <= n), so_far: @(all_below(i)))
@@ -249,25 +263,26 @@ hold across iterations is an entry of the `needs` of the loop's label
 examples of `ops.loop.gives`, "A loop invariant is a kept proof binding;
 there is no other construct", is dropped.
 
-`asm.label`, revised, so that labels in asm code and in ordinary code are
-alike but for the jumps they allow. An entry of a label's `needs` may have
-a name, `'next: needs(left: @(i < xs.len()))`, and may be of any `Fungible`
-type. The name is in scope after the label, and not before it or at the
-jumps. A label that nothing names is no longer an error. It is reported as
-an unused name is, with a warning, unless its name begins with `_`, it has
-a `needs`, or a jump to it stands in what `cfg` leaves out. One that no path
-reaches stays an error. With this, `label-unused.reject.json` and
-`label-without-its-jump.reject.json` of `litmus-packages/asm-code` become
-accepted cases when the RFC is accepted.
+`syntax.lex.contextual`, revised: `needs` has its meaning also after the
+`:` of a label, and `gives` after the `:` or the `needs` of the label of a
+block.
 
-`elab.join`, revised: "At a merge after an `if` or `match`, each place
-written in some branch" reads "At a merge after an `if` or `match`, or at
-the end of a labeled block (`ops.block.label`), each place written on some
-path that arrives there", and "assigned in some branch" and "known in only
-one branch" read "assigned on some such path" and "known on only one
-path". RFC 0125, proposed, adds "A loop lists in the same way each place
-that its body writes"; with both accepted, "that its body writes" reads
-"that a path back or a way to one of its exits writes
-(`elab.loop.writes`)". `elab.join.value` stays about `if` alone. The table
-of chapter 14 gains the row "`'a: { body }` followed by more code | A join
-point that the end of `body` and each `break 'a` jump to".
+`asm.label`, revised, so that labels in asm code and in ordinary code are
+alike but for the jumps they allow. "A list of propositions" reads "a list
+of entries as a function's `needs` has, each of a type that is erased". An
+entry may have a name, `'next: needs(left: @(i < xs.len()))`. A label that
+nothing names is no longer an error. It is reported as an unused name is,
+with a warning, unless its name begins with `_`, it has a `needs`, or a
+jump to it stands in what `cfg` leaves out. The sentence that such a label
+has the same `#[cfg]` is dropped. One that no path reaches stays an error.
+
+`asm.label.facts`, revised: the names in scope after a label are also those
+of the entries of its `needs`, which are not in scope before it or at the
+jumps. An entry that is not a proof is moved on the way into the label, and
+only there: at a conditional jump the next statement still has it. The move
+counts as a change on that path, so after the label it is known only as the
+entry.
+
+With this, `label-unused.reject.json` and `label-without-its-jump.reject.json`
+of `litmus-packages/asm-code` become accepted cases when the RFC is
+accepted.

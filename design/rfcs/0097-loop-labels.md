@@ -1,6 +1,6 @@
 # RFC 0097: Labels on loops and blocks
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/loop-labels.md
 - **Supersedes:** none
 
@@ -16,7 +16,7 @@ facts that a path back to its top invalidates, which a labeled `continue`
 needs in practice.
 
 A label is a point in the code, and a loop or block is a construct with an
-end. So a label may have a `needs`, which every way to the point proves,
+end. So a label may have a `needs`, which every way to the point brings,
 and a loop or labeled block may have a `gives`, which every way out proves.
 Asm code has points and no constructs, and its labels follow the same rules.
 
@@ -162,7 +162,7 @@ while i < n {
 }
 ```
 
-and means the same. The `needs` is what a function's is: a list of entries
+and proves the same at the same places. The `needs` is what a function's is: a list of entries
 of any `Fungible` type, permissions included, each of which may have a name
 and may depend on the ones before it.
 
@@ -227,8 +227,8 @@ separately, so that a loop forgets only the fields it writes.
 | `ops.loop.label.break` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/break-value-and-proof.accept.json`, `litmus-packages/loop-labels/break-gives-hole.accept.json`, `litmus-packages/loop-labels/break-skips-else.accept.json`, `litmus-packages/loop-labels/break-gives-unproved.reject.json`, `litmus-packages/loop-labels/break-value-type.reject.json`, `litmus-packages/loop-labels/inner-never-finishes.reject.json`, `litmus-packages/loop-labels/try-crossed.accept.json` |
 | `ops.loop.label.continue` | `litmus-packages/loop-labels/continue-kept.accept.json`, `litmus-packages/loop-labels/continue-for.accept.json`, `litmus-packages/loop-labels/using-crossed.accept.json`, `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/continue-kept-stale.reject.json`, `litmus-packages/loop-labels/continue-leaks.reject.json` |
 | `ops.block.label` | `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/block-inside-loop.accept.json`, `litmus-packages/loop-labels/block-kept.accept.json`, `litmus-packages/loop-labels/block-write-then-return.accept.json`, `litmus-packages/loop-labels/block-never-ends.accept.json`, `litmus-packages/loop-labels/block-continue.reject.json`, `litmus-packages/loop-labels/block-break-value.reject.json`, `litmus-packages/loop-labels/block-value.reject.json`, `litmus-packages/loop-labels/block-fact-lost.reject.json`, `litmus-packages/loop-labels/block-leaks.reject.json`, `litmus-packages/loop-labels/block-never-ends.reject.json`, `litmus-packages/loop-labels/block-moved-on-one-path.accept.json`, `litmus-packages/loop-labels/block-field-moved.accept.json`, `litmus-packages/loop-labels/inside-try.accept.json`, `litmus-packages/loop-labels/block-moved-then-used.reject.json`, `litmus-packages/loop-labels/block-kept-stale.reject.json` |
-| `ops.block.gives` | `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
-| `ops.label.needs` | `litmus-packages/loop-labels/needs-loop.accept.json`, `litmus-packages/loop-labels/needs-continue-proof.accept.json`, `litmus-packages/loop-labels/needs-end-finds-proof.accept.json`, `litmus-packages/loop-labels/needs-in-branches.accept.json`, `litmus-packages/loop-labels/needs-and-gives.accept.json`, `litmus-packages/loop-labels/needs-for.accept.json`, `litmus-packages/loop-labels/needs-permission.accept.json`, `litmus-packages/loop-labels/needs-entry-unproved.reject.json`, `litmus-packages/loop-labels/needs-end-unproved.reject.json`, `litmus-packages/loop-labels/needs-plain-continue.reject.json`, `litmus-packages/loop-labels/needs-after-loop.reject.json`, `litmus-packages/loop-labels/needs-name-after-loop.reject.json`, `litmus-packages/loop-labels/needs-for-item.reject.json`, `litmus-packages/loop-labels/needs-run-time-type.reject.json`, `litmus-packages/loop-labels/continue-entries-without-needs.reject.json` |
+| `ops.block.gives` | `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-tail.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
+| `ops.label.needs` | `litmus-packages/loop-labels/needs-loop.accept.json`, `litmus-packages/loop-labels/needs-continue-proof.accept.json`, `litmus-packages/loop-labels/needs-end-finds-proof.accept.json`, `litmus-packages/loop-labels/needs-in-branches.accept.json`, `litmus-packages/loop-labels/needs-and-gives.accept.json`, `litmus-packages/loop-labels/needs-for.accept.json`, `litmus-packages/loop-labels/needs-permission.accept.json`, `litmus-packages/loop-labels/needs-permission-same.accept.json`, `litmus-packages/loop-labels/needs-permission-index.reject.json`, `litmus-packages/loop-labels/needs-condition-writes.reject.json`, `litmus-packages/loop-labels/needs-name-in-gives.reject.json`, `litmus-packages/loop-labels/needs-entry-unproved.reject.json`, `litmus-packages/loop-labels/needs-end-unproved.reject.json`, `litmus-packages/loop-labels/needs-plain-continue.reject.json`, `litmus-packages/loop-labels/needs-after-loop.reject.json`, `litmus-packages/loop-labels/needs-name-after-loop.reject.json`, `litmus-packages/loop-labels/needs-for-item.reject.json`, `litmus-packages/loop-labels/needs-run-time-type.reject.json`, `litmus-packages/loop-labels/continue-entries-without-needs.reject.json` |
 | `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-need-named-before-it.reject.json` |
 | `elab.loop.writes` | `litmus-packages/loop-labels/write-then-leave.accept.json`, `litmus-packages/loop-labels/write-then-return.accept.json`, `litmus-packages/loop-labels/write-then-repeat.reject.json`, `litmus-packages/loop-labels/write-in-earlier-pass.reject.json`, `litmus-packages/loop-labels/write-then-leave-else.accept.json`, `litmus-packages/loop-labels/write-then-break.reject.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json` |
 | `ops.reachable` | `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/while-else-never-ends.reject.json` |
@@ -250,7 +250,7 @@ changed when the RFC is accepted.
 | Contracts, logic and proofs | A labeled `break` proves the `gives` of its loop, a labeled `continue` its kept bindings. The end of a labeled block is a merge as after an `if`. A loop forgets fewer facts (`elab.loop.writes`). |
 | Ownership and permissions | Scopes between the jump and its loop or block end as at a `return`; `using` scopes are exited. The end of a labeled block merges moved values as an `if` does (`values.open.join`). |
 | `try` blocks (RFC 0002) | A labeled jump may leave a `try` block, as an unlabeled one may, and wraps nothing. A `?` inside a labeled block goes to the `try` block around it. |
-| Erasure and runtime behavior | One jump. Nothing is stored or tested. |
+| Erasure and runtime behavior | One jump. Nothing is stored or tested, unless an entry of a `needs` has a type that is not erased, which is held as a parameter is. |
 | Modules, compilation and caching | None; labels are local to a function's body. |
 | C interoperability | None. |
 | Diagnostics | An unknown label lists the labels in scope. A label known outside a closure, or in its loop's own `else`, says why it is not in scope. A label before an `if`, `match`, `using` or `try` says to put that in a block and label the block. |
@@ -324,8 +324,13 @@ the benchmarks have not been run with it. It is not part of this PR.
 `needs` and a block's `gives` are not in the prototype. The kept bindings
 and `loop gives` that they mean were written out and run on `main` of
 2026-12-25 for the cases that turn on a proof, and gave the outcomes
-stated. The cases about names, scopes, permissions and asm code are paper.
+stated. The cases about what is known after the loop, names, scopes, permissions and asm code are paper.
 
 A fresh review on 2026-12-24 read the draft without `needs` and block
 `gives`, and found no unsound rule. Its findings are answered in this text
-and listed on the issue. The parts added since have not been reviewed.
+and listed on the issue. A second
+fresh review, on 2026-12-25, read the parts added since. It found no
+unsound rule in ordinary code and one gap in the revision of asm labels,
+where a permission at a conditional jump could have been kept on both ways.
+Its 14 findings are answered in this text. The answers were checked by
+their author, not by a third review.

@@ -70,3 +70,10 @@ for the jumps they allow, and agreed that a label is a point with an
 optional `needs`, of any `Fungible` types, and a loop or block a construct
 with an optional `gives`
 ([labels-are-points-with-needs](../design/decisions/labels-are-points-with-needs.md)).
+
+A second fresh review read `ops.label.needs`, `ops.block.gives` and the
+revision of `asm.label`. What it changed: a permission is found by exactly
+its type; at a way back only what the pass has brought is eligible; the
+order of proofs and scope ends; what a condition, the head of a `for`, an
+exit and the end of a block do to an entry; the scope of the names; and, in
+asm code, that an entry moves only on the way that jumps.
