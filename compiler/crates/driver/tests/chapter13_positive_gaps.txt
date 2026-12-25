@@ -16,7 +16,6 @@ fn-contract/mutable-primitive-requirements-variant-6.accept.prvb P0300
 fn-contract/mutable-primitive-requirements-variant-7.accept.prvb P0334
 fn-contract/proof-requirement-shared-record.accept.prvb P0312
 fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
-fn-contract/sparse-unit-arguments.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 fn-contract/unit-inputs-before-erasure.accept.prvb P0300
 gen-exact-equiv/option-model.accept.prvb P0312
@@ -122,7 +121,7 @@ perm-record/contract-record-output-key.accept.prvb P0312
 perm-record/exclusive-record-reborrow.accept.prvb P0312
 perm-record/local-records-pack-indices.accept.prvb P0312
 perm-record/mixed-results-transfer.accept.prvb P0300
-perm-record/omitted-record-requirements.accept.prvb P0300
+perm-record/omitted-record-requirements.accept.prvb P0312
 perm-record/owned-record-transfer-variant-2.accept.prvb P0312
 perm-record/owned-record-transfer-variant-3.accept.prvb P0312
 perm-record/owned-record-transfer-variant-4.accept.prvb P0312
