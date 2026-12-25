@@ -873,7 +873,7 @@ the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
 each group of four edits. Group rows by `predicate_index` and mode.
 Sum `chapter13-check` and `generic-growth` separately across the two
 targets. Check `admitted-definition` for the length of the retained
-prefix and `finite-instantiation` for reuse of the unchanged instances.
+prefix and `finite-instantiation` for the instances followed again.
 
 To measure reuse of the generic growth check, change a literal passed
 to a generic function while keeping its type and call target fixed.
@@ -882,8 +882,9 @@ to a generic function while keeping its type and call target fixed.
 python3 perf/session.py /path/to/proverb --edit-generic-body --functions 128 --samples 15
 ```
 
-Sum `generic-growth` across both targets. Each warm request should have
-two `finite-instantiation` hits, and the test must return the new literal.
+Sum `generic-growth` across both targets. No warm request should follow
+an instance again (`finite-instantiation`), and the test must return the
+new literal.
 
 To exercise a long session with deferred calls, run beyond the store's
 64-layer fallback threshold.

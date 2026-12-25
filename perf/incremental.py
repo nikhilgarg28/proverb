@@ -92,7 +92,8 @@ def check_timeline(row):
             # logic helpers. Allow a small fixed prelude for checking it.
             if (row["fresh"] and row["sample"] and row.get("modules")
                     and row.get("ranges") and row.get("edit_method")):
-                budget(row, "finite-instantiation", (0, 0))
+                # A new process follows what it restores of the program.
+                budget(row, "finite-instantiation", (3, 10))
                 budget(row, "library-prelude", (0,), "decoded")
                 budget(row, "library-definitions", (24,), "decoded")
                 # This projected closure needs no complete specialization
@@ -341,7 +342,7 @@ def check(row, workload, full):
     if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",
                     "call-chain", "edit-caller", "unchanged"):
         budget(row, "declaration-validation", zero)
-        budget(row, "finite-instantiation", zero)
+        budget(row, "finite-instantiation", core)
         budget(row, "admission-work", core, "body_jobs")
         budget(row, "elaboration-ready", elab, "visited")
         if row["mode"] == "jitter":

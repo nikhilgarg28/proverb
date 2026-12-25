@@ -7,7 +7,7 @@ use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_core::generics::instances::Instances;
-use proverb_erase::chapter13::LibraryInstances;
+use proverb_erase::chapter13::{Erasure, LibraryInstances};
 use proverb_resolve::Resolved;
 use proverb_resolve::organization::FileInput;
 use proverb_syntax::{Kind, Node, Span, parse_module};
@@ -1326,11 +1326,11 @@ fn check(
     // validation before future requests can reuse disconnected components.
     if let Some(session) = live {
         let state = session.target(options);
-        let (verified, closed) = state.check(input, loaded, options, timings, flags)?;
+        let verified = state.check(input, loaded, options, timings, flags)?;
         let id = loaded
             .cache
             .as_ref()
-            .and_then(|cache| cache.publish_components(closed));
+            .and_then(|cache| cache.publish_components());
         state.frontend.modules.published(id, options.test_build);
         return Ok(verified);
     }
@@ -1349,10 +1349,13 @@ fn check(
         let kernel = input.source.library_kernel.as_ref()?;
         Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))
     });
-    let fresh =
-        |threads| proverb_erase::chapter13::erase_with(&checked, options.target, policy, threads);
+    let fresh = |threads| {
+        Erasure::new(&checked, options.target, policy)?
+            .beside(input.source.library_kernel.as_deref())
+            .collect(threads)
+    };
     let erased = timings.measure("test-erase", || match library {
-        Some(cache) => cache.collect(&checked, options.target, policy, options.threads),
+        Some(cache) => cache.collect(&checked, true, options.target, policy, options.threads),
         None => fresh(options.threads).map(|ir| (ir, 0)),
     });
     if options.verify_incremental && library.is_some() {
@@ -1374,7 +1377,7 @@ fn check(
         .map_err(backend_error)
         .inspect(|_| {
             if let Some(cache) = &loaded.cache {
-                cache.publish_components(false);
+                cache.publish_components();
             }
         })
 }

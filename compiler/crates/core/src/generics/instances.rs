@@ -114,8 +114,9 @@ pub struct Checked {
     pub too_deep: Option<TooDeep>,
     /// Whether results of an earlier check were used.
     pub kept: bool,
-    /// How many instances were followed.
+    /// How many instances were followed, and how many did not have to be.
     pub followed: usize,
+    pub reused: usize,
 }
 
 impl Instances {
@@ -137,11 +138,13 @@ impl Instances {
                 // What is kept may be more than the program needs. Only a
                 // check from the start may refuse it.
                 if too_deep.is_none() && !follow.kept.stale() {
+                    let reused = follow.kept.instances.len() - followed;
                     self.0 = Some(Box::new(follow.kept));
                     return Checked {
                         too_deep,
                         kept: true,
                         followed,
+                        reused,
                     };
                 }
             }
@@ -157,6 +160,7 @@ impl Instances {
             too_deep,
             kept: false,
             followed,
+            reused: 0,
         }
     }
 }

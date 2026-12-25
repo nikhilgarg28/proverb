@@ -403,7 +403,13 @@ fn build(
             })?;
         executable = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
+                entry.erase_foreign(
+                    options.target,
+                    policy,
+                    options.threads,
+                    source.library_kernel.as_deref(),
+                    &source.foreign,
+                )
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
@@ -411,6 +417,7 @@ fn build(
         ordinary = timings
             .measure("erase", || {
                 Erasure::new(&checked, options.target, policy)?
+                    .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
@@ -1134,7 +1141,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         if let Ok(loaded) = &loaded
             && let Some(cache) = &loaded.metadata.cache
         {
-            cache.publish_components(false);
+            cache.publish_components();
         }
         eprintln!(
             "Checked {}",

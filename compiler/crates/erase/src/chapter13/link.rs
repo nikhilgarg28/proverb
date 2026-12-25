@@ -71,10 +71,21 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// How many functions of the program are this library's.
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> usize {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or(0, |library| library.fns.len())
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
+    /// Every function that can start a program, but for those of a library
+    /// that was translated when it was made.
     All(Option<&'a super::Foreign>),
-    Client(usize),
     Selected(&'a [Instance]),
 }
 
@@ -342,12 +353,8 @@ pub(super) fn link_with<M: Send>(
             jobs.extend(linker.job(root));
         }
     } else {
-        let start = match roots {
-            Roots::Client(n) => n,
-            _ => 0,
-        };
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in start..cx.p.fns.len() {
+        for i in cx.prebuilt..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;

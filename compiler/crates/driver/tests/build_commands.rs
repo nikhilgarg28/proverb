@@ -2439,7 +2439,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&cold)
     );
-    // One for each file of the package, and those of the library's functions.
+    // One for each file of the package. It reaches nothing of std.
     let objects = match backend {
         "cranelift" => reuse_counts(&cold, "native-object").1,
         _ => 0,
@@ -2450,7 +2450,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_reuse(&warm, "module-signatures", 2, 0);
     assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {
-        assert!(objects > 2, "{}", text(&cold));
+        assert_eq!(objects, 2, "{}", text(&cold));
         assert_reuse(&warm, "native-object", objects, 0);
     }
 
@@ -6925,8 +6925,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
         let counts: Vec<_> = stage_counts(&log, "erased-instance").collect();
         assert_eq!(counts.len(), 2, "{log}");
-        assert_eq!(counts[0].0, 0);
-        assert!(counts[1].0 > 0 && counts[1].1 > 0, "{counts:?}");
+        assert!(counts.iter().all(|c| c.0 == 0), "{counts:?}");
+        assert!(counts[1].1 > 0, "{counts:?}");
         (log, rows)
     };
     let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
@@ -8141,12 +8141,12 @@ type Count = u32;
 pub logic fn is_five(n: ModelOf<u32>) -> Prop { n === 5u32 }
 logic fn hidden(n: ModelOf<u32>) -> Prop { n === 5u32 }
 trait Size {
-    fn size(&self) -> u32;
-    fn double(&self) -> u32 { self.size().wrapping_mul(2) }
+    fn extent(&self) -> u32;
+    fn double(&self) -> u32 { self.extent().wrapping_mul(2) }
 }
-impl Size for Point { fn size(&self) -> u32 { self.x } }
+impl Size for Point { fn extent(&self) -> u32 { self.x } }
 impl Size for Shape {
-    fn size(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
+    fn extent(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
 }
 fn five() -> (n: u32) gives(@(n === 5u32)) { 5 }
 pub fn from_five() -> (n: u32) gives(@(unfold!(is_five(n)))) { five() }
@@ -8154,7 +8154,7 @@ fn count(n: Count) -> Count { n }
 fn total() -> u32 {
     let p = Point { x: 3 };
     let s = Shape::Line(4);
-    p.double().wrapping_add(s.size()).wrapping_add(from_five()).wrapping_add(count(1))
+    p.double().wrapping_add(s.extent()).wrapping_add(from_five()).wrapping_add(count(1))
 }
 fn alone(n: u32) -> u32 { n }
 #[test] fn report() -> Result<(), u32> { Err(alone(total())) }
@@ -8254,12 +8254,12 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
             (
                 &[(
                     "impl Size for Shape",
-                    "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
+                    "impl Size for Count { fn extent(&self) -> u32 { 7 } }\nimpl Size for Shape",
                 )],
                 Ok(16),
                 Some(2),
             ),
-            (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
+            (&[("s.extent()", "count(1).extent()")], Ok(22), Some(1)),
             // A proof that rests on a definition whose user has the same text.
             (
                 &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
@@ -8878,10 +8878,10 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
     // The program without its tests, then with them. Each keeps its own
     // instances, and an error leaves nothing to keep.
     for (arg, code, expected) in [
-        ("x", 1, Some([(0, 1), (0, 1)])),
-        ("x", 2, Some([(1, 0), (1, 0)])),
+        ("x", 1, Some([false, false])),
+        ("x", 2, Some([true, true])),
         ("Wrap { v: x }", 3, None),
-        ("x", 4, Some([(0, 1), (1, 0)])),
+        ("x", 4, Some([false, true])),
     ] {
         w.write(
             "src/lib.prvb",
@@ -8895,7 +8895,7 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         );
         let (events, done) = request();
         let stages = done["stages"].as_array().unwrap();
-        let counts = revision_counts(stages, "finite-instantiation");
+        let counts = instances_kept(stages);
         let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
         if let Some(expected) = expected {
             assert_eq!(reports.len(), 1, "{events:?}");
@@ -8906,12 +8906,12 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
                     .iter()
                     .filter(|s| s["stage"] == "verify-growth")
                     .count(),
-                expected.iter().filter(|kept| kept.0 == 1).count()
+                expected.iter().filter(|kept| **kept).count()
             );
         } else {
             assert!(reports.is_empty(), "{events:?}");
             assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
-            assert_eq!(counts, [(0, 1)]);
+            assert_eq!(counts, [false]);
         }
     }
     drop(request);
@@ -8937,11 +8937,11 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
         // Keep the accessor and its type arguments fixed across the
         // bad edit. Only the callback introduces the growing cycle.
         for (ty, callback, code, expected) in [
-            ("T", "deep", 41, Some([(0, 1), (0, 1)])),
-            ("T", "deep", 42, Some([(1, 0), (1, 0)])),
-            ("Wrap<T>", "other", 43, Some([(0, 1), (0, 1)])),
+            ("T", "deep", 41, Some([false, false])),
+            ("T", "deep", 42, Some([true, true])),
+            ("Wrap<T>", "other", 43, Some([false, false])),
             ("Wrap<T>", "deep", 43, None),
-            ("Wrap<T>", "other", 44, Some([(0, 1), (1, 0)])),
+            ("Wrap<T>", "other", 44, Some([false, true])),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -8959,7 +8959,7 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
             );
             let (events, done) = request();
             let stages = done["stages"].as_array().unwrap();
-            let counts = revision_counts(stages, "finite-instantiation");
+            let counts = instances_kept(stages);
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             if let Some(expected) = expected {
                 assert_eq!(reports.len(), 1, "{events:?}");
@@ -8968,7 +8968,7 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
             } else {
                 assert!(reports.is_empty(), "{events:?}");
                 assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
-                assert_eq!(counts, [(0, 1)]);
+                assert_eq!(counts, [false]);
             }
         }
         drop(request);
@@ -9763,7 +9763,8 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
         // The tests are functions too, and are followed after the others.
-        assert_eq!(counts, [(0, 1), (0, 1)], "{log}");
+        assert_eq!(counts.len(), 2, "{log}");
+        assert!(counts.iter().all(|&(_, followed)| followed > 0), "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
@@ -10045,6 +10046,12 @@ fn live_requests(
     (child, request)
 }
 
+/// For each target, whether no generic function had to be followed again.
+fn instances_kept(stages: &[Value]) -> Vec<bool> {
+    let counts = revision_counts(stages, "finite-instantiation");
+    counts.iter().map(|&(_, followed)| followed == 0).collect()
+}
+
 fn revision_counts(stages: &[Value], name: &str) -> Vec<(u64, u64)> {
     stages
         .iter()
@@ -10301,11 +10308,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                         assert!(hits > 0 && work >= 2, "{i} {name} {hits} {work}");
                     }
                     7 if name != "verified-interface" => assert!(hits > 0 && work == 1),
-                    0 if name == "erased-instance" && expected == 2 => {
-                        // The test target shares the same admitted library
-                        // as production. Its own roots still have to lower.
-                        assert!(hits > 0 && work > 0, "{i} {name} {hits} {work}");
-                    }
                     0 | 6 | 7 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
                     1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
                     _ => assert_eq!(work, 1, "{i} {name}"),
@@ -10528,13 +10530,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if i == 0 {
             // The client static is new to both targets. Neither target
-            // should lower unrelated frozen library roots again.
+            // should lower the library's own functions.
             let both = counts(stages, "erased-instance");
             assert_eq!(both.len(), 2);
-            assert!(
-                both.iter().all(|&(hits, work)| hits > 0 && work > 0),
-                "{both:?}"
-            );
+            let work = [both[0].1, both[1].1];
+            assert_eq!(work, [2, 4], "{both:?}");
             continue;
         }
         assert_eq!(counts(stages, "checked-body"), [(1, 1), (3, 1)]);

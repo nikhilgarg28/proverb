@@ -1907,7 +1907,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
         let clean = erase_with(&checked, target, AlwaysSpecialize, 1).unwrap_err();
         assert_eq!(
             batch
-                .collect(&checked, target, AlwaysSpecialize, 2)
+                .collect(&checked, false, target, AlwaysSpecialize, 2)
                 .unwrap_err(),
             clean
         );
@@ -1915,7 +1915,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
     let collect = |library: &LibraryInstances, p: &Program, policy| {
         let mut st = Store::over_sealed(sealed.clone());
         let checked = Checked13::new(&mut st, p).unwrap();
-        let (ir, hits) = library.collect(&checked, target, policy, 2).unwrap();
+        let (ir, hits) = library.collect(&checked, false, target, policy, 2).unwrap();
         assert_eq!(ir, erase_with(&checked, target, policy, 1).unwrap());
         hits
     };
@@ -2073,7 +2073,6 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
         rev.ir()
             .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
             .unwrap();
-        assert!(!rev.closed_library);
         if i == 1 {
             assert!(rev.retained_instances > 0);
             assert_eq!(rev.lowered_instances, 1);
@@ -2226,7 +2225,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .iter()
             .filter(|(n, _)| plan.root(n).is_some())
             .count();
-        let (cold, hits) = cache.collect(&checked, target, policy, 2).unwrap();
+        let (cold, hits) = cache.collect(&checked, false, target, policy, 2).unwrap();
         assert_eq!(hits, 0);
         assert_eq!(cold, erase_with(&checked, target, policy, 1).unwrap());
         let mut sibling = Store::over_sealed(sealed.clone());
@@ -2243,16 +2242,11 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             "{policy:?} retained {} for {roots} roots",
             rev.retained_instances
         );
-        let (warm, hits) = cache.collect(rev.checked(), target, policy, 2).unwrap();
+        let (warm, hits) = cache
+            .collect(rev.checked(), false, target, policy, 2)
+            .unwrap();
         assert_eq!(warm, cold);
         assert_eq!(hits, rev.retained_instances);
-        if policy == AlwaysShare {
-            // The shared adapter requires a table recipe, for which
-            // there is no closed-root evidence yet.
-            assert!(!rev.closed_library);
-            continue;
-        }
-        assert!(rev.closed_library);
         // Simulate a restored edit that now calls a generic library
         // function. The reachable adapter and specialization must survive,
         // even with an empty process-local instance cache.
@@ -2276,6 +2270,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
         let projected = session
             .check_and_fill(&mut sibling, &mut program, 2)
             .unwrap()
+            .beside(Some(&kernel))
             .project_client()
             .erase_with_library(target, policy, 2, Some(&fresh))
             .unwrap();
@@ -2284,8 +2279,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .collect_roots(&["client"], 1)
             .unwrap();
         projected.ir().matches(&expected).unwrap();
-        assert!(!projected.closed_library);
-        assert_eq!(projected.lowered_instances, 1 + extra);
+        assert_eq!(projected.lowered_instances, expected.functions.len());
         proverb_codegen::VerifiedProgram::new(expected, 1).unwrap();
 
         // No edit. A normal request must still rediscover all roots.
