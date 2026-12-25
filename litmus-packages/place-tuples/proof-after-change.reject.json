@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "expected `@("
+    "contains": "the term does not have the expected logical type"
   }
 }
