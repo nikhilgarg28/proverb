@@ -63,7 +63,11 @@ impl mod inline;
 
 pub mod mem_block;
 
-pub mod lifetime;
+#[path = "lifetime/api.prvb"]
+pub spec mod lifetime;
+
+#[path = "lifetime/body.prvb"]
+impl mod lifetime;
 
 pub spec mod loans;
 
@@ -90,11 +94,17 @@ pub mod proof;
 
 pub mod result;
 
-#[path = "array/array.prvb"]
-pub mod array;
+#[path = "array/api.prvb"]
+pub spec mod array;
 
-#[path = "slice/slice.prvb"]
-pub mod slice;
+#[path = "array/body.prvb"]
+impl mod array;
+
+#[path = "slice/api.prvb"]
+pub spec mod slice;
+
+#[path = "slice/body.prvb"]
+impl mod slice;
 
 pub spec mod static_mut;
 

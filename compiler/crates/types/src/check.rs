@@ -2822,7 +2822,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Local {
                     name: name.text(self.text).to_owned(),
                     ty,
-                    mutable: mode == Mode::Mut,
+                    mutable: mode == Mode::Mut || entry.child(K::Mut).is_some(),
                     mode,
                     span: name.span(),
                     deferred: false,

@@ -2,7 +2,7 @@
 struct Pair { a: bool, b: bool }
 
 #[plain]
-struct Tag<; a> { b: bool }
+struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
@@ -25,7 +25,7 @@ struct Beside<T> { first: T, block: MemBlock<64, 64> }
 struct Line { n: u32 }
 
 #[linear]
-struct Held<; k> {  }
+struct Held<; k: Nat> {  }
 
 enum Opt { None, Some(bool) }
 

@@ -79,6 +79,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("check", "proof"),
     ("compute", "proof"),
     ("linear", "proof"),
+    ("search", "proof"),
     ("Lifetime", "lifetime"),
     ("Abort", "perm"),
     ("Heap", "perm"),
