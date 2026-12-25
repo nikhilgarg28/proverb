@@ -1,0 +1,12 @@
+//~ question: Is a kept proof about `xs[at]` refused after an `if` when one branch moves `at` once more after assigning it?
+//~ spec: logic.kept, elab.join
+
+fn top(xs: &[u32], c: bool) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut same: @(top === xs[at]) = _;
+    if c { at = 1; top = xs[1]; same = _; at = 0; }
+    let now: @(top === xs[at]) = same; //~ error[P0200]: the term does not have the expected logical type
+    top
+}
+//~ if-run: gives `xs[1]` as the element at 0

@@ -96,14 +96,10 @@ r[ops.index]
 parameter, for implementers that read through a reference, and a logic
 member that says what "in bounds" means for the implementer.
 
-```
-trait Index<I, P = ()> {
-    type Out;
-    logic fn in_bounds(self: ModelOf<Self>, i: ModelOf<I>) -> Prop;
-    fn at(&self, i: I) -> &Out
-        needs(@(in_bounds(self, i)), &P);
-}
-```
+The [element indexing contracts](index.md) require `IndexMut` to prove
+that every other valid index stays valid and observes the same value
+when the loan ends. A type that maps unequal indices to the same
+writable element cannot in general provide this guarantee.
 
 r[ops.deref]
 Dereference is prefix `*r`, for a type that implements `Deref`.
@@ -510,10 +506,27 @@ pushed to an outer place, or captured by a closure that outlives it.
 Without `<K>` the key has no name in the source.
 
 r[ops.using.deed]
-The permission `enter` gives, `Held<k>`, is an ordinary permission in the block's
-context and may be lent to calls. Every inserted `exit` consumes it. A
-block in which it, or for a head of several places any component of it, has been
-moved away or consumed at any exit is rejected.
+The permission `enter` gives, `Held<k>`, is kept in a place of the block
+that has no name. It may be lent, passed by value or put in a value like
+any owned permission; passing it by value leaves the place empty. While the
+place is empty, a permission of its type that a call in the block gives,
+and that the source does not name, is put in it. Where several such places
+are empty, the innermost block's is filled first, and of one head's the
+leftmost.
+
+Every inserted `exit` consumes the permission in its block's place. If the
+place is empty there, it consumes instead one that a local declared in the
+block holds, found by exact type as for a call. This happens before the
+block's locals are dropped. A block that has neither at some exit is
+rejected at that exit. An `exit` never takes a permission from an
+enclosing block's place or from a local declared outside the block.
+
+Where control-flow paths meet and at the head of a loop, the place follows
+[values.open.join](03-values.md) like any owned place: a permission that is
+not `Discard` is there on every path or on none.
+
+A head of several places has one such place for each component, and each
+`exit` consumes its own component's.
 
 r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in

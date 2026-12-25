@@ -20,12 +20,16 @@ fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) 
 /// Keep only the prelude across fixtures. Each case owns a child store,
 /// so temporary terms and the expanded program leave with that iteration.
 fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
+    programs_of(".accept.json")
+}
+
+fn programs_of(kind: &str) -> impl ExactSizeIterator<Item = (Store, String, Program)> + use<> {
     let mut prelude = c::prelude().clone();
     prelude.freeze();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().ends_with(".accept.json"))
+        .filter(|p| p.to_string_lossy().ends_with(kind))
         .collect();
     paths.sort();
     paths.into_iter().map(move |path| {
@@ -197,6 +201,28 @@ fn every_accepted_program_erases_to_verified_ir() {
             "{totals:?}"
         );
     }
+}
+
+/// The accepted programs that erasure cannot lower yet are kept apart, so that
+/// a new gap elsewhere is seen. One that erases belongs with the others: the
+/// model says which are apart (`InstanceLitmus`, `lowered`).
+#[test]
+fn programs_that_are_only_checked_do_not_erase() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    let mut count = 0;
+    for (mut st, name, program) in programs_of(".check.json") {
+        let checked = Checked13::new(&mut st, &program).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let erases = [
+            Specialization::AlwaysSpecialize,
+            Specialization::AlwaysShare,
+            Specialization::Threshold(3),
+        ]
+        .into_iter()
+        .all(|policy| erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).is_ok());
+        assert!(!erases, "{name} erases now");
+        count += 1;
+    }
+    assert!(count > 0);
 }
 
 #[test]
@@ -783,7 +809,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         p.definitions.push(Definition {
             name: name.into(),
             r#type: term("Bool"),
-            value: term("Bool.true"),
+            value: term("Bool.true").into(),
             opaque_body: false,
         });
     }
@@ -799,7 +825,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
         ("alias", 1),
         ("Bool.true", 0),
     ] {
-        p.definitions[1].value = term(value);
+        p.definitions[1].value = term(value).into();
         let mut input = p.clone().after(c::prelude());
         let mut clean = input.clone();
         let fresh = Checked13::filling_after(&mut st, &mut clean, &NoFacts, None);
@@ -1277,7 +1303,9 @@ fn opened_witnesses_reuse_static_data_when_hidden_again() {
         for import in main.data() {
             match import {
                 DataRef::Record(c::Ty::Int { width, .. }) => records.push(*width),
-                DataRef::Members(bound, c::Ty::Int { width, .. }) if bound.r#trait == "Named" => {
+                DataRef::Members(bound, c::Ty::Int { width, .. }, _)
+                    if bound.r#trait == "Named" =>
+                {
                     tables.push(*width)
                 }
                 _ => panic!("unexpected witness"),
@@ -1334,6 +1362,12 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     };
     f.callee = c::Callee::Fn { g: "inner".into() };
     f.types = vec![c::Ty::Param { name: "T".into() }];
+    // `inner`'s bound on `T` is met by `pair_sum`'s own
+    f.evidence = vec![c::Ev::Bound {
+        recv: c::Ty::Param { name: "T".into() },
+        k: 0,
+        via: vec![],
+    }];
     args.truncate(1);
 
     let mut session = LiveSession::default();

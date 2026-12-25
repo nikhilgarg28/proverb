@@ -1,12 +1,15 @@
 //! Body authority after resolving an ordinary call (logic.unfold.context).
 //! The receiver comparison is about the outer constructor, independent of
 //! its arguments. Keep constructor kinds disjoint without numeric tags.
-use crate::{Checked, IntTy, Kind, List, Std, Ty};
+use crate::{Checked, IntTy, Kind, Std, Ty};
 use proverb_resolve::{ModuleId, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Constructor {
     Declaration(u32),
+    /// the structural model of a struct, tuple-struct or enum, a nominal
+    /// logical type of its own (`types.logical.model`, RFC 0044 T6)
+    StructuralModel(u32),
     Tuple(usize),
     Integer(IntTy),
     Float(u8),
@@ -23,10 +26,21 @@ pub enum Constructor {
 }
 
 impl Constructor {
-    pub(crate) fn of(kind: Kind, len: impl FnOnce(List) -> usize) -> Option<Self> {
-        Some(match kind {
+    pub(crate) fn of(
+        sigs: &crate::items::Sigs,
+        store: &impl crate::ty::Store,
+        t: Ty,
+    ) -> Option<Self> {
+        // Structural models have their own nominal identity. Opening
+        // their members does not grant access to the carrier's members.
+        if let Some(ty) = crate::projection::structural_source(sigs, store, t)
+            && let Kind::Adt(id, _) = store.kind(ty)
+        {
+            return Some(Self::StructuralModel(id.0));
+        }
+        Some(match store.kind(t) {
             Kind::Adt(id, _) => Self::Declaration(id.0),
-            Kind::Tuple(list) => Self::Tuple(len(list)),
+            Kind::Tuple(list) => Self::Tuple(store.len(list)),
             Kind::Int(ty) => Self::Integer(ty),
             Kind::Float(w) => Self::Float(w),
             Kind::Bool => Self::Bool,
@@ -46,7 +60,7 @@ impl Constructor {
 
 pub fn constructor(checked: &Checked, ty: Ty) -> Option<Constructor> {
     let interner = &checked.sigs.interner;
-    Constructor::of(interner.global_kind(ty), |l| interner.global_list(l).len())
+    Constructor::of(&checked.sigs, interner, ty)
 }
 
 #[derive(Clone, Copy)]

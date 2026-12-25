@@ -74,6 +74,22 @@ tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=
   f.kind n == "StructItem" && f.has n "PermWord"
 
+/-- The type a parenthesized type `(T)` stands for; any other type is
+itself. -/
+partial def unparenthesized (f : SFile) (n : Nat) : Nat :=
+  if f.kind n != "TupleType" || f.has n "Comma" then n else
+  match f.nodes n with
+  | #[only] => if f.kind only == "Param" then n else f.unparenthesized only
+  | _ => n
+
+/-- Whether a parameter's bound can only be a type, never a trait:
+`<S as Scope>::Key`, or a tuple type such as `()`. The parameter is a
+logical value of that type (`types.param.logical`). -/
+def isTypeBound (f : SFile) (bound : Nat) : Bool :=
+  (f.nodes bound).any fun c =>
+    f.kind c == "QualifiedType" ||
+    (f.kind c == "TupleType" && f.kind (f.unparenthesized c) != "PathType")
+
 /-- The text of an element. -/
 def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
@@ -110,6 +126,15 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   return none
 
 end SFile
+
+/-- The relations on models that a derive writes, by their language items
+(`gen.derive.model.relations`, `gen.derive.decidable-eq`). -/
+def modelRelations : List String := 
+  ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.decidable_eq"]
+
+/-- The traits of the standard library that a type implements for its own
+model, by their language items. -/
+def ownModelTraits : List String := modelRelations ++ ["logic.total_order"]
 
 /-- The byte offsets at which lines start. -/
 def lineStarts (b : ByteArray) : Array Nat := Id.run do

@@ -72,6 +72,11 @@ fn own_index_name(decl: u32) -> String {
     format!("source own {decl}")
 }
 
+/// A numeral written as a logical argument, as a name no parameter has.
+fn numeral_name(n: u64) -> String {
+    format!("source numeral {n}")
+}
+
 /// The atom a logical type is to the trait solver: a logical value is
 /// copied and dropped freely, as a primitive is.
 fn logical_atom(kind: Kind) -> &'static str {
@@ -211,7 +216,7 @@ fn structure(
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if p.kind == GenericKind::Logical {
+        if matches!(p.kind, GenericKind::Logical | GenericKind::Const) {
             continue;
         }
         if p.kind != GenericKind::Type {
@@ -392,6 +397,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             {
                                 model::Term::Var(own_index_name(decl))
                             }
+                            // a logical argument that is no opaque key
+                            _ if binder.opaque_index.is_none() => {
+                                self.index_term(argument, trait_scope)?
+                            }
                             _ => return Err("unrepresented source logical index".into()),
                         });
                     } else {
@@ -441,7 +450,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => model::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, Some(n)) => model::Ty::Array(
+                Box::new(self.encode(t, trait_scope)?),
+                match n {
+                    crate::ArrayLen::Lit(n) => model::Term::Length(n),
+                    crate::ArrayLen::Param(i) => model::Term::Var(parameter(trait_scope, i)),
+                },
+            ),
             Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -509,13 +524,20 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             indices,
         })
     }
-    /// An opaque logical index (`k: Lifetime`): a parameter or a scope's key.
+    /// A logical argument by its name to the solver: a parameter, a scope's
+    /// key, a logical local or a numeral.
     fn index_term(&self, t: Ty, trait_scope: bool) -> Result<model::Term> {
         match self.store.read_kind(t) {
             Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
             Kind::LocalIndex(decl, _) => Ok(model::Term::Var(own_index_name(decl))),
             Kind::ScopeKey(using) => Ok(model::Term::Var(scope_key_name(using))),
+            Kind::KeyPart(key, i) => Ok(model::Term::Part(
+                i as usize,
+                Box::new(self.index_term(key, trait_scope)?),
+            )),
+            Kind::LocalTerm(decl) => Ok(model::Term::Var(own_index_name(decl))),
+            Kind::Numeral(n) => Ok(model::Term::Var(numeral_name(n))),
             _ => Err("unrepresented source logical index".into()),
         }
     }
@@ -760,7 +782,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.kind == GenericKind::Logical)
+                .filter(|(_, p)| matches!(p.kind, GenericKind::Logical | GenericKind::Const))
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
@@ -1276,12 +1298,29 @@ fn decode_index(
     trait_scope: bool,
 ) -> Result<Ty> {
     match term {
-        model::Term::Var(n) => match n.strip_prefix("source scope ").and_then(|u| u.parse().ok()) {
-            Some(using) => Ok(store.mk(Kind::ScopeKey(using))),
-            None => decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope),
-        },
+        model::Term::Var(n) => {
+            let number = |prefix: &str| n.strip_prefix(prefix).and_then(|u| u.parse::<u64>().ok());
+            let node = |prefix: &str| number(prefix).and_then(|u| u32::try_from(u).ok());
+            if let Some(using) = node("source scope ") {
+                Ok(store.mk(Kind::ScopeKey(using)))
+            } else if let Some(decl) = node("source own ") {
+                Ok(store.mk(Kind::LocalTerm(decl)))
+            } else if let Some(n) = number("source numeral ") {
+                Ok(store.mk(Kind::Numeral(n)))
+            } else {
+                decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope)
+            }
+        }
+        model::Term::Length(_) => Err("an array length is not an opaque index".into()),
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
-        model::Term::Part(..) => Err("unrepresented source logical index".into()),
+        model::Term::Part(i, key) => {
+            let key = decode_index(store, sigs, key, trait_scope)?;
+            let part = u32::try_from(*i).map_err(|_| "a tuple of too many scopes")?;
+            match store.read_kind(key) {
+                Kind::ScopeKey(_) | Kind::KeyPart(..) => Ok(store.mk(Kind::KeyPart(key, part))),
+                _ => Err("unrepresented source logical index".into()),
+            }
+        }
     }
 }
 
@@ -1322,7 +1361,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        model::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        model::Ty::Array(t, n) => {
+            let size = match n {
+                model::Term::Length(n) => crate::ArrayLen::Lit(*n),
+                model::Term::Var(_) => {
+                    let index = decode_index(store, sigs, n, trait_scope)?;
+                    let Kind::Param(i) = store.kind(index) else {
+                        return Err("invalid length binder".into());
+                    };
+                    crate::ArrayLen::Param(i)
+                }
+                _ => return Err("invalid array length".into()),
+            };
+            Kind::Array(decode(store, sigs, t, trait_scope)?, Some(size))
+        }
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
@@ -1632,7 +1684,7 @@ pub(crate) fn iteration_item(
 
 /// What a scope enters (`ops.using`): the receiver's `Key` and its
 /// `Inside` at the key of the block `using`, the statement with this node.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
@@ -1643,17 +1695,25 @@ pub struct ScopeEntry {
     /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
     /// (`ops.using.exclusive`)
     pub exclusive: bool,
+    /// what makes the receiver a scope; `None` when its arguments were not
+    /// found by matching
+    pub evidence: Option<crate::check::CallImpl>,
 }
 
 impl ScopeEntry {
-    /// The same entry, `f` applied to its types.
-    pub(crate) fn map(self, mut f: impl FnMut(Ty) -> Ty) -> Self {
-        Self {
-            key: f(self.key),
-            inside: f(self.inside),
-            held: f(self.held),
+    /// The same entry, `f` applied to its types; `None` if one does not
+    /// map.
+    pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        Some(Self {
+            key: f(self.key)?,
+            inside: f(self.inside)?,
+            held: f(self.held)?,
             exclusive: self.exclusive,
-        }
+            evidence: match &self.evidence {
+                Some(e) => Some(e.map_types(f)?),
+                None => None,
+            },
+        })
     }
 }
 
@@ -1712,7 +1772,9 @@ pub(crate) fn scope_entry(
         model::Ty::Apply(name, types, indices) if types.is_empty() && indices.is_empty() => name
             .strip_prefix("source data ")
             .and_then(|id| id.parse().ok())
-            .map(|id| scope_term(using, ItemId(id))),
+            .map(ItemId)
+            .filter(|&id| crate::items::opaque_type(reader, id))
+            .map(|id| scope_term(using, id)),
         _ => None,
     };
     let own = vec![term.unwrap_or_else(|| model::Term::Var(scope_key_name(using)))];
@@ -1723,6 +1785,7 @@ pub(crate) fn scope_entry(
         inside: decode(store, sigs, &inside, trait_scope)?,
         held: decode(store, sigs, &held, trait_scope)?,
         exclusive,
+        evidence: None,
     }))
 }
 
@@ -1837,7 +1900,7 @@ pub(crate) fn extend_method_bounds(
 }
 
 /// The most requirements a closure over `where` clauses collects.
-const CLOSURE_LIMIT: usize = 256;
+pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
@@ -1859,15 +1922,7 @@ fn close_bounds(
             .chain(bound.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            let candidate = TraitApplication {
-                interface: parent.interface,
-                receiver: store.subst(parent.receiver, &arguments),
-                arguments: parent
-                    .arguments
-                    .iter()
-                    .map(|&t| store.subst(t, &arguments))
-                    .collect(),
-            };
+            let candidate = parent.instantiate(store, &arguments);
             if !available.contains(&candidate) {
                 available.push(candidate);
             }
@@ -1901,18 +1956,31 @@ pub(crate) fn fungible_projection(
         })
 }
 
-/// The full solver checks inherited bounds first, in the same environment.
+/// Check assumptions before collecting concrete implementations. The
+/// implicit Model bound on a parameter and a declared supertrait do not
+/// depend on the validity of unrelated implementations in the client.
 pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
-    store: &impl Store,
+    store: &mut impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
     select_impl: bool,
 ) -> Result<bool> {
+    let mut available = scope.bounds.clone();
+    if !available.is_empty() {
+        extend_method_bounds(reader, sigs, store, &mut available)?;
+        if available.contains(goal) {
+            return Ok(true);
+        }
+    }
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
-    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    let application = builder.application(goal, scope.trait_owner.is_some())?;
+    if context.bounds.contains(&application) {
+        return Ok(true);
+    }
+    let goal = application;
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
     Ok(if select_impl {
@@ -1953,8 +2021,13 @@ pub(crate) fn contract_classes(
     use crate::check::CallImpl;
     let mut pending = vec![root];
     while let Some(evidence) = pending.pop() {
-        let CallImpl::Impl { id, args, nested } = evidence else {
-            continue;
+        let (id, args, nested) = match evidence {
+            CallImpl::Bound(_) => continue,
+            CallImpl::Builtin { nested, .. } => {
+                pending.extend(nested);
+                continue;
+            }
+            CallImpl::Impl { id, args, nested } => (id, args, nested),
         };
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
@@ -2289,7 +2362,11 @@ mod tests {
         names
             .iter()
             .map(|&name| {
-                let scope = sigs.fns.iter().find(|f| f.name == name).unwrap();
+                // std may declare a fn of this name as well
+                let world = &resolved.world;
+                let own = |f: &&FnSig| !world.in_std(world.file(f.file).module);
+                let mut own = sigs.fns.iter().filter(own);
+                let scope = own.find(|f| f.name == name).unwrap();
                 let ask = || {
                     let mut types = Types::new(&sigs.interner);
                     let normalized =
@@ -2434,7 +2511,7 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<7>; }",
+            "#[derive(Phantom)] struct Indexed<n: Nat> { _seal: () } impl Family for char { type Out=Indexed<true>; }",
             "impl<T: Family> Family for (T,) { type Out=<((T,),) as Family>::Out; }",
         ] {
             // refused, or the projection of a trait with a definition

@@ -15,6 +15,7 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod growth;
 pub mod identity;
 pub mod items;
 pub mod keys;
@@ -36,7 +37,9 @@ pub use items::{
 };
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
-pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
+pub use ty::{
+    ArrayLen, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
+};
 
 use crate::ty::FastMap;
 use items::Reader;
@@ -1236,6 +1239,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
+    let growing = growth::check(reader, sigs);
+    sigs.diags.extend(growing);
     let (mut finite, inline) = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner
@@ -2246,7 +2251,14 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, Some(ArrayLen::Lit(n))) => {
+            format!("[{}; {n}]", show_in(reader, i, generics, e))
+        }
+        Kind::Array(e, Some(ArrayLen::Param(k))) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            generics.get(k as usize).map_or("_", |g| g.name.as_str())
+        ),
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {

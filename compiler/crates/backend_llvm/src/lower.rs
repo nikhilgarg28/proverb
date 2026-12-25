@@ -23,7 +23,8 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
-    llvm: u32,
+    /// Whether to tell LLVM that borrowed slices can be read in full.
+    readable: bool,
     abi: Abi,
     allocas: String,
     body: String,
@@ -31,6 +32,26 @@ struct Lower<'a> {
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
 }
+/// An aggregate value is an address. Preserve the pointer type through a
+/// move when the complete storage is one scalar, even inside nested wrappers.
+/// Leave padded values, slices and multi-field records to memmove.
+fn wrapped_scalar(p: &Program, layouts: &[Layout], mut ty: TypeId) -> Option<String> {
+    while let Type::Struct(id) = p.types[ty.0] {
+        let layout = &layouts[ty.0];
+        let mut fields = p.structs[id]
+            .fields
+            .iter()
+            .zip(&layout.fields)
+            .filter(|(field, _)| layouts[field.ty.0].size != 0);
+        let (field, offset) = fields.next()?;
+        if *offset != 0 || fields.next().is_some() || layouts[field.ty.0].size != layout.size {
+            return None;
+        }
+        ty = field.ty;
+    }
+    scalar(p, ty)
+}
+
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -98,6 +119,10 @@ impl Lower<'_> {
         }
         if let Some(s) = scalar(self.p, v.ty) {
             self.ins(format!("store {s} {}, ptr {p}, align 1", v.v));
+        } else if let Some(s) = wrapped_scalar(self.p, self.layouts, v.ty) {
+            // Load before storing so overlapping source and destination work.
+            let x = self.expr(format!("load {s}, ptr {}, align 1", v.v));
+            self.ins(format!("store {s} {x}, ptr {p}, align 1"));
         } else {
             self.ins(format!(
                 "call void @llvm.memmove.p0.p0.i64(ptr {p}, ptr {}, i64 {size}, i1 false)",
@@ -316,6 +341,11 @@ impl Lower<'_> {
                     self.store(&ptr, v);
                     args.push(ptr);
                 }
+                Pass::Slice => {
+                    args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
+                    let len = self.offset(&v.v, 8);
+                    args.push(self.expr(format!("load i32, ptr {len}, align 1")));
+                }
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -374,7 +404,7 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack(_) | Pass::Slice => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -1015,8 +1045,20 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                let place = format!("%a{next}");
-                if let Type::Slice(element) = self.p.types[ty.0] {
+                let place = if matches!(pass, Pass::Slice) {
+                    // The descriptor's address stays in this function: erasure
+                    // returns a slice, and what is around one, by value.
+                    self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
+                    let len = self.offset(&ptr, 8);
+                    next += 1;
+                    self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
+                    ptr
+                } else {
+                    format!("%a{next}")
+                };
+                if self.readable
+                    && let Type::Slice(element) = self.p.types[ty.0]
+                {
                     self.readable(&place, element);
                 }
                 self.locals[a.local.0] = place;
@@ -1041,16 +1083,20 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void => unreachable!(),
+                Pass::Void | Pass::Slice => unreachable!(),
             }
         }
     }
     /// Tells LLVM that every element of a borrowed slice can be read, so that
     /// it may load several elements before a loop knows it needs them all.
+    ///
+    /// Only a function that runs a loop says so. A small one such as `get`
+    /// has no use for it, and once inlined into the loop of its caller it
+    /// would repeat the statement in every iteration. LLVM takes that for a
+    /// write, and does not vectorize a loop that writes and can stop early.
     fn readable(&mut self, slice: &str, element: TypeId) {
         let size = self.layouts[element.0].size;
-        // LLVM 19 accepts only a constant number of bytes here.
-        if size == 0 || self.llvm < 23 {
+        if size == 0 {
             return;
         }
         let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
@@ -1083,7 +1129,7 @@ pub(crate) fn function(
     prepared: &Prepared<'_>,
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
-    llvm: u32,
+    readable: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1096,7 +1142,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
-        llvm,
+        readable,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),
@@ -1192,4 +1238,61 @@ pub(crate) fn function(
         text.push_str(&l.finish(&name, linkage));
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proverb_codegen::native_layout::layouts;
+
+    #[test]
+    fn scalar_moves_preserve_wrapped_pointers_and_skip_aggregates() {
+        fn record(fields: &[usize]) -> Struct {
+            Struct {
+                name: "Wrapper".into(),
+                linkage: Linkage::Internal,
+                copy: true,
+                discard: true,
+                has_erased_fields: false,
+                fields: fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &ty)| Field {
+                        name: format!("field{i}"),
+                        ty: TypeId(ty),
+                    })
+                    .collect(),
+            }
+        }
+        let p = Program {
+            types: vec![
+                Type::Unit,
+                Type::Pointer(TypeId(0)),
+                Type::Struct(0),
+                Type::Struct(1),
+                Type::Struct(2),
+                Type::Struct(3),
+                Type::Slice(TypeId(0)),
+                Type::Struct(4),
+            ],
+            structs: vec![
+                record(&[0, 1]),
+                record(&[2, 0]),
+                record(&[1, 1]),
+                record(&[0]),
+                record(&[6]),
+            ],
+            ..Program::default()
+        };
+        let mut layout = layouts(&p).unwrap();
+        assert_eq!(
+            wrapped_scalar(&p, &layout, TypeId(3)).as_deref(),
+            Some("ptr")
+        );
+        for ty in [4, 5, 7] {
+            assert_eq!(wrapped_scalar(&p, &layout, TypeId(ty)), None);
+        }
+        layout[3].size += 8;
+        assert_eq!(wrapped_scalar(&p, &layout, TypeId(3)), None);
+    }
 }

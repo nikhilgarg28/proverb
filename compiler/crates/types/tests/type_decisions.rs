@@ -21,9 +21,10 @@ fn components_and_declaration_identity_control_comparisons() {
     assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == b }").contains("P0206"));
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
+        use std::proof::Goal;
         struct S {}
         impl PartialEquiv for ModelOf<S> {
-            logic fn equiv(a: Self, b: Self) -> Prop { true }
+            logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() }
         }
         impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
         fn f(a: S, b: S) -> bool { a == b }";
@@ -59,8 +60,9 @@ fn integer_methods_use_declared_signatures() {
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
         use std::logical::{ModelOf, PartialEquiv};
-        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
-        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
+        use std::proof::Goal;
+        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
+        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check() } }
         trait Eligible {}
         struct Yes {} struct Other {} struct No {}
         impl Eligible for Yes {} impl Eligible for Other {}
@@ -79,7 +81,9 @@ fn operators_retain_only_their_selected_dictionaries() {
             .sigs
             .fns
             .iter()
-            .position(|f| f.name == function)
+            .position(|f| {
+                f.name == function && resolved.world.file(f.file).path == "example/main.prvb"
+            })
             .unwrap();
         typed.bodies[index].as_ref().unwrap()
     };
@@ -285,7 +289,12 @@ fn comparison_laws_require_evidence() {
         (
             "#[derive(Logical, Copy)] enum Bare { A, B } impl PartialEquiv for Bare { logic fn equiv(a: Self, b: Self) -> Prop { 0 !== 0 } } impl Equiv for Bare {}",
             "P0225",
-            "reflexive",
+            "missing `symm`, `trans`",
+        ),
+        (
+            "#[derive(Logical, Copy, PartialEquiv)] enum Bare { A, B } impl Equiv for Bare {}",
+            "P0225",
+            "missing `refl`",
         ),
     ];
     for (case, code, message) in cases {
@@ -303,7 +312,9 @@ fn comparison_laws_require_evidence() {
         }
     "#,
     );
-    assert!(d.contains("symmetry and transitivity"), "{d}");
+    // the laws are members, proved where they are written
+    // (`gen.std.logical.laws`); a relation without them is incomplete
+    assert!(d.contains("missing `symm`, `trans`"), "{d}");
 }
 
 #[test]
@@ -422,5 +433,74 @@ fn logical_tuple_fields_check_literals_and_reject_wrong_types() {
                 assert!(diagnostics.contains("P0200"), "{diagnostics}");
             }
         }
+    }
+}
+
+#[test]
+fn array_calls_infer_one_length_per_const_binder() {
+    let decl = "fn pair<T, const N: usize>(a: &[T; N], b: &[T; N]) -> &[T; N] { a }";
+    for call in ["pair(&a, &a)", "pair<u32, 2>(&a, &a)"] {
+        let src = format!("{decl} fn take(a: &[u32; 2]) -> &[u32; 2] {{ {call} }}");
+        let resolved = resolve(PackageSource::from_example(&src));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let trees = proverb_types::typed_out::emit_all(&resolved, &checked);
+        assert_eq!(trees.len(), 2);
+        for (_, tree) in trees {
+            tree.unwrap();
+        }
+    }
+    for call in [
+        "pair(&a, &b)",
+        "pair<u32, 3>(&a, &a)",
+        "pair<u32, -2>(&a, &a)",
+        "pair<u32, true>(&a, &a)",
+    ] {
+        let src = format!("{decl} fn bad(a: &[u32; 2], b: &[u32; 3]) {{ let _x = &{call}; }}");
+        assert!(errors(&src).contains("P0200"), "{src}");
+    }
+}
+
+#[test]
+fn array_call_lengths_keep_distinct_caller_binders() {
+    let decl =
+        "fn first<T, const N: usize, const M: usize>(a: &[T; N], b: &[T; M]) -> &[T; N] { a }";
+    for call in ["first(&b, &a)", "first<u32, B, A>(&b, &a)"] {
+        let src = format!(
+            "{decl} fn take<const A: usize, const B: usize>(a: &[u32; A], b: &[u32; B]) -> &[u32; B] {{ {call} }}"
+        );
+        let r = resolve(PackageSource::from_example(&src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let c = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        for (_, tree) in proverb_types::typed_out::emit_all(&r, &c) {
+            tree.unwrap();
+        }
+        assert!(errors(&src.replace("-> &[u32; B]", "-> &[u32; A]")).contains("P0200"));
+    }
+}
+
+#[test]
+fn sequence_receivers_use_their_own_element_and_length() {
+    let decl = "impl<T: ?Discard, const N: usize> [T; N] {
+        fn identity(&self) -> &[T; N] { self }
+    }
+    impl<T: ?Discard> [T] {
+        fn identity(&self) -> &[T] { self }
+    }";
+    for ty in ["[u32; 0]", "[u32; 2]", "[u32]"] {
+        let src = format!("{decl} fn use_view(a: &{ty}) -> &{ty} {{ a.identity() }}");
+        let r = resolve(PackageSource::from_example(&src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let c = proverb_types::check_with_locals(&r, 1);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        for (_, tree) in proverb_types::typed_out::emit_all(&r, &c) {
+            tree.unwrap();
+        }
+    }
+    for ty in ["[u32; 3]", "[bool; 2]", "[u32]"] {
+        let src = format!("{decl} fn bad(a: &[u32; 2]) -> &{ty} {{ a.identity() }}");
+        assert!(errors(&src).contains("P0200"), "{src}");
     }
 }

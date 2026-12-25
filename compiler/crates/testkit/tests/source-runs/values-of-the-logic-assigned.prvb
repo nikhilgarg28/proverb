@@ -1,0 +1,114 @@
+//~ exit 42
+// A `let mut` binding of a value of the logic is kept as one of a proof is
+// (`logic.kept`): an assignment gives it a new value, which a loop, a branch
+// and a `match` carry together with the proofs about it.
+
+enum Step { One, Many(u32), Stop }
+
+// what a loop has added up, by a proof kept beside it
+fn count(n: u32) -> (r: u32) gives(@(r === n)) {
+    let mut i: u32 = 0;
+    let mut s: Nat = 0;
+    let mut inv: @(s === i && i <= n) = _;
+    let _ # (sum) = while h: i < n gives(@(s === n && i === s)) {
+        i = i + 1;
+        s += 1;
+        inv = _;
+    };
+    prove!(s === n);
+    i
+}
+
+// each path of a branch leaves a value of its own, and one that says nothing
+// new of it a proof about the earlier value
+fn bounded(c: bool, step: &Step) {
+    let mut s: Nat = 0;
+    let mut low: @(s <= 9) = _;
+    if c {
+        s = 3;
+        low = _;
+        s = 12;
+    } else {
+        s = { let two: Nat = 2; s + two };
+        low = _;
+    }
+    s = 1;
+    low = _;
+    match step {
+        Step::One => { s += 1; low = _; }
+        Step::Many(k) => { if k < 5 { s = k; low = _; } }
+        Step::Stop => {}
+    }
+    prove!(s <= 9) by low;
+}
+
+// the inner loop leaves by a `break` that has not proved the fact again
+fn nested(n: u32) {
+    let mut total: Nat = 0;
+    let mut more: @(total + 1 > total) = _;
+    let mut i: u32 = 0;
+    while i < n {
+        let mut row: Nat = total;
+        let mut j: u32 = 0;
+        while j < n {
+            j = j + 1;
+            total = total + j;
+            if j == 7 { break; }
+            row = row * 2;
+            more = _;
+        }
+        total = total + row;
+        more = _;
+        i = i + 1;
+    }
+    prove!(total + 1 > total) by more;
+}
+
+// a `mut` parameter: the contract speaks of the value it came with
+fn moved(mut at: Nat, n: u32) needs(@(at > n)) gives(@(at > n)) {
+    let first: Nat = at;
+    at -= n;
+    prove!(at + n === first);
+    at = 0;
+    let mut whole: Int = at;
+    whole -= 5;
+    prove!(whole + 5 === 0);
+    let mut small: Prop = n < 3;
+    small = n < 4;
+}
+
+// the names of `h` and of `h1`, both assigned again, stay apart
+fn names(n: u32, c: bool) {
+    let mut j: u32 = 0;
+    let mut h1: @(j + 1 > j) = _;
+    while n > 9 {
+        if c { if j == 4 { } }
+        h1 = _;
+        if c || n > 3 { }
+    }
+}
+
+// a path that is built a second time declares its bindings again
+fn again(n: u32, c: bool) {
+    let mut s: Nat = 0;
+    let mut p: @(s + s === 2 * s) = _;
+    for z in 0..n {
+        if c {
+            s = s + z;
+        } else {
+            let mut h1: @(s + 1 > s) = _;
+            h1 = _;
+            p = _;
+        }
+        p = _;
+    }
+}
+
+fn main() -> u32 {
+    bounded(true, &Step::Many(4));
+    bounded(false, &Step::Stop);
+    nested(9);
+    names(3, true);
+    again(3, false);
+    count(42)
+}

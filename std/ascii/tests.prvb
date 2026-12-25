@@ -1,0 +1,310 @@
+use std::ascii::{Char, escape_default, trimmed_end, trimmed_start};
+use std::test::{TestResult, expect};
+
+fn lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b | 32u8
+    } else {
+        b
+    }
+}
+
+fn upper(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 {
+        b & 223u8
+    } else {
+        b
+    }
+}
+
+fn slice_case(b: u8, lo: u8, hi: u8) -> bool {
+    // Letter sentinels detect writes outside the borrowed subslice.
+    let mut bytes = [65u8, b, 90u8, 97u8];
+    bytes[1..3].make_ascii_lowercase();
+    if bytes[0] != 65u8 {
+        return false;
+    }
+    if bytes[1] != lo {
+        return false;
+    }
+    if bytes[2] != 122u8 {
+        return false;
+    }
+    if bytes[3] != 97u8 {
+        return false;
+    }
+    bytes[1..3].make_ascii_uppercase();
+    bytes[3..3].make_ascii_uppercase();
+    bytes[0..0].make_ascii_lowercase();
+    if bytes[0] != 65u8 {
+        return false;
+    }
+    if bytes[1] != hi {
+        return false;
+    }
+    if bytes[2] != 90u8 {
+        return false;
+    }
+    if bytes[3] != 97u8 {
+        return false;
+    }
+    true
+}
+
+#[test]
+fn all_bytes() -> TestResult {
+    let mut b = 0u8;
+    loop {
+        let capital = b >= 65u8 && b <= 90u8;
+        let small = b >= 97u8 && b <= 122u8;
+        let number = b >= 48u8 && b <= 57u8;
+        let letter = capital || small;
+        let graphic = b > 32u8 && b < 127u8;
+        if !(b.is_ascii() == (b < 128u8)) {
+            return expect(false);
+        }
+        if !(b.is_ascii_uppercase() == capital) {
+            return expect(false);
+        }
+        if !(b.is_ascii_lowercase() == small) {
+            return expect(false);
+        }
+        if !(b.is_ascii_alphabetic() == letter) {
+            return expect(false);
+        }
+        if !(b.is_ascii_digit() == number) {
+            return expect(false);
+        }
+        if !(b.is_ascii_alphanumeric() == (letter || number)) {
+            return expect(false);
+        }
+        if !(b.is_ascii_hexdigit() == (number || (letter && upper(b) <= 70u8))) {
+            return expect(false);
+        }
+        if !(
+            b.is_ascii_whitespace()
+                == (b == 9u8 || b == 10u8 || b == 12u8 || b == 13u8 || b == 32u8)
+        ) {
+            return expect(false);
+        }
+        if !(b.is_ascii_control() == (b < 32u8 || b == 127u8)) {
+            return expect(false);
+        }
+        if !(b.is_ascii_graphic() == graphic) {
+            return expect(false);
+        }
+        if !(b.is_ascii_punctuation() == (graphic && !letter && !number)) {
+            return expect(false);
+        }
+        let mut lo = b;
+        let mut hi = b;
+        lo.make_ascii_lowercase();
+        hi.make_ascii_uppercase();
+        if !(lo == lower(b) && lo == b.to_ascii_lowercase()) {
+            return expect(false);
+        }
+        if !(hi == upper(b) && hi == b.to_ascii_uppercase()) {
+            return expect(false);
+        }
+        if !(slice_case(b, lo, hi)) {
+            return expect(false);
+        }
+        match Char::from_u8(b) {
+            Some(c) => {
+                let byte = c.to_u8();
+                prove(byte < 128);
+                if !(byte == b) {
+                    return expect(false);
+                }
+            },
+            None => if b < 128u8 {
+                return expect(false);
+            },
+        }
+        b = b.wrapping_add(1u8);
+        if b == 0u8 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn all_byte_pairs() -> TestResult {
+    let mut b = 0u8;
+    loop {
+        let mut other = 0u8;
+        loop {
+            if !(b.eq_ignore_ascii_case(other) == (lower(b) == lower(other))) {
+                return expect(false);
+            }
+            other = other.wrapping_add(1u8);
+            if other == 0u8 {
+                break;
+            }
+        }
+        b = b.wrapping_add(1u8);
+        if b == 0u8 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn hex(n: u8) -> u8 {
+    if n < 10u8 {
+        n.wrapping_add(48u8)
+    } else {
+        n.wrapping_add(87u8)
+    }
+}
+
+#[test]
+fn escape_sequences() -> TestResult {
+    let mut b = 0u8;
+    loop {
+        let mut seq = escape_default(b);
+        let short = b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 39u8 || b == 92u8;
+        if short {
+            let escaped = if b == 9u8 {
+                116u8
+            } else if b == 10u8 {
+                110u8
+            } else if b == 13u8 {
+                114u8
+            } else {
+                b
+            };
+            if !(matches_byte(seq.next(), 92u8)) {
+                return expect(false);
+            }
+            if !(matches_byte(seq.next(), escaped)) {
+                return expect(false);
+            }
+        } else if b >= 32u8 && b < 127u8 {
+            if !(matches_byte(seq.next(), b)) {
+                return expect(false);
+            }
+        } else {
+            if !(matches_byte(seq.next(), 92u8)) {
+                return expect(false);
+            }
+            if !(matches_byte(seq.next(), 120u8)) {
+                return expect(false);
+            }
+            if !(matches_byte(seq.next(), hex(b.wrapping_shr(4u32)))) {
+                return expect(false);
+            }
+            if !(matches_byte(seq.next(), hex(b & 15u8))) {
+                return expect(false);
+            }
+        }
+        if !(
+            match seq.next() {
+                Some(_b) => false,
+                None => true,
+            }
+        ) {
+            return expect(false);
+        }
+        b = b.wrapping_add(1u8);
+        if b == 0u8 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn matches_byte(actual: Option<u8>, expected: u8) -> bool {
+    match actual {
+        Some(b) => b == expected,
+        None => false,
+    }
+}
+
+#[test]
+fn trim_views() -> TestResult {
+    let bytes = [9u8, 65u8, 11u8, 32u8];
+    let s = &bytes[..];
+    let t = &s.trim_ascii();
+    let other = [97u8, 11u8];
+    prove(trimmed_end(trimmed_start(s)) === t);
+    if !t.eq_ignore_ascii_case(&other[..]) || !s.is_ascii() {
+        return expect(false);
+    }
+    let left = &s.trim_ascii_start();
+    let right = &s.trim_ascii_end();
+    if left.len() != 3usize || right.len() != 3usize {
+        return expect(false);
+    }
+    let high = [128u8];
+    if high[..].is_ascii() || s.eq_ignore_ascii_case(&t) {
+        return expect(false);
+    }
+    let empty = &s[0..0].trim_ascii();
+    if empty.len() != 0usize {
+        return expect(false);
+    }
+    // Only whitespace: nothing is left, on either side.
+    let blank = [32u8, 9u8, 10u8, 12u8, 13u8];
+    let none = &blank[..].trim_ascii();
+    let none_start = &blank[..].trim_ascii_start();
+    let none_end = &blank[..].trim_ascii_end();
+    expect(none.len() == 0 && none_start.len() == 0 && none_end.len() == 0)
+}
+
+#[test]
+fn validated_byte() -> TestResult {
+    let c = Char::from_ascii(65u8);
+    let b = c.to_u8();
+    prove(b < 128);
+    expect(b == 65u8)
+}
+
+#[test]
+fn parse_after_in_place_conversion() -> TestResult {
+    let mut bytes = [65u8, 70u8, 102u8, 97u8];
+    bytes[1..3].make_ascii_lowercase();
+    if bytes[0] != 65u8 {
+        return expect(false);
+    }
+    if bytes[1] != 102u8 {
+        return expect(false);
+    }
+    bytes[1..3].make_ascii_uppercase();
+    if bytes[2] != 70u8 {
+        return expect(false);
+    }
+    if bytes[3] != 97u8 {
+        return expect(false);
+    }
+    let c = Char::from_ascii(70u8);
+    let b = c.to_u8();
+    prove(b < 128);
+    if b != bytes[1] {
+        return expect(false);
+    }
+
+    match std::num::NonZero<u8>::from_ascii_radix(&bytes[1..3], 16) {
+        Ok(n) => {
+            let x = n.get();
+            prove(!(x === 0));
+            if x != 255u8 {
+                return expect(false);
+            }
+        },
+        Err(_e) => return expect(false),
+    }
+    Ok(())
+}
+
+// The contracts say what changed at every place, and what the answers mean.
+#[test]
+fn facts_of_slices() -> TestResult {
+    let s = [65u8, 122u8];
+    if s[..].is_ascii() {
+        prove(s[0] < 128);
+        return Ok(());
+    }
+    expect(false)
+}

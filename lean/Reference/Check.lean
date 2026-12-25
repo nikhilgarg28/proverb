@@ -20,8 +20,10 @@ namespace Reference.Types
 
 open Reference
 
-/-- What a variable of a body may be bound to. -/
-inductive VKind | any | int | float
+/-- What a variable of a body may be bound to: `evidence`, what follows
+`by`, is a proof or a strategy, which its type tells
+(`logic.prove.strategy`). -/
+inductive VKind | any | int | float | evidence
   deriving BEq, Inhabited
 
 /-- How a local name came to be, for the unused-name warnings
@@ -68,6 +70,8 @@ structure BSt where
   /-- Each runtime comparison: its key, the comparison or chain it is a
   link of, the operands' type and whether it is an equality. -/
   comparisons : Array (Nat × Nat × Ty × Bool) := #[]
+  /-- Each logical equation, `===` or `!==`, with its left operand's type. -/
+  equations : Array (Nat × Ty) := #[]
   negations : Array (Nat × Ty) := #[]
   requirements : Array (Nat × FnSig × Array Ty) := #[]
   /-- The explicit parameters of calls that take their defaults if the
@@ -104,8 +108,12 @@ structure BSt where
   logicLiterals : Array (Ty × Bool) := #[]
   /-- each `_` that nothing expected to be a proof where it was checked,
   with its type: reported when the function is done unless inference made
-  it a proof (`types.tuple.dependent`) -/
-  openHoles : Array (Nat × Ty) := #[]
+  it a proof (`types.tuple.dependent`). A `prove!(_) by e` is one too, and
+  may stand for no proposition (`logic.prove.due`) -/
+  openHoles : Array (Nat × Ty × Bool) := #[]
+  /-- inside a closure that is the strategy after `by`, where `names!` is
+  written (`logic.strategy.names`) -/
+  namesAllowed : Bool := false
   /-- the string and float literals of patterns, each by its spelling -/
   patternLiterals : Array String := #[]
   /-- the type each `let` link takes apart, by the link's node -/
@@ -118,7 +126,7 @@ structure BSt where
   /-- each `unfold!` of the body, by its call and the function it calls,
   for the access rules once the call's types are known
   (`logic.unfold.lookup`) -/
-  unfolds : Array (Nat × FnSig) := #[]
+  unfolds : Array (Nat × FnSig × Option Nat) := #[]
   /-- each trait value built, its call, its type and its witnesses, for
   the checks of the witnesses once the body's types are known
   (`gen.any.construct`) -/
@@ -249,11 +257,52 @@ def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Opti
   let v ← (f.nodes m).find? fun c => isType (f.kind c)
   return readTy w {file := i.file, generics := i.generics, selfTy := some i.application.receiver} v
 
+/-- Whether an implementation has its own function `name`, rather than its
+trait's default. -/
+def supplies (w : World) (inst : TraitInstance) (name : String) : Bool :=
+  let src := w.files[inst.file]!.src
+  match src.child inst.node "ItemList" with
+  | some l => (src.nodes l).any fun m => src.kind m == "FnItem" &&
+      ((src.child m "Ident").map src.text) == some name
+  | none => false
+
+/-- What a path of `names!` names: a function, with the implementation where
+the function is a trait's declaration; a member of a trait whose
+implementation is not known; no function; nothing, the error reported; or
+what an implementation that is not represented here may supply. -/
+inductive NamedFn where
+  | fn (i : Nat) (selected : Option Nat)
+  | member
+  | other
+  | reported
+  | unknown
+
+/-- What `<T as Tr>::f` names. -/
+structure QualifiedMember where
+  /-- the trait's own declaration of it -/
+  declared : Nat
+  /-- the token of its name -/
+  tok : Nat
+  /-- `T` and the arguments of `Tr` -/
+  actual : Array Ty
+  /-- the implementation, where no bound says that there is one -/
+  selected : Option Nat
+
 /-- The member `name` of `Model`, the trait every type meets
 (`types.logical.model`): `T::model(s)` reads `T`'s model. -/
 def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
+
+/-- Whether a type parameter is bounded `?Discard`. -/
+def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
+  let f := tf.src
+  g.maybeLinear || g.boundNodes.any fun b =>
+    f.has b "Question" &&
+      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
+        | _ => false
 
 /-- `actual` is `pattern` with its parameters replaced, the replacements
 recorded. -/
@@ -354,6 +403,7 @@ partial def structuralModel (w : World) (s : FnSig) (fuel : Nat) (member : Strin
     match w.adts[k]? with
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
+  | .assoc .. => if (structuralSource w t).isSome then some t else none
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => some t
   | _ => none
 
@@ -424,19 +474,19 @@ partial def unify (a b : Ty) : B Bool := do
     if i == j then return true
     let (ki, kj) := ((← get).vkinds[i]!, (← get).vkinds[j]!)
     let numerals := (← get).numerals
-    if ki == .any then
+    if ki == .any || (ki == .evidence && kj != .any) then
       bind i b
       return true
-    if kj == .any || ki == kj then
+    if kj == .any || kj == .evidence || ki == kj then
       -- `j` stands for both: a numeral if each `.int` side is one
-      let numeral := numerals.contains i && (kj == .any || numerals.contains j)
+      let numeral := numerals.contains i && (kj != .int || numerals.contains j)
       modify fun s => { s with numerals := if numeral then s.numerals.insert j else s.numerals.erase j }
       bind j a
       return true
     return false
   | .var i, t | t, .var i =>
     match (← get).vkinds[i]! with
-    | .any =>
+    | .any | .evidence =>
       bind i t
       return true
     | .int =>
@@ -600,6 +650,10 @@ partial def standsFor (found expected : Ty) : B Bool := do
     let sc ← scope
     let logical := genericLogical (← read).w sc.file
     return i == j || !((sc.generics[i]?).any logical && (sc.generics[j]?).any logical)
+  | .assoc key _ [.param _], .snap (.param _) =>
+    -- An abstract model may omit data in the snapshot. Other
+    -- associated outputs may still be resolved by elaboration.
+    return (← read).w.lang.get? "model" != some key
   | .assoc .., .assoc .. =>
     match ← modelView found, ← modelView expected with
     | some (i, _, .model), some (j, _, .model) => return i == j
@@ -678,15 +732,35 @@ def scalarModel (t : Ty) : B Ty := do
   | .assoc key .. => if key == model then return t else project
   | _ => return t
 
-/-- A call of the one member of the operator trait that is the language
-item `item`, on operands of these types, each its model
-(`ops.trait.logic`); none when the standard library does not declare the
-trait. -/
+/-- The member of a logical operator trait that its operator calls. -/
+def logicOperatorMember : String → Option String
+  | "logic.partial_equiv" => some "equiv"
+  | "logic.sum" => some "sum"
+  | "logic.difference" => some "difference"
+  | "logic.product" => some "product"
+  | "logic.quotient" => some "quotient"
+  | "logic.remainder" => some "remainder"
+  | "logic.intersection" => some "intersection"
+  | "logic.union" => some "unite"
+  | "logic.symmetric_difference" => some "symmetric_difference"
+  | "logic.shift_left" => some "shift_left"
+  | "logic.shift_right" => some "shift_right"
+  | "logic.complement" => some "complement"
+  | "logic.negation" => some "negation"
+  | _ => none
+
+/-- A call of the member that the operator calls, of the operator trait
+that is the language item `item`, on operands of these types, each its
+model (`ops.trait.logic`); none when the standard library does not
+declare the trait. The member is found by its declared name:
+`PartialEquiv` also declares its laws (`gen.std.logical.laws`), which no
+operator calls. -/
 def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) := do
   let w := (← read).w
   let some key := w.lang.get? item | return none
   let some members := w.traitMembers[key]? | return none
-  let #[fid] := members | return none
+  let some member := logicOperatorMember item | return none
+  let some fid := members.find? (fun fid => w.fns[fid]!.name == member) | return none
   let f := w.fns[fid]!
   if f.params.size != operands.length then return none
   let vs ← f.generics.mapM fun _ => fresh
@@ -1020,7 +1094,7 @@ def ownShape (t : Ty) : B (Usefulness.Shape Ty) := do
   | .int name => return .ints [intDomain name]
   | .char => return .ints [(0, 0xD7FF), (0xE000, 0x10FFFF)]
   | .tuple ts => return .single ts
-  | .array e n => return .slice e n
+  | .array e n => return .slice e (n.bind ArrayLen.literal)
   | .slice e => return .slice e none
   | .adt key args =>
     let some a := (← read).w.adts[key]? | return .opaque
@@ -1068,6 +1142,43 @@ def patternsIn (f : SFile) (p : Nat) : Array Nat :=
 
 def isRestPart (f : SFile) (s : Nat) : Bool :=
   f.kind s == "RestPat" || (f.kind s == "BindPat" && (f.children s).any (fun c => f.kind c == "RestPat"))
+
+/-- Length arguments use the callee's binder positions as keys and
+the caller's length names as values. -/
+abbrev CallLengths := List (Nat × ArrayLen)
+
+def writtenLengths (n : Nat) (s : FnSig) : B CallLengths := do
+  let f ← file
+  let some a := writtenCallArgs f n | return []
+  let cx ← read
+  let own := (genericsIn cx.w.files[s.file]!.src s.node).size
+  let mut out := []
+  for g in f.nodes a, i in [s.generics.size - own:s.generics.size] do
+    if s.generics[i]!.kind != .const || f.kind g == "Hole" then continue
+    if let some tok := f.child g "Int" then
+      if let some v := intValue (f.text tok) then
+        if f.has g "Minus" || v >= 2^cx.w.pointerBits || (suffix (f.text tok)).getD "usize" != "usize" then
+          report "P0200" g
+          continue
+        out := (i, ArrayLen.lit v) :: out
+        continue
+    if let some tok := (segments f g).1.back? then
+      if let .loc d "generic" ← nameOf tok then
+        if let some j := (← scope).generics.findIdx? (fun q => q.kind == .const && q.decl == d) then
+          out := (i, ArrayLen.param j) :: out
+          continue
+    report "P0200" g
+  return out
+
+def applyLengths (ls : CallLengths) : Ty → Ty
+  | .array e (some (.param i)) => .array e (ls.lookup i)
+  | t => t
+
+def inferLength (ls : CallLengths) (formal actual : Ty) : CallLengths :=
+  match formal, actual with
+  | .array _ (some (.param i)), .array _ (some n) =>
+      if (ls.lookup i).isSome then ls else (i, n) :: ls
+  | _, _ => ls
 
 mutual
 /-- A pattern of a value of type `t`, as usefulness reads it; `true` with
@@ -1216,7 +1327,7 @@ partial def lowerSlice (t : Ty) (subs : Array Nat) : StateT Bool B Usefulness.Pa
   let rest := subs.findIdx? (isRestPart f)
   let parts ← (subs.filter (fun s => !isRestPart f s)).toList.mapM (lowerPat · elem)
   let len := parts.length
-  if let .array _ (some n) := st then
+  if let .array _ (some (.lit n)) := st then
     if len > n || (rest.isNone && len != n) then return ← reported
   return .ctor (.slice len rest.isSome (rest.getD len)) parts
 end
@@ -1456,16 +1567,6 @@ def adtNotDiscard (w : World) (a : Adt) : Bool :=
         | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
         | _ => false
 
-/-- Whether a type parameter is bounded `?Discard`. -/
-def genericMaybeLinear (tf : TFile) (g : Generic) : Bool :=
-  let f := tf.src
-  g.maybeLinear || g.boundNodes.any fun b =>
-    f.has b "Question" &&
-      ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun tok =>
-        match tf.names[tok]? with
-        | some (.builtin _ "Discard") | some (.planned _ "Discard") => true
-        | _ => false
-
 /-- Whether values of a type must be used exactly once
 (`types.class.discard`). -/
 partial def linearTy (t : Ty) : B Bool := do
@@ -1532,7 +1633,7 @@ partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
     for s in subs do
       if f.kind s == "RestPat" then
         let written := subs.size - 1
-        if len.any (· > written) then
+        if (len.bind ArrayLen.literal).any (· > written) then
           if ← linearTy elem then return some s
       else if f.kind s != "BindPat" then
         if let some at_ ← droppedPart s elem then return some at_
@@ -1662,6 +1763,16 @@ def cannotFail (p : Nat) (t : Ty) : B Bool := do
       | .unresolved | .loc .. => return true
       | _ => return false
     | _ => return false
+
+/-- Whether `n` is `prove!(_)`, a proof of what is due where it stands
+(`logic.prove.due`). -/
+def provesDue (f : SFile) (n : Nat) : Bool :=
+  let rec hole : Nat → Nat → Bool
+    | 0, _ => false
+    | depth + 1, p =>
+      f.kind p == "Hole" ||
+        (f.kind p == "ParenExpr" && ((f.nodes p)[0]?).any (hole depth))
+  f.kind n == "ProveExpr" && ((f.nodes n)[0]?).any (hole f.elems.size)
 
 /-- Whether a run-time condition states a proposition a name can prove
 (`ops.match.named`): a comparison, `&&`, `||` or `!` of such, a `bool`
@@ -1980,6 +2091,14 @@ def functionAddress (n : Nat) : B Unit := do
       report "P0254" a
       return
 
+/-- Whether `t` has no parameter, projection or unknown in it, so that the
+implementations of a trait for it are all known. -/
+partial def knownExactly : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .nat | .logicInt | .never => true
+  | .tuple l | .adt _ l => l.all knownExactly
+  | .array e _ | .slice e => knownExactly e
+  | _ => false
+
 /-- The forms that are no operation, so a `let` with `#` has nothing to name
 there, whatever a call inside them gives (`fn.contract.explicit`,
 `values.place.fresh.known`). -/
@@ -2037,11 +2156,31 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- `final!(x)`: what `x` holds when its exclusive borrow ends, of the
   -- type it holds (`logic.forms`)
   | "FinalExpr" =>
-    let t ← match parts[0]? with
-      | some e => expr e none
-      | none => pure .unknown
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    let sig := (← read).sig
+    let atExit := (f.child sig.node "Gives").any fun g => g ≤ n && n < f.elems[g]!.next
+    let mut wrongMode := false
+    if let some tok := (pathToks f e).back? then
+      if let .loc d _ ← nameOf tok then
+        wrongMode := sig.params.any (fun p => p.decl == d && p.mode != .mut) ||
+          sig.receiver.any (fun (m, ident) => ident == d && m != .mut)
+    if !atExit || wrongMode then report "P0202" n
     expect n t exp
     return t
+  -- `model!(x)` captures a place, including a final value. Resolve
+  -- a declared carrier before checking the other side of an equality.
+  | "ModelExpr" =>
+    let some e := parts[0]? | return .unknown
+    let t ← expr e none
+    if f.kind e != "FinalExpr" && !(← isPlaceExpr e) then report "P0220" e
+    let mut carrier := t
+    if let .adt .. := ← shallow t then
+      if ← modelPending t then
+        if let some model := (← read).w.lang.get? "model" then
+          carrier ← resolvedType (.assoc model "M" [t])
+    expect n carrier exp
+    return carrier
   -- `snap!(x)`: the snapshot of the place's value, a
   -- `Snap<T>` (`logic.capture`)
   | "SnapExpr" =>
@@ -2056,11 +2195,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- (`fn.pointer.from`)
     if f.kind n == "PathExpr" then
       if let some e := exp then
-        if let .fnPtr _ _ ext ← shallow e then
-          if let some last := (pathToks f n).back? then
-            if let .item key ← nameOf last then
-              if let some i := (← read).w.fnOf[key]? then
-                return ← functionPointer n last (← read).w.fns[i]! ext e
+        if let some last := (pathToks f n).back? then
+          if let .item key ← nameOf last then
+            if let some i := (← read).w.fnOf[key]? then
+              let s := (← read).w.fns[i]!
+              if let .fnPtr _ _ ext ← shallow e then
+                return ← functionPointer n last s ext e
+              if (← shallow e) matches .arrow .. || (← asksForEvidence e) then
+                return ← logicFunction n s e
     let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
@@ -2093,7 +2235,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         | _ => fresh
       | none => fresh
     for p in parts do let _ ← expr p (some elem)
-    let t := Ty.array elem (some parts.size)
+    let t := Ty.array elem (some (.lit parts.size))
     expect n t exp
     return t
   | "RepeatExpr" =>
@@ -2103,7 +2245,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let nElems := if f.kind length == "Lit" then
       ((f.children length)[0]?).bind (intValue ∘ f.text)
       else none
-    let t := Ty.array elem nElems
+    let t := Ty.array elem (nElems.map ArrayLen.lit)
     expect n t exp
     return t
   | "IfExpr" => ifExpr n exp res
@@ -2298,6 +2440,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
             | some t => pure (readTy cx.w (← scope) t)
             | none => fresh
+          if let some domain := proofAnnotation f p then proposition domain
           if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
             pattern pat ty .val
       if let some body := parts.find? (fun c => f.kind c != "Params") then
@@ -2315,7 +2458,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let t ← match exp with
       | some t => pure t
       | none => fresh
-    modify fun st => { st with openHoles := st.openHoles.push (n, t) }
+    modify fun st => { st with openHoles := st.openHoles.push (n, t, false) }
     return t
   -- `unfold!(f(args))`: a logical term of `f`'s result type, one layer
   -- of `f`'s body at `args` (`logic.unfold.application`)
@@ -2339,21 +2482,26 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         if !hasBody then
           report "P0249" c
           return .error
-        modify fun st => { st with unfolds := st.unfolds.push (c, sig) }
+        modify fun st => { st with unfolds := st.unfolds.push (c, sig, none) }
     return t
-  | "DecideExpr" =>
-    -- `decide!(p)` (`logic.decide`): the `bool` deciding a proposition
+  | "DecideExpr" | "ClassicalExpr" =>
+    -- `decide!(p)` and `classical!(p)` (`logic.decide`, `logic.classical`):
+    -- the `bool` that is `true` exactly when a proposition holds
     if !(← get).logic then report "P0213" n
     logical do
       if let some p := parts[0]? then let _ ← expr p (some .prop)
     expect n .bool exp
     return .bool
+  | "NamesExpr" =>
+    let t ← namesForm n
+    expect n t exp
+    return t
   | "ProveExpr" | "AssumeExpr" =>
+    if provesDue f n then return ← dueProof n exp
     logical do
       if f.kind n == "ProveExpr" then
         if let some p := parts[0]? then let _ ← expr p (some .prop)
-        if let some w := parts[1]? then
-          if f.kind w != "ComputeProof" then let _ ← expr w (some .proof)
+        if let some w := parts[1]? then discard <| evidence w
       else if let some p := parts[0]? then let _ ← expr p (some .prop)
     -- The proof stage checks its proposition. A proof cannot supply a
     -- concrete runtime value, even when its enclosing body is trusted.
@@ -2373,7 +2521,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let isProof ← match exp with
       | some e => pure ((← shallow e) == .proof)
       | none => pure false
-    if !(← get).logic then return .unknown
+    if let some e := exp then
+      if ← asksForEvidence e then return ← evidenceClosure n e
     if isProof then
       let outer := (← get).hypotheses
       logical do
@@ -2393,6 +2542,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           let _ ← expr body (some .proof)
       modify fun st => { st with hypotheses := outer }
       return .proof
+    -- A runtime statement can pass a logical function to a proof.
+    if !(← get).logic then
+      let some e := exp | return .unknown
+      let .arrow .. ← shallow e | return .unknown
     logical do
       let mut expected := exp
       let mut params : Array Ty := #[]
@@ -2484,6 +2637,28 @@ partial def propTypes (path : Nat) (key : String) (of : PropDecl) : B (Array Ty)
         return itself
   return types
 
+/-- The witnesses `values` of the arm `arm` of `decl`, built at `built`. -/
+partial def armWitnesses (built : Nat) (decl : PropDecl) (arm : PropArm) (values : Array Nat) : B Unit := do
+  let f ← file
+  let types ← instantiate decl.generics
+  logical do
+    if values.size != arm.witnesses.size then
+      report "P0201" ((f.child built "Args").getD built)
+    for (a, (_, t)) in values.zip arm.witnesses do let _ ← expr a (some (t.subst types))
+    for a in values.extract arm.witnesses.size values.size do
+      let t ← expr a none
+      let _ ← unify t .unknown
+
+/-- `P::Arm` or `P::Arm(e, ..)` at `built` with no `@` after it: the proof
+of the condition is always written (`logic.prop.build`). None where `d` is no
+arm of a proposition. -/
+partial def armWithoutProof (built : Nat) (d : RDef) (values : Array Nat) : B (Option Ty) := do
+  let some (_, of, i) ← armNamed d | return none
+  let some arm := (of.arms.getD #[])[i]? | return none
+  armWitnesses built of arm values
+  report "P0293" built
+  return some .proof
+
 /-- `P::Arm(e, ..) @ h` and `P::Arm(e, ..) @ (h1, .., hn)`: a proof of `P`
 from the arm's witnesses and the proof of its condition, or one proof for
 each of its parts (`logic.prop.build`). -/
@@ -2501,19 +2676,13 @@ partial def buildProof (n : Nat) : B Ty := do
     if d != .unresolved then report "P0200" built
     return .proof
   let some arm := (of.arms.getD #[])[i]? | return .proof
-  let types ← instantiate of.generics
   -- `@ h` names a proof
   if let some h := ((f.children n).toList.dropWhile (f.kind · != "At")).find? (f.kind · == "Ident") then
     if let .loc d _ ← nameOf h then
       if let some l := (← get).locals[d]? then expect h l.ty (some .proof)
   let proofs := ((f.child n "Args").map f.nodes).getD #[]
+  armWitnesses built of arm given
   logical do
-    if given.size != arm.witnesses.size then
-      report "P0201" ((f.child built "Args").getD built)
-    for (a, (_, t)) in given.zip arm.witnesses do let _ ← expr a (some (t.subst types))
-    for a in given.extract arm.witnesses.size given.size do
-      let t ← expr a none
-      let _ ← unify t .unknown
     for h in proofs do let _ ← expr h (some .proof)
   if proofs.size > 1 && proofs.size != arm.parts then report "P0293" ((f.child n "Args").getD n)
   return .proof
@@ -2707,6 +2876,228 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   return t
 
+/-- The name of a logic function where a logical function is expected, or
+after `by`: a value of the type `A -> .. -> B` that its signature gives
+(`logic.fn.closure`). A function's own body calls it directly, so that its
+termination is checked; only a strategy may name itself. -/
+partial def logicFunction (n : Nat) (s : FnSig) (e : Ty) : B Ty := do
+  let df := (← read).w.files[s.file]!.src
+  if !s.logic || df.has s.node "Needs" || df.has s.node "Gives" || s.owner.isSome ||
+      s.traitOwner.isSome || s.generics.any (·.kind != .type) || s.params.isEmpty ||
+      s.params.any (·.mode != .val) || s.retMode != .val then
+    report "P0200" n
+    return .error
+  let own := (← read).sig
+  if s.file == own.file && s.node == own.node && !(← asksForEvidence e) then
+    report "P0200" n
+    return .error
+  let f ← file
+  let vs ← genericArguments n s (segments f n).2
+  let t := s.params.foldr (fun p r => Ty.arrow (p.ty.subst vs) r) (s.ret.subst vs)
+  expect n t (some e)
+  if !s.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
+  return t
+
+/-- Whether `t` is what `by` asks for, not yet known to be a proof or a
+strategy. -/
+partial def asksForEvidence (t : Ty) : B Bool := do
+  match ← shallow t with
+  | .var i => return (← get).vkinds[i]! == .evidence
+  | _ => return false
+
+/-- `e` of `by e`: a proof, or a strategy, a function from `Goal` to
+`Option<Proof>`, which its type alone tells (`logic.prove.strategy`).
+Whether it is a strategy. -/
+partial def evidence (e : Nat) : B Bool := do
+  let f ← file
+  let asked ← if f.kind e == "Hole" then pure .proof else fresh .evidence
+  let found ← logical (expr e (some asked))
+  let w := (← read).w
+  match ← shallow found with
+  | .proof | .unknown | .error | .never => return false
+  | .var _ =>
+    if !(← unify found .proof) then report "P0200" e
+    return false
+  | .arrow goal result =>
+    if let .adt key _ ← shallow goal then
+      if w.lang.get? "proof.goal" == some key then
+        if let (some option, some proof) := (w.lang.get? "option", w.lang.get? "proof.proof") then
+          if !(← unify result (.adt option [.adt proof []])) then report "P0200" e
+        return true
+    report "P0200" e
+    return false
+  | _ =>
+    report "P0200" e
+    return false
+
+/-- A closure after `by`: a strategy when its only parameter is written
+`g: Goal`, unless its body is a proof. Any other proves a `forall` or an
+implication. -/
+partial def evidenceClosure (n : Nat) (exp : Ty) : B Ty := do
+  let f ← file
+  let cx ← read
+  let params := match f.child n "Params" with
+    | some ps => (f.nodes ps).filter (f.kind · == "ClosureParam")
+    | none => #[]
+  let written := if params.size == 1 then
+      (f.nodes params[0]!).find? (fun c => isType (f.kind c))
+    else none
+  let goal ← match written with
+    | some t => pure (readTy cx.w (← scope) t)
+    | none => pure .unknown
+  let isGoal := match goal with
+    | .adt key _ => cx.w.lang.get? "proof.goal" == some key
+    | _ => false
+  let ty ← if isGoal then do
+      let body ← fresh .evidence
+      let arrow := Ty.arrow goal body
+      let was := (← get).namesAllowed
+      modify fun st => { st with namesAllowed := true }
+      discard <| expr n (some arrow)
+      modify fun st => { st with namesAllowed := was }
+      match ← shallow body with
+      | .proof => pure .proof
+      | .var _ => do discard <| unify body .proof; pure .proof
+      | _ => pure arrow
+    else expr n (some .proof)
+  discard <| unify exp ty
+  return ty
+
+/-- `prove!(_) by e` (`logic.prove.due`), against what is expected where it
+stands. -/
+partial def dueProof (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  -- nothing says how to prove what is due
+  let some by_ := (f.nodes n)[1]? | report "P0270" n; return .proof
+  if f.kind by_ == "Hole" then
+    report "P0270" n
+    return .proof
+  let t ← match exp with
+    | none => do report "P0270" n; pure .proof
+    | some t =>
+      if ← asksForEvidence t then
+        discard <| unify t .proof
+        pure .proof
+      else
+        modify fun st => { st with openHoles := st.openHoles.push (n, t, true) }
+        pure t
+  discard <| evidence by_
+  return t
+
+/-- `names!(f, ..)` (`logic.strategy.names`), a `List<Name>`: written in a
+closure that is the strategy after `by`, with 32 names at most. -/
+partial def namesForm (n : Nat) : B Ty := do
+  let f ← file
+  let w := (← read).w
+  let names := f.nodes n
+  if !(← get).namesAllowed then report "P0327" n
+  if names.size > 32 then report "P0327" n
+  for name in names do strategyName name
+  match w.lang.get? "list", w.lang.get? "proof.name" with
+  | some list, some name => return .adt list [.adt name []]
+  | _, _ => return .unknown
+
+/-- A name of `names!` is a logic fn: a lemma, which may be named wherever
+it may be called, or a definition, which may be named only where `unfold!`
+may open it. -/
+partial def strategyName (n : Nat) : B Unit := do
+  let f ← file
+  let cx ← read
+  let w := cx.w
+  let known := fun (i : Option Nat) => match i with
+    | some i => NamedFn.fn i none
+    | none => .other
+  let named ← match f.kind n with
+    | "PathExpr" => do
+      let toks := pathToks f n
+      let some last := toks.back? | return
+      match ← nameOf last with
+      | .loc d _ => pure (known w.localFns[keyOf w.files[cx.fi]! d]?)
+      | .item key => pure (known w.fnOf[key]?)
+      | .member => namedMember toks
+      | .unresolved => return
+      | _ => pure .other
+    | "QualifiedExpr" => do
+      match ← qualifiedMember n with
+      | some m => pure (if m.selected.isSome then .fn m.declared m.selected else .member)
+      | none => pure .reported
+    | _ => pure .other
+  let (i, selected) ← match named with
+    | .fn i selected => pure (i, selected)
+    | .member | .other => report "P0249" n; return
+    | .reported | .unknown => return
+  let s := w.fns[i]!
+  if !s.logic then
+    report "P0249" n
+    return
+  let df := w.files[s.file]!.src
+  if s.retMode == .val && s.ret == .proof then
+    let isPerm : Ty → Bool
+      | .adt key _ => w.kinds[key]? == some "PermItem"
+      | _ => false
+    -- an entry of `needs` that is no proof is a permission
+    let entries := match df.child s.node "Needs" with
+      | some needs => (df.nodes needs).any fun e =>
+          !((df.nodes e).any (df.kind · == "ProofType")) && df.kind e != "ProofType"
+      | none => false
+    let permission := (s.receiver.any (·.1 != .val)) ||
+      s.params.any (fun p => p.mode != .val || isPerm p.ty) || entries
+    let default := selected.any fun j => !supplies w w.instances[j]! s.name
+    if permission || default then report "P0249" n
+    return
+  if s.traitOwner.isNone && (df.child s.node "Block").isNone then
+    report "P0249" n
+    return
+  modify fun st => { st with unfolds := st.unfolds.push (n, s, selected) }
+
+/-- The function a path of `names!` names through a type, found as a call of
+the path finds it. -/
+partial def namedMember (toks : Array Nat) : B NamedFn := do
+  let f ← file
+  let cx ← read
+  let w := cx.w
+  let some last := toks.back? | return .other
+  if toks.size < 2 then return .other
+  let name := f.text last
+  let base ← nameOf toks[toks.size - 2]!
+  let receiver ← match base with
+    | .item key => match w.adts[key]? with
+      | some a => pure (Ty.adt key (← a.generics.toList.mapM fun _ => fresh))
+      | none => return .member
+    | .selfType => match (← scope).selfTy with
+      | some t => pure t
+      | none => return .other
+    | .loc _ _ => return .member
+    | .builtin "prim" integer =>
+      if intNames.contains integer then pure (.int integer) else return .other
+    | _ => return .other
+  let (own, legacy) := match receiver with
+    | .adt key _ => ((w.methods[key]?).getD #[], #[])
+    | .int integer =>
+      ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
+    | _ => (#[], #[])
+  match receiver with
+  | .param _ | .assoc .. => return .member
+  | _ => pure ()
+  let candidates ← concreteMembers receiver name own legacy true
+  let candidates := match receiver with
+    | .adt .. => preferInherent w cx.fi true candidates
+    | _ => candidates
+  if (oneTraitMember w candidates).isSome then return .member
+  match candidates with
+  | #[(i, selected)] =>
+    checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+    return .fn i selected
+  | #[] =>
+    if (modelTraitMember w name).isSome then return .other
+    if unknownTraitMaySupply w receiver then return .unknown
+    report "P0203" last
+    return .reported
+  | _ =>
+    report "P0219" last
+    return .reported
+
 /-- A path used as a value. -/
 partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
   let f ← file
@@ -2773,7 +3164,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         report "P0209" last
         return .error
       | none => return .unknown
-    | none => return .unknown
+    | none => return (← armWithoutProof n (.variant key v) #[]).getD .unknown
   -- the propositions `False` and `True`
   | .planned "logical" "False" | .planned "logical" "True" => return .prop
   | .builtin "prim" _ | .selfType =>
@@ -3130,7 +3521,7 @@ partial def settleNumbers (t : Ty) : B Unit := do
     match (← get).vkinds[i]! with
     | .int => discard <| unify (.var i) (.int "i32")
     | .float => discard <| unify (.var i) (.float 64)
-    | .any => pure ()
+    | .any | .evidence => pure ()
   | .tuple ps | .adt _ ps => for p in ps do settleNumbers p
   | .array e _ | .slice e => settleNumbers e
   | _ => pure ()
@@ -3290,6 +3681,8 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
 one's type: numbers meet at `Nat` or `Int`, anything else compares with its
 own type. The right operand's type. -/
 partial def logicCompare (site : Nat) (op : String) (lt : Ty) (r : Nat) : B Ty := do
+  if op == "===" || op == "!==" then
+    modify fun st => {st with equations := st.equations.push (site, lt)}
   if (← number lt).isSome then
     let rt ← expr r none
     if (← numbers lt rt).isNone then expect r rt (some lt)
@@ -3808,7 +4201,7 @@ partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
     | none => pure ()
   | _ => pure ()
 
-/-- `p` after `by`: `_`, a procedure, or a proof term about operands
+/-- `p` after `by`: `_`, a strategy, or a proof term about operands
 that have names in logic (`ops.by`, `P0323`, `P0324`). -/
 partial def byCheck (e : Nat) (p : Option Nat) : B Unit := do
   let f ← file
@@ -3816,8 +4209,8 @@ partial def byCheck (e : Nat) (p : Option Nat) : B Unit := do
   let owes ← byOwes target
   if owes != 0 then report "P0323" target
   if let some p := p then
-    if !["Hole", "ComputeProof"].contains (f.kind p) then
-      logical do let _ ← expr p (some .proof)
+    let strategy ← evidence p
+    if !strategy && f.kind p != "Hole" then
       if owes == 0 then
         let operands := if f.kind target == "CastExpr" then #[(f.nodes target)[0]!]
           else if f.kind target == "ProveExpr" then #[] else f.nodes target
@@ -3851,7 +4244,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
 
 /-- One argument against a parameter of mode `m` and type `t`
 (`values.modes.call-site`). -/
-partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
+partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Ty := do
   let f ← file
   let (written, inner) :=
     if f.kind g == "RefExpr" then
@@ -3861,24 +4254,33 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
     else (.val, g)
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
-  let _ ← expr inner (some t)
+  let actual ← expr inner (some t)
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
+  return actual
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
-partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+partial def lengthArgs (n : Nat) (params : Array (Mode × Ty)) (initial : Option CallLengths) : B CallLengths := do
+  let mut ls := initial.getD []
   let f ← file
-  let some a := f.child n "Args" | return
+  let some a := f.child n "Args" | return ls
   let given := f.nodes a
   if given.size != params.size then report "P0201" n
   for i in [0:given.size] do
     let g := given[i]!
     match params[i]? with
-    | some (m, t) => paramArg g m t
+    | some (m, t) =>
+      let actual ← paramArg g m (if initial.isSome then applyLengths ls t else t)
+      if initial.isSome then ls := inferLength ls t (← zonk actual)
     | none =>
       let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
       let _ ← expr inner (some .unknown)
+
+  return ls
+
+partial def args (n : Nat) (params : Array (Mode × Ty)) : B Unit := do
+  let _ ← lengthArgs n params none
 
 /-- A type with no parameter or unknown part: one a declaration fixes
 whatever its caller. -/
@@ -3927,7 +4329,7 @@ partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
       let vs := (((← get).requirements.reverse.find? (·.1 == call)).map (·.2.2)).getD #[]
       let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
       let (m, t) := modeTy (← read).w sc annotation
-      paramArg g m (t.subst vs)
+      let _ ← paramArg g m (t.subst vs)
       continue
     if !(proofAnnotation df entry).isSome then continue
     let inner := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
@@ -3965,10 +4367,12 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  args n ps
+  let ls ← if s.generics.any (·.kind == .const) then
+      lengthArgs n ps (some (← writtenLengths n s))
+    else lengthArgs n ps none
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
-  let t := s.ret.subst vs
+  let t := (applyLengths ls s.ret).subst vs
   expect n t exp
   return t
 
@@ -4036,6 +4440,56 @@ partial def constructed (n callee : Nat) (any : Option Ty) : B Ty := do
   modify fun st => { st with constructions := st.constructions.push (n, any, ws) }
   return any
 
+/-- The trait's member that `<T as Tr>::f` names, where something says that
+`T` implements `Tr`, or an error. -/
+partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
+  let f ← file
+  let w := (← read).w
+  let ts := (f.nodes n).filter (fun c => isType (f.kind c))
+  let some receiver := ts[0]? | return none
+  let some traitPath := ts[1]? | return none
+  let some last := (segments f traitPath).1.back? | return none
+  let tok := (f.child n "Ident").getD n
+  let .item key ← nameOf last | do
+    report "P0203" tok
+    return none
+  if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
+    report "P0229" tok
+    return none
+  let sc := (← scope)
+  for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
+  let written := readTy w sc receiver
+  let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | return none
+  -- an implementation is found for what a projection stands for:
+  -- `ModelOf<u32>` is `Nat`. A bound may name the projection itself
+  let receiver ← projectionsResolved written
+  let app : TraitApplication := {key,receiver,arguments}
+  let explicit := (← bounds).contains app || (← bounds).contains {app with receiver := written}
+  let parameters := traitGenerics w key
+  let ordinary (args : Array Ty) :=
+    (parameters.zip args).toList.filterMap fun (param, arg) =>
+      if param.kind == .logical then none else some arg
+  let candidates := (Array.range w.instances.size).filter fun j =>
+    let inst := w.instances[j]!
+    inst.application.key == key && receiverMayMatch w
+      (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
+      (.tuple (receiver :: ordinary arguments))
+  let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
+  let inherited := !explicit && candidates.size != 1 &&
+    (candidates.size > 1 || !(← bounds).isEmpty) &&
+    Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
+  -- a member of a trait the receiver, known exactly, does not implement:
+  -- the missing implementation is the error (as `check.rs` does)
+  if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&
+      knownExactly receiver then
+    report "P0225" ts[0]!
+    return none
+  if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
+    report (if candidates.size > 1 then "P0219" else "P0203") tok
+    return none
+  let selected := if explicit || candidates.size != 1 then none else candidates[0]?
+  return some {declared := members[0]!, tok, actual := #[receiver] ++ arguments, selected}
+
 partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let callee := (f.nodes n)[0]!
@@ -4047,45 +4501,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       expect n .prop exp
       return .prop
   if f.kind callee == "QualifiedExpr" then
-    let ts := (f.nodes callee).filter (fun c => isType (f.kind c))
-    let some receiver := ts[0]? | return .error
-    let some traitPath := ts[1]? | return .error
-    let some last := (segments f traitPath).1.back? | return .error
-    let tok := (f.child callee "Ident").getD callee
-    let .item key ← nameOf last | do
-      report "P0203" tok
+    let some m ← qualifiedMember callee | do
       unknownArgs n
       return .error
-    if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
-      report "P0229" tok
-      return .error
-    let sc := (← scope)
-    for (code,pos) in typeErrors w (← read).fi receiver (some sc) do report code pos
-    let receiver := readTy w sc receiver
-    let some arguments ← traitArguments w sc key traitPath (segments f traitPath).2 | do
-      unknownArgs n
-      return .error
-    let app : TraitApplication := {key,receiver,arguments}
-    let explicit := (← bounds).contains app
-    let parameters := traitGenerics w key
-    let ordinary (args : Array Ty) :=
-      (parameters.zip args).toList.filterMap fun (param, arg) =>
-        if param.kind == .logical then none else some arg
-    let candidates := w.instances.filter fun inst =>
-      inst.application.key == key && receiverMayMatch w
-        (.tuple (inst.application.receiver :: ordinary inst.application.arguments))
-        (.tuple (receiver :: ordinary arguments))
-    let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
-    let inherited := !explicit && candidates.size != 1 &&
-      (candidates.size > 1 || !(← bounds).isEmpty) &&
-      Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
-    if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
-      report (if candidates.size > 1 then "P0219" else "P0203") tok
-      unknownArgs n
-      return .error
-    let sig := w.fns[members[0]!]!
-    checkVisibility sig.vis sig.visFile tok
-    return ← callSig n sig true exp (#[receiver] ++ arguments)
+    let sig := w.fns[m.declared]!
+    checkVisibility sig.vis sig.visFile m.tok
+    return ← callSig n sig true exp m.actual
   if f.kind callee == "PathExpr" then
     let toks := pathToks f callee
     let some last := toks.back? | return .error
@@ -4172,6 +4593,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           | _, _ => Ty.adt key vs.toList
         expect n t exp
         return t
+      let given := ((f.child n "Args").map f.nodes).getD #[]
+      if let some t ← armWithoutProof n (.variant key v) given then
+        expect n t exp
+        return t
     | .member =>
       -- `Type::f(..)`: a declared associated function; a primitive's
       -- concrete trait implementations participate in the same lookup.
@@ -4240,8 +4665,17 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           let sig := w.fns[i]!
           checkVisibility sig.vis sig.visFile last
           return ← callSig n sig true exp (#[app.receiver] ++ app.arguments)
-      if toks.size == 2 && (← nameOf toks[0]!) == .selfType then
-        if let some receiver := (← scope).selfTy then
+      -- Use the same candidates for Self::f and an explicitly named
+      -- scalar carrier. A logical primitive has no nominal item key.
+      if toks.size == 2 then
+        let sc ← scope
+        let concreteReceiver := match ← nameOf toks[0]! with
+          | .selfType => sc.selfTy
+          | .builtin "logical" "Nat" => some Ty.nat
+          | .builtin "logical" "Int" => some Ty.logicInt
+          | .builtin "prim" "bool" => some Ty.bool
+          | _ => none
+        if let some receiver := concreteReceiver then
           if let some segment := ((f.nodes callee).filter (fun c => f.kind c == "PathSeg"))[0]? then
             if (f.child segment "GenericArgs").isSome || (f.child segment "ValueArgs").isSome then
               report "P0201" segment
@@ -4250,7 +4684,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           let (own,legacy) := match receiver with
             | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
-            | _ => (#[],#[])
+            | _ => (w.scalarMethods.getD receiver.text #[], #[])
           let candidates ← concreteMembers receiver (f.text last) own legacy true
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -4506,6 +4940,8 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
   let vs ← callTypes n sig
+  let ls ← writtenLengths n sig
+  let ls := inferLength ls (sig.owner.getD .unknown) rt
   if let some j := choice.2 then
     let inst := w.instances[j]!
     let is ← instantiate inst.generics
@@ -4514,13 +4950,15 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
     for (v,t) in vs.toList.zip (app.receiver :: app.arguments.toList) do
       let _ ← unify v (t.subst is)
   else if let some selfTy := sig.owner then
-    let _ ← unify (selfTy.subst vs) rt
+    match selfTy with
+    | .array .. | .slice _ => expect recv rt (some ((applyLengths ls selfTy).subst vs))
+    | _ => let _ ← unify (selfTy.subst vs) rt
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
-  args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+  let ls ← lengthArgs n (sig.params.map fun p => (p.mode,p.ty.subst vs)) (some ls)
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
-  let result := sig.ret.subst vs
+  let result := (applyLengths ls sig.ret).subst vs
   expect n result exp
   return result
 
@@ -4534,6 +4972,16 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false
+  if (← get).logic && (name == "update" || name == "splice") then
+    let element := match ← shallow rt with
+      | .slice e | .array e _ => some e
+      | _ => none
+    if let some elem := element then
+      checkBuiltinArgs n
+      if name == "update" then args n #[(.val, .nat), (.val, elem)]
+      else args n #[(.val, .nat), (.val, .nat), (.val, .slice elem)]
+      expect n rt exp
+      return rt
   if hasLength && name == "len" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
     checkBuiltinArgs n
     let result := Ty.int "usize"
@@ -4552,6 +5000,13 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   if abstract then
     let candidates ← boundMembers rt name
     let tok := (f.child n "Ident").getD n
+    -- every type has a derived trait's methods, where its bounds give it
+    -- none by that name (`gen.impl.no-blanket`)
+    if candidates.isEmpty then
+      let derived := (← concreteMembers rt name #[] #[]).filter fun (_, j) =>
+        j.any fun j => w.instances[j]!.application.receiver matches .param _
+      if let #[choice] := derived then
+        return ← concreteCall n recv rt choice exp
     if candidates.size != 1 then
       unknownArgs n
       report (if candidates.isEmpty then "P0203" else "P0219") tok
@@ -4577,6 +5032,17 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let result := sig.ret.subst vs
     expect n result exp
     return result
+  let sequence := match ← shallow rt with
+    | .array .. => some true
+    | .slice _ => some false
+    | _ => none
+  if let some array := sequence then
+    if let some candidates := w.sequenceMethods[(array, name)]? then
+      if candidates.size != 1 then
+        report "P0219" ((f.child n "Ident").getD n)
+        unknownArgs n
+        return .error
+      return ← concreteCall n recv rt (candidates[0]!, none) exp
   let primitive := match ← shallow rt with
     | .int _ | .bool | .char | .float _ | .tuple _ => true
     | _ => false
@@ -4962,7 +5428,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let rest := subs.find? (isRestPart f)
     let parts := subs.filter (fun s => !isRestPart f s)
     let (elem, len) ← match ← shallow t with
-      | .array e k => pure (e, k)
+      | .array e k => pure (e, k.bind ArrayLen.literal)
       | .slice e => pure (e, none)
       | .unknown | .error | .var _ =>
         for s in parts do pattern s .unknown mode
@@ -4978,7 +5444,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if let some namePat := (f.nodes r).find? (fun c => f.kind c == "IdentPat") then
           if let some tok := f.child namePat "Ident" then
             let rt := match len, mode with
-              | some k, .val => Ty.array elem (some (k - parts.size))
+              | some k, .val => Ty.array elem (some (.lit (k - parts.size)))
               | _, _ => Ty.slice elem
             let l : Local := { ty := rt, mode, mutable := f.has namePat "Mut" || mode == .mut }
             modify fun s => { s with locals := s.locals.insert tok l }
@@ -5223,8 +5689,10 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | ty => isToken ty
 
 /-- A type's outermost constructor, as `logic.unfold.context` compares
-them: none for a parameter or a projection. -/
-def unfoldHead : Ty → Option String
+them: none for a parameter or a projection. `ModelOf<S<..>>` for a runtime
+struct or enum with its structural model is that model's own constructor
+(`types.logical.model`, RFC 0044 T6); a replaced model is a projection. -/
+def unfoldHead (w : World) : Ty → Option String
   | .adt k _ => some ("adt " ++ k)
   | .tuple ts => some s!"tuple {ts.length}"
   | .array .. => some "array"
@@ -5232,7 +5700,10 @@ def unfoldHead : Ty → Option String
   | .ptr _ => some "ptr"
   | .snap _ => some "snap"
   | .fnPtr _ _ ext => some s!"fn {ext}"
-  | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
+  | t@(.assoc ..) => match structuralSource w t with
+    | some (.adt k _) => some ("model " ++ k)
+    | _ => none
+  | .param _ | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
   | t => some t.text
 
 /-- Whether file `here` is in the module of file `ancestor` or a module
@@ -5248,7 +5719,8 @@ function from its module or a descendant; an implementation's member only
 from a member of an implementation for the same type constructor, in the
 implementation's module or a descendant, and only where the implementation
 is known and supplies the member. -/
-def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := do
+def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig)
+    (selected : Option Nat) : B Unit := do
   let here := (← read).fi
   let impl? : Option (Option String × Nat) ← match callee.traitOwner, callee.owner with
     | none, none =>
@@ -5256,26 +5728,25 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
       pure none
     | some tr, _ =>
       let args := ((← get).requirements.find? (·.1 == c)).map (·.2.2) |>.getD #[]
-      let receiver ← match callee.bounds[0]? with
-        | some b => some <$> zonk (b.receiver.subst args)
-        | none => pure none
-      match receiver.bind unfoldHead with
+      let receiver ← match selected.map (w.instances[·]!), callee.bounds[0]? with
+        | some inst, _ => pure (some inst.application.receiver)
+        | none, some b => some <$> zonk (b.receiver.subst args)
+        | none, none => pure none
+      match receiver.bind (unfoldHead w) with
       | none => report "P0250" c; pure none
       | some head =>
-        match w.instances.find? (fun i => i.application.key == tr &&
-            unfoldHead i.application.receiver == some head) with
+        let found := match selected with
+          | some j => some w.instances[j]!
+          | none => w.instances.find? fun i => i.application.key == tr &&
+              unfoldHead w i.application.receiver == some head
+        match found with
         | none => pure none
         | some inst =>
-          let src := w.files[inst.file]!.src
-          let supplied := match src.child inst.node "ItemList" with
-            | some l => (src.nodes l).any fun m => src.kind m == "FnItem" &&
-                ((src.child m "Ident").map src.text) == some callee.name
-            | none => false
-          if !supplied then report "P0250" c; pure none
+          if !supplies w inst callee.name then report "P0250" c; pure none
           else pure (some (some head, inst.file))
-    | none, some t => pure (some (unfoldHead t, callee.file))
+    | none, some t => pure (some (unfoldHead w t, callee.file))
   let some (head, file) := impl? | return
-  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
+  let mine := if s.traitOwner.isNone then s.owner.bind (unfoldHead w) else none
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
@@ -5504,6 +5975,54 @@ def relationEvidence (w : World) (tb : Founded.Tables) (caller callee : FnSig)
   let inherited := Founded.assume w tb caller [owner] assumed
   return some (inherited.contains (Founded.normalApp w caller goal))
 
+/-- Whether `part` is `t` or a type written in it. -/
+partial def holdsType (part t : Ty) : Bool :=
+  t == part || match t with
+  | .tuple ts | .adt _ ts => ts.any (holdsType part)
+  | .array e _ | .slice e | .lent e _ => holdsType part e
+  | .arrow a b => holdsType part a || holdsType part b
+  | .fnPtr ps r _ => ps.any (holdsType part) || holdsType part r
+  | _ => false
+
+/-- The type whose derive wrote the implementation of `DecidableEq` that `s`
+is in, with that type's declaration. -/
+def derivedDecider (w : World) (s : FnSig) : Option (Ty × Adt) := do
+  let decidable ← w.lang.get? "logic.decidable_eq"
+  guard (s.implementedTrait == some decidable)
+  -- the implementation for a type's model
+  let own := match ← s.owner with
+    | .assoc _ _ [t] => t
+    | t => t
+  let .adt k _ := own | none
+  let a ← w.adts[k]?
+  guard (derivesRelation w a.file a.node decidable)
+  return (own, a)
+
+/-- A derived `same` decides each field's equation by the implementation of
+`DecidableEq` for the field's type (`gen.derive.decidable-eq`). A type with
+itself inside a field has none yet. An equation elsewhere with no decider is
+elaboration's to report. -/
+def derivedEquations (w : World) (tb : Founded.Tables) (s : FnSig) : B Unit := do
+  let some (own, a) := derivedDecider w s | return
+  let some decidable := w.lang.get? "logic.decidable_eq" | return
+  let equations := (← get).equations
+  let parts := (a.fields.toList.filter (·.ty != .proof)).map (·.ty) ++ a.variants.toList.flatMap (·.2)
+  if let some (n, _) := equations[0]? then
+    if parts.any fun t => t != own && holdsType own t then report "P0225" n
+  let assumed := Founded.assume w tb s (← bounds).toList #[]
+  for (n, t) in equations do
+    let t ← resolvedType t
+    match t with
+    | .nat | .logicInt | .int _ | .bool | .unknown | .error | .var _ => continue
+    | _ => pure ()
+    -- a runtime part is compared as its model
+    let mut receiver := t
+    if t matches .adt .. then
+      if let some model := w.lang.get? "model" then
+        if ← modelPending t then receiver ← resolvedType (.assoc model "M" [t])
+    unless Founded.holds w tb s assumed {key := decidable, receiver, arguments := #[]} 257 do
+      report "P0225" n
+
 /-- Whether a type holds `error` anywhere. -/
 partial def holeTypeHasError : Ty → Bool
   | .error => true
@@ -5555,20 +6074,21 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       match st.vkinds[i]! with
       | .int => bind i (.int "i32")
       | .float => bind i (.float 64)
-      | .any => pure ()
+      | .any | .evidence => pure ()
   -- `_` stands for a proof, or for the proposition expected, as in
   -- `assume!(_)` (`logic.hole`); where nothing says that a proof is
   -- expected, it stands for nothing (`types.tuple.dependent`)
-  for (n, t) in (← get).openHoles do
+  for (n, t, prove) in (← get).openHoles do
     let t ← zonk t
     -- a type in error is reported already; one type checking does not
     -- compute is checked where the proof is found
     if holeTypeHasError t || t == .unknown then continue
     match t with
-    | .proof | .prop => pure ()
+    | .proof => pure ()
+    | .prop => if prove then report "P0270" n
     | .var _ => report "P0270" n
     -- a value of another type (`logic.hole`)
-    | _ => report "P0200" n
+    | _ => report (if prove then "P0270" else "P0200") n
   let exprs ← (← get).exprs.mapM fun (n, t) => do return (n, ← resolvedType t)
   let mut locals : Std.HashMap Nat Local := {}
   for (d, l) in (← get).locals.toList do
@@ -5582,6 +6102,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     if !ok && !failed.contains group then
       report "P0206" n
       failed := group :: failed
+  derivedEquations w tb s
   for (n, t) in (← get).negations do
     if let some name := literalInt (← zonk t) then
       if !signed name then report "P0206" n
@@ -5590,7 +6111,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       -- The unsigned-minus error already explains this invalid operand.
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
-  for (c, callee) in (← get).unfolds do unfoldAccess w s c callee
+  for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
@@ -5609,7 +6130,24 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
-    | .error reason => unsupported s!"generic call requirements use unrepresented metadata ({reason})"
+    | .error reason =>
+      -- A logical member whose only requirement is its receiver trait
+      -- can use the same implementation evidence as a header. The full
+      -- query can be unavailable for unrelated members of that trait.
+      let direct ← do
+        let some key := callee.traitOwner | pure false
+        let #[receiver] := actual | pure false
+        let #[goal] := callee.bounds | pure false
+        if !callee.logic || callee.generics.size != 1 || callee.generics[0]!.copyClass ||
+            !callee.equalities.isEmpty || goal.key != key || goal.receiver != .param 0 ||
+            !goal.arguments.isEmpty || (w.files[callee.file]!.src.child callee.node "WhereClause").isSome then
+          pure false
+        else
+          let declared ← bounds
+          let assumed := Founded.assume w tb s declared.toList #[]
+          pure (Founded.holdsWith (Queries.instanceClasses w (← scope) declared)
+            w tb s assumed {goal with receiver} 257)
+      unless direct do unsupported s!"generic call requirements use unrepresented metadata ({reason})"
     -- what the callee's bounds fix, `T: Tr<N = U>`, holds here
     for e in callee.equalities do
       let p ← resolvedType (e.projection.subst actual)
@@ -5697,6 +6235,17 @@ partial def impliedWhereBounds : B Unit := do
       else implied := implied.push app
   modify fun st => { st with implied }
 
+/-- The first place of a result that has both places and values: a result is
+one or the other, or a tuple all of one of them (`fn.accessor.one`). -/
+def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
+  let result ← f.child decl "Ret"
+  let parts ← match f.child result "NamedRet" with
+    | some named => some (((f.nodes named).filter (f.kind · == "Param")).filterMap fun p =>
+        (f.nodes p).find? (isType <| f.kind ·))
+    | none => (f.child result "TupleType").map f.nodes
+  if parts.all (f.kind · == "RefType") then none
+  parts.find? (f.kind · == "RefType")
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -5711,6 +6260,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
+  if let some place := mixedResult f s.node then
+    return .ok { errors := #[("P0211", f.line place)] }
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
@@ -5737,6 +6288,12 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let (mode, ty) := modeTy w sc written
         let l : Local := { ty, mode, mutable := mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
+    -- Resolution restricts named output proofs to later guarantees.
+    if let some gives := f.child s.node "Gives" then
+      for item in f.nodes gives do
+        if f.kind item != "ContractItem" || (proofAnnotation f item).isNone then continue
+        let some name := f.child item "Ident" | continue
+        modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
       let l : Local := { ty := (s.writtenReceiver <|> s.owner).getD .unknown, mode := m, mutable := m == .mut, origin := .exempt }
       modify fun st => { st with locals := st.locals.insert tok l }
@@ -5744,17 +6301,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
-        let written (p : Nat) := (f.nodes p).find? (fun c => isType (f.kind c))
-        let logicalPart (p : Nat) := (written p).any (memberResult w s.file s.node ·)
-        let results := (f.nodes named).filter (f.kind · == "Param")
-        -- a logical result is a value of its written type, and no part of
-        -- the function's result type (`fn.result.logical`)
-        for p in results.filter logicalPart do
-          let some name := f.child p "Ident" | continue
-          let some t := written p | continue
-          let ty := (modeTy w sc t).2
-          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
-        let names := (results.filter (!logicalPart ·)).map (f.child · "Ident")
+        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]
@@ -5769,9 +6316,9 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         bindComponents part
       for p in props do proposition p
     -- `#[decreases(e)]` (`logic.fn.total`): logical code over the
-    -- parameters, a `Nat` or an `Int`, on a logic function; the one
-    -- attribute holding a node
-    let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a => (f.nodes a)[0]?
+    -- parameters, a `Nat` or an `Int`, on a logic function
+    let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a =>
+      (f.nodes a).find? (f.kind · != "Decidable")
     if let some m := measure then
       if !s.logic then report "P0213" m
       else
@@ -5904,7 +6451,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0293", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0293", "P0327", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6114,7 +6661,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let head := i.application.receiver :: i.application.arguments.toList
     -- A structural comparison is implemented on the nominal model.
     -- The carrier and every trait argument still have to be projection-free.
-    let relation := ["logic.partial_equiv", "logic.equiv"].any fun key =>
+    let relation := ownModelTraits.any fun key =>
       w.lang.get? key == some i.application.key
     let receiver := i.application.receiver
     let carrier := if relation then (structuralSource w receiver).getD receiver else receiver
@@ -6122,7 +6669,13 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
       out := out.push (i.file, "P0236", i.node); continue
     let headParams := params gs head
     for b in tb.bounds[ix]! do
-      let goal := b.receiver :: b.arguments.toList
+      -- A bound on `ModelOf<P>`, for the structural model of S<P..>, is on a
+      -- part of that model as `P: Tr` is on a part of S<P..>.
+      let bounded := match b.receiver with
+        | .assoc key _ [.param p] =>
+          if relation && w.lang.get? "model" == some key then .param p else b.receiver
+        | t => t
+      let goal := bounded :: b.arguments.toList
       if goal.any namesAssociated || (params gs goal).any (!headParams.contains ·) || !below gs goal head then
         out := out.push (i.file, "P0236", i.node)
     -- a binding `N = U` of a bound names no associated type, and only
@@ -6175,182 +6728,6 @@ def acyclic (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run d
     out := out.push (fi, "P0247", (w.files[fi]!.src.child decl "Ident").getD decl)
   return out
 
-/-! ### The laws of a model relation, by its form
-
-One check for every relation, written or derived. Equality pulled back
-along the same projection on each operand is reflexive; intersections keep
-every law; a component compared with its own `==` keeps symmetry and
-transitivity, and is reflexive when the component's relation is an
-equivalence. The derived `match` on both operands, `match a { V(x..) =>
-match b { V(y..) => body, _ => false }, .. }`, compares payloads. -/
-
-/-- A component compared with its own `==`: a field by name, or a
-variant's payload by position. -/
-inductive LawPart where
-  | field (name : String)
-  | payload (variant : String) (index : Nat)
-  deriving BEq, Inhabited
-
-/-- `true` for reflexive (with the parts that must be), `false` for only
-symmetric and transitive. -/
-structure LawShape where
-  reflexive : Bool
-  parts : List LawPart
-
-def LawShape.and (a b : LawShape) : LawShape :=
-  {reflexive := a.reflexive && b.reflexive,
-   parts := b.parts.foldl (fun ps p => if ps.contains p then ps else ps ++ [p]) a.parts}
-
-structure LawSides where
-  a : String
-  b : String
-  /-- inside an arm of the match on both: the variant and the names bound
-  to its payloads on each side -/
-  payload : Option (String × Array String × Array String) := none
-
-/-- A variant pattern binding every payload to a distinct plain name: its
-path as written, its variant's name and the names. -/
-def variantPattern (f : SFile) (pat : Nat) : Option (String × String × Array String) := do
-  guard (f.kind pat == "TupleStructPat" || f.kind pat == "PathPat")
-  let cs := f.children pat
-  let path := cs.toList.takeWhile (f.kind · != "LParen")
-  let last ← path.getLast?
-  guard (f.kind last == "Ident")
-  let mut names : Array String := #[]
-  for c in cs.toList.drop path.length do
-    match f.kind c with
-    | "IdentPat" =>
-      guard ((f.children c).size == 1)
-      let n := f.text c
-      guard (!names.contains n)
-      names := names.push n
-    | "LParen" | "RParen" | "Comma" => pure ()
-    | _ => none
-  let written := String.intercalate "" (path.map f.text)
-  return (written, f.text last, names)
-
-partial def lawShape (f : SFile) (sides : LawSides) (e : Nat) : Option LawShape := do
-  let just (r : Bool) : LawShape := {reflexive := r, parts := []}
-  match f.kind e with
-  | "Lit" =>
-    if f.text e == "true" then return just true
-    if f.text e == "false" then return just false
-    none
-  | "MatchExpr" => lawMatch f sides e
-  | "BinExpr" =>
-    let #[l, r] := f.nodes e | none
-    let amps := (f.children e).filter (f.kind · == "Amp")
-    if amps.size == 2 then return (← lawShape f sides l).and (← lawShape f sides r)
-    let same := f.has e "EqEqEq"
-    guard (same || f.has e "EqEq")
-    if f.kind l == "Lit" && f.kind r == "Lit" then
-      return just (same && f.text l == f.text r)
-    let pair (x y a b : String) := (x == a && y == b) || (x == b && y == a)
-    let compared (p : LawPart) : LawShape := {reflexive := true, parts := if same then [] else [p]}
-    if same && pair (f.text l) (f.text r) sides.a sides.b then return just true
-    if f.kind l == "FieldExpr" && f.kind r == "FieldExpr" then
-      let key (n : Nat) : Option String :=
-        ((f.children n).filter fun c => f.kind c == "Ident" || f.kind c == "Int").back?.map f.text
-      let lb ← f.child l "PathExpr"
-      let rb ← f.child r "PathExpr"
-      let field ← key l
-      guard (pair (f.text lb) (f.text rb) sides.a sides.b && some field == key r)
-      return compared (.field field)
-    let some (variant, xs, ys) := sides.payload | none
-    guard (f.kind l == "PathExpr" && f.kind r == "PathExpr")
-    let (x, y) := (f.text l, f.text r)
-    let i ← xs.findIdx? (fun n => n == x || n == y)
-    guard (pair x y xs[i]! (← ys[i]?))
-    return compared (.payload variant i)
-  | _ => none
-where
-  lawMatch (f : SFile) (sides : LawSides) (e : Nat) : Option LawShape := do
-    let scrutinee (m : Nat) : Option Nat := (f.nodes m).find? (f.kind · != "MatchArm")
-    let arms (m : Nat) : Option (Array (Nat × Nat)) :=
-      ((f.nodes m).filter (f.kind · == "MatchArm")).mapM fun arm =>
-        match f.nodes arm with
-        | #[pat, body] => some (pat, body)
-        | _ => none
-    guard (sides.payload.isNone && (scrutinee e).map f.text == some sides.a)
-    let mut shape : LawShape := {reflexive := true, parts := []}
-    for (pat, body) in ← arms e do
-      let (path, variant, xs) ← variantPattern f pat
-      guard (f.kind body == "MatchExpr" && (scrutinee body).map f.text == some sides.b)
-      let inner ← arms body
-      let (samePat, sameBody) ← inner[0]?
-      let (innerPath, _, ys) ← variantPattern f samePat
-      guard (innerPath == path && ys.size == xs.size)
-      guard (!(xs ++ ys).any (fun n => n == sides.a || n == sides.b))
-      guard (!ys.any xs.contains)
-      match inner.toList.drop 1 with
-      | [] => pure ()
-      | [(wild, other)] => guard (f.kind wild == "WildPat" && f.text other == "false")
-      | _ => none
-      shape := shape.and (← lawShape f {sides with payload := some (variant, xs, ys)} sameBody)
-    return shape
-
-/-- The shape of an implementation's relation: its first method's body,
-one expression over its two parameters. -/
-def relationShape (w : World) (i : TraitInstance) : Option LawShape := do
-  let f := w.files[i.file]!.src
-  let items ← f.child i.node "ItemList"
-  let m ← (f.nodes items).find? (f.kind · == "FnItem")
-  let ps ← f.child m "Params"
-  let names := ((f.nodes ps).filter (f.kind · == "Param")).filterMap fun p => (f.child p "Ident").map f.text
-  let #[a, b] := names | none
-  let block ← f.child m "Block"
-  let #[stmt] := f.nodes block | none
-  guard (f.kind stmt == "ExprStmt")
-  let e ← (f.nodes stmt)[0]?
-  lawShape f {a, b} e
-
-/-- Whether an implementation has a method. -/
-def hasMethod (w : World) (i : TraitInstance) : Bool :=
-  let f := w.files[i.file]!.src
-  match f.child i.node "ItemList" with
-  | some items => (f.nodes items).any (f.kind · == "FnItem")
-  | none => false
-
-/-- The laws of a `PartialEquiv` implementation, and the reflexivity an
-`Equiv` implementation adds (`P0225`), outside the standard library. -/
-def relationLaws (w : World) (tb : Tables) (ix : Nat) (s : FnSig)
-    (assumed : Array TraitApplication) : Bool := Id.run do
-  let i := w.instances[ix]!
-  if w.files[i.file]!.standard then return true
-  let some partialKey := w.lang.get? "logic.partial_equiv" | return true
-  if i.application.key == partialKey then
-    return !hasMethod w i || (relationShape w i).isSome
-  if w.lang.get? "logic.equiv" != some i.application.key then return true
-  let goal : TraitApplication := {key := partialKey, receiver := i.application.receiver}
-  -- the implementation that gives the relation; a bound gives no form
-  let found := (tb.byTrait.getD partialKey #[]).find? fun jx =>
-    let j := w.instances[jx]!
-    j.application.arguments.isEmpty &&
-    (matchTy j.application.receiver i.application.receiver
-      (Array.replicate j.generics.size none)).isSome
-  let some jx := found | return !holds w tb s assumed goal 257
-  let some shape := relationShape w w.instances[jx]! | return false
-  if !shape.reflexive then return false
-  if shape.parts.isEmpty then return true
-  let (carrier, projected) := match i.application.receiver with
-    | .assoc key _ [x] => if w.lang.get? "model" == some key then (x, true) else (i.application.receiver, false)
-    | r => (r, false)
-  let .adt k args := carrier | return false
-  let some adt := w.adts[k]? | return true
-  let some equivKey := w.lang.get? "logic.equiv" | return true
-  let modelKey := w.lang.get? "model"
-  for p in shape.parts do
-    let ty? : Option Ty := match p with
-      | .field name => (adt.fields.find? (fun (fd : Field) => fd.name == name)).map (fun (fd : Field) => fd.ty)
-      | .payload v n => (adt.variants.find? (fun (vr : String × List Ty) => vr.1 == v)).bind fun vr => vr.2[n]?
-    let some ty := ty? | return false
-    let mut r := ty.subst args.toArray
-    if projected then
-      if let some mk := modelKey then
-        if let some member := modelMember w mk then r := .assoc mk member [r]
-    if !holds w tb s assumed {key := equivKey, receiver := r} 257 then return false
-  return true
-
 /-- Each requirement of an implementation's trait met where the
 implementation is declared, by its own bounds or by implementations
 (`P0225`), as (file, code, node). -/
@@ -6359,10 +6736,6 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
   for ix in [:w.instances.size] do
     let i := w.instances[ix]!
     let required := tb.traits.getD i.application.key #[]
-    if !relationLaws w tb ix {(default : FnSig) with file := i.file, node := i.node + 1}
-        (assume w tb {(default : FnSig) with file := i.file, node := i.node + 1}
-          tb.bounds[ix]!.toList.reverse #[]) then
-      out := out.push (i.file, "P0225", i.node)
     let some (_, tdecl, tsc) := traitScope w i.application.key | continue
     let fixes := traitDeclEqualities w tsc tdecl
     if required.isEmpty && fixes.isEmpty then continue
@@ -6637,6 +7010,187 @@ def check (w : World) : Array (Nat × String × Nat) := Id.run do
   return found
 
 end Finite
+
+/-! ## Types that grow (`gen.recursion`)
+
+A struct, enum or union never leads back to itself at ever larger types.
+Every parameter of a declaration, and of an implementation that defines an
+associated type, is a node. A use of a type in a field, or in such a
+definition, gives an edge from each parameter that an argument mentions to
+the parameter it is given for; the edge grows when the argument is more
+than the parameter or a part of it. A declared type is wrong when one of
+its parameters is on a cycle with an edge that grows. -/
+namespace Growth
+open Proverb.GenericHead (Pattern rename solveObserved)
+
+/-- What a type is asked of: a declaration, or an associated type. -/
+structure Use where
+  operation : String
+  arguments : List Ty
+  deriving Inhabited
+
+structure Node where
+  operation : String
+  /-- the declaration, unless an implementation's definition -/
+  adt : Option Adt
+  generics : Array Generic
+  /-- what the node answers for, in its own parameters -/
+  head : List Ty
+  uses : List Use
+  deriving Inhabited
+
+/-- The declared and associated types that values of a type are made of or
+point to. A logical type has no values at run time. -/
+partial def usesOf (w : World) : Ty → List Use
+  | .adt k ts =>
+    match w.adts[k]? with
+    | some a =>
+      if hasClass w a.file a.node "Logical" then []
+      else ts.flatMap (usesOf w) ++ [⟨"adt " ++ k, ts⟩]
+    | none => []
+  | .assoc key m ts => ts.flatMap (usesOf w) ++ [⟨"assoc " ++ key ++ "|" ++ m, ts⟩]
+  | .tuple ts => ts.flatMap (usesOf w)
+  | .array e _ | .slice e | .ptr e | .lent e _ => usesOf w e
+  | .fnPtr ps r _ => (ps ++ [r]).flatMap (usesOf w)
+  | .any binders body => (binders ++ [body]).flatMap (usesOf w)
+  | .hidden entries _ => entries.flatMap (usesOf w)
+  | .equal _ value => usesOf w value
+  | _ => []
+
+/-- The next variable that stands for no parameter, and whether an
+associated type was met: its value is not known here. -/
+abbrev PatternM := StateM (Nat × Bool)
+
+def unconstrained : PatternM Pattern :=
+  modifyGet fun (n, unknown) => (.variable n, (n + 1, unknown))
+
+mutual
+partial def pattern (w : World) : Ty → PatternM Pattern
+  | .param i => return .variable i
+  | .assoc .. => do modify fun (n, _) => (n, true); unconstrained
+  | .adt k ts => return .node ("adt " ++ k) (← arguments w k ts)
+  | .tuple ts => return .node "tuple" (← ts.mapM (pattern w))
+  | .array e n => return .node "array" [← pattern w e, ← match n with
+      | some (.lit n) => pure (.node (toString n) [])
+      -- any length the declaration is used at
+      | some (.param i) => pure (.variable i)
+      | none => unconstrained]
+  | .slice e => return .node "slice" [← pattern w e]
+  | .ptr e => return .node "Ptr" [← pattern w e]
+  | .snap e => return .node "Snap" [← pattern w e]
+  | .lent e m => return .node s!"lent:{m}" [← pattern w e]
+  | .fnPtr ps r ext => return .node s!"fn:{ext}" (← (ps ++ [r]).mapM (pattern w))
+  | .any binders body => return .node "any" (← (binders ++ [body]).mapM (pattern w))
+  | .hidden entries flags => return .node s!"hidden:{flags}" (← entries.mapM (pattern w))
+  | .hiddenValue t => return .node "hidden value" [← pattern w t]
+  | .trait key ts => return .node ("trait " ++ key) (← ts.mapM (pattern w))
+  | .equal _ value => return .node "equal" [← pattern w value]
+  | .bound d i => return .node s!"bound:{d}:{i}" []
+  | .int n => return .node n []
+  | .float n => return .node s!"f{n}" []
+  | .bool => return .node "bool" []
+  | .char => return .node "char" []
+  | .str => return .node "str" []
+  | .never => return .node "!" []
+  | _ => return .node "logical" []
+
+/-- A declared type's arguments. A logical one is no part of its layout. -/
+partial def arguments (w : World) (key : String) (ts : List Ty) : PatternM (List Pattern) :=
+  let generics := (w.adts[key]?.map (·.generics)).getD #[]
+  ts.zipIdx.mapM fun (t, i) =>
+    if (generics[i]?).any (·.kind == .logical) then return .node "index" [] else pattern w t
+end
+
+def nodesOf (w : World) : List Node :=
+  let declared := (Finite.adtsOf w).map fun a => {
+    operation := "adt " ++ a.key, adt := some a, generics := a.generics
+    head := (List.range a.generics.size).map .param
+    uses := (Finite.partsOf a).flatMap (usesOf w) }
+  let defined := w.instances.toList.flatMap fun i => Id.run do
+    let key := i.application.key
+    let some (fi, decl, sc) := Founded.traitScope w key | return []
+    let f := w.files[fi]!.src
+    let head := i.application.receiver :: i.application.arguments.toList
+    let mut out := []
+    for d in ((f.child decl "ItemList").map f.nodes).getD #[] do
+      if f.kind d != "TypeItem" then continue
+      let some name := (f.child d "Ident").map f.text | continue
+      let default := (f.nodes d).find? fun c => isType (f.kind c)
+      let value := (implAssociatedValue w i name).orElse fun _ =>
+        default.map fun v => (readTy w sc v).subst head.toArray
+      if let some v := value then
+        out := out ++ [{ operation := "assoc " ++ key ++ "|" ++ name, adt := none
+                         generics := i.generics, head, uses := usesOf w v }]
+    return out
+  declared ++ defined
+
+/-- A flow from a parameter of one node to one of another, both by node and
+position, and whether it grows. -/
+structure Flow where
+  source : Nat × Nat
+  target : Nat × Nat
+  grows : Bool
+
+partial def variables : Pattern → List Nat
+  | .variable n => [n]
+  | .node _ ps => ps.flatMap variables
+
+partial def contains (part whole : Pattern) : Bool :=
+  part == whole || match whole with
+  | .variable _ => false
+  | .node _ ps => ps.any (contains part)
+
+def flows (w : World) (from_ to : Nat × Node) (u : Use) : List Flow := Id.run do
+  let (i, a) := from_
+  let (j, b) := to
+  if u.arguments.length != b.head.length then return []
+  let given := match b.adt with
+    | some d => arguments w d.key u.arguments
+    | none => u.arguments.mapM (pattern w)
+  let (actual, _, unknownActual) := given.run (a.generics.size, false)
+  let (formal, _, unknownFormal) := (b.head.mapM (pattern w)).run (b.generics.size, false)
+  let caller := (List.range a.generics.size).map fun n => rename 0 (.variable n)
+  let callee := (List.range b.generics.size).map fun n => rename 1 (.variable n)
+  let some observed := solveObserved ((actual.map (rename 0)).zip (formal.map (rename 1))) (caller ++ callee)
+    | return []
+  let caller := (observed.take a.generics.size).zipIdx
+  let callee := (observed.drop a.generics.size).zipIdx
+  return caller.flatMap fun (x, m) => callee.filterMap fun (y, n) =>
+    let edge (grows : Bool) : Option Flow := some ⟨(i, m), (j, n), grows⟩
+    if unknownActual || unknownFormal then edge true
+    else if contains y x then edge false
+    else if (variables x).any (variables y).contains then edge true
+    else none
+
+/-- `P0237`, as (file, code, node), for each struct, enum or union with a
+parameter on a cycle that grows. -/
+def check (w : World) : Array (Nat × String × Nat) := Id.run do
+  let nodes := (nodesOf w).zipIdx.map fun (n, i) => (i, n)
+  let answers : Std.HashMap String (List (Nat × Node)) :=
+    nodes.foldl (fun m (i, n) => m.insert n.operation (m.getD n.operation [] ++ [(i, n)])) {}
+  let all := nodes.flatMap fun a => a.2.uses.flatMap fun u =>
+    (answers.getD u.operation []).flatMap fun b => flows w a b u
+  let growing := all.filter (·.grows)
+  let next : Std.HashMap (Nat × Nat) (List (Nat × Nat)) :=
+    all.foldl (fun m e => m.insert e.source (e.target :: m.getD e.source [])) {}
+  let reach (start : Nat × Nat) : Std.HashSet (Nat × Nat) := Id.run do
+    let mut seen : Std.HashSet (Nat × Nat) := ({} : Std.HashSet (Nat × Nat)).insert start
+    let mut todo := [start]
+    while !todo.isEmpty do
+      let fresh := ((todo.flatMap (next.getD · [])).filter (!seen.contains ·)).eraseDups
+      seen := fresh.foldl (·.insert ·) seen
+      todo := fresh
+    return seen
+  let after := growing.map fun e => (e, reach e.target)
+  let mut found := #[]
+  for (i, n) in nodes do
+    let some a := n.adt | continue
+    let bad := (List.range a.generics.size).any fun m =>
+      after.any fun (e, seen) => seen.contains (i, m) && (reach (i, m)).contains e.source
+    if bad then found := found.push (a.file, "P0237", (w.files[a.file]!.src.child a.node "Ident").getD a.node)
+  return found
+
+end Growth
 
 /-- Whether a type holds something not understood here. -/
 partial def unclearTy : Ty → Bool
@@ -7031,7 +7585,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}

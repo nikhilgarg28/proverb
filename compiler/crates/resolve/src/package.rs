@@ -177,9 +177,20 @@ pub struct Item {
     /// the variants of an enum or union, or the constructors of a
     /// proposition, with where each is written
     pub variants: Vec<(String, Span)>,
+    /// The variant that stands for forms with no name of their own (language
+    /// item `proof.term.unlisted`): only its module may name it.
+    pub unlisted: Option<u32>,
     /// A tuple struct (`types.struct.tuple`): its name is also its
     /// constructor, a value (`mod.names.struct`).
     pub constructor: bool,
+}
+
+impl Item {
+    /// The variant `name`, for a path written in the module `from`.
+    pub fn variant(&self, name: &str, from: ModuleId) -> Option<u32> {
+        let i = self.variants.iter().position(|(v, _)| v == name)? as u32;
+        (self.unlisted != Some(i) || self.module == from).then_some(i)
+    }
 }
 
 #[derive(Clone)]
@@ -382,7 +393,7 @@ pub struct World {
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
-    pub lang: HashMap<String, ItemId>,
+    pub lang: FastMap<String, ItemId>,
     /// The blocks of modules with a spec (`mod.spec`, RFC 0051), by the
     /// file that holds each block's items.
     pub spec_blocks: HashMap<FileId, SpecBlockAt>,
@@ -743,8 +754,8 @@ impl World {
     }
 
     /// The declarations of `std` marked as language items, by name.
-    fn find_lang_items(&self) -> HashMap<String, ItemId> {
-        let mut lang = HashMap::new();
+    fn find_lang_items(&self) -> FastMap<String, ItemId> {
+        let mut lang = FastMap::default();
         for (i, item) in self.items.iter().enumerate() {
             if !self.in_std(item.module) {
                 continue;
@@ -763,11 +774,18 @@ impl World {
         self.lang.get(name).copied()
     }
 
-    /// The logical comparison trait identified by a standard library declaration.
+    /// The logical comparison trait identified by a standard library
+    /// declaration: one that a type can implement for its own model.
     pub fn model_relation(&self, id: ItemId) -> Option<&'static str> {
-        ["logic.partial_equiv", "logic.equiv"]
-            .into_iter()
-            .find(|name| self.is_lang(id, name))
+        [
+            "logic.partial_equiv",
+            "logic.equiv",
+            "logic.exact_equiv",
+            "logic.decidable_eq",
+            "logic.total_order",
+        ]
+        .into_iter()
+        .find(|name| self.is_lang(id, name))
     }
 
     pub fn is_model_relation(&self, id: ItemId) -> bool {
@@ -979,7 +997,9 @@ impl World {
                     continue;
                 }
             }
-            let variants = n
+            let mut unlisted = None;
+            let mut variants = Vec::new();
+            for v in n
                 .children()
                 .flat_map(|c| match c.kind() {
                     Kind::VariantList => c.children().collect::<Vec<_>>(),
@@ -987,9 +1007,15 @@ impl World {
                     _ => Vec::new(),
                 })
                 .filter(|v| matches!(v.kind(), Kind::Variant | Kind::PropCtor))
-                .filter_map(|v| v.child(Kind::Ident))
-                .map(|v| (v.text(&file.text).to_string(), v.span()))
-                .collect();
+            {
+                let Some(name) = v.child(Kind::Ident) else {
+                    continue;
+                };
+                if v.child(Kind::Attr).is_some() && unlisted_variant(v, &file.text) {
+                    unlisted = Some(variants.len() as u32);
+                }
+                variants.push((name.text(&file.text).to_string(), name.span()));
+            }
             let item = Item {
                 name: name.text(&file.text).to_string(),
                 kind,
@@ -999,6 +1025,7 @@ impl World {
                 node,
                 name_span: name.span(),
                 variants,
+                unlisted,
                 constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
             };
             let item_id = ItemId(self.items.len() as u32);
@@ -1322,6 +1349,12 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
             && toks[2].text(text) == "Erase"
             && toks[3].kind() == K::RParen
     })
+}
+
+/// Whether an enum's variant stands for the forms with no name of their own,
+/// which a `match` covers only by `_` or a binding (`logic.strategy.term`).
+pub fn unlisted_variant(variant: proverb_syntax::Node<'_>, text: &str) -> bool {
+    lang_attr(variant, text).as_deref() == Some("proof.term.unlisted")
 }
 
 pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {

@@ -1,0 +1,51 @@
+//~ exit 42
+// Implementations of `Scope` over type and logical parameters, and generic
+// functions that enter any scope or a tuple of them (`gen.scope.tuple`).
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+
+trait Weight { fn weight(&self) -> u32; }
+impl Weight for u8 { fn weight(&self) -> u32 { 3u32 } }
+
+struct Boxed<T> { v: u32, item: T }
+
+impl<T: Weight> Scope for Boxed<T> {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: ()) {}
+}
+
+struct Sized<n: Nat> { v: u32 }
+
+impl<n: Nat> ScopeMut for Sized<n> {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.v)) {
+        let x = self.v;
+        self.v = x.wrapping_add(1u32);
+        ((), x)
+    }
+    fn exit<k: ()>(&mut self) needs(_h: ()) {}
+}
+
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn boxed<T: Weight>(b: &Boxed<T>) -> u32 { using b as x { x.wrapping_add(b.item.weight()) } }
+fn both<A: Scope, B: Scope>(t: &(A, B)) -> u32 { within(&t, 7u32) }
+fn beside<S: Scope, T: Weight>(t: &(S, Boxed<T>)) -> (r: u32) gives(@(r === t.1.v)) {
+    using t as (_x, y) { y }
+}
+
+fn main() -> u32 {
+    let t = (Boxed { v: 1u32, item: 0u8 }, Boxed { v: 6u32, item: 0u8 });
+    let mut s: Sized<4> = Sized { v: 0u32 };
+    let a = within(&t.0, 2u32).wrapping_add(boxed(&t.1));       // 2 + 9
+    let b = both(&t).wrapping_add(beside(&t));                  // 7 + 6
+    let c = within_mut(&mut s, 8u32).wrapping_add(within_mut(&mut s, 8u32)); // 16
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(s.v)         // and 2 entries
+}

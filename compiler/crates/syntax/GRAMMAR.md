@@ -243,7 +243,7 @@ parentheses:
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
 | `held!` | one value |
-| `decide!` | one proposition |
+| `decide!`, `classical!` | one proposition |
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
@@ -435,6 +435,7 @@ prop Ready(x: u32) {
     }
 }
 
+#[decidable(prove!(valid(x) <==> x > 0))]
 logic fn valid(x: u32) -> Prop {
     x > 0
 }
@@ -530,12 +531,14 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
+    prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);
+    classical!(false);
     assert!(a);
     assert_eq!(x, y);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));

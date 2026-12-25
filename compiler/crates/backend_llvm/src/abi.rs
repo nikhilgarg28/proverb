@@ -17,6 +17,8 @@ pub(crate) enum Pass {
     Void,
     Scalar(String),
     Pointer,
+    /// A borrowed slice: the address of its elements, then its length.
+    Slice,
     Chunks(usize),
     Stack(u32),
 }
@@ -68,12 +70,18 @@ impl Abi {
         } else {
             Pass::Pointer
         };
+        let borrowed_slice = |mode, t: TypeId| {
+            !foreign && mode != Mode::Value && matches!(p.types[t.0], Type::Slice(_))
+        };
         let mut gprs = usize::from(matches!(result, Pass::Pointer));
         let args: Vec<Pass> = params
             .iter()
             .map(|&(mode, t)| {
                 if p.zero_sized(t) {
                     return Pass::Void;
+                }
+                if borrowed_slice(mode, t) {
+                    return Pass::Slice;
                 }
                 if mode != Mode::Value || scalar(p, t).is_some() {
                     gprs = (gprs + 1).min(6);
@@ -98,17 +106,26 @@ impl Abi {
             .collect();
         // Core keeps a borrowed place exclusive for the whole call: nothing
         // else reaches it while `&mut` holds it, and nothing writes to it
-        // while `&` does (`values.exclusive`, `core.check.call`).
+        // while `&` does (`values.exclusive`, `core.check.call`). A slice's
+        // place is its elements: LLVM learns that they do not overlap those of
+        // another argument only from a parameter that is their address. A value
+        // comes back to a `&mut` place whether or not the body writes one
+        // (`values.modes.meaning`), so LLVM may write there where the body
+        // doesn't. A slice's size isn't known here.
         let arg_ext = params
             .iter()
             .map(|&(mode, t)| match mode {
                 Mode::Value => extension(t).to_string(),
                 _ if foreign => String::new(),
+                Mode::Shared if borrowed_slice(mode, t) => "noalias readonly".into(),
+                Mode::Mutable if borrowed_slice(mode, t) => "noalias".into(),
                 Mode::Shared => {
                     let size = layouts[t.0].size;
                     format!("noalias readonly dereferenceable({size})")
                 }
-                Mode::Mutable => format!("noalias dereferenceable({})", layouts[t.0].size),
+                Mode::Mutable => {
+                    format!("noalias writable dereferenceable({})", layouts[t.0].size)
+                }
             })
             .collect();
         Self {
@@ -167,6 +184,7 @@ impl Abi {
                 Pass::Void => (),
                 Pass::Scalar(s) => ps.push(format!("{s} {ext}").trim().into()),
                 Pass::Pointer => ps.push("ptr".into()),
+                Pass::Slice => ps.extend([format!("ptr {ext}"), "i32".into()]),
                 Pass::Chunks(n) => ps.extend((0..*n).map(|_| "i64".into())),
                 Pass::Stack(n) => ps.push(format!("ptr byval([{n} x i8]) align 8")),
             }

@@ -3,7 +3,7 @@
   "paths": [
     "struct_fields::Small"
   ],
-  "file": 26,
+  "file": 34,
   "module": "struct_fields",
   "node": 1,
   "tys": [
@@ -101,7 +101,7 @@
   "paths": [
     "struct_fields::Credits"
   ],
-  "file": 26,
+  "file": 34,
   "module": "struct_fields",
   "node": 31,
   "tys": [
@@ -136,7 +136,7 @@
     "struct_fields::Ticket",
     "struct_fields::Credits"
   ],
-  "file": 26,
+  "file": 34,
   "module": "struct_fields",
   "node": 56,
   "tys": [
@@ -255,7 +255,7 @@
   "paths": [
     "struct_fields::Flag"
   ],
-  "file": 26,
+  "file": 34,
   "module": "struct_fields",
   "node": 96,
   "tys": [

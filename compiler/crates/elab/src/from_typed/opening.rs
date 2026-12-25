@@ -52,21 +52,21 @@ pub(super) fn one_layer(
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(t: c::TmTree) -> c::TmTree {
-    let mut t = t;
+fn beta_head(mut t: c::TmTree) -> c::TmTree {
+    // the arguments not taken yet, the first on top
+    let mut args = vec![];
     loop {
-        let c::TmTree::App { f, a } = &t else {
-            return t;
-        };
-        match beta_head((**f).clone()) {
-            c::TmTree::Lam { body, .. } => t = instantiate(&body, a),
-            f => {
-                return c::TmTree::App {
-                    f: Box::new(f),
-                    a: a.clone(),
-                };
+        t = match t {
+            c::TmTree::App { f, a } => {
+                args.push(*a);
+                *f
             }
-        }
+            c::TmTree::Lam { domain, body } => match args.pop() {
+                Some(a) => instantiate(&body, &a),
+                None => return c::TmTree::Lam { domain, body },
+            },
+            head => return apps(head, args.into_iter().rev()),
+        };
     }
 }
 
@@ -86,10 +86,14 @@ pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
 }
 
 /// The logical struct or enum (or model) whose inductive type is `name`.
-fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
+pub(super) fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
+    // most are named by their path, a model by its type's
+    let path = name.strip_suffix(".model").unwrap_or(name);
     env.logical_adts
-        .values()
-        .chain(env.models.values())
+        .get(path)
+        .into_iter()
+        .chain(env.models.get(path))
+        .chain(env.logical_adts.values())
         .find(|a| a.name == name)
 }
 
@@ -220,10 +224,22 @@ fn matches(
                 && matches(b, y, arity, e, found)
                 && matches(c, z, arity, e + 1, found)
         }
+        // what an `if` in the body knows in each branch
+        (c::TmTree::IsBool { t: a, value: v }, c::TmTree::IsBool { t: b, value: w }) => {
+            v == w && matches(a, b, arity, e, found)
+        }
         (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
         _ => p == t && unshift(p, e + arity).as_ref() == Some(p),
     }
+}
+
+/// What the recursive calls of a layer call, for [`recursive_equation`]:
+/// a call of the function in one of the arguments is not one of them.
+const RECURSION: &str = "$recursion";
+
+pub(super) fn recursion() -> c::TmTree {
+    c::tree::var(RECURSION)
 }
 
 /// The kernel equation for a structural definition relates the whole
@@ -231,19 +247,23 @@ fn matches(
 /// holds by reduction. Transport that proof back to P(f) so recursive
 /// calls in the exposed arm stay closed. This proof never enters search
 /// as a general equation about f.
+///
+/// `arm` calls [`recursion`] for g. The result is arm[f] and the proof.
 pub(super) fn recursive_equation(
     def: &super::LogicDef,
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
     result: c::TmTree,
-    body: &c::TmTree,
-) -> Option<c::TmTree> {
+    arm: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
     use c::tree::{app, c, eq, lam, pi};
-    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
-    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let equal = eq(result.clone(), apps(recursion(), args.clone()), arm.clone());
+    let at_g = super::trees::abstract_term(&shift(&equal, 2), &recursion(), 1)?;
+    let at_f = [(RECURSION.to_string(), f.clone())];
+    let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
         def.ty.clone(),
@@ -262,12 +282,15 @@ pub(super) fn recursive_equation(
             f.clone(),
             motive,
             identity,
-            def.value.clone(),
+            (*def.value).clone(),
             equation,
         ],
     );
-    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
-    Some(app(back, refl))
+    let refl = apps(
+        c("Eq.refl", &[1]),
+        [result, apps((*def.value).clone(), args)],
+    );
+    Some((arm.subst(&at_f), app(back, refl)))
 }
 
 /// Evidence for a single explicit instance of a definition equation.
@@ -352,7 +375,7 @@ impl Opening {
     /// contain the body outside a binder of its own.
     fn within(&self, goal: &c::TmTree) -> Option<Opening> {
         use super::holes::shift;
-        use super::search::abstract_term;
+        use super::trees::abstract_term;
         use c::TmTree::{Bound, Sort};
         use c::tree::{c, eq, lam};
         if same_site(goal, &self.body) {

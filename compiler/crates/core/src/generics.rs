@@ -1,4 +1,3 @@
-//! Termination of generic instantiation in chapter 13 programs.
+//! What instances of its generic functions a chapter 13 program needs.
 
-pub mod chapter13;
-mod flow;
+pub mod instances;

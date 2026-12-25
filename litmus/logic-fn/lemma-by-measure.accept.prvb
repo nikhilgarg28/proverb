@@ -2,6 +2,8 @@
 //~ spec: logic.fn.total, logic.fn.lemma
 
 // under its own name, and then as the reader writes it
+use std::proof::Goal;
+
 #[decreases(m)]
 logic fn named(m: Nat) -> @(0 <= m) {
     if decide!(m === 0) {
@@ -33,10 +35,9 @@ logic fn times_next(k: Nat, n: Nat) -> @(k * (n + 1) === k * n + k) { _ }
 logic fn grow(k: Nat, q: Nat, n: Nat, m: Nat, next: @(m === n + 1), less: @(k <= q), before: @(k * n <= q * n))
     -> @(k * m <= q * m)
 {
-    rewrite m => n + 1 by next;
     let left = times_next(k, n);
     let right = times_next(q, n);
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // as the result, with proofs among the arguments

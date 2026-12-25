@@ -1,0 +1,68 @@
+// The `else` block of a loop is outside it, so a `break` or `continue` there
+// is of the loop around it (`ops.loop.gives`, RFC 0040).
+//~ exit 42
+fn breaks() -> u32 {
+    let mut n = 0u32;
+    loop {
+        n = n.wrapping_add(1);
+        if n > 5 { return 9; }
+        while n == 100 { } else { break; }
+    }
+    n
+}
+fn continues() -> u32 {
+    let mut last = 0u32;
+    for i in 0u32..5u32 {
+        for j in 0u32..3u32 {
+            if j == 7 { break; }
+        } else {
+            if i < 3 { continue; }
+            break;
+        }
+        last = 100;
+    } else { last = 50; }
+    last
+}
+fn breaks_with_a_value(k: u32) -> u32 {
+    let mut i = 0u32;
+    loop {
+        i = i.wrapping_add(1);
+        while i < k { i = i.wrapping_add(3); } else { break i; }
+    }
+}
+fn inner_loop_in_else(n: u32) -> u32 {
+    let mut c = 0u32;
+    while c < n {
+        c = c.wrapping_add(1);
+        while c == 100 { } else {
+            loop { c = c.wrapping_add(1); break; }
+            if c > 6 { break; }
+        }
+    }
+    c
+}
+// what the outer loop keeps is proved at the jump
+fn at_most(r: u32) -> u32 needs(@(r <= 10)) { r }
+fn kept(n: u32) -> u32 {
+    let mut r = 0u32;
+    let mut le: @(r <= 10) = _;
+    let mut i = 0u32;
+    while i < n {
+        i = i.wrapping_add(1);
+        while r > 10 { r = 3; le = _; } else {
+            r = 7;
+            le = _;
+            if i == 2 { break; }
+            continue;
+        }
+    }
+    at_most(r)
+}
+fn main() -> u32 {
+    let a = breaks();
+    let b = continues();
+    let c = breaks_with_a_value(5);
+    let d = inner_loop_in_else(20);
+    let e = kept(4);
+    if a == 1 && b == 0 && c == 7 && d == 8 && e == 7 { 42 } else { 1 }
+}

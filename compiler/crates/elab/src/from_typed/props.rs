@@ -23,7 +23,7 @@
 
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
-use super::search::{abstract_var, beta_head};
+use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;
@@ -104,32 +104,12 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
-                let (node, diagnostic) = match e {
-                    super::holes::Unfilled::Unproved { id, why, .. } => {
-                        let h = self.holes.iter().find(|h| h.id == id);
-                        (
-                            h.map_or(self.node, |h| h.node),
-                            Some(
-                                super::Unproved {
-                                    file: self.file,
-                                    callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                                    why,
-                                }
-                                .into(),
-                            ),
-                        )
-                    }
-                    super::holes::Unfilled::Form => (self.node, None),
-                };
-                super::Unsupported {
-                    node,
-                    construct: "a proof in this condition".into(),
-                    internal: false,
-                    file: Some(self.file),
-                    diagnostic,
-                }
+            let term = c::tree::id(st, ty);
+            let filled = super::holes::fill(k, st, term, &[]).map_err(|e| {
+                let form = "a condition whose proofs stand under this form";
+                super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;
+            *ty = c::tree::tree(st, filled);
         }
         filled.inductive()
     }
@@ -345,7 +325,7 @@ impl Types<'_> {
                 "a proposition whose type parameter is bound by a trait with logical members",
             );
         }
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let mut params = vec![];
         for (i, q) in p.params.iter().enumerate() {
             let ty = match self.d.ty(q.ty) {
@@ -374,7 +354,7 @@ impl Types<'_> {
         p: &t::PropDecl,
         mut head: PropInfo,
     ) -> R<(PropInfo, Vec<super::holes::Hole>)> {
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let params: Vec<_> = (0..p.params.len() as u32).map(t::LocalId).collect();
         let mut s = Scope::new(&[], &[], &names);
         s.holes = Some(vec![]);
@@ -832,14 +812,15 @@ impl<'a> Types<'a> {
     /// `t`, whose holes are another declaration's, with holes of its own
     /// where it stands: each is the same proposition, found again.
     fn with_own_holes(&self, node: t::NodeId, t: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
-        let mut own: Vec<(u32, c::TmTree)> = vec![];
+        let mut own: Vec<(u32, u32)> = vec![];
         for (id, _) in t.holes() {
             if !own.iter().any(|(x, _)| *x == id) {
-                let new = self.fresh_hole(node, s)?;
-                own.push((id, c::TmTree::Hole { id: new }));
+                let new = self.fresh_hole(node, "", s)?;
+                s.strategies.push((new, node));
+                own.push((id, new));
             }
         }
-        Ok(if own.is_empty() { t } else { t.fill(&own) })
+        Ok(if own.is_empty() { t } else { t.renumber(&own) })
     }
 
     /// Whether a `match` with these arms on `scrutinee` takes a proof
@@ -1561,7 +1542,7 @@ fn definition(name: String, ty: &c::TmTree, value: &c::TmTree) -> Option<Definit
     Some(Definition {
         name,
         r#type: t_::lower_closed(ty).ok()?,
-        value: t_::lower_closed(value).ok()?,
+        value: t_::lower_closed(value).ok()?.into(),
         opaque_body: false,
     })
 }

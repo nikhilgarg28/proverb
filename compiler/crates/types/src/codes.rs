@@ -44,6 +44,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// a `static` assigned or borrowed by `&mut` (`static.read`)
+pub const STATIC_WRITTEN: Code = Code(228);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -53,6 +55,9 @@ pub const UNTRUSTED_FOREIGN: Code = Code(231);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+/// `names!` outside the strategy after `by`, or with too many names
+/// (`logic.strategy.names`)
+pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
@@ -66,6 +71,9 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 /// (`types.logical.recursive`, RFC 0031)
 pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `gen.recursion`: a declared type that uses itself at ever larger types;
+/// elaboration reports the calls that do
+pub const GROWING_RECURSION: Code = Code(237);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
@@ -150,10 +158,12 @@ pub const ALL: &[Code] = &[
     NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    STATIC_WRITTEN,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    NAMES_PLACE,
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
@@ -164,6 +174,7 @@ pub const ALL: &[Code] = &[
     TRAIT_REQUIRES_ITSELF,
     RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
     SPEC_RESTATE,

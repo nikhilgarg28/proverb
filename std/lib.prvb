@@ -8,6 +8,12 @@ pub mod alloc;
 
 pub mod any;
 
+#[path = "ascii/api.prvb"]
+pub spec mod ascii;
+
+#[path = "ascii/body.prvb"]
+impl mod ascii;
+
 pub mod boxed;
 
 pub mod marker;
@@ -37,6 +43,12 @@ pub mod lifetime;
 
 pub mod mem;
 
+#[path = "num/api.prvb"]
+pub spec mod num;
+
+#[path = "num/body.prvb"]
+impl mod num;
+
 pub mod ops;
 
 pub mod range;
@@ -45,7 +57,15 @@ pub mod option;
 
 pub mod perm;
 
+pub mod proof;
+
 pub mod result;
+
+#[path = "array/array.prvb"]
+pub mod array;
+
+#[path = "slice/slice.prvb"]
+pub mod slice;
 
 pub mod test;
 

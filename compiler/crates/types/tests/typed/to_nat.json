@@ -4,7 +4,7 @@
     "to_nat::back",
     "std::logical::to_nat"
   ],
-  "file": 26,
+  "file": 34,
   "module": "to_nat",
   "node": 1,
   "tys": [
@@ -134,7 +134,7 @@
     "to_nat::literal",
     "std::logical::to_nat"
   ],
-  "file": 26,
+  "file": 34,
   "module": "to_nat",
   "node": 43,
   "tys": [
@@ -256,7 +256,7 @@
   "paths": [
     "to_nat::widen"
   ],
-  "file": 26,
+  "file": 34,
   "module": "to_nat",
   "node": 76,
   "tys": [
@@ -303,7 +303,7 @@
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "move",
+              "mode": "copy",
               "place": {
                 "node": 97,
                 "ty": 0,

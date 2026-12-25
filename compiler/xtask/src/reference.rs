@@ -518,7 +518,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Array(e, n) => format!(
             "[{}; {}]",
             ty_text(v, w, e),
-            n.map_or("_".to_string(), |n| n.to_string())
+            match n {
+                Some(proverb_types::ArrayLen::Lit(n)) => n.to_string(),
+                Some(proverb_types::ArrayLen::Param(p)) => format!("param {p}"),
+                None => "_".to_string(),
+            }
         ),
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
@@ -534,6 +538,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
         Kind::ScopeKey(using) => format!("scope key {using}"),
+        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, key)),
         Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
@@ -1035,7 +1040,7 @@ mod tests {
             .world
             .files
             .iter()
-            .find(|f| f.expansion.is_some())
+            .find(|f| f.expansion.is_some() && f.text.starts_with(source))
             .expect("the fixture should expand an implementation");
         let cases = [Case {
             name: "derived".into(),

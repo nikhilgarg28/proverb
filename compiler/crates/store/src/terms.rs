@@ -131,6 +131,18 @@ enum Op {
     Ids(Sort),
 }
 
+/// The binders of a node of tag `t` that its operand `i` is under, the
+/// `j`th of its list where the operand is one: the variable of a `lam`, `pi`
+/// or `let` in its body, and the fields before it in a field of a record's
+/// shape.
+fn binds(t: u32, i: usize, j: u32) -> u32 {
+    match (t, i) {
+        (tag::LAM | tag::PI, 1) | (tag::LET_E, 2) => 1,
+        (tag::SHAPE_RECORD, 1) => j,
+        _ => 0,
+    }
+}
+
 fn ops(t: u32) -> Option<[Op; 3]> {
     use Op::*;
     const T: Op = Id(Sort::Term);
@@ -215,6 +227,11 @@ impl Info {
     /// consulting the shapes of those binders.
     pub fn has_other_core(self) -> bool {
         self.0 & Info::OTHER_CORE != 0
+    }
+    /// Whether a term with this information may have a part with the
+    /// information `part`, by the kinds of node in each.
+    pub fn may_hold(self, part: Info) -> bool {
+        part.0 & !Info::RANGE & !self.0 == 0
     }
     /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
@@ -1170,6 +1187,31 @@ impl Store {
         self.mk(View::Nat { value })
     }
 
+    /// The node `id` with each child `c` replaced by `f(self, c, under)`,
+    /// left to right, `under` the binders of `id` itself that `c` is under:
+    /// one for the body of a `lam`, `pi` or `let`, and for a field of a
+    /// record's shape one for each field before it.
+    pub fn map_children(&mut self, id: Id, f: &mut dyn FnMut(&mut Store, Id, u32) -> Id) -> Id {
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        let mut out = n;
+        for (i, k) in kinds.iter().enumerate() {
+            let o = n.ops[i];
+            out.ops[i] = match k {
+                Op::Id(_) => f(self, Id(o), binds(n.tag, i, 0)).0,
+                Op::Ids(_) => {
+                    let items: Vec<u32> = (0..)
+                        .zip(self.items(List(o)))
+                        .map(|(j, c)| f(self, Id(c), binds(n.tag, i, j)).0)
+                        .collect();
+                    self.list(&items).0
+                }
+                _ => o,
+            };
+        }
+        if out == n { id } else { self.mk_node(out) }
+    }
+
     /// The term `id` rewritten bottom up: `leaf` is asked first of each
     /// node, and gives its replacement or `None` to rebuild the node from
     /// its rewritten parts. A node whose [`Info`] `keep` accepts is kept as
@@ -1193,25 +1235,7 @@ impl Store {
         let n = self.node(id);
         let r = match leaf(self, n) {
             Some(r) => r,
-            None => {
-                let kinds = ops(n.tag).expect("a stored node");
-                let mut out = n;
-                for (k, o) in kinds.iter().zip(out.ops.iter_mut()) {
-                    match k {
-                        Op::Id(_) => *o = self.rewrite(Id(*o), keep, leaf, memo).0,
-                        Op::Ids(_) => {
-                            let items: Vec<u32> = self
-                                .items(List(*o))
-                                .into_iter()
-                                .map(|c| self.rewrite(Id(c), keep, leaf, memo).0)
-                                .collect();
-                            *o = self.list(&items).0;
-                        }
-                        _ => {}
-                    }
-                }
-                if out == n { id } else { self.mk_node(out) }
-            }
+            None => self.map_children(id, &mut |st, c, _| st.rewrite(c, keep, leaf, memo)),
         };
         memo.insert(id, r);
         r
@@ -1297,12 +1321,20 @@ impl Store {
     /// Calls `f` on each child of `id`, left to right: the ids among its
     /// operands and in its lists of ids.
     pub fn children(&self, id: Id, f: &mut dyn FnMut(Id)) {
+        self.children_under(id, &mut |c, _| f(c));
+    }
+
+    /// [`Self::children`], each with the binders of `id` itself that it is
+    /// under, as in [`Self::map_children`].
+    pub fn children_under(&self, id: Id, f: &mut dyn FnMut(Id, u32)) {
         let n = self.node(id);
         let kinds = ops(n.tag).expect("a stored node");
-        for (k, o) in kinds.iter().zip(n.ops) {
+        for (i, k) in kinds.iter().enumerate() {
             match k {
-                Op::Id(_) => f(Id(o)),
-                Op::Ids(_) => self.items(List(o)).into_iter().for_each(|c| f(Id(c))),
+                Op::Id(_) => f(Id(n.ops[i]), binds(n.tag, i, 0)),
+                Op::Ids(_) => (0..)
+                    .zip(self.items(List(n.ops[i])))
+                    .for_each(|(j, c)| f(Id(c), binds(n.tag, i, j))),
                 _ => {}
             }
         }
@@ -1531,6 +1563,15 @@ mod tests {
         assert!(s.info(with_hole).has_hole() && !s.info(with_hole).has_var());
         assert!(s.info(with_hole).has_core());
         assert_eq!(s.info(with_hole).loose(), 2);
+        // a term may hold each of its parts, and no part of a kind it lacks
+        for i in 0..s.len() {
+            let whole = s.info(Id(i));
+            s.children(Id(i), &mut |part| {
+                assert!(whole.may_hold(s.info(part)), "{part:?} in node {i}");
+            });
+        }
+        assert!(!s.info(a).may_hold(s.info(var)) && !s.info(a).may_hold(s.info(hole)));
+        assert!(!s.info(named).may_hold(s.info(hole)) && s.info(named).may_hold(s.info(b2)));
         // the frozen store works them out alike
         let bytes = s.write();
         let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..bytes.len()).unwrap());

@@ -8,6 +8,7 @@ mod core_input;
 mod decisions;
 #[path = "../../crates/resolve/tests/common/fixture.rs"]
 mod fixture;
+mod instances;
 mod lean_erase;
 mod messages;
 mod package_matrix;
@@ -21,6 +22,7 @@ mod rfc;
 mod runtime;
 mod stdgen;
 mod syntax_fmt;
+mod targets;
 mod term_store;
 mod unfolding;
 
@@ -49,6 +51,7 @@ fn main() -> ExitCode {
         Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
+        Some("targets") => targets::write(&root),
         Some("pr-check") => {
             let base = flag(&args, "--base").unwrap_or_else(|| "origin/main".to_string());
             pr_check(
@@ -63,6 +66,11 @@ fn main() -> ExitCode {
                 &root,
                 flag(&args, "--only").as_deref(),
                 args.iter().any(|a| a == "--units"),
+                args.iter().any(|a| a == "--verbose"),
+            ),
+            Some(stage) if stage == "instances" => instances::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
                 args.iter().any(|a| a == "--verbose"),
             ),
             Some(stage) => reference::compare(
@@ -159,6 +167,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
+         \x20 targets                   write the table of targets from what rustc says of them\n\
          \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
@@ -167,7 +176,7 @@ fn usage() -> bool {
          \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
          \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
-         \x20                           a stage against its Lean reference (resolve, types)\n\
+         \x20                           a stage against its Lean reference (resolve, types, instances, ..)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
          \x20                           time the core checker; --record adds to perf/log.jsonl\n\
          \x20 bench-backends [--functions N] [--units N] [--threads N] [--runs N] [--record] [--note TEXT]\n\
@@ -719,7 +728,7 @@ fn context(root: &Path, id: &str) -> bool {
         };
         println!("  model:    {model_line}");
         let compiler_line = if rule.id == "logic.prop.forall" {
-            "logical source elaboration handles represented carriers, contextual proof closures and explicit applications; proof-domain quantifiers remain unsupported (compiler/crates/core/PROOF_KERNEL.md)"
+            "logical source elaboration handles represented carriers, contextual proof closures and explicit applications; dependent proof binders are supported, constant proof domains still need source provenance (compiler/crates/core/PROOF_KERNEL.md)"
         } else if model.contains_key(&rule.id) && rule.id.starts_with("core.") {
             "the core checker implements it and is compared with the model (cargo xtask diff-core); source-stage coverage is recorded separately"
         } else {

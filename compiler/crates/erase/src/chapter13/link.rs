@@ -31,14 +31,6 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         e.function = Some(inst.name.clone());
         e
     })?;
-    if item
-        .slots
-        .callees
-        .iter()
-        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
-    {
-        return Err(unbounded(&inst.name));
-    }
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
     }
@@ -155,7 +147,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             };
             let map: Vec<_> = l.callees.iter().map(&mut register).collect();
             let mut table_map = Vec::with_capacity(l.tables.len());
-            for (table, t) in &l.tables {
+            for (table, t, evidence) in &l.tables {
                 let rt = cx.rty(t)?;
                 let family = match table {
                     Table::Record => None,
@@ -173,7 +165,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .program
                         .generated_data
                         .insert(data.len(), key.symbol());
-                    let mut recipe = data::table(cx, table, t, rt)?;
+                    let mut recipe = data::table(cx, table, t, evidence, rt)?;
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
                             *i = register(&recipe.imports[*i]);
@@ -298,6 +290,7 @@ fn to_ty(t: &RTy) -> Ty {
             name: name.clone(),
             args: all(args),
             indices: vec![],
+            evidence: Default::default(),
         },
         RTy::FnPtr(ps, r) => Ty::FnPtr {
             modes: ps
@@ -876,44 +869,6 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
         c::Mode::Val => Mode::Value,
         c::Mode::Shr => Mode::Shared,
         c::Mode::Mut => Mode::Mutable,
-    }
-}
-
-/// How deeply a type nests: 1 for a type with no type in it.
-fn ty_depth(t: &Ty) -> usize {
-    1 + match t {
-        Ty::Ptr { target } => ty_depth(target),
-        Ty::Any { body, .. } => ty_depth(body),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
-        Ty::Tuple { elems, .. } => elems.iter().map(ty_depth).max().unwrap_or(0),
-        Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
-            args.iter().map(ty_depth).max().unwrap_or(0)
-        }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
-            .iter()
-            .chain(std::iter::once(&**ret))
-            .map(ty_depth)
-            .max()
-            .unwrap_or(0),
-        _ => 0,
-    }
-}
-
-/// The deepest type argument an instance may take. A generic function that
-/// calls itself at ever larger types would ask for instances without end,
-/// so compiling it once per argument stops here.
-const INSTANCE_DEPTH: usize = 64;
-
-/// The error of an instance whose function asks for instances at ever
-/// larger types.
-fn unbounded(f: &str) -> crate::Error {
-    crate::Error {
-        kind: crate::ErrorKind::Unsupported,
-        function: None,
-        message: format!(
-            "{f} is called at ever larger types, so it cannot be compiled once per type"
-        ),
-        path: vec![],
     }
 }
 

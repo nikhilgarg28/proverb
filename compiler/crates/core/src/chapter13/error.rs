@@ -107,6 +107,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.evidence")]
+    CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
     CheckImplFounded,
     #[serde(rename = "core.check.impl.founded.assoc")]
@@ -139,6 +141,8 @@ pub enum Rule {
     FnEraseBody,
     #[serde(rename = "fn.erase.signature")]
     FnEraseSignature,
+    #[serde(rename = "gen.recursion")]
+    GenRecursion,
     #[serde(rename = "logic.transport")]
     LogicTransport,
     #[serde(rename = "perm.struct")]
@@ -195,6 +199,7 @@ impl Rule {
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
+            Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",
             Rule::CheckImplFoundedAssoc => "core.check.impl.founded.assoc",
             Rule::TypesDeclFinite => "types.decl.finite",
@@ -218,6 +223,7 @@ impl Rule {
             Rule::FnErase => "fn.erase",
             Rule::FnEraseBody => "fn.erase.body",
             Rule::FnEraseSignature => "fn.erase.signature",
+            Rule::GenRecursion => "gen.recursion",
             Rule::LogicTransport => "logic.transport",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
@@ -301,11 +307,34 @@ pub struct CoreError {
     pub detail: String,
     #[serde(skip)]
     pub cause: Option<Cause>,
-    /// Why elaboration's search found no proof, in the program's words,
-    /// for the diagnostic only (`logic.hole.linear.fail`). Like `cause`,
-    /// outside equality and the comparison with the model.
+    /// Why elaboration's search found no proof, for the diagnostic only.
+    /// Like `cause`, outside equality and the comparison with the model.
     #[serde(skip)]
-    pub why: Option<Box<String>>,
+    pub why: Option<Box<Why>>,
+}
+
+/// Why elaboration's search found no proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// In the program's words (`logic.hole.linear.fail`).
+    Note(Box<str>),
+    /// What a strategy was left with, or why it stopped.
+    Strategy(Box<Unfound>),
+    /// The compiler broke a rule of its own.
+    Broken(Box<str>),
+}
+
+/// The diagnostic of a strategy that found no proof
+/// (`logic.strategy.run`), placed at the strategy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfound {
+    /// The hole the strategy was to fill.
+    pub hole: u32,
+    pub code: u16,
+    pub message: String,
+    pub label: String,
+    pub notes: Vec<String>,
+    pub help: String,
 }
 
 // Equality is equality of the four model fields, including the exact
