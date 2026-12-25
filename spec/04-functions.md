@@ -1,5 +1,18 @@
 # 4. Functions
 
+## `needs` and `gives` are sugar
+
+`needs` and `gives` are sugar for a longer parameter list and a longer
+result list. They exist so that a program does not have to thread the same
+values through every call by hand. A call may leave an entry out, and the
+value is then found by its type, so an entry's type must be `Fungible`
+([fn.contract.entries](80-proposed-permissions-as-structs.md)). That is the
+only extra requirement on an entry. In every other regard an entry of
+`needs` is a parameter and an entry of `gives` is a result.
+
+*(informative)* Some rules do not follow this yet. They are listed in
+[contracts-differ-from-parameters](../issues/contracts-differ-from-parameters.md).
+
 ## Declarations
 
 r[fn.decl]

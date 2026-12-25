@@ -29,6 +29,7 @@ These are the owner's standing rules, as stated in AGENTS.md and in his decision
 | P7 | Diagnostics use only names the programmer wrote, and never leak internal terms. | AGENTS.md "Diagnostics"; owner, 2026-12-09 |
 | P8 | Proverb works on any hardware where Rust runs; no argument from a small set of targets. | Owner, 2026-12-12 09:25Z |
 | P9 | Only the owner decides what Proverb means, and a decision binds once it is recorded (spec text, an accepted RFC or a closed `decision` issue). | AGENTS.md rules 1 and 2 |
+| P10 | `needs` and `gives` are sugar for a longer parameter and result list. The only extra requirement on an entry is that its type is `Fungible`; it is an ordinary parameter or result in every other regard. | Owner, 2026-12-25 07:03Z |
 
 ---
 
