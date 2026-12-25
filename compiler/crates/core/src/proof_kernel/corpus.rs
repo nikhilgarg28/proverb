@@ -1,7 +1,6 @@
 //! Fixed and generated comparison requests. These construct candidate terms;
 //! they confer no authority on the kernel's environment.
 use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Request, Term, prelude};
-use std::sync::Arc;
 fn c(n: &str) -> Term {
     cu(n, vec![])
 }
@@ -349,7 +348,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             inductives: vec![],
             definitions: vec![Definition {
                 name: "id".into(),
-                r#type: id_ty.clone(),
+                r#type: id_ty.clone().into(),
                 value: id.into(),
                 opaque_body: false,
             }],
@@ -367,7 +366,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 inductives: vec![],
                 definitions: vec![Definition {
                     name: "lie".into(),
-                    r#type: c("False"),
+                    r#type: c("False").into(),
                     value: value.into(),
                     opaque_body: false,
                 }],
@@ -387,7 +386,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
                 inductives: vec![],
                 definitions: vec![Definition {
                     name: "number".into(),
-                    r#type: c("Nat"),
+                    r#type: c("Nat").into(),
                     value: n(42).into(),
                     opaque_body: opaque,
                 }],
@@ -786,7 +785,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     );
     let one = Definition {
         name: "one".into(),
-        r#type: c("Nat"),
+        r#type: c("Nat").into(),
         value: n(1).into(),
         opaque_body: false,
     };
@@ -805,7 +804,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             inductives: vec![],
             definitions: vec![Definition {
                 name: "Nat".into(),
-                r#type: s(1),
+                r#type: s(1).into(),
                 value: c("Bool").into(),
                 opaque_body: false,
             }],
@@ -820,13 +819,13 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             definitions: vec![
                 Definition {
                     name: "left".into(),
-                    r#type: c("False"),
+                    r#type: c("False").into(),
                     value: c("right").into(),
                     opaque_body: false,
                 },
                 Definition {
                     name: "right".into(),
-                    r#type: c("False"),
+                    r#type: c("False").into(),
                     value: c("left").into(),
                     opaque_body: false,
                 },
@@ -851,7 +850,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     );
     let definition = Definition {
         name: "bundle".into(),
-        r#type: pair_ty.clone(),
+        r#type: pair_ty.clone().into(),
         value: pair.into(),
         opaque_body: true,
     };
@@ -979,7 +978,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "source_identity".into(),
-                r#type: pi(c("Nat"), c("Nat")),
+                r#type: pi(c("Nat"), c("Nat")).into(),
                 value: lam(c("Nat"), b(0)).into(),
                 opaque_body: false,
             },
@@ -988,7 +987,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "source_law".into(),
-                r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))),
+                r#type: pi(c("Nat"), eq(c("Nat"), a(c("source_identity"), b(0)), b(0))).into(),
                 value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
                 opaque_body: false,
             },
@@ -1062,7 +1061,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         let mut partitioned = vec![(
             Definition {
                 name: "unrelated".into(),
-                r#type: c("True"),
+                r#type: c("True").into(),
                 value: c("True.intro").into(),
                 opaque_body: false,
             },
@@ -1083,7 +1082,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     value_dependency.push((
         Definition {
             name: "alias".into(),
-            r#type: pi(c("Nat"), c("Nat")),
+            r#type: pi(c("Nat"), c("Nat")).into(),
             value: c("source_identity").into(),
             opaque_body: false,
         },
@@ -1092,7 +1091,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
     value_dependency.push((
         Definition {
             name: "alias_law".into(),
-            r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))),
+            r#type: pi(c("Nat"), eq(c("Nat"), a(c("alias"), b(0)), b(0))).into(),
             value: lam(c("Nat"), refl(c("Nat"), b(0))).into(),
             opaque_body: false,
         },
@@ -1130,7 +1129,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "first_opaque".into(),
-                    r#type: c("Nat"),
+                    r#type: c("Nat").into(),
                     value: n(7).into(),
                     opaque_body: true,
                 },
@@ -1139,12 +1138,8 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "middle_opaque".into(),
-                    r#type: c("Nat"),
-                    value: if cycle {
-                        c("first_opaque").into()
-                    } else {
-                        n(8).into()
-                    },
+                    r#type: c("Nat").into(),
+                    value: if cycle { c("first_opaque") } else { n(8) }.into(),
                     opaque_body: true,
                 },
                 1,
@@ -1152,7 +1147,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             (
                 Definition {
                     name: "last_dependent".into(),
-                    r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")),
+                    r#type: eq(c("Nat"), c("first_opaque"), c("first_opaque")).into(),
                     value: Term::LetE {
                         r#type: Box::new(c("Nat")),
                         value: Box::new(c("middle_opaque")),
@@ -1207,7 +1202,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "LocalType".into(),
-                r#type: s(1),
+                r#type: s(1).into(),
                 value: c("Nat").into(),
                 opaque_body: false,
             },
@@ -1216,7 +1211,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "opaque_element".into(),
-                r#type: c("LocalType"),
+                r#type: c("LocalType").into(),
                 value: n(42).into(),
                 opaque_body: true,
             },
@@ -1225,7 +1220,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "converted_element".into(),
-                r#type: c("Nat"),
+                r#type: c("Nat").into(),
                 value: c("opaque_element").into(),
                 opaque_body: true,
             },
@@ -1254,7 +1249,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "Carrier".into(),
-                r#type: Term::Sort { level: 1 },
+                r#type: Term::Sort { level: 1 }.into(),
                 value: c("Nat").into(),
                 opaque_body: false,
             },
@@ -1263,7 +1258,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "element".into(),
-                r#type: c("Carrier"),
+                r#type: c("Carrier").into(),
                 value: n(42).into(),
                 opaque_body: false,
             },
@@ -1272,7 +1267,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "witness".into(),
-                r#type: eq(c("Carrier"), c("element"), c("element")),
+                r#type: eq(c("Carrier"), c("element"), c("element")).into(),
                 value: refl(c("Carrier"), c("element")).into(),
                 opaque_body: false,
             },
@@ -1281,7 +1276,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         (
             Definition {
                 name: "last_law".into(),
-                r#type: eq(c("Carrier"), c("element"), c("element")),
+                r#type: eq(c("Carrier"), c("element"), c("element")).into(),
                 value: c("witness").into(),
                 opaque_body: false,
             },
@@ -1572,7 +1567,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         let offset = (i % 17 + 1) as u64;
         let definition = Definition {
             name: "next".into(),
-            r#type: pi(c("Nat"), c("Nat")),
+            r#type: pi(c("Nat"), c("Nat")).into(),
             value: lam(c("Nat"), apps(c("Nat.add"), [b(0), n(offset)])).into(),
             opaque_body: true,
         };
@@ -1590,10 +1585,12 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             }
             2 => term = refl(c("Nat"), n(argument + offset)),
             3 => {
-                let Term::LetE { value, .. } = Arc::make_mut(&mut definitions[0].value) else {
+                let mut changed = Term::clone(&definitions[0].value);
+                let Term::LetE { value, .. } = &mut changed else {
                     unreachable!()
                 };
                 **value = lam(c("Nat"), n(0));
+                definitions[0].value = changed.into();
             }
             _ => {}
         }
@@ -2046,7 +2043,7 @@ fn reachable() -> (Definition, Inductive) {
     let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
     let step = Definition {
         name: "step".into(),
-        r#type: relation(),
+        r#type: relation().into(),
         value: lam(c("Nat"), lam(c("Nat"), eq(b(0), a(c("Nat.succ"), b(1))))).into(),
         opaque_body: false,
     };
