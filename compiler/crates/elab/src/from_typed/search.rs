@@ -5637,7 +5637,10 @@ fn returned_match(
     });
     let known = facts(k, st, l);
     let wanted = prop(goal);
-    for &(proof, fact) in props {
+    let tags = selector.map_or_else(Vec::new, |t| written_tags(k, st, l, t, &known));
+    // a fact in a conjunction, too
+    let parts = known.iter().filter(|part| !props.contains(part));
+    for &(proof, fact) in props.iter().chain(&tags).chain(parts) {
         let Some((rec, levels, args)) = spine(st, fact) else {
             continue;
         };
@@ -5650,7 +5653,7 @@ fn returned_match(
             continue;
         };
         if selector == Some(t)
-            && let Some(p) = tag_certificate(st, goal, fact, proof)
+            && let Some(p) = tag_certificate(k, st, l, goal, fact, proof)
             && has_type(k, st, l, p, &wanted)
         {
             return Some(p);
@@ -5671,7 +5674,7 @@ fn returned_match(
             let body = abstract_term(st, fact, model, 1)?;
             let p = Along::new(ty, left, right, h).transport(st, body, proof);
             if selector == Some(result)
-                && let Some(q) = tag_certificate(st, goal, moved, p)
+                && let Some(q) = tag_certificate(k, st, l, goal, moved, p)
                 && has_type(k, st, l, q, &wanted)
             {
                 return Some(q);
@@ -5687,20 +5690,19 @@ fn returned_match(
 }
 
 /// A source union match selects one variant using a proof of its tag.
-/// The source predicate reads the model and Core reads the snapshot.
-/// Reuse the written tag test with identity proofs in place of its
-/// boolean literals. No arm is searched. The kernel checks that the
-/// given predicate really is that same test, including every payload.
-fn tag_certificate(st: &mut Store, goal: Tm, fact: Tm, proof: Tm) -> Option<Tm> {
-    fn identity(st: &mut Store, arm: Tm) -> Option<Tm> {
-        if let View::Lam { domain, body } = st.tm_view(arm) {
-            let body = identity(st, body)?;
-            return Some(mk::lam(st, domain, body));
-        }
-        bool_value(st, arm)?;
-        let is = bool_eq(st, arm, true);
-        Some(tm!(st, [fun is {0}]))
-    }
+/// Core's tag test `goal` of a snapshot from a `fact` that matches on its
+/// model. No arm is searched: at the variant the test accepts, the test
+/// computes to `true = true`; at any other, the fact must compute to `False`
+/// (`matches!`) or to the test itself (a `match` into `bool`). The kernel
+/// checks the certificate, so that the fact really excludes those variants.
+fn tag_certificate(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    fact: Tm,
+    proof: Tm,
+) -> Option<Tm> {
     let (_, _, args) = spine(st, goal)?;
     let View::Cases { s, t, arms, .. } = st.tm_view(*args.get(1)?) else {
         return None;
@@ -5708,21 +5710,104 @@ fn tag_certificate(st: &mut Store, goal: Tm, fact: Tm, proof: Tm) -> Option<Tm> 
     if !matches!(st.tm_view(t), View::Var { .. }) {
         return None;
     }
+    // the fact and the goal about any value of the shape
+    let (from, to) = (
+        abstract_term(st, fact, t, 0)?,
+        abstract_term(st, goal, t, 1)?,
+    );
     let family = {
         let snap = mk::shape_ty(st, s);
-        let (from, to) = (
-            abstract_term(st, fact, t, 0)?,
-            abstract_term(st, goal, t, 1)?,
-        );
         tm!(st, [fun snap [pi from to]])
     };
-    let arms = st
-        .tms_items(arms)
+    let arms = st.tms_items(arms);
+    let arms = variants(st, s)?
         .into_iter()
-        .map(|arm| identity(st, arm))
+        .zip(arms)
+        .map(|((variant, fields), mut arm)| {
+            for _ in &fields {
+                let View::Lam { body, .. } = st.tm_view(arm) else {
+                    return None;
+                };
+                arm = body;
+            }
+            let accepted = bool_value(st, arm)?;
+            let values: Vec<Tm> = (0..fields.len() as u32)
+                .rev()
+                .map(|i| mk::bound(st, i))
+                .collect();
+            let value = mk::variant(st, s, &variant, &values);
+            let given = instantiate(st, from, value);
+            let tested = bool_eq(st, arm, true);
+            let shown = if accepted {
+                let refl = decided_as(st, true);
+                tm!(st, [fun given refl])
+            } else {
+                // the fact read at a payload of new names
+                let mut scope = l.to_vec();
+                let names: Vec<Tm> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, field)| {
+                        let x = format!("$payload{i}");
+                        scope.push((x.clone(), prop(*field)));
+                        mk::var(st, &x)
+                    })
+                    .collect();
+                let named = mk::variant(st, s, &variant, &names);
+                let at_names = instantiate(st, from, named);
+                let read = computed_values(k, st, &scope, at_names);
+                if is_const(st, read, "False") {
+                    tm!(st, [fun given ["False.elim" @[0] tested {0}]])
+                } else {
+                    tm!(st, [fun tested {0}])
+                }
+            };
+            Some(lams(st, &fields, shown))
+        })
         .collect::<Option<Vec<_>>>()?;
     let tag = mk::cases(st, s, t, family, 0, &arms);
     Some(mk::app(st, tag, proof))
+}
+
+/// Which constructor the model of `selected` has, by an equation in scope
+/// between it and a written one: each as a `match` that is `True` there and
+/// `False` elsewhere, with its proof.
+fn written_tags(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    selected: Tm,
+    known: &Facts,
+) -> Vec<(Tm, Tm)> {
+    let mut out = vec![];
+    for &(h, b) in known {
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let e = Along::new(ty, x, y, h);
+        // the equation from the written value to the model
+        let e = if modeled(st, y) == Some(selected) {
+            e
+        } else if modeled(st, x) == Some(selected) {
+            e.back(st)
+        } else {
+            continue;
+        };
+        let Some(written) = CtorValue::of(k, st, l, e.t) else {
+            continue;
+        };
+        let ctor = written.ctor;
+        let at = |st: &mut Store, j, _| konst(st, if j == ctor { "True" } else { "False" });
+        let Some(motive) = written.by_cases(st, at, None) else {
+            continue;
+        };
+        let intro = konst(st, "True.intro");
+        let proof = e.forward(st, motive, intro);
+        // the motive is under the value and its equation
+        let fact = instantiate(st, motive, h);
+        out.push((proof, instantiate(st, fact, e.v)));
+    }
+    out
 }
 
 /// `t` with each model and case analysis of a value written out computed
