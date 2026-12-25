@@ -214,7 +214,7 @@ pub(super) fn with_equation(
 ) -> Result<Vec<KernelDefinition>, String> {
     use proverb_core::proof_kernel::Term;
     // one over a type is in the universe above the types
-    let (mut level, mut arity, mut ty) = (1, 0, &d.r#type);
+    let (mut level, mut arity, mut ty): (_, _, &Term) = (1, 0, &d.r#type);
     while let Term::Pi { domain, body } = ty {
         if **domain == (Term::Sort { level: 1 }) {
             level = 2;

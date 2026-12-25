@@ -9001,7 +9001,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
-                                    self.find_primitive_method(kind, &shown, &name, last)
+                                    self.find_primitive_method(kind, &shown, &name, last, true)
                                 } else {
                                     Method::Unknown
                                 }
@@ -9014,7 +9014,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         | Kind::Float(_)
                         | Kind::Tuple(_)) => {
                             let shown = self.show(receiver);
-                            self.find_primitive_method(kind, &shown, &name, last)
+                            self.find_primitive_method(kind, &shown, &name, last, true)
                         }
                         _ => Method::Unknown,
                     };
@@ -9080,7 +9080,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let receiver = self.mk(kind);
                         return self.call_trait_member(n, last, fid, &args, &[receiver]);
                     }
-                    return match self.find_primitive_method(kind, primitive, &name, last) {
+                    return match self.find_primitive_method(kind, primitive, &name, last, true) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
@@ -10646,56 +10646,76 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(d);
     }
 
-    /// The method named `name` of an ADT of the program, or an error.
-    /// `associated`: called as `Type::name`, so a function without `self`
-    /// is wanted too.
-    fn find_method(
-        &mut self,
-        adt: ItemId,
-        name: &str,
-        at: Node<'r>,
-        associated: bool,
-        receiver: Option<Ty>,
-    ) -> Method {
-        let receiver = receiver.map(|t| self.zonk(t));
-        let sigs = self.cx.sigs;
+    /// Whether a trait's declaration can be named here, so that an import
+    /// could bring it into scope.
+    fn trait_nameable(&self, trait_id: ItemId) -> bool {
+        let tr = self.cx.reader.item(trait_id);
+        self.visible(tr.vis, tr.file)
+    }
+
+    /// Whether a trait's methods are out of reach of an unqualified call at
+    /// `at`: the trait is not in scope there, and no bound gives it for the
+    /// receiver (`mod.method.outside`). A trait that is private to other code
+    /// is in scope nowhere else, in every program.
+    fn trait_hidden(&self, trait_id: ItemId, at: Node<'r>, receiver: Option<Ty>) -> bool {
         let reader = self.cx.reader;
-        let organized = reader.organized(self.file);
-        let receiver_matches = |implementation: &crate::items::ImplSig| {
-            receiver.is_none_or(|r| {
-                crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
-            })
-        };
-        let trait_hidden =
-            |trait_id| {
-                organized
-                    && !reader.trait_in_scope(self.file, at.span(), trait_id)
-                    && !self.f.bounds.iter().any(|bound| {
-                        bound.interface == trait_id && receiver == Some(bound.receiver)
-                    })
-            };
-        let mut found = vec![];
-        for &(iid, method) in sigs
-            .adt_methods
-            .get(&adt)
-            .and_then(|methods| methods.get(name))
-            .into_iter()
-            .flatten()
-        {
-            let implementation = &sigs.impls[iid.0 as usize];
-            if !receiver_matches(implementation) {
-                continue;
+        let out_of_scope = !self.trait_nameable(trait_id)
+            || reader.organized(self.file)
+                && !reader.trait_in_scope(self.file, at.span(), trait_id);
+        out_of_scope
+            && !self
+                .f
+                .bounds
+                .iter()
+                .any(|bound| bound.interface == trait_id && receiver == Some(bound.receiver))
+    }
+
+    /// The candidates that an unqualified call at `at` reaches, or the trait
+    /// that an import would bring into scope to reach one. When only traits
+    /// private to other code supply the method, one of theirs is left, for
+    /// the call to say that it is not visible.
+    fn methods_in_scope(
+        &self,
+        candidates: &[(FnId, Option<ImplId>)],
+        at: Node<'r>,
+        receiver: Option<Ty>,
+    ) -> Result<Vec<(FnId, Option<ImplId>)>, ItemId> {
+        let (mut found, mut private) = (vec![], None);
+        let mut importable = None;
+        for &method in candidates {
+            match self.supplying_trait(method) {
+                Some(id) if self.trait_hidden(id, at, receiver) => {
+                    if self.trait_nameable(id) {
+                        importable.get_or_insert(id);
+                    } else {
+                        private.get_or_insert(method);
+                    }
+                }
+                _ => found.push(method),
             }
-            if let Some((Def::Item(trait_id), _)) = &implementation.interface
-                && trait_hidden(*trait_id)
-            {
-                continue;
-            }
-            found.push(method);
         }
-        let a = &sigs.adts[&adt];
-        // an accessible inherent method takes precedence over trait
-        // methods (`mod.method.clash`), in every program
+        match importable {
+            Some(id) if found.is_empty() => Err(id),
+            _ if found.is_empty() => Ok(private.into_iter().collect()),
+            _ => Ok(found),
+        }
+    }
+
+    /// The trait whose implementation supplies a method found for a
+    /// concrete type; none for an inherent method.
+    fn supplying_trait(&self, (id, owner): (FnId, Option<ImplId>)) -> Option<ItemId> {
+        let sigs = self.cx.sigs;
+        let owner = owner.or(sigs.fns[id.0 as usize].owner)?;
+        match sigs.impls[owner.0 as usize].interface {
+            Some((Def::Item(id), _)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// An accessible inherent method takes precedence over trait methods
+    /// (`mod.method.clash`), in every program.
+    fn prefer_inherent(&self, found: &mut Vec<(FnId, Option<ImplId>)>, associated: bool) {
+        let sigs = self.cx.sigs;
         let inherent = |(id, owner): &(FnId, Option<ImplId>)| {
             owner.is_none()
                 && sigs.fns[id.0 as usize]
@@ -10713,6 +10733,59 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if found.iter().any(|candidate| !inherent(candidate)) {
             found.retain(|candidate| !inherent(candidate));
         }
+    }
+
+    fn trait_not_in_scope(&mut self, id: ItemId, name: &str, at: Node<'r>) {
+        let tr = self.cx.reader.item(id);
+        let d = Diagnostic::new(
+            codes::NO_MEMBER,
+            format!("trait {} is not in scope for method `{name}`", tr.name),
+            at.span(),
+            "the trait supplying this method needs to be in scope",
+        )
+        .help("Import the trait or qualify the call through the trait.");
+        let d = self.point(
+            d,
+            tr.file,
+            tr.name_span,
+            "the trait is declared here".into(),
+        );
+        self.report(d);
+    }
+
+    /// The method named `name` of an ADT of the program, or an error.
+    /// `associated`: called as `Type::name`, so a function without `self`
+    /// is wanted too.
+    fn find_method(
+        &mut self,
+        adt: ItemId,
+        name: &str,
+        at: Node<'r>,
+        associated: bool,
+        receiver: Option<Ty>,
+    ) -> Method {
+        let receiver = receiver.map(|t| self.zonk(t));
+        let sigs = self.cx.sigs;
+        let receiver_matches = |implementation: &crate::items::ImplSig| {
+            receiver.is_none_or(|r| {
+                crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
+            })
+        };
+        let candidates: Vec<_> = sigs
+            .adt_methods
+            .get(&adt)
+            .and_then(|methods| methods.get(name))
+            .into_iter()
+            .flatten()
+            .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
+            .map(|&(_, method)| method)
+            .collect();
+        // a trait to import is found again below, past the other sources
+        let mut found = self
+            .methods_in_scope(&candidates, at, receiver)
+            .unwrap_or_default();
+        let a = &sigs.adts[&adt];
+        self.prefer_inherent(&mut found, associated);
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // a logical type's size and its equations (`types.logical.size`),
@@ -10728,45 +10801,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
-                let missing_trait = organized
-                    .then(|| {
-                        sigs.impls_of
-                            .get(&adt)
-                            .into_iter()
-                            .flatten()
-                            .find_map(|iid| {
-                                let implementation = &sigs.impls[iid.0 as usize];
-                                let Some((Def::Item(trait_id), _)) = &implementation.interface
-                                else {
-                                    return None;
-                                };
-                                (receiver_matches(implementation)
-                                    && trait_hidden(*trait_id)
-                                    && sigs.traits.get(trait_id).is_some_and(|tr| {
-                                        tr.methods
-                                            .iter()
-                                            .any(|f| sigs.fns[f.0 as usize].name == name)
-                                    }))
-                                .then_some(*trait_id)
-                            })
-                    })
-                    .flatten();
+                let missing_trait = sigs
+                    .impls_of
+                    .get(&adt)
+                    .into_iter()
+                    .flatten()
+                    .find_map(|iid| {
+                        let implementation = &sigs.impls[iid.0 as usize];
+                        let Some((Def::Item(trait_id), _)) = &implementation.interface else {
+                            return None;
+                        };
+                        (receiver_matches(implementation)
+                            && self.trait_hidden(*trait_id, at, receiver)
+                            && sigs.traits.get(trait_id).is_some_and(|tr| {
+                                tr.methods
+                                    .iter()
+                                    .any(|f| sigs.fns[f.0 as usize].name == name)
+                            }))
+                        .then_some(*trait_id)
+                    });
                 if let Some(id) = missing_trait {
-                    let tr = reader.item(id);
-                    let d = Diagnostic::new(
-                        codes::NO_MEMBER,
-                        format!("trait {} is not in scope for method `{name}`", tr.name),
-                        at.span(),
-                        "the trait supplying this method needs to be in scope",
-                    )
-                    .help("Import the trait or qualify the call through the trait.");
-                    let d = self.point(
-                        d,
-                        tr.file,
-                        tr.name_span,
-                        "the trait is declared here".into(),
-                    );
-                    self.report(d);
+                    self.trait_not_in_scope(id, name, at);
                     return Method::Missing;
                 }
                 // a default body of a trait it implements, or a method
@@ -10916,6 +10971,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         shown: &str,
         name: &str,
         at: Node<'r>,
+        associated: bool,
     ) -> Method {
         let methods = self
             .cx
@@ -10923,7 +10979,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .primitive_methods
             .get(&kind.method_key())
             .and_then(|m| m.get(name));
-        let Some(methods) = methods else {
+        let receiver = Some(self.mk(kind));
+        let candidates = methods.map_or(&[][..], |methods| methods);
+        let mut found = match self.methods_in_scope(candidates, at, receiver) {
+            Ok(found) => found,
+            // Only a dot call needs the trait in scope. `u8::truncate(x)`
+            // reaches any trait that can be named here.
+            Err(_) if associated => candidates
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    self.supplying_trait(c)
+                        .is_none_or(|id| self.trait_nameable(id))
+                })
+                .collect(),
+            Err(id) => {
+                self.trait_not_in_scope(id, name, at);
+                return Method::Missing;
+            }
+        };
+        if found.is_empty() {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
             if matches!(
@@ -10939,7 +11014,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "no such method",
             ));
             return Method::Missing;
-        };
+        }
+        self.prefer_inherent(&mut found, associated);
+        let methods = &found;
         if methods.len() > 1
             && let Some(member) = self.one_trait_member(methods, name)
         {
@@ -11363,7 +11440,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Array(..)
             | Kind::Slice(_)) => {
                 let shown = self.show(rty);
-                let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
+                let (fid, owner) = match self
+                    .find_primitive_method(kind, &shown, &name, name_tok, false)
+                {
                     Method::Fn(fid, owner) => (fid, owner),
                     Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
                         return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
@@ -11392,10 +11471,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
             }
 
-            Kind::Std(s, _) => {
+            kind @ Kind::Std(s, _) => {
                 let shown = self.show(rty);
-                let key = Kind::Std(s, crate::ty::List::ANY);
-                match self.find_primitive_method(key, &shown, &name, name_tok) {
+                match self.find_primitive_method(kind, &shown, &name, name_tok, false) {
                     Method::Fn(fid, _) if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() => {
                         self.report(
                             Diagnostic::new(
