@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** [RFC 0123](../design/rfcs/0123-closures-list-what-they-use.md), accepted 2026-12-25
 - **Blocks:** closures that read through a `Ref`, assert, or rely on a fact, passed to `all`, `any`, `filter` and other functions
 - **Rules:** `syntax.capture.entry`, `fn.capture.entry`, `fn.capture.all`, `fn.capture.by-type`, `fn.capture.by-type.shared`, `fn.capture.about`, `fn.capture.fact`
 
