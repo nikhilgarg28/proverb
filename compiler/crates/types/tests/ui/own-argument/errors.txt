@@ -1,4 +1,4 @@
-error[P0334]: `Own<pair>` needs `trusted` before `struct pair`, to say why any thread can end one
+error[P0335]: `Own<pair>` needs `trusted` before `struct pair`, to say why any thread can end one
   --> app/main.prvb:27:24
    |
 27 |     fn pair_free(k: Own<pair>);
@@ -7,7 +7,7 @@ error[P0334]: `Own<pair>` needs `trusted` before `struct pair`, to say why any t
    = a `pair` is plain data, so it is tied to no thread, and its `Own` can go to any
 help: write the reason in the `import`: `pub trusted ".." struct pair { .. }`
 
-error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Session` is a Proverb type
   --> app/main.prvb:41:11
    |
 41 |     s: Own<Session>,
@@ -15,7 +15,7 @@ error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb typ
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:54:19
    |
 54 | fn number(_a: &Own<u32>) {}
@@ -23,7 +23,7 @@ error[P0334]: `Own` takes a type that an `import` declares
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Session` is a Proverb type
   --> app/main.prvb:56:20
    |
 56 | fn session(_a: &Own<Session>) {}
@@ -31,7 +31,7 @@ error[P0334]: `Own` holds what foreign code made, and `Session` is a Proverb typ
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` holds what foreign code made, and `Own` is a Proverb type
+error[P0335]: `Own` holds what foreign code made, and `Own` is a Proverb type
   --> app/main.prvb:58:18
    |
 58 | fn twice(_a: &Own<Own<list>>) {}
@@ -39,7 +39,7 @@ error[P0334]: `Own` holds what foreign code made, and `Own` is a Proverb type
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:60:19
    |
 60 | fn behind(_a: &Own<Ptr<list>>) {}
@@ -47,7 +47,7 @@ error[P0334]: `Own` takes a type that an `import` declares
    |
    = an `Own` is the duty to have foreign code end an object that it made
 
-error[P0334]: `Own` takes a type that an `import` declares
+error[P0335]: `Own` takes a type that an `import` declares
   --> app/main.prvb:62:19
    |
 62 | fn any<T>(_a: &Own<T>) {}
