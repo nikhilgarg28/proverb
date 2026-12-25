@@ -18,7 +18,9 @@ use super::context::{
 };
 use super::erase;
 use super::fill::{found_index, found_param};
+use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
+use crate::layered::LayeredVec;
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
@@ -383,8 +385,8 @@ pub struct BodyFills {
 }
 
 impl BodyFills {
-    fn apply(&self, st: &mut Store, body: &mut Stmt) {
-        body.fill(st, &self.terms);
+    fn apply(&self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, body: &mut Stmt) {
+        body.fill(st, snaps, &self.terms);
         body.splice(st, &self.splices, &self.defines);
     }
 
@@ -597,7 +599,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// A type written in a statement, with its current values filled in.
     fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
         let vs = self.nows_here(s, a.holes(self.st))?;
-        let ty = a.fill(self.st, &vs);
+        let ty = a.fill_values(self.st, self.k.snaps(), &vs);
         // A local proposition can itself contain proofs, for example the
         // bounds of an indexed read under a quantifier. Fill them before
         // checking the value against the proposition.
@@ -642,7 +644,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
-            let mut ty = a.fill(self.st, &vs);
+            let mut ty = a.fill_values(self.st, self.k.snaps(), &vs);
             // A kept proposition is also a parameter at the loop head.
             // Check its nested proofs in the scope of the listed values
             // and earlier parameters, before assuming this parameter.
@@ -677,7 +679,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// (`elab.hole`). Whether it checks is left to the caller.
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
         let vs = self.nows_here(s, t.holes(self.st))?;
-        let t = t.fill(self.st, &vs);
+        let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
             hole: None,
             request: None,
@@ -763,7 +765,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut open = r#type.holes(self.st);
                 open.extend(value.holes(self.st));
                 let vs = self.nows_here(s, open)?;
-                let value = value.fill(self.st, &vs);
+                let value = value.fill_values(self.st, self.k.snaps(), &vs);
                 let context = SearchContext {
                     hole: Some(id),
                     request: None,
@@ -5126,7 +5128,7 @@ fn check_recorded<'k>(
         // across occurrences, including join parameters and jump arguments.
         // Do this before a worker publishes solutions for session reuse.
         let mut filled = body.clone();
-        result.fills.apply(st, &mut filled);
+        result.fills.apply(st, k.snaps(), &mut filled);
         let checked = check_pass(k, st, sig, &filled, None)?;
         // The job's signature log already spans both passes. A search can
         // consult statics that the explicit proof no longer mentions.
@@ -7797,8 +7799,9 @@ pub fn check_and_fill_library(
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
+    let snaps = p.snaps.clone();
     for (slot, terms) in fills {
-        terms.apply(st, slot.body_mut(p));
+        terms.apply(st, &snaps, slot.body_mut(p));
     }
 }
 
@@ -8063,6 +8066,7 @@ impl Snapshot {
             scalar_align: p.scalar_align,
             inductives: p.inductives.clone(),
             definitions: p.definitions.frozen_prefix(),
+            snaps: p.snaps.clone(),
             structs: p.structs.clone(),
             enums: p.enums.clone(),
             traits: p.traits.clone(),
@@ -8118,6 +8122,7 @@ impl Snapshot {
         if !same_environment!(
             pointer_width,
             scalar_align,
+            snaps,
             structs,
             enums,
             traits,
@@ -8370,7 +8375,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let me = Ty::Named {
             name: d.name.clone(),
             args: d.type_params.iter().map(TyParam::arg).collect(),
-            indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+            indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
             evidence: super::Evidence(
                 (d.type_params.iter())
                     .flat_map(super::kernel::bound_evs)
@@ -8502,6 +8507,7 @@ fn check_program_bodies(
     if let Some(e) = k.admission_error() {
         return Err(unadmitted(e));
     }
+    super::snaps::checked(&k, st, p, base.map_or(0, |lib| lib.snaps.len()))?;
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());

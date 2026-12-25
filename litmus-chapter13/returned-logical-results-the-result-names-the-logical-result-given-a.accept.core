@@ -13,7 +13,7 @@ struct Tok { _seal: () }
 struct LinTok { _seal: () }
 
 #[plain]
-struct Tag<; i> { b: bool }
+struct Tag<; i: Nat> { b: bool }
 
 enum Opt { None, Some(bool) }
 
