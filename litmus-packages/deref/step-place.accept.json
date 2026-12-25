@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn main() -> u32 needs(Heap, Abort) {\n    let mut b = Box::new(Point { x: 3, y: 4 });\n    reset(&mut b.*);\n    let a = { let p = &b.*; p.x };\n    b.* = Point { x: 5, y: 6 };\n    let mut n = Box::new(1u32);\n    n.* += 1;\n    let m = n.*;\n    let Point { x, y } = b.into_inner();\n    let k = n.into_inner();\n    if a == 0 && x == 5 && y == 6 && m == 2 && k == 2 { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nstruct Point { x: u32, y: u32 }\nfn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }\nfn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }\n\nfn main() -> u32 needs(Heap, Abort) {\n    let mut b = Box::new(Point { x: 3, y: 4 });\n    reset(&mut b.*);\n    let a = { let p = &b.*; p.x };\n    b.* = Point { x: 5, y: 6 };\n    let mut n = Box::new(1u32);\n    n.* += n.*;\n    let m = n.*;\n    let Point { x, y } = b.into_inner();\n    let k = n.into_inner();\n    if a == 0 && x == 5 && y == 6 && m == 2 && k == 2 { 0 } else { 1 }\n}\n"
   },
   "unparsed": {
     "app/src/main.prvb": "a postfix `.*` awaits its grammar"

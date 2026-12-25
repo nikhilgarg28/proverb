@@ -156,7 +156,7 @@ The compiler supplies these operations in a constant expression:
   integers, `bool` and `char`, with `&&`, `||` and `!`;
 - `size_of<T>()` and `align_of<T>()`;
 - `len()` of a text, an array or a slice, also of one that a `Static` points
-  to;
+  to, written `NAME.len()` or `NAME.*.len()`;
 - every float operation of `ops.float.prims`
   ([chapter 60](60-proposed-floats.md)), written as an operator or as a
   method, with the exact result that chapter gives. An operation that
@@ -491,8 +491,8 @@ type WithFrame = Any<|C: Cipher| -> Box<Frame<C>>>;                    // reject
 
 fn zeros<C: Cipher>(c: &C) -> usize { let a = [0u8; C::BLOCK]; a.len() }
 fn block<C: Cipher>(c: &C) -> usize { C::BLOCK }
-fn f(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(&*c) }      // accept
-fn g(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(&*c) }      // reject: types.arg.const.hidden
+fn f(d: &AnyCipher) -> usize { let AnyCipher(c) = d; block(&c.*) }      // accept
+fn g(d: &AnyCipher) -> usize { let AnyCipher(c) = d; zeros(&c.*) }      // reject: types.arg.const.hidden
 ```
 
 r[types.arg.const.same]

@@ -33,3 +33,12 @@ The rule at an argument is gone, the step is a postfix, and a dot and an index f
 `b.get_mut()[1] = 7` for a `Box` of an array, and the same through a `RefMut`, stops with P0907, rule
 `core.check.clear`: "the compiler produced a program its own checker rejects". `b.*[1] = 7` has the same
 meaning, so the build has to support assigning to a part of a place that an accessor yields.
+
+`b.get_mut() = Point { x: b.get().y, y: b.get().x }` is rejected with P0307, since the place is taken before
+the right side is evaluated. `ops.deref` evaluates the right side and the indices first.
+
+### 2026-12-25, second review
+
+A fresh review of the version that follows Zig found no way to prove something false or to use a place twice. It found gaps in
+the rules: private members of a handle, the order of an index and a step, steps from a constant or from a computed value, and
+bounds through a `RefMut`. All are fixed in the chapter. The fixes were checked by their author only.

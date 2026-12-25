@@ -1,6 +1,6 @@
 # RFC 0148: `Deref` and `x.*`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/deref.md
 - **Supersedes:** none
 
@@ -76,8 +76,9 @@ Any type may implement the trait. The compiler knows the trait and none of the t
 ### The step
 
 `x.*` calls `deref`, or `deref_mut` where the place is written. The rules of chapter 6 are now precise:
-what `x.*` holds, that nothing is moved out of it, and that the right side of `b.* = e` is evaluated before
-the step is made.
+what `x.*` holds, that nothing is moved out of it, and that an index and the right side of an assignment are
+evaluated before the step is made. So `v.*[v.len() - 1] = 0` is accepted. Without that order `v` would be
+held exclusively already when its length is read.
 
 `.*` binds as a dot does. `&b.*` lends what `b` leads to, `n.* + 1` adds to it, and `v.*[0]` is one of
 its elements. It is a syntax error today, so no program changes its meaning. The prefix `*x` goes, and
@@ -100,12 +101,13 @@ These two follow one type without a `.*`. For a loop variable `p: Ref<k, Point>`
 always comes first, and a name that is found in neither place is an error. It matters in every loop over
 a collection, whose elements are such handles.
 
-One step is the limit, as in Zig. Chapter 6 lets a dot follow any number. Through a
-`Ref<k, Box<Point>>` the field is now `r.*.x`, so each extra type that is read through shows. The
-compiler looks at two types at most, and a type that leads to itself needs no rule.
+A handle here is a library type with members of its own, which a pointer in Zig is not. So two things are
+added to Zig's rule. A private member of the handle is passed over: `Box` has a private field `cell`, and
+`b.cell` for a `Box<Node>` is the node's. And a type that implements `Index` is indexed itself.
 
-In Zig only arrays, slices and pointers to them have an index. Here a type can also implement
-`Index`, so the rule for the index asks for that first.
+One step is the limit, as in Zig. Chapter 6 lets a dot follow any number. Through a
+`Ref<k, Box<Point>>` the field is now `r.*.x`, so each extra type that is read through shows, and the
+compiler looks at two types at most.
 
 ## Rules
 
@@ -113,11 +115,11 @@ In Zig only arrays, slices and pointers to them have an index. Here a type can a
 |---|---|
 | `ops.deref.trait` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/own-type-other-contract.reject.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/target-size.reject.json`, `litmus-packages/deref/argument-fact.accept.json` |
 | `ops.deref.std` | `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-builtin.reject.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json` |
-| `ops.deref` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-assign.accept.json`, `litmus-packages/deref/step-move.reject.json`, `litmus-packages/deref/step-computed.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-result.reject.json`, `litmus-packages/deref/own-deref-result.accept.json`, `litmus-packages/deref/constant.accept.json`, `litmus-packages/deref/argument-ref-dead.reject.json`, `litmus-packages/deref/argument-fact.accept.json`, `litmus-packages/deref/argument-overlap.reject.json` |
+| `ops.deref` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/generic.accept.json`, `litmus-packages/deref/step-place.accept.json`, `litmus-packages/deref/step-assign.accept.json`, `litmus-packages/deref/step-index.accept.json`, `litmus-packages/deref/step-computed-kept.reject.json`, `litmus-packages/deref/constant-written.reject.json`, `litmus-packages/deref/step-move.reject.json`, `litmus-packages/deref/step-computed.accept.json`, `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/step-result.reject.json`, `litmus-packages/deref/own-deref-result.accept.json`, `litmus-packages/deref/constant.accept.json`, `litmus-packages/deref/argument-ref-dead.reject.json`, `litmus-packages/deref/argument-fact.accept.json`, `litmus-packages/deref/argument-overlap.reject.json` |
 | `ops.deref.logic` | `litmus-packages/deref/contract-step.reject.json`, `litmus-packages/deref/contract-value.accept.json` |
 | `ops.deref.explicit` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-unfollowed.reject.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json`, `litmus-packages/deref/argument-steps.accept.json`, `litmus-packages/deref/argument-itself.accept.json`, `litmus-packages/deref/argument-by-value.reject.json`, `litmus-packages/deref/operand.reject.json` |
-| `ops.deref.dot` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/dot.accept.json`, `litmus-packages/deref/dot-two-steps.reject.json`, `litmus-packages/deref/dot-missing.reject.json`, `litmus-packages/deref/dot-computed.accept.json`, `litmus-packages/deref/dot-receiver.accept.json`, `litmus-packages/deref/dot-undetermined.reject.json`, `litmus-packages/deref/argument-steps.accept.json` |
-| `ops.deref.index` | `litmus-packages/deref/index.accept.json`, `litmus-packages/deref/index-two-steps.reject.json` |
+| `ops.deref.dot` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/dot.accept.json`, `litmus-packages/deref/dot-private.accept.json`, `litmus-packages/deref/dot-two-steps.reject.json`, `litmus-packages/deref/dot-missing.reject.json`, `litmus-packages/deref/dot-computed.accept.json`, `litmus-packages/deref/dot-receiver.accept.json`, `litmus-packages/deref/dot-undetermined.reject.json`, `litmus-packages/deref/argument-steps.accept.json` |
+| `ops.deref.index` | `litmus-packages/deref/step-index.accept.json`, `litmus-packages/deref/index.accept.json`, `litmus-packages/deref/index-two-steps.reject.json` |
 | `ops.precedence` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
 | `syntax.expr` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
 | `syntax.lex.tokens` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-star.reject.json` |
@@ -132,14 +134,18 @@ In Zig only arrays, slices and pointers to them have an index. Here a type can a
 |---|---|
 | `ops.deref` | `x.*` in place of `*x`. It says which member is called and what the place holds |
 | `ops.deref.dot` | The step is written `.*`, and one is left out at most, where any number was. It says where a method with a written receiver belongs, and what happens if a type is not known yet |
-| `ops.index` | An index follows one type, by `ops.deref.index` |
+| `ops.index` | It names the postfix. An index follows one type, by `ops.deref.index` |
 | `ops.precedence`, `syntax.expr`, `syntax.lex.tokens` | `.*` is a token and a postfix. The prefix `*` is gone |
 | `life.rules` | *Open* also yields a read-only place, from a `RefMut` held by `&` |
 | `types.param.type`, as [RFC 0052](0052-static-data.md) revises it | The `Target` of any implementation of `Deref` may be `str` or `[U]`, and generic code may lend one |
 
 Two rows of [DECISIONS.md](../../DECISIONS.md) speak of this: "Prefix `*r`; `.` dereferences its left side and
 nothing else does" and "`.` looks through `Deref` for fields and methods; arguments and operands do not".
-The first changes: the step is a postfix, and an index follows it too. The second stays.
+The first changes: the step is a postfix, and an index follows it too. The second stays. So does the decision that
+[borrowed bindings use place syntax](../decisions/borrowed-bindings-use-place-syntax.md) and a star is only for dereference, with the new spelling.
+
+`ops.index` and `types.param.type` have no row of their own above. What a program sees of the two changes is tested by the
+examples of `ops.deref.index` and `ops.deref.trait`.
 
 About 30 decided examples and two programs in `examples/` write a prefix `*`. The build
 rewrites them to `x.*` or, where the place is a borrow and the star means nothing, drops the star. What each example asks stays
@@ -151,7 +157,7 @@ as it is. `litmus/ops-deref/deref-argument.reject.prvb` stays rejected, and its 
 |---|---|
 | Types and interfaces | Two traits. Type inference gains nothing at a call: `x.*` has the type `Target` of the type of `x` |
 | Contracts, logic and proofs | The caller knows `shows` for each step, as after a call of `deref`. None of the forms is written in logic |
-| Ownership and permissions | `x` is held while the place is in use. `put(&mut b.*, b.y)`, `b.push(b.len())` and `swap(&mut b.x, &mut b.y)` are rejected through a box, as they are through `get_mut`, though they are not for a plain place |
+| Ownership and permissions | `x` is held while the place is in use. `put(&mut b.*, b.y)`, `b.push(b.len())` and `swap(&mut b.x, &mut b.y)` are rejected through a box, as they are through `get_mut`, though they are not for a plain place. A test and an index through a `RefMut` need `let s = &mut m.*;` first, since what one step finds is not known at the next |
 | Erasure and runtime behavior | One call of a small function for each step, inlined as `get` is |
 | Modules, compilation and caching | An implementation of `Deref` is part of a type's interface. No argument is looked at twice |
 | C interoperability | None. `Ptr<T>` implements neither trait |
@@ -183,10 +189,11 @@ breaking an implementation.
 
 ## Prior art
 
-Zig has [`ptr.*`](https://ziglang.org/documentation/master/#Pointers) and no prefix. Its compiler says of a dot that
+Zig has [`ptr.*`](https://ziglang.org/documentation/master/#Pointers) and no prefix, and `.**` is an error that asks
+for a space. A comment in its compiler says
 "Zig allows dereferencing a single pointer during field lookup"
 ([`fieldVal` in Sema.zig](https://github.com/ziglang/zig/blob/0.14.0/src/Sema.zig)), and a method call finds its function the same way. An
-index and a range work on a pointer to an array and on a slice. A call never follows a pointer. Zig does turn a pointer
+index and a range work on a pointer to an array and on a slice. An argument never follows a pointer. Zig does turn a pointer
 to an array into a slice at a call, which is another matter: here that is written `&a[..]`.
 
 Rust has the trait, writes `*x`, follows any number of types for a dot, and follows them at a call too
@@ -199,13 +206,15 @@ None for the owner. The exact words of the messages are the build's to change.
 
 What ran, on the compiler of PR 739: the trait under another name, with
 implementations for `Box`, `Ref` and an own type, and a generic function over it. And the examples, with
-each step written as `get`, `get_mut`, `deref` or `deref_mut`. 16 of the 19 accepted ones pass so. `argument-slice` needs
-`Vec` as a slice, and `constant` and `dot-receiver` stop at something else that the compiler does not support yet.
-15 of the 18 rejected ones pass once the one mistake they ask about is put right. The other three were not
-corrected: two give the error they expect, and `dot-undetermined` stops at an unsupported type.
+each step written as `get`, `get_mut`, `deref` or `deref_mut`. An index or a right side that reads the place it
+writes was put in a `let` before the assignment. Of the 21 accepted examples 18 pass so. `argument-slice` needs
+`Vec` as a slice, `constant` stops at something else that the compiler does not support yet, and `dot-receiver` asks for a lookup
+that it does not have. Of the 20 rejected ones 15 pass once the one mistake they ask about is put right, and `step-result` and
+`own-type-other-contract` give the error they expect. `target-size`, `constant-written` and `dot-undetermined` were only read.
 
-One thing does not work today: assigning to an element of a place that an accessor yields, `b.get_mut()[1] = 7`,
-stops in the compiler's own checker ([issue](../../issues/deref.md)). `b[1] = 7` needs it.
+Two things that the rules promise do not work today through `get_mut`, and are part of step 2 ([issue](../../issues/deref.md)):
+`b.get_mut() = e` is rejected (P0307) if `e` or an index reads `b`, and assigning to an element of a place that an
+accessor yields stops in the compiler's own checker (P0907).
 
 The build goes in these steps:
 

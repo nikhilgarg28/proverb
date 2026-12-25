@@ -92,8 +92,12 @@ held by `&mut`.
 `x.*` is the place that the call `Deref::deref(&x)` yields. Where that place or a part of it
 is assigned, lent by `&mut` or the receiver of a method that takes `&mut self`, it is the place that
 `DerefMut::deref_mut(&mut x)` yields, and the type must implement `DerefMut`.
-`x` may be all that the receiver of a method call may be: a place, a constant or a computed
-value, which is then held for as long as such a receiver is.
+
+`x` may be a place, a constant, a const parameter, or a computed value. A constant is not
+followed where `deref_mut` is needed, since the write would go to a copy. A computed value goes
+into an unnamed local that lasts to the end of the statement, so `width(&make().*)` is accepted. It has to be consumed
+or discarded there like any local, and `let p = &make().*;`, which would outlast it, is
+rejected: the message says to name the value first.
 
 `x.*` is like any place that an accessor yields. A `Copy` value is copied out of
 it. No other value is moved out of it. `x` is held for as long as
@@ -102,16 +106,21 @@ that has `x` as a local or takes it by value therefore cannot return `x.*`
 ([fn.accessor.origin](04-functions.md)). `Ref::deref(self)` and
 `Static::get(self)` stay, which hold only the lifetime or nothing.
 
-In `x.* = e`, and where a part of `x.*` is assigned, `e` is evaluated first and
-then `deref_mut` is called. So `e` may read `x`. The same holds for `x.* += e` and the other
-compound assignments, which call `deref_mut` once.
+Wherever a place is used, the indices in it are evaluated from left to right before any step in it is
+made. In an assignment `e` comes before them. So `b.* = e` and `b.*[i] = e` may read `b` in `e` and in `i`.
+The same holds for `b.* += e` and the other compound assignments, which call `deref_mut` once.
+
+A written step is a call like any other. `x.* # (&a)` gives it what it needs, and `let n # h = x.*;`
+names what it proves.
 
 ```
 b.* = Point { x: 5, y: 6 };         // accept: b is a `let mut` of type Box<Point>
 b.* = Point { x: b.y, y: b.x };     // accept: the right side is read first
+v.*[v.len() - 1] = 0;               // accept: the index is evaluated first, and `0 < v.len()` is known
 let n = count.*;                    // accept: count is a Box<u32>
 let w = width(&r.*.*);              // accept: r is a Ref<k, Box<Point>>, where Alive<k> is held
 let p = b.*;                        // reject: Point is not Copy
+HOME.* = p;                         // reject: HOME is a constant
 ```
 
 r[ops.deref.explicit]
@@ -119,7 +128,7 @@ Only a dot and an index follow a type without a `.*`, and each of them follows o
 ([ops.deref.dot](#the-dot-and-the-index)). `&x` lends `x` itself,
 whatever the type of the parameter is, and an operand, an argument, a
 `let` and a result are what is written. Where the type of `x` is not the one
-expected, and `x.*`, or `x.*.*` and so on, has that type, the error suggests it.
+expected, and `x.*` or `x.*.*` has that type, the error suggests it.
 
 ```
 fn width(p: &Point) -> u32 { p.x }
@@ -141,31 +150,41 @@ fn for its value where it has one, as `Box::value`.
 
 ## The dot and the index
 
-`ops.deref.dot`, revised: `x.f` is the field `f` of the type of `x`. If that type has no field `f` and
-implements `Deref`, `x.f` is `x.*.f`. `x.m(..)` is the method `m` of the type of `x`. If that type has no
-method `m` and implements `Deref`, it is `x.*.m(..)`. So a member of the type itself is
-always preferred, and at most one step is left out. A second one is written.
+`ops.deref.dot`, revised: `x.f` is the field `f` of the type of `x`, a name or a position. If that type
+has no field `f` that is visible here and implements `Deref`, `x.f` is `x.*.f`. `x.m(..)` is the method
+`m` of the type of `x`. If that type has no method `m` that is visible here and
+whose bounds hold, and implements `Deref`, it is `x.*.m(..)`. So a member of the type itself is
+always preferred, and what a type keeps private never hides a member of the value it leads to. At
+most one step is left out. A second one is written.
 
 - A method whose receiver has a written type ([fn.method.receiver](04-functions.md)) is a method
   of that type, after the type's own. For `fn iter(self: Ref<k, Self>)` in `impl List`,
   `r.iter()` with `r: Ref<k, List>` takes `r` by value and no step is made.
-- If `x` is a computed value, the rule starts from the local that holds it
-  ([values.place.fresh](03-values-and-places.md)). So `pick(r, s).x` reads a field
-  through the `Ref` that `pick` returns.
-- If it depends on an argument that is not known yet which implementation of `Deref` the type of `x` has,
-  the program is rejected, and the message asks for the type. No implementation is chosen because its
-  `Target` has the member.
+- If `x` is a computed value and the step is made, `x.f` is `x.*.f` in everything, so `pick(r, s).x` is
+  a place behind the `Ref` that `pick` returns. A field of the type itself is read
+  by [values.place.fresh](03-values-and-places.md), as before.
+- If the choice depends on an argument that is not known yet, such as which implementation of `Deref` the
+  type of `x` has, the program is rejected, and the message asks for the type. Nothing is
+  chosen because it has the member.
 
 r[ops.deref.index]
-`x[i]` and `x[a..b]` index `x` if its type is an array or a slice or implements
-`Index` ([ops.index](06-operations.md)). If it is none of these and implements `Deref`, they are `x.*[i]` and
-`x.*[a..b]`. As with a dot, at most one step is left out.
+`x[i]` indexes `x` if its type is an array or a slice, or implements `Index` for any type of index
+([ops.index](06-operations.md)). Otherwise, if the type implements `Deref`, it is `x.*[i]`. A range is a part of
+an array or a slice only, so `x[a..b]` is `x.*[a..b]` if the type of `x` is neither and implements `Deref`.
+As with a dot, at most one step is left out.
+
+Each step is a call of its own, and what is known of the value that one yields is known of the next only
+as far as `shows` says. For a `Box`, a `Vec` or a `Ref` that is enough: `if i < v.len() { v.*[i] }` is
+accepted. A `RefMut` says nothing, so a test and an index that relies on it go through one step,
+`let s = &mut m.*;`. The place that a step yields has no name in logic ([ops.by.operands](37-proposed-proof-slots.md)), so `b[i] by h`
+is rejected as `b.*[i] by h` is, and is written with such an `s`.
 
 ```
 p.x                 // `p.*.x`, for p: Ref<k, Point>
 p.x = 3;            // `p.*.x = 3`, for p: RefMut<k, Point>
 r.x                 // reject: r is a Ref<k, Box<Point>>; write `r.*.x`
 b[1]                // `b.*[1]`, for b: Box<[u32; 4]>
+b.cell              // `b.*.cell`, for b: Box<Node>: the box has a field of that name, which is private
 ```
 
 ## How it is written
@@ -180,6 +199,10 @@ program writes a prefix `*`, the error names `x.*`, with the fix.
 `syntax.lex.tokens`, revised: Adds: "`.*` is one token." So `n.*=1` assigns to `n.*`. `.*` followed at once
 by a `*` is an error, and `n.* * m` is a product.
 
-Where another chapter writes `*x` for following a type, it means `x.*`: `ops.index`,
-`ops.pat.modes`, `ptr.borrow`, `values.match.place`, `life.final`, `life.scope`, `ops.by.operands`, chapter 14 and
-chapter 40.
+`ops.index`, revised in one phrase: "as prefix `*r` is bound" becomes "as the postfix `r.*` is bound".
+[ops.deref.index](#the-dot-and-the-index) says when an index follows a type first.
+
+Other chapters write a prefix `*` in two senses. Where it follows a type, it is now `x.*`: `ptr.borrow`,
+`values.match.place`, `life.final`, `life.scope`, chapter 14 and chapter 40. Where it stands before a
+place that is lent already, it is dropped, since such a place is written by its name: `ops.pat.modes`, whose `&*e` is `&e`, the
+"`*r` of a reference" in `ops.by.operands`, and the `*self` of chapter 60.
