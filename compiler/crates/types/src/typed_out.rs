@@ -3175,14 +3175,8 @@ impl<'a> Emit<'a> {
                 };
                 let explicit = written.and_then(|arg| self.permission_local(arg));
                 if let (Some(arg), None) = (written, explicit) {
-                    let passed = self.argument(arg, e.mode)?;
-                    let mut paths = vec![];
-                    if e.mode == Mode::Shr && entry.label.is_none() {
-                        self.shared_parts(e.ty, ty, &mut vec![], &mut |ty, path| {
-                            paths.push((ty, path.to_vec()))
-                        });
-                    }
-                    self.pass_parts(passed, &paths, &mut out)?;
+                    let parts = (e.mode == Mode::Shr && entry.label.is_none()).then_some(e.ty);
+                    self.pass_written(arg, e.mode, ty, parts, &mut out)?;
                     continue;
                 }
                 let mut emit = |ty, path: &[(t::TyId, u32)]| {
@@ -3214,6 +3208,26 @@ impl<'a> Emit<'a> {
             return None;
         };
         self.local_index.get(&local.decl).copied()
+    }
+
+    /// Pass the written entry `arg` in mode `m`, which is no local. `parts`
+    /// is the declared type of the entry whose shared parts the callee takes.
+    fn pass_written(
+        &mut self,
+        arg: Node<'a>,
+        m: Mode,
+        ty: t::TyId,
+        parts: Option<Ty>,
+        out: &mut Vec<t::Entry>,
+    ) -> R<()> {
+        let passed = self.argument(arg, m)?;
+        let mut paths = vec![];
+        if let Some(declared) = parts {
+            self.shared_parts(declared, ty, &mut vec![], &mut |ty, path| {
+                paths.push((ty, path.to_vec()))
+            });
+        }
+        self.pass_parts(passed, &paths, out)
     }
 
     /// Pass the written entry `arg`, or, where the callee takes the parts

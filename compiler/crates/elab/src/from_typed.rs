@@ -18897,9 +18897,11 @@ impl<'a> Body<'a> {
                 needs,
                 outputs,
             } => {
-                let o = self.operand_before(f, args.iter().any(t::Expr::may_emit))?;
-                let mut args = self.args(args)?;
-                args.extend(self.value_args(e.node, needs)?);
+                let args: Vec<&t::Expr> = args.iter().chain(passed(needs)).collect();
+                let o = self.operand_before(f, args.iter().any(|a| a.may_emit()))?;
+                let mut args = self.args(&args)?;
+                let entries = self.value_args(e.node, &mut args, needs)?;
+                args.extend(entries);
                 let call = c::RVal::CallPtr { o, args };
                 if outputs.is_empty() {
                     call
