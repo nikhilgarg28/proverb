@@ -1211,7 +1211,7 @@ fn facts_after(
             split_fact(k, st, x, t, &mut out);
         } else if let Some(shape) = b.shape()
             && let ShapeView::Scalar { r#type } = st.shape_view(shape)
-            && r#type == c::tree::id(st, &c::tree::char_ty())
+            && r#type == k.char_ty(st)
             && let Some([nat, range]) = args_of(st, r#type, "PSigma")
         {
             // Scalar validity travels with the snapshot even across a call.

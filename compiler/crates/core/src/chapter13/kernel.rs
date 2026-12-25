@@ -2068,6 +2068,21 @@ type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMa
 struct Constants {
     store: u64,
     ids: crate::intern::FxMap<Scalar, Tm>,
+    /// The type of a `char`'s snapshot.
+    char_ty: Option<Tm>,
+}
+
+impl Constants {
+    /// Those of the store `st`, which none of another store is good for.
+    fn of(&mut self, st: &Store) -> &mut Constants {
+        if self.store != st.serial() {
+            *self = Constants {
+                store: st.serial(),
+                ..Constants::default()
+            };
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -5474,7 +5489,7 @@ impl<'p> Kernel<'p> {
                 scalar(st, b)
             }
             Ty::Char => {
-                let ty = super::tree::id(st, &super::tree::char_ty());
+                let ty = self.char_ty(st);
                 scalar(st, ty)
             }
             Ty::Tuple { elems, .. } if elems.is_empty() => {
@@ -6902,13 +6917,7 @@ impl<'p> Kernel<'p> {
     /// asks for it ([`Constants`]).
     fn scalar(&self, st: &mut Store, k: Scalar) -> Tm {
         let mut known = self.constants.borrow_mut();
-        if known.store != st.serial() {
-            *known = Constants {
-                store: st.serial(),
-                ..Constants::default()
-            };
-        }
-        *known.ids.entry(k).or_insert_with(|| match k {
+        *known.of(st).ids.entry(k).or_insert_with(|| match k {
             Scalar::Int {
                 value,
                 width,
@@ -6918,6 +6927,13 @@ impl<'p> Kernel<'p> {
                 super::tree::id(st, &super::tree::char_const(u128::from(scalar)))
             }
         })
+    }
+
+    /// The type of a `char`'s snapshot, built the first time `st` asks for
+    /// it: the search asks at every scalar of every scope it reads.
+    pub fn char_ty(&self, st: &mut Store) -> Tm {
+        let mut known = self.constants.borrow_mut();
+        *(known.of(st).char_ty).get_or_insert_with(|| super::tree::id(st, &super::tree::char_ty()))
     }
 
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
