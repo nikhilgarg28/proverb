@@ -162,7 +162,7 @@ fn resolve_all(kinds: &[u32], names: &[u32], out: &mut [usize], ks: List<Nat>, n
   every program of up to 8 tokens: 2,015,539 tables with 5,240,402 uses
   ([stage/brute_table.c](stage/brute_table.c)).
 - It calls `resolve` for each use, so it takes quadratic time. A real stage
-  walks the program once with a stack of open blocks. That is not written.
+  walks the program once, which the next section does.
 - Lean has not checked this one: the exporter covers no `&mut` yet.
 - Entries of tokens that are not uses keep what they held. The contract does
   not say so.
@@ -184,6 +184,47 @@ It ran into five gaps of the compiler, all still there on `81e16072e`:
    `Option<Nat>`, is not supported (P0300). `Some(model!(j))` works.
 5. `prove!(forall |j: Nat| j < s.len() ==> s[j] === 7) by |j, h| ..` finds no
    bound for its own `s[j]` (P0312).
+
+### One pass over the program
+
+[stage/onepass.prvb](stage/onepass.prvb) keeps the same contract and gives up
+the quadratic time. It goes through the program once, and it needs no memory
+besides the output slice: the entry of a declaration or of a `{` holds the last
+token before it that still counts there, so these entries are the stack.
+
+- A use follows them back to the first declaration of its name (`find`).
+- A `}` follows them back to the `{` it closes and goes on from that one's entry
+  (`close`). No token is passed twice by a `}`, since what it passes no longer
+  counts.
+
+Results on main at `81e16072e`:
+
+- It checks in 2 s, and nothing is assumed. The specification is that of
+  `table.prvb`, word for word.
+- 14 broken versions are rejected (`stage/broken.py <proverb> onepass.prvb`).
+- It agrees with the direct reading of the specification on the same 2,015,539
+  programs ([stage/brute_onepass.c](stage/brute_onepass.c)).
+- The compiled code takes 50 to 100 ns per token from 1,000 up to 1,000,000
+  tokens, with 16 names and blocks up to 50 deep (gcc `-O2`, on a loaded
+  machine).
+- Size, without comments: 33 lines of specification, about 385 lines in lemmas,
+  and 168 lines for the three functions, of which about half are proof steps.
+- A use can still be slow: it passes every declaration that is visible, as there
+  is no table by name. A real stage would have one.
+
+The proof turns on one definition, `last(ks, i, r)`: `r` is one more than the
+last token before `i` that still counts at `i`. The rest says how each kind of
+token changes it. About a third of the lemma lines only open or close a
+definition, or move a fact along an equation, and `search` found few of the
+steps on its own that quantify over positions.
+
+It ran into two more gaps:
+
+6. `let u = lemma(n); u(0, _)` in a logic fn, where the lemma proves a `forall`,
+   is refused ("a proof applied to more arguments than it takes", P0300).
+   Writing the type of `u` helps.
+7. `snap!(0usize)` is not supported (P0300). `let zero = 0usize; snap!(zero)`
+   works.
 
 ### B. Lean checks the model and the code
 

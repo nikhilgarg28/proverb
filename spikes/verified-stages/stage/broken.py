@@ -1,6 +1,6 @@
 """Break the resolver in several ways and confirm the compiler rejects each.
 
-    python3 broken.py <proverb> [scopes_short.prvb | table.prvb]
+    python3 broken.py <proverb> [scopes_short.prvb | table.prvb | onepass.prvb]
 """
 import os
 import subprocess
@@ -29,6 +29,24 @@ if FILE == "table.prvb":
         "never writes": ("            out[i] = a;\n", ""),
         "leaves out the last entry": ("while i < kinds.len() {", "while i + 1 < kinds.len() {"),
         "looks up another name": ("resolve(&kinds, &names, i, names[i], ks, ns)", "resolve(&kinds, &names, i, names[0], ks, ns)"),
+    }
+
+if FILE == "onepass.prvb":
+    VERSIONS = {
+        "accepts another name": ("if kind == 3 && declared == name {", "if kind == 3 {"),
+        "accepts a block that opens": ("if kind == 3 && declared == name {", "if declared == name {"),
+        "returns the position itself": ("                return r;\n" if 0 else "            return r;\n", "            return j;\n"),
+        "looks only at the last declaration": ("        r = e;\n        none = none1;", "        r = 0;\n        none = none1;"),
+        "closes no block": ("            return e;\n", "            return r;\n"),
+        "closes every block": ("            return e;\n", "            return 0;\n"),
+        "closes at a declaration": ("        if kind == 1 {", "        if kind == 3 {"),
+        "forgets a declaration": ("if kind == 1 || kind == 3 {", "if kind == 1 {"),
+        "forgets a block that opens": ("if kind == 1 || kind == 3 {", "if kind == 3 {"),
+        "forgets that a block closes": ("            cur = r;\n", ""),
+        "counts a token from its own position": ("            cur = i;\n", "            cur = i - 1;\n"),
+        "never writes an answer": ("find(&kinds, &names, &out, i, name, cur, ks, ns);", "0usize;"),
+        "leaves out the last entry": ("while i < kinds.len() {", "while i + 1 < kinds.len() {"),
+        "looks up another name": ("find(&kinds, &names, &out, i, name, cur, ks, ns)", "find(&kinds, &names, &out, i, names[0], cur, ks, ns)"),
     }
 
 
