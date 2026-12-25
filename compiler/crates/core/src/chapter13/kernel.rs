@@ -318,6 +318,7 @@ pub fn tuple_scope_impl(
                 maybe_linear: false,
                 copy: false,
                 phantom: false,
+                maybe_foreign: false,
             })
             .collect(),
         indices: vec![],
@@ -394,6 +395,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         maybe_linear: true,
         copy: false,
         phantom: false,
+        maybe_foreign: false,
     })
     .chain(t.params.iter().map(|p| TyParam {
         name: p.clone(),
@@ -401,6 +403,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         maybe_linear: false,
         copy: false,
         phantom: false,
+        maybe_foreign: false,
     }))
     .collect()
 }
@@ -4009,6 +4012,7 @@ impl<'p> Kernel<'p> {
             maybe_linear: false,
             copy: false,
             phantom: false,
+            maybe_foreign: false,
         }])
         .scope_context(st)
     }
@@ -6798,13 +6802,27 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The type parameter `name` may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    fn maybe_foreign(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && q.maybe_foreign)
+    }
+
     /// A place of the type is only ever borrowed (`Kernel.isUnsized`): a
-    /// slice, text, or an object that foreign code made.
+    /// slice, text, an object that foreign code made, or a type parameter
+    /// that may stand for one.
     pub fn is_unsized(&self, st: &mut Store, t: &Ty) -> bool {
         let foreign = &self.declarations.foreign;
         t.unsized_()
-            || !foreign.is_empty()
-                && matches!(self.norm_ty(st, t), Ty::Named { name, .. } if foreign.contains(&name.as_str()))
+            || match t {
+                Ty::Param { name } => self.maybe_foreign(name),
+                _ if foreign.is_empty() => false,
+                _ => match self.norm_ty(st, t) {
+                    Ty::Named { name, .. } => foreign.contains(&name.as_str()),
+                    Ty::Param { name } => self.maybe_foreign(&name),
+                    _ => false,
+                },
+            }
     }
 
     /// The fields of a struct type, or the components of a tuple by position.

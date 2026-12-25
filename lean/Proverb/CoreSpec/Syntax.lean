@@ -393,6 +393,9 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- May stand for a foreign object (`foreign.object.foreign`), so a value of
+  it is only ever behind a borrow or a pointer. -/
+  maybeForeign : Bool := false
 
 /-- `R ::= val T | & T | &mut T | (B T, ..)` (`core.syntax.functions`): an
 owned result, or the places an accessor yields, each with its mode. `& T` is

@@ -1129,7 +1129,10 @@ partial def itype : RTy → RM (Option IType)
         if let some ty ← itype e then fields := fields ++ [(toString i, ty)]
       setStruct name fields
     pure (some (.struct name))
-  | t@(.named n _) => do
+  | t@(.named n args) => do
+    -- all of an owner that runs is its pointer (`foreign.own.cross`)
+    if P.structs.any fun s => s.name == n && ownsForeign s then
+      if let [object] := args then return some (.ptr (← needed (← itype object)))
     let name := t.show
     let ty := t.toTy
     if P.structs.any (·.name == n) then

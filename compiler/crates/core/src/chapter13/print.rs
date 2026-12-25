@@ -941,6 +941,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.copy {
         bounds.push("Copy");
     }
+    if p.maybe_foreign {
+        bounds.push("?Foreign");
+    }
     let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
     bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {

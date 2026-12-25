@@ -18,7 +18,7 @@ fn fail(code: proverb_syntax::Code, name: &str, span: Span, why: String) -> Diag
             .help("remove `extern`, or use a nonempty Copy and Discard struct with admitted extern field types")
     } else {
         d.note("the rule applies to every defined extern function; no validation checks are inserted")
-            .help("C passes plain values, `extern` structs, borrows and slices of these, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
+            .help("C passes plain values, `extern` structs, `Own`, borrows and slices of plain values, `&str`, and other structs and enums behind `&` or `&mut`; establish required facts inside the boundary function")
     }
 }
 pub(crate) struct Values<'a> {
@@ -120,6 +120,8 @@ impl<'a> Values<'a> {
                     "`{}` crosses only behind a pointer: it is not declared `extern`",
                     d.name
                 )),
+                // the pointer that it holds (`foreign.own.cross`)
+                _ if Some(id) == self.sigs.own_adt => Ok(()),
                 _ => self.cached_adt(id),
             },
             (Mode::Val, _) => self.cached_value(t),

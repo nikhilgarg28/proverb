@@ -213,6 +213,16 @@ pub enum CType {
     /// A type of this name that C never looks inside.
     Object(String),
 }
+impl CType {
+    /// The object that it names, itself or behind pointers.
+    pub fn object(&self) -> Option<&str> {
+        match self {
+            CType::Object(name) => Some(name),
+            CType::Pointer(of) => of.object(),
+            CType::Plain | CType::Size | CType::Text => None,
+        }
+    }
+}
 /// A parameter of an exported function as its source declares it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ExportParam {

@@ -142,17 +142,20 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
-/-- A type parameter not bounded `Phantom` is written without the field,
-so programs that do not use Phantom keep their form. -/
+/-- A type parameter not bounded `Phantom`, or that stands for no foreign
+object, is written without that field, so programs that use neither keep their
+form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
-    | .obj kvs => .obj (if q.phantom then kvs else kvs.erase "phantom")
+    | .obj kvs =>
+      let kvs := if q.phantom then kvs else kvs.erase "phantom"
+      .obj (if q.maybeForeign then kvs else kvs.erase "maybeForeign")
     | j => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTyParam.fromJson?
-        (.obj (if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)))
+    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["phantom", "maybeForeign"].foldl (init := kvs)
+        fun kvs f => if kvs.contains f then kvs else kvs.insert f (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's

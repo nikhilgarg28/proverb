@@ -178,6 +178,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// The parameter of std's `Own`, which may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_foreign: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.

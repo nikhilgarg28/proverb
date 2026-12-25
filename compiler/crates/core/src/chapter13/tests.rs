@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1097;
+const CORPUS_SIZE: usize = 1115;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -857,6 +857,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         maybe_linear: false,
         copy: false,
         phantom: false,
+        maybe_foreign: false,
     });
     sig.needs.push(NeedsParam {
         name: "entry".into(),
@@ -1838,6 +1839,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
                 indices: vec![],
                 bindings,
             }],
+            maybe_foreign: false,
         }]);
         let context = scoped.scope_context(st);
         let (_, LogicalTy::Ty { r#type }) = context

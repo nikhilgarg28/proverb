@@ -1139,6 +1139,10 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// May stand for a foreign object (`foreign.object.foreign`), so a value
+    /// of it is only ever behind a borrow or a pointer.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub maybe_foreign: bool,
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -1450,6 +1454,28 @@ pub struct StructDecl {
     /// (`foreign.object.fields`).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub foreign: bool,
+}
+
+impl StructDecl {
+    /// `foreign.own.cross`: a sealed linear struct over a type that may stand
+    /// for a foreign object, whose first field is a pointer to it and whose
+    /// other fields are logical. Its module alone can say what holding one
+    /// means, and the pointer is all of it that runs, so it crosses to foreign
+    /// code as that pointer.
+    pub fn owns_foreign(&self) -> bool {
+        let ([param], [(_, Ty::Ptr { target }), rest @ ..]) =
+            (&self.type_params[..], &self.fields[..])
+        else {
+            return false;
+        };
+        param.maybe_foreign
+            && self.sealed.is_some()
+            && self.linear
+            && self.drop.is_none()
+            && self.indices.is_empty()
+            && matches!(&**target, Ty::Param { name } if *name == param.name)
+            && rest.iter().all(|(_, t)| t.is_logical())
+    }
 }
 
 /// The field of a foreign object that stands for what its declaration does

@@ -736,6 +736,7 @@ pub fn drop_sig() -> c::FnSig {
             maybe_linear: false,
             copy: false,
             phantom: false,
+            maybe_foreign: false,
         }],
         generic: vec![],
         params: vec![(
@@ -6242,6 +6243,7 @@ impl Types<'_> {
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
                     phantom: false,
+                    maybe_foreign: p.maybe_foreign,
                 })
             })
             .collect()
@@ -6421,7 +6423,11 @@ impl Types<'_> {
             Some(item)
                 if matches!(
                     item.as_str(),
-                    "ref.deref" | "ref_mut.deref_mut" | "ref_mut.freeze"
+                    "ref.deref"
+                        | "ref_mut.deref_mut"
+                        | "ref_mut.freeze"
+                        | "own.get"
+                        | "own.get_mut"
                 ) && f.attrs.trusted
                     && f.body.is_none() =>
             {

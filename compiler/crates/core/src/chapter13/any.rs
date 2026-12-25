@@ -331,6 +331,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                 maybe_linear: *maybe_linear,
                 copy: false,
                 phantom: false,
+                maybe_foreign: false,
             }
         }))
         .collect()
@@ -620,36 +621,55 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
 
 // Visitors, not lists: a body with many ordinary locals needs no temporary
 // list.
-fn target_tys<'t>(f: &'t Target, out: &mut dyn FnMut(&'t Ty)) {
-    f.types.iter().for_each(&mut *out);
-    if let super::Callee::Member { args, .. } = &f.callee {
-        args.iter().for_each(&mut *out);
+/// Where a body writes a type.
+#[derive(Clone, Copy)]
+pub(super) enum Written<'t> {
+    /// Its `usize`th type argument to the function named.
+    Argument(&'t str, usize),
+    Elsewhere,
+}
+
+type OnType<'a, 't> = &'a mut dyn FnMut(Written<'t>, &'t Ty);
+
+fn arguments<'t>(callee: &'t str, types: &'t [Ty], out: OnType<'_, 't>) {
+    for (i, t) in types.iter().enumerate() {
+        out(Written::Argument(callee, i), t);
     }
 }
 
-fn rval_tys<'t>(r: &'t RVal, out: &mut dyn FnMut(&'t Ty)) {
+fn target_tys<'t>(f: &'t Target, out: OnType<'_, 't>) {
+    match &f.callee {
+        super::Callee::Fn { g } => arguments(g, &f.types, out),
+        super::Callee::Member { args, .. } => {
+            let types = f.types.iter().chain(args);
+            types.for_each(|t| out(Written::Elsewhere, t));
+        }
+    }
+}
+
+fn rval_tys<'t>(r: &'t RVal, out: OnType<'_, 't>) {
     match r {
         RVal::Use {
-            o: Operand::FnAddr { types, .. },
-        } => types.iter().for_each(&mut *out),
+            o: Operand::FnAddr { g, types, .. },
+        } => arguments(g, types, out),
         RVal::Call { f, .. } => target_tys(f, out),
         RVal::Struct { ty, .. } | RVal::Variant { ty, .. } | RVal::Array { elem: ty, .. } => {
-            out(ty)
+            out(Written::Elsewhere, ty)
         }
         RVal::AnyMk { ty, witnesses, .. } => {
-            out(ty);
-            witnesses.iter().for_each(&mut *out)
+            let types = std::iter::once(ty).chain(witnesses);
+            types.for_each(|t| out(Written::Elsewhere, t));
         }
         _ => {}
     }
 }
 
 /// The types a body writes (`stmtTys`).
-pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut dyn FnMut(&'t Ty)) {
+pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: OnType<'_, 't>) {
     loop {
         s = match s {
             Stmt::Var { ty, rest, .. } => {
-                out(ty);
+                out(Written::Elsewhere, ty);
                 rest
             }
             Stmt::Assign { r, rest, .. } => {
@@ -684,7 +704,7 @@ pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut dyn FnMut(&'t Ty)) {
                 rest
             }
             Stmt::OpenAny { ty, body, .. } => {
-                out(ty);
+                out(Written::Elsewhere, ty);
                 body
             }
             Stmt::Jump { .. }
@@ -759,7 +779,7 @@ pub(super) fn prepare_types<'p>(
     collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
     collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     for body in functions.bodies() {
-        stmt_tys(body, &mut |t| admission_nodes(t, &mut nodes));
+        stmt_tys(body, &mut |_, t| admission_nodes(t, &mut nodes));
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
@@ -858,6 +878,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         maybe_linear: b.1,
                         copy: false,
                         phantom: false,
+                        maybe_foreign: false,
                     }));
                 }
                 body

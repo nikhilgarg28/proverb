@@ -11,7 +11,6 @@
 3: this static initializer
 2: an `extern fn` pointer type
 2: this name as a value
-1: a call with a different number of arguments
 1: a permission field without checked indices
 1: a permission the compiler could not type
 1: an assignment to something that is not a local or field

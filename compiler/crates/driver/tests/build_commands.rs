@@ -4850,6 +4850,185 @@ fn main() -> u32 {{
     }
 }
 
+/// An object that C makes for Proverb to end (`foreign.own`,
+/// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
+/// exports, and contracts follow its logical fields.
+#[test]
+fn objects_of_c_are_owned() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct key { int32_t bits; };
+struct list *list_new(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+int32_t list_last(const struct list *v);
+void list_free(void *v);
+void list_end(struct list *v);
+struct key *key_new(void);
+void key_free(struct key *k);
+int32_t left(void);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static int32_t alive;
+struct list *list_new(void) { alive++; return calloc(1, sizeof(struct list)); }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+int32_t list_last(const struct list *v) { return v->x[v->n - 1]; }
+void list_free(void *v) { alive--; free(v); }
+struct key *key_new(void) { struct key *k = malloc(sizeof *k); alive++; k->bits = 5; return k; }
+void key_free(struct key *k) { alive--; free(k); }
+int32_t left(void) { return alive; }
+extern struct list *pushed(struct list *v, int32_t x);
+extern size_t finish(struct list *v);
+int32_t drive(void) {
+    struct list *v = pushed(pushed(list_new(), 1), 2);
+    return finish(v) == 2 && alive == 0 ? 42 : 1;
+}
+"#,
+    );
+    let declarations = r#"
+use std::ffi::Own;
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    #[derive(Copy)]
+    pub struct key { pub bits: i32 }
+
+    trusted "an empty list" fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "the last item" fn list_last(v: &list) -> i32 needs(@(0 < v.len));
+    trusted "ends the list" fn list_free(v: Own<list>);
+    trusted "a new key" fn key_new() -> Own<key>;
+    trusted "ends the key" fn key_free(k: Own<key>);
+    trusted "how many live" fn left() -> i32;
+    trusted "calls the two exports" fn drive() -> i32;
+}
+"#;
+    let exports = r#"
+pub extern fn pushed(v: Own<list>, x: i32) -> Own<list> {
+    let mut v = v;
+    list_push(&mut v.get_mut(), x);
+    v
+}
+pub extern fn finish(v: Own<list>) -> usize {
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}{exports}
+fn push_two(v: &mut Own<list>) gives(@(final!(v).value().len === v.value().len + 2)) {{
+    list_push(&mut v.get_mut(), 40);
+    list_push(&mut v.get_mut(), 2);
+}}
+fn counted() -> (n: usize) gives(@(n === 2)) {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}}
+fn last() -> i32 {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let x = list_last(&v.get());
+    list_free(v);
+    x
+}}
+fn bits() -> i32 {{
+    let mut k = key_new();
+    k.get_mut().bits = 9;
+    let b = k.get().bits;
+    key_free(k);
+    b
+}}
+fn main() -> u32 {{
+    if counted() != 2 || last() != 2 || bits() != 9 || left() != 0 {{ return 1; }}
+    if drive() == 42 {{ 42 }} else {{ 2 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "struct list;\n",
+        "struct list *pushed(struct list * v, int32_t x);",
+        "size_t finish(struct list * v);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for (code, expected) in [
+        // the duty to end it
+        (
+            "fn f() { let v = list_new(); }",
+            "P0311]: a linear value would be discarded here",
+        ),
+        (
+            "fn f(v: Own<list>) { list_free(v); list_free(v); }",
+            "P0310]: this value is no longer available",
+        ),
+        // only foreign code makes one
+        (
+            "fn f(v: &Own<list>) -> Ptr<list> { v.pointer }",
+            "P0204]: the field `pointer` of `Own` is visible only in its module",
+        ),
+        (
+            "fn f(p: Ptr<list>) -> Own<list> { Own { pointer: p } }",
+            "P0204]: the field `pointer` of `Own` is visible only in its module",
+        ),
+        (
+            "struct mine { x: u32 } fn f(v: Own<mine>) -> Own<mine> { v }",
+            "P0334]: `Own` holds what foreign code made, and `mine` is a Proverb type",
+        ),
+        (
+            "fn f(v: &Own<u32>) {}",
+            "P0334]: `Own` takes a type that an `import` declares",
+        ),
+        (
+            "fn f<T>(v: &Own<T>) {}",
+            "P0334]: `Own` takes a type that an `import` declares",
+        ),
+        // C has no name for where an `Own` is kept
+        (
+            "pub extern fn f(v: &Own<list>) {}",
+            "parameter `v`: `Own<list>` has no name in C",
+        ),
+        (
+            "import c \"list.h\" { trusted \"t\" fn list_end(v: Own<key>); }",
+            "`Own<key>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
@@ -10934,13 +11113,11 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature, and `Own`
+    // `Box` in a signature, and what claims a foreign struct's threads
     let objects = [
         "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
         "imported-struct-with-an-array.accept.json",
-        "own-in-generic-code.reject.json",
-        "own-of-a-proverb-object.reject.json",
         "own-of-plain-data-without-a-claim.reject.json",
         "proverb-object.accept.json",
         "right-beside-a-result.accept.json",
@@ -11014,6 +11191,6 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        41
+        43
     );
 }

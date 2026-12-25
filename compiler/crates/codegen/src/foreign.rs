@@ -183,7 +183,7 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
     for signature in p.header.functions.values() {
         let params = signature.params.iter().map(|a| &a.of);
         for of in params.chain([&signature.result.of]) {
-            if let CType::Object(name) = of
+            if let Some(name) = of.object()
                 && !identifier(name)
             {
                 return Err(format!(

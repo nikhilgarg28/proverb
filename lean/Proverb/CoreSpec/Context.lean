@@ -649,6 +649,9 @@ structure Decls (Tm LT : Type) where
   not `Phantom` and has no parameters. Foreign code holds a pointer to one
   and never looks inside. -/
   object : CTy Tm LT → Prop := fun _ => False
+  /-- The right to use one object that foreign code made, and the duty to end
+  it (`foreign.own.cross`): it crosses by value as the pointer it holds. -/
+  owner : CTy Tm LT → Prop := fun _ => False
   /-- A value of the type exists only in checking: a Phantom type
   (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop

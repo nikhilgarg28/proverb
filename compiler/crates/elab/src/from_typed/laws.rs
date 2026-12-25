@@ -197,6 +197,7 @@ fn held_relations(
                 maybe_linear: true,
                 copy: false,
                 phantom: false,
+                maybe_foreign: false,
             });
             scope.len() - 1
         });
