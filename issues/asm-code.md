@@ -275,3 +275,15 @@ closure captures could be read two ways. Both are closed, with two more examples
 The RFC no longer raises the limits of `linear` to 96 facts and unknowns and 4096 rows. The thread on
 proof search ran the 102 programs written for this RFC on today's compiler, and none reaches the
 limits of RFC 0122.
+
+### 2026-12-25, RFC 0130
+
+The owner decided that RFC 0097 is merged as proposed and only the labels of asm code are built.
+What they need moves out of RFC 0097 into [RFC 0130](../design/rfcs/0130-asm-labels.md): the token,
+names for the entries of a label's `needs`, and a warning for an unused label. The owner had agreed
+to that direction for all labels before, not to this text. RFC 0130 waits for the owner.
+
+A reviewer who had not seen the text read RFC 0130 on paper. It found that a conditional jump could be
+read as moving a permission and keeping it, that the code around a block could be read as still
+having a permission that a label took, and that the text forbade a jump back to use an entry's name.
+All are repaired, with two more examples.
