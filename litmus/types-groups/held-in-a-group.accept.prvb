@@ -1,0 +1,20 @@
+//~ question: May a type contain itself through a generic type that is in a group?
+//~ spec: types.group.snapshot, core.decl.inductive.group
+//~ rfc: 0127
+
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Dir<T> { tag: T, first: Option<Box<Entry<T>>> }
+
+#[derive(!Discard)]
+struct Entry<T> { tag: T, dir: Option<Box<Dir<T>>> }
+
+#[derive(!Discard)]
+struct Tree { value: u32, inside: Option<Box<Dir<Tree>>> }
+
+fn leaf(value: u32) -> (t: Tree) gives(@(t.value === value), @(t.inside === None)) {
+    Tree { value, inside: None }
+}
+
+fn main() {}
