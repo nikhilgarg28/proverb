@@ -504,14 +504,21 @@ fn names(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Diagnostic)> 
 /// A trusted signature cannot supply a root on its own
 /// (`trust.import.roots.give`). Check the resolved declarations even when
 /// nobody calls them. A shared or exclusive borrow is not a transfer. The
-/// roots are `std::perm`'s sealed structs, and that module, which builds
-/// them for the entry, is trusted to (RFC 0080 D7, D19).
+/// entry receives the sealed roots once from the standard library's
+/// `start` declaration (RFC 0080 D7, D19).
 pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let roots: Vec<_> = roots(reader, sigs).collect();
+    let world = &reader.resolved().world;
+    // Heap is declared in its own module. Identify the single entry
+    // grant by declaration, independently of where the roots are defined.
+    let start = world.lang_item("start").map(|id| {
+        let item = world.item(id);
+        (item.file, item.node)
+    });
     let mut errors = vec![];
     let mut held = FastMap::default();
     for f in &sigs.fns {
-        if sigs.done(f.file) {
+        if sigs.done(f.file) || start == Some((f.file, f.node)) {
             continue;
         }
         let decl = reader.node(f.file, f.node);

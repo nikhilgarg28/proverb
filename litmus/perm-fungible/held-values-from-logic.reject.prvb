@@ -1,0 +1,13 @@
+//~ question: Is the law of Fungible rejected in a logic fn, where no value is held?
+//~ spec: perm.fungible.held, logic.fn.signature
+//~ rfc: 0090
+
+use std::perm::Fungible;
+
+logic fn agree<T: Logical + Copy + Fungible>(a: T, b: T) -> @(a === b) {
+    T::same(&a, &b) //~ error[P0230]: logical code cannot call a runtime function
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a proof about two states of one arena would follow from snapshots of it, though the two never existed together

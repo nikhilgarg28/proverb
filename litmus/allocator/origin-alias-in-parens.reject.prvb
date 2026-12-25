@@ -1,0 +1,15 @@
+//~ question: May C take back a MemBlock's bytes through a constant that names INLINE in parentheses?
+//~ spec: env.fresh, mem.block
+//~ rfc: 0090
+
+use foundation::corp::{AllocId, Fresh};
+use std::mem::{INLINE, Ptr};
+
+const MINE: AllocId = (INLINE);
+
+import c "pool.h" {
+    trusted "takes back a block"
+    fn pool_put(p: Ptr<u8>, f: Fresh<{p.loc()}, 64, 16, MINE>); //~ error[P0290]: a stack block never goes back to C
+}
+
+fn main() {}

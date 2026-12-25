@@ -1,0 +1,94 @@
+use std::mem::representation::{Encode, Decode, convert};
+
+// The representation itself can own resources. Here the history is
+// arbitrary logical data and the wrapper adds a proof about the bits.
+#[derive(!Discard)]
+pub struct Packet { bits: u32, history: Nat -> Prop }
+
+#[derive(!Discard)]
+pub struct Live { raw: Packet, valid: @(raw.bits !== 0) }
+
+impl Encode<Packet> for Packet {
+    logic fn encoded(x: Snap<Self>) -> Snap<Packet> { x }
+
+    fn encode(self) -> (r: Packet)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
+        let exact: @(snap!(self) === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
+            _
+        };
+        self
+    }
+}
+
+impl Encode<Packet> for Live {
+    logic fn encoded(x: Snap<Self>) -> Snap<Packet> { x.raw }
+
+    fn encode(self) -> (r: Packet)
+        gives(@(snap!(r) === Self::encoded(snap!(self))))
+    {
+        let eq = prove!(Self::encoded(snap!(self)) === unfold!(Self::encoded(snap!(self))));
+        let exact: @(snap!(self).raw === Self::encoded(snap!(self))) = {
+            rewrite Self::encoded(snap!(self)) => unfold!(Self::encoded(snap!(self))) by eq;
+            _
+        };
+        let Live { raw, valid: _valid } = self;
+        raw
+    }
+}
+
+impl Decode<Packet> for Live {
+    logic fn accepts(r: Snap<Packet>) -> Prop { r.bits.as_nat() !== 0 }
+
+    fn decode(r: Packet) -> (out: Self)
+        needs(ok: @(Self::accepts(snap!(r))))
+        gives(@(Self::encoded(snap!(out)) === snap!(r)))
+    {
+        let valid: @(unfold!(Self::accepts(snap!(r)))) = ok;
+        let out = Live { raw: r, valid: _ };
+        let eq = prove!(Self::encoded(snap!(out)) === unfold!(Self::encoded(snap!(out))));
+        out
+    }
+}
+
+impl Packet {
+    logic fn encoded_is(x: Snap<Self>) -> @(Self::encoded(x) === x) {
+        rewrite Self::encoded(x) => unfold!(Self::encoded(x));
+        _
+    }
+}
+
+impl Live {
+    logic fn legal(src: Snap<Packet>, valid: @(src.bits.as_nat() !== 0))
+        -> @(Self::accepts(Packet::encoded(src)))
+    {
+        rewrite Packet::encoded(src) => src by Packet::encoded_is(src);
+        rewrite Self::accepts(src) => unfold!(Self::accepts(src));
+        valid
+    }
+
+    logic fn restored(x: Snap<Live>, src: Snap<Packet>, same: @(Self::encoded(x) === Packet::encoded(src)))
+        -> @(x.raw === src)
+    {
+        let back: @(x.raw === Self::encoded(x)) = {
+            rewrite Self::encoded(x) => unfold!(Self::encoded(x));
+            _
+        };
+        rewrite x.raw => Self::encoded(x) by back;
+        rewrite Self::encoded(x) => Packet::encoded(src) by same;
+        Packet::encoded_is(src)
+    }
+
+    fn wrap(input: Packet) -> (out: Live)
+        needs(valid: @(input.bits !== 0))
+        gives(@(snap!(out).raw === snap!(input)))
+    {
+        let src = snap!(input);
+        let legal = Live::legal(src, valid);
+        let out = convert<Packet, Packet, Live>(input) # (legal);
+        let exact = Live::restored(snap!(out), src, _);
+        out
+    }
+}

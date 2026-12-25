@@ -1,0 +1,87 @@
+def wrap_model: @206bd4b5 := @601fc209
+
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Pick<R> {
+    interface := fun _: Sort 1 => fun _: Sort 1 => #0;
+    fn pick(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl Pick<Wrap<u8>> for Pair {
+    witness := WrapM.mk Nat Nat 0;
+    pick = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn main(p: Pair) -> (result: val bool) {
+    var r: bool;
+    r := Pick<Pair, Wrap<u8>>::pick(&p);
+    return (copy r)
+}
+
+@e156dfb6 := fun _: #3 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
+@fa7fa1db := PSigma.{1, 1} #3 @e156dfb6
+@a52b347e := (_: @fa7fa1db) -> #3
+@d74e24d3 := (_: Layout 9223372036854775807) -> @a52b347e
+@c3fa0ec6 := (_: (_: #1) -> #1) -> @d74e24d3
+@0926a2ae := (_: Sort 1) -> @c3fa0ec6
+@206bd4b5 := (_: Sort 1) -> @0926a2ae
+@b27b391b := fun _: #4 => (_: Eq.{1} Nat 5762081136 5762081136) -> PUnit.{1}
+@645462bb := PSigma.fst.{1, 1} #4 @b27b391b #0
+@9d8882d7 := #2 @645462bb
+@7f3f5bf4 := fun _: @fa7fa1db => @9d8882d7
+@24e6f59b := fun _: Layout 9223372036854775807 => @7f3f5bf4
+@d2758dac := fun _: (_: #1) -> #1 => @24e6f59b
+@0b040907 := fun _: Sort 1 => @d2758dac
+@601fc209 := fun _: Sort 1 => @0b040907

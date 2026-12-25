@@ -1,0 +1,15 @@
+//~ question: Is a trusted declaration that gives a claim to a Corp's stake rejected?
+//~ spec: env.birth
+//~ rfc: 0090
+
+use foundation::corp::{Corp, Holding};
+use foundation::perm::Charter;
+
+import c "pool.h" {
+    trusted "pool_get: a claim to any stake"
+    fn pool_get<S: Charter, K: Corp<Stake = S>, x: S>() -> Holding<S, K, x>; //~ error[P0290]: `Holding`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the C side would state facts about the Corp's books. Under RFC 0090 it gives a Fresh block, and `adopt` gives the claim.
