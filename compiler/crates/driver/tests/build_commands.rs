@@ -9269,6 +9269,35 @@ pub fn last(xs: [u32; 4]) -> u32 {
     }
 }
 
+/// Arithmetic is shown with the operators that the program writes, and with
+/// the parentheses it needs.
+#[test]
+fn a_strategys_error_writes_arithmetic_as_the_program_does() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sums\"\n");
+    let cases = [
+        ("a: Nat, h: @(2 <= a)", "odd(a - 2)"),
+        ("a: Nat, h: @(2 <= a)", "odd(3 * (a - 2))"),
+        ("a: Nat, b: Nat, h: @(b <= a)", "(a - b) * 2 === b % 3 / 2"),
+        ("a: Nat, b: Nat, h: @(b + 1 <= a)", "a - (b + 1) === b"),
+        ("a: Int, b: Int", "-(a + b) === a / b - a % b"),
+        ("a: Int, b: Int", "!a & (b | -3) === a ^ b"),
+        ("a: Int, n: Nat", "(a >> n) + 1 === a"),
+        ("a: Int, n: Nat", "a + 1 >> n === a"),
+    ];
+    for (params, goal) in cases {
+        let source = format!(
+            "use std::proof::Goal;\nlogic fn odd(n: Nat) -> Prop {{ n % 2 === 1 }}\n\
+             logic fn wrong({params}) -> @({goal}) {{ prove!(_) by |g: Goal| g.check() }}\n"
+        );
+        w.write("src/lib.prvb", source);
+        let errors = text(&w.run(&["check"]));
+        let says = format!("`check` could not prove `{goal}`");
+        assert!(errors.contains(&says), "{says}: {errors}");
+    }
+}
+
 /// What `search` finds, one way of reasoning to a lemma. Where two calls may
 /// be equal, it does not find that they differ.
 #[test]

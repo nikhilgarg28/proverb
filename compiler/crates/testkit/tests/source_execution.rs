@@ -681,6 +681,11 @@ fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
 }
 
 #[test]
+fn a_proof_reads_a_difference_that_a_proof_in_the_goal_names() {
+    assert_source_returns_42(include_str!("source-runs/subtraction-in-a-proof.prvb"));
+}
+
+#[test]
 fn a_law_denies_a_member_or_goes_on_from_it() {
     assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
 }
