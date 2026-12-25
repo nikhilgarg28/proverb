@@ -18,9 +18,9 @@ use super::term::{
     Along, Tm, app, eq_at, head_const, konst, negation, pi, replace, spine, tm, visit,
 };
 
-const PARTIAL: &str = "std::logical::PartialEquiv.interface";
-const EQUIV: &str = "std::logical::Equiv.interface";
-const EXACT: &str = "std::logical::ExactEquiv.interface";
+const PARTIAL: &str = "foundation::logical::PartialEquiv.interface";
+const EQUIV: &str = "foundation::logical::Equiv.interface";
+const EXACT: &str = "foundation::logical::ExactEquiv.interface";
 
 /// The prefix of a law entry's name.
 pub(super) const LAW: &str = "$law.";
@@ -193,6 +193,7 @@ fn held_relations(
             named.push((mk::var(st, &c::kernel::model_name(&x)), ty));
             scope.push(c::TyParam {
                 name: x.clone(),
+                r#const: false,
                 bounds: vec![],
                 maybe_linear: true,
                 copy: false,
@@ -629,12 +630,11 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
             .iter()
             .enumerate()
             .map(|(i, q)| {
-                (
-                    q.name.clone(),
-                    c::Ty::Param {
-                        name: format!("${i}"),
-                    },
-                )
+                let named = c::TyParam {
+                    name: format!("${i}"),
+                    ..q.clone()
+                };
+                (q.name.clone(), named.arg())
             })
             .collect();
         let key = format!("{:?}", m.ty.subst_types(&sigma));

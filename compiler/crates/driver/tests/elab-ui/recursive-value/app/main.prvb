@@ -1,0 +1,10 @@
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node>> }
+
+fn one(x: u32) -> (n: Node) gives(@(n.value === x)) {
+    Node { value: x, next: None }
+}
+
+fn main() {}
