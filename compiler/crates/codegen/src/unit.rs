@@ -268,6 +268,7 @@ pub struct ImageDefinition {
 #[derive(PartialEq, Eq)]
 enum ImageWord {
     Function([u8; 32]),
+    Data([u8; 32]),
     Size(u32),
     Align(u32),
     Literal(Operand),
@@ -304,6 +305,7 @@ impl ImageData {
                     Operand::Function(id) => {
                         ImageWord::Function(self.program().function_symbol(*id))
                     }
+                    Operand::Address(id) => ImageWord::Data(self.program().data_symbol(*id)),
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
                     other => ImageWord::Literal(other.clone()),
@@ -796,6 +798,12 @@ fn eligible_data(
         match word {
             Operand::SizeOf(t) | Operand::AlignOf(t) => eligible_type(*t, p, layouts)?,
             Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
+            // A static without storage has no address in an image.
+            Operand::Address(id) => {
+                let ty = p.statics[*id].ty;
+                eligible_type(ty, p, layouts)?;
+                (layouts.get(&ty)?.size != 0).then_some(())?;
+            }
             o if literal(o) => {}
             _ => return None,
         }
@@ -923,6 +931,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         }
         Operand::Read(_)
         | Operand::Integer { .. }
+        | Operand::Address(_)
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)

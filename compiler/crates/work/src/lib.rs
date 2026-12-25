@@ -72,6 +72,23 @@ pub struct Pending<J> {
     total: usize,
     added: VecDeque<J>,
 }
+impl<J> Default for Pending<J> {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            added: VecDeque::new(),
+        }
+    }
+}
+impl<J> IntoIterator for Pending<J> {
+    type Item = J;
+    type IntoIter = std::collections::vec_deque::IntoIter<J>;
+
+    /// What was added and did not start yet.
+    fn into_iter(self) -> Self::IntoIter {
+        self.added.into_iter()
+    }
+}
 impl<J> Pending<J> {
     pub fn push(&mut self, job: J) -> usize {
         let index = self.total;

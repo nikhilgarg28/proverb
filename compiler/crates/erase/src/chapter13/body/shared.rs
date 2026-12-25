@@ -16,6 +16,7 @@
 //! a dynamic value copies its bytes; a field of concrete type under a
 //! dynamic place is read through a typed pointer at its offset.
 
+use super::super::data;
 use super::super::{
     RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound, runtime_members,
     trait_decl,
@@ -246,12 +247,13 @@ fn abi_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
     }
 }
 
-/// The function-pointer type of a member-table entry: the shared ABI of the
-/// trait member's signature, its receiver `Self` the one dynamic type.
-pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
+/// The function-pointer type of an entry of the member tables of `trait`: the
+/// shared ABI of the member's signature, its receiver `Self` the one dynamic
+/// type, after the table that the entry was read from.
+pub(crate) fn thunk_abi(cx: &Cx<'_>, r#trait: &str, sig: &c::FnSig) -> Result<RTy> {
     // A generic member's entry takes its own type parameters as a shared
     // body does: their records, then their bounds' member tables.
-    let mut ps = vec![];
+    let mut ps = vec![(Mode::Value, RTy::ptr(RTy::table(r#trait)))];
     for _ in &sig.type_params {
         ps.push((Mode::Value, byte_ptr()));
     }
@@ -1190,8 +1192,10 @@ impl Fx<'_, '_> {
                     .collect();
                 let es = c::kernel::evidence_for(&decl.type_params, &own);
                 let closed = close_sig_ev(self.cx, &decl, &s, &es, &self.scope);
-                // The member's own type arguments: records, then tables.
+                // The entry finds the implementation's type arguments in the
+                // table. The member's own follow: records, then tables.
                 let mut out = SharedArgs::default();
+                out.push(Operand::Read(Place::local(table)));
                 for u in &types {
                     let r = self.record(u)?;
                     out.push(r);
@@ -2247,8 +2251,8 @@ fn own_args(params: &[(String, (CMode, Ty))]) -> Vec<CArg> {
 }
 
 /// An entry of a member table that no program point can call.
-fn aborting_entry(cx: &Cx<'_>, name: String, sig: &c::FnSig) -> Result<Lowered> {
-    let RTyKind::FnPtr(inputs, output) = &*thunk_abi(cx, sig)? else {
+fn aborting_entry(cx: &Cx<'_>, name: String, r#trait: &str, sig: &c::FnSig) -> Result<Lowered> {
+    let RTyKind::FnPtr(inputs, output) = &*thunk_abi(cx, r#trait, sig)? else {
         unreachable!()
     };
     let mut fx = Fx::new(cx, vec![]);
@@ -2274,7 +2278,7 @@ pub(crate) fn lower_uncalled(
     member: &str,
 ) -> Result<Lowered> {
     let sig = member_sig(cx, r#trait, member)?;
-    aborting_entry(cx, inst.name.to_string(), &sig.1)
+    aborting_entry(cx, inst.name.to_string(), r#trait, &sig.1)
 }
 
 fn member_sig<'p>(cx: &Cx<'p>, r#trait: &str, member: &str) -> Result<&'p (String, c::FnSig)> {
@@ -2298,7 +2302,8 @@ pub(crate) fn lower_thunk(
     // particular default. Do not instantiate its body (or its dictionaries)
     // when a closed receiver requirement has no implementation.
     let Some(evidence) = thunk_evidence(cx, inst, r#trait, member, &s)? else {
-        return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), sig);
+        let name = format!("{}<thunk>", instance_name(inst));
+        return aborting_entry(cx, name, r#trait, sig);
     };
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig, evidence);
@@ -2315,7 +2320,7 @@ pub(crate) fn lower_thunk(
         indices: vec![],
         evidence,
     };
-    let mut params = vec![];
+    let mut params = vec![fx.table_param(r#trait).1];
     for ((x, (mode, t)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
         if !mentions_param(t) {
             fx.param(x, *mode, t, &mut params)?;
@@ -2482,136 +2487,308 @@ fn lower_generic_thunk(
         indices: vec![],
         evidence,
     };
-    let mut params = vec![];
-    let mut records = FxMap::default();
-    let mut tables = vec![];
-    for p in &sig.type_params {
-        let r = fx.new_local(&format!("{}.record", p.name), byte_ptr());
-        params.push(Param {
-            local: r,
-            mode: Mode::Value,
-            limits: None,
-        });
-        records.insert(p.name.clone(), r);
-    }
-    for p in &sig.type_params {
-        for b in bound_refs(cx, p) {
-            let l = fx.new_local(
-                &format!("{}.{}", p.name, b.r#trait),
-                RTy::ptr(RTy::table(&b.r#trait)),
-            );
+    let mut params = vec![fx.table_param(r#trait).1];
+    let bounds = |b: &c::Bound, fx: &Fx<'_, '_>| bound_at(cx, b, &fx.params, &s, &fx.evs, &[]);
+    let (records, tables) = fx.witness_params(&sig.type_params, bounds, &mut params);
+    let passed = Passed::new(&mut fx, sig, closed, params)?;
+    fx.begin(passed.result(cx)?, records, tables);
+    fx.load_witnesses(&sig.type_params);
+    let name = format!("{}<thunk>", instance_name(inst));
+    passed.on(fx, name, |fx, args, dest| {
+        fx.call_shared(&call, args, dest)?
+            .ok_or_else(|| unsupported("a call of a function that is not generic"))
+    })
+}
+
+/// The entry of a member table that runs the shared body of `inst`'s
+/// function, at any type: it finds the type arguments of the implementation
+/// in the table ([`data::Given`]).
+pub(crate) fn lower_entry(
+    cx: &Cx<'_>,
+    inst: &Instance,
+    r#trait: &str,
+    member: &str,
+) -> Result<Lowered> {
+    let g = &*inst.name;
+    let (_, sig) = member_sig(cx, r#trait, member)?;
+    let callee = shared_sig(cx, cx.signature(g))?;
+    let mut fx = Fx::new(cx, vec![]);
+    fx.scope = callee.type_params.clone();
+    let lead = callee.type_params.len() - sig.type_params.len();
+    let (given, own) = callee.type_params.split_at(lead);
+    let (table, param) = fx.table_param(r#trait);
+    let mut params = vec![param];
+    let bounds = |b: &c::Bound, fx: &Fx<'_, '_>| own_bound(cx, b, &fx.scope);
+    let (records, tables) = fx.witness_params(own, bounds, &mut params);
+    let closed = RuntimeSig {
+        params: callee.params.clone(),
+        ret: callee.ret.clone(),
+        intrinsic: None,
+    };
+    let passed = Passed::new(&mut fx, sig, closed, params)?;
+    fx.begin(passed.result(cx)?, records, tables);
+    let from = data::Given::of(cx, r#trait, member, g)?;
+    fx.given_witnesses(table, from.field(cx, r#trait)?, given);
+    fx.load_witnesses(&callee.type_params);
+    let types: Vec<Ty> = (callee.type_params.iter())
+        .map(|p| Ty::Param {
+            name: p.name.clone(),
+        })
+        .collect();
+    let evidence: Vec<_> = (callee.type_params.iter())
+        .flat_map(c::kernel::bound_evs)
+        .collect();
+    let name = format!("{}.{member}<{g}><entry>", r#trait);
+    passed.on(fx, name, |fx, args, dest| {
+        fx.call_shared_fn(g, &callee, &types, &evidence, args, dest)
+    })
+}
+
+/// What a member's entry was called with, for a call of the function behind
+/// it, whose type parameters stay parameters.
+struct Passed {
+    params: Vec<Param>,
+    args: Vec<CArg>,
+    binds: Vec<(String, Bind)>,
+    /// Where a result that the member declares generic goes.
+    out: Option<LocalId>,
+    /// The result of that function.
+    ret: Ty,
+}
+
+/// The record of each type parameter of an entry, and the tables of their
+/// bounds.
+type Witnesses = (FxMap<String, LocalId>, Vec<TableSlot>);
+
+impl Passed {
+    /// `sig` is the member's signature and `closed` that of the function.
+    /// The entry has the member's ABI, but an override can spell a projected
+    /// argument or result concretely, so adapt its actual representation.
+    fn new(
+        fx: &mut Fx<'_, '_>,
+        sig: &c::FnSig,
+        closed: RuntimeSig,
+        mut params: Vec<Param>,
+    ) -> Result<Self> {
+        let byte = |fx: &mut Fx<'_, '_>, x: &str, params: &mut Vec<Param>| {
+            let local = fx.new_local(x, byte_ptr());
             params.push(Param {
-                local: l,
+                local,
                 mode: Mode::Value,
                 limits: None,
             });
-            tables.push(TableSlot {
-                param: p.name.clone(),
-                bound: bound_at(cx, &b, &fx.params, &s, &fx.evs, &[]),
-                local: l,
+            local
+        };
+        let mut binds = vec![];
+        for ((x, (mode, decl)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
+            if !mentions_param(decl) {
+                fx.param(x, *mode, ct, &mut params)?;
+                continue;
+            }
+            let l = byte(fx, x, &mut params);
+            let bind = if mentions_param(ct) {
+                Bind::Dyn(l, ct.clone())
+            } else {
+                fx.at_address(l, ct)?
+            };
+            binds.push((x.clone(), bind));
+        }
+        let (FnResult::Owned { ty: decl }, FnResult::Owned { ty: ret }) = (&sig.ret, closed.ret)
+        else {
+            return Err(unsupported(
+                "a trait member that returns places, through a bound",
+            ));
+        };
+        let out = mentions_param(decl).then(|| byte(fx, "out", &mut params));
+        Ok(Self {
+            params,
+            args: own_args(&sig.params),
+            binds,
+            out,
+            ret,
+        })
+    }
+
+    fn result(&self, cx: &Cx<'_>) -> Result<RTy> {
+        if self.out.is_some() {
+            return Ok(RTy::unit());
+        }
+        let ty = self.ret.clone();
+        result_rty(cx, &FnResult::Owned { ty })
+    }
+
+    /// Pass it on by `call`, given the arguments and where a dynamic result
+    /// goes.
+    fn on(
+        self,
+        mut fx: Fx<'_, '_>,
+        name: String,
+        call: impl FnOnce(&mut Fx<'_, '_>, &[CArg], Option<Operand>) -> Result<Value>,
+    ) -> Result<Lowered> {
+        let Shared { mark, result, .. } = *fx.sh();
+        fx.names.extend(self.binds);
+        let r = match self.out {
+            Some(out) if !mentions_param(&self.ret) => {
+                // A concrete result, written through the address it came with.
+                let v = call(&mut fx, &self.args, None)?;
+                let dst = fx.typed_pointer(out, fx.rty(&self.ret)?);
+                fx.emit(Stmt::Assign(Place::local(dst).deref(), v));
+                None
+            }
+            Some(out) => {
+                let v = call(&mut fx, &self.args, Some(Operand::Read(Place::local(out))))?;
+                let u = fx.temp(RTy::unit());
+                fx.emit(Stmt::Assign(Place::local(u), v));
+                None
+            }
+            None => {
+                let v = call(&mut fx, &self.args, None)?;
+                let r = fx.temp(result);
+                fx.emit(Stmt::Assign(Place::local(r), v));
+                Some(r)
+            }
+        };
+        fx.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
+        fx.emit(Stmt::Return(match r {
+            Some(r) => Operand::Read(Place::local(r)),
+            None => Operand::Unit,
+        }));
+        let mut all = fx.sh().prologue.clone();
+        fx.flush(0, &mut all);
+        let body = fx.emit(Stmt::Block(all));
+        let result = fx.type_id(result);
+        let linkage = crate::Linkage::Internal;
+        Ok(fx.finish(name, linkage, self.params, result, Some(body)))
+    }
+}
+
+/// The parameters and the start of an entry.
+impl Fx<'_, '_> {
+    /// The table that an entry was read from comes first (`thunk_abi`).
+    fn table_param(&mut self, r#trait: &str) -> (LocalId, Param) {
+        let local = self.new_local("table", RTy::ptr(RTy::table(r#trait)));
+        let param = Param {
+            local,
+            mode: Mode::Value,
+            limits: None,
+        };
+        (local, param)
+    }
+
+    /// The member's own type parameters follow it: their records, then the
+    /// tables of their bounds, each bound as `at` gives it.
+    fn witness_params(
+        &mut self,
+        own: &[c::TyParam],
+        at: impl Fn(&c::Bound, &Self) -> c::Bound,
+        params: &mut Vec<Param>,
+    ) -> Witnesses {
+        let mut param = |local| {
+            params.push(Param {
+                local,
+                mode: Mode::Value,
+                limits: None,
+            });
+        };
+        let mut records = FxMap::default();
+        let mut tables = vec![];
+        for p in own {
+            let r = self.new_local(&format!("{}.record", p.name), byte_ptr());
+            param(r);
+            records.insert(p.name.clone(), r);
+        }
+        for p in own {
+            for b in bound_refs(self.cx, p) {
+                let family = &b.r#trait;
+                let table = RTy::ptr(RTy::table(family));
+                let local = self.new_local(&format!("{}.{family}", p.name), table);
+                param(local);
+                tables.push(TableSlot {
+                    param: p.name.clone(),
+                    bound: at(&b, self),
+                    local,
+                });
+            }
+        }
+        (records, tables)
+    }
+
+    /// Start the body of an entry.
+    fn begin(&mut self, result: RTy, records: FxMap<String, LocalId>, tables: Vec<TableSlot>) {
+        let mark = self.new_local("mark", self.cx.usize_rty());
+        self.shared = Some(Shared {
+            params: FxMap::default(),
+            records,
+            built: vec![],
+            tables,
+            out: None,
+            mark,
+            prologue: vec![],
+            prologue_ids: HashSet::new(),
+            layouts: vec![],
+            result,
+        });
+        self.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+    }
+
+    fn load_witnesses(&mut self, params: &[c::TyParam]) {
+        for p in params {
+            let record = self.sh().records[&p.name];
+            self.load_witness(&p.name, record);
+        }
+    }
+
+    /// Read the records of the type parameters `given`, and the tables of
+    /// their bounds, from the block at this field of the member table
+    /// ([`data::block`]).
+    fn given_witnesses(&mut self, table: LocalId, field: usize, given: &[c::TyParam]) {
+        let bounds: Vec<_> = (given.iter())
+            .flat_map(|p| {
+                let bounds = bound_refs(self.cx, p).into_iter();
+                bounds.map(|b| (&p.name, own_bound(self.cx, &b, &self.scope)))
+            })
+            .collect();
+        let words = given.len() + bounds.len();
+        if words == 0 {
+            return;
+        }
+        let block = self.entry_read(Place::local(table).deref().field(field), byte_ptr());
+        let block = self.entry_cast(block, RTy::array(byte_ptr(), words as u64));
+        let mut at = 0;
+        let mut next = |fx: &mut Self| {
+            let word = Place::local(block).deref().element(Index::Literal(at));
+            at += 1;
+            fx.entry_read(word, byte_ptr())
+        };
+        for p in given {
+            let Operand::Read(record) = next(self) else {
+                unreachable!("a temporary")
+            };
+            let Root::Local(record) = record.root else {
+                unreachable!("a temporary")
+            };
+            self.sh().records.insert(p.name.clone(), record);
+        }
+        for (param, bound) in bounds {
+            let word = next(self);
+            let local = self.entry_cast(word, RTy::table(&bound.r#trait));
+            let param = param.clone();
+            self.sh().tables.push(TableSlot {
+                param,
+                bound,
+                local,
             });
         }
     }
-    let mut binds = vec![];
-    for ((x, (mode, decl)), (_, (_, ct))) in sig.params.iter().zip(&closed.params) {
-        if !mentions_param(decl) {
-            fx.param(x, *mode, ct, &mut params)?;
-            continue;
-        }
-        let l = fx.new_local(x, byte_ptr());
-        params.push(Param {
-            local: l,
-            mode: Mode::Value,
-            limits: None,
-        });
-        if mentions_param(ct) {
-            binds.push((x.clone(), Bind::Dyn(l, ct.clone())));
-            continue;
-        }
-        binds.push((x.clone(), fx.at_address(l, ct)?));
+
+    /// A byte pointer as one to a `pointee`, in a temporary set on entry.
+    fn entry_cast(&mut self, v: Operand, pointee: RTy) -> LocalId {
+        let rt = RTy::ptr(pointee);
+        let ty = self.type_id(rt);
+        let local = self.temp(rt);
+        self.entry(Stmt::Assign(Place::local(local), Value::PointerCast(v, ty)));
+        local
     }
-    let (FnResult::Owned { ty: decl_ret }, FnResult::Owned { ty: ret }) = (&sig.ret, &closed.ret)
-    else {
-        return Err(unsupported(
-            "a trait member that returns places, through a bound",
-        ));
-    };
-    let out = if mentions_param(decl_ret) {
-        let l = fx.new_local("out", byte_ptr());
-        params.push(Param {
-            local: l,
-            mode: Mode::Value,
-            limits: None,
-        });
-        Some(l)
-    } else {
-        None
-    };
-    let result = if out.is_some() {
-        RTy::unit()
-    } else {
-        result_rty(cx, &closed.ret)?
-    };
-    let mark = fx.new_local("mark", cx.usize_rty());
-    fx.shared = Some(Shared {
-        params: FxMap::default(),
-        records: records.clone(),
-        built: vec![],
-        tables,
-        out: None,
-        mark,
-        prologue: vec![],
-        prologue_ids: HashSet::new(),
-        layouts: vec![],
-        result,
-    });
-    fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
-    for p in &sig.type_params {
-        fx.load_witness(&p.name, records[&p.name]);
-    }
-    for (x, b) in binds {
-        fx.names.insert(x, b);
-    }
-    let args = own_args(&sig.params);
-    let dest = out.map(|o| Operand::Read(Place::local(o)));
-    let value = match (out, mentions_param(ret)) {
-        (Some(o), false) => {
-            // A concrete result, written through the address it came with.
-            let v = fx
-                .call_shared(&call, &args, None)?
-                .ok_or_else(|| unsupported("a call of a function that is not generic"))?;
-            let dst = fx.typed_pointer(o, fx.rty(ret)?);
-            fx.emit(Stmt::Assign(Place::local(dst).deref(), v));
-            None
-        }
-        (Some(_), true) => {
-            let v = fx
-                .call_shared(&call, &args, dest)?
-                .ok_or_else(|| unsupported("a call of a function that is not generic"))?;
-            let u = fx.temp(RTy::unit());
-            fx.emit(Stmt::Assign(Place::local(u), v));
-            None
-        }
-        (None, _) => {
-            let v = fx
-                .call_shared(&call, &args, None)?
-                .ok_or_else(|| unsupported("a call of a function that is not generic"))?;
-            let r = fx.temp(result);
-            fx.emit(Stmt::Assign(Place::local(r), v));
-            Some(r)
-        }
-    };
-    fx.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
-    fx.emit(Stmt::Return(match value {
-        Some(r) => Operand::Read(Place::local(r)),
-        None => Operand::Unit,
-    }));
-    let mut all = fx.sh().prologue.clone();
-    fx.flush(0, &mut all);
-    let body = fx.emit(Stmt::Block(all));
-    let result = fx.type_id(result);
-    let name = format!("{}<thunk>", instance_name(inst));
-    Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)))
 }
 
 /// The type of a record's drop entry: `fn(record: *u8, value: *u8)`.

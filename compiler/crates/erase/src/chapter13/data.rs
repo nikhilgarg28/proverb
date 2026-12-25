@@ -1,14 +1,150 @@
 //! Lower one data definition. Type and function operands address private
 //! tables, even for associated-type records nested inside a witness.
-use super::ty::RTy;
+use super::body::TableAt;
+use super::ty::{RTy, bind};
 use super::{
-    Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body,
-    runtime_members, trait_decl,
+    Cx, Instance, InstanceKey, RECORD_DROP, RECORD_DROP_NONE, RuntimeStatic, Table, body, bound_at,
+    bound_refs, runtime_members, trait_decl, unsupported,
 };
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::Name;
+use proverb_core::intern::{FxSet, Name};
 use std::sync::Arc;
+
+/// Whose type arguments an entry of a member table reads through it. Two of
+/// the table's words after its records of associated types lead to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum Given {
+    /// Those of the implementation, for a function that it names.
+    Implementation,
+    /// The receiver and the trait's own, for a default.
+    Receiver,
+}
+
+impl Given {
+    pub const ALL: [Self; 2] = [Self::Implementation, Self::Receiver];
+
+    /// What the shared body `g` needs as `member` of `trait`.
+    pub(super) fn of(cx: &Cx<'_>, r#trait: &str, member: &str, g: &str) -> Result<Self> {
+        let default = c::kernel::lookup(&trait_decl(cx, r#trait)?.defaults, member);
+        Ok(match default.is_some_and(|default| default == g) {
+            true => Self::Receiver,
+            false => Self::Implementation,
+        })
+    }
+
+    /// The field of the trait's member tables that leads to them.
+    pub(super) fn field(self, cx: &Cx<'_>, r#trait: &str) -> Result<usize> {
+        let records = 3 * trait_decl(cx, r#trait)?.assocs.len();
+        Ok(runtime_members(cx, r#trait)?.len() + records + self as usize)
+    }
+}
+
+/// The shared body that implements a member at a table's type, if one entry
+/// can call it at every such type.
+#[derive(Clone, Copy)]
+pub(super) struct Common {
+    pub function: Name,
+    pub given: Given,
+    /// The field of the table that leads to the type arguments, if it needs
+    /// any from there.
+    pub field: Option<usize>,
+}
+
+/// A default can ask more of its receiver than the trait does, and whether a
+/// type meets that is known only there. The entries of the others differ in
+/// nothing but the type arguments of their implementation.
+fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common> {
+    let c::Ev::Impl { name, .. } = e else {
+        return None;
+    };
+    let decl = trait_decl(cx, r#trait).ok()?;
+    let own = &c::kernel::lookup(&decl.members, member)?.type_params;
+    let i = cx.impl_named(name)?;
+    let (given, g, lead) = match c::kernel::lookup(&i.members, member) {
+        Some(g) => (Given::Implementation, g, i.type_params.clone()),
+        None => {
+            let g = c::kernel::lookup(&decl.defaults, member)?;
+            (Given::Receiver, g, c::kernel::lead_at(decl, vec![]))
+        }
+    };
+    let sig = cx.signature(g)?;
+    let params = &sig.type_params;
+    if params.len() != lead.len() + own.len() || !cx.shares(g, &sig) {
+        return None;
+    }
+    let tables = |p: &c::TyParam| -> Vec<_> {
+        let of = bound_refs(cx, p).into_iter();
+        of.map(|b| (b.r#trait, b.args)).collect()
+    };
+    let families = |p: &c::TyParam| -> Vec<_> { tables(p).into_iter().map(|(b, _)| b).collect() };
+    let same = |a: &c::TyParam, b: &c::TyParam| a.name == b.name && tables(a) == tables(b);
+    let (first, last) = params.split_at(lead.len());
+    let fits = first.iter().zip(&lead).all(|(a, b)| same(a, b))
+        && last.iter().zip(own).all(|(a, b)| {
+            // Each table is passed on in the place of the same trait's.
+            let of = families(a);
+            let once = (1..of.len()).all(|i| !of[..i].contains(&of[i]));
+            once && of == families(b)
+        });
+    let field = given.field(cx, r#trait).ok()?;
+    fits.then(|| Common {
+        function: g.as_str().into(),
+        given,
+        field: (!lead.is_empty()).then_some(field),
+    })
+}
+
+/// The tables whose addresses make up a block of type arguments: the records
+/// of the types, then the member tables of their bounds, which is how the
+/// shared bodies take them.
+pub(super) fn block(cx: &Cx<'_>, members: &Members, given: Given) -> Result<Vec<TableAt>> {
+    let (params, types, evidence) = match (given, members.evidence.first()) {
+        (Given::Receiver, _) => {
+            let decl = trait_decl(cx, &members.family)?;
+            let params = c::kernel::lead_at(decl, vec![]);
+            (params, members.types.to_vec(), &*members.evidence)
+        }
+        (
+            Given::Implementation,
+            Some(c::Ev::Impl {
+                name, types, reqs, ..
+            }),
+        ) => {
+            let i = cx
+                .impl_named(name)
+                .ok_or_else(|| unsupported("a table of an implementation that is not declared"))?;
+            let types = types[..i.type_params.len()].iter();
+            let types = types.map(|t| cx.norm(t, &[], &[])).collect();
+            (i.type_params.clone(), types, &**reqs)
+        }
+        _ => return Err(unsupported("a table without its implementation")),
+    };
+    let s = bind(&params, &types)?;
+    let es = c::kernel::evidence_for(&params, evidence);
+    let mut words: Vec<_> = (types.iter())
+        .map(|t| (Table::Record, t.clone(), vec![]))
+        .collect();
+    for (p, t) in params.iter().zip(&types) {
+        let mine = c::kernel::lookup(&es, p.name.as_str());
+        let mine = mine.map_or(&[][..], |mine| mine);
+        for b in &bound_refs(cx, p) {
+            let e = cx.brought_ev(p, mine, b);
+            let b = bound_at(cx, b, &params, &s, &es, &[]);
+            let own = &members.bound;
+            let word = if (given, &b.r#trait, &b.args) == (Given::Receiver, &own.r#trait, &own.args)
+            {
+                // The table that leads here. The bound may be written with
+                // other indices.
+                (own.clone(), members.evidence.to_vec())
+            } else {
+                (b.into(), e.into_iter().collect())
+            };
+            words.push((Table::Members(word.0), t.clone(), word.1));
+        }
+    }
+    Ok(words)
+}
 
 pub(super) struct Recipe {
     pub item: Static,
@@ -23,6 +159,7 @@ pub(super) struct Recipe {
 /// The functions of one member table. Its first words are the trait's
 /// runtime members, in order.
 pub(super) struct Members {
+    bound: Arc<c::Bound>,
     family: Name,
     label: String,
     types: Arc<[Ty]>,
@@ -32,6 +169,78 @@ pub(super) struct Members {
 }
 
 impl Members {
+    /// The shared body that every table of its implementation, or of the
+    /// trait, can have one entry for.
+    pub fn common(&self, cx: &Cx<'_>, member: &str) -> Option<Common> {
+        common(cx, &self.family, member, self.evidence.first()?)
+    }
+
+    /// The name of its implementation.
+    pub fn implementation(&self) -> Option<&str> {
+        match self.evidence.first()? {
+            c::Ev::Impl { name, .. } => Some(name),
+            c::Ev::Bound { .. } => None,
+        }
+    }
+
+    pub fn shared_entry(&self, member: &str, function: Name) -> Instance {
+        let key = InstanceKey::Entry {
+            r#trait: self.family,
+            member: member.into(),
+            function,
+        };
+        Instance::new(&function, vec![], vec![], key)
+    }
+
+    /// Whether an entry of the table is likely to need these arguments.
+    pub fn expects(&self, cx: &Cx<'_>, given: Given) -> bool {
+        let i = self.implementation().and_then(|name| cx.impl_named(name));
+        i.is_some_and(|i| match given {
+            Given::Implementation => !i.type_params.is_empty(),
+            // Its default is called directly otherwise.
+            Given::Receiver => trait_decl(cx, &self.family).is_ok_and(|decl| {
+                let mut defaults = decl.defaults.iter().map(|(member, _)| member);
+                defaults.any(|member| {
+                    let own = c::kernel::lookup(&i.members, member).is_some();
+                    !own && cx
+                        .overridden()
+                        .contains(&(self.family, member.as_str().into()))
+                })
+            }),
+        })
+    }
+
+    /// Whether one of these functions implements the member here.
+    pub fn runs(&self, cx: &Cx<'_>, member: &str, functions: &FxSet<Name>) -> bool {
+        let i = self.implementation().and_then(|name| cx.impl_named(name));
+        let own = i.and_then(|i| c::kernel::lookup(&i.members, member).cloned());
+        let g = own.or_else(|| {
+            let decl = trait_decl(cx, &self.family).ok()?;
+            c::kernel::lookup(&decl.defaults, member).cloned()
+        });
+        g.is_some_and(|g| functions.contains(&Name::new(&g)))
+    }
+
+    pub fn receiver(&self) -> RTy {
+        self.receiver
+    }
+
+    pub fn arguments(
+        &self,
+        st: &proverb_store::terms::Store,
+        given: Given,
+    ) -> Result<super::DataKey> {
+        super::DataKey::arguments(st, self.receiver, &self.bound, given)
+    }
+
+    pub fn block_name(&self, given: Given) -> String {
+        let of = match given {
+            Given::Implementation => "implementation",
+            Given::Receiver => "receiver",
+        };
+        format!("{} {of} for {}", self.label, self.receiver)
+    }
+
     /// The name of the trait.
     pub fn family(&self) -> Name {
         self.family
@@ -148,9 +357,10 @@ pub(super) fn table(
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
     // Three words for the record of each associated type.
-    out.item.init.reserve_exact(entries + 3 * assocs.len());
+    out.item.init.reserve_exact(entries + 3 * assocs.len() + 2);
     if entries > 0 {
         let members = Members {
+            bound: bound.clone(),
             family: family.as_str().into(),
             label,
             types: std::iter::once(t.clone())
@@ -169,6 +379,9 @@ pub(super) fn table(
         let at = assoc_at(cx, bound, t, evidence, a);
         out.record(cx, &at, cx.rty(&at)?);
     }
+    // They lead to the type arguments of entries once a call needs those.
+    let itself = Given::ALL.map(|_| Operand::Address(0));
+    out.item.init.extend(itself);
     Ok(out)
 }
 

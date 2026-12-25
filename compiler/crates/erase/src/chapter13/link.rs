@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use super::body::{LocalSlots, Lowered, TableAt, lower, thunk_abi};
-use super::data;
+use super::data::{self, Given};
 use super::mentions::Mentions;
 use super::ty::{RTy, RTyKind};
 use super::{
@@ -75,8 +75,14 @@ pub(super) enum Roots<'a> {
 /// A function to lower, and the slot that calls of it already use.
 pub(super) type Job = (usize, Instance);
 
-/// Every table made for one receiver, with its data slot.
-type Tables = Vec<(Table, usize, Arc<[c::Ev]>)>;
+/// A table made for some receiver, with its data slot.
+struct Row {
+    table: Table,
+    slot: usize,
+    evidence: Arc<[c::Ev]>,
+    /// The slots of the type arguments that it leads to.
+    blocks: Vec<usize>,
+}
 
 /// What the numbers of a linked program stand for. A session keeps it with
 /// the program, and a later revision extends both: a number keeps its
@@ -94,7 +100,7 @@ pub(super) struct Index {
     sources: FxMap<String, usize>,
     // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    tables: FxMap<RTy, Tables>,
+    tables: FxMap<RTy, Vec<Row>>,
     /// Each table by its receiver and data slot.
     tabled: Mentions<(RTy, usize)>,
     families: FxMap<Name, Family>,
@@ -153,8 +159,13 @@ impl Index {
         for row in self.tabled.of(names) {
             let (receiver, slot) = &row;
             let tables = self.tables.get_mut(receiver).expect("the tables of a type");
-            let at = tables.iter().position(|(_, other, _)| other == slot);
-            let (table, _, evidence) = tables.swap_remove(at.expect("the table of a slot"));
+            let at = tables.iter().position(|other| other.slot == *slot);
+            let Row {
+                table,
+                evidence,
+                blocks,
+                ..
+            } = tables.swap_remove(at.expect("the table of a slot"));
             if tables.is_empty() {
                 self.tables.remove(receiver);
             }
@@ -165,6 +176,7 @@ impl Index {
                 family.tables.retain(|(other, _)| other != slot);
             }
             slots.push(*slot);
+            slots.extend(blocks);
         }
         slots.sort_unstable();
         #[cfg(debug_assertions)]
@@ -183,10 +195,12 @@ impl Index {
         }
         let mut slots = HashSet::new();
         for (receiver, tables) in &self.tables {
-            for (table, slot, evidence) in tables {
-                slots.insert(slot);
-                let named = any(names, |each| table.names(receiver, evidence, each));
-                assert!(!named, "{table:?}");
+            for row in tables {
+                slots.insert(&row.slot);
+                let named = any(names, |each| {
+                    row.table.names(receiver, &row.evidence, each);
+                });
+                assert!(!named, "{:?}", row.table);
             }
         }
         for (name, family) in &self.families {
@@ -233,8 +247,8 @@ struct Family {
     /// The function that stands for each member that is not called, once a
     /// table has it.
     uncalled: Vec<Option<usize>>,
-    /// The data slot of each of its tables, and how to name its entries.
-    tables: Vec<(usize, data::Members)>,
+    /// The data slot of each of its tables, and what its entries are.
+    tables: Vec<(usize, Arc<data::Members>)>,
 }
 
 impl Family {
@@ -256,6 +270,28 @@ impl Family {
 struct Drawing {
     symbol: [u8; 32],
     recipe: data::Recipe,
+    /// The blocks that its entries will read, where that is known already.
+    blocks: [Option<Block>; 2],
+}
+
+/// A block of type arguments before it has a slot.
+struct Block {
+    symbol: [u8; 32],
+    name: String,
+    words: Vec<(TableAt, RTy)>,
+}
+
+impl Block {
+    fn new(cx: &Cx<'_>, members: &data::Members, given: Given) -> Result<Self> {
+        let words = data::block(cx, members, given)?;
+        let words = words.into_iter().map(|at| Ok((cx.rty(&at.1)?, at)));
+        let words = words.map(|word| word.map(|(rt, at)| (at, rt)));
+        Ok(Self {
+            symbol: members.arguments(cx.st, given)?.symbol(),
+            name: members.block_name(given),
+            words: words.collect::<Result<_>>()?,
+        })
+    }
 }
 
 impl Drawing {
@@ -267,6 +303,7 @@ impl Drawing {
         Ok(Self {
             symbol: key.symbol(),
             recipe: data::table(cx, table, t, evidence, *rt)?,
+            blocks: [None, None],
         })
     }
 }
@@ -288,18 +325,42 @@ impl Drawings {
 
     pub fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
         for (at, rt) in l.tables.iter().zip(&l.receivers) {
-            let (table, ..) = at;
-            let slot = Slot::default();
-            let mut value = slot.lock().unwrap();
-            {
-                let mut made = self.0.lock().unwrap();
-                let made = made.entry(*rt).or_default();
-                if made.iter().any(|(other, _)| other == table) {
-                    continue;
-                }
-                made.push((table.clone(), slot.clone()));
+            self.make_one(cx, at, rt);
+        }
+    }
+
+    /// Make a table with all that it can lead to.
+    fn make_one(&self, cx: &Cx<'_>, at: &TableAt, rt: &RTy) {
+        let (table, ..) = at;
+        let slot = Slot::default();
+        let mut value = slot.lock().unwrap();
+        {
+            let mut made = self.0.lock().unwrap();
+            let made = made.entry(*rt).or_default();
+            if made.iter().any(|(other, _)| other == table) {
+                return;
             }
-            *value = Some(Drawing::new(cx, at, rt));
+            made.push((table.clone(), slot.clone()));
+        }
+        let mut drawing = Drawing::new(cx, at, rt);
+        let mut words = vec![];
+        if let Ok(drawing) = &mut drawing
+            && let Some((members, _)) = &drawing.recipe.members
+        {
+            for given in Given::ALL.into_iter().filter(|g| members.expects(cx, *g)) {
+                // The linker reports a failure if it needs the block.
+                let Ok(block) = Block::new(cx, members, given) else {
+                    continue;
+                };
+                words.extend(block.words.iter().cloned());
+                drawing.blocks[given as usize] = Some(block);
+            }
+        }
+        *value = Some(drawing);
+        // The table is there for whoever waits for it before the next one.
+        drop(value);
+        for (at, rt) in &words {
+            self.make_one(cx, at, rt);
         }
     }
 
@@ -421,6 +482,11 @@ pub(super) struct Linker<'a, 'p> {
     /// The data of the program as it was that got another value.
     changed: std::collections::BTreeSet<usize>,
     statics: usize,
+    /// The shared body behind each called member, by its trait, its position
+    /// and the implementation.
+    common: FxMap<(Name, usize, Name), Option<data::Common>>,
+    /// Blocks made with their tables that no entry has needed yet.
+    blocks: FxMap<(usize, Given), Block>,
 }
 
 impl<'a, 'p> Linker<'a, 'p> {
@@ -440,6 +506,8 @@ impl<'a, 'p> Linker<'a, 'p> {
             data: vec![],
             changed: Default::default(),
             statics,
+            common: FxMap::default(),
+            blocks: FxMap::default(),
         }
     }
 
@@ -508,18 +576,8 @@ impl<'a, 'p> Linker<'a, 'p> {
             if std::mem::replace(&mut family.called[*member], true) {
                 continue;
             }
-            let called = &family.members[*member];
-            let tables: Vec<_> = family
-                .tables
-                .iter()
-                .map(|(slot, table)| (*slot, table.entry(called)))
-                .collect();
-            for (slot, entry) in tables {
-                let entry = self.import(&entry, pending);
-                self.image().statics[slot].init[*member] = Operand::Function(entry);
-                if slot < self.statics {
-                    self.changed.insert(slot);
-                }
+            for (slot, table) in family.tables.clone() {
+                self.fill(slot, &table, *member, pending)?;
             }
         }
         let tables = (l.tables.iter().zip(&l.receivers))
@@ -531,58 +589,162 @@ impl<'a, 'p> Linker<'a, 'p> {
     fn table(&mut self, at: &TableAt, rt: &RTy, pending: &mut Pending<Job>) -> Result<usize> {
         let (table, _, evidence) = at;
         if let Some(found) = self.index.tables.get(rt)
-            && let Some((_, slot, _)) = found.iter().find(|(b, ..)| b == table)
+            && let Some(row) = found.iter().find(|row| row.table == *table)
         {
-            return Ok(*slot);
+            return Ok(row.slot);
         }
         let drawing = match self.drawings.and_then(|made| made.take(table, rt)) {
             Some(drawing) => drawing?,
             None => Drawing::new(self.cx, at, rt)?,
         };
-        let Drawing { symbol, recipe } = drawing;
+        let Drawing {
+            symbol,
+            recipe,
+            blocks,
+        } = drawing;
         let entries = recipe.entries();
         let mut item = recipe.item;
-        for (at, word) in item.init.iter_mut().enumerate() {
-            let Operand::Function(i) = word else { continue };
-            *i = match &recipe.members {
-                Some((members, _)) if at < entries => self.entry(members, at, pending)?,
-                _ => self.import(&recipe.imports[*i - entries], pending),
-            };
-        }
         let slot = self.reserve_data(Data::Table(recipe.types));
+        for (at, word) in item.init.iter_mut().enumerate() {
+            match word {
+                Operand::Function(i) if at >= entries => {
+                    *i = self.import(&recipe.imports[*i - entries], pending);
+                }
+                Operand::Address(i) => *i = slot,
+                _ => {}
+            }
+        }
         let program = self.image();
         program.statics[slot] = item;
         program.generated_data.insert(slot, symbol);
-        if let Some((members, _)) = recipe.members {
-            let family = self.family(members.family())?;
-            family.tables.push((slot, members));
-        }
+        // It can lead back to itself.
         let tabled = &mut self.index.tabled;
         tabled.add(&(*rt, slot), |each| table.names(rt, evidence, each));
         let tables = self.index.tables.entry(*rt).or_default();
-        tables.push((table.clone(), slot, evidence.as_slice().into()));
+        tables.push(Row {
+            table: table.clone(),
+            slot,
+            evidence: evidence.as_slice().into(),
+            blocks: vec![],
+        });
+        let Some((members, _)) = recipe.members else {
+            return Ok(slot);
+        };
+        for (given, block) in Given::ALL.into_iter().zip(blocks) {
+            if let Some(block) = block {
+                self.blocks.insert((slot, given), block);
+            }
+        }
+        let members = Arc::new(members);
+        let family = self.family(members.family())?;
+        family.tables.push((slot, members.clone()));
+        for at in 0..entries {
+            self.fill(slot, &members, at, pending)?;
+        }
         Ok(slot)
     }
 
-    /// The function for one member in a new table.
-    fn entry(
+    /// Write the function for one member into a table, and what leads that
+    /// function to its type arguments.
+    fn fill(
         &mut self,
+        slot: usize,
         members: &data::Members,
         at: usize,
         pending: &mut Pending<Job>,
-    ) -> Result<usize> {
-        let family = self.family(members.family())?;
-        if family.called[at] {
-            let entry = members.entry(&family.members[at]);
-            return Ok(self.import(&entry, pending));
+    ) -> Result<()> {
+        let trait_ = members.family();
+        let family = self.family(trait_)?;
+        let member = family.members[at];
+        let entry = if family.called[at] {
+            match self.common(members, at, member) {
+                Some(common) => {
+                    if let Some(field) = common.field {
+                        self.lead((slot, field), members, common.given, pending)?;
+                    }
+                    let entry = members.shared_entry(&member, common.function);
+                    self.import(&entry, pending)
+                }
+                None => self.import(&members.entry(&member), pending),
+            }
+        } else if let Some(stub) = family.uncalled[at] {
+            stub
+        } else {
+            let stub = self.import(&members.uncalled(&member), pending);
+            self.family(trait_)?.uncalled[at] = Some(stub);
+            stub
+        };
+        self.write(slot, at, Operand::Function(entry));
+        Ok(())
+    }
+
+    fn write(&mut self, slot: usize, at: usize, word: Operand) {
+        if self.program.statics[slot].init[at] == word {
+            return;
         }
-        if let Some(slot) = family.uncalled[at] {
-            return Ok(slot);
+        self.image().statics[slot].init[at] = word;
+        if slot < self.statics {
+            self.changed.insert(slot);
         }
-        let stub = members.uncalled(&family.members[at]);
-        let slot = self.import(&stub, pending);
-        self.family(members.family())?.uncalled[at] = Some(slot);
-        Ok(slot)
+    }
+
+    fn common(&mut self, members: &data::Members, at: usize, member: Name) -> Option<data::Common> {
+        let implementation = members.implementation()?.into();
+        let known = self.common.entry((members.family(), at, implementation));
+        *known.or_insert_with(|| members.common(self.cx, &member))
+    }
+
+    /// Have a table lead to these type arguments.
+    fn lead(
+        &mut self,
+        (table, at): (usize, usize),
+        members: &data::Members,
+        given: Given,
+        pending: &mut Pending<Job>,
+    ) -> Result<()> {
+        if self.program.statics[table].init[at] != Operand::Address(table) {
+            return Ok(());
+        }
+        let block = match self.blocks.remove(&(table, given)) {
+            Some(block) => block,
+            None => Block::new(self.cx, members, given)?,
+        };
+        let storage = RTy::array(super::body::byte_ptr(), block.words.len() as u64);
+        let slot = self.reserve_data(Data::Table(vec![storage]));
+        self.write(table, at, Operand::Address(slot));
+        let rows = self.index.tables.get_mut(&members.receiver());
+        let mut rows = rows.expect("the tables of a type").iter_mut();
+        let row = rows.find(|row| row.slot == table).expect("a table");
+        row.blocks.push(slot);
+        let mut init = Vec::with_capacity(block.words.len());
+        for (at, rt) in &block.words {
+            init.push(Operand::Address(self.table(at, rt, pending)?));
+        }
+        let program = self.image();
+        program.generated_data.insert(slot, block.symbol);
+        program.statics[slot] = Static {
+            name: block.name,
+            ty: TypeId(0),
+            init,
+        };
+        Ok(())
+    }
+
+    /// Choose the entries of these functions again: whether each is shared
+    /// is not as it was, or it takes other type arguments.
+    pub fn rechoose(&mut self, functions: &FxSet<Name>, pending: &mut Pending<Job>) -> Result<()> {
+        let families = self.index.families.values();
+        let tables: Vec<_> = families.flat_map(|f| f.tables.clone()).collect();
+        for (slot, members) in tables {
+            for at in 0..self.family(members.family())?.members.len() {
+                let family = self.family(members.family())?;
+                let member = family.members[at];
+                if family.called[at] && members.runs(self.cx, &member, functions) {
+                    self.fill(slot, &members, at, pending)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The slot of a static, which it gets when something needs it.
@@ -1009,7 +1171,7 @@ impl Linker<'_, '_> {
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
-                    let ty = self.runtime(&thunk_abi(self.cx, sig)?)?;
+                    let ty = self.runtime(&thunk_abi(self.cx, r#trait, sig)?)?;
                     fields.push(Field {
                         name: i.to_string(),
                         ty,
@@ -1028,6 +1190,13 @@ impl Linker<'_, '_> {
                             ty,
                         });
                     }
+                }
+                let bytes = self.runtime(&bp)?;
+                for name in ["implementation", "receiver"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: bytes,
+                    });
                 }
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));

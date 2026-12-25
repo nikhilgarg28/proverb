@@ -555,6 +555,7 @@ impl Instance {
             .for_each(|e| ty::evidence_names(e, each));
         match &*self.key {
             InstanceKey::Thunk { r#trait: name, .. }
+            | InstanceKey::Entry { r#trait: name, .. }
             | InstanceKey::Uncalled { r#trait: name, .. }
             | InstanceKey::SharedNamedGlue(name) => each(name),
             // Their types are among those of the instance.
@@ -585,6 +586,13 @@ pub enum InstanceKey {
         member: Name,
         receiver: RuntimeType,
         arguments: Arc<[u8]>,
+    },
+    /// The entry of a member in the tables of every type at which its shared
+    /// body `function` implements it.
+    Entry {
+        r#trait: Name,
+        member: Name,
+        function: Name,
     },
     /// The entry of a member that nothing in the program calls through a
     /// table. One per member stands in every table of the trait.

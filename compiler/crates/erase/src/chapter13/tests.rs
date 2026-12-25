@@ -613,7 +613,7 @@ fn type_name(p: &Program, t: crate::ir::TypeId) -> String {
 
 /// Walk both programs from their common roots. Every function and table the
 /// smaller one can reach is the larger one's, except table entries that
-/// stand for a member no body calls.
+/// stand for a member no body calls and words that nothing reads.
 fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roots: usize) {
     use crate::ir::Operand;
     let mut functions = std::collections::BTreeMap::new();
@@ -649,6 +649,11 @@ fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roo
                             if called.functions[*b].name.ends_with("<uncalled>") => {}
                         (Operand::Function(a), Operand::Function(b)) => {
                             pending.push((Named::Function(*a), Named::Function(*b)));
+                        }
+                        // No entry of this table needs what it would lead to.
+                        (Operand::Address(_), Operand::Address(itself)) if *itself == b => {}
+                        (Operand::Address(a), Operand::Address(b)) => {
+                            pending.push((Named::Static(*a), Named::Static(*b)));
                         }
                         (Operand::SizeOf(a), Operand::SizeOf(b))
                         | (Operand::AlignOf(a), Operand::AlignOf(b)) => {

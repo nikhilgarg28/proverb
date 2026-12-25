@@ -387,5 +387,16 @@ built in two steps:
    call the shared body themselves, by the same code as a call in a shared
    body. A lent tuple whose places lie apart is copied into one tuple for the
    call, and copied back when lent `&mut`.
-2. A member table carries the type arguments of its implementation, and an
-   entry takes the table, so that one entry serves every type.
+2. Done: a member table carries the type arguments of its implementation, and
+   an entry takes the table, so that one entry serves every type. Two more
+   words of a table lead to blocks of addresses: the records of the type
+   arguments, then the member tables of their bounds, in the order in which
+   shared bodies take them. One block is for the implementation's own
+   functions, the other for the trait's defaults, which take the receiver and
+   the trait's arguments. A word that no entry needs leads back to the table.
+   A default that asks more of its receiver than the trait does, and an
+   implementation whose function is specialized, keep an entry per type.
+
+A program that does nothing but call small functions through nested tables
+runs about 15% slower than with an entry per type, since each entry now reads
+its type arguments (measured on 20 million such calls, x86-64).

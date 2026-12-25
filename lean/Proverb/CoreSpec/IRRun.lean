@@ -282,7 +282,7 @@ def constType (P : IProgram) : IOperand → Option IType
   | .bool _ => some .bool
   | .char _ => some .char
   | .unit => some .unit
-  | .function _ => some (.ptr .unit)
+  | .function _ | .address _ => some (.ptr .unit)
   | .sizeOf _ | .alignOf _ => some (usize P)
   | .read _ => none
 
@@ -299,6 +299,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .bool b => pure (scalar (.bool b) 1, .bool)
   | .char c => pure (scalar (.char c) 4, .char)
   | .unit => pure (#[], .unit)
+  | .address _ => stuck "the address of a static outside the value of one"
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
 
@@ -566,10 +567,17 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
 end
 
 /-- Store every static before the run starts: its initializer's operands
-one after another (one constant, or the bytes of a text). -/
-def allocStatics (P : IProgram) : M Unit :=
-  P.statics.forM fun (name, t, init) => do
+one after another (one constant, or the bytes of a text). One may hold the
+address of another, or its own, so all have their place first. -/
+def allocStatics (P : IProgram) : M Unit := do
+  P.statics.forM fun (name, t, _) => do
     let l ← alloc (← size P t)
+    modify fun h => { h with statics := h.statics ++ [(name, l)] }
+  P.statics.forM fun (name, _, init) => do
+    let static (x : String) : M Loc := do
+      let some l := (← get).statics.lookup x | stuck s!"no static {x}"
+      pure l
+    let l ← static name
     let mut off := 0
     for o in init do
       let some ct := constType P o | stuck "a static initialized by a read"
@@ -581,13 +589,15 @@ def allocStatics (P : IProgram) : M Unit :=
         | .bool b => pure (scalar (.bool b) 1)
         | .char c => pure (scalar (.char c) 4)
         | .function g => pure (scalar (.fn g []) (ptrBytes P))
+        | .address x => do
+          let l ← static x
+          pure (scalar (.ptr l.block l.off) (ptrBytes P))
         -- A witness in a member table.
         | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P))
         | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P))
         | _ => pure #[]
       writeImage (offsetBy l off) img
       off := off + ly.size
-    modify fun h => { h with statics := h.statics ++ [(name, l)] }
 
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do

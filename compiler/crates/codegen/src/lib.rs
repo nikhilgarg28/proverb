@@ -522,13 +522,23 @@ impl Selection {
                         todo.push(id);
                     }
                     Reference::Static(id) => {
-                        // A dictionary stores addresses of methods and drop glue.
-                        // Their bodies may themselves reference further tables.
-                        if statics.as_mut().unwrap().insert(id) {
+                        // A dictionary stores addresses of methods, drop glue
+                        // and other dictionaries. The methods' bodies may
+                        // themselves reference further tables.
+                        let statics = statics.as_mut().unwrap();
+                        let mut data = vec![id];
+                        while let Some(id) = data.pop() {
+                            if !statics.insert(id) {
+                                continue;
+                            }
                             for operand in &program.statics[id].init {
-                                if let Operand::Function(g) = operand {
-                                    called.insert(*g);
-                                    todo.push(*g);
+                                match operand {
+                                    Operand::Function(g) => {
+                                        called.insert(*g);
+                                        todo.push(*g);
+                                    }
+                                    Operand::Address(id) => data.push(*id),
+                                    _ => {}
                                 }
                             }
                         }

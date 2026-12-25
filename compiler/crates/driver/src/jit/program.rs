@@ -200,16 +200,26 @@ impl jitter::Revision for Demanded {
         };
         let data = ImageData::of(&self.verified, id).ok_or(Unsupported::Data(id))?;
         let layout = data.layout(data.item().ty).context("data has no layout")?;
-        let mut functions = vec![];
+        let (mut functions, mut tables) = (vec![], vec![]);
         native::check_image_data(&data, |at, target| {
             let mut symbols = lock(&self.symbols);
-            let name = || unit_symbol(data.program(), target);
-            functions.push((at, symbols.functions.give(target, name).to_owned()));
+            let p = data.program();
+            match target {
+                Reference::Function(i) => {
+                    let name = symbols.functions.give(i, || unit_symbol(p, i));
+                    functions.push((at, name.to_owned()));
+                }
+                Reference::Static(i) => {
+                    let name = symbols.data.give(i, || image_symbol(p, i));
+                    tables.push((at, name.to_owned()));
+                }
+            }
             Ok(())
         })
         .map_err(anyhow::Error::msg)?;
         let bytes = native::image_bytes(&data).map_err(anyhow::Error::msg)?;
-        let init = Initializer::new(layout.align as usize, bytes, functions);
+        let mut init = Initializer::new(layout.align as usize, bytes, functions);
+        init.data = tables;
         Ok(Some(Arc::new(init)))
     }
 }

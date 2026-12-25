@@ -8737,6 +8737,78 @@ fn chapter13_live_calls_of_defaults_follow_overrides() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// All types that a generic implementation covers have one entry in their
+/// tables for each of its functions that can be shared. An edit of such a
+/// function can end that, and so can one of what it calls.
+#[test]
+fn chapter13_live_tables_follow_what_can_be_shared() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"tables\"\n");
+    let command = w.command(&["test", "--session", "--verify-incremental", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let shared = "self.shape.sides().wrapping_add(1)";
+    // A shared body cannot make the table for `Held<S>`.
+    let specialized = "self.shape.sides().wrapping_add(count<Held<S>>())";
+    let through = "self.shape.sides().wrapping_add(more<S>())";
+    for (sides, more, head, expected) in [
+        (shared, "1", "S: Shape", 67),
+        (specialized, "1", "S: Shape", 145),
+        (shared, "1", "S: Shape", 67),
+        (through, "3", "S: Shape", 119),
+        (through, "count<Held<S>>()", "S: Shape", 145),
+        (through, "3", "S: Shape", 119),
+        (through, "3", "S: Shape + Extra", 119),
+        (shared, "3", "S: Extra + Shape", 67),
+        (shared, "3", "S: Shape", 67),
+    ] {
+        let source = format!(
+            "trait Extra {{ fn extra(&self) -> u32; }}
+            trait Shape {{
+                fn sides(&self) -> u32;
+                fn twice(&self) -> u32 {{ self.sides().wrapping_mul(2) }}
+                fn times<N: Extra>(&self, n: &N) -> u32 {{ self.sides().wrapping_mul(n.extra()) }}
+            }}
+            trait Count {{ fn count() -> u32; }}
+            struct Held<T> {{ shape: T }}
+            struct Pair<A, B> {{ a: A, b: B }}
+            impl<T> Count for Held<T> {{ fn count() -> u32 {{ 4 }} }}
+            fn count<C: Count>() -> u32 {{ C::count() }}
+            fn more<S>() -> u32 {{ {more} }}
+            struct One {{}}
+            impl Extra for One {{ fn extra(&self) -> u32 {{ 3 }} }}
+            impl Shape for One {{
+                fn sides(&self) -> u32 {{ 1 }}
+                fn twice(&self) -> u32 {{ 2 }}
+            }}
+            impl<{head}> Shape for Held<S> {{ fn sides(&self) -> u32 {{ {sides} }} }}
+            impl<S: Extra> Extra for Held<S> {{ fn extra(&self) -> u32 {{ self.shape.extra() }} }}
+            impl<A: Shape, B: Shape> Shape for Pair<A, B> {{
+                fn sides(&self) -> u32 {{ self.a.sides().wrapping_add(self.b.sides()) }}
+                fn times<N: Extra>(&self, n: &N) -> u32 {{
+                    self.a.times(&n).wrapping_add(self.b.times(&n))
+                }}
+            }}
+            fn all<S: Shape>(s: &S) -> u32 {{
+                let n = One {{}};
+                s.twice().wrapping_mul(5).wrapping_add(s.times(&n))
+            }}
+            #[test] fn report() -> Result<(), u32> {{
+                let two = Held {{ shape: Held {{ shape: One {{}} }} }};
+                let pair = Pair {{ a: One {{}}, b: Pair {{ a: two, b: One {{}} }} }};
+                Err(all(&pair).wrapping_add(2))
+            }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, _) = request();
+        let ran = events.iter().find(|e| e["event"] == "finished");
+        let ran = ran.unwrap_or_else(|| panic!("{events:?}"));
+        assert_eq!(ran["code"], expected, "{source}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     let w = Workspace::new();

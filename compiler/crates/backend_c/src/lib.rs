@@ -337,7 +337,13 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
-    // After the prototypes: a member table holds function addresses.
+    // After the prototypes: a member table holds function addresses. It can
+    // also hold those of tables that follow it.
+    for (i, s) in p.statics.iter().enumerate() {
+        if prepared.emits_static(i) && !p.zero_sized(s.ty) {
+            writeln!(out, "static const {} pv_static{i};", c_type(s.ty)).unwrap();
+        }
+    }
     for (i, s) in p.statics.iter().enumerate() {
         if !prepared.emits_static(i) || p.zero_sized(s.ty) {
             continue;
@@ -352,6 +358,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                Operand::Address(id) => format!("(({})&pv_static{id})", c_type(ty)),
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 _ => unreachable!("verified static initializer"),

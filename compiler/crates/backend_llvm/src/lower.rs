@@ -295,6 +295,7 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
             },
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {

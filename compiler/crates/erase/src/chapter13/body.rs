@@ -2632,6 +2632,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         InstanceKey::Thunk {
             r#trait, member, ..
         } => return shared::lower_thunk(cx, inst, r#trait, member),
+        InstanceKey::Entry {
+            r#trait, member, ..
+        } => return shared::lower_entry(cx, inst, r#trait, member),
         InstanceKey::Uncalled { r#trait, member } => {
             return shared::lower_uncalled(cx, inst, r#trait, member);
         }

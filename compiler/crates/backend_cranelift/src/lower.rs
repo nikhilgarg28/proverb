@@ -622,6 +622,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
+            Operand::Address(_) => unreachable!("only the value of a static has it"),
             Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)

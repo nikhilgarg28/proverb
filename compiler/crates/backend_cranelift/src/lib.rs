@@ -15,7 +15,7 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Result};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result};
 use proverb_erase::{Linkage, Program, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -420,7 +420,7 @@ impl UnitBackend {
 /// Plain imports can wait until first link to allocate their payload.
 pub fn check_image_data(
     data: &proverb_codegen::ImageData,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, Reference) -> Result<()>,
 ) -> Result<()> {
     write_static(
         data.program(),
@@ -446,7 +446,7 @@ fn static_bytes<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    relocate: impl FnMut(u32, usize) -> Result<()>,
+    relocate: impl FnMut(u32, Reference) -> Result<()>,
 ) -> Result<Vec<u8>> {
     let size = lookup(s.ty).ok_or("missing native static layout")?.size;
     let mut bytes = vec![0; size as usize];
@@ -460,7 +460,7 @@ fn write_static<'a>(
     p: &Program,
     s: &proverb_erase::Static,
     lookup: impl Fn(TypeId) -> Option<&'a Layout>,
-    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+    mut relocate: impl FnMut(u32, Reference) -> Result<()>,
     mut write: impl FnMut(usize, &[u8]),
 ) -> Result<()> {
     let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
@@ -478,10 +478,15 @@ fn write_static<'a>(
         {
             return Err("native static word exceeds its layout".into());
         }
-        if let proverb_erase::Operand::Function(callee) = value {
+        let address = match value {
+            proverb_erase::Operand::Function(id) => Some(Reference::Function(*id)),
+            proverb_erase::Operand::Address(id) => Some(Reference::Static(*id)),
+            _ => None,
+        };
+        if let Some(address) = address {
             relocate(
                 u32::try_from(at).map_err(|_| "native relocation offset too large")?,
-                *callee,
+                address,
             )?;
             continue;
         }
@@ -798,26 +803,42 @@ fn emit_input(
         }
         .map_err(|e| e.to_string())?;
         statics.0.push((index, (id, defines_statics)));
-        if !defines_statics {
+    }
+    // A static can hold the address of any other one.
+    for (index, (id, defined)) in &statics.0 {
+        if !defined {
             continue;
         }
+        let s = &p.statics[*index];
+        let layout = &layouts[s.ty.0];
         let mut data = DataDescription::new();
         let bytes = static_bytes(
             p,
             s,
             |ty| layouts.get(ty.0),
-            |at, callee| {
-                let decl = functions
-                    .get(callee)
-                    .ok_or("a static refers to a function that is not compiled")?;
-                let func = module.declare_func_in_data(decl.id, &mut data);
-                data.write_function_addr(at, func);
+            |at, address| {
+                match address {
+                    Reference::Function(callee) => {
+                        let decl = functions
+                            .get(callee)
+                            .ok_or("a static refers to a function that is not compiled")?;
+                        let func = module.declare_func_in_data(decl.id, &mut data);
+                        data.write_function_addr(at, func);
+                    }
+                    Reference::Static(other) => {
+                        let (id, _) = statics
+                            .get(other)
+                            .ok_or("a static refers to one without storage")?;
+                        let other = module.declare_data_in_data(*id, &mut data);
+                        data.write_data_addr(at, other, 0);
+                    }
+                }
                 Ok(())
             },
         )?;
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
-        module.define_data(id, &data).map_err(|e| e.to_string())?;
+        module.define_data(*id, &data).map_err(|e| e.to_string())?;
     }
     // The slot stack (W5 of issues/witness-table-dictionaries.md): one region
     // for the program until the language has threads, its top an offset.

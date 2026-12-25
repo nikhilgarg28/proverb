@@ -13,7 +13,9 @@ use jitter::{
 };
 use jitter_store::{Memory, Store};
 use proverb_backend_cranelift::{self as native, NativeOptions};
-use proverb_codegen::{Prepared, UnitCatalog, UnitRequest, VerifiedProgram};
+use proverb_codegen::{
+    Prepared, Reference, UnitCatalog, UnitRequest, VerifiedProgram, image_symbol,
+};
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -121,6 +123,7 @@ impl jitter::Codegen for Compiler {
 struct DataRecipe {
     key: proverb_codegen::ImageDataKey,
     functions: Vec<(u32, String)>,
+    tables: Vec<(u32, String)>,
 }
 
 /// What a session keeps from one request to the next. It fixes the native
@@ -248,18 +251,22 @@ impl Runner {
                     hit
                 }
                 None => {
-                    let mut functions = Vec::new();
+                    let (mut functions, mut tables) = (Vec::new(), Vec::new());
                     native::check_image_data(&data_item, |offset, target| {
-                        let gate = blake3::Hash::from(p.function_symbol(target))
-                            .to_hex()
-                            .to_string();
-                        functions.push((offset, gate));
+                        match target {
+                            Reference::Function(id) => {
+                                let gate = blake3::Hash::from(p.function_symbol(id));
+                                functions.push((offset, gate.to_hex().to_string()));
+                            }
+                            Reference::Static(id) => tables.push((offset, image_symbol(p, id))),
+                        }
                         Ok(())
                     })
                     .ok()?;
                     DataRecipe {
                         key: data_item.key(),
                         functions,
+                        tables,
                     }
                 }
             };
@@ -267,6 +274,7 @@ impl Runner {
                 native::image_bytes(&data_item).map_err(anyhow::Error::msg)
             });
             init.functions = recipe.functions.clone();
+            init.data = recipe.tables.clone();
             recipes.insert(name.clone(), recipe);
             data.insert(name, Arc::new(init)).is_none().then_some(())
         }) else {

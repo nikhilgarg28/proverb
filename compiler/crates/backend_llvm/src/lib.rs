@@ -206,7 +206,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 .collect(),
             _ => vec![(0, s.ty)],
         };
-        // Function addresses (a member table) split the bytes into a
+        // Addresses (a member table) split the bytes into a
         // packed struct of byte runs and pointers.
         let mut addresses = vec![];
         for (v, &(at, ty)) in s.init.iter().zip(&parts) {
@@ -221,7 +221,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::SizeOf(t) => u128::from(layouts[t.0].size),
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
                 Operand::Function(f) => {
-                    addresses.push((at, *f));
+                    addresses.push((at, format!("@pv_f{f}")));
+                    continue;
+                }
+                Operand::Address(s) => {
+                    addresses.push((at, format!("@pv_s{s}")));
                     continue;
                 }
                 _ => return Err("unsupported LLVM static initializer".into()),
@@ -239,11 +243,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         };
         let mut fields: Vec<(String, String)> = vec![];
         let mut at = 0;
-        for (off, f) in addresses {
+        for (off, address) in addresses {
             if off > at {
                 fields.push(run(&bytes[at..off]));
             }
-            fields.push(("ptr".into(), format!("@pv_f{f}")));
+            fields.push(("ptr".into(), address));
             at = off + 8;
         }
         if at < bytes.len() || fields.is_empty() {

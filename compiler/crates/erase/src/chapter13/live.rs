@@ -443,6 +443,8 @@ struct Due {
     /// The functions that are gone, whose slots are still empty.
     removed: Vec<usize>,
     forgotten: link::Forgotten,
+    /// The functions that member tables may need other entries for.
+    rechosen: FxSet<Name>,
     /// What stood in the slots that were written.
     written: BTreeMap<usize, Option<Arc<crate::Function>>>,
 }
@@ -455,6 +457,7 @@ impl Due {
             statics,
             removed,
             forgotten,
+            rechosen,
             written: _,
         } = self;
         slots.is_empty()
@@ -462,6 +465,7 @@ impl Due {
             && statics.is_empty()
             && removed.is_empty()
             && forgotten.tables.is_empty()
+            && rechosen.is_empty()
     }
 }
 
@@ -572,15 +576,20 @@ impl Snapshot {
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
             if !new.is_some_and(|new| same_instances(name, old, new)) {
                 self.remove(name, |_| true, &mut removed);
+                self.due.rechosen.insert(name.as_str().into());
             }
         }
         for name in constraints.iter().filter(|name| cx.forced(name)) {
-            self.remove(
-                name,
-                |key| matches!(key, InstanceKey::Shared(_)),
-                &mut removed,
-            );
+            let shared =
+                |key: &_| matches!(key, InstanceKey::Shared(_) | InstanceKey::Entry { .. });
+            self.remove(name, shared, &mut removed);
         }
+        let mut sharing: Vec<_> = constraints.iter().collect();
+        if let Specialization::Threshold(_) = self.policy.specialization {
+            sharing.extend(&edits.bodies);
+        }
+        let sharing = sharing.into_iter().map(|name| Name::new(name));
+        self.due.rechosen.extend(sharing);
         let due = &mut self.due;
         for &i in &removed {
             let ir = Arc::make_mut(&mut self.ir);
@@ -619,6 +628,7 @@ impl Snapshot {
             statics,
             removed,
             forgotten,
+            rechosen,
             mut written,
         } = std::mem::take(&mut self.due);
         let mut jobs = Vec::with_capacity(due.len());
@@ -652,6 +662,11 @@ impl Snapshot {
         }
         let wanted = wanted.unwrap_or_default().iter();
         jobs.extend(wanted.filter_map(|root| linker.job(root)));
+        if !rechosen.is_empty() {
+            let mut pending = proverb_work::Pending::default();
+            linker.rechoose(&rechosen, &mut pending)?;
+            jobs.extend(pending);
+        }
         // An unchanged function that refers to one with another signature
         // is still part of the patch.
         let every = !declared.is_empty();
@@ -745,8 +760,12 @@ impl Snapshot {
     fn leads_nowhere(&self, removed: &[usize], types: &HashSet<crate::TypeId>) -> bool {
         use crate::ir::GlobalRef;
         let removed: HashSet<_> = removed.iter().collect();
-        let gone =
-            |o: &crate::Operand| matches!(o, crate::Operand::Function(i) if removed.contains(i));
+        let vacant = |i: usize| self.ir.statics[i].name.is_empty();
+        let gone = |o: &crate::Operand| match o {
+            crate::Operand::Function(i) => removed.contains(i),
+            crate::Operand::Address(i) => vacant(*i),
+            _ => false,
+        };
         !(self.ir.statics.iter()).any(|table| table.init.iter().any(gone))
             && self.ir.functions.iter().all(|f| {
                 let mut locals = f.locals.iter().map(|local| local.ty).chain([f.result]);
@@ -782,7 +801,10 @@ impl Snapshot {
             // A table's entries can have the name of a function too.
             let entry = self.slots[i].as_ref().expect("a function");
             let key = &entry.input.key;
-            let own = matches!(**key, InstanceKey::Function { .. } | InstanceKey::Shared(_));
+            let own = matches!(
+                **key,
+                InstanceKey::Function { .. } | InstanceKey::Shared(_) | InstanceKey::Entry { .. }
+            );
             if !own || !gone(key) {
                 return true;
             }

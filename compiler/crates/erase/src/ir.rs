@@ -455,6 +455,9 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Operand {
     Function(usize),
+    /// The address of a static, as a byte pointer. Only the value of another
+    /// static has it. A function borrows the static instead.
+    Address(usize),
     Read(Place),
     U32(u32),
     Integer {
@@ -651,6 +654,7 @@ macro_rules! globals {
             ) -> Result<(), E> {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
                     Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)

@@ -248,6 +248,12 @@ pub enum DataKey {
         receiver: super::RuntimeType,
         bound: Vec<u8>,
     },
+    /// What a member table's entries read their type arguments from.
+    Arguments {
+        receiver: super::RuntimeType,
+        bound: Vec<u8>,
+        given: super::data::Given,
+    },
 }
 
 impl DataKey {
@@ -266,15 +272,33 @@ impl DataKey {
         receiver: super::RuntimeType,
         bound: &c::Bound,
     ) -> Result<Self> {
+        let bound = Self::portable(st, bound)?;
+        Ok(Self::Members { receiver, bound })
+    }
+
+    pub(super) fn arguments(
+        st: &proverb_store::terms::Store,
+        receiver: super::RuntimeType,
+        bound: &c::Bound,
+        given: super::data::Given,
+    ) -> Result<Self> {
+        let bound = Self::portable(st, bound)?;
+        Ok(Self::Arguments {
+            receiver,
+            bound,
+            given,
+        })
+    }
+
+    fn portable(st: &proverb_store::terms::Store, bound: &c::Bound) -> Result<Vec<u8>> {
         // Use the Core tree encoding, including terms inside types. Keep
         // the revision immutable. The batch linker compares bounds in one
         // store directly and computes this encoding once per linked table.
         let mut local = c::new_store();
         let mut bound = bound.clone();
         bound.ids(&mut c::ids::Moved::new(st, &mut local));
-        let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
-            .map_err(|_| unsupported("a witness bound without a portable representation"))?;
-        Ok(Self::Members { receiver, bound })
+        c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
+            .map_err(|_| unsupported("a witness bound without a portable representation"))
     }
 }
 
