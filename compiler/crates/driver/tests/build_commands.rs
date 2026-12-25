@@ -5221,12 +5221,12 @@ fn chapter13_checks_unused_initializers() {
     for (src, code) in [
         ("const BAD: u32 = true;", "P0200"),
         ("static BAD: u32 = true;", "P0200"),
-        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0207"),
         (
             "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
             "P0227",
         ),
-        ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
+        ("static NONE: u32 = 4u32 / 0u32;", "P0207"),
         ("static mut CELL: u32 = true;", "P0200"),
         ("static X: u32 = 3u32; const Y: u32 = X;", "P0330"),
     ] {
