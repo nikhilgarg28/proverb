@@ -8835,6 +8835,10 @@ struct LoopCx {
     /// unlabeled `break` or `continue` is of the loop around it
     /// (`ops.try.control`).
     try_block: bool,
+    /// Whether the code being elaborated is the loop's `else` block, which
+    /// is outside the loop: an unlabeled `break` or `continue` there is of
+    /// the loop around it (`ops.loop.gives`).
+    in_else: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -14086,11 +14090,13 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
+            self.loops[i].in_else = true;
             let tail = self.statements(b, false)?;
             match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
+            self.loops[i].in_else = false;
             if self.ended() {
                 return Ok(());
             }
@@ -14170,7 +14176,7 @@ impl<'a> Body<'a> {
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
         let found = self.loops.iter().rposition(|cx| match label {
-            None => !cx.try_block,
+            None => !cx.try_block && !cx.in_else,
             Some(_) => cx.label == *label,
         });
         match found {
@@ -14600,12 +14606,24 @@ impl<'a> Body<'a> {
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
         let mut stale = Stale::new();
+        // the flows this loop's body adds to the loops around it, as its
+        // `else` block may, are those of the last time it is run
+        let around: Vec<(usize, usize)> = self
+            .loops
+            .iter()
+            .map(|cx| (cx.conts.len(), cx.breaks.len()))
+            .collect();
         let (stmt, cx, written, kept_params) = loop {
+            for (cx, &(conts, breaks)) in self.loops.iter_mut().zip(&around) {
+                cx.conts.truncate(conts);
+                cx.breaks.truncate(breaks);
+            }
             self.fresh = fresh;
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
                 try_block: once,
+                in_else: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
