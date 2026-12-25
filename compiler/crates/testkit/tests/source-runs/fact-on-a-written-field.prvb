@@ -1,3 +1,4 @@
+//~ exit 42
 // A field that was just written is the value written to it: what a call then
 // promises of the field is known of that value.
 enum Reg {

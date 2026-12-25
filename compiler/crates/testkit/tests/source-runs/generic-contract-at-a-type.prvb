@@ -1,3 +1,4 @@
+//~ exit 42
 // What a generic function promises or needs of a value is about the same
 // value as its caller's facts, at every type and wherever in the contract it
 // stands: alone, under `&&`, `||` or `==>`, and for a type with its own model.
