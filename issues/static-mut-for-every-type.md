@@ -1,7 +1,8 @@
 # `static mut` for every type
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-25, accepting RFC 0128 with its recommendations (PR #689)
 - **Blocks:** building `static mut`; an arena whose first page is static
 - **Rules:** `static.mut.handle`, `static.mut.cell`, `static.mut.init`, `static.align`, `mem.block.uninit`, `mem.block.raw`
 

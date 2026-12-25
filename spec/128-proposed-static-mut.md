@@ -1,9 +1,8 @@
 # 128. Proposed: `static mut` for every type (RFC 0128)
 
 **Every rule in this chapter is from
-[RFC 0128](../design/rfcs/0128-static-mut-for-every-type.md), a proposal the
-owner has not decided. None is implemented.** Until it is accepted and
-built, `static.mut`, `static.mut.acquire`, `static.mut.release`
+[RFC 0128](../design/rfcs/0128-static-mut-for-every-type.md), which the owner
+accepted on 2026-12-25. None is implemented yet.** Until they are, `static.mut`, `static.mut.acquire`, `static.mut.release`
 ([chapter 3](03-values-and-places.md)) and `core.check.static-mut`
 ([chapter 13](13-core.md)) keep their current text.
 

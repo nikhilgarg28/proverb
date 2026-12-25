@@ -1,6 +1,6 @@
 # RFC 0128: `static mut` for every type
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/static-mut-for-every-type.md
 - **Supersedes:** none
 
@@ -351,9 +351,9 @@ a linear value and whose lock is a flag.
 
 ## Unresolved questions
 
-The owner's choices left are S4 to S8 and S10 of the
-[issue](../../issues/static-mut-for-every-type.md), each with a
-recommendation, which this text follows.
+None of the choices in the
+[issue](../../issues/static-mut-for-every-type.md) is open: the owner accepted this
+text with its recommendations on 2026-12-25.
 
 A Proverb program has one thread today, so the flag is a plain one. The
 design for threads has to say how `acquire` works between them, and which
