@@ -27,10 +27,12 @@ use std::collections::{BTreeMap, HashSet};
 
 mod admission;
 mod logic;
+mod passed_on;
 mod props;
 
 pub use admission::declaration_errors;
 use logic::Evidence;
+use passed_on::Passing;
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.
@@ -269,6 +271,9 @@ fn emit_function(
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
         e.returning = Some(decl);
+        if let Some(body) = decl.child(K::Block) {
+            e.note_returns(body);
+        }
     }
     let (mut kind, end) = e.fn_decl(decl, f)?;
     // the types evidence names may be indexed by the declaration's locals
@@ -679,6 +684,11 @@ struct Emit<'a> {
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
+    /// What each block or form with branches that no other one has passed
+    /// on hands on, by the form's node (`fn.contract.tail`).
+    passing: BTreeMap<u32, Vec<Passing>>,
+    /// Those whose locals are declared.
+    passed_on: Vec<t::PassedOn>,
     /// The bindings of each run-time `matches!` whose guard is being stated,
     /// with the logical ones that its proposition has in their place.
     stated_bindings: Vec<(t::LocalId, t::LocalId)>,
@@ -718,11 +728,13 @@ struct Emit<'a> {
     exit_entries: Vec<t::Entry>,
     /// A run-time function's declaration, whose results `v # (p)` pass
     /// its `gives` (`fn.contract.return`).
+    returning: Option<Node<'a>>,
     /// the type of each entry of its `gives`
     given_tys: Vec<t::TyId>,
-    returning: Option<Node<'a>>,
-    /// The value of the `return` being emitted.
-    return_value: Option<u32>,
+    /// Each `v # (p)` of the body that returns from the function.
+    return_tails: Vec<u32>,
+    /// Each last expression of a branch that returns by itself.
+    returns: Vec<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
     /// the declaration's bounds, under which what meets a bounded type
@@ -846,6 +858,8 @@ impl<'a> Emit<'a> {
             ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
+            passing: BTreeMap::new(),
+            passed_on: Vec::new(),
             stated_bindings: Vec::new(),
             local_index: FastMap::default(),
             scope_keys: FastMap::default(),
@@ -862,7 +876,8 @@ impl<'a> Emit<'a> {
             exit_entries: Vec::new(),
             given_tys: Vec::new(),
             returning: None,
-            return_value: None,
+            return_tails: Vec::new(),
+            returns: Vec::new(),
             equalities: &[],
             assumed: &[],
             bounded: Vec::new(),
@@ -2057,6 +2072,7 @@ impl<'a> Emit<'a> {
                 .iter()
                 .filter_map(|n| self.local_index.get(n).copied())
                 .collect(),
+            passed_on: self.take_passed_on(),
             locals: std::mem::take(&mut self.locals),
             body,
         };
@@ -3270,6 +3286,9 @@ impl<'a> Emit<'a> {
         } else {
             self.plain_let(s, pattern, init)?
         };
+        if let Some(e) = &init {
+            self.name_passed_on(e.node.0)?;
+        }
         let els = match els {
             Some(b) => Some(self.block(b)?),
             None => None,
@@ -4056,6 +4075,20 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(at) = self.returns.iter().position(|&r| r == n.index()) {
+            self.returns.swap_remove(at);
+            let value = self.value(n)?;
+            let never = self.intern(t::Ty::Never);
+            if value.ty == never {
+                return Ok(value);
+            }
+            return Ok(t::Expr {
+                node: value.node,
+                ty: never,
+                role: t::Role::Runtime,
+                kind: t::ExprKind::Return(Some(Box::new(value))),
+            });
+        }
         // parentheses change nothing of what stands in them
         if n.kind() == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
@@ -4076,7 +4109,7 @@ impl<'a> Emit<'a> {
         {
             return self.expr(inner);
         }
-        if crate::check::is_entries_after_value(n) && self.returns(n) {
+        if self.return_tails.contains(&n.index()) {
             return self.giving(n);
         }
         // `v # (p)` ending a loop's `else` block: `v`, and the loop's
@@ -4477,7 +4510,11 @@ impl<'a> Emit<'a> {
                     self.operator_member_call(n, &[base, index])?
                 }
             }
-            K::MatchExpr => self.match_expr(n)?,
+            K::MatchExpr => {
+                let kind = self.match_expr(n)?;
+                self.branches_pass_on(n.index(), &kind);
+                kind
+            }
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let (base, field) = self.field_step(n)?;
@@ -4522,8 +4559,12 @@ impl<'a> Emit<'a> {
                 };
                 t::ExprKind::Repeat { value, len }
             }
-            K::Block => t::ExprKind::Block(self.block(n)?),
-            K::IfExpr => self.if_expr(n)?,
+            K::Block => t::ExprKind::Block(self.passing_block(n)?),
+            K::IfExpr => {
+                let kind = self.if_expr(n)?;
+                self.branches_pass_on(n.index(), &kind);
+                kind
+            }
             K::WhileExpr => {
                 let Some((cond, body, els)) = n.conditional_parts() else {
                     return unsupported(n, "a `while` with no body");
@@ -4615,10 +4656,8 @@ impl<'a> Emit<'a> {
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
                     Some(v) => {
-                        let was = self.return_value.replace(v.index());
-                        let v = self.value(v);
-                        self.return_value = was;
-                        Some(Box::new(v?))
+                        self.note_returns(v);
+                        Some(Box::new(self.value(v)?))
                     }
                     None => None,
                 };
@@ -4917,7 +4956,7 @@ impl<'a> Emit<'a> {
             let name = self.named_links(n, &links)?;
             return Ok(t::ExprKind::IfLet {
                 links,
-                then: self.block(then)?,
+                then: self.passing_block(then)?,
                 els: match els {
                     Some(e) => Some(Box::new(self.expr(e)?)),
                     None => None,
@@ -4936,7 +4975,7 @@ impl<'a> Emit<'a> {
         };
         Ok(t::ExprKind::If {
             cond: Box::new(cond_e),
-            then: self.block(then)?,
+            then: self.passing_block(then)?,
             els: match els {
                 Some(e) => Some(Box::new(self.expr(e)?)),
                 None => None,
@@ -4962,6 +5001,7 @@ impl<'a> Emit<'a> {
     /// key `K` names, the pattern and the body. Only the outer parentheses
     /// of the head make a tuple of places, as the typer reads it.
     fn using_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let first = self.locals.len();
         let values = crate::check::exprs(n);
         let [head, body, ..] = values[..] else {
             return unsupported(n, "a `using` block with no head or body");
@@ -5084,8 +5124,11 @@ impl<'a> Emit<'a> {
             Some(p) => Some(self.pattern(p)?),
             None => None,
         };
-        let mut body = self.block(body)?;
+        let mut body = self.passing_block(body)?;
         body.stmts.splice(0..0, named);
+        let mut list = self.passing.remove(&body.node.0).unwrap_or_default();
+        list.retain(|p| self.outlives(p.ty, first));
+        self.pass_on(n.index(), list);
         Ok(t::ExprKind::Using { heads, pat, body })
     }
 
@@ -5644,21 +5687,35 @@ impl<'a> Emit<'a> {
         Ok(entries)
     }
 
-    /// Whether `v # (..)` at `n` returns `v` from the function: the body's
-    /// tail or the value of a `return` (`fn.contract.return`).
-    fn returns(&self, n: Node<'a>) -> bool {
-        self.return_value == Some(n.index())
-            || self
-                .returning
-                .and_then(|d| d.child(K::Block))
-                .and_then(crate::check::exit_tail)
-                .is_some_and(|t| t.index() == n.index())
+    /// Note each `v # (..)` that returns from the function where `e` does
+    /// (`fn.contract.return`). Where one stands inside `e`, each last
+    /// expression of `e` returns by itself, as they may give the entries in
+    /// different ways (`fn.contract.tail.branches`).
+    fn note_returns(&mut self, e: Node<'a>) {
+        let direct = if e.kind() == K::Block {
+            crate::check::block_tail(e)
+        } else {
+            Some(e)
+        };
+        let direct = direct.map(|d| d.index());
+        let mut last = Vec::new();
+        let mut inside = false;
+        crate::check::each_last(e, &mut |v| {
+            last.push(v.index());
+            if crate::check::is_entries_after_value(v) {
+                inside |= direct != Some(v.index());
+                self.return_tails.push(v.index());
+            }
+        });
+        if inside {
+            self.returns.extend(last);
+        }
     }
 
     /// `v # (p, ..)` returning `v`: one entry for each of the function's
     /// `gives`, a hole where none is written (`fn.contract.return`).
     fn giving(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let decl = self.returning.expect("returns() holds");
+        let decl = self.returning.expect("only a function returns");
         let entries: Vec<Node<'a>> = crate::items::contract_entries(decl, K::Gives).collect();
         let slots: Vec<Option<Node<'a>>> = if let Some(list) = n.child(K::Args) {
             list.children()

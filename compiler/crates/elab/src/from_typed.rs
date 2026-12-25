@@ -7964,6 +7964,10 @@ struct Body<'a> {
     /// The permissions calls with logical results gave: the type of each,
     /// which may name those results, is the one its local was declared at.
     given_with_results: BTreeSet<t::LocalId>,
+    /// What the body's blocks and forms with branches hand on, by form, and
+    /// the local each entry on the way goes to (`fn.contract.tail`).
+    passed_on: &'a [t::PassedOn],
+    passed_to: BTreeMap<t::LocalId, t::LocalId>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     locals: &'a [t::LocalDecl],
@@ -8811,6 +8815,10 @@ impl<'a> Body<'a> {
             fresh_results: Vec::new(),
             fresh_call: None,
             given_with_results: BTreeSet::new(),
+            passed_on: &f.passed_on,
+            passed_to: (f.passed_on.iter())
+                .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
+                .collect(),
             at,
             locals: &f.locals,
             names,
@@ -12252,10 +12260,25 @@ impl<'a> Body<'a> {
         if let K::Return(_) | K::Break { .. } | K::Continue { .. } = e.kind {
             self.leaving = Some(e.node);
         }
-        let r = self.expr_at(e, dest);
+        let r = self
+            .declare_passed_on(e.node)
+            .and_then(|()| self.expr_at(e, dest));
         self.leaving = leaving;
         self.at = outer;
         r
+    }
+
+    /// Declare, where the form at `form` stands, the locals of what it hands
+    /// on: the last call of each path writes them (`fn.contract.tail`).
+    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+        let first = self.passed_on.partition_point(|p| p.form < form);
+        let of_form = self.passed_on[first..].iter();
+        for p in of_form.take_while(|p| p.form == form) {
+            let ty = self.locals[p.local.0 as usize].ty;
+            let ty = self.body_ty(form, ty)?;
+            self.declare(self.local(p.local), ty);
+        }
+        Ok(())
     }
 
     fn expr_at(&mut self, e: &t::Expr, dest: Dest) -> R<()> {
@@ -15385,11 +15408,14 @@ impl<'a> Body<'a> {
             let unnamed = self.locals[g.local.0 as usize].name == "_";
             let x = match unnamed.then(|| self.emptied_place(&tys[i + 1])).flatten() {
                 Some(place) => place,
-                None => {
-                    let x = self.local(g.local);
-                    self.declare(x.clone(), tys[i + 1].clone());
-                    x
-                }
+                None => match self.passed_to.get(&g.local) {
+                    Some(&to) => self.local(to),
+                    None => {
+                        let x = self.local(g.local);
+                        self.declare(x.clone(), tys[i + 1].clone());
+                        x
+                    }
+                },
             };
             self.write(c::Place::Loc { x }, c::RVal::Use { o });
         }

@@ -529,3 +529,42 @@ fn an_exit_value_stands_only_in_a_proof_the_function_returns() {
         assert!(found.contains("P0202"), "{signature}: {found}");
     }
 }
+
+/// A `let` may name what a block or every branch hands on
+/// (`fn.contract.tail`), but not an entry that stays inside.
+#[test]
+fn a_let_names_only_the_entries_that_leave_a_block() {
+    let header = "use std::perm::Abort;
+        fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }
+        fn stamp(a: Abort) -> u32 gives(Abort) { 1 }
+        fn look(a: &Abort) -> (r: &Abort) gives(@(1 < 2)) { a # (_) }
+        fn g() -> u32 { 3 }
+        fn f(c: bool, n: u32, a: Abort) { ";
+    for (body, wanted) in [
+        ("let _r # _b = { let _k = 3; stamp(a) };", None),
+        ("let _r # _b = if c { stamp(a) } else { return };", None),
+        ("let _r # _h = { let _k = g(); same(n) };", None),
+        (
+            "let _r # _b = if c { stamp(a) } else { 2 };",
+            Some("the branches do not give the same"),
+        ),
+        (
+            "let _r # _h = { let k = g(); same(k) };",
+            Some("mentions `k`, which ends with the block"),
+        ),
+        (
+            "let _r # _h = { look(&a) };",
+            Some("does not leave the block"),
+        ),
+        (
+            "let _r # _h = { same(n); };",
+            Some("gives no proof or permission"),
+        ),
+    ] {
+        let found = errors(&format!("{header}{body} }}"));
+        match wanted {
+            Some(wanted) => assert!(found.contains(wanted), "{body}: {found}"),
+            None => assert!(!found.contains("P0201"), "{body}: {found}"),
+        }
+    }
+}

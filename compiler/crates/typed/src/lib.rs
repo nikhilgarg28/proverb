@@ -247,6 +247,17 @@ pub struct Give {
     pub ty: TyId,
 }
 
+/// An entry that the block, `if`, `match` or `using` at `form` hands on
+/// (`fn.contract.tail`): the local `local`, in scope where the form stands,
+/// takes what each path through the form gives.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PassedOn {
+    pub form: NodeId,
+    pub local: LocalId,
+    /// The local of the [`Give`] of the last call on each path.
+    pub from: Vec<LocalId>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
     /// Generated definition of a structural model comparison. This is
@@ -324,6 +335,10 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logical_results: Vec<LocalId>,
     pub gives: Vec<Give>,
+    /// What the blocks and the forms with branches of the body hand on, in
+    /// the order of the forms' nodes (`fn.contract.tail`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed_on: Vec<PassedOn>,
     /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
     /// `Nat` or `Int` over its parameters that each recursive call makes
     /// smaller.
@@ -1567,6 +1582,7 @@ mod tests {
             terms: vec![],
             type_impls: vec![],
             kind: DeclKind::Fn(FnDecl {
+                passed_on: vec![],
                 wheres: vec![],
                 type_params: vec![],
                 generic: vec![],

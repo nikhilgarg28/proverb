@@ -334,6 +334,43 @@ pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
     block_tail(block).filter(|e| is_entries_after_value(*e))
 }
 
+/// Each expression that a function's body ends in, or a `return`'s value:
+/// the last ones of the blocks and branches inside `e`
+/// (`fn.contract.tail.branches`).
+pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
+    match e.kind() {
+        K::Block => {
+            if let Some(tail) = block_tail(e) {
+                each_last(tail, found);
+            }
+        }
+        K::ParenExpr => {
+            for inner in exprs(e) {
+                each_last(inner, found);
+            }
+        }
+        K::UsingExpr => {
+            if let Some(&body) = exprs(e).get(1) {
+                each_last(body, found);
+            }
+        }
+        K::IfExpr => {
+            let parts = e.children().filter(|c| !c.is_token());
+            for branch in parts.skip(1) {
+                each_last(branch, found);
+            }
+        }
+        K::MatchExpr => {
+            for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
+                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
+                    each_last(body, found);
+                }
+            }
+        }
+        _ => found(e),
+    }
+}
+
 /// The expression that ends a block and is its value, with no `;` after it.
 pub(crate) fn block_tail(block: Node<'_>) -> Option<Node<'_>> {
     let last = block.children().filter(|c| !c.is_token()).last()?;
@@ -401,6 +438,9 @@ pub struct Body {
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
+    /// The names a `let` gives to what a block or a form with branches hands
+    /// on (`fn.contract.tail`).
+    pub passed_names: Vec<PassedName>,
     /// Primitive operation and operand node, indexed by call.
     pub builtins: FastMap<u32, (BuiltinOp, u32)>,
     /// The logic fn each name of a `names!` is, by the name's node.
@@ -435,6 +475,64 @@ pub struct Body {
     /// The hidden types the body takes apart (`gen.any.destructure`), each
     /// a generic parameter after the signature's, by parameter index.
     pub opened: Vec<BodyOpened>,
+}
+
+/// An entry that an expression leaves in scope where it stands.
+#[derive(Clone, Copy)]
+struct Passed<'r> {
+    /// The call that gives it, the first where branches meet, and its
+    /// position in the callee's `gives`.
+    call: u32,
+    position: usize,
+    /// The file and node of its declaration.
+    entry: (u32, u32),
+    label: Option<&'r str>,
+    /// Whether it has left a form with branches.
+    merged: bool,
+    /// `None` for a proof, whose proposition elaboration knows.
+    ty: Option<Ty>,
+}
+
+/// Why an entry given inside a block or a form with branches does not leave
+/// it (`fn.contract.tail`).
+enum Stays<'r> {
+    Differ,
+    /// It is a place, or tells of one, whose access ends inside.
+    Place,
+    /// It is about this local, which ends inside.
+    Mentions(&'r str),
+}
+
+impl Stays<'_> {
+    /// The error of a `let` whose `#` list `list` names such an entry.
+    fn diagnostic(&self, list: Node<'_>) -> Diagnostic {
+        let (message, help) = match self {
+            Stays::Differ => (
+                "the branches do not give the same proofs or permissions, so a `let` cannot name them".to_owned(),
+                "name what a branch gives in a `let` inside the branch, and make it a part of the branch's value",
+            ),
+            Stays::Place => (
+                "a borrowed entry does not leave the block that it is given in".to_owned(),
+                "name it in a `let` inside the block, and use it there",
+            ),
+            Stays::Mentions(name) => (
+                format!("what this `let` names mentions `{name}`, which ends with the block"),
+                "declare that local before the block, or name the proof in a `let` inside the block",
+            ),
+        };
+        Diagnostic::new(codes::WRONG_COUNT, message, list.span(), "named here").help(help)
+    }
+}
+
+/// A name for an entry that the form at `form` hands on: the entry of the first path
+/// that reaches the form's end, by the call that gives it and its position
+/// in the callee's `gives`, and the declaring token.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PassedName {
+    pub form: u32,
+    pub call: u32,
+    pub position: usize,
+    pub token: u32,
 }
 
 /// A hidden type a trait value pattern takes apart: the parameter
@@ -756,6 +854,7 @@ struct Fcx<'c, 'r> {
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
+    passed_names: Vec<PassedName>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     /// the logic fn each name of a `names!` is, by the name's node
     names: FastMap<u32, FnId>,
@@ -1043,9 +1142,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         result.logical = result.body.take();
         return result;
     }
-    if let Some(t) = exit_tail(body) {
-        fcx.return_tails.push(t.index());
-    }
+    fcx.push_return_tails(body);
     let ret = fcx.f.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
@@ -1121,6 +1218,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
+            passed_names: Vec::new(),
             builtins: FastMap::default(),
             names: FastMap::default(),
             names_allowed: false,
@@ -4512,6 +4610,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 calls,
                 implementations,
                 call_input_indices: self.call_input_indices,
+                passed_names: self.passed_names,
                 builtins: self.builtins,
                 names: self.names,
                 scopes: std::mem::take(&mut scopes),
@@ -5918,15 +6017,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::TupleExpr => "a tuple",
             K::ArrayExpr | K::RepeatExpr => "an array",
             K::StructExpr => "a struct value",
-            K::Block => "a block",
-            K::IfExpr => "an `if`",
-            K::MatchExpr => "a `match`",
             _ => return None,
         })
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
         let call = Self::outermost_call(init);
+        if matches!(
+            call.kind(),
+            K::Block | K::IfExpr | K::MatchExpr | K::UsingExpr
+        ) {
+            return self.bind_passed_on(list, call);
+        }
         let Some((target, types)) = self
             .calls
             .iter()
@@ -6021,6 +6123,274 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 local.origin = Origin::ContractPermission;
             }
         }
+    }
+
+    /// Note each `v # (..)` that returns from the function where `e` does.
+    fn push_return_tails(&mut self, e: Node<'r>) {
+        each_last(e, &mut |v| {
+            if is_entries_after_value(v) {
+                self.return_tails.push(v.index());
+            }
+        });
+    }
+
+    /// `let y # (a, b) = form;` where `form` is a block or has branches: the
+    /// names stand for the entries it hands on, in the order in which the
+    /// first path that reaches its end gives them (`fn.contract.tail`).
+    fn bind_passed_on(&mut self, list: Node<'r>, form: Node<'r>) {
+        let owner = match form.kind() {
+            K::Block => "this block",
+            K::IfExpr => "this `if`",
+            K::MatchExpr => "this `match`",
+            _ => "this `using`",
+        };
+        let mut stays = None;
+        let entries = self.passed_on(form, &mut stays);
+        let labels: Vec<_> = entries.iter().map(|e| e.label).collect();
+        let names: Vec<Option<Node<'r>>> = match list.child(K::NamedPerms) {
+            Some(named) => {
+                let Some(slots) = self.entry_labels(named, &labels, owner, codes::NO_ENTRY) else {
+                    return;
+                };
+                slots
+                    .into_iter()
+                    .map(|entry| {
+                        let names = entry?.children().filter(|n| n.kind() == K::Ident);
+                        names.into_iter().nth(1)
+                    })
+                    .collect()
+            }
+            None => list
+                .children()
+                .filter(|n| matches!(n.kind(), K::Ident | K::Underscore))
+                .map(|n| (n.kind() == K::Ident).then_some(n))
+                .collect(),
+        };
+        if names.len() > entries.len() {
+            if let Some(why) = stays {
+                self.report(why.diagnostic(list));
+            } else {
+                self.extra_output_names(list, owner, names.len(), entries.len());
+            }
+            return;
+        }
+        for (entry, name) in entries.into_iter().zip(names) {
+            let Some(name) = name else { continue };
+            let Some(ty) = entry.ty else {
+                let proof = self.mk(Kind::Proof);
+                self.bind(name, proof, false, Mode::Val);
+                // with one way through the form, the call itself names it
+                if !entry.merged {
+                    let names = self.call_output_names.entry(entry.call).or_default();
+                    names.push((entry.position, name.index()));
+                    continue;
+                }
+                self.passed_names.push(PassedName {
+                    form: form.index(),
+                    call: entry.call,
+                    position: entry.position,
+                    token: name.index(),
+                });
+                continue;
+            };
+            self.bind(name, ty, false, Mode::Val);
+            if let Some(local) = self.locals.get_mut(&name.index()) {
+                local.origin = Origin::ContractPermission;
+            }
+            self.passed_names.push(PassedName {
+                form: form.index(),
+                call: entry.call,
+                position: entry.position,
+                token: name.index(),
+            });
+        }
+    }
+
+    /// The entries that `e` leaves in scope where it stands: what a call
+    /// gives, and what the last expression of a block or of each branch
+    /// does. Proofs and other entries leave the branches apart, each list
+    /// where every branch that reaches its end gives the same one
+    /// (`fn.contract.tail.branches`); `stays` tells
+    /// why one did not leave.
+    fn passed_on(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
+        let e = Self::outermost_call(e);
+        let branches: Vec<Node<'r>> = match e.kind() {
+            K::Block => {
+                let last = e.children().filter(|c| !c.is_token()).last();
+                let tail = match last {
+                    Some(s) if s.kind() == K::ExprStmt => {
+                        let semi = s.children().any(|c| c.kind() == K::Semi);
+                        first_expr(s).filter(|_| !semi)
+                    }
+                    s => s.filter(|s| is_expr(s.kind())),
+                };
+                let Some(tail) = tail else {
+                    return Vec::new();
+                };
+                return self.leaving(e, tail, stays);
+            }
+            K::UsingExpr => {
+                return match exprs(e).get(1) {
+                    Some(&body) => self.leaving(e, body, stays),
+                    None => Vec::new(),
+                };
+            }
+            K::IfExpr => match e.children().filter(|c| !c.is_token()).collect::<Vec<_>>()[..] {
+                [_, then, els] => vec![then, els],
+                _ => return Vec::new(),
+            },
+            K::MatchExpr => e
+                .children()
+                .filter(|c| c.kind() == K::MatchArm)
+                .filter_map(|arm| arm.children().filter(|c| is_expr(c.kind())).last())
+                .collect(),
+            _ => return self.given_by_call(e, stays),
+        };
+        let mut lists = Vec::with_capacity(branches.len());
+        for b in branches {
+            let at = b.index();
+            let ends = !self
+                .exprs
+                .iter()
+                .rev()
+                .find(|(n, _)| *n == at)
+                .is_some_and(|&(_, t)| matches!(self.kind(t), Kind::Never));
+            if ends {
+                lists.push(self.passed_on(b, stays));
+            }
+        }
+        let mut lists = lists.into_iter();
+        let Some(mut first) = lists.next() else {
+            return Vec::new();
+        };
+        for p in &mut first {
+            p.merged = true;
+        }
+        for other in lists {
+            for proofs in [true, false] {
+                let of = |list: &[Passed<'r>]| -> Vec<Passed<'r>> {
+                    let part = list.iter().filter(|p| p.ty.is_none() == proofs);
+                    part.copied().collect()
+                };
+                let (ours, theirs) = (of(&first), of(&other));
+                let same = ours.len() == theirs.len()
+                    && ours.iter().zip(&theirs).all(|(a, b)| match (a.ty, b.ty) {
+                        (Some(s), Some(t)) => self.resolved_type(s) == self.resolved_type(t),
+                        _ => a.entry == b.entry,
+                    });
+                if !same {
+                    *stays = Some(Stays::Differ);
+                    first.retain(|p| p.ty.is_none() != proofs);
+                }
+            }
+        }
+        first
+    }
+
+    /// What `last`, the last expression of the block or `using` at `form`,
+    /// leaves outside it: not a proof about a local that ends there.
+    fn leaving(
+        &mut self,
+        form: Node<'r>,
+        last: Node<'r>,
+        stays: &mut Option<Stays<'r>>,
+    ) -> Vec<Passed<'r>> {
+        let mut list = self.passed_on(last, stays);
+        list.retain(|p| {
+            let ended = (p.ty.is_none())
+                .then(|| self.mentions_local_of(form, p))
+                .flatten();
+            if let Some(name) = ended {
+                *stays = Some(Stays::Mentions(name));
+            }
+            ended.is_none()
+        });
+        list
+    }
+
+    /// The local declared inside `form` that the proof `p` is about: the
+    /// argument of its call for a parameter that the proof mentions.
+    fn mentions_local_of(&self, form: Node<'r>, p: &Passed<'r>) -> Option<&'r str> {
+        let call = self.cx.reader.node(self.file, p.call);
+        let (_, target, _) = self.calls.iter().rev().find(|c| c.0 == p.call)?;
+        let function = &self.cx.sigs.fns[target.0 as usize];
+        let entry = self.cx.reader.node(FileId(p.entry.0), p.entry.1);
+        let mut arguments: Vec<Node<'r>> = Vec::new();
+        if call.kind() == K::MethodCall {
+            arguments.extend(first_expr(call));
+        }
+        if let Some(list) = call.child(K::Args) {
+            arguments.extend(exprs(list));
+        }
+        let mut about: Vec<u32> = Vec::new();
+        let mut inside = vec![entry];
+        while let Some(n) = inside.pop() {
+            if let Some(Def::Local(l)) = self.cx.reader.def(function.file, n.index()) {
+                about.push(l.decl);
+            }
+            inside.extend(n.children());
+        }
+        let text = self.cx.reader.text(self.file);
+        (function.params.iter().zip(arguments))
+            .filter(|(param, _)| about.contains(&param.decl))
+            .find_map(|(_, mut argument)| {
+                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr) {
+                    argument = first_expr(argument)?;
+                }
+                let name = last_segment(argument)?;
+                let Some(Def::Local(l)) = self.cx.reader.def(self.file, name.index()) else {
+                    return None;
+                };
+                let declared = self.cx.reader.node(self.file, l.decl).span();
+                let form = form.span();
+                (form.start <= declared.start && declared.end <= form.end).then(|| name.text(text))
+            })
+    }
+
+    /// The entries the call `e` gives when it returns.
+    fn given_by_call(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
+        let found = self.calls.iter().rev().find(|c| c.0 == e.index());
+        let Some((target, types)) = found.map(|(_, f, types)| (*f, types.clone())) else {
+            return Vec::new();
+        };
+        let sigs = self.cx.sigs;
+        let function = &sigs.fns[target.0 as usize];
+        let declaration = self.cx.reader.node(function.file, function.node);
+        let text = self.cx.reader.text(function.file);
+        let entries: Vec<_> = crate::items::contract_entries(declaration, K::Gives)
+            .enumerate()
+            .collect();
+        let mut out = Vec::new();
+        for (position, entry) in entries {
+            // an accessor's entries come with the place, whose access ends
+            // inside the form
+            if function.ret_mode != Mode::Val {
+                *stays = Some(Stays::Place);
+                break;
+            }
+            let ty = if entry.child(K::ProofType).is_some() {
+                None
+            } else {
+                let mut outputs = function.permission_outputs();
+                let Some((_, output)) = outputs.find(|(_, o)| o.position == position) else {
+                    continue;
+                };
+                if output.mode != Mode::Val {
+                    *stays = Some(Stays::Place);
+                    continue;
+                }
+                Some(self.tys.subst(output.ty, &types))
+            };
+            out.push(Passed {
+                call: e.index(),
+                position,
+                entry: (function.file.0, entry.index()),
+                label: entry.child(K::Ident).map(|name| name.text(text)),
+                merged: false,
+                ty,
+            });
+        }
+        out
     }
 
     /// The `count` named results of the call that the binding around `list`
@@ -7289,9 +7659,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match first_expr(n) {
                     Some(v) => {
                         self.result = true;
-                        if is_entries_after_value(v) {
-                            self.return_tails.push(v.index());
-                        }
+                        self.push_return_tails(v);
                         self.check(v, Some(&exp));
                     }
                     None => {

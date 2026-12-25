@@ -1,0 +1,69 @@
+// What the last calls of a block and of branches give is in scope where the
+// block or the form with branches stands (`fn.contract.tail`).
+use std::logical::Snap;
+use std::perm::{Abort, Fungible};
+
+#[derive(!Discard, Phantom)]
+struct Ticket { }
+impl Fungible for Ticket {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+fn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }
+fn close(t: Ticket) -> u32 { let Ticket { } = t; 2 }
+fn small(n: u32) -> (r: u32) gives(@(r < 10)) { if n < 10 { n # (_) } else { 9 # (_) } }
+
+fn block(t: Ticket) -> u32 {
+    let r # s = { let _k = 1; stamp(t) };
+    r ^ close(s)
+}
+
+fn branches(c: bool, t: Ticket) -> u32 {
+    let r # s = if c { stamp(t) } else { { stamp(t) } };
+    r ^ close(s)
+}
+
+fn arms(n: Option<u32>, t: Ticket) -> u32 {
+    let r # s = match n {
+        Some(0) => stamp(t),
+        Some(_) => return close(t),
+        None => { stamp(t) }
+    };
+    r ^ close(s)
+}
+
+// a proof that one way through the form gives keeps its name
+fn named(n: u32) -> u32 {
+    let r # h = { small(n) };
+    prove!(r < 10) by h;
+    r
+}
+
+// each branch at the function's end returns by itself
+fn ends(c: bool, d: bool, t: Ticket) -> u32 gives(Ticket) {
+    if c { stamp(t) } else { let u = t; if d { 4 # (u) } else { 8 # (u) } }
+}
+
+fn returned(c: Option<u32>) -> (r: u32) gives(@(r < 10)) {
+    return match c { Some(n) => small(n), None => 4 # (_), };
+}
+
+// the last call in a loop's body gives to the body alone
+fn count(a: Abort) -> u32 {
+    let mut i = 0u32;
+    while i < 3 { i = i + 1; keep(&a) }
+    i
+}
+fn keep(_a: &Abort) -> () gives(@(1 < 2)) { }
+
+fn main() -> u32 needs(a: Abort) {
+    if block(Ticket { }) != 3 { return 1; }
+    if branches(true, Ticket { }) != 3 || branches(false, Ticket { }) != 3 { return 2; }
+    if arms(Some(0), Ticket { }) != 3 || arms(Some(1), Ticket { }) != 2 { return 3; }
+    if named(5) != 5 { return 4; }
+    let e # t = ends(false, true, Ticket { });
+    if (e ^ close(t)) != 6 { return 5; }
+    if returned(None) != 4 { return 6; }
+    if count(a) != 3 { return 7; }
+    42
+}

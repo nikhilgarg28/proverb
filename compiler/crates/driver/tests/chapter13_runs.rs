@@ -619,6 +619,10 @@ fn mixed_results_return_only_the_data_at_runtime() {
             "final",
             include_str!("../../elab/tests/final-in-result.prvb"),
         ),
+        (
+            "entries-leave-blocks",
+            include_str!("../../elab/tests/entries-leave-blocks.prvb"),
+        ),
     ] {
         let failures = run_source(name, source, 42, scratch);
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
