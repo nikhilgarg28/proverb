@@ -668,6 +668,13 @@ impl FnSig {
     }
 }
 
+/// The kernel's constant for the key of each `static mut` of `p`.
+pub fn static_keys(p: &Program) -> Vec<Definition> {
+    (p.statics.iter().filter(|d| d.mutable).enumerate())
+        .map(|(i, d)| super::kernel::static_key_definition(&d.name, i))
+        .collect()
+}
+
 /// The program with the kernel's constant for each trait value type it
 /// writes (`core.any.kernel`), one per skeleton, and for the key of each
 /// `static mut` (`Program.prepareTypes`). A skeleton does not change under
@@ -723,9 +730,7 @@ pub(super) fn prepare_types<'p>(
         }
     }
     nodes.retain(|t| matches!(t, Ty::Any { .. }));
-    let keys: Vec<Definition> = (p.statics.iter().filter(|d| d.mutable).enumerate())
-        .map(|(i, d)| super::kernel::static_key_definition(&d.name, i))
-        .collect();
+    let keys = static_keys(p);
     if nodes.is_empty() && keys.is_empty() {
         return Ok(Cow::Borrowed(p));
     }

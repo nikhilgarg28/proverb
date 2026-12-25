@@ -1,0 +1,134 @@
+// The place and the right to a `static mut`: the implementation of
+// static_mut.prvb. The compiler makes a `StaticMut` for each `static mut`, and
+// nothing else does. Its storage and its mark are unions whose variant no
+// proof knows, so a write behind `&` contradicts no fact about them.
+use std::heap::Slot;
+use std::marker::Phantom;
+
+struct StaticMut<T> {
+    // Which static this is.
+    key: Nat,
+    storage: Slot<T>,
+    held: Slot<bool>,
+}
+
+struct StaticCell<T> {
+    ptr: Ptr<T>,
+    a: Loc,
+    claim: Claim<T, a>,
+    at: @(ptr.loc() === a),
+}
+
+// The storage of a `T` at `a`, which holds `value`.
+#[derive(Phantom, !Discard)]
+struct Claim<T, a: Loc> {
+    value: Snap<T>,
+    _seal: (),
+}
+
+// What the test of a static's mark leaves: the storage is there to take if
+// the mark was free.
+#[derive(Phantom)]
+struct Turn<key: Nat, free: Snap<bool>> {
+    _seal: (),
+}
+
+logic fn place(key: Nat) -> Loc {
+    ..
+}
+
+impl<T> StaticMut<T> {
+    logic fn loc(self: Snap<Self>) -> Loc {
+        place(self.key)
+    }
+
+    fn acquire(&self) -> (r: Option<StaticCell<T>>)
+        needs(&Globals)
+        gives(
+            @(
+                match snap!(r) {
+                    Option::Some(cell) => StaticCell::loc(cell) === Self::loc(snap!(self)),
+                    Option::None => true,
+                }
+            ),
+        )
+    {
+        let (was, free, turn, same) = mark(&self);
+        if free {
+            let (a, ptr, claim, at) = storage(&self, turn, _);
+            Option::Some(StaticCell { ptr: ptr, a: a, claim: claim, at: _ })
+        } else {
+            Option::None
+        }
+    }
+
+    fn release(&self, cell: StaticCell<T>)
+        needs(@(StaticCell::loc(snap!(cell)) === Self::loc(snap!(self))))
+    {
+        let StaticCell { ptr: _, a, claim, at: _ } = cell;
+        unmark(&self, claim)
+    }
+}
+
+impl<T> StaticCell<T> {
+    logic fn loc(self: Snap<Self>) -> Loc {
+        self.a
+    }
+
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        self.claim.value
+    }
+
+    fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
+        let out = &read(self.ptr, &self.claim) # (self.at);
+        out
+    }
+
+    fn get_mut(&mut self) -> (e: &mut T)
+        gives(
+            @(snap!(e) === Self::value(snap!(self))),
+            @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+            @(Self::loc(snap!(final!(self))) === Self::loc(snap!(self))),
+        )
+    {
+        let out = &mut write(self.ptr, &mut self.claim) # (self.at);
+        out
+    }
+}
+
+// Marks the storage as held, and says whether it was free.
+#[attr(Lang { item: "mem.static_mark" })]
+fn mark<T>(place: &StaticMut<T>) -> (
+    was: Snap<bool>,
+    free: bool,
+    turn: Turn<{ snap!(place).key }, was>,
+    same: @(snap!(free) === was),
+);
+
+// The storage, which the mark was free for.
+#[attr(Lang { item: "mem.static_storage" })]
+fn storage<T, free: Snap<bool>>(
+    place: &StaticMut<T>,
+    turn: Turn<{ snap!(place).key }, free>,
+    there: @(free === true),
+) -> (
+    a: Loc,
+    ptr: Ptr<T>,
+    claim: Claim<T, a>,
+    at: @(ptr.loc() === a && a === StaticMut::loc(snap!(place))),
+);
+
+// Marks the storage as free again.
+#[attr(Lang { item: "mem.static_unmark" })]
+fn unmark<T, a: Loc>(place: &StaticMut<T>, claim: Claim<T, a>)
+    needs(@(a === StaticMut::loc(snap!(place))));
+
+#[attr(Lang { item: "mem.static_read" })]
+fn read<T, a: Loc>(ptr: Ptr<T>, claim: &Claim<T, a>) -> (e: &T)
+    needs(@(ptr.loc() === a))
+    gives(@(snap!(e) === claim.value));
+
+#[attr(Lang { item: "mem.static_write" })]
+fn write<T, a: Loc>(ptr: Ptr<T>, claim: &mut Claim<T, a>) -> (e: &mut T)
+    needs(@(ptr.loc() === a))
+    gives(@(snap!(e) === claim.value), @(final!(claim).value === snap!(final!(e))));

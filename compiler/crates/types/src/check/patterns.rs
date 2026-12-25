@@ -1207,9 +1207,7 @@ pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option
         let world = &reader.resolved().world;
         let item = world.item(id);
         if item.kind != ItemKind::Const
-            && !(depth == 0
-                && item.kind == ItemKind::Static
-                && reader.node(item.file, item.node).child(K::Mut).is_none())
+            && !(depth == 0 && item.kind == ItemKind::Static)
         {
             return None;
         }

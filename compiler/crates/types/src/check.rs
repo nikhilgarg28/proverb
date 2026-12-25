@@ -1367,7 +1367,10 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     }
 }
 
-pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnostic)> {
+    let Some(ty) = cx.sigs.declared(&cx.reader, id) else {
+        return vec![];
+    };
     let item = cx.reader.resolved().world.item(id);
     let decl = cx.reader.node(item.file, item.node);
     let scope = item_scope(item, ty);
@@ -1405,8 +1408,8 @@ pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
 fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
     let item = cx.reader.resolved().world.item(id);
     let decl = cx.reader.node(item.file, item.node);
-    let (Some(&ty), Some(written)) = (
-        cx.sigs.values.get(&id),
+    let (Some(ty), Some(written)) = (
+        cx.sigs.declared(&cx.reader, id),
         decl.children()
             .find(|c| crate::items::is_type_node(c.kind())),
     ) else {

@@ -94,6 +94,11 @@ pub mod array;
 #[path = "slice/slice.prvb"]
 pub mod slice;
 
+pub spec mod static_mut;
+
+#[path = "static_mut_impl.prvb"]
+impl mod static_mut;
+
 pub mod test;
 
 pub mod text;

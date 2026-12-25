@@ -1385,7 +1385,9 @@ impl Env {
                 _ => {}
             }
             match &d.kind {
-                t::DeclKind::Static { ty, init, .. } => statics.push((path, d, *ty, init)),
+                t::DeclKind::Static { ty, mutable, init } => {
+                    statics.push((path, d, *ty, *mutable, init))
+                }
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -2056,9 +2058,15 @@ impl Env {
                 env.result_tuples.insert(path.to_string(), r);
             }
         }
-        for (path, d, ty, init) in statics {
+        for (path, d, ty, mutable, init) in statics {
             let tys = Types::new(&env, d);
-            let value = tys.static_value(ty, init);
+            let value = if mutable {
+                tys.snapshot_shape(d.node, ty, &mut vec![])
+                    .ok()
+                    .and_then(|s| c::kernel::static_mut_value(s, path))
+            } else {
+                tys.static_value(ty, init)
+            };
             if let Ok(ty) = tys.ty(st, d.node, ty) {
                 let indices = match &ty {
                     c::Ty::Named { indices, .. } => {
@@ -2834,7 +2842,7 @@ fn elaborate_with_reads(
         }
         t::DeclKind::Static {
             ty,
-            mutable: false,
+            mutable,
             init,
         } => {
             let t::ExprKind::Lit(lit) = &init.kind else {
@@ -2843,7 +2851,7 @@ fn elaborate_with_reads(
             Ok(Elaborated::Static(c::StaticDecl {
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
-                mutable: false,
+                mutable: *mutable,
                 init: tys.literal(st, init, lit)?,
             }))
         }
@@ -4980,6 +4988,10 @@ fn fill_definitions(
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep)
     let mut k = c::kernel::Admission::new_waiting(st, &search, base, late);
+    for key in c::any::static_keys(p) {
+        k.admit_definition_located(st, key)
+            .map_err(|error| sources.not_admitted("a static's key", error, None))?;
+    }
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
     let ready = mem::take(p.definitions.make_mut());
@@ -7740,8 +7752,11 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.return_system" => c::MemOp::ReturnSystem,
         "mem.enter_inline" => c::MemOp::EnterInline,
         "mem.leave_inline" => c::MemOp::LeaveInline,
-        "mem.via" => c::MemOp::Via,
-        "mem.via_mut" => c::MemOp::ViaMut,
+        "mem.static_mark" => c::MemOp::StaticMark,
+        "mem.static_storage" => c::MemOp::StaticStorage,
+        "mem.static_unmark" => c::MemOp::StaticUnmark,
+        "mem.via" | "mem.static_read" => c::MemOp::Via,
+        "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" => c::MemOp::Take,
         "mem.store" => c::MemOp::Store,

@@ -142,9 +142,9 @@ pub fn declaration_errors(
     if values.peek().is_some() {
         let foreign = crate::foreign::Values::new(&checked.sigs);
         let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
-        for (&id, &ty) in values {
+        for (&id, _) in values {
             let item = world.item(id);
-            let diagnostics = crate::check::check_initializer(&cx, id, ty);
+            let diagnostics = crate::check::check_initializer(&cx, id);
             if diagnostics.iter().all(|(_, d)| d.is_warning())
                 && crate::check::literal_initializer(&cx.reader, id).is_none()
             {
@@ -154,7 +154,7 @@ pub fn declaration_errors(
                         Code(300),
                         "the compiler cannot yet emit this initializer",
                         item.name_span,
-                        "only constants and immutable statics initialized by literals or literal constants are supported",
+                        "only constants and statics initialized by literals or literal constants are supported",
                     ),
                 ));
             }

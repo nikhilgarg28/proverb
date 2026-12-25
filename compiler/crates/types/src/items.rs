@@ -659,7 +659,25 @@ pub struct Sigs {
     pub diags: Vec<(FileId, Diagnostic)>,
 }
 
+/// The type of a `static mut`'s name, `StaticMut` (`static.mut.handle`).
+const STATIC_MUT: &str = "mem.static_mut";
+
 impl Sigs {
+    /// The type that the constant or static `id` is declared with, which is
+    /// its value's. The name of a `static mut` has another one, in `values`.
+    pub(crate) fn declared(&self, reader: &Reader<'_>, id: ItemId) -> Option<Ty> {
+        let ty = *self.values.get(&id)?;
+        let item = reader.resolved().world.item(id);
+        let mutable = item.kind == ItemKind::Static
+            && reader.node(item.file, item.node).child(K::Mut).is_some();
+        match self.interner.kind(ty) {
+            Kind::Adt(handle, args) if mutable && reader.std().is_lang(handle, STATIC_MUT) => {
+                Some(self.interner.at(args, 0))
+            }
+            _ => Some(ty),
+        }
+    }
+
     /// Whether every type meets the trait `id`, asking nothing of an
     /// implementation: only Model (types.logical.model).
     pub fn met_by_every(&self, id: ItemId) -> bool {
@@ -4615,6 +4633,14 @@ fn collect_file(
             equalities: Vec::new(),
         };
         let ty = lower.ty(tnode);
+        // the name of a `static mut` is its handle (`static.mut.handle`)
+        let ty = match world.lang_item(STATIC_MUT) {
+            Some(handle) if item.kind == ItemKind::Static && decl.child(K::Mut).is_some() => {
+                let stored = sigs.interner.mk_list(&[ty]);
+                sigs.interner.mk(Kind::Adt(handle, stored))
+            }
+            _ => ty,
+        };
         sigs.values.insert(id, ty);
         // a constant of a logical type is a logical constant
         // (`const.logical`): a logic fn with no parameters, whose body is

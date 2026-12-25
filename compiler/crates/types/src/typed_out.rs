@@ -7975,19 +7975,35 @@ fn emit_static(
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
     let path = e.path(item_path(resolved, sigs, id));
-    let ty = match decl
+    let named = sigs.values[&id];
+    let declared = sigs.declared(&reader, id).unwrap_or(named);
+    let value_ty = match decl
         .children()
         .find(|c| crate::items::is_type_node(c.kind()))
     {
-        Some(written) => e.written_ty(written, sigs.values[&id])?,
-        None => e.ty(decl, sigs.values[&id])?,
+        Some(written) => e.written_ty(written, declared)?,
+        None => e.ty(decl, declared)?,
+    };
+    let ty = match e.view.kind(named) {
+        // the type of the name of a `static mut` (`static.mut.handle`)
+        Kind::Adt(handle, _) if named != declared => {
+            let path = e.path(item_path(resolved, sigs, handle));
+            let ty = e.intern(t::Ty::Adt {
+                path,
+                args: vec![value_ty],
+                indices: vec![],
+            });
+            e.note_bounds(ty, named);
+            ty
+        }
+        _ => value_ty,
     };
     let at = decl
         .children()
         .skip_while(|n| n.kind() != K::Eq)
         .find(|n| !n.is_token())
         .unwrap_or(decl);
-    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
+    let init = e.node_expr(at, value_ty, t::ExprKind::Lit(literal(value)));
     Ok(e.finish(
         path,
         item.file,

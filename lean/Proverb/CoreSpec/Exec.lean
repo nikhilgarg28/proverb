@@ -401,7 +401,8 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .leaveInline, _, [(.mut, _), (.val, f)] => unit sig.ret && phantom f
   | .staticMark, [T], [(.shr, s)] =>
     (staticMut s).any (isParam T) && (match sig.ret with
-      | .owned (.tuple (.bool :: rest) _) => rest.all phantom
+      -- the answer is the one part with bytes
+      | .owned (.tuple ts _) => ((ts.filter fun t => !phantom t) matches [.bool])
       | _ => false)
   | .staticStorage, [T], (.shr, s) :: rest =>
     (staticMut s).any (isParam T) && rest.all (fun (m, t) => m == .val && phantom t) &&

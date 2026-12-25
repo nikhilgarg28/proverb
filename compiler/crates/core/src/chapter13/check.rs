@@ -6017,7 +6017,9 @@ fn mem_op_ok(
         (M::StaticMark, [t], [(Mode::Shr, _)]) => {
             static_mut.is_some_and(|s| is_param(s, t))
                 && matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } }
-                    if matches!(elems.as_slice(), [Ty::Bool, rest @ ..] if rest.iter().all(phantom)))
+                    // the answer is the one part with bytes
+                    if elems.contains(&Ty::Bool)
+                        && elems.iter().filter(|t| !phantom(t)).count() == 1)
         }
         (M::StaticStorage, [t], [(Mode::Shr, _), rest @ ..]) => {
             static_mut.is_some_and(|s| is_param(s, t))
