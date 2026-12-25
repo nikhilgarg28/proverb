@@ -1,0 +1,16 @@
+{
+  "question": "Does the end of the body find a proof for the `needs` that a `let` in the body has bound?",
+  "spec": [
+    "ops.label.needs"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn good(i: Nat, n: Nat) -> Prop { i <= n }\nfn use_it(i: usize, n: usize) needs(@(good(i, n))) { let _a = i; let _b = n; }\nfn f(n: usize) needs(step: @(forall |k: Nat| good(k, n) ==> good(k + 1, n)), @(good(0, n))) {\n    let mut i = 0usize;\n    'next: needs(@(i <= n), so_far: @(good(i, n)))\n    while i < n {\n        let _more: @(good(i + 1, n)) = step(i, so_far);\n        i = i + 1;\n    } else {\n        use_it(i, n);\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

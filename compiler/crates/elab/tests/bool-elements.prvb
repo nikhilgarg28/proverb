@@ -1,0 +1,67 @@
+// Elements whose model has the type of their snapshot, as `bool`'s has.
+// Core maps a list of them to their models as it does any other
+// (`types.logical.model.structural`).
+fn all_set(xs: &[bool]) -> bool {
+    for i in 0usize..xs.len() {
+        if !xs[i] { return false; }
+    }
+    true
+}
+
+fn count(xs: &[bool]) -> usize {
+    let mut n = 0usize;
+    for i in 0usize..xs.len() {
+        if xs[i] { n = n.wrapping_add(1); }
+    }
+    n
+}
+
+fn lent(xs: &[bool]) -> usize {
+    let mut n = 0usize;
+    using xs.lend() as r { n = count(&r.deref()); }
+    n
+}
+
+fn lent_array(xs: &[bool; 2]) -> u32 {
+    let mut n = 0u32;
+    using xs.lend() as _r { n = 1; }
+    n
+}
+
+fn pairs(xs: &[(bool, bool)]) -> u32 {
+    let mut n = 0u32;
+    using xs.lend() as _r { n = 1; }
+    n
+}
+
+fn units(xs: &[()]) -> u32 {
+    let mut n = 0u32;
+    using xs.lend() as _r { n = 1; }
+    n
+}
+
+fn nested(xs: &[[bool; 2]]) -> u32 {
+    let mut n = 0u32;
+    using xs.lend() as _r { n = 1; }
+    n
+}
+
+
+fn first(xs: &[bool]) -> (r: bool) needs(@(0 < xs.len())) gives(@(r === xs[0])) { xs[0] }
+
+fn main() -> u32 {
+    let mut flags = [false, true];
+    if all_set(&flags[..]) { return 1; }
+    flags[0] = true;
+    if !all_set(&flags[..]) { return 2; }
+    if !first(&flags[..]) { return 3; }
+    if lent(&flags[..]) != 2 { return 4; }
+    if lent_array(&flags) != 1 { return 5; }
+    let two = [(true, false), (false, true)];
+    if pairs(&two[..]) != 1 { return 6; }
+    let none = [(), ()];
+    if units(&none[..]) != 1 { return 7; }
+    let deep = [[true, false]];
+    if nested(&deep[..]) != 1 { return 8; }
+    42
+}

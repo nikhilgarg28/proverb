@@ -1,0 +1,17 @@
+{
+  "question": "Does a kept binding carry a fact out of a labeled block?",
+  "spec": [
+    "ops.block.label",
+    "elab.join"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn cap(n: u32) -> (r: u32) gives(@(r <= 10)) {\n    let mut r = 0u32;\n    let mut le: @(r <= 10) = _;\n    'done: {\n        if n > 10 { r = 10; le = _; break 'done; }\n        r = n;\n        le = _;\n    }\n    r\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}
