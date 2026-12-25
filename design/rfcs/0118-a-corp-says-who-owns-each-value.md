@@ -1,6 +1,6 @@
 # RFC 0118: A Corp says who owns each stored value
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/a-corp-names-the-owner-of-each-value.md
 - **Supersedes:** none
 

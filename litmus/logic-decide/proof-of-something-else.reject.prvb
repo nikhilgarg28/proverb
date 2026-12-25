@@ -2,15 +2,15 @@
 //~ spec: logic.decide.fn.proof
 //~ rfc: 0113
 
+use std::proof::Goal;
+
 #[decidable(even_ok)] //~ error[P0200]: `even_ok` does not state `d(n) === true <==> even(n)`
 logic fn even(n: Nat) -> Prop { n % 2 === 0 }
 
 logic fn is_even(n: Nat) -> bool { decide!(n % 2 === 0) }
 
 logic fn even_ok(n: Nat) -> @(is_even(n) === true ==> even(n)) {
-    rewrite is_even(n) => unfold!(is_even(n));
-    rewrite even(n) => unfold!(even(n));
-    _
+    prove!(_) by |g: Goal| g.open(names!(is_even, even)).check()
 }
 
 fn main() {}

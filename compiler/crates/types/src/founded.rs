@@ -225,12 +225,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
         let structural = reader.resolved().world.is_model_relation(*interface)
-            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args, _)
-            if Some(tr) == sigs.model_trait && store.len(args) == 1
-            && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
-                if sigs.adts.get(&id).is_some_and(|a| !a.logical))
-            && !crate::projection::replaced_model(sigs, store, store.at(args, 0))
-            && !names_associated(store, store.at(args, 0)));
+            && crate::projection::structural_source(sigs, store, imp.self_ty)
+                .is_some_and(|carrier| !names_associated(store, carrier));
         if (!structural && names_associated(store, imp.self_ty))
             || arguments.iter().any(|t| names_associated(store, *t))
         {
@@ -1215,7 +1211,8 @@ pub(crate) fn member_evidence(
 /// (`core.check.evidence`), and an interface may take the dictionaries of
 /// those with logical members (`core.check.trait`), so the
 /// implementation's witness takes them too. Each is the supertrait and its
-/// evidence, `None` where it is not met.
+/// evidence, `None` where it is not met: first those the trait declares, in
+/// its order. One trait can be there more than once, at other arguments.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
@@ -1253,7 +1250,7 @@ pub(crate) fn super_evidence(
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if goals.iter().any(|g| g.interface == goal.interface) {
+            if goals.contains(&goal) {
                 continue;
             }
             if let Some(s) = sigs.traits.get(&goal.interface) {

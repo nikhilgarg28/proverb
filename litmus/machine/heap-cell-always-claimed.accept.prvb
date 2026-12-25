@@ -8,6 +8,7 @@ use foundation::mem::Loc;
 use foundation::perm::Charter;
 use std::heap::{HeapStake, cell_never_lost, cell_of, filled};
 use std::perm::Heap;
+use std::proof::Goal;
 
 // To claim nothing beside `rest` is to claim `rest`.
 logic fn only_rest(
@@ -20,13 +21,9 @@ logic fn only_rest(
         )
     ),
 ) -> @(<Heap as Corp>::books(m, rest)) {
-    rewrite <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest)
-        => <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        by <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
-    rewrite <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        => rest
-        by <HeapStake as Charter>::unit(rest);
-    h
+    let known = <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
+    let known2 = <HeapStake as Charter>::unit(rest);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // In a memory `m` whose cell at `a` holds `v`, the books would have to hold

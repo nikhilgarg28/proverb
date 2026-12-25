@@ -1,0 +1,12 @@
+//~ question: Is growth seen through an implementation for arrays of every length?
+//~ spec: gen.recursion
+
+struct Row<T> { value: T }
+
+trait Step { fn step() -> u32; }
+
+impl<T, const N: usize> Step for [T; N] {
+    fn step() -> u32 { <[Row<T>; 2] as Step>::step() } //~ error[P0237]: step at T needs step at Row<T>, without end
+}
+
+fn main() -> u32 { <[u8; 4] as Step>::step() }

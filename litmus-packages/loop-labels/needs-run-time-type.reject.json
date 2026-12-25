@@ -1,0 +1,21 @@
+{
+  "question": "Is an entry of a label's `needs` whose type is not `Fungible` an error?",
+  "spec": [
+    "ops.label.needs",
+    "fn.contract.fungible"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: u32) {\n    let mut i = 0u32;\n    'next: needs(k: u32)\n    while i < n { i = i + 1; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`needs`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

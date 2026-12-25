@@ -1,7 +1,8 @@
 // `Result`: a value, or an error (`types.class.discard.param`).
 
 use std::ops::{abort, Branch, Try};
-use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::logical::{False, ModelOf, PartialEquiv, Equiv, TotalOrder};
+use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 pub enum Result<T: ?Discard, E: ?Discard> {
@@ -80,28 +81,24 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
         match a {
             Ok(x) => match b {
                 Ok(y) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
-                    let f: @(x == y) = h;
-                    <ModelOf<T> as PartialEquiv>::symm(x, y, f)
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<T> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
                 },
                 Err(_) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let g: @(b == a) = unreachable(h);
-                    g
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let g: @(b == a) = unreachable(h);
-                    g
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                 },
                 Err(y) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
-                    let f: @(x == y) = h;
-                    <ModelOf<E> as PartialEquiv>::symm(x, y, f)
+                    let f: @(x == y) = prove!(_)
+                        by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                    let r = <ModelOf<E> as PartialEquiv>::symm(x, y, f);
+                    prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
                 },
             },
         }
@@ -112,44 +109,36 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
             Ok(x) => match b {
                 Ok(y) => match c {
                     Ok(z) => {
-                        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
-                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
-                        let f1: @(x == y) = h1;
-                        let f2: @(y == z) = h2;
-                        <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2)
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<T> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
                     },
                     Err(_) => {
-                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
-                        let g: @(a == c) = unreachable(h2);
-                        g
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                     },
                 },
                 Err(_) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let g: @(a == c) = unreachable(h1);
-                    g
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                    let g: @(a == c) = unreachable(h1);
-                    g
+                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                 },
                 Err(y) => match c {
                     Ok(_) => {
-                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
-                        let g: @(a == c) = unreachable(h2);
-                        g
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
                     },
                     Err(z) => {
-                        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
-                        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
-                        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
-                        let f1: @(x == y) = h1;
-                        let f2: @(y == z) = h2;
-                        <ModelOf<E> as PartialEquiv>::trans(x, y, z, f1, f2)
+                        let f1: @(x == y) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let f2: @(y == z) = prove!(_)
+                            by |g: Goal| g.learn(names!(<Self as PartialEquiv>::equiv)).check();
+                        let r = <ModelOf<E> as PartialEquiv>::trans(x, y, z, f1, f2);
+                        prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
                     },
                 },
             },
@@ -176,12 +165,12 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
     logic fn refl(a: Self) -> @(a == a) {
         match a {
             Ok(x) => {
-                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
-                <ModelOf<T> as Equiv>::refl(x)
+                let r = <ModelOf<T> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
             }
             Err(x) => {
-                rewrite (a == a) => unfold!(<Self as PartialEquiv>::equiv(a, a));
-                <ModelOf<E> as Equiv>::refl(x)
+                let r = <ModelOf<E> as Equiv>::refl(x);
+                prove!(_) by |g: Goal| g.open(names!(<Self as PartialEquiv>::equiv)).check()
             },
         }
     }
@@ -209,8 +198,15 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
@@ -223,6 +219,139 @@ impl<T: ?Discard + Ord, E: ?Discard + Ord> Ord for Result<T, E> {
             Err(a) => match &other {
                 Ok(_) => Ordering::Greater,
                 Err(b) => a.cmp(&b),
+            },
+        }
+    }
+}
+
+// Ok precedes Err. Matching variants compare their own payloads.
+impl<T: ?Discard + Ord, E: ?Discard + Ord> TotalOrder for ModelOf<Result<T, E>> {
+    logic fn le(a: Self, b: Self) -> Prop {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le(x, y),
+                Ok(_) => False,
+            },
+            Ok(x) => match b {
+                Err(_) => true === true,
+                Ok(y) => <ModelOf<T> as TotalOrder>::le(x, y),
+            },
+        }
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        match a {
+            Err(x) => <ModelOf<E> as TotalOrder>::le_refl(x),
+            Ok(x) => <ModelOf<T> as TotalOrder>::le_refl(x),
+        }
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le_decidable(x, y),
+                Ok(_) => {
+                    let deny: @(False ==> False) = |bad| bad;
+                    let proof: @(False || !False) = _;
+                    proof
+                },
+            },
+            Ok(x) => match b {
+                Err(_) => {
+                    let proof: @((true === true) || !(true === true)) = _;
+                    proof
+                },
+                Ok(y) => <ModelOf<T> as TotalOrder>::le_decidable(x, y),
+            },
+        }
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le_total(x, y),
+                Ok(_) => {
+                    let proof: @(False || (true === true)) = _;
+                    proof
+                },
+            },
+            Ok(x) => match b {
+                Err(_) => {
+                    let proof: @((true === true) || False) = _;
+                    proof
+                },
+                Ok(y) => <ModelOf<T> as TotalOrder>::le_total(x, y),
+            },
+        }
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le_antisym(x, y, ab, ba),
+                Ok(_) => unreachable(ab),
+            },
+            Ok(x) => match b {
+                Err(_) => unreachable(ba),
+                Ok(y) => <ModelOf<T> as TotalOrder>::le_antisym(x, y, ab, ba),
+            },
+        }
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        match a {
+            Err(x) => match b {
+                Err(y) => <ModelOf<E> as TotalOrder>::le_of_equiv(x, y, eq),
+                Ok(_) => unreachable(eq),
+            },
+            Ok(x) => match b {
+                Err(_) => unreachable(eq),
+                Ok(y) => <ModelOf<T> as TotalOrder>::le_of_equiv(x, y, eq),
+            },
+        }
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        match a {
+            Err(x) => match b {
+                Err(y) => match c {
+                    Err(z) => <ModelOf<E> as TotalOrder>::le_trans(x, y, z, ab, bc),
+                    Ok(_) => unreachable(bc),
+                },
+                Ok(_) => unreachable(ab),
+            },
+            Ok(x) => match b {
+                Err(_) => match c {
+                    Err(_) => {
+                        let proof: @(true === true) = _;
+                        proof
+                    },
+                    Ok(_) => unreachable(bc),
+                },
+                Ok(y) => match c {
+                    Err(_) => {
+                        let proof: @(true === true) = _;
+                        proof
+                    },
+                    Ok(z) => <ModelOf<T> as TotalOrder>::le_trans(x, y, z, ab, bc),
+                },
             },
         }
     }

@@ -2,23 +2,19 @@
 //~ spec: gen.std.logical.refl
 //~ rfc: 0084
 
+use std::proof::Goal;
 use std::logical::{PartialEquiv, Equiv};
 #[derive(Logical, Copy)]
 pub struct Rec { key: Nat, note: Nat }
 impl PartialEquiv for Rec {
     logic fn equiv(a: Rec, b: Rec) -> Prop { a.key === b.key }
     logic fn symm(a: Rec, b: Rec, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
-        rewrite (b == a) => unfold!(Self::equiv(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
     }
     logic fn trans(a: Rec, b: Rec, c: Rec, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
-        rewrite (b == c) => unfold!(Self::equiv(b, c));
-        rewrite (a == c) => unfold!(Self::equiv(a, c));
-        _
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv))
     }
 }
 impl Equiv for Rec {
-    logic fn refl(a: Rec) -> @(a == a) { rewrite (a == a) => unfold!(Self::equiv(a, a)); _ }
+    logic fn refl(a: Rec) -> @(a == a) { prove!(_) by |g: Goal| g.open(names!(Self::equiv)).check() }
 }
