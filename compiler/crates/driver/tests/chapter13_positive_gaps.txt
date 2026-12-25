@@ -186,6 +186,8 @@ types-logical/recursive-proof-of-other-field.accept.prvb P0300
 types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
 types-param/linear-elements-consumed.accept.prvb P0300
+types-slice/array-loan.accept.prvb P0100
+types-slice/empty-array-loan.accept.prvb P0100
 types-static/address-for-c.accept.prvb P0100
 types-static/empty-text-address.accept.prvb P0100
 types-static/form-literals.accept.prvb P0100

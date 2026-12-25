@@ -84,6 +84,10 @@ jobs:
           ulimit -c 0
           # The full library replay runs separately below, exactly once.
           cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
+      - name: Standard library unit tests
+        if: steps.validation.outputs.skip_implementation != 'true'
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
       - name: Replay filled standard library and source clients without proof search
         if: steps.validation.outputs.skip_implementation != 'true'
         working-directory: ${{ steps.validation.outputs.root }}/compiler

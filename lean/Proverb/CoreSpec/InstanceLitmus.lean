@@ -212,6 +212,20 @@ def makeHeld : String × Sg × S :=
   fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [anyHeld] u32)
     (.assign (loc "p") (.use (.fnAddr "end_held" [T] [])) zero))
 
+/-- `impl<T: Walk, const N: usize> Walk for [T; N]`, whose member each program
+writes, and the evidence for `[t; 2]: Walk`. -/
+def sized (t : Ty) : Ty := .array t (.word "N" 64)
+def walkArray : Impl :=
+  { name := "walk_array", typeParams := [walker], indices := [("N", .ty (intTy 64 false))], ty := sized T
+    trait := "Walk", witness := star, members := [("walk", "array_walk")] }
+def two (t : Ty) : Ty := .array t (.lit 2)
+def twoEv (t : Ty) : Ev := .impl "walk_array" [t] [intConst 2 64 false] [walkEv t]
+def arrayWalk (body : S) : String × Sg × S :=
+  ("array_walk", { typeParams := [walker, tyParam "K"], generic := [("N", .ty (intTy 64 false))], params := []
+                   ret := .owned u32 }, body)
+/-- `<[t; 2] as Walk>::walk::<k>()` as the result. -/
+def walkTwo (t k : Ty) : S :=
+  tail { callee := .member "Walk" [two t] "walk", types := [k], evidence := [twoEv t] }
 /-- `trait Of { type Out; }` and
 `trait Holds<A> { fn holds<F: Of<Out = A>>() -> u32; }`, implemented for `u8`
 at every `A` by a function that calls `of::<F>()`, which needs a function at
@@ -336,6 +350,12 @@ def cases : List Case := [
     fns := [keepDrop "make" [keep T], endKeep (.tuple [.ptr (keep T), keep u8]),
       fn "make" [tyParam "T"] (.var "p" (.fnPtr [.val] [.tuple [.ptr (keep T), keep u8]] u32)
         (.assign (loc "p") (.use (.fnAddr "end_keep" [T] [])) zero))] },
+  -- arrays
+  { name := "a member for arrays of every length that steps into its elements"
+    fns := [arrayWalk (walk T K)], impls := [walkArray], main := walkTwo (wrap u8) u8 },
+  { name := "a member for arrays of every length that calls itself at a larger element"
+    fns := [arrayWalk (walkTwo (wrap T) K)], impls := [walkArray], main := walkTwo u8 u8
+    tooDeep := some "array_walk" },
   -- trait values
   { name := "a trait value whose members make it at the same type", lowered := false
     fns := [closedFn "f" [walker] (picks T), closedWalk (go "f" [wrap T] [walkEv (wrap T)])]

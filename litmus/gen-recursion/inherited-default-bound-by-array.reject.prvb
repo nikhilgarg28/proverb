@@ -1,0 +1,22 @@
+//~ question: Is an inherited default method followed where its bound is met by arrays of every length?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Row<T> { value: T }
+
+trait Size { fn size() -> u32; }
+
+impl<T, const N: usize> Size for [T; N] {
+    fn size() -> u32 { 1 }
+}
+
+trait Step {
+    type Item;
+    fn step<K>() -> u32 where Self::Item: Size {
+        Self::step<Row<K>>() //~ error[P0237]: u8 has step at ever larger types
+    }
+}
+
+impl Step for u8 { type Item = [u8; 2]; }
+
+fn main() -> u32 { 0 }

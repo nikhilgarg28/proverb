@@ -33,21 +33,13 @@ impl Types<'_> {
             } => {
                 let name = self.d.path_of(*path).to_string();
                 let types = self.tys(st, node, args)?;
-                let mut indices = self.index_ids(st, node, indices)?;
-                if let Some(slots) = self.env.index_slots.get(&name) {
-                    let mut opaque = indices.into_iter();
-                    let read = slots.iter().map(|slot| match slot {
-                        Some(slot) => slot.read(recv?),
-                        None => opaque.next(),
-                    });
-                    let Some(all) = read.collect::<Option<_>>() else {
-                        return unsupported(
-                            node,
-                            "an implementation whose logical parameters its type does not fix",
-                        );
-                    };
-                    indices = all;
-                }
+                let indices = self.index_ids(st, node, indices)?;
+                let Some(indices) = self.impl_indices(st, &name, indices, recv) else {
+                    return unsupported(
+                        node,
+                        "an implementation whose logical parameters its type does not fix",
+                    );
+                };
                 let reqs = self.evidence_for_bounds(st, node, &name, impls, &types)?;
                 Ok(c::Ev::Impl {
                     name,
@@ -75,6 +67,28 @@ impl Types<'_> {
                 })
             }
         }
+    }
+
+    /// What the logical parameters of the implementation at `path` are where
+    /// it is for `recv`: the opaque ones as the type checker names them, in
+    /// `opaque`, the others read from `recv` ([`super::IndexSlot`]).
+    pub(super) fn impl_indices(
+        &self,
+        st: &mut Store,
+        path: &str,
+        opaque: Vec<c::Tm>,
+        recv: Option<&c::Ty>,
+    ) -> Option<Vec<c::Tm>> {
+        let Some(slots) = self.env.index_slots.get(path) else {
+            return Some(opaque);
+        };
+        let mut opaque = opaque.into_iter();
+        let width = self.env.pointer_width;
+        let read = slots.iter().map(|slot| match slot {
+            Some(slot) => slot.read(st, width, recv?),
+            None => opaque.next(),
+        });
+        read.collect()
     }
 
     /// The evidence for each bound Core sees of the type parameters of the

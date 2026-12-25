@@ -185,7 +185,7 @@ impl<'p> Follow<'p> {
             Ty::Array { elem, len } => {
                 let len = match len {
                     Len::Lit { n } => Size::Known(*n),
-                    Len::Param { name } => Size::Param(types.sym(name)),
+                    Len::Word { name, .. } | Len::Param { name } => Size::Param(types.sym(name)),
                 };
                 let elem = self.ty(elem, names);
                 (Head::Array(len), self.kept.types.list(&[elem]))
