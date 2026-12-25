@@ -11,7 +11,7 @@ use std::perm::Fungible;
 pub struct Pass<k: Nat> { _seal: () }
 
 impl<k: Nat> Fungible for Pass<k> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 pub struct Gate { n: u32 }
