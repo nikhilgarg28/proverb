@@ -126,6 +126,13 @@ pub enum View {
         id: u32,
         x: Sym,
     },
+    /// A variable in the scope of the proof kernel (`tag::LOCAL`): only in
+    /// what is lowered for it, never in a term of a program.
+    Local {
+        level: u32,
+        ty: TmId,
+        value: Option<TmId>,
+    },
 }
 
 /// A shape's head. The variants and fields are those of [`Shape`].
@@ -199,6 +206,16 @@ impl Terms for Store {
             View::Unrepresented { what } => node(tag::UNREPRESENTED, [what.0, 0, 0]),
             View::Hole { id } => node(tag::HOLE, [id, 0, 0]),
             View::Now { id, x } => node(tag::NOW, [id, x.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: None,
+            } => node(tag::LOCAL, [level, ty.0.0, 0]),
+            View::Local {
+                level,
+                ty,
+                value: Some(value),
+            } => node(tag::LOCAL_LET, [level, ty.0.0, value.0.0]),
         };
         TmId(self.mk_node(n))
     }
@@ -234,6 +251,11 @@ impl Terms for Store {
                 body: id(c),
             },
             tag::NAT => View::Nat { n: Sym(a) },
+            tag::LOCAL | tag::LOCAL_LET => View::Local {
+                level: a,
+                ty: id(b),
+                value: (n.tag == tag::LOCAL_LET).then(|| id(c)),
+            },
             tag::FIELD => View::Field {
                 t: id(a),
                 f: Sym(b),
@@ -645,6 +667,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
     match s.tm_view(t) {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
+        View::Local { .. } => unreachable!("a program's terms name their variables"),
         View::Sort { u } => Tm::Sort { u },
         View::Const { name: n, levels } => Tm::Const {
             name: name(n),
