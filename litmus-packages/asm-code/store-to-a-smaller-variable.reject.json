@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may a store of 8 bytes go to a variable of 4?",
+  "spec": [
+    "core.asm.mem",
+    "asm.operand.memory"
+  ],
+  "rfc": "0142",
+  "issue": "issues/asm-memory-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov_mem;\nfn f(x: u64) -> u32 {\n    let mut y: u32 = 0;\n    asm x86_64 [rax = x] { mov_mem(&mut y, rax); }\n    y\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mov_mem` writes a `u64`, and `y` is a `u32`"
+  }
+}

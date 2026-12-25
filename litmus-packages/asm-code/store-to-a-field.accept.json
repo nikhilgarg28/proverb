@@ -1,0 +1,15 @@
+{
+  "question": "On x86-64, may instructions read one field of a variable and write another?",
+  "spec": [
+    "core.asm.mem",
+    "asm.operand",
+    "asm.operand.memory"
+  ],
+  "rfc": "0142",
+  "issue": "issues/asm-memory-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{add, mov_mem};\nstruct Pair { a: u64, b: u64 }\nfn f(x: u64) -> (r: u64)\n    needs(@(x < 9))\n    gives(@(r === x + 5))\n{\n    let mut p = Pair { a: 1, b: 5 };\n    let h: @(p.a === x + 5) = asm x86_64 [rax = x] {\n        add(&mut rax, p.b);\n        mov_mem(&mut p.a, rax);\n        _\n    };\n    p.a\n}\n"
+  }
+}

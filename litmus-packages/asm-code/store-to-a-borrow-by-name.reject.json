@@ -1,0 +1,19 @@
+{
+  "question": "On x86-64, may an instruction name a place behind a borrow without its address?",
+  "spec": [
+    "core.asm.mem",
+    "asm.operand",
+    "asm.mem.right"
+  ],
+  "rfc": "0142",
+  "issue": "issues/asm-memory-core.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov_mem;\nfn f(x: u64, y: &mut u64) {\n    asm x86_64 [rax = x] { mov_mem(&mut y, rax); }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`y` is borrowed, and an instruction names only the function's own variables"
+  }
+}
