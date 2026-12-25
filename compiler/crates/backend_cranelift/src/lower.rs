@@ -3,6 +3,7 @@ use crate::abi::{self, Abi, Pass};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
+use proverb_codegen::native_layout::most_elements;
 use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
@@ -863,8 +864,7 @@ impl Lower<'_, '_> {
     fn foreign_parts(&mut self, slice: Value) -> [ir::Value; 2] {
         let (flags, ptr) = (MemFlagsData::new(), slice.value);
         let elements = self.b.ins().load(types::I64, flags, ptr, 0);
-        let len = self.b.ins().load(types::I32, flags, ptr, 8);
-        [elements, self.b.ins().uextend(types::I64, len)]
+        [elements, self.b.ins().load(types::I64, flags, ptr, 8)]
     }
     fn return_(&mut self, value: Value) -> Result<()> {
         let returned = match self.abi.result {
@@ -883,19 +883,19 @@ impl Lower<'_, '_> {
     }
     /// The slice that C passes as an address and a length. C may pass null for
     /// an empty one (`foreign.borrow.empty`), and no Proverb pointer is null.
-    /// A slice stores a length of 32 bits
-    /// (`issues/target-width-slice-lengths.md`), so a longer one stops here.
+    /// One with more bytes than an object can have stops here.
     fn foreign_slice(&mut self, slice: ir::Value, ty: TypeId, elements: ir::Value, len: ir::Value) {
         let Type::Slice(element) = self.shared.p.types[ty.0] else {
             unreachable!()
         };
-        let most = self.b.ins().iconst(types::I64, i64::from(u32::MAX));
-        let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
-        self.require(fits, 15);
+        if let Some(most) = most_elements(self.shared.p, &self.shared.layouts, ty) {
+            let most = self.b.ins().iconst(types::I64, most);
+            let fits = self.b.ins().icmp(IntCC::UnsignedLessThanOrEqual, len, most);
+            self.require(fits, 15);
+        }
         let align = i64::from(self.shared.layouts[element.0].align);
         let aligned = self.b.ins().iconst(types::I64, align);
         let elements = self.b.ins().select(elements, elements, aligned);
-        let len = self.b.ins().ireduce(types::I32, len);
         self.b.ins().store(MemFlagsData::new(), elements, slice, 0);
         self.b.ins().store(MemFlagsData::new(), len, slice, 8);
     }
@@ -973,7 +973,6 @@ impl Lower<'_, '_> {
                 let a = self.index(*lo);
                 let b = self.index(*hi);
                 let len = self.b.ins().isub(b, a);
-                let len = self.b.ins().ireduce(types::I32, len);
                 let ptr = self.stack(expected)?;
                 self.b.ins().store(MemFlagsData::new(), base, ptr, 0);
                 self.b.ins().store(MemFlagsData::new(), len, ptr, 8);
@@ -982,17 +981,12 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
-            proverb_erase::Value::Len(p, bits) => {
+            proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
-                    Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
-                    Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
+                    Type::Array(_, n) => self.b.ins().iconst(types::I64, n as i64),
+                    Type::Slice(_) => self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 8),
                     _ => unreachable!(),
-                };
-                let value = if *bits == 64 {
-                    self.b.ins().uextend(types::I64, value)
-                } else {
-                    value
                 };
                 Value {
                     ty: expected,
