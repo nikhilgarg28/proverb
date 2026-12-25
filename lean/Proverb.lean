@@ -47,10 +47,13 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.InstanceLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
 import Proverb.TermStore
+import Proverb.ProofLibrary
 import Proverb.CoreSpec.TermStore

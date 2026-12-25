@@ -1,11 +1,5 @@
-// `Drop`: what runs when a value goes out of scope (`values.drop`). A type
-// that implements it is `Discard`, whatever its fields are, and its `drop`
-// consumes every linear field (`values.drop.discharges`).
-//
-// `Copy`, `Discard` and `Logical`, the other classes of this module, are
-// declared by `mod.std.builtin` and have no source.
+// `std::marker` re-exports `foundation::marker` (RFC 0085
+// `mod.foundation.basics`). `Copy`, `Discard`, `Logical`, `Phantom`, `Ambient` and
+// `Closed` are declared by `mod.std.builtin` and have no source.
 
-#[attr(Lang { item: "drop" })]
-pub trait Drop {
-    fn drop(&mut self);
-}
+pub use foundation::marker::Drop;
