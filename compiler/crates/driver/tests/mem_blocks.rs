@@ -51,7 +51,7 @@ fn beside<T: Copy>(x: T) -> (T, u32, T) needs(&Heap) {
 }
 
 fn boxed() -> u32 needs(&Heap, &Abort) {
-    let mut b: Box<Beside, Malloc> = Box::new(Beside { first: 1u32, page: MemBlock::new(), last: 2u32 }).or_abort();
+    let mut b: Box<Beside<u32>, Malloc> = Box::new(Beside { first: 1u32, page: MemBlock::new(), last: 2u32 }).or_abort();
     let r = using<a> &mut b.get_mut().page as p { through<a, 64, INLINE>(p, 4) };
     let b = b.into_inner();
     b.first.wrapping_add(b.last).wrapping_add(r)
@@ -106,7 +106,7 @@ fn beside<T: Copy>(x: T) -> (bool, T, T) {
 }
 
 fn boxed() -> bool needs(&Heap, &Abort) {
-    let mut b: Box<Beside, Malloc> = Box::new(Beside { first: 1u8, page: MemBlock::new(), last: 2u8 }).or_abort();
+    let mut b: Box<Beside<u8>, Malloc> = Box::new(Beside { first: 1u8, page: MemBlock::new(), last: 2u8 }).or_abort();
     let on = on_a_page(&mut b.get_mut().page);
     let b = b.into_inner();
     on && b.first == 1 && b.last == 2
