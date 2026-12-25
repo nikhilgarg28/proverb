@@ -1456,6 +1456,39 @@ fn check() {
     }
 
     #[test]
+    fn only_a_copied_argument_is_read_before_a_call_takes_its_place() {
+        use c::error::Rule::{CheckApart, CheckHold, ElabHole};
+        const DECLS: &str = "struct Token { n: u32 }
+        fn put(to: &mut u32, n: u32) gives(@(final!(to) === n)) { to = n; }
+        fn add(to: &mut u32, n: u32) needs(@(n < 100)) gives(@(final!(to) === n + 1)) { to = n + 1; }
+        fn copy(to: &mut u32, from: &u32) { to = from; }
+        fn both(a: &mut u32, b: &mut u32) {}
+        fn replace(to: &mut Token, with: Token) { to = with; }
+        ";
+        let check = |body: &str| check_example(&format!("{DECLS}{body}"));
+        let grown = |n: u32| {
+            check(&format!(
+                "fn f() -> (r: u32) gives(@(r === {n})) {{ let mut n = 4u32; add(&mut n, n); n }}"
+            ))
+        };
+        grown(5).unwrap();
+        for wrong in [4, 6] {
+            assert_eq!(grown(wrong).unwrap_err().rule, ElabHole);
+        }
+        for (body, rule) in [
+            ("fn f(n: &mut u32) { copy(&mut n, &n); }", CheckApart),
+            ("fn f(n: &mut u32) { both(&mut n, &mut n); }", CheckApart),
+            ("fn f(mut t: Token) { replace(&mut t, t); }", CheckApart),
+            (
+                "fn f(mut n: u32) { let a = &mut n; put(&mut a, n); a = 1; }",
+                CheckHold,
+            ),
+        ] {
+            assert_eq!(check(body).unwrap_err().rule, rule, "{body}");
+        }
+    }
+
+    #[test]
     fn a_borrowed_match_checks_access_even_without_pattern_bindings() {
         let src = "fn f(mut n: u32) -> u32 {
             let alias = &n;
