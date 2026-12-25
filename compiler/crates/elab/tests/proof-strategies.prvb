@@ -252,3 +252,19 @@ fn passed_on<T: Copy>(x: T) -> (r: T) gives(@(alike<ModelOf<T>>(x, r))) {
     let _same: @(alike<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| opens(x, names!(alike), g);
     x
 }
+
+// `search` by its name uses the facts in scope, and no definition or lemma.
+logic fn by_either(
+    p: Prop,
+    q: Prop,
+    r: Prop,
+    h: @(p || q),
+    left: @(p ==> r),
+    right: @(q ==> r),
+) -> @(r) {
+    prove!(_) by search
+}
+
+fn next(a: u32, b: u32, p: bool) -> u32 needs(@(p || a < b), @(p ==> a < 7)) {
+    a + 1 by search
+}

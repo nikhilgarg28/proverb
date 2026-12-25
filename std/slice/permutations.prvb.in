@@ -26,7 +26,7 @@ fn swap_case(
         if first.len() != second.len() {
             return false;
         }
-        swap_with_slice(&mut first, &mut second);
+        first.swap_with_slice(&mut second);
     }
     a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t && b[0] == u && b[1] == v
         && b[2] == w
@@ -58,9 +58,9 @@ fn rotation_case(
             return false;
         }
         if left {
-            rotate_left(&mut range, k);
+            range.rotate_left(k);
         } else {
-            rotate_right(&mut range, k);
+            range.rotate_right(k);
         }
     }
     a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
@@ -82,7 +82,7 @@ fn owned_swap(lo: usize, hi: usize, p: u32, q: u32, r: u32, s: u32) -> bool {
         if first.len() != second.len() {
             return false;
         }
-        swap_with_slice(&mut first, &mut second);
+        first.swap_with_slice(&mut second);
     }
     a[0].value == p && a[1].value == q && b[0].value == r && b[1].value == s
 }
@@ -110,27 +110,35 @@ fn move_case(op: usize, i: usize, j: usize, p: u32, q: u32, r: u32) -> bool {
             if i >= s.len() || j >= s.len() {
                 return false;
             }
-            swap(&mut s, i, j);
+            s.swap(i, j);
         } else if op == 1 {
             if i > s.len() {
                 return false;
             }
-            rotate_left(&mut s, i);
+            s.rotate_left(i);
         } else if op == 2 {
             if i > s.len() {
                 return false;
             }
-            rotate_right(&mut s, i);
+            s.rotate_right(i);
         } else if op == 3 {
-            reverse(&mut s);
+            s.reverse();
         } else {
-            let mut order = ByValue {};
             if op == 4 {
-                sort_by(&mut s, &mut order);
+                s.sort_by(ByValue {});
             } else {
-                sort_unstable_by(&mut s, &mut order);
+                s.sort_unstable_by(ByValue {});
             }
         }
     }
     a[0].value == p && a[1].value == q && a[2].value == r
+}
+
+fn reverse_case(lo: usize, hi: usize, p: u32, q: u32, r: u32, s: u32, t: u32) -> bool {
+    let mut a = [3u32, 5u32, 7u32, 11u32, 13u32];
+    if lo > hi || hi > 5 {
+        return false;
+    }
+    a[lo..hi].reverse();
+    a[0] == p && a[1] == q && a[2] == r && a[3] == s && a[4] == t
 }

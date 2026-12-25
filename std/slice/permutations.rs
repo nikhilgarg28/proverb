@@ -21,6 +21,10 @@ fn main() {
             let [p, q, r, s, t] = a;
             let [u, v, w, x, y] = b;
             println!("swap_case {lo} {hi} {p} {q} {r} {s} {t} {u} {v} {w} {x} {y}");
+            let mut a = seed;
+            a[lo..hi].reverse();
+            let [p, q, r, s, t] = a;
+            println!("reverse_case {lo} {hi} {p} {q} {r} {s} {t}");
             for k in 0..=hi - lo {
                 for left in [true, false] {
                     let mut a = seed;

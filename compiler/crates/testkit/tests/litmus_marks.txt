@@ -395,6 +395,7 @@ logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-decide/proposition-parameter.reject.prvb:5 P0325: reported
 logic-decide/recursion-on-the-right.reject.prvb:7 P0312: reported
 logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
+logic-decide/search-reads-a-decision.reject.prvb:10 P0312: reported
 logic-decide/tuples.reject.prvb:5 P0312: reported
 logic-decide/unbounded-forall.reject.prvb:5 P0325: reported
 logic-decide/undecidable-body.reject.prvb:6 P0325: reported
