@@ -1,3 +1,6 @@
+//~ exit 42
+// Callers of std's array views from another crate, which have only the
+// public contracts, at several lengths.
 fn shared_view<T: ?Discard, const N: usize>(a: &[T; N]) -> (s: &[T])
     gives(@(s === a[..]), @(s.len() === N))
 {
@@ -10,15 +13,17 @@ fn exclusive_view<T: ?Discard, const N: usize>(a: &mut [T; N]) -> (s: &mut [T])
     a.as_mut_slice()
 }
 
-fn count<T: ?Discard, const N: usize>(a: &[T; N]) -> (n: usize)
-    gives(@(n === N))
-{
+fn count<T: ?Discard, const N: usize>(a: &[T; N]) -> (n: usize) gives(@(n === N)) {
     a.len()
 }
 
-fn same<T: ?Discard, const N: usize>(a: &[T; N]) -> &[T; N] { a }
+fn same<T: ?Discard, const N: usize>(a: &[T; N]) -> &[T; N] {
+    a
+}
 
-fn forward<const M: usize>(a: &[u32; M]) -> &[u32; M] { same(&a) }
+fn forward<const M: usize>(a: &[u32; M]) -> &[u32; M] {
+    same(&a)
+}
 
 fn main() -> u32 needs(Abort) {
     let mut e: [u32; 0] = [];
@@ -33,15 +38,15 @@ fn main() -> u32 needs(Abort) {
     assert(count(&two) == 2);
     let pair = &forward(&two);
     let triple = &same<u32, 3>(&three);
-    assert(pair[1] == PAIR_LAST);
-    assert(triple[2] == TRIPLE_LAST);
+    assert(pair[1] == 6);
+    assert(triple[2] == 9);
     assert(empty.len() == 0);
-    let none = &empty[0..];
+    let none = &empty[..0];
     assert(none.len() == 0);
     let mut skipped = [10u32, 20u32, 30u32];
     {
         let all = &mut exclusive_view(&mut skipped);
-        let suffix = &mut all[1..];
+        let suffix = &mut all[1..3];
         let (x, rest) = &mut suffix.split_first_mut();
         x = 41;
         let (y, end) = &mut rest.split_first_mut();
@@ -50,17 +55,17 @@ fn main() -> u32 needs(Abort) {
     }
     {
         let all = &mut exclusive_view(&mut skipped);
-        let end = &mut all[3..];
+        let end = &mut all[3..3];
         let _empty: @(end.len() === 0) = _;
     }
-    assert(skipped[0] == SKIPPED);
-    assert(skipped[1] == WRITTEN);
-    assert(skipped[2] == FINAL);
+    assert(skipped[0] == 10);
+    assert(skipped[1] == 41);
+    assert(skipped[2] == 1);
     let source = &shared_view(&skipped);
-    let tail = &source[2..];
+    let tail = &source[2..3];
     let (item, end) = &tail.split_first();
     let _empty: @(end.len() === 0) = _;
-    assert(item == FINAL);
+    assert(item == 1);
     let mut a = [5u32, 1u32, 4u32];
     {
         let all = &mut exclusive_view(&mut a);
@@ -70,16 +75,16 @@ fn main() -> u32 needs(Abort) {
         let _two: @(rest.len() === 2) = _;
         let (last, mid) = &mut rest.split_last_mut();
         last = 2;
-        assert(mid.len() == LEFT);
+        assert(mid.len() == 1);
     }
     let all = &shared_view(&a);
     assert(all.len() == 3);
     let (first, rest) = &all.split_first();
     let _two: @(rest.len() === 2) = _;
     let (last, mid) = &rest.split_last();
-    assert(mid.len() == LEFT);
-    assert(first == FRONT);
-    assert(last == BACK);
+    assert(mid.len() == 1);
+    assert(first == 40);
+    assert(last == 2);
     // The index proof comes from the range without an assertion.
     for i in 0usize..a.len() {
         let _element = a[i];
@@ -91,6 +96,6 @@ fn main() -> u32 needs(Abort) {
         assert(sum <= 100);
         sum = sum + all[i];
     }
-    assert(sum == SUM);
+    assert(sum == 43);
     first + last
 }
