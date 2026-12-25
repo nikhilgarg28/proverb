@@ -10,8 +10,8 @@ struct Right<T> { v: T }
 fn tree<T>(more: u32, x: T) -> u32 {
     if more == 0 { return 0; }
     if more == 1 {
-        tree(more.wrapping_sub(1), Left { v: x }) //~ error[P0237]: tree<T> needs tree<Left<T>>, which needs tree<Left<Left<T>>>, without end
+        tree(more.wrapping_sub(1), Left { v: x })
     } else {
-        tree(more.wrapping_sub(1), Right { v: x })
+        tree(more.wrapping_sub(1), Right { v: x }) //~ error[P0237]: tree<T> needs tree<Right<T>>, which needs tree<Right<Right<T>>>, without end
     }
 }
