@@ -3,7 +3,7 @@
 //! trusted: the checker compares what a program has with its declarations
 //! ([`super::checked`]), and the proof kernel admits it in its order.
 
-use super::{SnapDecl, mentions_itself, names_in, owner};
+use super::{SnapDecl, mentions_itself, owner};
 use crate::chapter13::kernel::Kernel;
 use crate::chapter13::terms::{TmId as Tm, named_shapes};
 use crate::chapter13::{Definition, Program};
@@ -113,8 +113,8 @@ struct Order<'a> {
 
 impl Order<'_> {
     /// Places what `names` need. `path` is what is being placed.
-    fn want(&mut self, st: &mut Store, path: &mut Vec<String>, names: &BTreeSet<String>) {
-        for c in names {
+    fn want(&mut self, st: &mut Store, path: &mut Vec<String>, names: &BTreeSet<&str>) {
+        for &c in names {
             if let Some(&i) = owner(c).and_then(|n| self.snaps.get(n)) {
                 self.snap(st, path, i);
             } else if let Some(i) = self.inductives.get(c)
@@ -147,7 +147,7 @@ impl Order<'_> {
             // names what has come after one
             let uses = named(&i);
             let first =
-                (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&j.name));
+                (self.s.inductives.iter()).all(|j| j.after.is_none() || !uses.contains(&*j.name));
             if i.after.is_none() && self.s.definitions.is_empty() && first {
                 self.s.done.insert(i.name.clone());
                 self.s.inductives.push(i);
@@ -174,7 +174,7 @@ impl Order<'_> {
             return;
         };
         let mut uses = named(&first.inductive);
-        uses.remove(&me);
+        uses.remove(&*me);
         uses.retain(|c| !c.starts_with(&format!("{me}.")));
         path.push(me.clone());
         self.want(st, path, &uses);
@@ -263,9 +263,8 @@ pub fn complete(st: &mut Store, p: &Program, library: &Program, recursor: Recurs
         }
         for at in sizes.0..order.program.definitions.len() {
             let d = order.program.definitions[at].clone();
-            let mut uses = BTreeSet::new();
-            names_in(&d.r#type, &mut uses);
-            names_in(&d.value, &mut uses);
+            let mut uses = d.r#type.constants();
+            uses.extend(d.value.constants());
             order.want(st, &mut vec![], &uses);
             let name = d.name.clone();
             order.s.done.insert(name.clone());
@@ -341,11 +340,6 @@ pub fn with_snapshots(st: &mut Store, p: &Program, library: &Program) -> Program
 }
 
 /// The constants an inductive declaration names.
-fn named(i: &Inductive) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    names_in(&i.r#type, &mut out);
-    for c in &i.ctors {
-        names_in(&c.r#type, &mut out);
-    }
-    out
+fn named(i: &Inductive) -> BTreeSet<&str> {
+    i.terms().flat_map(|t| t.constants()).collect()
 }

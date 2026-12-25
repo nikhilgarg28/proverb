@@ -1,5 +1,6 @@
 use proverb_codegen::{Options, Prepared, verify};
 use proverb_erase::*;
+use proverb_target::{Endian, PointerWidth, Target};
 
 fn program() -> Program {
     Program {
@@ -468,9 +469,15 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         |p| p.types[6] = Type::Array(TypeId(99), 2),
         "element must precede",
     );
+    // A `usize` counts 2^32 elements on a 64-bit target only.
+    let long = |p: &mut Program| p.types[6] = Type::Array(TypeId(0), 1 << 32);
+    revised_rejection(long, "initializer length");
     revised_rejection(
-        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX) + 1),
-        "array length",
+        |p| {
+            p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
+            long(p);
+        },
+        "array length exceeds usize",
     );
     revised_rejection(
         |p| p.types[8] = Type::FnPtr(vec![], TypeId(99)),

@@ -20,11 +20,11 @@ pub struct Globals {
     _seal: (),
 }
 
-// The entry's grant (`fn.entry.roots`): the program's entry receives the
-// roots from here, once, before `main` runs.
+// The entry's grant (`fn.entry.roots`): the compiler calls it by its lang item
+// once, before `main` runs. It is private, so that no program makes a root.
 #[attr(Lang { item: "start" })]
 #[attr(Erase)]
-pub trusted "Start grants the roots once, to the entry"
+trusted "Start grants the roots once, to the entry"
 fn start() -> (Abort, Heap, Globals);
 
 impl Fungible for Abort {

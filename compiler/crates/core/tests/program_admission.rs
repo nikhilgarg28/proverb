@@ -1035,13 +1035,14 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,
-            r#type: sort.clone(),
+            r#type: sort.clone().into(),
             ctors: vec![Ctor {
                 name: "Holder.mk".into(),
                 r#type: Term::Pi {
                     domain: Box::new(named("carrier")),
                     body: Box::new(named("Holder")),
-                },
+                }
+                .into(),
             }],
         });
         p.after(c::prelude())

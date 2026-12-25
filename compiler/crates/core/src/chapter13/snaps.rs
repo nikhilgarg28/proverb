@@ -15,7 +15,7 @@ use super::{Definition, LogicalTy, Program};
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
 use crate::shared::SharedTerm;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::{Id, Store, Sym};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -199,7 +199,7 @@ impl SnapDecl {
             let r#type = close(st, mk::pi, &params, ty);
             ctors.push(Ctor {
                 name: self.ctor(v),
-                r#type: tree(st, r#type),
+                r#type: shared(st, r#type),
             });
             fields.push(ts);
         }
@@ -209,7 +209,7 @@ impl SnapDecl {
             inductive: Inductive {
                 name: self.type_name(),
                 params: params.len() as u32,
-                r#type: tree(st, r#type),
+                r#type: shared(st, r#type),
                 ctors,
                 after,
             },
@@ -397,42 +397,13 @@ impl SnapDecl {
 
 /// Whether a constructor's field mentions the type `i` itself.
 pub fn mentions_itself(i: &Inductive) -> bool {
-    let mut found = BTreeSet::new();
-    for c in &i.ctors {
-        let mut ty = &c.r#type;
-        while let Term::Pi { domain, body } = ty {
-            names_in(domain, &mut found);
-            ty = body;
-        }
-    }
-    found.contains(&i.name)
-}
-
-/// Adds the constants that `t` names.
-fn names_in(t: &Term, out: &mut BTreeSet<String>) {
-    match t {
-        Term::Constant { name, .. } => {
-            if !out.contains(name) {
-                out.insert(name.clone());
-            }
-        }
-        Term::App { r#fn: a, arg: b }
-        | Term::Lam { domain: a, body: b }
-        | Term::Pi { domain: a, body: b } => {
-            names_in(a, out);
-            names_in(b, out);
-        }
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => {
-            names_in(r#type, out);
-            names_in(value, out);
-            names_in(body, out);
-        }
-        Term::Sort { .. } | Term::Bound { .. } | Term::Nat { .. } => {}
-    }
+    let in_field = |st: &Store, t: Id| {
+        let (fields, _) = domains(st, Tm(t));
+        fields
+            .iter()
+            .any(|&f| super::terms::names_constant(st, f, &i.name))
+    };
+    (i.ctors.iter()).any(|c| c.r#type.read(in_field) == Some(true))
 }
 
 /// The type of the recursor `rec` at the universe `u`, as `env` has it.
@@ -527,16 +498,15 @@ fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
     (out, t)
 }
 
-fn tree(st: &Store, t: Tm) -> Term {
-    stored::unfold(st, t.0).expect("lowering leaves kernel terms only")
+fn shared(st: &Store, t: Tm) -> SharedTerm {
+    SharedTerm::alone(st, t.0).expect("lowering leaves kernel terms only")
 }
 
 fn definition(st: &Store, name: String, r#type: Tm, value: Tm) -> Definition {
-    let shared = |t: Tm| SharedTerm::alone(st, t.0).expect("lowering leaves kernel terms only");
     Definition {
         name,
-        r#type: shared(r#type),
-        value: shared(value),
+        r#type: shared(st, r#type),
+        value: shared(st, value),
         opaque_body: false,
     }
 }

@@ -134,7 +134,7 @@ impl PendingProp {
     /// its conditions may name.
     pub(super) fn inductive(&self, st: &mut Store, types: TypeDecls<'_>) -> R<Inductive> {
         let mut lower = |t: &c::TmTree| {
-            t_::lower_under_at(st, types, &[], t).or_else(|_| {
+            t_::lower_closed_at(st, types, t).or_else(|_| {
                 unsupported(
                     self.node,
                     "a proposition the proof checker does not represent",
@@ -1687,7 +1687,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
             Some(out)
         })
         .collect::<Option<_>>()?;
-    let closed = |t: c::TmTree| t_::lower_under(&[], &all(&r.params, all(&m, t)?)?).ok();
+    let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,
