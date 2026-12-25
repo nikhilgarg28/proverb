@@ -93,8 +93,8 @@ of it, so two `Fresh` of one type are equal, and `needs` may name one. A locatio
 `a` of a new block is new even where its address was used before.
 
 The machine's invariant (`mach.model`) gains one clause: every live block
-is either tagged by exactly one Corp or held by exactly one `Fresh`, whose
-size and alignment are the block's.
+is either tagged by exactly one Corp or held by exactly one `Fresh`. The
+block is at least as large and as strictly aligned as that `Fresh` says.
 
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
@@ -771,7 +771,7 @@ shown here.
 
 | Rule | Revision |
 |---|---|
-| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
+| `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, which says no more bytes and no stricter alignment than the block has. |
 | `perm.fungible` | `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22). |
 | `perm.fungible.same.kind` | Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it. |
 | `fn.contract.fungible` | "Any two values of the type are equal" reads "any two values of the type held at once are equal". |

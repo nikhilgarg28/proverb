@@ -11,9 +11,11 @@ r[env.fresh]
 bytes at `a`, aligned to `al`, that no Corp keeps: its bytes are
 uninitialized and it has no ghost record. `a` is the block's first byte.
 `from` is the allocator it goes back to. It is sealed, linear and `Fungible`. Every live block is
-tagged by exactly one Corp or held by exactly one `Fresh`, whose size and
-alignment are the block's. A trusted declaration in any module may give a
-`Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
+tagged by exactly one Corp or held by exactly one `Fresh`. The block is at
+least as large and as strictly aligned as the `Fresh` says; a backend may
+round it up, as it does the storage of `MemBlock<10, 16>`, and nothing
+reaches the bytes past the `n` that the `Fresh` holds. A trusted
+declaration in any module may give a `Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
 by value, and its type must then name the origin with a declared constant. No
 trusted declaration takes a `&mut Fresh`.
 
@@ -24,8 +26,8 @@ gives a pointer to the bytes, a new location `a` that is the pointer's, a
 `Fresh<a, N, ALIGN, INLINE>`, and the proof that `a` is aligned to `ALIGN`,
 that `N` is positive and that `ALIGN` is a power of two; leaving it takes a
 `Fresh` of that type. No trusted C declaration takes a `Fresh` whose origin
-is `INLINE`. A function whose frame is larger than a page writes to each page
-of it in order before its body runs, so a frame that does not fit reaches the
+is `INLINE`, nor one whose origin is a constant defined as `INLINE`. A
+function whose frame is larger than a page writes to each page of it in order before its body runs, so a frame that does not fit reaches the
 guard page.
 
 r[corp.adopt]
