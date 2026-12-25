@@ -1,0 +1,13 @@
+{
+  "question": "May an import that ends the process take `Abort` by value?",
+  "spec": [
+    "trust.import.roots"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Abort;\n\nuse \"stdlib.h\" {\n    trusted \"C exit ends the process\"\n    fn exit(status: i32) needs(Abort);\n}\n\npub fn stop() needs(Abort) {\n    exit(0)\n}\n"
+  }
+}

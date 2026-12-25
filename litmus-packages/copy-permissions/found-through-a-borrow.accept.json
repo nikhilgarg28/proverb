@@ -1,0 +1,13 @@
+{
+  "question": "Does a call that takes `Abort` by value find one that its caller only borrows?",
+  "spec": [
+    "fn.contract.find.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nfn small(x: u32) needs(Abort) {\n    assert(x < 9);\n}\n\nfn shared(x: u32) needs(&Abort) {\n    small(x)\n}\n\nfn exclusive(x: u32) needs(&mut Abort) {\n    shared(x);\n    small(x)\n}\n\nfn main() -> u32 needs(mut a: Abort) {\n    exclusive(3);\n    0\n}\n"
+  }
+}

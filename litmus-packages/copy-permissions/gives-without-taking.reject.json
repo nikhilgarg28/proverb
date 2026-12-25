@@ -1,0 +1,17 @@
+{
+  "question": "Can a function give an `Abort` when it was not given one?",
+  "spec": [
+    "perm.root.copy"
+  ],
+  "rfc": "0137",
+  "issue": "issues/copy-permissions.md",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "no local of type `Abort`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::perm::Abort;\n\nfn make() gives(Abort) {}\n\nfn main() -> u32 {\n    0\n}\n"
+  }
+}
