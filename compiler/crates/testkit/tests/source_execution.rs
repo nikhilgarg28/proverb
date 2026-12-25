@@ -20,6 +20,13 @@ fn a_known_run_time_number_is_read_into_the_facts() {
 }
 
 #[test]
+fn a_matches_fact_is_read_at_a_value_that_is_known() {
+    assert_source_returns_42(include_str!(
+        "source-runs/opened-facts-at-known-values.prvb"
+    ));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
@@ -732,6 +739,11 @@ fn an_assert_form_stops_the_program_unless_its_condition_holds() {
 
 /// The contract of a generic function speaks of the value that its caller's
 /// facts speak of, at each type (`logic.hole.fact`).
+#[test]
+fn a_fact_on_a_written_field_is_about_the_value_written() {
+    assert_source_returns_42(include_str!("source-runs/fact-on-a-written-field.prvb"));
+}
+
 #[test]
 fn a_generic_contract_is_about_the_callers_value() {
     assert_source_returns_42(include_str!("source-runs/generic-contract-at-a-type.prvb"));
