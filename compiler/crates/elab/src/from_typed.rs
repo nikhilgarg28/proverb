@@ -14760,14 +14760,17 @@ impl<'a> Body<'a> {
             if !self.tys.value_entry(*ty) {
                 continue;
             }
-            // With none free, take one that is only borrowed: the checker
-            // says what holds it.
+            // With none free, a borrow takes one that is held: the checker
+            // says what holds it. What an accessor's call took is no value
+            // to move, so there a move has none in scope.
             let found = match self.find_value(node, q, written[slot], &used)? {
                 None => {
-                    let places = std::mem::take(&mut used.places);
-                    let found = self.find_value(node, q, written[slot], &used)?;
-                    used.places = places;
-                    found
+                    let from = if *m == t::Mode::Val { 0 } else { held };
+                    let any = Reserved {
+                        entries: used.entries[from..].to_vec(),
+                        places: vec![],
+                    };
+                    self.find_value(node, q, written[slot], &any)?
                 }
                 found => found,
             };
