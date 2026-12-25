@@ -26,7 +26,7 @@ pub(super) fn shard(inst: &Instance) -> u8 {
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
         && matches!(inst.key, InstanceKey::Function { .. })
-        && policy.compile(cx, &inst.name) == Compile::Shared;
+        && policy.compile(cx, inst) == Compile::Shared;
     let mut item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
         e

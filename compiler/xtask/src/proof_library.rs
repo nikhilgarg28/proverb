@@ -87,7 +87,7 @@ fn written(declarations: &Declarations<'_>) -> Result<(Vec<u8>, Value), String> 
     for (name, proof) in [("wrong.True", "True.intro"), ("wrong.last", last)] {
         wrong.push(definition(&Definition {
             name: name.into(),
-            r#type: constant("False"),
+            r#type: constant("False").into(),
             value: constant(proof).into(),
             opaque_body: true,
         })?);
