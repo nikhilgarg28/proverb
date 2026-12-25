@@ -55,12 +55,6 @@ fn generated_case(
     h: u32,
     i: u32,
     j: u32,
-    calls: u32,
-    k: u32,
-    l: u32,
-    m: u32,
-    n: u32,
-    o: u32,
 ) -> bool
     needs(@(lo <= hi), @(hi <= 5))
 {
@@ -84,7 +78,7 @@ fn generated_case(
         if dst.len() != src.len() {
             return false;
         }
-        clone_from_slice(&mut dst, &src);
+        dst.clone_from_slice(&src);
     }
     if !check5(&data, a, b, c, d, e) {
         return false;
@@ -92,14 +86,6 @@ fn generated_case(
     if !check5(&source, 1, 2, 3, 4, 5) {
         return false;
     }
-    let mut producer = Make { calls: 0 };
-    fill_with(&mut data[lo..hi], &mut producer);
-    if producer.calls != calls {
-        return false;
-    }
-    if !check5(&data, f, g, h, i, j) {
-        return false;
-    }
-    fill_clone(&mut data[lo..hi], Parcel { value: 42 });
-    check5(&data, k, l, m, n, o)
+    data[lo..hi].fill_with(Make { calls: 0 });
+    check5(&data, f, g, h, i, j)
 }

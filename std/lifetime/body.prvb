@@ -1,259 +1,19 @@
-// Lifetimes (chapter 10 of the specification).
-//
-use std::marker::{Copy, Logical, Phantom};
-use std::logical::{False, Model, ModelOf, Snap, sym};
-use std::mem::Ptr;
-use std::perm::{Asset, Charter, Fungible, Share};
+use std::logical::{List, project, project_length, snapshots, project_read, project_view};
 use std::proof::Goal;
 
-// The key's representation is private. Freshness belongs to the rule New.
-#[attr(Lang { item: "lifetime" })]
-#[derive(Logical, Copy)]
-pub struct Lifetime {
-    asset: Asset<State>,
-}
-
-// A shared reference: its address, and the referent's model when it was
-// made (`life.shared-model`), a logical field that holds nothing.
-#[attr(Lang { item: "ref" })]
-#[derive(Copy)]
-pub struct Ref<k: Lifetime, T: ?Discard> {
-    pointer: Ptr<T>,
-    captured: ModelOf<T>,
-}
-
-// The model of a shared reference is the captured model of its referent.
-impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
-    type M = ModelOf<T>;
-
-    logic fn model(s: Snap<Self>) -> ModelOf<T> {
-        s.captured
-    }
-}
-
-// An exclusive reference: its address, and the referent's model when it
-// was made, a logical field that holds nothing. Writes through it do not
-// change that model.
-#[attr(Lang { item: "ref_mut" })]
-pub struct RefMut<k: Lifetime, T: ?Discard> {
-    pointer: Ptr<T>,
-    captured: ModelOf<T>,
-}
-
-// The model of an exclusive reference is its referent's model when it was
-// made.
-impl<k: Lifetime, T: ?Discard> Model for RefMut<k, T> {
-    type M = ModelOf<T>;
-
-    logic fn model(s: Snap<Self>) -> ModelOf<T> {
-        s.captured
-    }
-}
-
-// A sealed view of the exclusive Share stake for this lifetime: a
-// zero-sized value only this module makes (`perm.struct`), not dropped
-// but given back when the lifetime ends.
-#[attr(Lang { item: "alive" })]
-#[derive(Phantom, !Discard)]
-pub struct Alive<k: Lifetime> {
-    _seal: (),
-}
-
-// Its snapshot says nothing its type does not (`perm.fungible`).
 impl<k: Lifetime> Fungible for Alive<k> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
 
-trusted "Read copies the referent while its lifetime is alive"
-fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T) needs(&Alive<k>) gives(@(value === r));
-
 impl<k: Lifetime, T: Copy> Ref<k, T> {
-    pub fn get(self) -> (value: T) needs(&Alive<k>) gives(@(value === self)) {
+    fn get(self) -> (value: T) needs(&Alive<k>) gives(@(value === self)) {
         read(self)
     }
 }
 
-impl<k: Lifetime, T: ?Discard> Ref<k, T> {
-    #[attr(Lang { item: "ref.deref" })]
-    pub trusted "Read gives a shared place while the lifetime is alive"
-    fn deref(self) -> (place: &T) needs(&Alive<k>) gives(@(place === self));
-}
-
-// Compiler-selected runtime bindings for the held lending rules.
-trusted "Lend held borrows the place and supplies a fresh lifetime"
-fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
-
-trusted "End consumes the capability before the place is released"
-fn end_shared<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
-
-impl<k: Lifetime, T: ?Discard> RefMut<k, T> {
-    #[attr(Lang { item: "ref_mut.deref_mut" })]
-    pub trusted "Open gives an exclusive place while the lifetime is alive"
-    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>);
-
-    #[attr(Lang { item: "ref_mut.freeze" })]
-    pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
-    fn freeze(self) -> Ref<k, T>;
-}
-
-// The exclusive entry and exit borrow the same held place.
-trusted "Lend held supplies an exclusive reference and a fresh lifetime"
-fn begin_mutable<T: ?Discard>(place: &mut T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
-
-trusted "End consumes the capability before the exclusive place is restored"
-fn end_mutable<k: Lifetime, T: ?Discard>(place: &mut T) needs(alive: Alive<k>) gives(@Dead(k));
-
-// Only the permission step End introduces this proposition.
-pub prop Dead(k: Lifetime);
-
-// A scope, entered and exited only by `using` (`ops.using`, `ops.using.only`).
-// A tuple of two or more scopes is a scope too, by the compiler's own
-// implementation (`gen.scope.tuple`).
-#[attr(Lang { item: "scope" })]
-pub trait Scope {
-    // Names one entry.
-    type Key: Logical;
-
-    // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>;
-
-    // The permission held while inside (`ops.using.deed`).
-    type Held<k: Self::Key>: ?Discard + Fungible;
-
-    // What entering the scope `s` says of what is inside, `x`.
-    logic fn entered<k: Self::Key>(
-        s: ModelOf<Self>,
-        x: ModelOf<
-            Self::Inside<
-                {
-                    k
-                },
-            >,
-        >,
-    ) -> Prop;
-
-    fn enter(&self) -> (
-        k: Self::Key,
-        x: Self::Inside<
-            {
-                k
-            },
-        >,
-    )
-        gives(
-            Self::Held<
-                {
-                    k
-                },
-            >,
-            @(
-                Self::entered<
-                    {
-                        k
-                    },
-                >(self, x)
-            ),
-        );
-
-    fn exit<k: Self::Key>(&self)
-        needs(
-            Self::Held<
-                {
-                    k
-                },
-            >,
-        );
-}
-
-// A scope that needs its place exclusively: `using` holds the place by
-// `&mut`, so it is entered at most once at a time and nothing else reaches
-// the place until the exit (`ops.using.exclusive`).
-#[attr(Lang { item: "scope_mut" })]
-pub trait ScopeMut {
-    // Names one entry.
-    type Key: Logical;
-
-    // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>;
-
-    // The permission held while inside (`ops.using.deed`).
-    type Held<k: Self::Key>: ?Discard + Fungible;
-
-    // What entering the scope `s` says of what is inside, `x`.
-    logic fn entered<k: Self::Key>(
-        s: ModelOf<Self>,
-        x: ModelOf<
-            Self::Inside<
-                {
-                    k
-                },
-            >,
-        >,
-    ) -> Prop;
-
-    fn enter(&mut self) -> (
-        k: Self::Key,
-        x: Self::Inside<
-            {
-                k
-            },
-        >,
-    )
-        gives(
-            Self::Held<
-                {
-                    k
-                },
-            >,
-            @(
-                Self::entered<
-                    {
-                        k
-                    },
-                >(self, x)
-            ),
-        );
-
-    fn exit<k: Self::Key>(&mut self)
-        needs(
-            Self::Held<
-                {
-                    k
-                },
-            >,
-        );
-}
-
-// A place seen as something to lend shared (`life.lend`): the same place,
-// at the same address, as the value it wraps.
-pub struct Lending<T: ?Discard> {
-    value: T,
-}
-
-// A place seen as something to lend exclusively (`life.lend`).
-pub struct LendingMut<T: ?Discard> {
-    value: T,
-}
-
-// Lending a held place for a fresh lifetime: the rule Lend held.
 impl<T: ?Discard> Scope for Lending<T> {
-    type Key = Lifetime;
-
-    type Inside<k: Lifetime> = Ref<k, T>;
-
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference reads the lent place
-    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
-        x === s.value
-    }
-
-    // the trait's contract with `entered` unfolded, which a caller at
-    // this type sees
     fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_shared(&self.value)
     }
@@ -264,17 +24,6 @@ impl<T: ?Discard> Scope for Lending<T> {
 }
 
 impl<T: ?Discard> ScopeMut for LendingMut<T> {
-    type Key = Lifetime;
-
-    type Inside<k: Lifetime> = RefMut<k, T>;
-
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference began with the lent place's model
-    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
-        x === s.value
-    }
-
     fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
         begin_mutable(&mut self.value)
     }
@@ -282,39 +31,6 @@ impl<T: ?Discard> ScopeMut for LendingMut<T> {
     fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>) {
         end_mutable<k, T>(&mut self.value);
     }
-}
-
-// Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
-pub trait Lend {
-    fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
-}
-
-derive impl<T: ?Discard> Lend for T {
-    trusted "Lend views the held place as a Lending of itself, at the same address"
-    fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
-}
-
-// Every type lends exclusively, one way (a derived trait).
-pub trait LendMut {
-    fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
-}
-
-derive impl<T: ?Discard> LendMut for T {
-    trusted "Lend views the held place as a LendingMut of itself, at the same address"
-    fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
-}
-
-// Remaining declarations: Lent and the remaining rules of life.rules.
-
-// The charter used to track a lifetime.
-// Empty is the identity. A live stake is exclusive. Ended
-// stakes can coexist, and incompatible combinations yield Conflict.
-#[derive(Logical, Copy)]
-enum State {
-    Empty,
-    Live,
-    Ended,
-    Conflict,
 }
 
 impl State {
@@ -745,33 +461,6 @@ impl State {
 }
 
 impl Charter for State {
-    logic fn join(a: Self, b: Self) -> Self {
-        match a {
-            State::Empty => b,
-            State::Live => match b {
-                State::Empty => State::Live,
-                _ => State::Conflict,
-            },
-            State::Ended => match b {
-                State::Empty => State::Ended,
-                State::Ended => State::Ended,
-                _ => State::Conflict,
-            },
-            State::Conflict => State::Conflict,
-        }
-    }
-
-    logic fn valid(a: Self) -> Prop {
-        match a {
-            State::Conflict => False,
-            _ => (0 === 0),
-        }
-    }
-
-    logic fn empty() -> Self {
-        State::Empty
-    }
-
     logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
         State::cases(
             a,
@@ -861,36 +550,9 @@ fn end_live<asset: Asset<State>, s: State>(
     (State::Ended, ended)
 }
 
-#[attr(Erase)]
-trusted "End certifies death at the lifetime's issued resource location"
-fn certify_death<asset: Asset<State>, e: State>(
-    key: Lifetime,
-    at: @(key.asset === asset),
-    ended: Share<State, asset, e>,
-    is_ended: @(e === State::Ended),
-) -> @Dead(key);
-
-use std::slice::split_first_mut;
-use std::option::Option;
-
-use std::logical::{
-    List,
-    project,
-    trans,
-    length,
-    project_length,
-    snapshots,
-    read_at,
-    project_read,
-    take_list,
-    drop_list,
-    project_view,
-    subst,
-};
-
 // The captured model is the same list as the projection of the
 // opened slice's snapshots. Transport the bound and the read together.
-pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
+fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: usize) -> (
     out: Option<Ref<k, T>>,
 )
     needs(&Alive<k>)
@@ -928,59 +590,6 @@ pub fn project_index<k: Lifetime, T: ?Discard + Model>(parent: Ref<k, [T]>, i: u
     }
 }
 
-use std::result::Result;
-
-// A selector names one part of a whole. `ok` says when the whole has that
-// part, and `check` decides it at run time. `shows` relates the part to
-// the whole. `get` promises no more than that: it may return a static,
-// which outlives every lifetime.
-pub trait Part<T: ?Discard> {
-    type Out: ?Discard;
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<T>) -> Prop;
-
-    logic fn shows(s: ModelOf<Self>, w: ModelOf<T>, v: ModelOf<Self::Out>) -> Prop;
-
-    fn check(self, whole: &T) -> (b: bool)
-        gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole)));
-
-    fn get(self, whole: &T) -> (r: &Self::Out)
-        needs(@(Self::ok(self, whole)))
-        gives(@(Self::shows(self, whole, r)));
-}
-
-// A part that can also be had exclusively. It is part of the whole: the
-// only place `get_mut` is given by `&mut` is `whole`.
-pub trait PartMut<T: ?Discard>: Part<T> {
-    fn get_mut(self, whole: &mut T) -> &mut <Self as Part<T>>::Out
-        needs(@(<Self as Part<T>>::ok(self, whole)));
-}
-
-// A selector for two parts that do not overlap.
-pub trait Split<T: ?Discard> {
-    type Left: ?Discard;
-
-    type Right: ?Discard;
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<T>) -> Prop;
-
-    fn check(self, whole: &T) -> (b: bool) gives(@(b === true ==> Self::ok(self, whole)));
-
-    fn split(self, whole: &mut T) -> (a: &mut Self::Left, b: &mut Self::Right)
-        needs(@(Self::ok(self, whole)));
-}
-
-// Selectors for slices. A selector's `ok` and `shows` are statements about
-// the model of the whole, `w`, while a body compares against the length of
-// the place, which is the length of its list of snapshots, `xs`.
-// `project_length` says the two lengths are equal.
-
-// The element at an index.
-#[derive(Copy)]
-pub struct At {
-    pub index: usize,
-}
-
 impl At {
     logic fn ok_is<T: ?Discard>(s: ModelOf<At>, w: ModelOf<[T]>) -> @(
         <At as Part<[T]>>::ok(s, w) === (s.index < length(w))
@@ -997,16 +606,6 @@ impl At {
 }
 
 impl<T: ?Discard> Part<[T]> for At {
-    type Out = T;
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<[T]>) -> Prop {
-        s.index < length(w)
-    }
-
-    logic fn shows(s: ModelOf<Self>, w: ModelOf<[T]>, v: ModelOf<T>) -> Prop {
-        forall |a: @(s.index < length(w))| v === read_at(w, s.index, a)
-    }
-
     fn check(self, whole: &[T]) -> (b: bool)
         gives(
             @(b === true ==> <Self as Part<[T]>>::ok(self, whole)),
@@ -1067,13 +666,6 @@ impl<T: ?Discard> PartMut<[T]> for At {
     }
 }
 
-// The elements from `start` up to `end`.
-#[derive(Copy)]
-pub struct Span {
-    pub start: usize,
-    pub end: usize,
-}
-
 impl Span {
     logic fn ok_is<T: ?Discard>(s: ModelOf<Span>, w: ModelOf<[T]>) -> @(
         <Span as Part<[T]>>::ok(s, w) === (s.start <= s.end && s.end <= length(w))
@@ -1090,16 +682,6 @@ impl Span {
 }
 
 impl<T: ?Discard> Part<[T]> for Span {
-    type Out = [T];
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<[T]>) -> Prop {
-        s.start <= s.end && s.end <= length(w)
-    }
-
-    logic fn shows(s: ModelOf<Self>, w: ModelOf<[T]>, v: ModelOf<[T]>) -> Prop {
-        drop_list<ModelOf<T>>(s.start, take_list<ModelOf<T>>(s.end, w)) === v
-    }
-
     fn check(self, whole: &[T]) -> (b: bool)
         gives(
             @(b === true ==> <Self as Part<[T]>>::ok(self, whole)),
@@ -1174,10 +756,6 @@ impl<T: ?Discard> Part<[T]> for Span {
     }
 }
 
-// The first element, and the rest.
-#[derive(Copy)]
-pub struct Uncons {}
-
 impl Uncons {
     logic fn ok_is<T: ?Discard>(s: ModelOf<Uncons>, w: ModelOf<[T]>) -> @(
         <Uncons as Split<[T]>>::ok(s, w) === (0 < length(w))
@@ -1187,14 +765,6 @@ impl Uncons {
 }
 
 impl<T: ?Discard> Split<[T]> for Uncons {
-    type Left = T;
-
-    type Right = [T];
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<[T]>) -> Prop {
-        0 < length(w)
-    }
-
     fn check(self, whole: &[T]) -> (b: bool)
         gives(@(b === true ==> <Self as Split<[T]>>::ok(self, whole)))
     {
@@ -1219,14 +789,8 @@ impl<T: ?Discard> Split<[T]> for Uncons {
         let size = project_length(xs, |v: Snap<T>| <T as Model>::model(v));
         let c: @(0 < length(w)) = subst(Uncons::ok_is<T>(model!(self), w), |p: Prop| p, h);
         let b: @(0 < whole.len()) = subst(size, |n: Nat| 0 < n, c);
-        split_first_mut(&mut whole)
+        whole.split_first_mut()
     }
-}
-
-// The elements before `mid`, and the elements from it.
-#[derive(Copy)]
-pub struct Cut {
-    pub mid: usize,
 }
 
 impl Cut {
@@ -1238,14 +802,6 @@ impl Cut {
 }
 
 impl<T: ?Discard> Split<[T]> for Cut {
-    type Left = [T];
-
-    type Right = [T];
-
-    logic fn ok(s: ModelOf<Self>, w: ModelOf<[T]>) -> Prop {
-        s.mid <= length(w)
-    }
-
     fn check(self, whole: &[T]) -> (b: bool)
         gives(@(b === true ==> <Self as Split<[T]>>::ok(self, whole)))
     {
@@ -1272,51 +828,12 @@ impl<T: ?Discard> Split<[T]> for Cut {
         let mid = self.mid;
         let c: @(mid <= length(w)) = subst(Cut::ok_is<T>(model!(self), w), |p: Prop| p, h);
         let b: @(mid <= whole.len()) = subst(size, |n: Nat| model!(mid) <= n, c);
-        split_at_mut(&mut whole, mid)
-    }
-}
-
-// The lifetime rules Project and Split (`life.rules`). Each body is checked
-// like any other, and the core checks that what the selector returns
-// outlives the call. What is trusted is the last step, building the
-// reference: that the part is valid for as long as the whole is, `k`,
-// though the body saw it only within a shorter loan. These three are the
-// only functions the compiler lets build a `Ref` or a `RefMut`.
-
-#[attr(Lang { item: "lifetime.project_ref" })]
-pub trusted "Project: a part of a shared place is valid while the whole is"
-fn project_ref<k: Lifetime, T: ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, part: P) -> (
-    out: Ref<k, <P as Part<T>>::Out>,
-)
-    needs(&Alive<k>, @(<P as Part<T>>::ok(part, whole)))
-    gives(@(<P as Part<T>>::shows(part, whole, out)))
-{
-    let given: @(<P as Part<T>>::ok(part, whole)) = _;
-    let s = &whole.deref();
-    let link: @(s === whole) = _;
-    let here: @(<P as Part<T>>::ok(part, s)) =
-        subst(sym(link), |z: ModelOf<T>| <P as Part<T>>::ok(part, z), given);
-    let x = &part.get(&s);
-    let shown: @(<P as Part<T>>::shows(part, s, x)) = _;
-    let known: @(<P as Part<T>>::shows(part, whole, x)) =
-        subst(link, |z: ModelOf<T>| <P as Part<T>>::shows(part, z, x), shown);
-    let view = &x.lend();
-    let lent: @(view.value === x) = _;
-    using view as r {
-        let entered: @(r === view.value) = _;
-        let same: @(x === r) = sym(trans(entered, lent));
-        let found: @(<P as Part<T>>::shows(part, whole, r)) =
-            subst(
-                same,
-                |v: ModelOf<<P as Part<T>>::Out>| <P as Part<T>>::shows(part, whole, v),
-                known,
-            );
-        return Ref { pointer: r.pointer, captured: r.captured } # (found)
+        whole.split_at_mut(mid)
     }
 }
 
 // The part, if it exists. An ordinary function: it checks, then projects.
-pub fn find_ref<k: Lifetime, T: ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, part: P) -> (
+fn find_ref<k: Lifetime, T: ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, part: P) -> (
     out: Option<Ref<k, <P as Part<T>>::Out>>,
 )
     needs(&Alive<k>)
@@ -1345,55 +862,8 @@ pub fn find_ref<k: Lifetime, T: ?Discard, P: Part<T> + Copy>(whole: Ref<k, T>, p
     None # (h)
 }
 
-#[attr(Lang { item: "lifetime.project_mut" })]
-pub trusted "Project: a part of an exclusive place is valid while the whole is"
-fn project_mut<k: Lifetime, T: ?Discard, P: PartMut<T> + Copy>(
-    mut whole: RefMut<k, T>,
-    part: P,
-) -> Result<RefMut<k, <P as Part<T>>::Out>, RefMut<k, T>>
-    needs(&Alive<k>)
-{
-    {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let x = &mut part.get_mut(&mut s);
-            using x.lend_mut() as r {
-                return Ok(RefMut { pointer: r.pointer, captured: r.captured })
-            }
-        }
-    }
-    Err(whole)
-}
-
-#[attr(Lang { item: "lifetime.split_mut" })]
-pub trusted "Split: disjoint parts of an exclusive place are valid while the whole is"
-fn split_mut<k: Lifetime, T: ?Discard, P: Split<T> + Copy>(
-    mut whole: RefMut<k, T>,
-    part: P,
-) -> Result<(RefMut<k, <P as Split<T>>::Left>, RefMut<k, <P as Split<T>>::Right>), RefMut<k, T>>
-    needs(&Alive<k>)
-{
-    {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let (x, y) = &mut part.split(&mut s);
-            using x.lend_mut() as a {
-                using y.lend_mut() as b {
-                    return Ok(
-                        (
-                            RefMut { pointer: a.pointer, captured: a.captured },
-                            RefMut { pointer: b.pointer, captured: b.captured },
-                        ),
-                    )
-                }
-            }
-        }
-    }
-    Err(whole)
-}
-
 // The first element and the rest, or the empty slice back.
-pub fn split_first_or_empty_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Result<
+fn split_first_or_empty_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Result<
     (RefMut<k, T>, RefMut<k, [T]>),
     RefMut<k, [T]>,
 >
@@ -1402,7 +872,7 @@ pub fn split_first_or_empty_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut
     split_mut(parent, Uncons {})
 }
 
-pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
+fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>) -> Option<
     (RefMut<k, T>, RefMut<k, [T]>),
 >
     needs(&Alive<k>)
@@ -1414,7 +884,7 @@ pub fn split_first_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>)
 }
 
 // A projected range keeps the data address and length together.
-pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
+fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize, end: usize) -> (
     out: Option<Ref<k, [T]>>,
 )
     needs(&Alive<k>, @(start <= end))
@@ -1459,9 +929,7 @@ pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize
     }
 }
 
-use std::slice::split_at_mut;
-
-pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
+fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
     (RefMut<k, [T]>, RefMut<k, [T]>),
 >
     needs(&Alive<k>)

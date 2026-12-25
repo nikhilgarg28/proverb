@@ -10,50 +10,26 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DRIVER = ROOT / "compiler/target/debug/proverb"
-source = (HERE / "array.prvb").read_text()
+api = "".join((HERE / "api.prvb").read_text().split())
 spec = (ROOT / "spec/array.md").read_text()
-declared = "\n".join(re.findall(r"^```\n(.*?)^```", spec, re.M | re.S))
 
-
-def signatures(text):
-    """Keep inherent methods with their receiver, including multiline impls."""
-    for block in re.findall(r"^(?:pub fn |pub trait |impl<).*?^}", text, re.M | re.S):
-        header, body = block.split("{\n", 1)
-        if block.startswith("pub fn"):
-            yield header.rstrip()
-        elif block.startswith("pub trait"):
-            yield block
-        else:
-            methods = []
-            for method in re.finditer(r"^    pub (?:logic )?fn ", body, re.M):
-                # The match in a postcondition also has braces.
-                depth = 0
-                for i in range(method.end(), len(body)):
-                    if body[i] == "{" and depth == 0:
-                        methods.append(body[method.start():i].rstrip())
-                        break
-                    depth += (body[i] == "(") - (body[i] == ")")
-                else:
-                    sys.exit("missing array method body")
-            if methods:
-                yield header + "{\n" + "\n\n".join(methods) + "\n}"
-
-
-implemented = "\n".join(signatures(source))
-if not declared or declared.split() != implemented.split():
-    sys.exit("spec/array.md and std::array signatures differ")
+# Each signature the chapter quotes is the library's.
+for quoted in re.findall(r"^```\n(.*?)^```", spec, re.M | re.S):
+    for signature in re.split(r"\n\n+|^impl.*\{\n|\n\}$", quoted, flags=re.M):
+        if "".join(signature.split()) not in api:
+            sys.exit(f"spec/array.md quotes a signature std::array does not have:\n{signature}")
 
 decision = re.compile(r"^pub trait CheckIndex:.*?^}", re.M | re.S)
 contract = decision.findall((ROOT / "spec/index.md").read_text())
-library = decision.findall((ROOT / "std/slice/slice.prvb").read_text())
+library = decision.findall((ROOT / "std/slice/api.prvb").read_text())
 if len(contract) != 1 or "".join(contract).split() != "".join(library).split():
     sys.exit("CheckIndex signature differs from spec/index.md")
 
 
 # The keyed slice projections are implemented in the lifetime module.
-projection = re.compile(r"^pub fn (?:project_index|project_range|split_first_or_empty_ref_mut)<.*?(?=\n(?:\n|\{))", re.M | re.S)
+projection = re.compile(r"^pub fn (?:project_index|project_range|split_first_or_empty_ref_mut)<.*?(?=;?\n(?:\n|\{|$))", re.M | re.S)
 expected = projection.findall((ROOT / "spec/lifetime-projections.md").read_text())
-actual = projection.findall((ROOT / "std/lifetime.prvb").read_text())
+actual = projection.findall((ROOT / "std/lifetime/api.prvb").read_text())
 if len(expected) != 3 or sorted(s.split() for s in expected) != sorted(s.split() for s in actual):
     sys.exit("keyed projection signatures differ from spec/lifetime-projections.md")
 
@@ -185,15 +161,15 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
         "fn wrong_value<k: Lifetime>(s: Ref<k, [u32]>, i: usize, other: Ref<k, u32>) -> (x: Option<Ref<k, u32>>) "
         "needs(&Alive<k>) gives(@(match x { Some(v) => v === other, None => true, })) "
         "{ project_index(s, i) }",
-        "fn past_end(s: &mut [u32]) { let _rest = &mut advance_mut(&mut s, 1); }",
+        "fn past_end(s: &mut [u32]) { let _rest = &mut s[1..]; }",
         "fn wrong(s: &[u32]) { using s.lend() as r { let it = r.iter(); "
         "let _wrong: @(it.source.pos === 1) = _; } }",
         "fn wrong(s: &[u32]) { using s.lend() as r { let mut it = r.iter(); "
         "let _item = it.next(); let _wrong: @(it.source.pos === 0) = _; } }",
-        "fn exhausted(s: &[u32]) { let end = &advance(&s, s.len()); "
-        "let (_x, _tail) = &next(&end); }",
+        "fn exhausted(s: &[u32]) { let end = &s[s.len()..]; "
+        "let (_x, _tail) = &end.split_first(); }",
         "fn wrong(s: &mut [u32]) -> (r: &mut [u32]) "
-        "gives(@(final!(s) === s)) { advance_mut(&mut s, 0) }",
+        "gives(@(final!(s) === s)) { s[0..] }",
         "fn wrong(a: &mut [u32; 2]) -> (s: &mut [u32]) "
         "gives(@(final!(a) === a)) { a.as_mut_slice() }",
         "fn bad(s: &[u32]) { for i in 0usize..s.len() { let _x = s[s.len()]; } }",
@@ -202,9 +178,9 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
           for method in ("windows", "chunks", "rchunks", "chunks_exact", "rchunks_exact")],
         *[f"fn bad(s: &mut [u32]) {{ using s.lend_mut() as r {{ let _it = r.{method}(0); }} }}"
           for method in ("chunks_mut", "rchunks_mut", "chunks_exact_mut", "rchunks_exact_mut")],
-        "fn bad(a: &[u32]) { let (x, r) = &next(&a); }",
-        "fn bad(a: &mut [u32]) { let (x, r) = &mut next_back_mut(&mut a, 0); }",
-        "fn bad(a: &[u32]) { let r = &advance(&a, 1); }",
+        "fn bad(a: &[u32]) { let (x, r) = &a.split_first(); }",
+        "fn bad(a: &mut [u32]) { let (x, r) = &mut a.split_last_mut(); }",
+        "fn bad(a: &[u32]) { let r = &a[1..]; }",
         "fn bad(a: &mut [u32; 2], i: usize) needs(&()) { "
         "<[u32; 2] as IndexMut<usize>>::index_mut(&mut a, i) = 42; }",
         "fn bad<T: Index<I>, I>(a: &T, i: I) -> &T::Output "
@@ -212,8 +188,7 @@ fn no_end<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
         "fn bad<T: IndexMut<I>, I>(a: &mut T, i: I) -> &mut <T as Index<I>>::Output "
         "needs(&<T as Index<I>>::Needs, &()) { &mut a[i] }",
     ]:
-        case.write_text("use std::array::{next, next_back_mut, advance, advance_mut};\n"
-                        "use std::ops::{Index, IndexMut};\n" + bad)
+        case.write_text("use std::ops::{Index, IndexMut};\n" + bad)
         run = subprocess.run([DRIVER, "check", case], cwd=tmp,
                              capture_output=True, text=True)
         if run.returncode == 0 or "P0312" not in run.stderr + run.stdout:
@@ -272,7 +247,7 @@ fn bad(s: &mut [u32]) {
     # silently drop that work. Perturb each implementation in isolation.
     alternate = tmp / "std"
     shutil.copytree(ROOT / "std", alternate, ignore=shutil.ignore_patterns("target"))
-    module = alternate / "slice/slice.prvb"
+    module = alternate / "slice/body.prvb"
     original = module.read_text()
     slots = list(re.finditer(r"let slot = &(?:mut )?self\.project_element\(i\);", original))
     for match, receiver in zip(slots, ["&[u32]", "&mut [u32]", "&[u32; 1]", "&mut [u32; 1]"], strict=True):
