@@ -32,3 +32,7 @@ What it leaves for later, in this order:
 - 2026-12-25: a first adversarial review found three serious problems: an unoptimized LLVM build used a
   wrong address for a field, the core's rule took a local of a register's type for a place in memory,
   and nothing was said of places that overlap. The build and the rules are fixed for all three.
+- 2026-12-25: a second review found nothing unsound and no wrong code. It found that the RFC claimed a
+  C build of an example that one refuses, which is corrected, and valid blocks that the compiler
+  refused: in a branch or a loop, with a variable that one way into a label writes, and with a part of
+  a variable of a generic type in a development build. Those are fixed in the build.

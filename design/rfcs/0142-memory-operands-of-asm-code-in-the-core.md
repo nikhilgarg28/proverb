@@ -128,5 +128,6 @@ that a value was there. Rust's `asm!` has no memory operands, and passes address
 [The issue](../../issues/asm-memory-core.md) asks only whether these rules are what the owner meant.
 
 The build is on the branch `claude/asm-operands`, which is not on main. The Lean model and the compiler's
-checker give the same verdict on the test programs that they share. `spill` and the examples of this RFC
-run from source with their proofs, in development, LLVM and C builds.
+checker give the same verdict on the test programs that they share. The examples of this RFC get their
+stated result, and those that are accepted run in Cranelift, LLVM and C builds, except
+`spill-every-register`, which a C build refuses for the reason given above.

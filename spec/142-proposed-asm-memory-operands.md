@@ -19,7 +19,7 @@ In asm code an argument of an instruction may have one of these three forms. A c
 has none, and neither has a `branch` or a `goto`. For each:
 
 - `p` is an owned local that is not one of the block's registers, or a part of one that is reached
-  through fields and through elements at constant indices. So no address is needed to say where it is:
+  through fields and through elements at indices written as numbers. So no address is needed to say where it is:
   the compiler knows its offset in the frame.
 - The type `T` of `p` is `Copy`, has a size, and is not the type of a register. A local of a
   register's type is that register (`core.asm.syntax`), also in a block that does not list it, and a
@@ -53,8 +53,8 @@ r[core.asm.mem.code]
 In `core.asm.code`, a runtime argument of an instruction may also be a place in memory as
 `core.asm.mem` says. These have no form in the core yet, and a program that uses one is refused:
 
-- a place behind a borrow or a permission, in a static, or at an index that is not constant, which
-  needs an address in registers (`asm.mem.right`);
+- a place behind a borrow or a permission, in a static, or at an index that is not written as a number,
+  a `const` parameter included, which needs an address in registers (`asm.mem.right`);
 - a place read or written as another type than its own (`transmute.value`);
 - a part of a variable or of stack data that is written while the whole has no value (`asm.stack`);
 - the parts of a register, and tables of labels.
@@ -67,4 +67,5 @@ operand is that place at its own address and size, both written out, and the add
 that the block uses. The instruction itself reads or writes it: no copy
 of the place is made in asm code. A backend that cannot name the frame of the function from inside a
 block may load every listed place before the first instruction, and store those that are written after
-the last.
+the last. One that has to hold a place's address in a register of its own may refuse a block that
+leaves it none.
