@@ -8,6 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
@@ -285,6 +286,7 @@ when it is out of date.
 | [RFC 0108 accepted: proofs see inside types that contain themselves, and every struct, enum and union gets a named type in the logic](rfc-0108-accepted.md) | 2026-12-25 02:35Z | `types.snapshot.recursive`, `types.snapshot.recursive.held`, `types.snapshot.recursive.proof`, `types.snapshot.size`, `core.check.snapshot.inductive`, `core.check.snapshot.ptr`, `core.decl.inductive`, `types.logical.model.structural`, `core.syntax.terms` | — |
 | [RFC 0109 (a `using` block may use up its permission, if it holds one again at every exit) accepted](rfc-0109-accepted.md) | 2026-12-23 10:28Z | `ops.using.deed`, `core.check.enter.pinned`, `core.check.enter.tuple`, `perm.tuple`, `core.ctx.content`, `core.check.hold.exit`, `core.check.release`, `core.sound.trusted`, `elab.hold` | — |
 | [RFC 0112 accepted: proofs compute the size and the alignment of every type without type parameters](rfc-0112-accepted.md) | 2026-12-24 00:20Z | `mach.value`, `mach.value.size` | — |
+| [RFC 0118 accepted: a Corp says which claim owns each stored value, and a value that may not be lost is stored only where nobody else owns a part of the place](rfc-0118-accepted.md) | 2026-12-25 06:57Z | `corp.trait`, `corp.owns` | — |
 | [RFC 0120 accepted: the language without `rewrite`; the build that removes it starts once std and the litmus files are converted](rfc-0120-accepted.md) | 2026-12-24 07:38Z | `logic.eq.replace`, `syntax.lex.rewrite`, `logic.eq`, `logic.eq.use`, `logic.transport`, `syntax.lex.names`, `syntax.stmt` | — |
 | [RFC 0121 accepted: asm code names registers as places and instructions as functions with contracts, and is proved like other code](rfc-0121-accepted.md) | 2026-12-25 00:13Z | `asm.code` and the rest of chapter 121; `cfg.helpers`, `cfg.placement` | — |
 | [RFC 0124 accepted: a program is rejected if it needs a generic function at a type nested more than 128 deep, and no package may raise the limit](rfc-0124-accepted.md) | 2026-12-24 20:24Z | `gen.recursion` | — |
