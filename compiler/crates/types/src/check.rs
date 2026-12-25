@@ -10906,8 +10906,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .get(&kind.method_key())
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
-        let candidates = methods.map_or(&[][..], |methods| methods);
-        let mut found = match self.methods_in_scope(candidates, at, receiver) {
+        let mut candidates = methods.cloned().unwrap_or_default();
+        if let Kind::Tuple(_) = kind {
+            let receiver = self.mk(kind);
+            let receiver = self.zonk(receiver);
+            let sigs = self.cx.sigs;
+            candidates.retain(|(id, owner)| {
+                owner.or(sigs.fns[id.0 as usize].owner).is_none_or(|owner| {
+                    let head = sigs.impls[owner.0 as usize].self_ty;
+                    crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
+                })
+            });
+        }
+        let mut found = match self.methods_in_scope(&candidates, at, receiver) {
             Ok(found) => found,
             // Only a dot call needs the trait in scope. `u8::truncate(x)`
             // reaches any trait that can be named here.

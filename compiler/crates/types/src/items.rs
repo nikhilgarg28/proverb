@@ -5100,8 +5100,8 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
                     | Kind::Float(_)
                     | Kind::Str
                     | Kind::Never
-            )
-            || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
+                    | Kind::Tuple(_)
+            );
         let sequence = imp.interface.is_none() && matches!(head, Kind::Array(..) | Kind::Slice(_));
         if primitive || sequence || matches!(head, Kind::Adt(..)) {
             let implementation = ImplId(i as u32);

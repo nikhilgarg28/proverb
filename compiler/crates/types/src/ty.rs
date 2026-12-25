@@ -311,12 +311,14 @@ impl Kind {
         }
     }
 
-    // Index sequence methods by constructor. The actual element and
-    // length are checked against the selected signature at the call.
+    // Index sequence and tuple methods by constructor. The actual element
+    // and length are checked against the selected signature at the call, and
+    // a tuple's elements against each implementation's receiver.
     pub(crate) fn method_key(self) -> Self {
         match self {
             Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
+            Self::Tuple(_) => Self::Tuple(List { start: 0, len: 0 }),
             _ => self,
         }
     }
