@@ -11489,7 +11489,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
             }
 
-            kind @ Kind::Std(s, _) => {
+            Kind::Std(s, _) => {
                 let shown = self.show(rty);
                 match self.find_primitive_method(rty, &shown, &name, name_tok, false) {
                     Method::Fn(fid, _) if self.cx.sigs.fns[fid.0 as usize].receiver.is_none() => {
