@@ -12,30 +12,37 @@ arrays and slices in registers. No program changes its meaning. A word is 8 byte
 
 ### V1. What is the largest value that travels in registers?
 
-- **(a) Four words (recommended).** Covers 256-bit numbers and digests, which gained most: 6.7 to
-  2.2 ns for a small call. Needs LLVM's `swiftcc` on x86-64.
-- (b) Three words. Covers slices in an `Option` and most other results, and works with the C
-  convention. Gains were 10 to 25% there.
+- **(a) Four words (recommended).** Covers 256-bit numbers and digests. A small call with two of them
+  went from 6.2 to 2.1 ns. Such values are rare: in this compiler's own checker, 96 calls return four
+  words through memory and 2,238 return three. Needs LLVM's `swiftcc` on x86-64.
+- (b) Three words. Covers a slice in an `Option` and most other results, and works with the C
+  convention. Gains there were 10 to 25%.
 - (c) Two words, as in Rust.
 
 ### V2. Do arguments travel this way too, or only results?
 
-- **(a) Both (recommended).** With results alone, each result is written to memory again for the next
-  call, and most of the gain is lost.
-- (b) Results only. Rust limits arguments because some functions vectorized less well. We saw no such
-  case, but tried only one function that vectorizes.
+- **(a) Both (recommended).** With results alone, a result that is the next call's argument is
+  written to memory again. A call with two 32-byte arguments then loses most of the gain.
+- (b) Results only. Rust limits arguments because some functions vectorized less well. We saw one such
+  case: adding two `[u32; 8]` with AVX2 got 6% slower with words. We did not measure results
+  alone for it.
 
-### V3. Do functions that `jump` use the same words?
+### V3. How are functions that `jump` called?
 
-- **(a) Yes (recommended).** RFC 0126 then uses `swifttailcc` in place of `tailcc`. LLVM refuses a
-  jump with a result of four words under `tailcc` on x86-64.
-- (b) No. Then a jump returns more than three words through memory, and a function that jumps needs
-  a second form of its signature.
+- **(a) Jumps use `swifttailcc` with the same words, and ordinary calls go to a small function in
+  front (recommended).** Adding a `jump` to a body then recompiles no caller. An ordinary call of such
+  a function costs one more call, unless LLVM inlines it.
+- (b) Every function uses `swifttailcc`. One convention and no second entry, but most calls in our
+  measurements took 0.1 to 0.2 ns longer than with `swiftcc`.
+- (c) As RFC 0126 has it, with `tailcc`. On x86-64 LLVM refuses a jump with a result of four words, so
+  such results go through memory in these functions.
 
-### V4. Do development builds change too?
+### V4. Do development builds with Cranelift change too?
+
+The LLVM backend changes in both its profiles.
 
 - **(a) Later, if measurements show that edit, compile and run gets faster in total (recommended).**
-- (b) Together with release builds, so that both have one convention from the start.
+- (b) Together with LLVM, so that all builds pass values alike from the start.
 - (c) Never.
 
 ## Log
