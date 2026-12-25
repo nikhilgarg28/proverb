@@ -1,0 +1,12 @@
+//~ question: May a law come from a supertrait of an associated type's bound that leads back to it?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Claim { logic fn holds() -> @(0 === 1); }
+trait Sub: Claim {}
+trait Family { type Out: Sub; }
+struct Unit {}
+struct Other {}
+impl Sub for Unit {}
+impl Family for Other { type Out = Unit; }
+logic fn take<F: Family>() -> @(0 === 1) { <F::Out as Claim>::holds() }
+impl Claim for Unit { logic fn holds() -> @(0 === 1) { take<Other>() } } //~ error[P0326]: `holds` depends on itself
