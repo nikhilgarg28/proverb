@@ -1,0 +1,91 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+#[plain]
+struct Wrap<T> { v: T }
+
+struct Padded { a: u8, b: u32, c: u8 }
+
+struct Link { v: u64, next: Ptr<Link> }
+
+struct Hold<const n: usize> { x: [u8; n] }
+
+struct Tag<const n: usize> {  }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Slot<T> { Empty, Full(T) }
+
+#[plain]
+enum Tagged<T> { Empty, Full(T) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+trait Has {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+impl<const n: usize> Has for Tag<n> {
+    witness := Bool.true;
+    type Out = [u8; n];
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(size_of)]
+fn size_of<T: ?Discard>() -> (result: val usize);
+
+fn equal(x: usize, y: usize; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (result: val bool) {
+    return (true)
+}
+
+fn main<const n: usize>(p: [u8; n]) -> (result: val bool) {
+    var a: usize;
+    a := size_of<Hold<5>>();
+    var b: usize;
+    b := size_of<Wrap<[u8; n]>>();
+    var r: bool;
+    r := equal(copy a, copy b; Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) %0);
+    return (copy r)
+}

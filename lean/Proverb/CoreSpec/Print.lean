@@ -121,19 +121,24 @@ def kty : KTy → String
 /-- A kernel term, as a term of the logic. -/
 def kterm (t : ProofKernel.Term) : String := term (embed t)
 
+/-- A const argument. -/
+def len : Len → String
+  | .lit n => toString n
+  | .param n => n
+
 def mode : CoreSpec.Mode → String
   | .val => ""
   | .shr => "&"
   | .mut => "&mut "
 
 partial def ty : CTy KTm KTy → String
+  | .const n => len n
   | .int w s z => (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool => "bool"
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
-  | .array t (.lit n) => "[" ++ ty t ++ "; " ++ toString n ++ "]"
-  | .array t (.word n _) | .array t (.param n) => "[" ++ ty t ++ "; " ++ n ++ "]"
+  | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
   | .tuple [t] .. => "(" ++ ty t ++ ",)"
@@ -179,6 +184,7 @@ partial def operand : Operand KTm KTy → String
   | .copy p => "copy " ++ place p
   | .move p => "move " ++ place p
   | .const c => const c
+  | .param n => n
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
 end
 
@@ -235,7 +241,7 @@ def rval : RVal KTm KTy → String
   | .tuple [o] .. => "(" ++ operand o ++ ",)"
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
-  | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
+  | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T
@@ -312,6 +318,7 @@ def bound (b : Kernel.Bound) : String :=
   else b.trait ++ "<" ++ commas (b.args.map ty ++ b.bindings.map fun (n, t) => n ++ " = " ++ ty t) ++ ">"
 
 def tyParam (p : Kernel.TyParam) : String :=
+  if p.const then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.copy then ["Copy"] else [])
     ++ p.bounds.map bound
   match bounds with
@@ -347,7 +354,11 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .drop => "drop"
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
-      | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut"
+      | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
+      | .ptrCast => "ptr_cast"
+      | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with
       | .countOnes => "count_ones" | .countZeros => "count_zeros" | .leadingZeros => "leading_zeros"
