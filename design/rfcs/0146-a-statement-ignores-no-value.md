@@ -1,6 +1,6 @@
 # RFC 0146: A statement may not ignore a value
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/ignored-values.md
 - **Supersedes:** none
 
@@ -110,4 +110,4 @@ error, and `let _ ←` or `discard` ignores it.
 
 ## Unresolved questions
 
-None known. An independent review of this text is still to be made.
+None. The owner accepted this RFC on 2026-12-25 22:19Z.

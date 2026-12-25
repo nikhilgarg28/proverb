@@ -4,7 +4,7 @@
 
 fn halve(n: u32) -> (r: u32) gives(@(n % 2 < 2)) { n / 2 }
 
-fn parity(n: u32, small: @(n % 2 < 2)) -> u32 { n % 2 }
+fn parity(n: u32, _small: @(n % 2 < 2)) -> u32 { n % 2 }
 
 fn low(n: u32) -> u32 {
     let _ = halve(n);

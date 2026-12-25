@@ -1,8 +1,8 @@
 # 146. Proposed: a statement may not ignore a value (RFC 0146)
 
 **This chapter is from
-[RFC 0146](../design/rfcs/0146-a-statement-ignores-no-value.md). It is a
-proposal, and nothing here binds yet.**
+[RFC 0146](../design/rfcs/0146-a-statement-ignores-no-value.md), accepted
+2026-12-25 and not yet built.**
 
 r[ops.statement.value]
 In running code, the type of the expression in a statement `e;` is `()`, `!`, a

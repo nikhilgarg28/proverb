@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### Ignored values (RFC 0146, accepted, not built)
+
+- A statement `e;` that gives anything but `()`, `!` or a proof is the error
+  `P0289`. `let _ = e;` ignores a value on purpose.
+
 ### What `needs` and `gives` are
 
 - Chapter 4 says that they are sugar for a longer parameter and result list, and

@@ -25,4 +25,5 @@ statement `e;` that gives anything but `()`, `!` or a proof is an error, and
 ### 2026-12-25, thread "Build machine model, Box and Vec"
 
 The owner asked why such a rule should cover only `Result` (21:43Z), and agreed to
-the general rule as a proposal (21:52Z).
+the general rule as a proposal (21:52Z). The owner accepted RFC 0146
+(22:19Z). What is left is the build.
