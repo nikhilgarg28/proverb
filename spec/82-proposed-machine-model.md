@@ -5,9 +5,7 @@
 [RFC 0107](../design/rfcs/0107-access-through-claims.md) adds `corp.claim`,
 `ptr.borrow` and `ptr.offset` and changes `heap.grant`, and
 [RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
-and adds `mach.value.size`, and
-[RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
-`corp.owns`.** Until they are
+and adds `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -118,8 +116,7 @@ implementation proves that its books accept the empty memory with the empty
 stake, that any stake they accept is valid in its charter, that a birth keeps
 them with the born stake (which names the block's size and alignment) added,
 that a retire keeps them with that stake removed, and that books holding a
-block's born stake know the block is live. It also says which stakes own the
-value at a location (`corp.owns`). It need not prove that its books hold
+block's born stake know the block is live. It need not prove that they hold
 with a stake missing. The Heap's do not, because they account for all its live
 memory: the token of each live block is claimed, each byte of a live block is
 claimed as raw or as part of a run of cells, and where a byte is part of a run,
@@ -132,34 +129,10 @@ holds when `a` is in a block of `C` and, in every memory that `C`'s books
 accept with `x` joined to some rest, observing a `T` at `a` gives `v`;
 `writes<C, T>(x, a, v, y)` holds when `a` is in a block of `C` and
 replacing the value at `a` by `v` turns every such memory into one that
-`C`'s books accept with `y` and the same rest, and `y` is alone at `a` where
-`corp.owns` asks for it; the old value and its
-holdings go to the writer. `stores<C, T>(x, a, v, y)` says the same of a store
-of `v` that takes nothing out: the store does not fault, so all that it writes
-over is copyable. The three are stated with the logical `observe`,
+`C`'s books accept with `y` and the same rest; the old value and its
+holdings go to the writer. Both are stated with the logical `observe`,
 which reads a value's bytes and ghost record without moving or copying
-anything, the store, and the derived `replace`, a take followed by a store.
-
-r[corp.owns]
-A Corp says who owns each value stored in its memory: `owns(x, l)` holds when
-the stake `x` is the claim to what is stored at the location `l`, or a part of
-that claim. An implementation proves three laws. The empty stake owns nothing.
-Where two stakes are valid together, their join owns `l` exactly when at least
-one of the two does. And where the books accept a stake `x` in a memory whose
-record at `l` is not copyable, `x` owns `l`. A stake `y` is *alone* at `l` when
-no stake that is valid together with `y` owns `l`. Each right that a Corp gives
-to put a value at a location (`stores` and `writes` of `corp.trait`, and any
-other) requires, unless the value is copyable (`mach.model`), that the stake
-`y` which the writer gets is alone at that location. The right to move a run of
-values requires it at each location that a value moves to. So a value that may
-not be lost always has an owner, and right after it was stored no value in
-memory, not even itself, holds a part of the claim to it. It follows, for all
-Corps of a program together, that from each such value one gets to the program
-by going from a value to one that holds a part of the claim to it, and that a
-program which returns with no claim has left no such value in memory. This says
-nothing about a program that aborts. Here a value may be lost exactly when it
-is copyable: it holds nothing linear and no Share. A value that holds a Share
-may not, even if a program may drop it.
+anything, and the derived `replace`, a take followed by a store.
 
 r[corp.claim]
 A permission reaches a Corp's memory through a claim to a state. The

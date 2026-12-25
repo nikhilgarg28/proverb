@@ -24,14 +24,6 @@ impl Corp for Liar {
     logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
         -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
     { _ }
-    logic fn owns(x: Owned, l: Loc) -> Prop { false }
-    logic fn owns_empty(l: Loc) -> @(!Self::owns(Owned::empty(), l)) { _ }
-    logic fn owns_join(x: Owned, y: Owned, l: Loc, v: @(Owned::valid(Owned::join(x, y))))
-        -> @(Self::owns(Owned::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l)))
-    { _ }
-    logic fn owns_stored(m: Snap<Mem<Self>>, x: Owned, l: Loc)
-        -> @(Self::books(m, x) && m.has_linear(l) ==> Self::owns(x, l))
-    { _ }
 }
 
 fn main() -> u32 { 0 }
