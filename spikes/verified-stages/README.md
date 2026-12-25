@@ -214,9 +214,8 @@ Results on main at `81e16072e`:
 
 The proof turns on one definition, `last(ks, i, r)`: `r` is one more than the
 last token before `i` that still counts at `i`. The rest says how each kind of
-token changes it. About a third of the lemma lines only open or close a
-definition, or move a fact along an equation, and `search` found few of the
-steps on its own that quantify over positions.
+token changes it. `search` did not find the steps that extend a `forall` over
+positions by one more position, so those are written out.
 
 It ran into two more gaps:
 
