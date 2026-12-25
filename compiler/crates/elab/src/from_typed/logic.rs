@@ -4745,11 +4745,6 @@ impl Types<'_> {
                     && !logical_place(e, s) =>
             {
                 self.snapshot(e, s)
-||||||| 13857ab356
-                Ok(c::TmTree::Field {
-                    t: Box::new(self.term(base, s)?),
-                    f: field.clone(),
-                })
             }
             // A field of a run-time place is read as the place it is: its own
             // model, which does not need the model of the value around it.

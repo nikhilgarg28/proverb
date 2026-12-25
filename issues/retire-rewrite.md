@@ -224,7 +224,6 @@ type is opened at a claim. Two are left:
 - a tuple of claims, as in `p((x, y))` for `p: (HeapStake, HeapStake) -> Prop`, can't be
   replaced in, by `rewrite` or by a strategy. `p(x)(y)` works.
 
-||||||| be8d5b6ca0
 ### 2026-12-24, project thread "Build proof strategies": five examples proved again
 
 Five of the litmus files that main can't check were converted wrongly. Their `rewrite`

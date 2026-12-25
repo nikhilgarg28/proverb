@@ -116,7 +116,6 @@ fn indexed_type(
         Kind::ScopedIndex(key, id) => return index(key, id),
         Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
         // an array's length or a const argument
-||||||| 96615f4f2f
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
             let mut out = path(id)?;
