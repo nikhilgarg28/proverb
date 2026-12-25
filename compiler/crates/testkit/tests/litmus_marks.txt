@@ -1078,7 +1078,7 @@ type-numeric/signed-shift.reject.prvb:5 P0312: reported
 type-numeric/signed-wrapping.reject.prvb:6 P0312: reported
 type-numeric/statement-linear.reject.prvb:8 P0311: reported
 type-numeric/statement-result.reject.prvb:6 P0200: reported
-type-numeric/target-proof.reject.prvb:6 P0312: not yet: the model of this expression
+type-numeric/target-proof.reject.prvb:6 P0312: reported
 type-numeric/target-type-identity.reject.prvb:5 P0200: reported
 type-numeric/truncate.reject.prvb:5 P0312: reported
 type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
