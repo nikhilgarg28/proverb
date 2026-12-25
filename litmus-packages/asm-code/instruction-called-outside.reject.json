@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may ordinary code call an instruction?",
+  "spec": [
+    "asm.instr"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::nop;\nfn f() { nop(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`nop` is an instruction, and is called only in an `asm` block"
+  }
+}

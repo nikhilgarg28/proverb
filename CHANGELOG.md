@@ -3,6 +3,39 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-25
+
+### Closures list everything they use (RFC 0123, accepted, not built)
+
+- The list in front of a run-time closure names the permissions and facts that
+  its body uses, as well as the values
+  ([chapter 123](spec/123-proposed-closure-lists.md)). Before, a stored closure
+  took its permissions from what the body needed.
+- An entry may be a type: `[r, &Alive<k>, @(i < n)] |x| ..`. A permission listed
+  as `&T` is held while the closure lives, like any borrow, and a fact is proved
+  where the closure is written.
+
+### Labels in asm code (RFC 0130, accepted, not built)
+
+- Asm code has its own rule for the token `'next` (`syntax.asm.label`). RFC 0121 took it
+  from RFC 0097, which stays proposed.
+- An entry of a label's `needs` may have a name, and may be an erased value that is not a
+  proof, such as a permission. It moves on the way into the label (`asm.label.facts`).
+- A label that nothing names is reported with a warning. Before, it was an error.
+
+### Asm code (RFC 0121, accepted, not built)
+
+- An `asm x86_64 { .. }` block runs exactly the instructions that it names, for
+  x86-64 and aarch64 ([chapter 121](spec/121-proposed-asm-code.md)).
+  Registers are places, each instruction is a function of `foundation::arch` with
+  a trusted contract, and control flow is labels and jumps. The rest is proved.
+- An `if` whose test is `cfg!(..)` leaves out the branch that is not selected, in
+  all code (`cfg.helpers`). Before, both branches were checked.
+- `cfg!` is an error in a signature or a contract (`cfg.placement`). Before, a
+  contract could contain it.
+- A contract may speak of the address of a parameter, `xs.ptr().addr()`
+  (`asm.mem.address`).
+
 ## 2026-12-24
 
 ### `linear` considers up to 64 facts and 64 atoms (RFC 0122, accepted, being built)

@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an input calculate with the address of a buffer?",
+  "spec": [
+    "asm.input",
+    "asm.mem.address"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::sub;\nfn bytes(xs: &[u64]) -> (n: u64)\n    gives(@(n === 8 * xs.len()))\n{\n    asm x86_64 [rsi = xs.ptr(), rax = xs.ptr().addr() + 8 * (xs.len() as u64)] {\n        sub(&mut rax, rsi);\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
