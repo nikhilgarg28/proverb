@@ -516,6 +516,33 @@ fn chapter13_report(
             assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig), "source": declared_at(name)}));
         }
     }
+    // `trusted` before a struct of an import, the claim that any thread may
+    // use its objects (`foreign.report`)
+    let claims: Vec<_> = loaded
+        .files
+        .iter()
+        .enumerate()
+        .flat_map(|(input, file)| {
+            let (tree, text) = file.source();
+            tree.all()
+                .filter(|n| n.kind() == proverb_syntax::Kind::StructItem)
+                .filter_map(move |n| {
+                    let reason = file.trust_reason(n.index())?;
+                    let name = n.child(proverb_syntax::Kind::Ident)?.text(text);
+                    let span = n.span();
+                    Some(json!({
+                        "name": name,
+                        "kind": "any-thread",
+                        "source": {
+                            "input": input,
+                            "start": span.start,
+                            "end": span.end,
+                            "reason": reason,
+                        },
+                    }))
+                })
+        })
+        .collect();
     json!({
         "version": 1,
         "pipeline": "chapter13",
@@ -525,6 +552,7 @@ fn chapter13_report(
         "entry": entry,
         "grants": grants,
         "assumptions": assumptions,
+        "claims": claims,
     })
 }
 

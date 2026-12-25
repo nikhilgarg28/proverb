@@ -4583,6 +4583,61 @@ pub fn run() {}
     assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
 }
 
+/// `foreign.report`: `trusted` before a struct of an import is a claim that
+/// nobody checks, so a report lists it and a dependency needs approval for it.
+#[test]
+fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
+    let w = Workspace::new();
+    let import = "import c \"list.h\" {\n\
+         pub trusted \"a list keeps nothing outside itself\" struct list;\n\
+         pub struct other;\n\
+         }\n";
+    w.write("list.h", "struct list; struct other;");
+    w.write("main.prvb", format!("{import}fn main() {{}}"));
+    success(w.run(&["check", "--trust-report", "report.json", "main.prvb"]));
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let claims = report["claims"].as_array().unwrap();
+    assert_eq!(claims.len(), 1, "{claims:?}");
+    let claim = &claims[0];
+    assert_eq!(claim["name"], "list");
+    assert_eq!(claim["kind"], "any-thread");
+    assert_eq!(
+        claim["source"]["reason"],
+        "a list keeps nothing outside itself"
+    );
+    let input = claim["source"]["input"].as_u64().unwrap() as usize;
+    let path = report["inputs"][input]["path"].as_str().unwrap();
+    assert!(path.ends_with("main.prvb"), "{path}");
+
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("hal/src")).unwrap();
+    w.write(
+        "hal/Proverb.toml",
+        "[package]\nname=\"hal\"\nversion=\"1.4.2\"",
+    );
+    w.write("hal/src/list.h", "struct list; struct other;");
+    w.write(
+        "hal/src/lib.prvb",
+        format!("{import}pub fn value() -> u32 {{ 42 }}"),
+    );
+    w.write("app/src/lib.prvb", "pub fn value() -> u32 { hal::value() }");
+    let manifest = |approval: &str| {
+        w.write(
+            "app/Proverb.toml",
+            format!("[package]\nname=\"app\"\n[dependencies]\nhal={{path=\"../hal\"{approval}}}"),
+        );
+    };
+    manifest("");
+    let missing = w.run(&["check", "app"]);
+    assert!(!missing.status.success(), "{}", text(&missing));
+    for part in ["P0905", "(trusted struct `list` in "] {
+        assert!(text(&missing).contains(part), "{}", text(&missing));
+    }
+    manifest(", trusted = \"=1.4.2\"");
+    success(w.run(&["check", "app"]));
+}
+
 #[test]
 fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     let w = Workspace::new();
@@ -4904,7 +4959,8 @@ use std::ffi::Own;
 import c "list.h" {
     pub struct list { pub len: Nat }
     #[derive(Copy)]
-    pub struct key { pub bits: i32 }
+    pub trusted "a key is one block of memory, and the C heap has its own lock"
+    struct key { pub bits: i32 }
 
     trusted "an empty list" fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));
     trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
@@ -11113,15 +11169,27 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
 /// listed with what they need.
 #[test]
 fn foreign_boundary_packages_reach_their_verdicts() {
-    // `Box` in a signature, and what claims a foreign struct's threads
+    // `Box` in a signature
     let objects = [
         "box-after-it-was-given.reject.json",
         "box-may-be-null.accept.json",
         "imported-struct-with-an-array.accept.json",
-        "own-of-plain-data-without-a-claim.reject.json",
         "proverb-object.accept.json",
         "right-beside-a-result.accept.json",
         "right-from-an-export.reject.json",
+    ];
+    // results of several parts, and objects told apart by logical arguments
+    let named = [
+        "object-ended-while-kept.reject.json",
+        "object-that-keeps-another.accept.json",
+        "pointer-kept-over-a-change.reject.json",
+        "pointer-kept-until-a-change.accept.json",
+    ];
+    // refused, at an earlier mistake than the one they are about; the RFC's
+    // branch has them corrected
+    let corrected = [
+        "foreign-object-taken-apart.reject.json",
+        "own-built.reject.json",
     ];
     // `Option` and `Result` as results, `extern enum`, `CStr`
     let results = [
@@ -11147,6 +11215,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "context-of-another-type.reject.json",
         "context-with-parameters.accept.json",
         "context-without-bytes.accept.json",
+        "object-for-any-thread.accept.json",
         "import-with-a-bound.reject.json",
         "type-parameter-by-value.reject.json",
         "typed-context.accept.json",
@@ -11188,9 +11257,18 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [&objects[..], &results, &callbacks, &threads, &declarations].concat();
+    let pending = [
+        &objects[..],
+        &named,
+        &corrected,
+        &results,
+        &callbacks,
+        &threads,
+        &declarations,
+    ]
+    .concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        43
+        63
     );
 }

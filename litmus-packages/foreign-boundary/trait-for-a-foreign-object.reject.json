@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`list` has no known size"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "an evidence claim on an imported struct awaits the parser"
   }
 }

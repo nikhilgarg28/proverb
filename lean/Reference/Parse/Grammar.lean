@@ -547,7 +547,10 @@ partial def item : P Unit := do
         foreignBlock
       else fail OLD_SPELLING (← tok 0).start
     | "OldInterface" => fail OLD_SPELLING (← tok 0).start
-    | "Trusted" | "Logic" | "Extern" | "Fn" => function
+    | "Trusted" =>
+      if (← nth 1) == "Struct" || (← nth 2) == "Struct" then trustedNote; structure_
+      else function
+    | "Logic" | "Extern" | "Fn" => function
     | "Struct" => structure_
     | "Enum" | "Union" => enumeration
     | "Trait" => interface
@@ -711,12 +714,15 @@ partial def itemList : P String := do
   discard <| close m "ItemList"
   return "ItemList"
 
+/-- `trusted "reason"`, before a function or a struct of an `import`. -/
+partial def trustedNote : P Unit := do
+  let m ← openN
+  bump
+  expect "Str"
+  discard <| close m "TrustedNote"
+
 partial def function : P String := do
-  if ← at_ "Trusted" then
-    let m ← openN
-    bump
-    expect "Str"
-    discard <| close m "TrustedNote"
+  if ← at_ "Trusted" then trustedNote
   if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"

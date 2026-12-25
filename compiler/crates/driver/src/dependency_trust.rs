@@ -9,7 +9,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 pub struct Declaration {
-    function: String,
+    /// `function` or `struct`
+    kind: &'static str,
+    name: String,
     file: PathBuf,
 }
 
@@ -22,11 +24,15 @@ impl Declaration {
             .zip(&input.modules)
             .find_map(|((parsed, (_, text)), module)| {
                 parsed.tree.all().find_map(|node| {
-                    if node.kind() != Kind::FnItem || node.child(Kind::TrustedNote).is_none() {
-                        return None;
-                    }
+                    let kind = match node.kind() {
+                        Kind::FnItem => "function",
+                        Kind::StructItem => "struct",
+                        _ => return None,
+                    };
+                    node.child(Kind::TrustedNote)?;
                     Some(Self {
-                        function: node.child(Kind::Ident)?.text(text).into(),
+                        kind,
+                        name: node.child(Kind::Ident)?.text(text).into(),
                         file: module.physical_path.clone(),
                     })
                 })
@@ -131,9 +137,10 @@ pub fn check(
             let mut error = Failure::new(
                 905,
                 format!(
-                    "dependency `{owner}` {reason}\n  = trust path: {} (trusted function `{}` in {})",
+                    "dependency `{owner}` {reason}\n  = trust path: {} (trusted {} `{}` in {})",
                     path.join(" -> "),
-                    declaration.function,
+                    declaration.kind,
+                    declaration.name,
                     declaration.file.display()
                 ),
                 fix,

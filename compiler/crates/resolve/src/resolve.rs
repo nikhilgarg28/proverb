@@ -3040,7 +3040,10 @@ impl<'w> R<'w> {
                 }
                 self.function(n, site);
             }
-            Kind::StructItem => self.structure(n, vis),
+            Kind::StructItem => {
+                self.claim(n, site);
+                self.structure(n, vis);
+            }
             Kind::TraitItem | Kind::ImplItem => self.container(n),
             Kind::PropItem => {
                 for c in n.children() {
@@ -3116,11 +3119,7 @@ impl<'w> R<'w> {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
             } else if self.in_header && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
-            } else if !note
-                .child(Kind::Str)
-                .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
-                .is_some_and(|reason| !reason.trim().is_empty())
-            {
+            } else if !self.gives_reason(note) {
                 Some("a trusted declaration needs a nonempty reason")
             } else {
                 None
@@ -3214,6 +3213,34 @@ impl<'w> R<'w> {
                 _ => self.walk(c),
             }
         }
+    }
+
+    /// Whether the string after `trusted` says something.
+    fn gives_reason(&self, note: Node<'w>) -> bool {
+        note.child(Kind::Str)
+            .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
+            .is_some_and(|reason| !reason.trim().is_empty())
+    }
+
+    /// `trusted ".." struct x`: any thread may use the objects that foreign
+    /// code makes of the type (`foreign.thread.object`).
+    fn claim(&mut self, n: Node<'w>, site: DeclarationSite) {
+        let Some(note) = n.child(Kind::TrustedNote) else {
+            return;
+        };
+        let message = if !matches!(site, DeclarationSite::Header | DeclarationSite::BlockHeader) {
+            "`trusted` stands only before a struct that an `import` declares"
+        } else if !self.gives_reason(note) {
+            "a trusted declaration needs a nonempty reason"
+        } else {
+            return;
+        };
+        self.error(Diagnostic::new(
+            codes::TRUSTED_DECLARATION,
+            message,
+            note.span(),
+            "trusted declaration",
+        ));
     }
 
     fn structure(&mut self, n: Node<'w>, vis: Vis) {

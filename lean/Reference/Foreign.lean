@@ -212,8 +212,9 @@ def objectErrors (w : World) : Array (Nat × String × Nat) := Id.run do
       out := out.push (i.file, "P0263", written.back?.getD i.node)
   return out
 
-/-- An `Own` of a type that no import declares, wherever it is written outside
-std (`foreign.own`, P0334). -/
+/-- An `Own` of a type that no import declares, or of plain data that no claim
+lets every thread end, wherever it is written outside std (`foreign.own`,
+`foreign.thread.object`, P0334). -/
 def ownErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for (tf, fi) in w.files.zipIdx do
@@ -228,7 +229,8 @@ def ownErrors (w : World) : Array (Nat × Nat) := Id.run do
       if !owner then continue
       let #[t] := argNodes f arguments | continue
       let declared := match readTy w { file := fi, generics := #[], selfTy := none } t with
-        | .adt key _ => (w.adts[key]?).any (·.imported)
+        | .adt key _ => (w.adts[key]?).any fun d =>
+            d.imported && (d.foreignObject || w.files[d.file]!.src.has d.node "TrustedNote")
         | .error => true
         | _ => false
       if !declared then out := out.push (fi, t)

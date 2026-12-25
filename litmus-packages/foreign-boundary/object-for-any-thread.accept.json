@@ -11,8 +11,5 @@
     "app/src/pool.h": "#include <stdint.h>\nvoid pool_run(uint32_t n, const void *ctx, void (*work)(const void *, uint32_t));\n",
     "app/src/list.h": "#include <stddef.h>\n#include <stdint.h>\nstruct list;\nstruct list *list_new(void);\nvoid list_push(struct list *v, int32_t x);\nsize_t list_len(const struct list *v);\nconst int32_t *list_at(const struct list *v, size_t i);\nvoid list_sort(struct list *v);\nvoid list_free(struct list *v);\n",
     "app/src/lib.prvb": "use std::ffi::Own;\n\nimport c \"list.h\" {\n    pub trusted \"a list keeps nothing outside itself, and list_len and list_at write nothing\"\n    struct list { pub len: Nat }\n\n    trusted \"an empty list\"\n    fn list_new() -> (v: Own<list>) gives(@(v.value().len === 0));\n    trusted \"adds x at the end\"\n    fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));\n    trusted \"the number of items\"\n    fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));\n    trusted \"one item\"\n    fn list_at(v: &list, i: usize) -> (e: &i32) needs(@(i < v.len));\n    trusted \"sorts the items\"\n    fn list_sort(v: &mut list);\n    trusted \"ends the list\"\n    fn list_free(v: Own<list>);\n}\n\nimport c \"pool.h\" {\n    trusted \"calls work with ctx and each number below n, on several threads at once, and returns when all are done\"\n    fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32));\n}\n\n#[derive(!Discard)]\npub struct Rows { of: Own<list> }\nextern fn look(r: &Rows, row: u32) { let n = list_len(&r.of.get()); }\n\npub fn all(r: &Rows) { pool_run(4, &r, look) }\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "an evidence claim on an imported struct awaits the parser"
   }
 }
