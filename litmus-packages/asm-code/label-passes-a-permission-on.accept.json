@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may each round of a loop pass a permission on to the next, and the code after the loop use it?",
+  "spec": [
+    "asm.block",
+    "asm.label.facts"
+  ],
+  "rfc": "0130",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{dec, jne};\nuse foundation::marker::Phantom;\nuse foundation::perm::Fungible;\nfn count<P: ?Discard + Phantom + Fungible>(x: u64, ticket: P) -> P {\n    asm x86_64 [rax = x] {\n    'next: needs(@(matches!(rax, Set(_))), p: P)\n        dec(&mut rax);\n        jne('next) # (_, p);\n        p\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

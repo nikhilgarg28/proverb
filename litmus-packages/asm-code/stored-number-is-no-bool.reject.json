@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a store leave a byte in stack data of type `bool` that is no `bool`?",
+  "spec": [
+    "asm.operand.memory"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::mov8_mem;\nfn f() -> bool {\n    asm x86_64 {\n        let mut s: bool;\n        mov8_mem(&mut s, 5);\n        s\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing here proves that the byte written is a `bool`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
