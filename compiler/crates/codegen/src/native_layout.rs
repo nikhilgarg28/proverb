@@ -170,6 +170,7 @@ fn scalars(
         size,
         fields,
         variants,
+        null,
         ..
     } = &layouts[t.0];
     if *size == 0 {
@@ -189,7 +190,8 @@ fn scalars(
             }
         }
         Type::Enum(e) => {
-            if !p.enums[e].untagged {
+            // An enum stored as a pointer has no tag (`Program::nullable`).
+            if !p.enums[e].untagged && null.is_none() {
                 part(at, 4, false);
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
@@ -474,6 +476,7 @@ mod tests {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            align: None,
             fields: fields
                 .iter()
                 .map(|&t| Field {
@@ -531,9 +534,10 @@ mod tests {
             (Type::Array(TypeId(1), 8), Some(vec![vector(4, 4); 2])),
             (Type::Struct(4), Some(vec![vector(4, 4); 2])),
             (Type::Struct(5), Some(vec![Bytes(8), Bytes(8)])),
-            // None | Some(u32), None | Some(ptr), ptr | u64, a slice or not
+            // None | Some(u32), None | Some(ptr), ptr | u64, a slice or not. The
+            // second is stored as the pointer.
             (Type::Enum(0), Some(vec![Bytes(8)])),
-            (Type::Enum(1), Some(vec![Bytes(8), Address])),
+            (Type::Enum(1), Some(vec![Address])),
             (Type::Enum(2), Some(vec![Bytes(8), Bytes(8)])),
             (Type::Enum(3), Some(vec![Bytes(8), Address, Bytes(8)])),
             // A union of a pointer and nothing, and of a pointer and a u32
