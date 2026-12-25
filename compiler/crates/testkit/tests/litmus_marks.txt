@@ -1135,7 +1135,7 @@ types-groups/other-parameters.reject.prvb:6 P0239: reported
 types-groups/other-parameters.reject.prvb:9 P0239: reported
 types-groups/proof-about-other-member.reject.prvb:11 P0291: not yet: the snapshot type of this type
 types-groups/proof-names-other-member.reject.prvb:14 P0291: not yet: a quantifier outside a function
-types-groups/runtime-and-logical.reject.prvb:8 P0239: core rejects
+types-groups/runtime-and-logical.reject.prvb:8 P0239: stopped: P0907 in the standard library
 types-groups/signature-names-member.reject.prvb:18 P0326: wrong: reported on line 7
 types-groups/signature-reaches-member.reject.prvb:20 P0326: wrong: reported on line 7
 types-logical/aggregate-model-stale-fields-variant-2.reject.prvb:45 P0312: reported
