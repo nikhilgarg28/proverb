@@ -2638,10 +2638,19 @@ partial def typeTerms (P : Program) (image model read : Ty → KTm) (types : Lis
 /-- A declaration's type parameters at `types` meet their bounds
 (`core.check.instance`): by the evidence `es` the type instance carries,
 one per bound in order (`core.check.evidence`). A const parameter takes a
-const argument, any other a type. -/
-partial def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev) : Bool :=
+const argument, any other a type. A bound is read at the arguments, its
+logical variables and the declaration's indices `ι` included, as an
+implementation's requirement is (`checkEvidence`). -/
+partial def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev)
+    (ι : List (String × KTm) := []) : Bool :=
   let σ := (params.map TyParam.name).zip types
-  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b => (T, b.subst σ)
+  let ι := ι ++ constTerms P σ
+  let evs := evidenceFor params es
+  let under (U : Ty) : Ty := P.substTyEv σ (bindingTerms P σ ι params evs [U]) evs params U
+  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b =>
+    (T, { b with args := b.args.map under
+                 indices := b.indices.map (KTm.subst ι)
+                 bindings := b.bindings.map fun (n, u) => (n, under u) })
   kindsMatch params types && es.length == bounds.length &&
     (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
 
@@ -2669,7 +2678,7 @@ partial def StructDecl.fieldsAt (P : Program) (image model read : Ty → KTm) (d
     (types : List Ty) (indices : List KTm) (es : List Ev := []) (bound : Bool := false) :
     Option (List (String × Ty)) :=
   if indices.length == d.indices.length && types.length == d.typeParams.length &&
-      boundsMetBy P d.typeParams types es then
+      boundsMetBy P d.typeParams types es (d.indices.zip indices) then
     let evs := evidenceFor d.typeParams es
     let types := (d.typeParams.map TyParam.name).zip types
     -- a logical field of type `ModelOf<a>` names `a::model`, the type
