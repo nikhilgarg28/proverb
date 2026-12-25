@@ -301,10 +301,12 @@ impl<'p> Cx<'p> {
                 reqs,
             } => Some(c::Ev::Impl {
                 name: name.clone(),
+                // An associated type left as it is would hold this evidence's
+                // evidence, and that of the next call twice as much.
                 types: self
                     .ev_types(name, types, indices)
                     .iter()
-                    .map(|t| self.subst_ty_ev(t, s, evs, params))
+                    .map(|t| self.close_ev(t, s, evs, params, &[]))
                     .collect(),
                 indices: indices.clone(),
                 reqs: reqs
