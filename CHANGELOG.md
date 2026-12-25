@@ -63,6 +63,12 @@ only the current rules; the history lives here.
 - A contract may speak of the address of a parameter, `xs.ptr().addr()`
   (`asm.mem.address`).
 
+### `let` takes a proof apart in any function (RFC 0131, accepted, being built)
+
+- `let Within::Is @ (low, high) = h;` may stand in a function that produces a
+  value, also one that runs, if the proposition has one arm without witnesses
+  (`logic.prop.match.let`). Before, the code after it had to produce a proof.
+
 ### Small values travel in registers (RFC 0129, accepted, not built)
 
 - Ordinary functions will pass and return values of up to four words in registers,
