@@ -1,0 +1,28 @@
+// Bounds on associated types that never end, found where a body needs the
+// trait and where another implementation's header does.
+trait Source { type Item; }
+trait Show { fn show(&self) -> u32; }
+trait Sub: Show {}
+
+struct Wrap<I> { source: I }
+impl<I: Source> Show for Wrap<I> where I::Item: Show {
+    fn show(&self) -> u32 { 1 }
+}
+
+struct Loop {}
+impl Source for Loop { type Item = Wrap<Loop>; }
+
+fn body(w: &Wrap<Loop>) -> u32 { w.show() }
+
+struct Other {}
+impl Source for Other { type Item = Wrap<Other>; }
+impl Sub for Wrap<Other> {}
+
+// a generic implementation gives the item
+struct Pass<A> { a: A }
+impl<A: Source> Source for Pass<A> { type Item = A::Item; }
+struct Digit {}
+impl Show for Digit { fn show(&self) -> u32 { 7 } }
+struct Digits {}
+impl Source for Digits { type Item = Digit; }
+impl Sub for Wrap<Pass<Digits>> {}
