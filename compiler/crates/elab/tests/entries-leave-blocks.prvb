@@ -1,6 +1,5 @@
 // What the last calls of a block and of branches give is in scope where the
 // block or the form with branches stands (`fn.contract.tail`).
-use std::logical::Snap;
 use std::perm::{Abort, Fungible};
 
 #[derive(!Discard, Phantom)]
