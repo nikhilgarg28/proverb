@@ -6589,6 +6589,38 @@ mod comparison_tests {
     }
 
     #[test]
+    fn a_goal_is_searched_for_once_in_a_scope_of_a_hole() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::prop(tm!(st, ["Nat"]));
+        let [x, y] = ["x", "y"].map(|v| mk::var(st, v));
+        let (goal, less) = (
+            tm!(st, ["Nat.le" x y]),
+            tm!(st, ["Nat.le" ["Nat.succ" x] y]),
+        );
+        let l = [
+            ("x".to_string(), nat.clone()),
+            ("y".to_string(), nat),
+            ("h".to_string(), super::prop(less)),
+        ];
+        let proof = derive_t(&k, st, &l, goal).expect("no hole, so nothing is kept");
+        k.keeping_found(|| {
+            assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
+            assert_eq!(k.found(&l, goal), Some(Some(proof)));
+            // another scope, though it begins with the same facts
+            assert_eq!(k.found(&l[..2], goal), None);
+            assert_eq!(derive_t(&k, st, &l[..2], goal), None);
+            assert_eq!(k.found(&l[..2], goal), Some(None));
+            // the answer kept is the one given
+            k.keep_found(&l, goal, None);
+            assert_eq!(derive_t(&k, st, &l, goal), None);
+        });
+        // the next hole starts anew
+        assert_eq!(k.found(&l, goal), None);
+        assert_eq!(derive_t(&k, st, &l, goal), Some(proof));
+    }
+
+    #[test]
     fn projecting_a_single_component_matches_the_full_split() {
         let st = &mut c::new_store();
         let both = and_prop(and_prop(var("a"), var("b")), and_prop(var("c"), var("d")));
