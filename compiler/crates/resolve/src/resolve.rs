@@ -2502,34 +2502,13 @@ impl<'w> R<'w> {
             .filter(|l| l.kind == LocalKind::Generic)
     }
 
+    /// What a pattern that is one name matches: a constant or a variant
+    /// without payload. `None` if the name binds (`mod.names.pattern`).
     fn matched_name(&mut self, name: Node<'w>) -> Option<Def> {
         let text = self.text(name);
-        let outer = if self
-            .locals
-            .iter()
-            .any(|(n, l)| *n == text && !l.type_namespace)
-        {
-            None
-        } else {
-            self.imports
-                .iter()
-                .find(|i| i.name == text && self.in_namespace(i.def, false))
-                .map(|i| i.def)
-                .or_else(|| {
-                    self.w
-                        .module(self.f.module)
-                        .names
-                        .get(text)
-                        .and_then(|ids| {
-                            ids.iter().find(|id| {
-                                self.w.visible(self.w.item(**id), self.id)
-                                    && self.in_namespace(Def::Item(**id), false)
-                            })
-                        })
-                        .map(|id| Def::Item(*id))
-                })
-                .or_else(|| self.w.prelude.get(text).copied())
-        };
+        let outer = self
+            .existing(text, false)
+            .filter(|def| !matches!(def, Def::Local(_)));
         let invalid = match outer {
             Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
             Some(Def::Variant(id, i)) => !self.w.unit_variant(id, i),
@@ -2553,12 +2532,15 @@ impl<'w> R<'w> {
                 }
                 Some(Def::Variant(id, i)) => self.w.unit_variant(id, i),
                 Some(Def::Planned(i)) => PLANNED[i as usize].2 == Standing::Value,
+                // an ambiguous name, or one whose import failed
+                Some(Def::Unresolved) => true,
                 _ => false,
             };
-        match (matched, outer) {
-            (true, Some(def)) => Some(def),
-            _ => None,
-        }
+        // the lookup of a use also counts the imports it goes through
+        let types = std::mem::replace(&mut self.type_namespace, false);
+        let def = matched.then(|| self.lookup(name));
+        self.type_namespace = types;
+        def
     }
 
     /// `if c { a } else { b }` and `while c { a }`. The `let` links of `c`

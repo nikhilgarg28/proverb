@@ -5,7 +5,7 @@ use crate::ty::Kind;
 use proverb_resolve::ItemId;
 
 /// A type or index parameter of the declaration that is asked about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Param {
     /// a trait's `Self`
     Own,
@@ -21,7 +21,7 @@ pub enum Param {
     Unnamed(crate::ty::Ty),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
     Var(Param),
     /// A lending scope's key, of an opaque logical type.
@@ -49,7 +49,7 @@ pub enum Data {
     Arrow,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Param(Param),
     Apply(Data, Vec<Ty>, Vec<Term>),
@@ -101,7 +101,7 @@ pub struct TypeParameter {
     pub copy: bool,
     pub discard: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
@@ -155,6 +155,12 @@ pub struct ImplDecl {
     pub bounds: Vec<TraitApplication>,
     pub application: TraitApplication,
     pub associated: Vec<AssociatedDefinition>,
+    /// the positions of the projected bounds in `bounds`
+    /// (`core.check.impl.founded`): almost always none
+    pub projected: Vec<usize>,
+    /// the parameters that only a binding fixes, in the order they are
+    /// fixed, each with the associated type it stands for
+    pub fixed: Vec<(Param, Ty)>,
 }
 /// A struct or enum: what every value of it can hold.
 pub struct DataDecl {

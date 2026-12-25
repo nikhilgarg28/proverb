@@ -77,6 +77,7 @@ said! {
         witnesses: (c::TmTree, Vec<c::TmTree>),
         super_witnesses: Vec<(String, c::TmTree)>,
         assoc_terms: Vec<(String, [c::TmTree; 4])>,
+        logic_wheres: Vec<(String, String)>,
         field_keys: String,
         fn_proofs: (Vec<String>, Vec<c::TmTree>),
         logic_generics: Vec<LogicGeneric>,

@@ -179,7 +179,7 @@ pub struct Equality {
     pub node: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TraitApplication {
     pub interface: ItemId,
     pub receiver: Ty,
@@ -393,32 +393,60 @@ pub enum Decidable {
 // function binds that argument to the associated type on the original
 // owner, so Core checks both the equality and every prerequisite.
 pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
-    let mut types = Vec::new();
+    let mut types = f.owner.map_or_else(Vec::new, |id| {
+        impl_projected(sigs, &sigs.impls[id.0 as usize])
+    });
     if !f.logic {
-        for t in f
-            .bounds
-            .iter()
-            .map(|b| b.receiver)
-            .chain(f.projected_copy.iter().copied())
-        {
-            // Emit each owner before its child, independently of predicate
-            // order. Callers and definitions use this same ordering.
-            let start = types.len();
-            let mut part = t;
-            while let Kind::Associated(_, _, args, _) = sigs.interner.global_kind(part) {
-                if types.contains(&part) {
-                    break;
-                }
-                types.push(part);
-                let Some(&receiver) = sigs.interner.global_list(args).first() else {
-                    break;
-                };
-                part = receiver;
-            }
-            types[start..].reverse();
-        }
+        let copy = f.projected_copy.iter().copied();
+        with_owners(
+            sigs,
+            f.bounds.iter().map(|b| b.receiver).chain(copy),
+            &mut types,
+        );
     }
     types
+}
+
+/// The associated types an implementation's bounds are on, as `projected`
+/// lists a function's: each function of the implementation takes them
+/// before its own.
+pub(crate) fn impl_projected(sigs: &Sigs, imp: &ImplSig) -> Vec<Ty> {
+    let mut types = Vec::new();
+    with_owners(sigs, imp.bounds.iter().map(|b| b.receiver), &mut types);
+    types
+}
+
+/// Whether `ty` is `ModelOf<T>` for a type parameter `T`. No binding fixes
+/// a parameter to it, since every type has a model: a bound on it stays a
+/// `where` bound, whose witness is a proof parameter.
+fn is_param_model(sigs: &Sigs, ty: Ty) -> bool {
+    let Kind::Associated(id, _, args, _) = sigs.interner.global_kind(ty) else {
+        return false;
+    };
+    let args = sigs.interner.global_list(args);
+    sigs.model_trait == Some(id)
+        && matches!(args, [t] if matches!(sigs.interner.global_kind(*t), Kind::Param(_)))
+}
+
+/// Add each associated type of `found` to `types`, each after the one it
+/// is an associated type of, independently of the order of the predicates.
+/// Callers and definitions use this same ordering.
+fn with_owners(sigs: &Sigs, found: impl Iterator<Item = Ty>, types: &mut Vec<Ty>) {
+    for t in found {
+        let start = types.len();
+        let mut part = t;
+        while let Kind::Associated(_, _, args, _) = sigs.interner.global_kind(part) {
+            if types.contains(&part) || is_param_model(sigs, part) {
+                break;
+            }
+            types.push(part);
+            let Some(&receiver) = sigs.interner.global_list(args).first() else {
+                break;
+            };
+            part = receiver;
+        }
+        types[start..].reverse();
+    }
 }
 
 impl FnSig {
@@ -2414,15 +2442,33 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.bounds_within(None, decl)
     }
 
-    /// The bounds of `decl` with those of `outer`, the implementation whose
-    /// member it is: they hold in its members (`gen.impl.conditional`).
-    fn bounds_within(&mut self, outer: Option<Node<'r>>, decl: Node<'r>) -> Vec<TraitApplication> {
+    /// The bounds of `decl` after those of `outer`, the implementation whose
+    /// member it is and how many parameters that has: they hold in its
+    /// members (`gen.impl.conditional`), which list them first and as it
+    /// does.
+    fn bounds_within(
+        &mut self,
+        outer: Option<(Node<'r>, usize)>,
+        decl: Node<'r>,
+    ) -> Vec<TraitApplication> {
         let mut out = vec![];
-        for (i, p) in self.generics.iter().enumerate() {
-            let receiver = self.interner.mk(Kind::Param(i as u32));
-            out.extend(self.requirements(receiver, &p.bound_nodes));
+        let mut from = 0;
+        for (part, to) in outer.into_iter().chain([(decl, self.generics.len())]) {
+            for i in from..to {
+                let receiver = self.interner.mk(Kind::Param(i as u32));
+                let nodes = &self.generics[i].bound_nodes;
+                out.extend(self.requirements(receiver, nodes));
+            }
+            from = to;
+            out.extend(self.where_bounds(part));
         }
-        for predicate in outer.into_iter().chain([decl]).flat_map(where_predicates) {
+        out
+    }
+
+    /// The trait bounds the `where` clause of a declaration writes.
+    fn where_bounds(&mut self, decl: Node<'r>) -> Vec<TraitApplication> {
+        let mut out = vec![];
+        for predicate in where_predicates(decl) {
             let Some(receiver) = predicate.children().find(|c| is_type_node(c.kind())) else {
                 continue;
             };
@@ -4053,6 +4099,24 @@ pub(crate) fn inherit_values(sigs: &mut Sigs) {
     }
 }
 
+/// Whether the implementations of `interface` have a witness: it has a logic
+/// member, or a bound on a trait whose implementations do. `found` holds the
+/// traits already asked about.
+fn has_witness(sigs: &Sigs, interface: ItemId, found: &mut FastMap<ItemId, bool>) -> bool {
+    if let Some(&known) = found.get(&interface) {
+        return known;
+    }
+    // a trait that needs itself adds nothing
+    found.insert(interface, false);
+    let known = sigs.traits.get(&interface).is_some_and(|tr| {
+        let logic = |m: &FnId| sigs.fns.original(m.0 as usize).is_some_and(|f| f.logic);
+        tr.methods.iter().any(logic)
+            || (tr.bounds.iter()).any(|b| has_witness(sigs, b.interface, found))
+    });
+    found.insert(interface, known);
+    known
+}
+
 /// The bounds that a logic definition has by the supertraits of its own.
 ///
 /// Such a definition is a kernel term, closed or, for an implementation's
@@ -4060,52 +4124,66 @@ pub(crate) fn inherit_values(sigs: &mut Sigs) {
 /// witness is too. Unlike a runtime body it has no Core scope to supply the
 /// dictionaries of supertraits. Make simple inherited bounds explicit here,
 /// after merging shards, so calls and definitions agree on the binders: for
-/// a standalone logic fn, and for an implementation with logic members, its
-/// bounds and its members' alike (`core.check.trait`). Its runtime members
-/// take its parameters too, so they get the same bounds on those, but keep
-/// their own parameters as the trait has them.
+/// a standalone logic fn, and for an implementation with a witness, its
+/// bounds and its members' alike (`core.check.trait`). The witness of an
+/// implementation without logic members holds those of its trait's
+/// supertraits: `Eq for Option<T>` that of `ModelOf<Option<T>>: Equiv`.
 pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
     let model = resolved.world.lang_item("model");
     let mut logical_impls = std::collections::BTreeSet::new();
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
-        if !f.logic || f.trait_owner.is_some() {
-            continue;
+        if f.logic {
+            logical_impls.extend(f.owner);
+            if f.trait_owner.is_none() {
+                explicit_supers(&mut sigs.interner, &sigs.traits, model, &mut f.bounds);
+            }
         }
-        let all = f.generics.len();
-        explicit_supers(&mut sigs.interner, &sigs.traits, model, all, &mut f.bounds);
-        logical_impls.extend(f.owner);
+    }
+    let mut witnessed = FastMap::default();
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls.unrecorded()[i];
+        if !imp.bounds.is_empty()
+            && let Some(head) = imp.application()
+            && has_witness(sigs, head.interface, &mut witnessed)
+        {
+            logical_impls.insert(ImplId(i as u32));
+        }
+    }
+    // for each with bounds made explicit, how many are written, and all
+    let mut explicit = FastMap::default();
+    for id in logical_impls {
+        let mut bounds = sigs.impls.unrecorded()[id.0 as usize].bounds.clone();
+        let written = bounds.len();
+        explicit_supers(&mut sigs.interner, &sigs.traits, model, &mut bounds);
+        if bounds.len() != written {
+            sigs.impls[id.0 as usize].bounds = bounds.clone();
+            explicit.insert(id, (written, bounds));
+        }
+    }
+    if explicit.is_empty() {
+        return;
     }
     // An implementation and its members are pending together.
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
-        if f.logic || !f.owner.is_some_and(|imp| logical_impls.contains(&imp)) {
+        if f.logic && f.trait_owner.is_none() {
             continue;
         }
-        let own = f.inherited_generics;
-        explicit_supers(&mut sigs.interner, &sigs.traits, model, own, &mut f.bounds);
-    }
-    for imp in logical_impls {
-        let imp = &mut sigs.impls[imp.0 as usize];
-        let all = imp.generics.len();
-        explicit_supers(
-            &mut sigs.interner,
-            &sigs.traits,
-            model,
-            all,
-            &mut imp.bounds,
-        );
+        if let Some((written, bounds)) = f.owner.and_then(|imp| explicit.get(&imp)) {
+            // a runtime member's come first in its own
+            f.bounds.splice(..*written, bounds.iter().cloned());
+        }
     }
 }
 
-/// `bounds` with, after each bound on one of the first `upto` parameters,
-/// the supertraits of its trait at that parameter and the bound's
+/// `bounds` with, after each bound on a type parameter or an associated
+/// type, the supertraits of its trait at that type and the bound's
 /// arguments, transitively, each once.
 fn explicit_supers(
     interner: &mut crate::ty::Interner,
     traits: &crate::record::ItemTable<TraitSig>,
     model: Option<ItemId>,
-    upto: usize,
     bounds: &mut Vec<TraitApplication>,
 ) {
     let mut i = 0;
@@ -4113,7 +4191,10 @@ fn explicit_supers(
         let b = &bounds[i];
         i += 1;
         let receiver = b.receiver;
-        if !matches!(interner.global_kind(receiver), Kind::Param(p) if (p as usize) < upto) {
+        if !matches!(
+            interner.global_kind(receiver),
+            Kind::Param(_) | Kind::Associated(..)
+        ) {
             continue;
         }
         let Some(tr) = traits.get(&b.interface) else {
@@ -5837,7 +5918,7 @@ fn function(
     }
     // Result projections can also inherit from a where predicate.
     // Lower the predicates once all value parameters are in scope.
-    let bounds = lower.bounds_within(implementation, n);
+    let bounds = lower.bounds_within(implementation.map(|i| (i, outer.len())), n);
     if n.child(K::WhereClause).is_some() {
         lower.extra_bounds = &bounds;
     }
