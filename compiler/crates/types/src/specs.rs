@@ -180,12 +180,16 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
 /// `mod.spec.fields`), once the signatures are complete: the defaults of
 /// generic parameters are lowered by then.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
-    if reader.unrecorded().world.spec_blocks.is_empty() {
+    // the prefix compared its own copies, and no spec has its implementation
+    // in another crate
+    let blocks = &reader.unrecorded().world.spec_blocks;
+    if blocks.keys().all(|&f| sigs.done(f)) {
         return;
     }
     let mut diags = Vec::new();
     for (i, f) in sigs.fns.iter().enumerate() {
         if let Some(spec) = f.restates
+            && !sigs.done(f.file)
             && let Some(d) = Compare::new(reader, sigs, spec, FnId(i as u32)).run()
         {
             diags.push((f.file, d));
