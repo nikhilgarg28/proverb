@@ -21,3 +21,8 @@ fn main() {
     let y = Some(&c);
     let _ = (later, x, y);
 }
+use std::perm::Abort;
+// accepted: an entry declared `mut`, as a parameter
+fn entry(b: Abort) needs(mut a: Abort) { a = b; }
+// rejected: one that is not
+fn fixed_entry(b: Abort) needs(a: Abort) { a = b; }

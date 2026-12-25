@@ -1,0 +1,20 @@
+{
+  "question": "Can a stored closure need a fact?",
+  "spec": [
+    "fn.closure.needs"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn sum(xs: &[u32; 4], i: usize) -> u32 needs(@(i < 4), &Abort) {\n    (0u32..4).map([i] |x| needs(@(i < 4)) { x }).sum()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "[@(i < 4)]"
+  }
+}

@@ -1953,6 +1953,9 @@ pub struct Kernel<'p> {
     tele: Rc<RefCell<Telescope>>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
+    /// What the proof search found for the hole it is at, `None` between
+    /// holes ([`Kernel::keeping_found`]). No judgement reads it.
+    found: RefCell<Option<Found>>,
     /// The images of types found so far, under this `scope`.
     images: Images,
     pub scope: Vec<TyParam>,
@@ -2053,6 +2056,10 @@ fn image_once<T: Copy>(
     image
 }
 
+/// What a proof search found for each goal it asked for, by the scope it
+/// asked in: a proof, or that it has none.
+type Found = crate::intern::FxMap<Rc<[(String, LogicalTy)]>, crate::intern::FxMap<Tm, Option<Tm>>>;
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -2061,6 +2068,21 @@ fn image_once<T: Copy>(
 struct Constants {
     store: u64,
     ids: crate::intern::FxMap<Scalar, Tm>,
+    /// The type of a `char`'s snapshot.
+    char_ty: Option<Tm>,
+}
+
+impl Constants {
+    /// Those of the store `st`, which none of another store is good for.
+    fn of(&mut self, st: &Store) -> &mut Constants {
+        if self.store != st.serial() {
+            *self = Constants {
+                store: st.serial(),
+                ..Constants::default()
+            };
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -2099,6 +2121,7 @@ impl<'p> Shared<'_, 'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4379,6 +4402,7 @@ impl<'p> Kernel<'p> {
             head_images: Rc::default(),
             tele: Rc::default(),
             constants: Rc::default(),
+            found: RefCell::default(),
             images: Images::default(),
             scope: vec![],
         }
@@ -4434,6 +4458,14 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
+    /// Names what the judgements asked next are for, where they are kept
+    /// ([`CheckedLogicEnv::record`]).
+    pub(super) fn checking(&self, name: &str) {
+        if let Ok(env) = &*self.env.borrow() {
+            env.recording(name);
+        }
+    }
+
     /// This kernel, for the workers of a pass to each make their own copy
     /// of. Call it only after the global checks. Nothing can be admitted
     /// while it is held.
@@ -4461,8 +4493,41 @@ impl<'p> Kernel<'p> {
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
             constants: Rc::clone(&self.constants),
+            found: RefCell::default(),
             images: Images::default(),
             scope,
+        }
+    }
+
+    /// `search`, which fills one hole, with a table for what it finds. A
+    /// search reaches the same goal along many ways, and what it finds
+    /// depends on nothing but this kernel, the scope and the goal. Those are
+    /// the same for one hole only: a definition admitted later may prove what
+    /// had no proof before.
+    pub fn keeping_found<T>(&self, search: impl FnOnce() -> T) -> T {
+        let before = self.found.replace(Some(Found::default()));
+        let out = search();
+        self.found.replace(before);
+        out
+    }
+
+    /// What the search of this hole found for `goal` in the scope `l`, if it
+    /// asked before.
+    pub fn found(&self, l: &[(String, LogicalTy)], goal: Tm) -> Option<Option<Tm>> {
+        let found = self.found.borrow();
+        found.as_ref()?.get(l)?.get(&goal).copied()
+    }
+
+    /// Keep what the search of this hole found for `goal` in the scope `l`.
+    pub fn keep_found(&self, l: &[(String, LogicalTy)], goal: Tm, proof: Option<Tm>) {
+        let mut found = self.found.borrow_mut();
+        let Some(found) = found.as_mut() else {
+            return;
+        };
+        if let Some(goals) = found.get_mut(l) {
+            goals.insert(goal, proof);
+        } else {
+            found.insert(l.into(), [(goal, proof)].into_iter().collect());
         }
     }
 
@@ -5432,7 +5497,7 @@ impl<'p> Kernel<'p> {
                 scalar(st, b)
             }
             Ty::Char => {
-                let ty = super::tree::id(st, &super::tree::char_ty());
+                let ty = self.char_ty(st);
                 scalar(st, ty)
             }
             Ty::Tuple { elems, .. } if elems.is_empty() => {
@@ -6860,13 +6925,7 @@ impl<'p> Kernel<'p> {
     /// asks for it ([`Constants`]).
     fn scalar(&self, st: &mut Store, k: Scalar) -> Tm {
         let mut known = self.constants.borrow_mut();
-        if known.store != st.serial() {
-            *known = Constants {
-                store: st.serial(),
-                ..Constants::default()
-            };
-        }
-        *known.ids.entry(k).or_insert_with(|| match k {
+        *known.of(st).ids.entry(k).or_insert_with(|| match k {
             Scalar::Int {
                 value,
                 width,
@@ -6876,6 +6935,13 @@ impl<'p> Kernel<'p> {
                 super::tree::id(st, &super::tree::char_const(u128::from(scalar)))
             }
         })
+    }
+
+    /// The type of a `char`'s snapshot, built the first time `st` asks for
+    /// it: the search asks at every scalar of every scope it reads.
+    pub fn char_ty(&self, st: &mut Store) -> Tm {
+        let mut known = self.constants.borrow_mut();
+        *(known.of(st).char_ty).get_or_insert_with(|| super::tree::id(st, &super::tree::char_ty()))
     }
 
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
