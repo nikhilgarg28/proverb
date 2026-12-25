@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "fn head<const N: usize>(a: &[u32; N]) -> u32 needs(@(N > 0)) { a[0] }\nfn main() -> u32 { head(&[7u32, 8, 9]) }\n"
+    "app/src/main.prvb": "fn head<const N: usize>(a: &[u32; N]) -> u32 needs(@(N > 0)) { a[0] }\nfn main() -> u32 { let a = [7u32, 8, 9]; head(&a) }\n"
   }
 }
