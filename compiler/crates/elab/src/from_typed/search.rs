@@ -6663,18 +6663,19 @@ mod comparison_tests {
         program.inductives.push(Inductive {
             name: "test::S".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![
                 Ctor {
                     name: "test::S.none".into(),
-                    r#type: constant("test::S"),
+                    r#type: constant("test::S").into(),
                 },
                 Ctor {
                     name: "test::S.one".into(),
                     r#type: Term::Pi {
                         domain: Box::new(constant("Nat")),
                         body: Box::new(constant("test::S")),
-                    },
+                    }
+                    .into(),
                 },
             ],
             after: None,
@@ -6773,14 +6774,15 @@ mod comparison_tests {
         program.inductives.push(Inductive {
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: ["Less", "Equal", "Greater"]
                 .map(|arm| Ctor {
                     name: format!("{name}.{arm}"),
                     r#type: Term::Constant {
                         name: name.into(),
                         levels: vec![],
-                    },
+                    }
+                    .into(),
                 })
                 .into(),
             after: None,

@@ -325,9 +325,9 @@ impl Library {
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        for d in program.definitions.iter() {
-            d.r#type.intern(&mut kept)?;
-            d.value.intern(&mut kept)?;
+        let models = env.model_inductives.iter().flat_map(|i| i.terms());
+        for t in program.shared().chain(models) {
+            t.intern(&mut kept)?;
         }
         for t in env.shared() {
             t.intern(&mut kept)?;
@@ -465,7 +465,7 @@ mod tests {
                 p.inductives.push(Inductive {
                     name: name.into(),
                     params: 0,
-                    r#type: Term::Sort { level: 1 },
+                    r#type: Term::Sort { level: 1 }.into(),
                     ctors: vec![],
                     after: after.map(str::to_owned),
                 });

@@ -3340,7 +3340,12 @@ fn elaborate_with_reads(
             // a trait bound to the prelude's by language item: it and its
             // interface as written, for Core to check (`core.check.bound`)
             if let Some(core) = bound {
-                let mut entries = vec![(core, c::BoundDecl::Trait { d: trait_decl })];
+                let mut entries = vec![(
+                    core,
+                    c::BoundDecl::Trait {
+                        d: Box::new(trait_decl),
+                    },
+                )];
                 entries.extend(inductive.map(|d| (d.name.clone(), c::BoundDecl::Inductive { d })));
                 return Ok(Elaborated::Bound(entries));
             }
@@ -4882,7 +4887,7 @@ pub(crate) fn elaborate_program_over(
                     if let c::BoundDecl::Trait { d: tr } = entry
                         && d.lang.as_deref() == Some("charter")
                     {
-                        candidates.push((d, tr.clone()));
+                        candidates.push((d, (**tr).clone()));
                     }
                 }
                 p.bound.extend(b)
