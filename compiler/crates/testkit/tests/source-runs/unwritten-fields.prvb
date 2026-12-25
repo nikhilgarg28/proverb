@@ -85,6 +85,16 @@ fn branches(k: u32) -> u32 {
     p.y + t.2
 }
 
+struct Step { done: bool, at: u32 }
+
+/// Where the field written had the value a contract is about, the whole
+/// value is the same.
+fn finish(s: &mut Step) gives(@((s.done === true) ==> (final!(s) === s))) {
+    if !s.done {
+        s.done = true;
+    }
+}
+
 fn main() -> u32 {
     let mut p = Point { x: 0, y: 1 };
     rounds(&mut p, 3);
@@ -94,6 +104,9 @@ fn main() -> u32 {
     moved(&mut s, 4);
     let mut q = Point { x: 0, y: 7 };
     count(&mut q);
+    let mut step = Step { done: true, at: 3 };
+    finish(&mut step);
+    prove!(step.at === 3);
     if p.x == 5 && p.y == 1 && s.at.x == 8 && tagged == 2 && s.tag.n == 6 && q.x == 7
         && branches(0) == 7 {
         40 + s.size
