@@ -3,14 +3,11 @@
 //~ rfc: 0128
 
 use foundation::corp::Fresh;
-use foundation::mem::{Loc, aligned};
+use foundation::mem::Loc;
 use std::mem::{INLINE, MemBlock, StaticCell};
 
-fn bytes<a: Loc>(p: Ptr<MemBlock<10, 16>>, cell: StaticCell<MemBlock<10, 16>, a>, at: @(p.loc() === a)) -> (
-    q: Ptr<u8>,
-    block: Fresh<a, 10, 16, INLINE>,
-    raw: @(q.loc() === a && aligned(a, 16)),
-) {
-    let (q, block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
-    (q, block, _)
+fn bytes(cell: StaticCell<MemBlock<10, 16>>) -> (a: Loc, q: Ptr<u8>)
+    gives(Fresh<a, 10, 16, INLINE>)
+{
+    MemBlock::into_raw(cell) //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
 }

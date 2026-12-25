@@ -16,21 +16,22 @@ snapshot is the location of the storage, which `NAME.loc()` gives, and which is
 the same at every use. (The storage lives for the whole run, so no other static
 and no other block that is live during the run has that location.)
 
-`acquire` needs `&Globals`. If the storage is with the static, it gives a
-location `a`, a pointer to it, a `StaticCell<T, a>` and the proof that `a` is
-the pointer's location and `self.loc()`. If not, it gives `None`. `release`
-takes a pointer to `a`, a `StaticCell<T, a>` and the same proof, and the
-storage is with the static again. It needs no root permission. The program is
-sequential (`mach.model`), so testing and setting the mark is one step.
+`acquire` needs `&Globals` and returns an `Option<StaticCell<T>>`. If the
+storage is with the static, that is a cell whose location is `self.loc()`, a
+fact that `acquire` states in `gives`. If not, it is `None`. `release` takes a
+`StaticCell<T>` and needs a proof that its location is `self.loc()`. The storage
+is then with the static again. `release` needs no root permission. The program
+is sequential (`mach.model`), so testing and setting the mark is one step.
 
 r[static.mut.cell]
-`std::mem::StaticCell<T, a>` is the right to a `T` stored at `a`. It is
-sealed, linear and has no bytes at run time. Its snapshot contains the model
-of the value in the storage, which `value()` gives, so two of its snapshots
-are equal only if the values are. The storage holds a valid `T` for as long as
-it exists. `get` reads the value in place and `get_mut` gives it to change in
-place, each through a pointer to `a`. `acquire` says nothing about `value()`. The
-storage need not be a static's: `mem.block.raw` makes a cell from any block of
+`std::mem::StaticCell<T>` is the right to a stored `T`. It is sealed and linear,
+and at run time it is the pointer to the storage. Its snapshot contains the
+location of the storage, which `loc` gives, and the model of the value in it,
+which `value` gives. So two snapshots are equal only if both are, and
+`StaticCell` is not `Fungible`. The storage holds a valid `T` for as long as the
+cell exists. `get` reads the value in place and `get_mut` gives it to change in
+place, which does not change the location. `acquire` says nothing about the
+value. The storage need not be a static's: `mem.block.raw` makes a cell from any block of
 the right size.
 
 r[static.mut.init]
@@ -63,14 +64,14 @@ built. A use of any other constant copies it, and relies on no more than that
 alignment of the data it copies from.
 
 r[mem.block.raw]
-`MemBlock::into_raw` takes a pointer to `a` and a
-`StaticCell<MemBlock<N, ALIGN>, a>`, and gives a pointer to the block's first
-byte, a `Fresh<a, N, ALIGN, INLINE>` and the proof that `a` is aligned to
-`ALIGN`, that `N` is positive and that `ALIGN` is a power of two.
-`MemBlock::from_raw` takes such a pointer and `Fresh`, with proofs that `a`
-is aligned to `ALIGN` and `N` is positive, and gives the `StaticCell` and its
-pointer back. Whatever the bytes hold is a valid `MemBlock`. Neither has a
-run-time effect.
+`MemBlock::into_raw` takes a `StaticCell<MemBlock<N, ALIGN>>`. It returns the
+cell's location `a` and a pointer to the block's first byte. In `gives` it has a
+`Fresh<a, N, ALIGN, INLINE>` and the proof that `a` is the pointer's and the
+cell's location and is aligned to `ALIGN`, that `N` is positive and that `ALIGN`
+is a power of two. `MemBlock::from_raw` takes such a pointer. It needs the
+`Fresh`, with proofs that `a` is aligned to `ALIGN` and `N` is positive, and gives
+a cell whose location is `a`. Whatever the bytes hold is a valid `MemBlock`.
+Neither has a run-time effect.
 
 Both need a proof that the size of `MemBlock<N, ALIGN>` is `N`, so that the
 `Fresh` covers the whole storage and no more. It is, unless `N` is not a

@@ -14,7 +14,7 @@ fn bad<a: Loc>(
     at: @(q.loc() === a),
     aligned: @(aligned(a, 4096)),
 ) {
-    let (p, cell, _back) = MemBlock::from_raw(q, block);
-    POOL.release(p, cell); //~ error[P0312]: nothing shows that `a` is POOL's location
+    let cell = MemBlock<4096, 4096>::from_raw<a>(q);
+    POOL.release(cell); //~ error[P0312]: nothing shows that `a` is POOL's location
 }
 //~ if-run: the block is lost, and POOL is marked free while it may be held

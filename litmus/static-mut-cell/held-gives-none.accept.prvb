@@ -8,15 +8,15 @@ use std::perm::{Abort, Globals};
 static mut COUNT: u32 = 0;
 
 fn main() -> u32 needs(Globals, Abort) {
-    let Some((_a, p, cell, _at)) = COUNT.acquire() else { abort() };
+    let Some(cell) = COUNT.acquire() else { abort() };
     let second = match COUNT.acquire() {
         None => 42,
-        Some((_b, q, other, _bt)) => {
-            COUNT.release(q, other);
+        Some(other) => {
+            COUNT.release(other);
             1
         },
     };
-    COUNT.release(p, cell);
+    COUNT.release(cell);
     second
 }
 

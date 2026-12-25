@@ -9,7 +9,7 @@ static mut COUNT: u32 = 0;
 static mut OTHER: u32 = 0;
 
 fn bad() needs(&Globals, &Abort) {
-    let Some((_a, p, cell, _at)) = COUNT.acquire() else { abort() };
-    OTHER.release(p, cell); //~ error[P0312]: nothing shows that the location is OTHER's
+    let Some(cell) = COUNT.acquire() else { abort() };
+    OTHER.release(cell); //~ error[P0312]: nothing shows that the location is OTHER's
 }
 //~ if-run: COUNT is never free again, and OTHER is marked free while it may be held

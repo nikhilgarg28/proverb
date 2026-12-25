@@ -10,12 +10,13 @@ use std::perm::{Abort, Globals, Heap};
 static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
 
 fn main() -> u32 needs(Globals, Heap, Abort) {
-    let Some((a, p, cell, _at)) = POOL.acquire() else { abort() };
-    let (q, block, _raw) = MemBlock::into_raw(p, cell);
+    let Some(cell) = POOL.acquire() else { abort() };
+    let (a, q) = MemBlock::into_raw(cell);
+    let _here: @(a === POOL.loc()) = _;
     let page = Raw<a, 65536>::adopt<4096, INLINE>(q);
     let (q, block) = page.release<4096, INLINE>();
-    let (p, cell, _back) = MemBlock::from_raw(q, block);
-    POOL.release(p, cell);
+    let cell = MemBlock<65536, 4096>::from_raw<a>(q);
+    POOL.release(cell);
     42
 }
 

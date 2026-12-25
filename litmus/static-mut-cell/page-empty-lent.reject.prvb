@@ -15,9 +15,9 @@ fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {
 }
 
 fn main() -> u32 needs(Globals, Abort) {
-    let Some((_a, p, mut cell, _at)) = NONE.acquire() else { abort() };
-    lend(cell.get_mut(p)); //~ error[P0901]: the block has no bytes
-    NONE.release(p, cell);
+    let Some(mut cell) = NONE.acquire() else { abort() };
+    lend(cell.get_mut()); //~ error[P0901]: the block has no bytes
+    NONE.release(cell);
     42
 }
 //~ if-run: `_some` proves that 0 is positive

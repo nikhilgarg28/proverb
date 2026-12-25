@@ -9,10 +9,11 @@ use std::perm::{Abort, Globals};
 static mut NONE: MemBlock<0, 4096> = MemBlock::UNINIT;
 
 fn main() -> u32 needs(Globals, Abort) {
-    let Some((_a, p, cell, _at)) = NONE.acquire() else { abort() };
-    let (q, block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0901]: the block has no bytes
-    let (p, cell, _back) = MemBlock::from_raw(q, block);
-    NONE.release(p, cell);
+    let Some(cell) = NONE.acquire() else { abort() };
+    let (a, q) = MemBlock::into_raw(cell); //~ error[P0901]: the block has no bytes
+    let _here: @(a === NONE.loc()) = _;
+    let cell = MemBlock<0, 4096>::from_raw<a>(q);
+    NONE.release(cell);
     42
 }
-//~ if-run: `_raw` proves that the location is aligned to 4096, but a type of size 0 may be at any address
+//~ if-run: `into_raw` proves that the location is aligned to 4096, but a type of size 0 may be at any address

@@ -6,9 +6,9 @@
 
 ## Summary
 
-Every `static mut`, of any type a static may have, works one way. `acquire` hands out a pointer to the
-storage and a linear value, the right to it; `release` takes both back. The
-right to a `static mut NAME: T` is a `StaticCell<T, a>`, and the storage
+Every `static mut`, of any type a static may have, works one way. `acquire` hands
+out one linear value, the right to the storage; `release` takes it back. The
+right to a `static mut NAME: T` is a `StaticCell<T>`, and the storage
 always holds a valid `T`. A page for an allocator is a `static mut` that
 holds a `MemBlock` (RFC 0090), whose permission `into_raw` and `from_raw`
 exchange for a `Fresh` over its bytes and back. A static starts from
@@ -30,7 +30,8 @@ questioned both on 2026-12-25, and this text has neither. A second
 fresh review read the result and found one hole: a `MemBlock` of 0 bytes was
 said to be aligned to `ALIGN`, though a type of size 0 has alignment 1. It also
 found nine gaps. A third fresh review read only the answers. It found the rule
-for empty blocks sound and seven smaller gaps, which this text closes.
+for empty blocks sound and seven smaller gaps, which this text closes. The owner then asked for a
+simpler `acquire`, and a cell now holds its own pointer.
 
 A `MemBlock` without its proof was tried in std: std checks, and the two arena
 programs that start on one give the same results. The refusal to build one of 0
@@ -58,18 +59,18 @@ smaller, and it lets a program see what it holds: today's rules put a
 static mut COUNT: u32 = 0;
 
 fn bump() -> Option<u32> needs(&Globals) {
-    let Some((_a, p, mut cell, _at)) = COUNT.acquire() else { return None; };
-    let n = cell.get(p).wrapping_add(1);
-    cell.get_mut(p) = n;
-    COUNT.release(p, cell);
+    let Some(mut cell) = COUNT.acquire() else { return None; };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    COUNT.release(cell);
     Some(n)
 }
 ```
 
 `cell` is linear, so a path that forgets to release does not compile.
 Releasing to another static does not either: nothing shows that the location
-is that static's. `_a` and `_at` are that location and its proof. They have no
-run-time form, and `release` finds the proof in scope.
+is that static's. The proof that `cell` is `COUNT`'s comes with `acquire`, and
+`release` finds it in scope.
 
 ### Signatures
 
@@ -80,32 +81,31 @@ pub struct StaticMut<T> { at: Snap<Loc>, .. }
 impl<T> StaticMut<T> {
     pub logic fn loc(self) -> Loc;
 
-    pub fn acquire(&self) -> Option<(
-        a: Loc,
-        p: Ptr<T>,
-        cell: StaticCell<T, a>,
-        at: @(p.loc() === a && a === self.loc()),
-    )>
-        needs(&Globals);
+    pub fn acquire(&self) -> (r: Option<StaticCell<T>>)
+        needs(&Globals)
+        gives(@(match snap!(r) {
+            Some(cell) => StaticCell::loc(cell) === self.loc(),
+            None => true,
+        }));
 
-    pub fn release<a: Loc>(&self, p: Ptr<T>, cell: StaticCell<T, a>)
-        needs(@(p.loc() === a && a === self.loc()));
+    pub fn release(&self, cell: StaticCell<T>)
+        needs(@(StaticCell::loc(snap!(cell)) === self.loc()));
 }
 
-#[derive(Phantom, !Discard)]
-pub struct StaticCell<T, a: Loc> { value: Snap<T>, .. }
+#[derive(!Discard)]
+pub struct StaticCell<T> { at: Ptr<T>, value: Snap<T>, .. }
 
-impl<T, a: Loc> StaticCell<T, a> {
+impl<T> StaticCell<T> {
+    pub logic fn loc(self: Snap<Self>) -> Loc;
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 
-    pub fn get(&self, p: Ptr<T>) -> (e: &T)
-        needs(@(p.loc() === a))
-        gives(@(snap!(e) === self.value()));
+    pub fn get(&self) -> (e: &T)
+        gives(@(snap!(e) === Self::value(snap!(self))));
 
-    pub fn get_mut(&mut self, p: Ptr<T>) -> (e: &mut T)
-        needs(@(p.loc() === a))
-        gives(@(snap!(e) === self.value()),
-              @(snap!(final!(self)).value() === snap!(final!(e))));
+    pub fn get_mut(&mut self) -> (e: &mut T)
+        gives(@(snap!(e) === Self::value(snap!(self))),
+              @(Self::value(snap!(final!(self))) === snap!(final!(e))),
+              @(Self::loc(snap!(final!(self))) === Self::loc(snap!(self))));
 }
 ```
 
@@ -123,10 +123,16 @@ storage. An `AllocId` would say the same thing twice. Only a `Fresh` has an
 origin, because an allocator that takes a block back has to be the one that
 gave it.
 
-`acquire` returns the cell and does not list it in `gives`. It may give
-nothing, and `gives` has no way to say so. And a cell knows the value in its
-storage, so two cells of one type are not interchangeable, which every entry
-of `gives` must be (`Fungible`).
+The cell holds the pointer to its storage, as a `Box` does. An earlier version
+returned the pointer, the location, a cell without bytes and the proof as four
+values, and the program had to carry all of them.
+
+`acquire` returns the cell and does not list it in `gives`, which finds an entry
+by its type alone. So any two values of an entry's type must be equal
+(`Fungible`), and two cells of one type may differ in their pointer and value.
+Also, `acquire` may fail, and `gives` cannot give a permission in one case only.
+A fact about one case it can, as `Vec::pop` does. A `Fresh` is `Fungible`, since
+its type says all there is to know of it, so `into_raw` below does list it.
 
 `T` is any type a static may have, so it is `Discard` (`static.class`), and
 the value left in the storage when the program ends is not dropped. An arena or
@@ -140,25 +146,39 @@ a type. A program has one thread, so the flag is a plain one.
 
 ```
 impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
-    pub fn into_raw<a: Loc>(p: Ptr<Self>, cell: StaticCell<Self, a>) -> (
-        q: Ptr<u8>,
-        block: Fresh<a, N, ALIGN, INLINE>,
-        raw: @(q.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
-    )
-        needs(@(p.loc() === a), @(layout_size<Self>() === N));
+    pub fn into_raw(cell: StaticCell<Self>) -> (a: Loc, q: Ptr<u8>)
+        needs(@(layout_size<Self>() === N))
+        gives(
+            Fresh<a, N, ALIGN, INLINE>,
+            @(q.loc() === a && a === StaticCell::loc(snap!(cell))),
+            @(aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+        );
 
-    pub fn from_raw<a: Loc>(q: Ptr<u8>, block: Fresh<a, N, ALIGN, INLINE>) -> (
-        p: Ptr<Self>,
-        cell: StaticCell<Self, a>,
-        at: @(p.loc() === a),
-    )
+    pub fn from_raw<a: Loc>(q: Ptr<u8>) -> (cell: StaticCell<Self>)
         needs(
+            Fresh<a, N, ALIGN, INLINE>,
             @(q.loc() === a && aligned(a, ALIGN) && N > 0),
             @(layout_size<Self>() === N),
             @(layout_align<Self>() === ALIGN),
-        );
+        )
+        gives(@(StaticCell::loc(snap!(cell)) === a));
 }
 ```
+
+A page that the Heap keeps for a while and gives back:
+
+```
+let Some(cell) = POOL.acquire() else { abort() };
+let (a, q) = MemBlock::into_raw(cell);
+let _here: @(a === POOL.loc()) = _;
+let page = Raw<a, 65536>::adopt<4096, INLINE>(q);
+// ..
+let (q, block) = page.release<4096, INLINE>();
+POOL.release(MemBlock<65536, 4096>::from_raw<a>(q));
+```
+
+`_here` is needed: `release` would otherwise have to join three equalities, which
+the proof search does not do by itself.
 
 Any bytes are a valid `MemBlock`, so `from_raw` asks nothing of the contents.
 It does ask for the exact size. `MemBlock<10, 16>` takes 16 bytes, and
@@ -179,7 +199,7 @@ a page at most. So a static of any kind is aligned to at most 4096
 (`static.align`), until a target states more.
 
 A program that wants the page only for one block can write
-`using<b> cell.get_mut(p) as q { .. }` and needs neither function. They are
+`using<b> cell.get_mut() as q { .. }` and needs neither function. They are
 for a page that is kept across functions, or for the whole run.
 
 ### Initial values
@@ -289,7 +309,7 @@ P0200.
 | Types and interfaces | Two new std types, and the constant `MemBlock::UNINIT`. A public static's type is `StaticMut<T>` to other modules. |
 | Contracts, logic and proofs | `loc()` and `value()` read private fields. Two acquisitions of one static give the same location. Nothing changes in proof search. |
 | Ownership and permissions | `StaticCell` is a new sealed linear value. No `PointsTo` comes from a static. |
-| Erasure and runtime behavior | A static is its storage and one flag. `StaticCell`, `into_raw` and `from_raw` have no run-time form. |
+| Erasure and runtime behavior | A static is its storage and one flag. A `StaticCell` is one pointer, and `Option<StaticCell<T>>` is as large, since the pointer is never null. `into_raw` and `from_raw` do nothing at run time. |
 | Modules, compilation and caching | A static's initial bytes depend on its initializer and the constants it names. A change to them rebuilds the static and no proof. |
 | C interoperability | None. No C declaration takes a `Fresh` whose origin is `INLINE` (`env.fresh`), so C is never handed a static page to free. |
 | Diagnostics | Existing codes: P0227, P0311, P0312, and P0901 for a program that is not built: a static aligned to too much, or the bytes of an empty block handed out. New: P0330, an initializer that is not a constant expression. |
@@ -336,9 +356,8 @@ design for threads has to say how `acquire` works between them, and which
 types a static may then hold.
 
 The build goes in this order, the Lean model before the compiler in each
-step: the static, its handle and `StaticCell`; `let .. else` over a tuple
-that holds a proof, which the compiler does not support yet; initializers that are
-tuples, structs, enums and unions, and a `const` in an `impl` with parameters,
-neither of which the compiler can emit yet; `into_raw` and `from_raw`; then an arena whose first page is
-static. Each step is compared with the model on the exported programs and
+step: the static, its handle and `StaticCell`; initializers that are tuples,
+structs, enums and unions, and a `const` in an `impl` with parameters, neither of
+which the compiler can emit yet; `into_raw` and `from_raw`; then an arena whose
+first page is static. Each step is compared with the model on the exported programs and
 run on every backend.

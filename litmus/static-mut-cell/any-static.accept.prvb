@@ -10,10 +10,10 @@ static mut HITS: u32 = 1;
 static mut MISSES: u32 = 40;
 
 fn bump(count: &StaticMut<u32>) -> u32 needs(&Globals, &Abort) {
-    let Some((_a, p, mut cell, _at)) = count.acquire() else { abort() };
-    let n = cell.get(p).wrapping_add(1);
-    cell.get_mut(p) = n;
-    count.release(p, cell);
+    let Some(mut cell) = count.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    count.release(cell);
     n
 }
 

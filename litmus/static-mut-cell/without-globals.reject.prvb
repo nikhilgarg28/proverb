@@ -8,6 +8,6 @@ static mut COUNT: u32 = 0;
 fn bad() {
     match COUNT.acquire() { //~ error[P0224]: no Globals in scope
         None => (),
-        Some((_a, p, cell, _at)) => COUNT.release(p, cell),
+        Some(cell) => COUNT.release(cell),
     }
 }

@@ -8,10 +8,10 @@ use std::perm::{Abort, Globals};
 static mut COUNT: u32 = 40;
 
 fn bump() -> u32 needs(&Globals, &Abort) {
-    let Some((_a, p, mut cell, _at)) = COUNT.acquire() else { abort() };
-    let n = cell.get(p).wrapping_add(1);
-    cell.get_mut(p) = n;
-    COUNT.release(p, cell);
+    let Some(mut cell) = COUNT.acquire() else { abort() };
+    let n = cell.get().wrapping_add(1);
+    cell.get_mut() = n;
+    COUNT.release(cell);
     n
 }
 

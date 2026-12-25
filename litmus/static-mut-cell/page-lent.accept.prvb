@@ -9,9 +9,9 @@ use std::perm::{Abort, Globals, Heap};
 static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
 
 fn main() -> u32 needs(Globals, Heap, Abort) {
-    let Some((_a, p, mut cell, _at)) = POOL.acquire() else { abort() };
-    using <_b> cell.get_mut(p) as _q { }
-    POOL.release(p, cell);
+    let Some(mut cell) = POOL.acquire() else { abort() };
+    using <_b> cell.get_mut() as _q { }
+    POOL.release(cell);
     42
 }
 

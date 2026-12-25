@@ -10,6 +10,6 @@ fn back<a: Loc>(
     q: Ptr<u8>,
     block: Fresh<a, 64, 16, INLINE>,
     at: @(q.loc() === a),
-) -> (p: Ptr<MemBlock<64, 16>>, cell: StaticCell<MemBlock<64, 16>, a>, back: @(p.loc() === a)) {
-    MemBlock::from_raw(q, block) //~ error[P0312]: nothing shows that `a` is aligned to 16
+) -> StaticCell<MemBlock<64, 16>> {
+    MemBlock<64, 16>::from_raw<a>(q) //~ error[P0312]: nothing shows that `a` is aligned to 16
 }

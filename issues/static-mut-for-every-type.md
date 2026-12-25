@@ -8,7 +8,7 @@
 ## Question
 
 Accept [RFC 0128](../design/rfcs/0128-static-mut-for-every-type.md): every
-`static mut` hands out its storage as a pointer and a linear value, and a
+`static mut` hands out its storage as one linear value, and a
 page for an allocator is a `static mut` that holds a `MemBlock`.
 
 ## Decisions
@@ -18,7 +18,7 @@ page for an allocator is a `static mut` that holds a `MemBlock`.
 | S1 | A type of its own for a static's bytes | **Decided 2026-12-25 03:05Z:** no, a `static mut` of type `MemBlock` |
 | S2 | How the permission's type names its static | By its location `a`, with a proof that it is the static's. The owner chose an `id: AllocId` parameter on 2026-12-25 02:41Z and asked at 05:42Z why it is needed. It is not: the location identifies a static |
 | S3 | Whether an initializer may call functions | **Decided 2026-12-25 05:42Z:** no; that is work of its own. This replaces the choice of 04:14Z, any function that needs no permission |
-| S4 | Which permission `acquire` gives | `StaticCell<T, a>`, its own type, returned as a value. `gives` takes only interchangeable permissions, and `acquire` can fail. The Heap's `Grant` would make the compiler know a Corp |
+| S4 | Which permission `acquire` gives | `StaticCell<T>`, its own type, which holds the pointer. It is the only thing returned as a value. `gives` takes only interchangeable permissions, and `acquire` can fail. The Heap's `Grant` would make the compiler know a Corp |
 | S5 | What the name of a static stands for | A value of the std type `StaticMut<T>`, so a function can take any static by reference |
 | S6 | Whether `release` needs `&Globals` | No, as `static.mut.globals` says today |
 | S7 | Which types have `into_raw` and `from_raw` | Only `MemBlock`. For another type `from_raw` would need a proof that the bytes are a valid value |
@@ -57,3 +57,9 @@ A fresh review of the fixes alone found the rule for empty blocks sound, and
 seven smaller gaps. Fixed: the rule says which programs are refused;
 `MemBlock` leaves its module spec, so that `UNINIT` can name a private field; one
 example was rejected for another reason than it cites.
+
+### 2026-12-25, a simpler `acquire`
+The owner asked why `acquire` returns four things (06:39Z). It now returns one:
+the cell holds its pointer, and the proof comes through `gives`. `into_raw` and
+`from_raw` pass the `Fresh` through `gives` and `needs`. The new signatures type
+check with stand-in bodies, `let .. else` included.
