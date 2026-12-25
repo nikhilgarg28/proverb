@@ -329,6 +329,13 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    /// What meets each supertrait with an interface of the trait an
+    /// implementation implements, by the implementation's path: the
+    /// supertrait's path and its witness, over the implementation's
+    /// parameters as its own witness is. An implementation selected for
+    /// `T: Eq` gives what another's witness reads as `T: PartialEq`.
+    #[serde(default)]
+    super_witnesses: LayeredMap<String, Vec<(String, c::TmTree)>>,
     /// Each implementation's associated types, by name: the snapshot type,
     /// model type, model function and layout a call passes where a run-time type
     /// parameter's bound leaves one open (`generic_binders`).
@@ -538,6 +545,20 @@ impl Env {
         Some(out)
     }
 
+    /// The supertraits without arguments of the trait `path`, transitively.
+    fn supers_of(&self, path: &str) -> Vec<&str> {
+        let direct = |s: &str| self.simple_supers.get(s).into_iter().flatten();
+        let mut out: Vec<&str> = vec![];
+        let mut todo: Vec<&str> = direct(path).map(String::as_str).collect();
+        while let Some(s) = todo.pop() {
+            if !out.contains(&s) {
+                todo.extend(direct(s).map(String::as_str));
+                out.push(s);
+            }
+        }
+        out
+    }
+
     /// The name Core gives the trait `path`: the prelude's, for one bound
     /// to it by language item.
     pub fn core_trait(&self, path: &str) -> String {
@@ -646,6 +667,7 @@ impl Env {
         self.result_tuples.freeze();
         self.field_witnesses.freeze();
         self.witnesses.freeze();
+        self.super_witnesses.freeze();
         self.assoc_terms.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
@@ -1281,6 +1303,7 @@ impl Env {
             runtime_calls: BTreeMap::new(),
             field_witnesses: LayeredMap::new(),
             witnesses: LayeredMap::new(),
+            super_witnesses: LayeredMap::new(),
             assoc_terms: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
@@ -1862,6 +1885,12 @@ impl Env {
         // An associated type's terms can wait for the shape of a struct of
         // this program, declared below: those still missing are tried again.
         let mut pending = implementations;
+        // What meets an implementation's supertraits waits for their
+        // witnesses in the same way.
+        let mut partial: Vec<_> = (pending.iter())
+            .filter(|(_, i, _)| !i.super_impls.is_empty())
+            .map(|&(d, i, _)| (d, i))
+            .collect();
         let mut incomplete = vec![];
         let mut collect_witnesses = |env: &mut Env| {
             loop {
@@ -1886,8 +1915,19 @@ impl Env {
                     incomplete.push((d, i));
                     false
                 });
-                let mut added = !found.is_empty();
+                let mut supers = vec![];
+                partial.retain(|&(d, i)| {
+                    let path = d.path_of(d.path);
+                    let known = env.super_witnesses.get(path).map_or(0, Vec::len);
+                    let (met, all) = Types::new(env, d).super_witnesses(d.node, i);
+                    if met.len() > known {
+                        supers.push((path.to_string(), met));
+                    }
+                    !all
+                });
+                let mut added = !found.is_empty() || !supers.is_empty();
                 env.witnesses.extend(found);
+                env.super_witnesses.extend(supers);
                 incomplete.retain(|&(d, i)| {
                     let path = d.path_of(d.path);
                     let mut terms = env.assoc_terms.get(path).cloned().unwrap_or_default();
