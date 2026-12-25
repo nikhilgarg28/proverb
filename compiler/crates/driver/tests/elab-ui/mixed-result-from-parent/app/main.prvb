@@ -1,6 +1,5 @@
 // An owned part is moved out of the body, so not out of a parent the caller
 // lends (`fn.accessor.mixed`).
-use std::logical::Snap;
 use std::perm::Fungible;
 
 #[derive(!Discard, Phantom)]

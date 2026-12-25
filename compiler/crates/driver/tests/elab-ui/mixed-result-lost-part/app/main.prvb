@@ -1,6 +1,5 @@
 // A linear part of a result is lost where only another part is used
 // (`fn.accessor.mixed`).
-use std::logical::Snap;
 use std::perm::Fungible;
 
 #[derive(!Discard, Phantom)]
