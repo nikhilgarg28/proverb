@@ -1,0 +1,20 @@
+{
+  "question": "Must a labeled loop that is the value of a `break` stand in parentheses?",
+  "spec": [
+    "syntax.loop.label"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f() -> u32 {\n    'b: loop { break 'b 'a: loop { break 'a 3; }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "needs parentheses as the value of a `break`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

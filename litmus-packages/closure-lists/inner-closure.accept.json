@@ -1,0 +1,13 @@
+{
+  "question": "Can a closure inside a closure list what the outer one lists?",
+  "spec": [
+    "fn.capture.all"
+  ],
+  "rfc": "0123",
+  "issue": "issues/closures-list-what-they-use.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn check(limit: u32) -> bool needs(&Abort) {\n    both([limit, &Abort] |x| both([limit, x, &Abort] |y| { assert!(x < limit); true }))\n}\n"
+  }
+}

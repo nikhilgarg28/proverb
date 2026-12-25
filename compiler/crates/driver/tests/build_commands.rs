@@ -6435,6 +6435,29 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     run(&[]);
 }
 
+/// An array or a slice whose elements are their own models.
+#[test]
+fn slices_of_bools_are_lent_and_read() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bool_elements\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/bool-elements.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[cfg(feature = "jitter")]
 #[test]
 fn chapter13_jitter_packs_array_literals_repetition_and_borrowed_elements() {
@@ -9394,6 +9417,59 @@ fn strategies_read_the_fields_of_values() {
         for part in says.iter().chain(&["P0312"]) {
             assert!(errors.contains(part), "{part}: {errors}");
         }
+    }
+}
+
+/// The steps of a strategy write out the model of a run-time value, for an
+/// enum by a test of each variant. The proof that they find names it again:
+/// written out in every place, it made Core several times larger.
+#[test]
+fn a_strategys_proof_names_the_models_of_values() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"use std::logical::ModelOf;
+use std::proof::Goal;
+
+#[derive(Copy)]
+struct Span { from: u32, to: u32 }
+
+#[derive(Copy)]
+enum Item { Gap, At(u32) }
+
+logic fn start(s: ModelOf<Span>) -> Nat {
+    s.from
+}
+
+logic fn place(i: ModelOf<Item>) -> Nat {
+    match i { Item::Gap => 0, Item::At(n) => n }
+}
+
+fn read(s: Span, i: Item) -> ()
+gives(@(start(s) === s.from), @(place(i) === unfold!(place(i))))
+{
+    let _a: @(start(s) === s.from) = prove!(_) by |g: Goal| g.open(names!(start)).check();
+    let _b: @(place(i) === unfold!(place(i))) =
+        prove!(_) by |g: Goal| g.open(names!(place)).check();
+}
+
+fn main() {}
+"#,
+    );
+    let out = success(w.run(&["elab", "--core", "main.prvb"]));
+    let core: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bodies = core["program"]["bodies"].to_string();
+    // what the steps opened, and the values it is about
+    for name in [
+        "$unfold equation main::place",
+        "Item.model.rec",
+        "\"model\"",
+    ] {
+        assert!(bodies.contains(name), "{name}: {bodies}");
+    }
+    // a model of a struct and of an enum, written out
+    for name in ["Span.model.mk", "Bool.rec"] {
+        assert!(!bodies.contains(name), "{name}: {bodies}");
     }
 }
 

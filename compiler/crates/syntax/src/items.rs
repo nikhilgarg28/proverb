@@ -372,7 +372,7 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`.
+    /// `#[decreases(e)]` and for `#[decidable(p)]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
@@ -385,6 +385,16 @@ impl P<'_> {
             self.bump();
             self.expr();
             self.expect(RParen, "`)`");
+        }
+        // `#[decidable(p)]`: `p` names a function (logic.decide.fn.proof).
+        if self.at_word(0, "decidable") {
+            let decidable = self.open();
+            self.bump();
+            if self.eat(LParen) {
+                self.expr();
+                self.expect(RParen, "`)`");
+            }
+            self.close(decidable, Decidable);
         }
         let mut depth = 1;
         while depth > 0 {
