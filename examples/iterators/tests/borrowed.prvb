@@ -11,7 +11,7 @@ fn immediate_generic_function() needs(Abort) {
     let found =
         either(
             3u32,
-            [& limit, & mut count] |x| {
+            [&limit, &mut count] |x| {
                 count = count.wrapping_add(1u32);
                 x > limit
             },
@@ -25,13 +25,13 @@ fn immediate_generic_function() needs(Abort) {
 fn borrowed_predicate() needs(Abort) {
     let limit = 3u32;
     let mut cursor = 0u32..8u32;
-    assert(cursor.any([& limit] |n| n > limit));
+    assert(cursor.any([&limit] |n| n > limit));
     assert(cursor.next() == Some(5u32));
     let mut calls = 0u32;
     assert(
         cursor
             .any(
-                [& mut calls] |n| {
+                [&mut calls] |n| {
                     calls = calls.wrapping_add(1u32);
                     n == 7u32
                 },
@@ -44,7 +44,7 @@ fn borrowed_predicate() needs(Abort) {
 fn mapped_receiver() needs(Abort) {
     let limit = 3u32;
     let mut m = (0u32..6u32).map(|x| x.wrapping_add(1u32));
-    assert(m.any([& limit] |x| x > limit));
+    assert(m.any([&limit] |x| x > limit));
     assert(m.next() == Some(5u32));
 }
 
@@ -52,9 +52,9 @@ fn mapped_receiver() needs(Abort) {
 fn borrowed_on_temporary() needs(Abort) {
     let x = 1u32..6u32;
     let limit = 3u32;
-    assert(x.iter().any([& limit] |n| n == limit));
-    assert(x.iter().map(|x| x.wrapping_add(1u32)).any([& limit] |n| n == limit));
-    assert((1u32..6u32).any([& limit] |n| n == limit));
+    assert(x.iter().any([&limit] |n| n == limit));
+    assert(x.iter().map(|x| x.wrapping_add(1u32)).any([&limit] |n| n == limit));
+    assert((1u32..6u32).any([&limit] |n| n == limit));
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn borrowed_find_and_empty() needs(Abort) {
     assert(
         it
             .find(
-                [& mut calls, limit] |n| {
+                [&mut calls, limit] |n| {
                     calls = calls.wrapping_add(1u32);
                     n == limit
                 },
@@ -77,7 +77,7 @@ fn borrowed_find_and_empty() needs(Abort) {
     assert(
         !it
             .any(
-                [& mut calls] |_| {
+                [&mut calls] |_| {
                     calls = calls.wrapping_add(1u32);
                     true
                 },
@@ -92,7 +92,7 @@ fn named_borrowed_predicate() needs(Abort) {
     let limit = 2u32;
     {
         let test =
-            [& limit, & mut n] |x| {
+            [&limit, &mut n] |x| {
                 n = n.wrapping_add(1usize);
                 x == limit
             };
@@ -111,7 +111,7 @@ fn increase(n: &mut u32) -> u32 {
 #[test]
 fn earlier_effects_happen_before_capture() needs(Abort) {
     let mut n = 40u32;
-    assert(either(increase(&mut n), [& n] |x| x == n, 0u32));
+    assert(either(increase(&mut n), [&n] |x| x == n, 0u32));
     assert(n == 41u32);
 }
 
@@ -122,7 +122,7 @@ fn borrowed_distinct_output() needs(Abort) {
     assert(
         it
             .find_map(
-                [& limit] |x| if x > limit {
+                [&limit] |x| if x > limit {
                     Some(true)
                 } else {
                     None
@@ -139,17 +139,17 @@ fn borrowed_reduction() needs(Abort) {
     let x = 1u32..5u32;
     x.iter()
         .for_each(
-            [& mut total] |n| {
+            [&mut total] |n| {
                 total = total.wrapping_add(n);
             },
         );
     assert(total == 10u32);
-    let sum = x.iter().fold(0u32, [& total] |acc, n| acc.wrapping_add(n).wrapping_add(total));
+    let sum = x.iter().fold(0u32, [&total] |acc, n| acc.wrapping_add(n).wrapping_add(total));
     assert(sum == 50u32);
 }
 
 fn generic_source<I: Iterator<Item = u32>>(mut it: I, limit: u32) -> bool needs(&I::Needs) {
-    it.any([& limit] |x| x == limit)
+    it.any([&limit] |x| x == limit)
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn borrowed_in_generic_context() needs(Abort) {
 fn borrowed_position() needs(Abort) {
     let mut it = 1u32..8u32;
     let n = 4u32;
-    let index = it.position([& n] |x| x == n);
+    let index = it.position([&n] |x| x == n);
     assert(index == Some(3usize));
     assert(it.next() == Some(5u32));
 }
@@ -199,14 +199,14 @@ impl Source for Override {
 
 fn through_source<S: Source>(s: S) -> bool {
     let n = 1u32;
-    s.ask([& n] |x| n == x)
+    s.ask([&n] |x| n == x)
 }
 
 #[test]
 fn borrowed_override_dispatch() needs(Abort) {
     let n = 1u32;
     let s = Override {};
-    assert(s.ask([& n] |x| n == x));
+    assert(s.ask([&n] |x| n == x));
     assert(through_source(s));
     assert(!through_source(DefaultSource {}));
 }
@@ -229,7 +229,7 @@ fn borrowed_through_generic_functions() needs(Abort) {
     let mut count = 0u32;
     {
         let check =
-            [& limit, & mut count] |x| {
+            [&limit, &mut count] |x| {
                 count = count.wrapping_add(1u32);
                 x > limit
             };
@@ -255,7 +255,7 @@ fn recursive_borrowed_callback() needs(Abort) {
     let target = 2u32;
     assert(
         retry(
-            [& mut attempts, & target] |x| {
+            [&mut attempts, &target] |x| {
                 attempts = attempts.wrapping_add(1usize);
                 x == target
             },
@@ -278,9 +278,9 @@ fn ask_source<S: Source>(s: S, f: |&u32| -> bool) -> bool {
 #[test]
 fn forwarded_alias_and_override() needs(Abort) {
     let n = 1u32;
-    assert(alias_then_forward(0u32, 1u32, [& n] |x| x == n));
-    assert(ask_source(Override {}, [& n] |x| x == n));
-    assert(!ask_source(DefaultSource {}, [& n] |x| x == n));
+    assert(alias_then_forward(0u32, 1u32, [&n] |x| x == n));
+    assert(ask_source(Override {}, [&n] |x| x == n));
+    assert(!ask_source(DefaultSource {}, [&n] |x| x == n));
 }
 
 trait CheckedAction {
@@ -311,7 +311,7 @@ fn callbacks_with_permission() needs(Abort) {
     let mut result = 0u32;
     let value =
         immediate(
-            [& mut result] |x| {
+            [&mut result] |x| {
                 result = x;
                 x
             },
@@ -327,7 +327,7 @@ fn explicit_input<T>(v: T, f: |x: T| -> u32) -> u32 {
 #[test]
 fn explicit_callback_types() needs(Abort) {
     let k = 1u32;
-    assert(explicit_input<u32>(41u32, [& k] |x| x.wrapping_add(k)) == 42u32);
+    assert(explicit_input<u32>(41u32, [&k] |x| x.wrapping_add(k)) == 42u32);
     assert(explicit_input<u32>(41u32, [k] |x| x.wrapping_add(k)) == 42u32);
     assert(explicit_input<u32>(41u32, |x| x.wrapping_add(1u32)) == 42u32);
 }
@@ -372,7 +372,7 @@ fn named_callback_through_alias() needs(Abort) {
     let mut count = 0usize;
     {
         let callback =
-            [& mut count] |x| {
+            [&mut count] |x| {
                 count = count.wrapping_add(1usize);
                 x == 2u32
             };
@@ -394,8 +394,8 @@ fn multiple_borrowed_arguments() needs(Abort) {
     let mut last = 0u32;
     let result =
         compose(
-            [& step] |x| x.wrapping_add(step),
-            [& mut last] |y| {
+            [&step] |x| x.wrapping_add(step),
+            [&mut last] |y| {
                 last = y;
                 y.wrapping_add(1u32)
             },
@@ -408,7 +408,7 @@ fn multiple_borrowed_arguments() needs(Abort) {
 fn named_loan_is_borrowed_per_call() needs(Abort) {
     let k = 1u32;
     let add =
-        [& k] |x| {
+        [&k] |x| {
             x.wrapping_add(k)
         };
     assert(immediate(add) == 42u32);
@@ -454,7 +454,7 @@ fn comparison_and_key_callbacks_can_borrow() needs(Abort) {
     let smallest =
         (1u32..4u32)
             .min_by(
-                [& reverse] |x, y| if reverse {
+                [&reverse] |x, y| if reverse {
                     x > y
                 } else {
                     x < y
@@ -464,7 +464,7 @@ fn comparison_and_key_callbacks_can_borrow() needs(Abort) {
     let largest =
         (1u32..4u32)
             .max_by_key(
-                [& mut calls] |x| {
+                [&mut calls] |x| {
                     calls = calls.wrapping_add(1u32);
                     x
                 },
@@ -481,7 +481,7 @@ fn borrowed_short_circuit() needs(Abort) {
         cursor
             .try_fold(
                 0u32,
-                [& mut seen] |acc, x| {
+                [&mut seen] |acc, x| {
                     seen = seen.wrapping_add(1u32);
                     if x == 2u32 {
                         None
