@@ -617,6 +617,13 @@ impl From<InstanceKey> for Key {
     }
 }
 
+/// A digest of the written form of `value`. The hash takes that as a whole:
+/// it is slow at the many small parts in which it is written.
+fn digest(context: &str, value: &impl serde::Serialize) -> [u8; 32] {
+    let text = serde_json::to_vec(value).expect("a key is a serializable tree");
+    blake3::derive_key(context, &text)
+}
+
 impl InstanceKey {
     fn root(name: &str) -> Self {
         Self::Function {
@@ -632,10 +639,8 @@ impl InstanceKey {
             return crate::ir::source_symbol(name);
         }
         // A tagged tree of ordered fields, with neither arena indices nor
-        // maps. Stream into the digest without allocating a second copy.
-        let mut hash = blake3::Hasher::new_derive_key("proverb generated instance v1");
-        serde_json::to_writer(&mut hash, self).expect("an instance key is a serializable tree");
-        *hash.finalize().as_bytes()
+        // maps.
+        digest("proverb generated instance v1", self)
     }
 
     fn displayed_arguments(&self) -> &[RuntimeType] {

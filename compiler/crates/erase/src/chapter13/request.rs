@@ -262,9 +262,7 @@ impl DataKey {
         if let Self::Static(name) = self {
             return crate::ir::source_data_symbol(name);
         }
-        let mut hash = blake3::Hasher::new_derive_key("proverb generated data v1");
-        serde_json::to_writer(&mut hash, self).expect("portable storage identity");
-        *hash.finalize().as_bytes()
+        super::digest("proverb generated data v1", self)
     }
 
     pub(super) fn members(

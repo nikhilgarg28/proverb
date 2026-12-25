@@ -958,6 +958,7 @@ dependencies = [
 name = "proverb-diag"
 version = "0.0.0"
 dependencies = [
+ "memchr",
  "serde",
 ]
 
