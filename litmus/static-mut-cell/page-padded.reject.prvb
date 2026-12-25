@@ -2,14 +2,15 @@
 //~ spec: mem.block.raw
 //~ rfc: 0128
 
-use std::mem::MemBlock;
-use std::ops::abort;
-use std::perm::{Abort, Globals};
+use foundation::corp::Fresh;
+use foundation::mem::{Loc, aligned};
+use std::mem::{INLINE, MemBlock, StaticCell};
 
-static mut PAGE: MemBlock<10, 16> = MemBlock::UNINIT;
-
-fn main() -> u32 needs(Globals, Abort) {
-    let Some((_a, p, cell, _at)) = PAGE.acquire() else { abort() };
-    let (_q, _block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
-    42
+fn bytes<a: Loc>(p: Ptr<MemBlock<10, 16>>, cell: StaticCell<MemBlock<10, 16>, a>, at: @(p.loc() === a)) -> (
+    q: Ptr<u8>,
+    block: Fresh<a, 10, 16, INLINE>,
+    raw: @(q.loc() === a && aligned(a, 16)),
+) {
+    let (q, block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
+    (q, block, _)
 }

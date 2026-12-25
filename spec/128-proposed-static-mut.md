@@ -14,7 +14,7 @@ copied nor written. The value is a place of the program, like a `static`: the
 storage and the mark that says whether the storage is with the static. Its
 snapshot is the location of the storage, which `NAME.loc()` gives, and which is
 the same at every use. (The storage lives for the whole run, so no other static
-and no block that is live during the run has that location.)
+and no other block that is live during the run has that location.)
 
 `acquire` needs `&Globals`. If the storage is with the static, it gives a
 location `a`, a pointer to it, a `StaticCell<T, a>` and the proof that `a` is
@@ -47,14 +47,20 @@ r[mem.block.uninit]
 whose bytes nothing has written. `MemBlock` is `Literal` and holds no proof
 about `N` and `ALIGN`. Where its bytes are handed out, by entering it or by
 `into_raw`, it is known that `N` is positive, that `ALIGN` is a power of two and
-that the block is aligned to it, since a program is not built if it hands out
-the bytes of a block of which one of these is false. `MemBlock::new()` still
-asks for the proof, and so refuses such a block where it is made.
+that the block is aligned to it. To make this true, a program is not built if
+it has an instance ([gen.recursion](17-generic-declarations.md)) that enters a block, or
+calls `into_raw` on one, of which one of these is false. Whether that code can
+run makes no difference. A generic function that is never used with such a block
+has no such instance. The error names the block's type and the place in the
+program that asks for the instance. `MemBlock::new()` still asks for the proof,
+and so refuses such a block where it is made; `UNINIT` does not.
 
 r[static.align]
 A target states the largest alignment it guarantees for a static, which is
 4096 for every target today. A program with a `static`, a `static mut` or a
-placed constant whose type is aligned to more is not built.
+constant placed through a `Static<T>` whose type is aligned to more is not
+built. A use of any other constant copies it, and relies on no more than that
+alignment of the data it copies from.
 
 r[mem.block.raw]
 `MemBlock::into_raw` takes a pointer to `a` and a

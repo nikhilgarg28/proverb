@@ -51,3 +51,9 @@ found one hole and nine gaps. Fixed: handing out the bytes of a `MemBlock` of 0
 bytes is refused when the program is built, since such a block has alignment 1;
 `MemBlock` may be the type of a constant (S10); the rules now state who holds a
 block, what `&NAME` points to, `Discard`, and the alignment of every static.
+
+### 2026-12-25, third review
+A fresh review of the fixes alone found the rule for empty blocks sound, and
+seven smaller gaps. Fixed: the rule says which programs are refused;
+`MemBlock` leaves its module spec, so that `UNINIT` can name a private field; one
+example was rejected for another reason than it cites.

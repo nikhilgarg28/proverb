@@ -29,8 +29,8 @@ named a static by an `AllocId` and ran functions in initializers. The owner
 questioned both on 2026-12-25, and this text has neither. A second
 fresh review read the result and found one hole: a `MemBlock` of 0 bytes was
 said to be aligned to `ALIGN`, though a type of size 0 has alignment 1. It also
-found nine gaps. The text answers all of them, and the answers have not been
-reviewed.
+found nine gaps. A third fresh review read only the answers. It found the rule
+for empty blocks sound and seven smaller gaps, which this text closes.
 
 A `MemBlock` without its proof was tried in std: std checks, and the two arena
 programs that start on one give the same results. The refusal to build one of 0
@@ -215,11 +215,24 @@ both facts, now from the trusted step that hands out the bytes:
 - `N`: a type of size 0 has alignment 1, whatever its `align` says
   (`types.zero-size`). So handing out the bytes of a `MemBlock<0, 4096>` would
   claim an alignment it does not have. The compiler knows `N` where it compiles
-  that step, and refuses the program.
+  that step, and refuses the program. This relies on a function with const
+  parameters being compiled once for each value. A compiler that shares one body
+  between values has to keep the check.
 
-`new()` keeps its two needs, so a local block with a bad size or alignment is an
-error where it is written, also in a library that is only checked. For a static
-the error comes when the program is built.
+The refusal is made for each instance the program has, used or not, by
+`proverb check` as well as by a build. Until then generic code may hold a fact
+that is false for a block nobody can hand out: `lend<0>` would prove `0 > 0`
+after it returns, but no program that contains `lend<0>` is built. No logical
+code can call these steps, so nothing false is provable without running one.
+
+`new()` keeps its two needs, so a block it makes with a bad size or alignment is
+an error where it is written, also in generic code that nothing uses. A block
+that starts as `UNINIT` is refused only where its bytes are handed out.
+
+`UNINIT` names the block's private field. A module spec shows a constant's
+initializer (RFC 0051), so it could not hold this one. `MemBlock` therefore moves
+to an ordinary module of std, where a private field stays private. Only the
+origin `INLINE`, whose definition no user may see, stays behind a spec.
 
 Unwritten bytes take no room in the executable. Nothing about a value in a
 `static mut` reaches a proof: `acquire` cannot say what an earlier holder
@@ -236,7 +249,7 @@ is accepted, a static can use it, and nothing here changes.
 | `static.mut.cell` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/not-released.reject.prvb`, `litmus/static-mut-cell/initial-value.reject.prvb` |
 | `static.mut.init` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/unset.accept.prvb`, `litmus/static-mut-cell/initializer-calls.reject.prvb`, `litmus/static-mut-cell/linear.reject.prvb` |
 | `static.align` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/aligned-past-the-limit.reject.prvb`, `litmus/static-mut-cell/static-past-the-limit.reject.prvb` |
-| `mem.block.uninit` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/page-positive.accept.prvb`, `litmus/static-mut-cell/page-empty.reject.prvb`, `litmus/static-mut-cell/page-empty-lent.reject.prvb` |
+| `mem.block.uninit` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/page-positive.accept.prvb`, `litmus/static-mut-cell/page-empty.reject.prvb`, `litmus/static-mut-cell/page-empty-lent.reject.prvb`, `litmus/static-mut-cell/page-empty-unused.reject.prvb` |
 | `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb`, `litmus/static-mut-cell/page-padded.reject.prvb` |
 
 ## Rules revised when built
@@ -249,9 +262,11 @@ is accepted, a static can use it, and nothing here changes.
 | `static.mut.globals` | "What `acquire` gives is an ordinary memory permission" reads "is a `StaticCell`". Who needs `&Globals` does not change. |
 | `mem.block` | A `MemBlock` holds no proof about `N` and `ALIGN`. What entering one says does not change; it now rests on `mem.block.uninit`. |
 | `types.class.literal` (RFC 0052) | A union may declare `Literal` as a struct or enum does: every payload has it. "a union" leaves the list of types without it. |
-| `const.expr` | The list of literals gains union literals. A `const` in an `impl` with parameters is one constant for each instance. |
+| `const.item`, `const.expr` | A constant may also be declared in an `impl`; with parameters it is one constant for each instance. The list of literals gains union literals. |
 | `static.class` (RFC 0052) | A `static mut` still needs only `Discard`. The reason given, that "no handle to it is ever formed", reads "no `Static` handle", since `&NAME` is a `&StaticMut<T>`. |
-| `env.fresh`, `mach.model` | Every live block is tagged by exactly one Corp, held by exactly one `Fresh`, held by exactly one `StaticCell`, or with its static. `into_raw` and `from_raw` move a block between a cell and a `Fresh`, also one that a `using` block has lent. While a `using` block lends the bytes of a page through `get_mut`, the cell is borrowed and the `Fresh` holds them. |
+| `env.fresh`, `mach.model` | Every live block is tagged by exactly one Corp, held by exactly one `Fresh`, held by exactly one `StaticCell` that is not lent, or with its static. `into_raw` and `from_raw` move a block between a cell and a `Fresh`, also one that a `using` block has lent. While a `using` block lends the bytes of a page through `get_mut`, the cell is borrowed and the `Fresh` holds them. |
+| `trusted.statics` (TRUST.md) | Names `StaticMut` and `StaticCell`. A new row for `MemBlock` names `enter_inline`, `leave_inline`, `into_raw` and `from_raw`, and the refusal they rest on. |
+| `core.sound.statement` | In the model `enter_inline` and `into_raw` have no execution for an `N` of 0 or a bad `ALIGN`, and the model of erasure refuses such an instance. So the statement is about programs that are built. |
 | `assumed.target` (TRUST.md) | Adds that the loader aligns a static to what the target states (`static.align`). |
 | `core.ctx.own`, `core.ghost.homes` | A `static mut` that has not been acquired is the home of its `StaticCell`, in place of a `PointsTo`. The storage of a `StaticCell` is the home of what its value holds. |
 | `core.dyn.static`, `core.sound.trusted`, `trust.base` | "the permission" of a `static mut` reads "the `StaticCell`". |
