@@ -1,0 +1,10 @@
+//~ question: Can a tuple of places be passed where a tuple is taken by value?
+//~ spec: values.place.tuple, values.second-class
+
+fn first(p: (u32, u32)) -> u32 { p.0 }
+
+fn main() -> u32 {
+    let a = 1u32;
+    let b = 2u32;
+    first((&a, &b)) //~ error[P0211]: a borrow is no value
+}

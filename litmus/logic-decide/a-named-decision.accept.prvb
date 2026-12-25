@@ -1,0 +1,20 @@
+//~ question: Does a `bool` that is known to be the result of a `decide!` tell its proposition, whichever side of the equation it is on?
+//~ spec: logic.hole.fact, logic.hole.goal, logic.decide.facts
+
+logic fn holds(z: bool, d: Nat, s: Nat, e: @(z === decide!(d === s)), h: @(z === true)) -> @(d === s) { _ }
+
+logic fn fails(z: bool, d: Nat, s: Nat, e: @(z === decide!(d === s)), h: @(z === false)) -> @(!(d === s)) { _ }
+
+logic fn turned(d: Nat, s: Nat, e: @(true === decide!(d < s && 0 < d))) -> @(0 < d) { _ }
+
+pub struct Flags { pub zero: bool }
+
+// as an instruction's contract says what a flag holds
+fn compare(d: u64, s: u64) -> (f: Flags) gives(@(f.zero === decide!(d === s))) { Flags { zero: d == s } }
+
+fn flag(d: u64, s: u64) {
+    let f = compare(d, s);
+    if f.zero { prove!(d === s); } else { prove!(!(d === s)); }
+}
+
+fn main() {}
