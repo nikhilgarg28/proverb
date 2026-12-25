@@ -361,7 +361,7 @@ def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
   -- A completed declaration remains visible in the spec that declares it.
-  | .file => it.spec.any (·.1 == file) || w.below fm it.module
+  | .file => it.file == file || it.spec.any (·.1 == file) || w.below fm it.module
   | .modl => it.module == fm
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
