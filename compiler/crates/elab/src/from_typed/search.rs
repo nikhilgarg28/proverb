@@ -328,9 +328,10 @@ fn check(
     check_aside(plans, k, st, l, a, failure)
 }
 
-/// The comparison `goal` by [`super::linear`], which proves nearly all that
-/// hold. So it comes before the steps for goals of every kind, each of which
-/// reads the whole scope to find that it proves no comparison.
+/// The comparison `goal` by reflexivity or by [`super::linear`], which prove
+/// nearly all that hold. So they come before the steps for goals of every
+/// kind, each of which reads the whole scope to find that it proves no
+/// comparison.
 fn comparison(
     plans: Option<&super::linear::Plans>,
     k: &c::kernel::Kernel<'_>,
@@ -347,6 +348,9 @@ fn comparison(
     };
     if !compares {
         return None;
+    }
+    if let Some(p) = reflexivity(k, st, l, goal) {
+        return Some(p);
     }
     match super::linear::prove_id(k, st, l, goal, plans) {
         Ok(p) => Some(p),
