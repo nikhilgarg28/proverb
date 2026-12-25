@@ -1,0 +1,13 @@
+{
+  "question": "Does a module's own `search` stand for itself after `by`?",
+  "spec": [
+    "mod.prelude",
+    "logic.prove.strategy"
+  ],
+  "rfc": "0144",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\n/// Arithmetic alone.\nlogic fn search(g: Goal) -> Option<Proof> { g.linear() }\n\nlogic fn weaker(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(a <= b) by search }\n"
+  }
+}

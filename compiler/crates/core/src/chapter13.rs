@@ -538,31 +538,49 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
-    /// Nested shared places. The shape records leaf markers and tuple
-    /// arities in postfix order, preserving the type of a whole subtree.
+    /// Nested shared places, and shared places that carry proofs
+    /// (`core.check.place-tuple.proofs`). The shape records leaf markers and
+    /// tuple arities in postfix order, preserving the type of a whole
+    /// subtree. `proofs` has the proofs of each tuple in the same order, and
+    /// leaves out the empty lists at its end.
     Group {
         ps: Vec<Place>,
         shape: Vec<usize>,
+        #[serde(default)]
+        proofs: Vec<Vec<Tm>>,
+    },
+}
+
+/// The parts of a shared tuple of places: a place, or a tuple of parts with
+/// the proofs its type has, in order.
+enum Grouped<'a, T> {
+    Leaf(T),
+    Node {
+        parts: Vec<Grouped<'a, T>>,
+        proofs: &'a [Tm],
     },
 }
 
 /// Interpret a shared tuple shape. No leaf can be skipped or used twice
 /// by the encoding. Repeated loans are separate checked places.
-fn group_places<T>(
+fn group_places<'a, T>(
     shape: &[usize],
+    proofs: &'a [Vec<Tm>],
     mut leaves: impl Iterator<Item = T>,
-    mut join: impl FnMut(Vec<T>) -> T,
-) -> Option<T> {
+) -> Option<Grouped<'a, T>> {
+    let mut proofs = proofs.iter();
     let mut stack = Vec::new();
     for &n in shape {
         if n == 0 {
-            stack.push(leaves.next()?);
+            stack.push(Grouped::Leaf(leaves.next()?));
         } else {
             let parts = stack.split_off(stack.len().checked_sub(n)?);
-            stack.push(join(parts));
+            let proofs = proofs.next().map_or(&[][..], |ts| ts);
+            stack.push(Grouped::Node { parts, proofs });
         }
     }
-    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+    let left = leaves.next().is_some() || proofs.next().is_some();
+    if shape.last() == Some(&0) || stack.len() != 1 || left {
         return None;
     }
     stack.pop()

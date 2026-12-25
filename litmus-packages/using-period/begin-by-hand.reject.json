@@ -1,0 +1,18 @@
+{
+  "question": "May a program begin a lifetime itself?",
+  "spec": [
+    "ops.using.period.only",
+    "life.block"
+  ],
+  "rfc": "0145",
+  "issue": "issues/lifetimes-and-using.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Lifetime, Period};\n\nfn total() {\n    let k = Lifetime::begin();\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "only by `using`"
+  }
+}

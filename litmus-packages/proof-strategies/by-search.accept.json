@@ -1,0 +1,13 @@
+{
+  "question": "Does `by search` prove what `g.search(names!())` does, with no import?",
+  "spec": [
+    "logic.prove.strategy",
+    "mod.prelude"
+  ],
+  "rfc": "0144",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn cases(p: Prop, q: Prop, r: Prop, h: @(p || q), left: @(p ==> r), right: @(q ==> r)) -> @(r) {\n    prove!(_) by search\n}\n\nlogic fn at_a_value(f: Nat -> Nat, h: @(forall |n: Nat| f(n) === n), a: Nat) -> @(f(f(a)) === a) {\n    prove!(f(f(a)) === a) by search\n}\n"
+  }
+}

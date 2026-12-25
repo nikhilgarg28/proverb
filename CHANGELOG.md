@@ -5,6 +5,17 @@ only the current rules; the history lives here.
 
 ## 2026-12-25
 
+### `by search` (RFC 0144, accepted, being built)
+
+- `search` is in the prelude beside `check`, `compute` and `linear`, so
+  `prove!(_) by search` replaces `prove!(_) by |g: Goal| g.search(names!())`
+  (`logic.prove.strategy`).
+
+### Equal structs have equal fields (RFC 0141, accepted, not on main yet)
+
+- From `x === y` for two structs, `_` knows `x.f === y.f` for each field that the
+  goal or a fact reads (`logic.hole.fact`). Before, that needed a written proof.
+
 ### What `needs` and `gives` are
 
 - Chapter 4 says that they are sugar for a longer parameter and result list, and
@@ -32,6 +43,12 @@ only the current rules; the history lives here.
   ([chapter 140](spec/140-proposed-asm-core.md)). Before, the arm could use the payload and knew
   nothing about the union.
 - The core writes an asm block as two statements, and its labels as a group of join points.
+
+### Memory operands of asm code in the core (RFC 0142, accepted, not built)
+
+- The core writes an instruction's operand in memory as a kind of argument of its own, for places in
+  the function's own frame ([chapter 142](spec/142-proposed-asm-memory-operands.md)). Nothing changes
+  in what a source program means.
 
 ### Labels in asm code (RFC 0130, accepted, not built)
 

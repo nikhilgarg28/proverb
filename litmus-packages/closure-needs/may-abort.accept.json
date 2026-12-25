@@ -1,0 +1,17 @@
+{
+  "question": "Can `map` store a closure that asserts?",
+  "spec": [
+    "fn.closure.needs",
+    "fn.closure.needs.type"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn total(end: u32) -> u32 needs(&Abort) {\n    (0u32..end)\n        .map(|x| needs(&Abort) {\n            assert!(x < 9);\n            x\n        })\n        .sum()\n}\n\n// total(4) => 6\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  }
+}

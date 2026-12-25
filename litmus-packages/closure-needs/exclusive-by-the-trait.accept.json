@@ -1,0 +1,16 @@
+{
+  "question": "Can a closure need an exclusive permission where the trait's method takes one?",
+  "spec": [
+    "fn.closure.needs.type"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::Fungible;\n\ntrait Task {\n    type N: ?Discard + Fungible;\n    fn run(&mut self) -> u32 needs(&mut Self::N);\n}\nfn go<F: Task + Discard>(mut f: F) -> u32 needs(&mut F::N) { f.run() }\n\nfn exclusive() -> u32 needs(&mut Abort) { 3 }\n\nfn total() -> u32 needs(&mut Abort) {\n    go(|| needs(&mut Abort) { exclusive() })\n}\n\n// total() => 3\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  }
+}

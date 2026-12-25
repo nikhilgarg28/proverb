@@ -1,0 +1,17 @@
+{
+  "question": "Can a closure use a fact about its parameter that the trait's method doesn't require?",
+  "spec": [
+    "fn.closure.needs.method"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Op {\n    fn run(&self, i: usize) -> u32;\n}\nfn go<F: Op + Discard>(f: F) -> u32 { f.run(2) }\n\nfn total() -> u32 {\n    let xs = [1u32, 2, 3, 4];\n    go([xs] |i| xs[i])\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "i < 4"
+  }
+}

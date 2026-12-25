@@ -18,7 +18,8 @@ def main (args : List String) : IO UInt32 := do
   match result with
   | .ok l =>
     IO.println s!"Lean's kernel accepts {l.definitions.length} definitions and \
-      {l.inductives.length} inductive types, and refuses {l.wrong.length} wrong definitions"
+      {l.inductives.length} inductive types, \
+      {l.judgements.size} judgements ({l.unfinished.length} declarations unfinished), and refuses {l.wrong.length} wrong definitions"
     return 0
   | .error e =>
     IO.eprintln s!"Lean's kernel: {e}"

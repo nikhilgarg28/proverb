@@ -1,0 +1,71 @@
+//~ exit 42
+// A field that was just written is the value written to it: what a call then
+// promises of the field is known of that value.
+enum Reg {
+    Unset,
+    Set(u64),
+}
+
+struct Pair {
+    a: Reg,
+    b: Reg,
+}
+
+struct Outer {
+    pair: Pair,
+    n: u32,
+}
+
+fn get(r: &Reg) -> (n: u64) needs(@(matches!(r, Reg::Set(_)))) gives(@(r === Reg::Set(n))) {
+    match r {
+        Reg::Set(n) => n,
+        Reg::Unset => unreachable(_),
+    }
+}
+
+// The number held in `a`, or 0.
+fn check(p: &Pair) -> (n: u64) gives(@(n > 0 ==> p.a === Reg::Set(n))) {
+    match p.a {
+        Reg::Set(n) => n,
+        Reg::Unset => 0,
+    }
+}
+
+fn written(p: &mut Pair, v: Reg) -> u64 {
+    p.a = v;
+    if check(&p) > 0 {
+        get(&p.a)
+    } else {
+        0
+    }
+}
+
+fn written_inside(q: &mut Outer, v: Reg) -> u64 {
+    q.pair.a = v;
+    if check(&q.pair) > 0 {
+        get(&q.pair.a)
+    } else {
+        0
+    }
+}
+
+fn built(v: Reg, b: Reg) -> u64 {
+    let p = Pair { a: v, b: b };
+    if check(&p) > 0 {
+        get(&p.a)
+    } else {
+        0
+    }
+}
+
+fn main() -> u32 {
+    let mut q = Outer { pair: Pair { a: Reg::Unset, b: Reg::Unset }, n: 0 };
+    let x = written(&mut q.pair, Reg::Set(20));
+    let y = written_inside(&mut q, Reg::Set(21));
+    let z = built(Reg::Set(1), Reg::Unset);
+    if x == 20 && y == 21 && z == 1 {
+        42
+    } else {
+        1
+    }
+}

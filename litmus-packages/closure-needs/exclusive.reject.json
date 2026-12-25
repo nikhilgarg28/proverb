@@ -1,0 +1,20 @@
+{
+  "question": "Can a closure passed to `map` need an exclusive permission?",
+  "spec": [
+    "fn.closure.needs.type"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn exclusive() -> u32 needs(&mut Abort) { 1 }\n\nfn total() -> u32 needs(&mut Abort) {\n    (0u32..4).map(|x| needs(&mut Abort) { exclusive() }).sum()\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "&mut Abort"
+  }
+}

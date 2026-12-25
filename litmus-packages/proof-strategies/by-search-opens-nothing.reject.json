@@ -1,0 +1,17 @@
+{
+  "question": "Does `by search` open a definition that the goal calls?",
+  "spec": [
+    "logic.prove.strategy",
+    "logic.strategy.steps"
+  ],
+  "rfc": "0144",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn double(n: Nat) -> Nat { n + n }\n\nlogic fn small(n: Nat) -> @(n <= double(n)) {\n    prove!(_) by search\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the strategy found no proof"
+  }
+}

@@ -138,10 +138,10 @@ fn-contract/mutable-contracts-entry-final-variant-3.reject.prvb:15 P0312: report
 fn-contract/mutable-contracts-entry-final-variant-4.reject.prvb:11 P0312: reported
 fn-contract/mutable-contracts-entry-final-variant-5.reject.prvb:16 P0312: reported
 fn-contract/mutable-contracts-entry-final-variant-6.reject.prvb:11 P0312: reported
-fn-contract/mutable-primitive-requirements-variant-2.reject.prvb:57 P0224: not yet: a generic logical argument left to infer
+fn-contract/mutable-primitive-requirements-variant-2.reject.prvb:57 P0224: not yet: a generic logical argument this call does not determine
 fn-contract/mutable-primitive-requirements-variant-3.reject.prvb:53 P0224: not yet: a call whose implementations the compiler could not find
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb:63 P0210: reported
-fn-contract/mutable-primitive-requirements-variant-5.reject.prvb:63 P0224: not yet: a generic logical argument left to infer
+fn-contract/mutable-primitive-requirements-variant-5.reject.prvb:63 P0224: not yet: a generic logical argument this call does not determine
 fn-contract/mutual-contracts-across-files-variant-2.reject.prvb:19 P0312: reported
 fn-contract/mutual-contracts-across-files-variant-4.reject.prvb:13 P0312: reported
 fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a permission the compiler could not type
@@ -171,7 +171,7 @@ fn-contract/unit-empty-contracts-variant-2.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-5.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-6.reject.prvb:6 P0312: reported
 fn-contract/unit-empty-contracts-variant-7.reject.prvb:4 P0312: reported
-fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: not yet: a permission argument other than a local
+fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: reported
 fn-contract/unprovable-postcondition.reject.prvb:7 P0312: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
@@ -884,7 +884,7 @@ perm-charter/snapshots-with-charter-actions-variant-3.reject.prvb:24 P0224: wron
 perm-charter/terminal-conditional-charter-arms-variant-2.reject.prvb:48 P0200: reported
 perm-deed/certified-loop-deed-operations-variant-2.reject.prvb:62 P0312: reported
 perm-deed/certified-loop-deed-operations-variant-3.reject.prvb:56 P0200: reported
-perm-deed/contract-indices-written-deeds-variant-2.reject.prvb:56 P0224: not yet: a generic logical argument left to infer
+perm-deed/contract-indices-written-deeds-variant-2.reject.prvb:56 P0224: not yet: a generic logical argument this call does not determine
 perm-deed/contract-indices-written-deeds-variant-3.reject.prvb:89 P0224: wrong: reports P0200
 perm-deed/deed-alongside-data-variant-2.reject.prvb:53 P0224: wrong: reports P0200
 perm-deed/deed-alongside-data-variant-3.reject.prvb:53 P0224: wrong: reports P0310
@@ -997,8 +997,8 @@ perm-record/local-records-pack-indices-variant-3.reject.prvb:56 P0224: core reje
 perm-record/match-arms-outer-permissions-variant-2.reject.prvb:14 P0311: reported
 perm-record/mixed-results-transfer-variant-2.reject.prvb:74 P0200: not yet: a proof in this position
 perm-record/nominal-permission-carrier-bound.reject.prvb:57 P0200: reported
-perm-record/omitted-record-requirements-variant-2.reject.prvb:86 P0224: not yet: a permission argument other than a local
-perm-record/omitted-record-requirements-variant-3.reject.prvb:90 P0224: not yet: a permission argument other than a local
+perm-record/omitted-record-requirements-variant-2.reject.prvb:86 P0224: reported
+perm-record/omitted-record-requirements-variant-3.reject.prvb:90 P0224: reported
 perm-record/owned-permissions-loop-backedges-variant-2.reject.prvb:11 P0310: wrong: reports P0311
 perm-record/owned-permissions-loop-backedges-variant-3.reject.prvb:7 P0224: reported
 perm-record/owned-permissions-reaching-arms-variant-2.reject.prvb:15 P0310: wrong: reports P0311
