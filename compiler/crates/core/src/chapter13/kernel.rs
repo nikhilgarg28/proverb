@@ -5971,7 +5971,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// The first of `candidates` the kernel converts to `t`, under `l`
-    /// lowered and checked once ([`Kernel::same`] for each, in one pass).
+    /// lowered once. All of them are known to have a type under `l`, and are
+    /// not checked again: the answer is a hint for a proof, which is checked.
     pub fn first_same(
         &self,
         st: &mut Store,
@@ -5990,7 +5991,7 @@ impl<'p> Kernel<'p> {
                 .enumerate()
                 .filter_map(|(i, u)| Some((i, interned(ids, env, scope, **u).ok()?)))
                 .unzip();
-            Ok(env.first_equal_ids_here(t, &us)?.map(|j| index[j]))
+            Ok(env.first_known_equal_here(t, &us)?.map(|j| index[j]))
         })
         .ok()?
     }
@@ -6088,10 +6089,32 @@ impl<'p> Kernel<'p> {
     /// The type `A` of `t` under `l`, and the universe `A` is in
     /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
     pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+        self.typed(st, l, t, CheckedLogicEnv::infer_sort_id_here)
+    }
+
+    /// [`Self::type_of`] of a part of `l`, or of another term that was
+    /// checked under `l`. It is not checked again, so the answer means
+    /// nothing for a term that has no type.
+    pub fn known_type_of(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+    ) -> Option<(Tm, u32)> {
+        self.typed(st, l, t, CheckedLogicEnv::known_sort_id_here)
+    }
+
+    fn typed(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        read: impl FnOnce(&mut CheckedLogicEnv, Id) -> Result<(Id, u32), String>,
+    ) -> Option<(Tm, u32)> {
         let (a, w, names) = self
             .under(st, l, |scope, ids, env| {
                 let lowered = interned(ids, env, scope, *t)?;
-                let (a, w) = env.infer_sort_id_here(lowered)?;
+                let (a, w) = read(env, lowered)?;
                 Ok((a, w, scope.names.to_vec()))
             })
             .ok()?;

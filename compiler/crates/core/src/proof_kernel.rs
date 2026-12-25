@@ -3091,6 +3091,18 @@ impl CheckedLogicEnv {
         })
     }
 
+    /// [`Self::infer_sort_id_here`] of a `term` that is known to have a type:
+    /// it is read without checking `term` again ([`Kernel::known_type`]). Of
+    /// any other term the answer means nothing.
+    pub fn known_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            let a = k.known_type(c, term)?;
+            let u = k.sort_at(c, a, false)?;
+            Ok((a, u))
+        })
+    }
+
     /// The universe the type `ty` is in, under the kept telescope.
     pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.own();
@@ -3156,14 +3168,24 @@ impl CheckedLogicEnv {
         })
     }
 
-    /// [`Self::first_equal_here`] at interned terms; a candidate that does
-    /// not type check is passed over.
-    pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
+    /// [`Self::first_equal_here`] at interned terms that are all known to
+    /// have a type. They are not checked again, so the answer is only a hint
+    /// for what to prove.
+    pub fn first_known_equal_here(
+        &mut self,
+        target: Id,
+        candidates: &[Id],
+    ) -> Result<Option<usize>> {
         self.own();
         self.in_telescope(&[], |k, c| {
-            k.infer(c, target)?;
+            let ty = k.known_type(c, target)?;
             for (i, &u) in candidates.iter().enumerate() {
-                if checked_equal(k, c, u, target) {
+                let bound = c.entries.len();
+                let same = k
+                    .known_type(c, u)
+                    .and_then(|t| Ok(k.equal(c, t, ty)? && k.equal(c, u, target)?));
+                c.truncate(bound);
+                if same.unwrap_or(false) {
                     return Ok(Some(i));
                 }
             }
@@ -4274,7 +4296,7 @@ mod let_tests {
         env.set_telescope(0, &entries).unwrap();
         let target = env.input_here(&five).unwrap();
         let ids = candidates.map(|t| env.input_here(&t).unwrap());
-        let found = env.first_equal_ids_here(target, &ids);
+        let found = env.first_known_equal_here(target, &ids);
         assert_eq!(found.unwrap(), Some(1));
     }
 

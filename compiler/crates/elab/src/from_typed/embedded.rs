@@ -153,7 +153,7 @@ impl Walk<'_, '_> {
         if !info.has_var() || !info.closed() || info.has_hole() || info.has_now() {
             return self.term(st, t);
         }
-        let Some((prop, 0)) = self.k.type_of(st, self.l, &t) else {
+        let Some((prop, 0)) = self.k.known_type_of(st, self.l, &t) else {
             return self.term(st, t);
         };
         let prop = self.term(st, prop);

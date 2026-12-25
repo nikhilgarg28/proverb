@@ -5252,7 +5252,7 @@ pub(super) fn injections_of(
             let u = if e.level == 1 {
                 1
             } else {
-                let Some((_, u)) = k.type_of(st, l, &xi) else {
+                let Some((_, u)) = k.known_type_of(st, l, &xi) else {
                     continue;
                 };
                 u
@@ -5339,7 +5339,7 @@ fn same_constructor(
         let level = if level == 1 {
             1
         } else {
-            k.type_of(st, l, &t)?.1
+            k.known_type_of(st, l, &t)?.1
         };
         let eq = tm!(st, ["Eq" @[level] ty t v]);
         let h = derive_t(k, st, l, eq)?;
