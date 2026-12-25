@@ -61,8 +61,8 @@ and it is checked in the same way. A value like that:
 ### What the writer of an adapter writes
 
 Each trait for closures, and `Iterator`, says what a value of the type
-borrows: `Shared` for what it borrows by `&`, `Excl` for `&mut`. They take
-the place of today's `Needs`, which is the same thing for permissions only.
+borrows: `Shared` for what it borrows by `&`, `Excl` for `&mut`. A method that
+may call the closure takes both as ordinary parameters.
 
 ```
 pub struct Map<I, F> { source: I, f: F }
@@ -72,45 +72,36 @@ impl<A, B, I: Iterator<Item = A>, F: Mapper<A, Output = B>> Iterator for Map<I, 
     type Shared = (I::Shared, F::Shared);
     type Excl = (I::Excl, F::Excl);
 
-    fn next(&mut self) -> Option<B> needs(&Self::Shared, &mut Self::Excl) {
-        match self.source.next() {
-            Some(x) => Some(self.f.map(x)),
+    fn next(&mut self, shared: &Self::Shared, excl: &mut Self::Excl) -> Option<B> {
+        match self.source.next(&shared.0, &mut excl.0) {
+            Some(x) => Some(self.f.map(&shared.1, &mut excl.1, x)),
             None => None,
         }
     }
 }
 ```
 
-An adapter in std says `type Needs = (I::Needs, F::Needs)` and
-`needs(&Self::Needs)` today, so this is one more line and one more entry. An
-iterator that borrows nothing has `type Shared = (); type Excl = ();`.
-Generic code that calls `next` on an `I` declares
-`needs(&I::Shared, &mut I::Excl)`, where it declares `needs(&I::Needs)` today.
+An iterator that borrows nothing has `type Shared = (); type Excl = ();`.
+Generic code that calls `next` on an `I` takes `&I::Shared` and `&mut I::Excl`
+and passes them on.
 
-### How a call finds the places
+A closure with several entries has a tuple, in the order of its list:
+`[&mut n, &mut m]` has `Excl = (u32, u32)`. A permission that a closure lists
+is a part of `Shared` or `Excl` like any other entry. `Iterator::Needs` stays
+for what an iterator itself requires, such as `Alive<k>` for the elements of a
+lent slice.
 
-- Where the closure's type is known, the call passes the variables that the
-  closure lists. The compiler has the list, so nothing is searched for.
-- In generic code, `self.source.next()` takes the entry that is `I::Shared`,
-  or the part of an entry that is, as it takes `I::Needs` out of
-  `(I::Needs, F::Needs)` today.
+### Who fills them in
 
-`needs` entries must be `Fungible`, because the compiler may pick any value of
-the type. `F::Excl` may be `u32`, which is not. The exception is safe here
-because nothing is picked by its type: `F::Excl` always means what `F`
-borrows, and two different closures have two different types. The alternative
-without an exception is to write both as ordinary parameters:
+Where the closure's type is known, the caller leaves the two arguments out and
+the compiler adds the variables of the closure's list. It doesn't look for
+anything by type. It is what happens today when a closure is passed directly
+to a function that calls it.
 
 ```
-fn next(&mut self, shared: &Self::Shared, excl: &mut Self::Excl) -> Option<B> {
-    match self.source.next(&shared.0, &mut excl.0) {
-        Some(x) => Some(self.f.map(&shared.1, &mut excl.1, x)),
-        None => None,
-    }
-}
+let mut it = xs.iter().copied().map([&mut n, &mut m] |x| ..);
+it.next();      // compiled as it.next(((), ()), ((), (&mut n, &mut m)))
 ```
-
-Both compile to the same program. This second form is what was run.
 
 ### Returned and stored iterators
 
@@ -135,13 +126,13 @@ the list says, and gives the error where the mistake is.
 
 ## Rules
 
-The spec text and its examples follow the choice below. The rules that change
+The spec text and its examples follow once the owner agrees with the design. The rules that change
 are `fn.capture.storage`, `elab.capture.environment` and
 `fn.closure.second-class`.
 
 ## Evidence
 
-Programs with `map` and `filter` written by hand in the second form. Each has
+Programs with `map` and `filter` written by hand as above. Each has
 a closure with `[&mut n]` in `map` and one with `[&lim]` in `filter`.
 
 - They give the right result in dev and release builds: pulled with `next`,
@@ -168,7 +159,7 @@ a closure with `[&mut n]` in `map` and one with `[&lim]` in `filter`.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Iterator` and the closure traits get `Shared` and `Excl` in place of `Needs`. Every iterator outside std must be changed once. |
+| Types and interfaces | `Iterator` and the closure traits get `Shared` and `Excl`. Every iterator outside std must be changed once. |
 | Contracts, logic and proofs | An iterator's `step` still speaks about the iterator alone. What a closure does to the places that it borrows is not known after a chain, as today for a closure passed on. |
 | Ownership and permissions | A value whose type contains a borrowing closure holds the places like an alias. |
 | Erasure and runtime behavior | The struct has no field for a borrow. A borrowed permission is an erased part of `Shared` and costs nothing. |
@@ -183,6 +174,10 @@ a closure with `[&mut n]` in `map` and one with `[&lim]` in `filter`.
   lifetime, in signatures and in Core. That is the design Proverb left.
 - **Lend first**, as today. It works, but the chain sits in a `using` block,
   and the program in the summary can't be written.
+- **`needs(&Self::Shared, &mut Self::Excl)`** instead of parameters. An
+  adapter's body would stay as it is today, but `needs` takes only `Fungible`
+  types, and `u32` is not one. The owner keeps that rule without exceptions
+  (2026-12-25).
 - **The compiler adds both types and both arguments everywhere.** Nobody
   writes them, but every generic function that takes a value has to carry
   them, whether an iterator is involved or not.
@@ -195,7 +190,7 @@ contains one.
 
 ## Unresolved questions
 
-- Whether the two are entries of `needs` (recommended) or ordinary parameters.
+- Whether the owner agrees with passing both on by hand in adapters.
 - Build order: the closure traits have both types already. Then `Iterator` and
   std's adapters, then the rule that a value holds what its closures borrow,
   then RFC 0123's lists.
