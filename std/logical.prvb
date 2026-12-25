@@ -123,6 +123,47 @@ pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
     T::exact(a, b, h)
 }
 
+// Sameness that evaluation decides: `decide!(a === b)` at a type other than
+// `Nat`, `Int` and `bool` is `T::same(a, b)` (logic.decide.forms).
+#[attr(Lang { item: "logic.decidable_eq" })]
+pub trait DecidableEq: Logical {
+    logic fn same(a: Self, b: Self) -> bool;
+
+    logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b);
+}
+
+impl DecidableEq for Nat {
+    logic fn same(a: Nat, b: Nat) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Nat, b: Nat) -> @(<Nat as DecidableEq>::same(a, b) === true <==> a === b) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
+impl DecidableEq for Int {
+    logic fn same(a: Int, b: Int) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Int, b: Int) -> @(<Int as DecidableEq>::same(a, b) === true <==> a === b) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
+impl DecidableEq for bool {
+    logic fn same(a: bool, b: bool) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: bool, b: bool) -> @(
+        <bool as DecidableEq>::same(a, b) === true <==> a === b
+    ) {
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
+    }
+}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
@@ -641,7 +682,7 @@ pub prop Exists<T: Logical>(p: T -> Prop) {
 // Core's. `len` and `get` are ordinary logic fns; proof search knows that
 // `len` agrees with Core's own length.
 #[attr(Lang { item: "list" })]
-#[derive(Logical)]
+#[derive(Logical, DecidableEq)]
 pub enum List<T> {
     Nil,
     Cons(T, List<T>),
@@ -853,6 +894,25 @@ pub logic fn congr<A: Logical, B: Logical, x: A, y: A>(e: @(x === y), f: A -> B)
 
 pub logic fn subst<A: Logical, x: A, y: A>(e: @(x === y), p: A -> Prop, h: @(p(x))) -> @(p(y)) {
     prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A proof of `false` as one of `False`, which `unreachable` takes: with a
+// fact that is `false` where it stands, `unreachable(refute(h))` finds
+// nothing by search.
+pub logic fn refute(h: @(false)) -> @False {
+    _
+}
+
+// What a comparison of two numbers decides, the comparison of two that equal
+// them decides too.
+pub logic fn renumber<p: Prop, x: Int, y: Int>(
+    e: @(decide!(x === y) <==> p),
+    i: Int,
+    j: Int,
+    hi: @(i === x),
+    hj: @(j === y),
+) -> @(decide!(i === j) <==> p) {
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Direct views of the prelude operations on snapshots. Each elided

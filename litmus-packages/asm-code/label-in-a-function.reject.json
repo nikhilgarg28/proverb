@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an ordinary function take a label of the code that calls it?",
+  "spec": [
+    "asm.jump"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::Label;\nfn leave(to: Label) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only an instruction takes a `Label`"
+  }
+}

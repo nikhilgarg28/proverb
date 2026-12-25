@@ -525,19 +525,18 @@ retained exports. Unchanged files can share the previous allocation.
 Individual exports never pin old source files. Live trees and indexing
 structures cost additional memory.
 
-`finite-instantiation` counts successful generic growth checks reused
-across edits or adjacent production and test targets in a command.
-A live target tries its own previous inputs before trying the preceding
-target's inputs. Each target retains its own last successful snapshot.
-This check runs before reaching any execution roots. A
-monomorphic body cannot contribute a source parameter to the graph.
-Retain the result when generic signatures, traits, implementations and
-the frozen library layers match and each generic body still requests the
-same calls and function addresses in order. A changed type argument in
-an unreachable body can invalidate this check. Editing a literal without
-changing those requests leaves it valid. Body checking still runs for
-the edit. Only successful checks are retained.
-With `--verify-incremental`, `verify-growth` rebuilds it on each hit.
+`finite-instantiation` counts the checks of `gen.recursion` that kept
+what an earlier one found and followed no new instance. The check runs
+before any execution roots are known, on every function, and keeps what
+each one needs. An edit follows again only the functions whose bodies
+now need something else, and what those lead to. A literal changes
+nothing, and a changed type argument counts as a miss, also in a body
+that nothing reaches. When a signature, a trait or an implementation
+changes, everything is followed again. Production and test targets of
+one command share what they keep, and each live target has its own.
+After an error nothing is kept.
+With `--verify-incremental`, `verify-growth` starts from nothing on each
+hit and compares.
 
 `admitted-logic` counts whole environments. `admitted-definition` counts
 individual logical declarations outside the pinned library. A live check

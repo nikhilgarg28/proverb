@@ -317,7 +317,7 @@ fn same_runtime_header(
     compare!(
         path, file, module, node, lang, langs, opened_bodies, type_impls;
         type_params, wheres, generic, params, needs, ret, ret_mode, ret_places,
-        result, result_parts, logical_results, gives, decreases, attrs,
+        result, result_parts, logical_results, gives, decreases, decidable, attrs,
     )
 }
 
