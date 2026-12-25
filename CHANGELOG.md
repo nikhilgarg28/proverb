@@ -85,6 +85,37 @@ only the current rules; the history lives here.
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
 
+### A range of the whole array has the array's contents (RFC 0106, accepted, being built)
+
+- `a[..]`, `a[0..]` and `a[0..3]` on an array of 3 have the array's own
+  element list in Core, so facts carry between them and `a`
+  (`core.check.element`, `core.check.call.part`, `core.check.alias`). Before,
+  Core described them by a different term, and `sort(&mut a[..])` followed by
+  `binary_search(&a[..], &key)` was refused.
+- A contract about `a[0..hi]` called with `hi` equal to the full length no
+  longer matches the caller's `a[..]` by itself.
+
+### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
+
+- `project_ref`, `project_mut` and `split_mut` turn a storable reference into
+  one to a part, chosen by a value that implements `Part`, `PartMut` or
+  `Split`. Slice elements, ranges and splits are ordinary checked code over
+  them, and a program can write its own selectors.
+- The three are the only functions that build a `Ref` or `RefMut` or change
+  one in place. A trusted function may now have a body, checked like any
+  other (`mod.std.trusted.checked`). The compiler no longer recognises
+  projections by the shape of std's source.
+- A shared part may be a static; an exclusive part always comes from the
+  whole. Writing to a `static` is reported as P0228.
+
+### Slice chapter for methods
+
+- `spec/slice.md` states what holds for every slice method and where they
+  differ from Rust. It no longer repeats about 100 signatures, which std's own
+  source states and the compiler checks. `spec/array.md` drops the cursor
+  functions that are gone.
+- `spec/index.md` lists `splice_list`, the snapshots a released range leaves.
+
 ### A `using` block may use up its permission (RFC 0109, accepted, being built)
 
 - The block may pass the permission `enter` gave it by value. It must hold
@@ -180,6 +211,27 @@ only the current rules; the history lives here.
   its own trait (`ops.using.head`). An entry uses the held place as an
   argument is used, so an earlier hold of it excludes the entry
   (`core.check.enter`).
+
+## 2026-12-21
+
+### Bounded indexing (`ops.index`)
+
+`Index::index_value` now takes a proof of validity. Previously it required
+a result even for invalid indices. `IndexMut` now specifies the selected
+cell on entry and release and requires preservation of every other
+valid element. One bound and one call suffice.
+
+Runtime element brackets on arrays and slices now select the std
+accessors, including for elements without `Discard`. The checked
+projection keeps a loan on the selected cell. Returning two exclusive
+element loans requires evidence that their indices differ.
+
+### Accessor release proofs (RFC 0102)
+
+An explicit proof closure at an accessor return can bind the future
+snapshots left by the borrower. The slice library uses these proofs to
+derive its read guarantees from the logical list operations. For raw
+writes, pass the list proofs explicitly or use a checked accessor.
 
 ## 2026-12-20
 
