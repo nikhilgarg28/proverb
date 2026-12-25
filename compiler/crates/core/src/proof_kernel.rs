@@ -2349,7 +2349,7 @@ impl CheckedLogicEnv {
     /// Whether this environment was made in `st` or a store it extends,
     /// after exactly these inductive types and reserved names. A checker
     /// can then start from its definitions ([`Self::revise`]).
-    pub(crate) fn declared_after<'a>(
+    pub fn declared_after<'a>(
         &self,
         st: &Store,
         inductives: impl Iterator<Item = &'a Inductive>,
