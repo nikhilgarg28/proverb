@@ -1846,9 +1846,12 @@ fn data_equations(logic: &mut Logic<'_, '_>, b: &Branch) -> Vec<Equation> {
     let mut out: Vec<Equation> = vec![];
     for f in &b.facts {
         let Some((at, x, y)) = data_equation(logic.st, f.says) else {
+||||||| 13857ab356
+        let Some([ty, x, y]) = data_equation(st, f.says) else {
             continue;
         };
         let ty = at.ty;
+||||||| 13857ab356
         // the model of a run-time value, as `x` in `x === E::None`
         let models = [x, y].map(|t| logic.is_model(&b.l, t));
         let st = &mut *logic.st;

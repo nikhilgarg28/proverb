@@ -2575,6 +2575,35 @@ impl Types<'_> {
         })
     }
 
+    /// The field `field` of `base`, a value whose type is a shape. Core
+    /// reads it from a term that says its shape (`core.syntax.terms`). One
+    /// that does not, as a call, is read from a `let` at the type of `base`,
+    /// whose binder says it.
+    fn shape_field(&self, base: &t::Expr, field: &str, s: &mut Scope) -> R<c::TmTree> {
+        use c::TmTree as T;
+        let value = Box::new(self.term(base, s)?);
+        let read = |value| T::Field {
+            t: value,
+            f: field.to_string(),
+        };
+        Ok(match *value {
+            T::Var { .. }
+            | T::Bound { .. }
+            | T::Field { .. }
+            | T::SetField { .. }
+            | T::Record { .. }
+            | T::Cases { .. }
+            | T::Model { .. }
+            // what the place holds is written here later
+            | T::Now { .. } => read(value),
+            _ => T::LetE {
+                ty: Box::new(self.logical_type(base.node, base.ty)?),
+                value,
+                body: Box::new(read(Box::new(T::Bound { i: 0 }))),
+            },
+        })
+    }
+
     /// The function the callee `callee`, a logical member of a trait,
     /// names (`core.check.trait`), as a function of the member's
     /// arguments.
@@ -4617,6 +4646,11 @@ impl Types<'_> {
                     && !logical_place(e, s) =>
             {
                 self.snapshot(e, s)
+||||||| 13857ab356
+                Ok(c::TmTree::Field {
+                    t: Box::new(self.term(base, s)?),
+                    f: field.clone(),
+                })
             }
             // A field of a run-time place is read as the place it is: its own
             // model, which does not need the model of the value around it.

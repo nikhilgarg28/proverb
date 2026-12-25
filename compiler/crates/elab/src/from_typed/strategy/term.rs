@@ -14,6 +14,9 @@ use proverb_store::terms::{Id, Store, Sym};
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
     At, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq, head,
+||||||| 13857ab356
+    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, lets,
+    occurs, spine, tm, under,
     head_const, konst, lets, occurs, spine, tm, under,
 };
 use super::Equation;
