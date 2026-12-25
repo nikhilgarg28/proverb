@@ -1,0 +1,13 @@
+{
+  "question": "Does a loop keep a fact about a place that only a path ending in `return` writes?",
+  "spec": [
+    "elab.loop.writes"
+  ],
+  "rfc": "0132",
+  "issue": "issues/loop-forgets-writes-that-leave.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32; 10]) -> usize {\n    let mut i = 0usize;\n    while i < 10 {\n        let mut j = 0u32;\n        while j < 5 {\n            if v[i] == j { i = i + 1; return i; }\n            j = j + 1;\n        }\n        i = i + 1;\n    }\n    0\n}\n"
+  }
+}
