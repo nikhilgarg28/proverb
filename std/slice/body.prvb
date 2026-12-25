@@ -1,7 +1,27 @@
-// Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
+use std::logical::{
+    trans,
+    congr,
+    written,
+    kept,
+    modified_length,
+    restore_at,
+    project,
+    project_length,
+    project_read,
+    sym,
+    subst,
+    view_length,
+    take_length,
+    take_whole,
+    False,
+    take_index,
+    drop_index,
+    join_at_split,
+};
 
+// Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
 impl<T: ?Discard> [T] {
-    pub fn is_empty(&self) -> (empty: bool)
+    fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()))
     {
         if self.len() == 0 {
@@ -11,14 +31,14 @@ impl<T: ?Discard> [T] {
         }
     }
 
-    pub fn first(&self) -> (e: &T)
+    fn first(&self) -> (e: &T)
         needs(h: @(0 < self.len()))
         gives(@(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)), @(e === self[0]))
     {
         self[0]
     }
 
-    pub fn split_first(&self) -> (e: &T, rest: &[T])
+    fn split_first(&self) -> (e: &T, rest: &[T])
         needs(h: @(0 < self.len()))
         gives(
             @(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)),
@@ -35,7 +55,7 @@ impl<T: ?Discard> [T] {
         (self[0], self[1..])
     }
 
-    pub fn split_at(&self, mid: usize) -> (left: &[T], right: &[T])
+    fn split_at(&self, mid: usize) -> (left: &[T], right: &[T])
         needs(@(mid <= self.len()))
         gives(
             @(snapshots<T>(snap!(left)) === take_list(mid, snapshots<T>(snap!(self)))),
@@ -53,7 +73,7 @@ impl<T: ?Discard> [T] {
         (self[..mid], self[mid..])
     }
 
-    pub fn last(&self) -> (e: &T)
+    fn last(&self) -> (e: &T)
         needs(@(0 < self.len()))
         gives(
             @(
@@ -105,7 +125,7 @@ impl<T: ?Discard> [T] {
         self[i]
     }
 
-    pub fn split_last(&self) -> (e: &T, rest: &[T])
+    fn split_last(&self) -> (e: &T, rest: &[T])
         needs(@(0 < self.len()))
         gives(
             end: @(rest.len() + 1 === self.len()),
@@ -157,22 +177,6 @@ impl<T: ?Discard> [T] {
         (self[i], self[..i])
     }
 }
-
-// The list laws apply to snapshots. Map the proven equalities through
-// the element model before exposing them to callers.
-use std::logical::{
-    Model,
-    trans,
-    congr,
-    snapshots,
-    List,
-    length,
-    read_at,
-    modify,
-    written,
-    kept,
-    modified_length,
-};
 
 logic fn same_cell<T: Logical + Copy>(
     xs: List<T>,
@@ -237,7 +241,7 @@ logic fn preserved_cells<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: ?Discard> [T] {
-    pub fn first_mut(&mut self) -> (e: &mut T)
+    fn first_mut(&mut self) -> (e: &mut T)
         needs(h: @(0 < self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -253,7 +257,7 @@ impl<T: ?Discard> [T] {
         self[0]
     }
 
-    pub fn last_mut(&mut self) -> (e: &mut T)
+    fn last_mut(&mut self) -> (e: &mut T)
         needs(@(0 < self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -316,7 +320,7 @@ impl<T: ?Discard> [T] {
         self[i] # (_, _, |x: Snap<T>| modify_last(xs, model!(i), x, at), _)
     }
 
-    pub fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
+    fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
         needs(@(mid <= self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -350,7 +354,7 @@ impl<T: ?Discard> [T] {
         (self[..mid], self[mid..])
     }
 
-    pub fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
+    fn split_first_mut(&mut self) -> (a: &mut T, b: &mut [T])
         needs(h: @(0 < self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -378,7 +382,7 @@ impl<T: ?Discard> [T] {
         (self[0], self[1..])
     }
 
-    pub fn split_last_mut(&mut self) -> (a: &mut T, b: &mut [T])
+    fn split_last_mut(&mut self) -> (a: &mut T, b: &mut [T])
         needs(@(0 < self.len()))
         gives(
             @(b.len() + 1 === self.len()),
@@ -561,8 +565,6 @@ logic fn swapped_others<T: Logical + Copy, M: Logical + Copy>(
     )
 }
 
-use std::logical::restore_at;
-
 logic fn restore_twice<X: Logical + Copy>(xs: List<X>, i: Nat, h: @(i < length(xs))) -> @(
     xs === modify(modify(xs, i, |_q: X| read_at(xs, i, h)), i, |_q: X| read_at(xs, i, h))
 ) {
@@ -728,7 +730,7 @@ logic fn swapped_frame<X: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn swap(&mut self, i: usize, j: usize)
+    fn swap(&mut self, i: usize, j: usize)
         needs(hi: @(i < self.len()), hj: @(j < self.len()))
         gives(
             @(final!(self) === self.update(i, self[j]).update(j, self[i])),
@@ -879,7 +881,7 @@ fn position<T: PartialEq>(s: &[T], key: &T) -> (i: usize)
 }
 
 impl<T: PartialEq> [T] {
-    pub fn contains(&self, key: &T) -> (found: bool)
+    fn contains(&self, key: &T) -> (found: bool)
         gives(@(!found <==> forall |j: Nat| j < self.len() ==> !(self[j] == key)))
     {
         let i # (_fits, hit, missed) = position(&self, &key);
@@ -955,7 +957,7 @@ fn match_len_at<T: PartialEq>(s: &[T], p: &[T], start: usize) -> (i: usize)
 }
 
 impl<T: PartialEq> [T] {
-    pub fn starts_with(&self, p: &[T]) -> (ok: bool)
+    fn starts_with(&self, p: &[T]) -> (ok: bool)
         gives(
             @(ok ==> p.len() <= self.len()),
             @(
@@ -1009,7 +1011,7 @@ impl<T: PartialEq> [T] {
 
     // The element `j` of `p` lines up with the element `k` of the slice
     // when both are equally far from their ends.
-    pub fn ends_with(&self, p: &[T]) -> (ok: bool)
+    fn ends_with(&self, p: &[T]) -> (ok: bool)
         gives(
             @(ok ==> p.len() <= self.len()),
             @(
@@ -1079,7 +1081,7 @@ impl<T: PartialEq> [T] {
         false
     }
 
-    pub fn strip_prefix(&self, p: &[T]) -> (rest: &[T])
+    fn strip_prefix(&self, p: &[T]) -> (rest: &[T])
         needs(
             @(p.len() <= self.len()),
             @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]),
@@ -1096,7 +1098,7 @@ impl<T: PartialEq> [T] {
         self[p.len()..]
     }
 
-    pub fn strip_suffix(&self, p: &[T]) -> (rest: &[T])
+    fn strip_suffix(&self, p: &[T]) -> (rest: &[T])
         needs(
             @(p.len() <= self.len()),
             @(
@@ -1134,7 +1136,7 @@ impl<T: PartialEq> [T] {
         self[..end]
     }
 
-    pub fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
+    fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
                 (
@@ -1173,7 +1175,7 @@ impl<T: PartialEq> [T] {
         self
     }
 
-    pub fn trim_suffix(&self, p: &[T]) -> (rest: &[T])
+    fn trim_suffix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
                 (
@@ -1261,7 +1263,7 @@ logic fn extend_fill<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn fill(&mut self, value: T)
+    fn fill(&mut self, value: T)
         gives(
             @(final!(self).len() === self.len()),
             @(
@@ -1309,8 +1311,6 @@ impl<T: Copy + Model> [T] {
     }
 }
 
-use std::clone::Clone;
-
 // Copy preserves snapshots. Clone may produce a different snapshot with
 // the same model, which is sufficient to extend the initialized prefix.
 logic fn extend_transfer<T: Logical + Copy, M: Logical + Copy>(
@@ -1357,7 +1357,7 @@ logic fn extend_transfer<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn copy_from_slice(&mut self, src: &[T])
+    fn copy_from_slice(&mut self, src: &[T])
         needs(@(self.len() === src.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -1432,7 +1432,7 @@ impl<T: Copy + Model> [T] {
 }
 
 impl<T: Clone> [T] {
-    pub fn clone_from_slice(&mut self, src: &[T])
+    fn clone_from_slice(&mut self, src: &[T])
         needs(@(self.len() === src.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -1485,10 +1485,8 @@ impl<T: Clone> [T] {
     }
 }
 
-use std::iter::Produce;
-
 impl<T> [T] {
-    pub fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
+    fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
         needs(&F::Needs)
         gives(@(final!(self).len() === self.len()))
     {
@@ -1505,11 +1503,6 @@ impl<T> [T] {
         }
     }
 }
-
-// Indexing the list of element models. A projected read selects a
-// snapshot first, then applies the model. No injectivity is required.
-use std::logical::{project, project_length, project_read, ModelOf, sym, subst};
-use std::ops::{Index, IndexMut, Assurance};
 
 logic fn projected<T: Logical + Copy, M: Logical + Copy>(
     xs: List<T>,
@@ -1640,14 +1633,6 @@ logic fn model_others<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: ?Discard> Index<usize> for [T] {
-    type Output = T;
-
-    type Needs = ();
-
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
-        i < length(v)
-    }
-
     logic fn index_value(
         v: ModelOf<Self>,
         i: ModelOf<usize>,
@@ -1918,7 +1903,7 @@ impl<T: Model> SliceBounds<T> for [T] {
 
 // The bound that a generic caller of `Index` or `IndexMut` needs for a
 // slice, from the ordinary comparison with its length.
-pub fn index_bound<T: Model>(s: &[T], i: usize)
+fn index_bound<T: Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(<[T] as Index<usize>>::in_bounds(s, i)))
 {
@@ -1927,14 +1912,6 @@ pub fn index_bound<T: Model>(s: &[T], i: usize)
 
 // Array indexing
 impl<T: ?Discard, const N: usize> Index<usize> for [T; N] {
-    type Output = T;
-
-    type Needs = ();
-
-    logic fn in_bounds(v: ModelOf<Self>, i: ModelOf<usize>) -> Prop {
-        i < length(v)
-    }
-
     logic fn index_value(
         v: ModelOf<Self>,
         i: ModelOf<usize>,
@@ -2187,11 +2164,6 @@ impl<T: ?Discard, const N: usize> IndexMut<usize> for [T; N] {
                 ),
             )
     }
-}
-
-pub trait CheckIndex: Index<usize> {
-    fn check_index(&self, i: usize) -> (ok: bool)
-        gives(@(ok <==> <Self as Index<usize>>::in_bounds(self, i)));
 }
 
 impl<T: ?Discard, const N: usize> CheckIndex for [T; N] {
@@ -2709,7 +2681,7 @@ logic fn nonnegative(i: Nat) -> @(0 <= i) {
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn reverse(&mut self)
+    fn reverse(&mut self)
         gives(
             @(final!(self).len() === self.len()),
             @(
@@ -2774,21 +2746,6 @@ impl<T: ?Discard + Model> [T] {
                 |x: Snap<T>| T::model(x),
             );
         () # (size, cells, models)
-    }
-}
-
-// Positions are owned. Each element is borrowed from the source at the
-// step that uses it, so no lifetime or pointer is stored in the cursor.
-use std::range::Range;
-
-use std::logical::{view_length, take_length, take_list, drop_list, splice_list, take_whole};
-
-// Mirror the list recursion of splice. Opening this definition lets Core
-// compare the proof to the actual release term by computation.
-logic fn overwrite_from<X: Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
-    match xs {
-        List::Nil => s,
-        List::Cons(x, rest) => overwrite_from(rest, modify(s, i, |_y: X| x), i + 1),
     }
 }
 
@@ -3000,7 +2957,7 @@ logic fn exchange_result<T: Logical + Copy, M: Logical + Copy>(
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn swap_with_slice(&mut self, b: &mut [T])
+    fn swap_with_slice(&mut self, b: &mut [T])
         needs(@(self.len() === b.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -3173,9 +3130,6 @@ impl<T: ?Discard + Model> [T] {
             )
     }
 }
-
-// Each output position maps through three in-place reversals.
-use std::logical::to_nat;
 
 logic fn reflection(n: Nat, i: Nat, b: @(i < n), h: @(0 <= n - (i + 1))) -> @(
     i + (to_nat(n - (i + 1)) # (h)) + 1 === n
@@ -3468,7 +3422,7 @@ fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn rotate_left(&mut self, left: usize)
+    fn rotate_left(&mut self, left: usize)
         needs(@(left <= self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -3527,7 +3481,7 @@ impl<T: ?Discard + Model> [T] {
         () # (size, cells, models)
     }
 
-    pub fn rotate_right(&mut self, right: usize)
+    fn rotate_right(&mut self, right: usize)
         needs(@(right <= self.len()))
         gives(
             @(final!(self).len() === self.len()),
@@ -4154,7 +4108,7 @@ fn copy_cells<T: Copy + Model>(s: &mut [T], from: usize, count: usize, dst: usiz
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn copy_within(&mut self, src: Range<usize>, dst: usize)
+    fn copy_within(&mut self, src: Range<usize>, dst: usize)
         needs(
             @(src.start <= src.end),
             @(src.end <= self.len()),
@@ -4277,31 +4231,8 @@ impl<T: Copy + Model> [T] {
     }
 }
 
-// The width is a logical argument. The caller supplies the bounds and
-// proves their distance, so the projection performs no runtime check.
-
-// Sorting preserves every predicate closed under exchanging two valid
-// positions. The predicates range over snapshots, including duplicates.
-pub logic fn permutation<X: Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
-    forall |p: List<X> -> Prop|
-        p(orig)
-            ==> (
-                forall |zs: List<X>, u: Nat, v: Nat|
-                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
-                        p(zs)
-                            ==> p(
-                                modify(
-                                    modify(zs, u, |_x: X| read_at(zs, v, hv)),
-                                    v,
-                                    |_y: X| read_at(zs, u, hu),
-                                ),
-                            )
-            )
-                ==> p(xs)
-}
-
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_permutation<X: Logical + Copy>(
+logic fn preserve_permutation<X: Logical + Copy>(
     orig: List<X>,
     xs: List<X>,
     prior: @(permutation(orig, xs)),
@@ -4420,10 +4351,6 @@ logic fn apply_swap<X: Logical + Copy>(
     )
 }
 
-use std::iter::{Predicate, Compare, Mapper};
-use std::cmp::Ordering;
-use std::result::Result;
-
 // Check the offset before adding it. This gives both endpoint bounds
 // even without a lemma about the quotient of unsigned division.
 fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m), @(m < hi)) {
@@ -4435,7 +4362,7 @@ fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m)
 }
 
 impl<T> [T] {
-    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+    fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
         gives(@(i <= self.len()))
     {
         let mut lo = 0usize;
@@ -4457,7 +4384,7 @@ impl<T> [T] {
 }
 
 impl<T: PartialOrd> [T] {
-    pub fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len())) {
+    fn is_sorted(&self) -> (ok: bool) gives(@(!ok ==> 1 < self.len())) {
         let mut i = 1usize;
         let mut pos: @(0 < i) = _;
         while i < self.len() {
@@ -4472,7 +4399,7 @@ impl<T: PartialOrd> [T] {
 }
 
 impl<T: Copy> [T] {
-    pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
+    fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()))
     {
         let mut i = 1usize;
@@ -4487,10 +4414,9 @@ impl<T: Copy> [T] {
         true
     }
 
-    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(
-        &self,
-        mut key: F,
-    ) -> (ok: bool)
+    fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, mut key: F) -> (
+        ok: bool,
+    )
         gives(@(!ok ==> 1 < self.len()))
     {
         if self.len() == 0 {
@@ -4512,8 +4438,6 @@ impl<T: Copy> [T] {
     }
 }
 
-use std::logical::{False, TotalOrder};
-
 logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @(p) {
     let z: @(j === 0) = _;
     let e: @(k < 0) = _;
@@ -4533,7 +4457,7 @@ fn ordered<T: ?Discard + Model + Ord>(x: &T, y: &T) -> (r: bool)
 
 // Extend the proof for the prefix using one adjacent comparison.
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn check_sorted(&self) -> (ok: bool)
+    fn check_sorted(&self) -> (ok: bool)
         gives(
             @(
                 ok
@@ -4785,7 +4709,7 @@ fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
 
 // The predecessor of the first greater element is the last possible match.
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
+    fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
         needs(
             sorted: @(
                 forall |j: Nat|
@@ -4907,7 +4831,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 }
 
 impl<T: Copy> [T] {
-    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
+    fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (
         r: Result<usize, usize>,
     )
         gives(
@@ -4950,7 +4874,7 @@ impl<T: Copy> [T] {
         Err(lo)
     }
 
-    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
+    fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(
         &self,
         key: &K,
         mut extract: F,
@@ -4994,39 +4918,8 @@ impl<T: Copy> [T] {
     }
 }
 
-pub trait SliceOrder<T: ?Discard> {
-    fn compare(&mut self, a: &T, b: &T) -> Ordering;
-}
-
-// The only allowed step exchanges adjacent elements in strictly
-// descending order. Predicates can observe both original snapshots,
-// even when the two models compare equal.
-pub logic fn stable_reordering<X: Logical + Copy>(
-    le: (X, X) -> Prop,
-    orig: List<X>,
-    xs: List<X>,
-) -> Prop {
-    forall |p: List<X> -> Prop|
-        p(orig)
-            ==> (
-                forall |zs: List<X>, u: Nat, v: Nat|
-                    forall |hu: @(u < length(zs)), hv: @(v < length(zs))|
-                        v + 1 === u
-                            ==> !le((read_at(zs, v, hv), read_at(zs, u, hu)))
-                                ==> p(zs)
-                                    ==> p(
-                                        modify(
-                                            modify(zs, u, |_x: X| read_at(zs, v, hv)),
-                                            v,
-                                            |_y: X| read_at(zs, u, hu),
-                                        ),
-                                    )
-            )
-                ==> p(xs)
-}
-
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_stable_reordering<X: Logical + Copy>(
+logic fn preserve_stable_reordering<X: Logical + Copy>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -5772,7 +5665,7 @@ fn insert_step<T: ?Discard + Model + Ord, original: List<Snap<T>>, i: Nat>(
 }
 
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn sort(&mut self)
+    fn sort(&mut self)
         gives(
             @(
                 forall |j: Nat|
@@ -5905,7 +5798,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 
 // Insert by adjacent exchanges. Equal keys never cross.
 impl<T: ?Discard + Model> [T] {
-    pub fn sort_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+    fn sort_by<F: SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -5966,7 +5859,7 @@ impl<T: Copy, K: Ord, F: Mapper<T, Output = K, Needs = ()>> SliceOrder<T> for By
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    fn sort_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -5980,7 +5873,7 @@ impl<T: Copy + Model> [T] {
 mod sort;
 
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn sort_unstable(&mut self)
+    fn sort_unstable(&mut self)
         gives(
             @(
                 forall |j: Nat|
@@ -6002,7 +5895,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn sort_unstable_by<F: SliceOrder<T>>(&mut self, mut compare: F)
+    fn sort_unstable_by<F: SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6013,7 +5906,7 @@ impl<T: ?Discard + Model> [T] {
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    fn sort_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6023,8 +5916,6 @@ impl<T: Copy + Model> [T] {
         self.sort_unstable_by(order)
     }
 }
-
-use std::logical::{take_index, drop_index, join_at, join_at_split};
 
 logic fn left_of_pivot<X: Logical + Copy>(
     le: (X, X) -> Prop,
@@ -6096,23 +5987,6 @@ logic fn right_of_pivot<X: Logical + Copy>(
     }
 }
 
-pub logic fn selection_write<X: Logical + Copy>(
-    xs: List<X>,
-    i: Nat,
-    count: Nat,
-    a: List<X>,
-    x: X,
-    b: List<X>,
-) -> List<X> {
-    unfold!(
-        overwrite_from(
-            take_list(count, b),
-            modify(unfold!(overwrite_from(take_list(i, a), xs, 0)), i, |_old: X| x),
-            i + 1,
-        )
-    )
-}
-
 // Replacing the three disjoint pieces starts from the permuted snapshots.
 // The computed suffix count supplies the natural subtraction in Core's splice.
 logic fn restore_three<X: Logical + Copy>(
@@ -6145,7 +6019,7 @@ logic fn restore_three<X: Logical + Copy>(
 }
 
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn select_nth_unstable(&mut self, i: usize) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    fn select_nth_unstable(&mut self, i: usize) -> (a: &mut [T], x: &mut T, b: &mut [T])
         needs(@(i < self.len()))
         gives(
             @(a.len() === i),
@@ -6264,7 +6138,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn select_nth_unstable_by<F: SliceOrder<T>>(&mut self, i: usize, cmp: F) -> (
+    fn select_nth_unstable_by<F: SliceOrder<T>>(&mut self, i: usize, cmp: F) -> (
         a: &mut [T],
         x: &mut T,
         b: &mut [T],
@@ -6350,7 +6224,7 @@ impl<T: ?Discard + Model> [T] {
 }
 
 impl<T: Copy + Model> [T] {
-    pub fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
+    fn select_nth_unstable_by_key<K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
         &mut self,
         i: usize,
         key: F,
