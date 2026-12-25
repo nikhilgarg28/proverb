@@ -39,3 +39,9 @@ A review by a separate agent found that the first draft's rule for Core let a pl
 lent with `&mut` be read while it was lent. It proposed that a lent place is
 released only with the proof that its lifetime is over. The RFC now does that, and
 Core needs no new statement.
+
+### 2026-12-25, decided
+
+The owner chose option 1, and `using` as the only way to make a lifetime
+([decision](../design/decisions/rfc-0145-accepted.md)). The issue stays open
+until it is built.

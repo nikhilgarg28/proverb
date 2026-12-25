@@ -1,6 +1,6 @@
 # RFC 0145: One lifetime per `using` block
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/lifetimes-and-using.md
 - **Supersedes:** none
 
@@ -200,6 +200,6 @@ that uses lent variables needs one entry.
 
 ## Unresolved questions
 
-1. The names `Period`, `During` and `DuringMut`.
-2. The spelling, since the owner agreed to `(&limit, &mut n).lend()`. I recommend
-   `(limit.lend(), n.lend_mut())`.
+The owner accepted this RFC on 2026-12-25, with a `lend` for each place
+([decision](../decisions/rfc-0145-accepted.md)). The names `Period`, `During`
+and `DuringMut` can still change in the build.
