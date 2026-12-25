@@ -4410,11 +4410,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         *call_impls.last_mut().unwrap() = found;
                     }
                 }
-                // a bound on one of this function's type parameters that
-                // its own bounds do not give, and that no implementation
-                // with a parameter head could give, is not met, whatever
-                // the solver could represent of the other implementations
-                Err(_) if let Some(k) = self.unmet_at_parameter(&required) => {
+                // a bound that this function's own bounds do not give, and
+                // that no implementation's head could give, is not met,
+                // whatever the solver could represent of the others
+                Err(_) if let Some(k) = self.unmet_by_heads(&required) => {
                     self.missing_requirement(
                         span,
                         callee,
@@ -5079,11 +5078,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         subst.get(k as usize).copied().flatten()
     }
 
-    /// The first requirement on a type parameter of this function that
-    /// is not among what its bounds give, where no implementation of the
-    /// trait has a bare type parameter as its receiver: only those could
-    /// apply to a parameter, which is no other type here.
-    fn unmet_at_parameter(&mut self, required: &[TraitApplication]) -> Option<usize> {
+    /// The first requirement that this function's bounds do not give and
+    /// that no implementation's head can match. For a type parameter of
+    /// this function only a head with a bare type parameter as receiver
+    /// could apply, as a parameter is no other type here. Only parameters
+    /// and structural models are looked at.
+    fn unmet_by_heads(&mut self, required: &[TraitApplication]) -> Option<usize> {
         let assumed = self.assumed_requirements();
         let sigs = self.cx.sigs;
         required.iter().position(|goal| {
@@ -5092,19 +5092,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 receiver: self.final_type(goal.receiver),
                 arguments: goal.arguments.iter().map(|t| self.final_type(*t)).collect(),
             };
-            matches!(self.tys.kind(goal.receiver), Kind::Param(_))
-                && !assumed.contains(&goal)
-                && !sigs
-                    .impls_of_trait
-                    .get(&goal.interface)
-                    .into_iter()
-                    .flatten()
-                    .any(|&i| {
-                        sigs.impls.get(i.0 as usize).is_some_and(|imp| {
-                            imp.application()
-                                .is_none_or(|h| matches!(self.tys.kind(h.receiver), Kind::Param(_)))
-                        })
+            if assumed.contains(&goal) {
+                return false;
+            }
+            let implemented = sigs.impls_of_trait.get(&goal.interface);
+            if matches!(self.tys.kind(goal.receiver), Kind::Param(_)) {
+                return !implemented.into_iter().flatten().any(|&i| {
+                    sigs.impls.get(i.0 as usize).is_some_and(|imp| {
+                        imp.application()
+                            .is_none_or(|h| matches!(self.tys.kind(h.receiver), Kind::Param(_)))
                     })
+                });
+            }
+            // the structural model of a struct or enum is a type of its own
+            // too (`core.check.impl.founded`)
+            if !std::iter::once(&goal.receiver)
+                .chain(&goal.arguments)
+                .any(|&t| crate::projection::structural_source(sigs, &self.tys, t).is_some())
+                || sigs.met_by_every(goal.interface)
+                || Some(goal.interface) == sigs.typed_trait
+                || implemented.is_none_or(Vec::is_empty)
+            {
+                return false;
+            }
+            let (ordinary, _) = split_logical(sigs, &goal);
+            let actual = std::iter::once(goal.receiver).chain(ordinary);
+            crate::coherence::candidates(sigs, &self.tys, goal.interface, actual).0 == 0
         })
     }
 

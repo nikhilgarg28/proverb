@@ -68,6 +68,10 @@ gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
 gen-impl/member-contract-matching-variant-2.reject.prvb: P0200
 gen-impl/member-contracts-boundaries-variant-2.reject.prvb: P0200
+gen-impl/model-head-missing.reject.prvb: P0225
+gen-impl/model-head-overlap.reject.prvb: P0235 P0235
+gen-impl/model-head-parameter.reject.prvb: P0236 P0236
+gen-impl/model-head-written-model.reject.prvb: P0236
 gen-impl/overlapping.reject.prvb: P0235
 gen-impl/overrides-agree-variant-2.reject.prvb: P0200
 gen-impl/overrides-agree.reject.prvb: P0200

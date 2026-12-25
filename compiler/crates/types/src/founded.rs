@@ -122,6 +122,24 @@ pub(crate) fn names_associated(store: &impl Store, t: Ty) -> bool {
     }
 }
 
+/// Whether a type of a head names an associated type. The structural model
+/// of a struct or enum is a type of its own there, not a projection to work
+/// out (RFC 0072), and what is inside it is held to the same rule.
+fn head_names_associated(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+    let inside = |t| head_names_associated(sigs, store, t);
+    let list = |l| (0..store.len(l)).any(|i| inside(store.at(l, i)));
+    match store.kind(t) {
+        Kind::Associated(..) => {
+            crate::projection::structural_source(sigs, store, t).is_none_or(inside)
+        }
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => inside(e),
+        Kind::Arrow(a, b) => inside(a) || inside(b),
+        Kind::FnPtr(l, r, _) => list(l) || inside(r),
+        _ => false,
+    }
+}
+
 /// The error where the need `goal` is met by no search within the limits
 /// (`core.check.impl.founded.limit`).
 pub(crate) fn endless(goal: &str, at: Span) -> Diagnostic {
@@ -300,15 +318,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             .collect();
         let shown_head = show(reader, sigs, &imp.generics, imp.self_ty);
         let at = header(reader, imp.file, imp.node);
-        // The structural model of S<P..> is a nominal logical type
-        // indexed by P.. (RFC 0044 T6). Only its representation here
-        // uses a projection. A replacement model is a real projection.
-        let structural = reader.resolved().world.is_model_relation(*interface)
-            && crate::projection::structural_source(sigs, store, imp.self_ty)
-                .is_some_and(|carrier| !names_associated(store, carrier));
-        if (!structural && names_associated(store, imp.self_ty))
-            || arguments.iter().any(|t| names_associated(store, *t))
-        {
+        if head.iter().any(|t| head_names_associated(sigs, store, *t)) {
             out.push((
                 imp.file,
                 Diagnostic::new(

@@ -6081,6 +6081,17 @@ partial def namesAssociated : Ty → Bool
   | .fnPtr ps r _ => ps.any namesAssociated || namesAssociated r
   | _ => false
 
+/-- Whether a type of a head names an associated type. The structural model
+of a struct or enum is a type of its own there (RFC 0072), and what is inside
+it is held to the same rule. -/
+partial def headNamesAssociated (w : World) : Ty → Bool
+  | t@(.assoc ..) => (structuralSource w t).all (headNamesAssociated w)
+  | .tuple ts | .adt _ ts => ts.any (headNamesAssociated w)
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => headNamesAssociated w e
+  | .arrow a b => headNamesAssociated w a || headNamesAssociated w b
+  | .fnPtr ps r _ => ps.any (headNamesAssociated w) || headNamesAssociated w r
+  | _ => false
+
 /-- A bound is projected if it names an associated type, or a parameter
 that only a binding fixes (`core.check.impl.founded`). -/
 def projectedBound (fixed : Array (Nat × Ty)) (b : TraitApplication) : Bool :=
@@ -7032,13 +7043,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let f := w.files[i.file]!.src
     let gs := i.generics
     let head := i.application.receiver :: i.application.arguments.toList
-    -- A structural comparison is implemented on the nominal model.
-    -- The carrier and every trait argument still have to be projection-free.
-    let relation := ownModelTraits.any fun key =>
-      w.lang.get? key == some i.application.key
-    let receiver := i.application.receiver
-    let carrier := if relation then (structuralSource w receiver).getD receiver else receiver
-    if namesAssociated carrier || i.application.arguments.any namesAssociated then
+    if head.any (headNamesAssociated w) then
       out := out.push (i.file, "P0236", i.node); continue
     let fixed := tb.fixed[ix]!
     let headParams := params gs head ++ fixed.toList.map (·.1)
