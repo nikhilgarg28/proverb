@@ -1,0 +1,17 @@
+{
+  "question": "Does a fact from before a labeled block stay known where only a path that returns writes its place?",
+  "spec": [
+    "ops.block.label",
+    "elab.join"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn two(_n: u32) needs(@(_n === 2)) {}\nfn f(c: bool, d: bool) -> u32 {\n    let mut m = 2u32;\n    'a: {\n        if d { m = 9; return m; }\n        if c { break 'a; }\n    }\n    two(m);\n    0\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}
