@@ -194,6 +194,15 @@ impl Node {
     /// Whether a store with these counts of nodes, names and lists has all
     /// that this node names.
     fn within(&self, (nodes, names, lists): (u32, u32, u32)) -> bool {
+        let [a, b, c] = self.ops;
+        match self.tag {
+            tag::APP | tag::LAM | tag::PI => return a < nodes && b < nodes,
+            tag::LET_E => return a < nodes && b < nodes && c < nodes,
+            tag::CONSTANT => return a < names && b < lists,
+            tag::SORT | tag::BOUND => return true,
+            tag::VAR | tag::NAT => return a < names,
+            _ => {}
+        }
         let kinds = ops(self.tag).into_iter().flatten();
         kinds.zip(self.ops).all(|(kind, o)| match kind {
             Op::Id(_) => o < nodes,
@@ -280,6 +289,13 @@ impl Info {
 
     /// The information of node `n`, from that of its children.
     fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::APP => return child(a).join(child(b)),
+            tag::LAM | tag::PI => return child(a).join(child(b).under()),
+            tag::LET_E => return child(a).join(child(b)).join(child(c).under()),
+            _ => {}
+        }
         let i = Info::of_parts(n, child, items);
         if kernel_tag(n.tag) || n.tag == tag::VAR {
             i
@@ -476,6 +492,8 @@ impl Layout {
     }
 }
 
+struct One(u64);
+impl std::hash::Hasher for One { fn write(&mut self, _: &[u8]) { unreachable!() } fn write_u64(&mut self, x: u64) { self.0 = x } fn finish(&self) -> u64 { self.0 } }
 /// A store read in place from its stored form.
 pub struct Frozen {
     bytes: Bytes,
@@ -484,6 +502,7 @@ pub struct Frozen {
     /// Each node's [`Info`], worked out while the store is checked.
     infos: Vec<Info>,
     serial: u64,
+    fast: Vec<u32>,
 }
 
 /// Whether `s` is a numeral as stored: decimal digits, as written.
@@ -521,6 +540,11 @@ impl Frozen {
     }
     fn node(&self, i: u32) -> Node {
         let at = self.l.node_data + 16 * i as usize;
+        if cfg!(target_endian = "little") {
+            let w: [u8; 16] = self.b()[at..at + 16].try_into().unwrap();
+            let x = u128::from_le_bytes(w);
+            return Node { tag: x as u32, ops: [(x >> 32) as u32, (x >> 64) as u32, (x >> 96) as u32] };
+        }
         Node {
             tag: self.word(at),
             ops: [self.word(at + 4), self.word(at + 8), self.word(at + 12)],
@@ -569,7 +593,13 @@ impl Frozen {
             slot = (slot + 1) & mask;
         }
     }
+    #[inline]
+    fn hash1(n: &Node) -> u64 { use std::hash::{Hash, Hasher}; let mut h = One(0); n.hash(&mut h); h.finish() }
+    fn build(&mut self) { let n = self.l.nodes; let mut b = 1; while b <= 2 * n { b *= 2; } let mut t = vec![EMPTY; b]; for i in 0..n as u32 { let mut s = Frozen::hash1(&self.node(i)) as usize & (b - 1); while t[s] != EMPTY { s = (s + 1) & (b - 1); } t[s] = i; } self.fast = t; }
+    #[inline]
+    fn find_fast(&self, n: &Node) -> Option<u32> { let m = self.fast.len() - 1; let mut s = Frozen::hash1(n) as usize & m; loop { let e = self.fast[s]; if e == EMPTY { return None; } if self.node(e) == *n { return Some(e); } s = (s + 1) & m; } }
     fn find_node(&self, n: &Node) -> Option<u32> {
+        if !self.fast.is_empty() { return self.find_fast(n); }
         self.probe(0, fnv(n.bytes()), |i| self.node(i) == *n)
     }
     fn find_name(&self, s: &str) -> Option<u32> {
@@ -650,6 +680,7 @@ impl Frozen {
             l,
             infos: Vec::new(),
             serial: next_serial(),
+            fast: Vec::new(),
         };
         let l = &f.l;
         let mut infos: Vec<Info> = Vec::with_capacity(l.nodes);
@@ -748,7 +779,7 @@ impl Frozen {
             }
         }
         let mut f = f;
-        f.infos = infos;
+        f.infos = infos; f.build();
         Ok(f)
     }
 }
@@ -912,11 +943,12 @@ pub struct Store {
     nodes: Vec<Node>,
     /// Each added node's [`Info`].
     infos: Vec<Info>,
-    index: HashMap<Node, u32>,
+    index: hashbrown::HashTable<u32>,
     names: Vec<Box<str>>,
     name_index: HashMap<Box<str>, u32>,
     lists: Vec<Box<[u32]>>,
     list_index: HashMap<Box<[u32]>, u32>,
+    
 }
 
 impl Default for Store {
@@ -930,7 +962,7 @@ impl Default for Store {
             merged: Vec::new(),
             nodes: Vec::new(),
             infos: Vec::new(),
-            index: HashMap::default(),
+            index: hashbrown::HashTable::new(),
             names: Vec::new(),
             name_index: HashMap::default(),
             lists: Vec::new(),
@@ -1047,7 +1079,7 @@ impl Store {
         self.infos.append(&mut above.infos);
         self.names.append(&mut above.names);
         self.lists.append(&mut above.lists);
-        self.index.extend(above.index);
+        let mut at = self.base_counts.0 + self.index.len() as u32; let from = (at - self.base_counts.0) as usize; for k in from..self.nodes.len() { let n = self.nodes[k]; let (nodes, b) = (&self.nodes, self.base_counts.0); self.index.insert_unique(Frozen::hash1(&n), at, |&i| Frozen::hash1(&nodes[(i - b) as usize])); at += 1; }
         self.name_index.extend(above.name_index);
         self.list_index.extend(above.list_index);
     }
@@ -1088,11 +1120,13 @@ impl Store {
     // So the search begins with this layer.
 
     fn find_node(&self, n: &Node) -> Option<u32> {
-        if let Some(&own) = self.index.get(n) {
+        let base0 = self.base_counts.0;
+        if let Some(&own) = self.index.find(Frozen::hash1(n), |&i| self.nodes[(i - base0) as usize] == *n) {
             return Some(own);
         }
         // What stands on something of this layer is not below it.
         let base = self.base.as_ref().filter(|_| n.within(self.base_counts));
+        
         base?.find_node(n)
     }
 
@@ -1167,6 +1201,15 @@ impl Store {
     fn fits(&self, n: &Node, items: bool) -> bool {
         let (_, names, lists) = self.base_counts;
         let len = self.len();
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::APP | tag::LAM | tag::PI if !items => return a < len && b < len && c == 0,
+            tag::LET_E if !items => return a < len && b < len && c < len,
+            tag::CONSTANT => return a < names + self.names.len() as u32 && b < lists + self.lists.len() as u32 && c == 0,
+            tag::SORT | tag::BOUND => return b == 0 && c == 0,
+            tag::VAR | tag::NAT => return a < names + self.names.len() as u32 && b == 0 && c == 0,
+            _ => {}
+        }
         let Some(kinds) = ops(n.tag) else {
             return false;
         };
@@ -1210,7 +1253,7 @@ impl Store {
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
-        self.index.insert(n, i);
+        let (nodes, b) = (&self.nodes, base); self.index.insert_unique(Frozen::hash1(&n), i, |&i| Frozen::hash1(&nodes[(i - b) as usize]));
         Id(i)
     }
 
