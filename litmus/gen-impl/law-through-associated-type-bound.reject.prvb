@@ -1,0 +1,10 @@
+//~ question: May a law come from the bound of an associated type that leads back to it?
+//~ spec: core.check.generic-logic, logic.fn.total
+
+trait Claim { logic fn holds() -> @(0 === 1); }
+trait Family { type Out: Claim; }
+struct Unit {}
+struct Other {}
+impl Family for Other { type Out = Unit; }
+logic fn take<F: Family>() -> @(0 === 1) { <F::Out as Claim>::holds() }
+impl Claim for Unit { logic fn holds() -> @(0 === 1) { take<Other>() } } //~ error[P0326]: `holds` depends on itself

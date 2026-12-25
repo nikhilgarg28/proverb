@@ -5505,7 +5505,10 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             true => const_head.contains(&q.name),
             false => head.contains(&q.name),
         };
-        if !i.type_params.iter().all(placed) {
+        if !i.type_params.iter().all(placed)
+            && let fixed = super::founded::fixed_params(st, i)
+            && !(i.type_params.iter()).all(|q| placed(q) || fixed.contains(&q.name))
+        {
             fail!(
                 Rule::CheckTrait,
                 "a parameter of an implementation of {} is not in its type or arguments",

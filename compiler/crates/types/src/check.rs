@@ -588,7 +588,8 @@ pub enum CallImpl {
     /// caller's terms.
     Bound(TraitApplication),
     /// An implementation at these arguments, with what meets each of its
-    /// own bounds.
+    /// own bounds. After its parameters' come the associated types its
+    /// bounds are on (`items::impl_projected`).
     Impl {
         id: ImplId,
         args: Vec<Ty>,
@@ -726,6 +727,9 @@ struct Fcx<'c, 'r> {
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
+    /// Set where [`Self::call_impls`] stops at a bound of an implementation
+    /// that nothing meets, not at something it cannot represent.
+    unmet: bool,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
     /// the logic fn each name of a `names!` is, by the name's node
     names: FastMap<u32, FnId>,
@@ -1110,6 +1114,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
+            unmet: false,
             builtins: FastMap::default(),
             names: FastMap::default(),
             names_allowed: false,
@@ -2173,6 +2178,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
             }
             _ => false,
+        }
+    }
+
+    /// Match the head of an implementation already selected for `goal` with
+    /// it. A head on a model, `ModelOf<Option<?T>>`, fixes its parameters by
+    /// the type it is the model of: selection matched it that way, though
+    /// [`Self::unify`] infers nothing from an associated type.
+    fn unify_head(&mut self, head: Ty, goal: Ty) -> bool {
+        let (head, goal) = (self.resolved_type(head), self.resolved_type(goal));
+        match (self.tys.kind(head), self.tys.kind(goal)) {
+            (Kind::Associated(i, _, x, _), Kind::Associated(j, _, y, _))
+                if i == j && self.cx.sigs.model_trait == Some(i) =>
+            {
+                self.unify_lists(x, y)
+            }
+            _ => self.unify(head, goal),
         }
     }
 
@@ -4367,6 +4388,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
                     let found = self.call_impls(&required, &picked, 0);
+                    if found.is_none()
+                        && let Some(i) = self.unmet_beneath(&required, &picked)
+                    {
+                        let missing = crate::queries::RequirementFailure::Bound(i);
+                        self.missing_requirement(span, callee, arguments, &required, missing);
+                    }
                     if let Some(found) = &found
                         && self.cx.impl_equalities
                     {
@@ -4400,6 +4427,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 {
                     if let Some(picked) = self.direct_evidence(&required, 0) {
                         let found = self.call_impls(&required, &picked, 0);
+                        if found.is_none()
+                            && let Some(i) = self.unmet_beneath(&required, &picked)
+                        {
+                            let missing = crate::queries::RequirementFailure::Bound(i);
+                            self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
                             for c in found {
@@ -4780,24 +4813,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // them in place; an implementation's head keeps them apart,
             // outside selection, and they fix its index parameters
             let (types, indices) = split_logical(sigs, goal);
-            // RFC 0044 T6 gives a structural model a nominal head.
-            // Recover the parameters of this selected implementation
-            // without inverting arbitrary associated types in unify.
-            let matched = if self
-                .cx
-                .reader
-                .resolved()
-                .world
-                .is_model_relation(goal.interface)
-                && let Some(lhs) = crate::projection::structural_source(sigs, &self.tys, receiver)
-                && let Some(rhs) =
-                    crate::projection::structural_source(sigs, &self.tys, goal.receiver)
-            {
-                self.unify(lhs, rhs)
-            } else {
-                self.unify(receiver, goal.receiver)
-            };
-            if !matched || head.arguments.len() != types.len() {
+            if !self.unify_head(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }
             for (a, b) in head.arguments.iter().zip(&types) {
@@ -4812,24 +4828,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.unify(a, *b);
                 }
             }
-            let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
-            let own: Vec<TraitApplication> = imp
-                .bounds
-                .iter()
-                .map(|b| TraitApplication {
+            for (parameter, projection) in crate::founded::fixed(&self.tys, imp) {
+                let value = self.tys.subst(projection, &fresh);
+                let value = self.resolved_type(value);
+                self.unify(fresh[parameter as usize], value);
+            }
+            let mut args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
+            let projected = crate::founded::projected_bounds(&self.tys, imp, &[]);
+            let mut own: Vec<TraitApplication> = Vec::with_capacity(imp.bounds.len());
+            for (i, b) in imp.bounds.iter().enumerate() {
+                let resolve = projected.contains(&i);
+                let mut at = |t: Ty| {
+                    let t = self.tys.subst(t, &args);
+                    if resolve { self.resolved_type(t) } else { t }
+                };
+                own.push(TraitApplication {
                     interface: b.interface,
-                    receiver: self.tys.subst(b.receiver, &args),
-                    arguments: b
-                        .arguments
-                        .iter()
-                        .map(|t| self.tys.subst(*t, &args))
-                        .collect(),
-                })
-                .collect();
-            let nested = self.nested_impls((imp.file, &imp.generics), &args, &own, depth)?;
+                    receiver: at(b.receiver),
+                    arguments: b.arguments.iter().map(|&t| at(t)).collect(),
+                });
+            }
+            if !projected.is_empty() {
+                for projection in crate::items::impl_projected(sigs, imp) {
+                    let value = self.tys.subst(projection, &args[..fresh.len()]);
+                    let value = self.resolved_type(value);
+                    args.push(value);
+                }
+            }
+            let nested =
+                self.nested_impls((imp.file, &imp.generics), &args[..fresh.len()], &own, depth)?;
             out.push(CallImpl::Impl { id, args, nested });
         }
         Some(out)
+    }
+
+    /// Whether `t` is `ModelOf<T>` for a type parameter `T`.
+    fn is_parameter_model(&self, t: Ty) -> bool {
+        let Kind::Associated(i, _, args, _) = self.tys.kind(t) else {
+            return false;
+        };
+        self.cx.sigs.model_trait == Some(i)
+            && matches!(self.tys.list(args), [a] if matches!(self.tys.kind(*a), Kind::Param(_)))
+    }
+
+    /// The first of `required` whose implementation, as `picked`, has a
+    /// bound that nothing meets.
+    fn unmet_beneath(
+        &mut self,
+        required: &[TraitApplication],
+        picked: &[crate::queries::Picked],
+    ) -> Option<usize> {
+        (0..required.len().min(picked.len())).find(|&i| {
+            self.unmet = false;
+            self.call_impls(&required[i..=i], &picked[i..=i], 0)
+                .is_none()
+                && self.unmet
+        })
     }
 
     /// What meets each requirement `own` of an implementation whose
@@ -4844,7 +4898,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if own.is_empty() {
             return Some(Vec::new());
         }
-        let picked = match crate::queries::parameter_requirements(
+        match crate::queries::parameter_requirements(
             &self.cx.reader,
             self.cx.sigs,
             &self.tys,
@@ -4853,11 +4907,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             args,
             own,
         ) {
-            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => picked,
-            Err(_) => self.direct_evidence(own, depth + 1)?,
-            _ => return None,
-        };
-        self.call_impls(own, &picked, depth + 1)
+            Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
+                self.call_impls(own, &picked, depth + 1)
+            }
+            Err(_) => match self.direct_evidence(own, depth + 1) {
+                Some(picked) => self.call_impls(own, &picked, depth + 1),
+                None => {
+                    // only a bound of the caller can say something of a
+                    // type parameter's associated type
+                    self.unmet = (0..own.len()).any(|i| {
+                        self.is_parameter_model(own[i].receiver)
+                            && self.direct_evidence(&own[i..=i], depth + 1).is_none()
+                    });
+                    None
+                }
+            },
+            Ok(crate::queries::CallEvidence::Missing(_)) => {
+                self.unmet = true;
+                None
+            }
+        }
     }
 
     /// Evidence for `required` that needs no search: each requirement is
@@ -4950,6 +5019,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return None;
             }
             let mut subst = vec![None; imp.generics.len()];
+            let fixed = crate::founded::fixed(&self.tys, imp);
             (crate::founded::matches(&self.tys, head.receiver, goal.receiver, &mut subst)
                 && head
                     .arguments
@@ -4960,7 +5030,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .generics
                     .iter()
                     .zip(&subst)
-                    .all(|(g, s)| s.is_some() || g.kind != GenericKind::Type))
+                    .enumerate()
+                    .all(|(i, (g, s))| {
+                        s.is_some()
+                            || g.kind != GenericKind::Type
+                            || fixed.iter().any(|&(p, _)| p as usize == i)
+                    }))
             .then_some((i, subst))
         });
         let one = found.next()?;
@@ -5172,6 +5247,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// What `goal` needs is not found within the limits of a search.
+    fn endless_requirement(&mut self, goal: &TraitApplication, span: Span) {
+        let goal = format!(
+            "`{}: {}`",
+            self.show(goal.receiver),
+            self.cx.reader.resolved().world.item(goal.interface).name
+        );
+        self.report(crate::founded::endless(&goal, span));
+    }
+
     fn missing_requirement(
         &mut self,
         span: Span,
@@ -5211,6 +5296,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.reader.node(callee.file, p.decl).span()
                     },
                 )
+            }
+            F::Endless(i) => {
+                self.endless_requirement(&required[i], span);
+                return;
             }
             F::Bound(i) => {
                 let b = &required[i];
@@ -13462,6 +13551,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         use crate::queries::RequirementFailure as F;
         let shown = self.show(any);
         let (message, i) = match failure {
+            F::Endless(k) => {
+                self.endless_requirement(&required[k].1, span);
+                return;
+            }
             F::Bound(k) => {
                 let (i, b) = &required[k];
                 let name = self
