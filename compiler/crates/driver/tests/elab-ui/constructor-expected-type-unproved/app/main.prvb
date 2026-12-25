@@ -1,0 +1,4 @@
+// `r - 1` is a `Nat` only where `r >= 1`.
+logic fn before(r: Nat) -> Option<Nat> { Some(r - 1) }
+
+fn main() -> i32 { 0i32 }

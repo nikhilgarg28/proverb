@@ -404,7 +404,7 @@ struct Kernel {
     checked_defs: HashMap<String, Arc<Definition>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
-    inductives: HashMap<String, Arc<inductive::Admitted>>,
+    inductives: Memo<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
@@ -457,6 +457,7 @@ impl Kernel {
         self.filled = Some(vec![]);
         self.read = Some(vec![]);
         self.definitions.mark();
+        self.inductives.mark();
         self.inductive_types.mark();
         self.primitive_types.mark();
         self.contexts.mark();
@@ -487,6 +488,7 @@ impl Kernel {
             }
         }
         self.definitions.back();
+        self.inductives.back();
         self.inductive_types.back();
         self.primitive_types.back();
         self.contexts.back();
@@ -516,9 +518,11 @@ impl Kernel {
             );
         }
         self.definitions.forget_past(nodes);
-        if let Some(name) = self.inductive_types.past(nodes).next() {
+        let types = self.inductive_types.past(nodes);
+        if let Some(name) = types.chain(self.inductives.past(nodes)).next() {
             panic!("the admitted inductive type {name} is not in the store the kernel works in");
         }
+        self.inductives.forget_past(nodes);
         self.inductive_types.forget_past(nodes);
         self.contextual.truncate(n);
         self.read_back.truncate(n);
@@ -4559,13 +4563,14 @@ mod take_tests {
         let marker = Inductive {
             name: name.clone(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: "Marker.mk".into(),
                 r#type: Term::Constant {
                     name: name.clone(),
                     levels: vec![],
-                },
+                }
+                .into(),
             }],
             after: None,
         };
@@ -4604,13 +4609,14 @@ mod take_tests {
         let shown = Inductive {
             name: "Shown".into(),
             params: 0,
-            r#type: Term::Sort { level: 0 },
+            r#type: Term::Sort { level: 0 }.into(),
             ctors: vec![Ctor {
                 name: "Shown.Arm".into(),
                 r#type: Term::Pi {
                     domain: Box::new(constant("claim")),
                     body: Box::new(constant("Shown")),
-                },
+                }
+                .into(),
             }],
             after: Some("claim".into()),
         };
@@ -4881,13 +4887,14 @@ mod store_tests {
         Inductive {
             name: "Boxed".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 },
+            r#type: Term::Sort { level: 1 }.into(),
             ctors: vec![Ctor {
                 name: "Boxed.mk".into(),
                 r#type: Term::Pi {
                     domain: Box::new(apply(constant("Eq", &[1]), two)),
                     body: Box::new(constant("Boxed", &[])),
-                },
+                }
+                .into(),
             }],
             after: Some("n".into()),
         }
@@ -5126,6 +5133,35 @@ mod store_tests {
         });
         let mut other = Store::over_sealed(lib);
         let (t, ty) = mod_is(1, 2, 1);
+        let _ = env.with_store(&mut other, |e| e.check(t, ty));
+    }
+
+    /// The same for an inductive type, also where its own type, `Type`, is
+    /// in what the stores share: its constructors' types are not.
+    #[test]
+    #[should_panic(expected = "Two is not in the store the kernel works in")]
+    fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
+        let holder = |name: &str, field: Term| Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 }.into(),
+            ctors: vec![Ctor {
+                name: format!("{name}.mk"),
+                r#type: pis(vec![field], constant(name, &[])).into(),
+            }],
+            after: None,
+        };
+        let mut lib = Store::new();
+        let one = [holder("One", constant("Nat", &[]))];
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut lib, &one, vec![]).unwrap();
+        let lib = Arc::new(lib);
+        let mut here = Store::over_sealed(lib.clone());
+        let two = [constant("Nat", &[]), numeral(2), numeral(2)];
+        let is_two = apply(constant("Eq", &[1]), two);
+        env.with_store(&mut here, |e| e.admit_inductive(holder("Two", is_two)))
+            .unwrap();
+        let mut other = Store::over_sealed(lib);
+        let (t, ty) = (numeral(1), constant("Nat", &[]));
         let _ = env.with_store(&mut other, |e| e.check(t, ty));
     }
 }

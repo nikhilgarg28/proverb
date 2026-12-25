@@ -27,7 +27,7 @@ impl Constructors {
             matches!(t, Term::Constant { name, .. } if name == ty)
         }
         let each = ty.ctors.iter().map(|ctor| {
-            let (mut t, mut fields) = (&ctor.r#type, vec![]);
+            let (mut t, mut fields): (&Term, _) = (&ctor.r#type, vec![]);
             while let Term::Pi { domain, body } = t {
                 fields.push(recursive(domain, &ty.name));
                 t = body;
