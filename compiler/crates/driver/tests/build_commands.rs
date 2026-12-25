@@ -10493,6 +10493,111 @@ fn logical_constants_in_claim_indices_and_proofs() {
     }
 }
 
+// `const.expr`, `const.eval`: operators in an initializer are worked out when
+// the program is compiled.
+#[test]
+fn constants_compute_with_operators() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+const BLOCK: usize = 4096;
+const MASK: usize = BLOCK - 1;
+const BIG: usize = 1 << 20;
+const PAGES: usize = BIG / BLOCK;
+const ALL: usize = !0;
+const LOW: i32 = -(5 + 3);
+const BYTE: u8 = (BLOCK >> 5) as u8 - 1;
+const WITHIN: bool = 1 < PAGES <= 256 && !(MASK != 4095);
+const GUARDED: bool = LOW == 0 || 40 / LOW == -5;
+const LETTER: u32 = 'a' as u32;
+const TABLE: [u32; 3] = [1 + 1, 2 * 2, LETTER];
+const PAIR: (u8, bool) = (200 + 55, 1 < PAGES);
+const FLIP: i8 = !-128;
+const SHR: i32 = -3 >> 1;
+
+#[derive(Literal)]
+struct Size<T> { wide: T, low: u16 }
+const SIZE: Size<u64> = Size { wide: 1 << 40, low: 256 * 2 - 1 };
+static PAIRS: [u32; 2] = [LETTER * 2, LETTER + 1];
+
+fn mask() -> (r: usize) gives(@(r === 4095)) { MASK }
+fn within(n: usize) -> (r: usize) gives(@(r < BLOCK)) { n % BLOCK }
+
+fn main() -> u32 {
+    let numbers = BIG == 1048576 && ALL == usize::MAX && LOW == -8 && BYTE == 127;
+    let truths = WITHIN && GUARDED && PAIR.1;
+    let rest = PAIR.0 == 255 && FLIP == 127 && SHR == -2 && PAIRS[0] == 194 && PAIRS[1] == 98;
+    let t = TABLE;
+    let table = t[0] == 2 && t[1] == 4 && t[2] == 97;
+    let s = SIZE;
+    let size = s.wide == 1099511627776 && s.low == 511;
+    if numbers && truths && rest && table && size && mask() == 4095 && within(4097) == 1 { 0 } else { 1 }
+}
+",
+    );
+    success(w.run(&["run", "main.prvb"]));
+
+    for (source, code, found) in [
+        (
+            "const A: u8 = 200 + 56;",
+            "P0207",
+            "`200 + 56` is not a value of `u8`",
+        ),
+        (
+            "const A: u8 = 200 + 100 - 100;",
+            "P0207",
+            "`200 + 100` is not a value of `u8`",
+        ),
+        (
+            "const A: usize = 1; const B: usize = A - 2;",
+            "P0207",
+            "less than 0",
+        ),
+        (
+            "const A: i32 = 0; const B: i32 = 5 / A;",
+            "P0207",
+            "a division by 0",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = A % -1;",
+            "P0207",
+            "the least `i8` divided by -1",
+        ),
+        (
+            "const A: u8 = 256u32 as u8;",
+            "P0207",
+            "out of the range of `u8`",
+        ),
+        (
+            "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
+            "P0330",
+            "a call is not a constant",
+        ),
+        (
+            "const A: u8 = 1u32 + 1;",
+            "P0200",
+            "expected `u8`, found `u32`",
+        ),
+        // reported once, where it stands
+        (
+            "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
+            "P0207",
+            "`200 + 56`",
+        ),
+    ] {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        let result = w.run(&["check", "main.prvb"]);
+        let shown = text(&result);
+        assert!(
+            !result.status.success() && shown.contains(found),
+            "{source}\n{shown}"
+        );
+        assert_eq!(shown.matches("error[").count(), 1, "{source}\n{shown}");
+        assert!(shown.contains(code), "{source}\n{shown}");
+    }
+}
+
 // `const.use`: a contract and a logic fn read a run-time constant as its value.
 #[test]
 fn contracts_name_run_time_constants() {
