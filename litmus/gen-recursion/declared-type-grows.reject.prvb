@@ -1,0 +1,10 @@
+//~ question: Is a declared type rejected that leads back to itself at larger types?
+//~ spec: gen.recursion
+//~ rfc: 0124
+use std::mem::Ptr;
+
+struct Grow<T> { v: T, next: Option<Ptr<Grow<(T, T)>>> } //~ error[P0237]: Grow<T> leads to Grow<(T, T)>, and that to Grow<((T, T), (T, T))>
+
+struct List<T> { v: T, next: Option<Ptr<List<T>>> }
+
+fn main() -> u32 { 0 }
