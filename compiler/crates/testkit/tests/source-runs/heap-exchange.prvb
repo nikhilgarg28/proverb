@@ -15,7 +15,7 @@ use foundation::mem::{
     size_of,
 };
 use foundation::perm::Charter;
-use std::alloc::{Allocator, Raw, System};
+use std::alloc::{Allocator, Raw};
 use std::heap::{Bytes, Grant, HeapStake, Slot, cell_of, init, take};
 use std::logical::Snap;
 use std::perm::{Abort, Heap};
@@ -52,12 +52,12 @@ logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x))
     h
 }
 
-fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut System) -> u32
+fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u32
     needs(
         @(n > 0),
         @(n === layout_size<u32>()),
         @(layout_align<u32>() <= block.bytes.align()),
-        @(block.ticket.issuer() === System::id()),
+        @(block.ticket.issuer() === Malloc::id()),
     )
 {
     let Raw { ptr: raw, at, bytes, ticket, paired } = block;
@@ -79,7 +79,7 @@ fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut System) -> u32
 }
 
 fn main() -> u32 needs(Heap, Abort) {
-    let mut system = System {};
+    let mut system = Malloc {};
     let size = size_of<u32>();
     let align = align_of<u32>();
     if size == 0 {

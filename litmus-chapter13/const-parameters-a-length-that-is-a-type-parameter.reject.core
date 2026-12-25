@@ -23,10 +23,10 @@ struct Around<T> { o: Own<T, 9> }
 struct Packed<T, const N: usize> { b: [u8; N], v: T }
 
 #[plain]
-struct Tag<; k> {  }
+struct Tag<; k: Nat> {  }
 
 #[linear]
-struct Held<; k> {  }
+struct Held<; k: Nat> {  }
 
 struct Bad<T> { x: [u8; T] }
 

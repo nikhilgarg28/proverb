@@ -817,9 +817,9 @@ fn a_trait_used_only_in_a_type_is_no_unused_import() {
     w.write(
         "main.prvb",
         "\
-use std::alloc::{Allocator, System};
+use std::alloc::{Allocator, Malloc};
 use std::clone::Clone;
-pub struct Known { pub same: @(System::id() === System::id()) }
+pub struct Known { pub same: @(Malloc::id() === Malloc::id()) }
 fn main() -> u32 { 0 }
 ",
     );
@@ -3762,6 +3762,56 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
     success(w.run(&["check"]));
 }
 
+/// The same rule for types that no crate declares.
+#[test]
+fn trait_methods_of_primitive_types_require_lexical_access() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"methods\"\n");
+    let check = |body: &str| {
+        let mut declarations = "mod values {
+            pub trait A { fn n(&self) -> u32; }
+            pub trait B { fn n(&self) -> u32; }
+        "
+        .to_string();
+        for ty in ["u64", "bool", "char"] {
+            for name in ["A", "B"] {
+                declarations +=
+                    &format!("impl {name} for {ty} {{ fn n(&self) -> u32 {{ 1u32 }} }}\n");
+            }
+        }
+        w.write("src/lib.prvb", format!("{declarations} }}\n{body}"));
+        w.run(&["check"])
+    };
+    for ty in ["u64", "bool", "char"] {
+        let read = format!("fn read(d: {ty}) -> u32 {{ d.n() }}");
+        let missing = check(&read);
+        assert!(!missing.status.success(), "{ty}");
+        assert!(
+            text(&missing).contains("is not in scope for method"),
+            "{ty}: {}",
+            text(&missing)
+        );
+        success(check(&format!("use crate::values::A as _; {read}")));
+        let ambiguous = check(&format!("use crate::values::{{A as _, B as _}}; {read}"));
+        assert!(!ambiguous.status.success(), "{ty}");
+        assert!(
+            text(&ambiguous).contains("2 methods named `n`"),
+            "{ty}: {}",
+            text(&ambiguous)
+        );
+    }
+    // `Type::name` prefers a trait in scope, and needs none
+    let path = "fn read(d: u64) -> u32 { u64::n(&d) }";
+    success(check(&format!("use crate::values::A as _; {path}")));
+    let unimported = check(path);
+    assert!(
+        text(&unimported).contains("2 methods named `n`"),
+        "{}",
+        text(&unimported)
+    );
+}
+
 #[test]
 fn anchored_paths_distinguish_dependency_aliases_from_local_modules() {
     let w = Workspace::new();
@@ -4995,6 +5045,20 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     let out = w.run(&check);
     assert_eq!(out.status.code(), Some(1));
     assert!(!text(&out).contains("P0902"), "{}", text(&out));
+    // nor can a program call the function that makes the roots for the entry
+    for (source, code) in [
+        ("fn main() { let (a, h, g) = std::perm::start(); }", "P0102"),
+        (
+            "use std::perm::start; fn main() { let (a, h, g) = start(); }",
+            "P0103",
+        ),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&check);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(text(&out).contains(code), "{}", text(&out));
+        assert!(text(&out).contains("`start`"), "{}", text(&out));
+    }
 }
 
 #[test]
@@ -5644,6 +5708,33 @@ fn main() -> u32 {
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
     assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
     assert!(c.contains("(pv_arg0);"), "{c}");
+}
+
+/// A place whose type has no value at run time is returned as nothing, from
+/// a shared body too.
+#[test]
+fn a_function_returns_a_borrowed_permission() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"returned_permission\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/returned-permission.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 #[test]
@@ -9255,7 +9346,7 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 /// The examples of proof strategies (RFC 0101), each checked the same way.
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 66);
+    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 70);
 }
 
 /// The laws that a derive writes prove themselves on types of each shape,
@@ -9906,6 +9997,98 @@ fn main() {{}}
     }
 }
 
+/// The array's length is declared again by the implementation, at another
+/// place than in the spec.
+#[test]
+fn an_implementation_restates_a_logic_member_of_an_array_impl() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"array_member\"\n");
+    let source = r#"
+spec mod sized {
+    use std::logical::{length, ModelOf};
+    pub trait Size {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat;
+    }
+}
+impl mod sized {
+    fn helper() -> u32 { 42 }
+    impl<T, const N: usize> Size for [T; N] {
+        logic fn size(v: ModelOf<Self>) -> Nat { length(v) }
+    }
+}
+fn main() -> u32 { 42 }
+"#;
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write(
+        "src/main.prvb",
+        source.replace("-> Nat { length(v) }", "-> bool { true }"),
+    );
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && text(&out).contains("error[P0251]"),
+        "{}",
+        text(&out)
+    );
+}
+
+// `const.use`: logical code reads a run-time constant as its value.
+#[test]
+fn contracts_name_run_time_constants() {
+    let accepted = "\
+const LIMIT: u32 = 100;
+const SAME: u32 = LIMIT;
+const LOW: i32 = -5;
+const ON: bool = true;
+const SEP: char = ',';
+
+logic fn room(x: u32) -> Nat { LIMIT + x }
+
+fn below(x: u32) -> (r: u32) needs(@(x < LIMIT)) gives(@(r <= LIMIT && r < SAME)) { x }
+fn above(x: i32) needs(@(x > LOW)) {}
+fn limit() -> (r: u32) gives(@(r === LIMIT && snap!(r) === snap!(SAME))) { LIMIT }
+fn on() -> (r: bool) gives(@(r === ON)) { ON }
+fn sep() -> (r: char) gives(@(r === SEP)) { SEP }
+
+fn main() -> u32 {
+    let a = below(99);
+    let less: @(a < 100) = _;
+    let known: @(LIMIT === 100) = _;
+    let e = prove!(room(1) === unfold!(room(1)));
+    let of: @(room(1) === 101) = _;
+    above(-4);
+    if on() && sep() == ',' { limit() - 100 } else { 1 }
+}
+";
+    let w = Workspace::new();
+    w.write("main.prvb", accepted);
+    success(w.run(&["run", "main.prvb"]));
+
+    for (from, to) in [
+        ("below(99)", "below(100)"),
+        ("above(-4)", "above(-5)"),
+        ("{ LIMIT }", "{ 99 }"),
+        ("{ ON }", "{ false }"),
+        ("{ SEP }", "{ ';' }"),
+        ("LIMIT === 100", "LIMIT === 101"),
+        ("room(1) === 101", "room(1) === 100"),
+    ] {
+        assert_eq!(accepted.matches(from).count(), 1, "{from}");
+        w.write("main.prvb", accepted.replace(from, to));
+        let result = w.run(&["check", "main.prvb"]);
+        assert!(
+            !result.status.success() && text(&result).contains("P0312"),
+            "{to}\n{}",
+            text(&result)
+        );
+    }
+}
+
 #[test]
 fn heap_operations_consume_and_return_the_grant() {
     let w = Workspace::new();
@@ -10049,16 +10232,16 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
-    empty: Grant<Box<Vec<T>>, a, FULL>, block: Spent<a, n>,
-) -> (out: Grant<Box<Vec<U>>, a, FULL>, next: Spent<a, n>)
+    empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>, block: Spent<a, n>,
+) -> (out: Grant<Box<Vec<U, Malloc>, Malloc>, a, FULL>, next: Spent<a, n>)
     needs(
         @(empty.slot() === Slot::Uninit),
-        @(block.size() === layout_size<Box<Vec<T>>>() && block.count() === 1),
-        @(layout_size<Box<Vec<T>>>() === n && layout_size<Box<Vec<U>>>() === n),
-        @(layout_align<Box<Vec<U>>>() <= block.align()),
+        @(block.size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && block.count() === 1),
+        @(layout_size<Box<Vec<T, Malloc>, Malloc>>() === n && layout_size<Box<Vec<U, Malloc>, Malloc>>() === n),
+        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= block.align()),
     )
 {
-    recarve<Box<Vec<T>>, Box<Vec<U>>, a, n>(empty, block)
+    recarve<Box<Vec<T, Malloc>, Malloc>, Box<Vec<U, Malloc>, Malloc>, a, n>(empty, block)
 }
 
 fn main() {}
@@ -10073,8 +10256,8 @@ fn main() {}
             .replace("Loc, FULL", "Loc, Frac, FULL")
             .replace("n: Nat>", "n: Nat, f: Frac>")
             .replace(
-                "empty: Grant<Box<Vec<T>>, a, FULL>",
-                "empty: Grant<Box<Vec<T>>, a, f>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>",
+                "empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, f>",
             ),
         wrong_block.replace(", a, n>(empty", ", {a}, {n}>(empty"),
         wrong_block,
@@ -10096,9 +10279,9 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, n, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, n, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
         @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
     gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
@@ -10107,9 +10290,9 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 }
 
 fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
-    p: Ptr<Box<Vec<T>>>, q: Ptr<Box<Vec<T>>>, len: usize, k: Nat,
-    src: Grants<Box<Vec<T>>, a, n, FULL>, dst: Grants<Box<Vec<T>>, b, m, FULL>,
-) -> (empty: Grants<Box<Vec<T>>, a, n, FULL>, live: Grants<Box<Vec<T>>, b, m, FULL>)
+    p: Ptr<Box<Vec<T, Malloc>, Malloc>>, q: Ptr<Box<Vec<T, Malloc>, Malloc>>, len: usize, k: Nat,
+    src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>,
+) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
         @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
         @(every_is(dst.slots(), snap!(Slot::Uninit))))
@@ -10127,8 +10310,8 @@ fn main() {}
     for bad in [
         source.replace(", src, dst)", ", dst, src)"),
         source.replace(
-            "live: Grants<Box<Vec<T>>, b, m,",
-            "live: Grants<Box<Vec<T>>, b, n,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m,",
+            "live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n,",
         ),
     ] {
         w.write("main.prvb", bad);
@@ -10316,7 +10499,7 @@ pub struct Ticket<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>
 }
 
 fn edit<S: Charter, K: Corp<Stake = S>, U: Charter, L: Corp<Stake = U>, x: S, y: U>(
-    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>>>>, i: usize,
+    values: &mut Box<Vec<Box<Ticket<S, K, U, L, x, y>, Malloc>, Malloc>, Malloc>, i: usize,
 ) -> (out: &mut Ticket<S, K, U, L, x, y>)
     needs(@(i < len(Vec::elems(Box::value(snap!(values))))))
 {
@@ -11208,6 +11391,65 @@ fn a_closure_that_asserts_borrows_abort() {
     w.write(
         "src/main.prvb",
         include_str!("../../elab/tests/closure-asserts.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// A call takes a free value for an entry of `needs`, and says that the only
+/// one is held when there is no other.
+#[test]
+fn a_call_finds_a_free_value_for_an_entry() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"free_entry\"\n");
+    let source = include_str!("../../elab/tests/free-entry.prvb");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    for body in ["let _held = &mut only; write();", "write_with(&mut only);"] {
+        let held = format!("{source}\nfn held() needs(only: &mut Book) {{ {body} }}\n");
+        w.write("src/main.prvb", &held);
+        let out = w.run(&["run"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains("P0307"), "{body}: {}", text(&out));
+    }
+}
+
+/// A slice is an address and a length, so a generic function that takes one
+/// by `&T` is not compiled through its shared body.
+#[test]
+fn closures_borrow_slices_and_text() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"borrows_slice\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-borrows-slice.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A proof by cases in a closure of a run-time function, of a goal that
+/// holds a proof itself, as `s[j]` does.
+#[test]
+fn a_closure_proves_a_goal_about_an_element_by_cases() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_cases\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-cases.prvb"),
     );
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));

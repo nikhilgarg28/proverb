@@ -7,23 +7,23 @@ pub trait Show {
 
 pub trait Pair<T> {}
 
-pub type Shown = Any<|S: Show + ?Discard| -> Box<S>>;
-pub type Linked = Any<|S: Pair<T>, T: Show| -> Box<S>>;
-pub type Sized<n: Nat> = Any<|S: Show, k: Nat| -> Box<S>>;
+pub type Shown = Any<|S: Show + ?Discard| -> Box<S, Malloc>>;
+pub type Linked = Any<|S: Pair<T>, T: Show| -> Box<S, Malloc>>;
+pub type Sized<n: Nat> = Any<|S: Show, k: Nat| -> Box<S, Malloc>>;
 
-pub fn make(b: Box<u32>) -> Shown {
-    Any<|S: Show + ?Discard| -> Box<S>>(b)
+pub fn make(b: Box<u32, Malloc>) -> Shown {
+    Any<|S: Show + ?Discard| -> Box<S, Malloc>>(b)
 }
 
 pub fn open(v: Shown) -> u32 {
     let Any::<S>(b) = v;
-    let c: Box<S> = b;
+    let c: Box<S, Malloc> = b;
     0
 }
 
 pub fn open_alias(v: Shown) -> u32 {
     let Shown::<T>(b) = v;
-    let c: Box<T> = b;
+    let c: Box<T, Malloc> = b;
     0
 }
 
@@ -42,9 +42,9 @@ pub fn closure(f: |x: u32, bool| -> u32) -> u32 {
 pub type NoBody = Any<|S: Show|>;
 pub type NoBinder = Any<Show>;
 pub type Unnamed = Any<|Show| -> u32>;
-pub type Twice = Any<|S: Show, S: Show| -> Box<S>>;
-pub type Escaped = Box<S>;
-pub type Logical = Any<|k: Nat, S: Show| -> Box<k>>;
+pub type Twice = Any<|S: Show, S: Show| -> Box<S, Malloc>>;
+pub type Escaped = Box<S, Malloc>;
+pub type Logical = Any<|k: Nat, S: Show| -> Box<k, Malloc>>;
 
 pub fn bounded(f: |u32 + Send| -> u32) -> u32 {
     0
