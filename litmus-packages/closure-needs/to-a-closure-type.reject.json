@@ -1,0 +1,20 @@
+{
+  "question": "Can a closure with `needs` be passed where a closure type is expected?",
+  "spec": [
+    "fn.closure.needs.type"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Alive;\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\n\nfn below(limit: &u32) -> bool {\n    let mut ok = false;\n    using<k> limit.lend() as r {\n        ok = both([r] |x| needs(&Alive<k>) { x < r.get() });\n    }\n    ok\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Alive"
+  }
+}

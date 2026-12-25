@@ -1,0 +1,18 @@
+{
+  "question": "Can `filter` store a closure that reads through a handle, when the closure says that it needs `&Alive<k>`?",
+  "spec": [
+    "fn.closure.needs",
+    "fn.closure.needs.type",
+    "syntax.closure.needs"
+  ],
+  "rfc": "0133",
+  "issue": "issues/stored-closures-and-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::Alive;\n\nfn below(limit: &u32) -> usize needs(&Abort) {\n    let mut n = 0usize;\n    using<k> limit.lend() as r {\n        n = (0u32..9).filter([r] |x| needs(&Alive<k>) { x < r.get() }).count();\n    }\n    n\n}\n\n// below(4) => 4\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
+  }
+}
