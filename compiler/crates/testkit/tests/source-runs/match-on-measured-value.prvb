@@ -131,6 +131,36 @@ logic fn pairs_step(x: Nat, y: Nat, more: List<Nat>)
 
 logic fn some_opened(xs: List<Nat>, h: @(1 <= size(xs))) -> @(some(xs, h) === unfold!(some(xs, h))) { _ }
 
+// a `match` on the same value again, and proofs carried twice
+#[decreases(size(xs))]
+logic fn twice(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => match xs {
+            List::Nil => 3,
+            List::Cons(y, more) => {
+                let again: @(1 <= size(List::Cons(y, more))) = h;
+                let less = smaller(y, more);
+                if decide!(1 <= size(more)) { twice(more, _) } else { 7 }
+            }
+        }
+    }
+}
+
+#[decreases(size(xs))]
+logic fn stated(xs: List<Nat>, h: @(1 <= size(xs)), k: @(size(xs) <= 9)) -> @(size(xs) <= 9 && 1 <= size(xs)) {
+    match xs {
+        List::Nil => _,
+        List::Cons(x, rest) => match rest {
+            List::Nil => _,
+            List::Cons(y, more) => {
+                let a: @(size(List::Cons(x, List::Cons(y, more))) <= 9) = k;
+                _
+            }
+        }
+    }
+}
+
 // the same without a measure
 logic fn first(xs: List<Nat>, h: @(1 <= size(xs))) -> Nat {
     let n = size(xs);
