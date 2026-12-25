@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0097; leaving or continuing an outer loop
-- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `elab.loop.writes`
+- **Rules:** `syntax.lex.label`, `syntax.loop.label`, `ops.loop.label`, `ops.loop.label.distinct`, `ops.loop.label.unused`, `ops.loop.label.break`, `ops.loop.label.continue`, `ops.block.label`, `ops.block.gives`, `ops.label.needs`, `elab.loop.writes`
 
 ## Question
 
@@ -64,3 +64,9 @@ answered in the text or by a case:
 RFC 0121 was accepted with labels of its own, which name places and not
 loops or blocks. Asm code no longer uses the labels of RFC 0097, so this
 issue does not block it. The text of RFC 0097 says so now; no rule changed.
+
+Later that day the owner asked for the two kinds of label to be alike but
+for the jumps they allow, and agreed that a label is a point with an
+optional `needs`, of any `Fungible` types, and a loop or block a construct
+with an optional `gives`
+([labels-are-points-with-needs](../design/decisions/labels-are-points-with-needs.md)).

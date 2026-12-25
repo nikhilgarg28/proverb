@@ -1,0 +1,17 @@
+{
+  "question": "May an entry of a loop label's `needs` be a permission whose type names a place that the loop writes?",
+  "spec": [
+    "ops.label.needs",
+    "logic.kept.deed"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\ntrait Turns {\n    type Turn<at: Nat>: Fungible;\n    fn pass(&self, at: u32) needs(@(at < 100), Self::Turn<at>) gives(Self::Turn<{at + 1}>);\n}\nfn f<T: Turns>(t: &T, n: u32) needs(@(n < 100), T::Turn<0>) gives(T::Turn<n>) {\n    let mut i = 0u32;\n    'next: needs(@(i <= n), T::Turn<i>)\n    while i < n gives(@(i === n), T::Turn<i>) {\n        t.pass(i);\n        i = i + 1;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}

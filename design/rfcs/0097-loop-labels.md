@@ -1,6 +1,6 @@
 # RFC 0097: Labels on loops and blocks
 
-- **Status:** proposed
+- **Status:** draft
 - **Issue:** issues/loop-labels.md
 - **Supersedes:** none
 
@@ -14,6 +14,11 @@ loop's kept bindings again. RFC 0040 left labels out and said a labeled
 with its label leaves it early. The RFC also makes a loop forget only the
 facts that a path back to its top invalidates, which a labeled `continue`
 needs in practice.
+
+A label is a point in the code, and a loop or block is a construct with an
+end. So a label may have a `needs`, which every way to the point proves,
+and a loop or labeled block may have a `gives`, which every way out proves.
+Asm code has points and no constructs, and its labels follow the same rules.
 
 No rule of the core changes, and nothing is added to the trust model.
 Nothing here is implemented on `main`. A local prototype was run on every
@@ -113,27 +118,70 @@ leave, as `return` does.
 ### Labeled blocks
 
 `break 'done` leaves the block `'done`, and what follows the block runs
-next. The block has no value and no `gives`, so this `break` passes
-nothing, and `continue 'done` is an error. A block that gives a value
+next. `continue 'done` is an error: it would make the block a loop that
+does not look like one. The block has no value. A block that gives a value
 early is what `loop { .. break v; }` and a function already are.
 
 The end of the block is a merge, as the end of an `if` is, so nothing new
 has to be learned about facts or moved values. A fact from before the
 block stays known unless a path that arrives writes its place. A value
 that only some of the paths move is dropped on the others and is gone
-after the block. What a path proves inside the block leaves it only in a
-kept binding, and only if every path that arrives proves it:
+after the block. What the paths prove inside the block leaves it through
+its `gives`, as it leaves a loop:
 
 ```
 let mut r = 0u32;
-let mut le: @(r <= 10) = _;
-'done: {
-    if n > 10 { r = 10; le = _; break 'done; }
+let () # (le) = 'done: gives(@(r <= 10)) {
+    if n > 10 { r = 10; break 'done; }
     r = n;
+};
+```
+
+### What a label asks for
+
+`continue 'next` goes to the point that `'next:` names, so that is where to
+say what each way there has to bring:
+
+```
+'next: needs(@(i <= n))
+while i < n {
+    if v[i] == k { return i; }
+    i = i + 1;
+}
+```
+
+The way in from above, the end of the body and each `continue` prove `i <=
+n`. With a kept binding the same loop reads
+
+```
+let mut le: @(i <= n) = _;
+while i < n {
+    if v[i] == k { return i; }
+    i = i + 1;
     le = _;
 }
-r                       // le: r <= 10
 ```
+
+and means the same. The `needs` is what a function's is: a list of entries
+of any `Fungible` type, permissions included, each of which may have a name
+and may depend on the ones before it.
+
+A proof that is built by hand is passed at a `continue`, `continue 'next #
+(_, more)`. A `let` that binds it is enough too, since the end of the body
+finds it.
+
+This is a loop invariant, which the language has so far refused to have.
+It is not a construct of its own here: it is what a contract on a label
+means where the label stands before a loop. Kept bindings stay, and serve
+better in three cases:
+
+- The fact is used after the loop. An entry of the `needs` ends with the
+  loop, as every fact inside a loop does, and has to be stated again in the
+  loop's `gives`. A kept binding is still there.
+- The place is written inside a branch, and the proof has to be given
+  there, because what a branch proves about a new value is not known after
+  the branches meet. A `continue` in the branch does it too.
+- Only some of the passes change the proof, and it is built by hand.
 
 ### What a loop forgets
 
@@ -179,14 +227,18 @@ separately, so that a loop forgets only the fields it writes.
 | `ops.loop.label.break` | `litmus-packages/loop-labels/break-outer.accept.json`, `litmus-packages/loop-labels/break-value-and-proof.accept.json`, `litmus-packages/loop-labels/break-gives-hole.accept.json`, `litmus-packages/loop-labels/break-skips-else.accept.json`, `litmus-packages/loop-labels/break-gives-unproved.reject.json`, `litmus-packages/loop-labels/break-value-type.reject.json`, `litmus-packages/loop-labels/inner-never-finishes.reject.json`, `litmus-packages/loop-labels/try-crossed.accept.json` |
 | `ops.loop.label.continue` | `litmus-packages/loop-labels/continue-kept.accept.json`, `litmus-packages/loop-labels/continue-for.accept.json`, `litmus-packages/loop-labels/using-crossed.accept.json`, `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/continue-kept-stale.reject.json`, `litmus-packages/loop-labels/continue-leaks.reject.json` |
 | `ops.block.label` | `litmus-packages/loop-labels/block-break.accept.json`, `litmus-packages/loop-labels/block-inside-loop.accept.json`, `litmus-packages/loop-labels/block-kept.accept.json`, `litmus-packages/loop-labels/block-write-then-return.accept.json`, `litmus-packages/loop-labels/block-never-ends.accept.json`, `litmus-packages/loop-labels/block-continue.reject.json`, `litmus-packages/loop-labels/block-break-value.reject.json`, `litmus-packages/loop-labels/block-value.reject.json`, `litmus-packages/loop-labels/block-fact-lost.reject.json`, `litmus-packages/loop-labels/block-leaks.reject.json`, `litmus-packages/loop-labels/block-never-ends.reject.json`, `litmus-packages/loop-labels/block-moved-on-one-path.accept.json`, `litmus-packages/loop-labels/block-field-moved.accept.json`, `litmus-packages/loop-labels/inside-try.accept.json`, `litmus-packages/loop-labels/block-moved-then-used.reject.json`, `litmus-packages/loop-labels/block-kept-stale.reject.json` |
+| `ops.block.gives` | `litmus-packages/loop-labels/block-gives.accept.json`, `litmus-packages/loop-labels/block-gives-unproved.reject.json`, `litmus-packages/loop-labels/block-gives-without-label.reject.json` |
+| `ops.label.needs` | `litmus-packages/loop-labels/needs-loop.accept.json`, `litmus-packages/loop-labels/needs-continue-proof.accept.json`, `litmus-packages/loop-labels/needs-end-finds-proof.accept.json`, `litmus-packages/loop-labels/needs-in-branches.accept.json`, `litmus-packages/loop-labels/needs-and-gives.accept.json`, `litmus-packages/loop-labels/needs-for.accept.json`, `litmus-packages/loop-labels/needs-permission.accept.json`, `litmus-packages/loop-labels/needs-entry-unproved.reject.json`, `litmus-packages/loop-labels/needs-end-unproved.reject.json`, `litmus-packages/loop-labels/needs-plain-continue.reject.json`, `litmus-packages/loop-labels/needs-after-loop.reject.json`, `litmus-packages/loop-labels/needs-name-after-loop.reject.json`, `litmus-packages/loop-labels/needs-for-item.reject.json`, `litmus-packages/loop-labels/needs-run-time-type.reject.json`, `litmus-packages/loop-labels/continue-entries-without-needs.reject.json` |
+| `asm.label` | `litmus-packages/asm-code/label-names-a-need.accept.json`, `litmus-packages/asm-code/label-need-named-before-it.reject.json` |
 | `elab.loop.writes` | `litmus-packages/loop-labels/write-then-leave.accept.json`, `litmus-packages/loop-labels/write-then-return.accept.json`, `litmus-packages/loop-labels/write-then-repeat.reject.json`, `litmus-packages/loop-labels/write-in-earlier-pass.reject.json`, `litmus-packages/loop-labels/write-then-leave-else.accept.json`, `litmus-packages/loop-labels/write-then-break.reject.json`, `litmus-packages/loop-labels/write-in-false-branch.reject.json` |
 | `ops.reachable` | `litmus-packages/loop-labels/inner-never-finishes.accept.json`, `litmus-packages/loop-labels/while-else-never-ends.reject.json` |
 
-The row of `ops.reachable` is for its revised text.
+The rows of `ops.reachable` and `asm.label` are for their revised text.
 `ops.loop.label.unused` is a warning, so it has no rejected example, and
 the build PR tests its rendered text. Chapter 97 also states how
 `syntax.expr`, `syntax.stmt`, `syntax.rust`, `ops.reachable`,
-`ops.loop.gives`, `logic.kept.loop` and `elab.join` read once a `break` or
+`ops.loop.gives`, `logic.kept`, `logic.kept.loop`, `elab.join` and
+`asm.label` read once a `break` or
 `continue` can be of an outer loop and a `break` of a block. Their text is
 changed when the RFC is accepted.
 
@@ -202,7 +254,7 @@ changed when the RFC is accepted.
 | Modules, compilation and caching | None; labels are local to a function's body. |
 | C interoperability | None. |
 | Diagnostics | An unknown label lists the labels in scope. A label known outside a closure, or in its loop's own `else`, says why it is not in scope. A label before an `if`, `match`, `using` or `try` says to put that in a block and label the block. |
-| Asm code (RFC 0121, accepted) | The spelling is shared and nothing else. A label in asm code names a place that jump instructions go to, and may have a contract. Asm code has no `break`, `continue` or loops, and neither kind of label is seen across the edge of an `asm` block. |
+| Asm code (RFC 0121, accepted) | A label is a point with an optional `needs` in both. In asm code jump instructions go to it from anywhere in the block. Asm code has no `break`, `continue` or loops, and neither kind of label is seen across the edge of an `asm` block. `asm.label` is revised so that the rest is the same: named entries in a `needs`, and a warning for an unused label. |
 | Trust model and Lean model | No trust change. The core model already has labeled jumps, checked for outer loops since [core-continue-to-an-outer-loop](../../issues/core-continue-to-an-outer-loop.md). The reference models of the parser and the typer gain labels. |
 | Logic functions and proofs | A label there is an error, since nothing jumps. |
 
@@ -220,10 +272,13 @@ changed when the RFC is accepted.
 - **Labels on loops only**, as the first draft had. The code after
   several early exits then needs a function of its own or a loop that runs
   once.
-- **Jumps to labels with contracts**, as asm code has. In ordinary
-  code a label with values and a contract is a function that is never
-  returned from. A call that reuses the caller's stack frame would serve
-  that better, in an RFC of its own.
+- **Kept bindings alone**, as the draft of 2026-12-24 had. Of the 104 kept
+  bindings in the standard library and the examples, 73 are only ever
+  assigned `_`. They say the same thing twice, once where they are declared
+  and once at each way back.
+- **`needs` on loop labels known after the loop.** A fact would then leave
+  a loop without a `gives`, which RFC 0040 decided against.
+- **`continue` on a block.** It is `loop` written differently.
 - **Shadowing a label**, as Rust allows with a warning. Nothing needs it,
   and the inner loop can always take another name.
 - **Leaving the facts rule as it is.** Every labeled `continue` that
@@ -236,6 +291,10 @@ changed when the RFC is accepted.
 
 Rust's [loop labels](https://doc.rust-lang.org/reference/expressions/loop-expr.html#loop-labels)
 give the spelling, the scope, the break with a value and the parentheses.
+Java and JavaScript have the same labeled blocks. In WebAssembly a branch
+to a `block` goes to its end and a branch to a `loop` to its start. Zig's
+labeled `switch` can be run again with `continue`. Dafny, Why3 and Verus
+write an invariant on the loop, where here it stands on the label.
 Rust differs in three ways: its labeled blocks may give a value, a label
 may be shadowed, with a warning, and an unlabeled `break` or `continue`
 directly inside a labeled block is an error (E0695).
@@ -256,14 +315,17 @@ pending-syntax marks removed, `lean-compare parse` and `lean-compare
 types`, the rendered text of the unused-label warning, run tests that
 count the passes of nested loops, and `xtask bench` for the elaborator.
 
-The prototype is `main` of 2026-12-24 with these changes. It does what this
-RFC says on all 57 cases above, and small programs that count the passes of
-nested loops and blocks run as expected. It has no unused-label warning,
-its lexer tells a label from a lifetime by a shortcut, and the reference
-models and the benchmarks have not been run with it. It also holds the
-separate fix for an unlabeled `break` in an inner loop's `else`, which
-today's compiler sends to the inner loop. It is not part of this PR.
+The prototype is `main` of 2026-12-24 with labels, labeled blocks and the
+facts rule. It did what this RFC says on the 57 cases that do not use
+`needs` or a block's `gives`. It has no unused-label warning, its lexer
+tells a label from a lifetime by a shortcut, and the reference models and
+the benchmarks have not been run with it. It is not part of this PR.
 
-A fresh review of the draft on 2026-12-24 found no unsound rule. Its
-findings are answered in this text and listed on the issue. The answers
-were checked by their author and the prototype, not by a second review.
+`needs` and a block's `gives` are not in the prototype. The kept bindings
+and `loop gives` that they mean were written out and run on `main` of
+2026-12-25 for the cases that turn on a proof, and gave the outcomes
+stated. The cases about names, scopes, permissions and asm code are paper.
+
+A fresh review on 2026-12-24 read the draft without `needs` and block
+`gives`, and found no unsound rule. Its findings are answered in this text
+and listed on the issue. The parts added since have not been reviewed.
