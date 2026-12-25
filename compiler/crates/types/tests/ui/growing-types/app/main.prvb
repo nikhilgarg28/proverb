@@ -30,6 +30,12 @@ trait Paired { type Pair = Doubled<(Self, Self)>; }
 struct Doubled<T: Paired> { value: Ptr<T::Pair> }
 impl<A: Paired, B: Paired> Paired for (A, B) {}
 
+// where the implementation is for an array of any length
+trait Cell { type Out; }
+struct Rows<T> { at: Ptr<<[Row<T>; 4] as Cell>::Out> }
+struct Row<T> { value: T }
+impl<T, const N: usize> Cell for [T; N] { type Out = Rows<T>; }
+
 // what an implementation defines may be larger
 struct Projected<T: Shape> { value: T, next: Ptr<Projected<T::Out>> }
 
@@ -39,6 +45,10 @@ struct Swapped<A, B> { a: A, b: B, next: Option<Ptr<Swapped<B, A>>> }
 struct Fixed<T> { value: T, next: Option<Ptr<Fixed<Option<u8>>>> }
 struct Unwrapped<T> { value: T, next: Option<Ptr<Inner<(T, T)>>> }
 struct Inner<T> { value: T, next: Option<Ptr<Inner<T>>> }
+
+struct Grid<T> { at: Ptr<<[Row<T>; 4] as Lines>::Out> }
+trait Lines { type Out; }
+impl<T, const N: usize> Lines for [Row<T>; N] { type Out = Grid<T>; }
 
 // An associated type leads back only to smaller types.
 trait Source { type Item; }

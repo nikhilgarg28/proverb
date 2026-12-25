@@ -6,27 +6,32 @@
 use proverb_syntax::parse;
 use std::time::{Duration, Instant};
 
-/// The fastest of three parses of the text.
 fn time(text: &str) -> Duration {
-    (0..3)
-        .map(|_| {
-            let start = Instant::now();
-            std::hint::black_box(parse(text));
-            start.elapsed()
-        })
-        .min()
-        .unwrap()
+    let start = Instant::now();
+    std::hint::black_box(parse(text));
+    start.elapsed()
 }
 
 /// Quadrupling the text must not take much more than four times as long.
 /// A quadratic parse takes sixteen times, an exponential one far more.
+///
+/// Compares the fastest parse of each text, of three at least. Other work on
+/// the machine can slow down every parse of one of them, so where they are
+/// too far apart, both are parsed again before that counts.
 fn linear(name: &str, text: impl Fn(usize) -> String) {
-    let small = time(&text(1000)).max(Duration::from_micros(200));
-    let large = time(&text(4000));
-    assert!(
-        large < small * 10,
-        "{name}: {small:?} for 1000, {large:?} for 4000"
-    );
+    let texts = [text(1000), text(4000)];
+    let mut fastest = [Duration::MAX; 2];
+    for round in 1..=30 {
+        for (fastest, text) in fastest.iter_mut().zip(&texts) {
+            *fastest = time(text).min(*fastest);
+        }
+        let [small, large] = fastest;
+        if round >= 3 && large < small.max(Duration::from_micros(200)) * 10 {
+            return;
+        }
+    }
+    let [small, large] = fastest;
+    panic!("{name}: {small:?} for 1000, {large:?} for 4000");
 }
 
 #[test]
