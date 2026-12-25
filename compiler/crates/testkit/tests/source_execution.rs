@@ -61,6 +61,16 @@ fn main() -> u32 {{ 42 }}"
     assert!(borrowed("i <= j").is_err());
 }
 
+/// The length of an array of copies is its type's: nothing counts them.
+#[test]
+fn a_slice_of_a_large_array_has_a_known_length() {
+    assert_source_returns_42(include_str!("source-runs/large-array-slices.prvb"));
+    assert_eq!(
+        first_code("fn main() -> u32 { let a = [42u32; 100000]; let s = &a[..]; s[100000] }"),
+        "P0312"
+    );
+}
+
 #[test]
 fn an_if_with_a_large_condition_is_read_by_its_condition() {
     assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));

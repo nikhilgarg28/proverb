@@ -31,6 +31,7 @@ use proverb_core::chapter13::terms::{ShapeView, Terms, View, instantiate, mk, sh
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
+use super::arrays::{AtLengths, Measured};
 use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, any_part, app, args_of, beta_head, bind_var, bool_const,
@@ -301,6 +302,24 @@ fn check(
     {
         return Some(p);
     }
+    if let Some(goal) = prop_of(a)
+        && let Some(known) = Measured::of(k, st, l, goal)
+    {
+        let p = check_aside(plans, k, st, &known.scope, &prop(known.goal), failure)?;
+        return known.restore(st, p);
+    }
+    check_aside(plans, k, st, l, a, failure)
+}
+
+/// [`check`], once the lengths of the arrays written out are known.
+fn check_aside(
+    plans: Option<&super::linear::Plans>,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
     if let Some(aside) = SetAside::of(k, st, l, a) {
         let p = check_scope(plans, k, st, &aside.scope, &aside.goal, failure)?;
         return aside.restore(st, p);
@@ -1842,7 +1861,9 @@ fn solve_reporting(
     // the length of an array's contents is its type's (RFC 0031): a
     // goal naming it is the goal at the length
     // (else the goal as written, which a fact may prove verbatim)
-    if let Some(p) = super::arrays::at_lengths(k, st, l, goal, &mut |st, g| solve_t(k, st, l, g))
+    if let Some(known) = AtLengths::of(k, st, l, goal)
+        && let Some(p) = solve_t(k, st, l, known.goal)
+        && let p = known.back(st, p)
         // Abstracting a length can break the dependent bound of a
         // List.get under a binder. In that case open the original goal.
         && has_type(k, st, l, p, &prop(goal))
@@ -4337,6 +4358,13 @@ fn by_computation(
     if !closed(st, goal) {
         return None;
     }
+    // The length of an array is known: a decider that computed it would
+    // count the elements.
+    if let Some(known) = AtLengths::of_closed(k, st, l, goal) {
+        let p = by_computation(k, st, l, known.goal)?;
+        let p = known.back(st, p);
+        return has_type(k, st, l, p, &prop(goal)).then_some(p);
+    }
     // `compute` proposes the decider's proof whatever the decider returns
     let t = compute(st, goal)?;
     has_type(k, st, l, t, &prop(goal)).then_some(t)
@@ -5590,7 +5618,6 @@ fn refuted(
     l: &[(String, c::LogicalTy)],
     known: &Facts,
 ) -> Option<Tm> {
-    let falsity = prop(konst(st, "False"));
     let compares = |st: &mut Store, t: Tm| closed(st, t) && deciders::of(st, t).is_some();
     for &(h, u) in known {
         let (h, p) = if let Some((domain, q)) = implication(st, u) {
@@ -5607,12 +5634,8 @@ fn refuted(
             continue;
         };
         let not = tm!(st, [pi p ["False"]]);
-        let Some(r) = compute(st, not) else {
-            continue;
-        };
-        let proof = mk::app(st, r, h);
-        if has_type(k, st, l, proof, &falsity) {
-            return Some(proof);
+        if let Some(r) = by_computation(k, st, l, not) {
+            return Some(mk::app(st, r, h));
         }
     }
     None
