@@ -4,14 +4,15 @@
 // here and at `foundation::mem` by rule, as the same declaration (RFC
 // 0085). The layout functions are `foundation`'s.
 
+pub use foundation::corp::{range_slice, range_slice_mut};
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
 pub use std::mem_block::{INLINE, MemBlock};
 
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
 // `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
-// `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
-// `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the logic
+// `cell_mut`, `range_at`, `range_at_mut`, `move_range`, `offset`, `cast`,
+// `with_cell`, `free` and `leak`; and the logic
 // functions `as_bytes` and `as_cells`. Until then
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
