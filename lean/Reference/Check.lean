@@ -4773,19 +4773,16 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           if intNames.contains integer then
             let own := (w.intMethods[integer]?).getD #[]
             let legacy := (w.intIfaceMethods[integer]?).getD #[]
-            let named := (own ++ legacy).filter (fun i => w.fns[i]!.name == f.text last)
-            if named.size > 1 then
-              let candidates ← concreteMembers (.int integer) (f.text last) own legacy true
-              if let some i := oneTraitMember w candidates then
-                checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
-                return ← callSig n w.fns[i]! true exp #[.int integer]
+            let candidates ← concreteMembers (.int integer) (f.text last) own legacy true
+            if let some i := oneTraitMember w candidates then
+              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+              return ← callSig n w.fns[i]! true exp #[.int integer]
+            if candidates.size > 1 then
               report "P0219" last
               unknownArgs n
               return .error
-            let found := named[0]?
-            if let some i := found then
-              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
-              return ← callSig n w.fns[i]! true exp
+            if let some choice := candidates[0]? then
+              return ← associatedConcreteCall n last (.int integer) choice exp
             -- a member of `Model`, which every type meets (`types.logical.model`)
             if let some i := modelTraitMember w (f.text last) then
               checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
@@ -4959,14 +4956,25 @@ partial def unknownTraitMaySupply (w : World) (receiver : Ty) : Bool :=
       members.isNone && receiverMayMatch w h receiver
   | _ => false
 
+/-- Whether a trait can be named from the file `fi`. One that cannot is in
+scope nowhere there (`mod.method.outside`). -/
+partial def traitNameable (w : World) (fi : Nat) (key : String) : Bool :=
+  match w.locate key with
+  | some (declFile, n) =>
+    visibleFrom w (visibility w.files[declFile]!.src n) declFile fi
+  | none => true
+
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
 accessible ordinary method takes precedence over trait methods
-(`mod.method.clash`); a method call needs one with a receiver. -/
+(`mod.method.clash`); a method call needs one with a receiver. A method of a
+trait that cannot be named here is a candidate only when there is no other,
+for the call to say that it is not visible. -/
 partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     (legacy : Array Nat) (associated : Bool := false) : B (Array (Nat × Option Nat)) := do
   let w := (← read).w
   let mut out := #[]
+  let mut hidden := none
   for i in own ++ legacy do
     let sig := w.fns[i]!
     -- the trait's own declaration, below, stands for these
@@ -4976,8 +4984,12 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   for j in [:w.instances.size] do
     let inst := w.instances[j]!
     if !receiverMayMatch w inst.application.receiver actual then continue
+    let nameable := traitNameable w (← read).fi inst.application.key
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
-      if w.fns[i]!.name == name then out := out.push (i,some j)
+      if w.fns[i]!.name == name then
+        if nameable then out := out.push (i,some j)
+        else if hidden.isNone then hidden := some (i,some j)
+  if out.isEmpty then return hidden.toArray
   return preferInherent w (← read).fi associated out
 
 /-- The type `Box<u32, A>` of a path `Box<u32, A>::f` through the item `key`,
