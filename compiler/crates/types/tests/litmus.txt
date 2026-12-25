@@ -36,7 +36,9 @@ fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
+fn-contract/mutable-primitive-requirements-variant-3.reject.prvb: P0334 P0334
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
+fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
@@ -76,6 +78,9 @@ gen-impl/std-dictionary-selection.reject.prvb: P0203
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0203
 gen-impl/std-member-contracts.reject.prvb: P0203
 gen-impl/trait-signatures-structural.reject.prvb: P0200
+gen-infer/allocator-nothing-says.reject.prvb: P0334
+gen-infer/none-alone.reject.prvb: P0334
+gen-infer/unused-parameter-of-call.reject.prvb: P0334
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-member/qualified-unknown-trait-step.reject.prvb: P0203 P0203
@@ -190,7 +195,9 @@ machine/unclaimed-value.accept.prvb: P0203 P0203
 machine/write-with-owner.accept.prvb: P0201
 machine/write-without-owner.reject.prvb: P0201
 mem-alloc/free-interior.reject.prvb: P0203
+mem-alloc/free-with-empty-block.reject.prvb: P0334
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
+mem-containers/vec-without-allocator.reject.prvb: P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
 mod-method/primitive-private-trait.reject.prvb: P0204
@@ -248,6 +255,9 @@ perm-deed/deed-bindings-equal-indices-variant-2.reject.prvb: P0200
 perm-deed/deed-bindings-equal-indices-variant-3.reject.prvb: P0200
 perm-deed/deed-bindings-equal-indices.accept.prvb: P0200
 perm-deed/deed-calls-logical-results-variant-3.reject.prvb: P0200
+perm-deed/deed-contract-implicit-inputs-variant-2.reject.prvb: P0334 P0334 P0334 P0334 P0334 P0334
+perm-deed/deed-contract-implicit-inputs-variant-3.reject.prvb: P0334 P0334 P0334 P0334 P0334 P0334
+perm-deed/deed-contract-implicit-inputs.accept.prvb: P0334 P0334 P0334 P0334 P0334 P0334
 perm-deed/deed-contract-returns-owned-variant-2.reject.prvb: P0201 P0201
 perm-deed/deed-contract-returns-owned-variant-3.reject.prvb: P0201 P0201
 perm-deed/deed-contract-returns-owned-variant-4.reject.prvb: P0201 P0201
@@ -267,6 +277,9 @@ perm-deed/deed-primitives-stake-variant-8.reject.prvb: P0200
 perm-deed/deed-snapshot-indices-variant-2.reject.prvb: P0200 P0200 P0200
 perm-deed/deed-snapshot-indices-variant-3.reject.prvb: P0200 P0200 P0200 P0200
 perm-deed/deed-snapshot-indices.accept.prvb: P0200 P0200
+perm-deed/erased-deed-helpers-variant-2.reject.prvb: P0334 P0334
+perm-deed/erased-deed-helpers-variant-3.accept.prvb: P0334 P0334
+perm-deed/erased-deed-helpers.accept.prvb: P0334 P0334
 perm-deed/erased-helper-deed-snapshots-variant-2.reject.prvb: P0200
 perm-deed/erased-helper-deed-snapshots-variant-3.reject.prvb: P0200 P0201
 perm-deed/erased-helper-deed-snapshots.accept.prvb: P0200
@@ -407,7 +420,9 @@ types-param/logical-type-arguments.reject.prvb: P0200
 types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-recursive/values-of-a-list.accept.prvb: P0203 P0203 P0203 P0203 P0203
+types-static/form-generic-unknown.reject.prvb: P0334
 types-static/reference-field.reject.prvb: P0217
+types-static/unsized-type-argument.reject.prvb: P0334 P0334
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250

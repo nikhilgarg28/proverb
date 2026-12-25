@@ -5,10 +5,10 @@
 use std::boxed::Box;
 
 #[derive(!Discard)]
-struct Dir<T> { tag: T, first: Option<Box<Entry<(T, T)>>> }
+struct Dir<T> { tag: T, first: Option<Box<Entry<(T, T)>, Malloc>> }
 
 #[derive(!Discard)]
-struct Entry<T> { tag: T, dir: Option<Box<Dir<T>>> }
+struct Entry<T> { tag: T, dir: Option<Box<Dir<T>, Malloc>> }
 
 fn count(d: &Dir<u32>) -> (n: u32) gives(@(n === d.tag)) { //~ error[P0291]: `Dir` has no value in proofs, because its field `first` names `Entry` at other arguments
     d.tag
