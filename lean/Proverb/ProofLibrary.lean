@@ -87,11 +87,11 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
       let name := s.names[n.a.toNat]!
       if let some e := (← get).same.get? name then pure e
       else names.constant name (s.lists[n.b.toNat]!.toList.map (·.toNat))
-    else if n.tag == tagApp then return .app (← sub n.a) (← sub n.b)
-    else if n.tag == tagLam then return .lam `x (← sub n.a) (← sub n.b) .default
-    else if n.tag == tagPi then return .forallE `x (← sub n.a) (← sub n.b) .default
+    else if n.tag == tagApp then pure (.app (← sub n.a) (← sub n.b))
+    else if n.tag == tagLam then pure (.lam `x (← sub n.a) (← sub n.b) .default)
+    else if n.tag == tagPi then pure (.forallE `x (← sub n.a) (← sub n.b) .default)
     else if n.tag == tagLetE then
-      return .letE `x (← sub n.a) (← sub n.b) (← sub n.c) false
+      pure (.letE `x (← sub n.a) (← sub n.b) (← sub n.c) false)
     else if n.tag == tagNat then natural s.names[n.a.toNat]!
     else throw s!"the term {id} is not a kernel term"
   modify fun s => { s with terms := s.terms.insert id e }
@@ -101,15 +101,30 @@ partial def expression (s : Store) (names : Names) (id : Id) : Translate Expr :=
 partial def inlineLetsM (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
   if let some r := (← get).get? e then return r
   let r ← match e with
-    | .app f a => return .app (← inlineLetsM f) (← inlineLetsM a)
-    | .lam x t b i => return .lam x (← inlineLetsM t) (← inlineLetsM b) i
-    | .forallE x t b i => return .forallE x (← inlineLetsM t) (← inlineLetsM b) i
-    | .letE _ _ v b _ => return (← inlineLetsM b).instantiate1 (← inlineLetsM v)
+    | .app f a => pure (.app (← inlineLetsM f) (← inlineLetsM a))
+    | .lam x t b i => pure (.lam x (← inlineLetsM t) (← inlineLetsM b) i)
+    | .forallE x t b i => pure (.forallE x (← inlineLetsM t) (← inlineLetsM b) i)
+    | .letE _ _ v b _ => pure ((← inlineLetsM b).instantiate1 (← inlineLetsM v))
     | e => pure e
   modify (·.insert e r)
   return r
 
-def inlineLets (e : Expr) : Expr := (inlineLetsM e).run' {}
+/-- `e` with every `let` inlined. The ones it starts with, between the
+binders it starts with, are inlined from the outside in, with a free variable
+for each binder: a value then has no loose variable, so its copies stay one
+shared term. In a chain of sums each value names the one before several
+times, and copies would double with each. -/
+partial def inlineLets (e : Expr) : Expr := go 0 e
+where
+  go (depth : Nat) : Expr → Expr
+    | .lam x t b i => .lam x (every t) (under depth b) i
+    | .forallE x t b i => .forallE x (every t) (under depth b) i
+    | .letE _ _ v b _ => go depth (b.instantiate1 (every v))
+    | e => every e
+  under (depth : Nat) (b : Expr) : Expr :=
+    let x := Expr.fvar ⟨.num `x depth⟩
+    (go (depth + 1) (b.instantiate1 x)).abstract #[x]
+  every (e : Expr) : Expr := (inlineLetsM e).run' {}
 
 /-- One more than the height of anything `value` names: Lean's own order for
 unfolding, without which it unfolds the wrong side of a comparison first. -/
