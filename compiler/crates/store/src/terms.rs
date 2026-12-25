@@ -227,6 +227,14 @@ impl NodeIndex {
 }
 
 impl Node {
+    fn from_bytes(b: &[u8; 16]) -> Node {
+        let word = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        Node {
+            tag: word(0),
+            ops: [word(4), word(8), word(12)],
+        }
+    }
+
     fn bytes(&self) -> [u8; 16] {
         let mut b = [0; 16];
         b[0..4].copy_from_slice(&self.tag.to_le_bytes());
@@ -542,11 +550,9 @@ impl Frozen {
         self.l.lists as u32
     }
     fn node(&self, i: u32) -> Node {
-        let at = self.l.node_data + 16 * i as usize;
-        Node {
-            tag: self.word(at),
-            ops: [self.word(at + 4), self.word(at + 8), self.word(at + 12)],
-        }
+        let at = self.start + self.l.node_data + 16 * i as usize;
+        let node = self.bytes[at..].first_chunk().expect("checked when read");
+        Node::from_bytes(node)
     }
     fn name_range(&self, i: u32) -> std::ops::Range<usize> {
         let end = self.word(self.l.name_ends + 4 * i as usize) as usize;
@@ -907,9 +913,7 @@ impl Base for Store {
         self.items(List(i))
     }
     fn base_find_node(&self, n: &Node) -> Option<u32> {
-        self.base
-            .as_ref()
-            .and_then(|b| b.base_find_node(n))
+        self.find_below(n)
             .or_else(|| self.index.get(&self.nodes, self.counts.0, n))
     }
     fn base_find_name(&self, s: &str) -> Option<u32> {
@@ -1128,25 +1132,26 @@ impl Store {
         self.mk_node(v.node())
     }
 
-    /// Whether `n`'s operands are of their kinds and in this store: what
+    /// Whether `n`'s operands are of their kinds and among the first
+    /// `counts` nodes, names and lists: for this store's own counts, what
     /// [`Self::fits_table`] says without `items`. Nearly every node made is
     /// one of the kernel's, and those are not worth a walk over the table.
-    fn fits(&self, n: &Node) -> bool {
-        let (_, names, lists) = Base::counts(self);
-        let (len, [a, b, c]) = (self.len(), n.ops);
+    fn fits(&self, n: &Node, counts: (u32, u32, u32)) -> bool {
+        let ((len, names, lists), [a, b, c]) = (counts, n.ops);
         match n.tag {
             tag::APP | tag::LAM | tag::PI => a < len && b < len && c == 0,
             tag::LET_E => a < len && b < len && c < len,
             tag::CONSTANT => a < names && b < lists && c == 0,
             tag::VAR | tag::NAT => a < names && b == 0 && c == 0,
-            _ => self.fits_table(n, false),
+            _ => self.fits_table(n, counts, false),
         }
     }
 
-    /// Whether `n`'s operands are of the kinds that [`ops`] gives and in this
-    /// store; for a list of ids, whether its items are, when `items` is set.
-    fn fits_table(&self, n: &Node, items: bool) -> bool {
-        let (len, names, lists) = Base::counts(self);
+    /// Whether `n`'s operands are of the kinds that [`ops`] gives and among
+    /// the first `counts` nodes, names and lists; for a list of ids, whether
+    /// its items are, when `items` is set.
+    fn fits_table(&self, n: &Node, counts: (u32, u32, u32), items: bool) -> bool {
+        let (len, names, lists) = counts;
         let Some(kinds) = ops(n.tag) else {
             return false;
         };
@@ -1178,15 +1183,16 @@ impl Store {
     /// # Panics
     /// When an operand is not of its kind or not in the store.
     pub fn mk_node(&mut self, n: Node) -> Id {
-        assert!(self.fits(&n), "a part of a term from another store");
+        let counts = Base::counts(self);
+        assert!(self.fits(&n, counts), "a part of a term from another store");
         debug_assert!(
-            self.fits_table(&n, true),
+            self.fits_table(&n, counts, true),
             "a part of a term of the wrong sort"
         );
-        let (base, _, _) = self.base_counts();
-        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
+        if let Some(i) = self.find_below(&n) {
             return Id(i);
         }
+        let (base, _, _) = self.base_counts();
         if let Some(own) = self.index.get_or_add(&self.nodes, base, &n) {
             return Id(own);
         }
@@ -1195,6 +1201,13 @@ impl Store {
         self.nodes.push(n);
         self.infos.push(info);
         Id(i)
+    }
+
+    /// The node `n` in the base. One with a newer part is not there, which
+    /// spares most of what a program makes a look in the library's table.
+    fn find_below(&self, n: &Node) -> Option<u32> {
+        let base = self.base.as_ref()?;
+        (self.fits(n, self.counts).then(|| base.base_find_node(n))).flatten()
     }
 
     /// The head of kernel term `id`.
@@ -1560,7 +1573,7 @@ mod tests {
         let x = st.constant("x", &[1, 2]);
         st.lam(x, x);
         let (nodes, names, lists) = Base::counts(&st);
-        let counts = [nodes, names, lists];
+        let counts = [nodes, names, lists, st.counts.0, st.counts.1, st.counts.2];
         let mut tried: Vec<u32> = counts.iter().flat_map(|&n| [n - 1, n]).collect();
         tried.extend([0, 1, u32::MAX]);
         for tag in 0..=u32::from(u8::MAX) {
@@ -1569,7 +1582,10 @@ mod tests {
                     for &c in &tried {
                         let ops = [a, b, c];
                         let n = Node { tag, ops };
-                        assert_eq!(st.fits(&n), st.fits_table(&n, false), "{n:?}");
+                        for counts in [(nodes, names, lists), st.counts] {
+                            let table = st.fits_table(&n, counts, false);
+                            assert_eq!(st.fits(&n, counts), table, "{n:?}");
+                        }
                     }
                 }
             }
