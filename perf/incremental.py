@@ -46,7 +46,7 @@ def check_timeline(row):
             required.update(("map", "container", "frozen-terms", "prefix-check",
                              "validate-program", "decode-program", "decode-bodies",
                              "index-definitions", "index-signatures", "decode-env",
-                             "freeze-admit", "freeze", "admit", "growth-prefix",
+                             "freeze-admit", "freeze", "admit",
                              "restore-resolved", "restore-types"))
             # Account for both halves exactly once. Worker overlap is
             # scheduler dependent, so gate input work rather than timing.

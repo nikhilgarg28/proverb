@@ -7,7 +7,6 @@ description = "The core calculus of Proverb: its serialized form and its checker
 
 [dependencies]
 proverb-layered = { path = "../layered" }
-proverb-unify = { path = "../unify" }
 proverb-work = { path = "../work" }
 proverb-store = { path = "../store" }
 serde = { version = "1", features = ["derive", "rc"] }

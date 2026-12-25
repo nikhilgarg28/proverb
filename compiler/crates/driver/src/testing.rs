@@ -6,6 +6,7 @@ use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
+use proverb_core::generics::instances::Instances;
 use proverb_erase::chapter13::LibraryInstances;
 use proverb_resolve::Resolved;
 use proverb_resolve::organization::FileInput;
@@ -900,10 +901,10 @@ fn run(
         }
         session.retain(production.iter().chain(&targets));
     }
-    // Share only across adjacent loads. A live target keeps its own
-    // successful graph inputs even if a sibling has different generics.
+    // Share only across adjacent loads. A live target keeps the instances
+    // of its own last revision instead.
     let multiple = production.len() + targets.len() > 1;
-    let mut growth = multiple.then(proverb_core::generics::chapter13::GrowthSession::default);
+    let mut instances = multiple.then(Instances::default);
     let library = (live.is_none() && multiple).then(std::cell::OnceCell::new);
     timings.mark("manifest");
     let mut sibling = None;
@@ -922,7 +923,7 @@ fn run(
                 &mut inputs,
                 package,
                 live.as_deref_mut(),
-                growth.as_mut(),
+                instances.as_mut(),
             )?;
             timings.mark("production-load");
             // Only a first, pinned revision has one immutable source and
@@ -967,7 +968,7 @@ fn run(
                             root: 0,
                         }),
                         Some((flags, &mut frontend)),
-                        growth.as_mut(),
+                        instances.as_mut(),
                         pipeline::Consumer::TestRunner,
                     )
                 });
@@ -1002,13 +1003,13 @@ fn run(
                 &mut inputs,
                 package,
                 live.as_deref_mut(),
-                growth.as_mut(),
+                instances.as_mut(),
             )?;
             timings.mark("test-load");
             pending.push((loaded, config, directory));
         }
     }
-    drop(growth);
+    drop(instances);
     run_loaded(pending, flags, timings, live, library)
 }
 
@@ -1273,7 +1274,7 @@ fn load(
     inputs: &mut Vec<PathBuf>,
     package: PackageInput<'_>,
     live: Option<&mut session::Session<'_>>,
-    growth: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
+    batch: Option<&mut Instances>,
 ) -> Result<pipeline::Loaded> {
     pipeline::load_in(
         options,
@@ -1281,7 +1282,7 @@ fn load(
         inputs,
         Some(package),
         live.map(|session| (session.flags, &mut session.target(options).frontend)),
-        growth,
+        batch,
         pipeline::Consumer::TestRunner,
     )
 }

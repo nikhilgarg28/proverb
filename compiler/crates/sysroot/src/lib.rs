@@ -96,7 +96,6 @@ pub const TARGETS: [Target; 4] = [
 
 /// The checked standard library for one target.
 pub struct Library {
-    growth: proverb_core::generics::chapter13::GrowthSession,
     target: Target,
     /// The store of the library's own terms, over the prelude's, sealed:
     /// what is stored.
@@ -140,9 +139,6 @@ impl Library {
             .ok()
             .map(Arc::new);
         Library {
-            growth: trace.measure("growth-prefix", 0, || {
-                proverb_core::generics::chapter13::GrowthSession::from_checked_library(&program)
-            }),
             target,
             terms,
             store: Arc::new(top),
@@ -150,11 +146,6 @@ impl Library {
             env,
             kernel,
         }
-    }
-
-    /// A private session sharing just the finite library graph inputs.
-    pub fn growth_session(&self) -> proverb_core::generics::chapter13::GrowthSession {
-        self.growth.clone()
     }
 
     /// A store for a build against the library: a layer over the
@@ -500,15 +491,11 @@ fn made(
     let mut st = c::new_store();
     let (program, env, logic) =
         proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
-    // Check the exact retained program before publishing it under this
-    // compiler's stamp. Growth reads no proof terms or store-relative IDs.
-    let program = program.stored_library(&mut st, logic)?;
-    if let Some(edge) = proverb_core::generics::chapter13::growing_call(&program, threads) {
-        return Err(format!(
-            "unbounded generic instantiation in standard library function {}",
-            edge.function
-        ));
+    if let Some(found) = proverb_core::generics::instances::check(&program) {
+        return Err(found.error().to_string());
     }
+    // Only erasure reads a library body again.
+    let program = program.stored_library(&mut st, logic)?;
     Ok((st, program, env))
 }
 
@@ -808,12 +795,13 @@ mod tests {
         // Sharing decisions consult exact calls and address requests even
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
-            use proverb_core::generics::chapter13::InstanceUse;
+            use proverb_core::generics::instances::InstanceUse;
             let mut result = Vec::new();
             bodies.imports(i, |u| {
                 result.push(match u {
                     InstanceUse::Call(t) => Ok(t.clone()),
-                    InstanceUse::Address(n, ts) => Err((n.to_owned(), ts.to_vec())),
+                    InstanceUse::Address(n, ts) => Err((Ok(n.to_owned()), ts.to_vec())),
+                    InstanceUse::TraitValue(t, ts) => Err((Err(t.clone()), ts.to_vec())),
                 })
             });
             result

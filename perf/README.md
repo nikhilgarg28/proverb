@@ -873,7 +873,7 @@ the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
 each group of four edits. Group rows by `predicate_index` and mode.
 Sum `chapter13-check` and `generic-growth` separately across the two
 targets. Check `admitted-definition` for the length of the retained
-prefix and `finite-instantiation` for reuse of the unchanged graph.
+prefix and `finite-instantiation` for reuse of the unchanged instances.
 
 To measure reuse of the generic growth check, change a literal passed
 to a generic function while keeping its type and call target fixed.
@@ -1319,9 +1319,7 @@ production and seven test items in the local layer.
 
 The prelude counts the compiler’s embedded Lean definitions separately from
 the mapped target library. The two-module fresh method edit must read zero
-embedded definitions. The `growth-prefix` interval records the dependencies
-of the finite-instantiation check made when shipping the library. Neither
-target may rebuild the generic graph on that edit. A target library built in this process has no mapped
+embedded definitions. A target library built in this process has no mapped
 rows. The `index-definitions` interval covers verifying and indexing the
 closed definitions. `validate-program` verifies a shared digest and splits
 the declarations and ordinary bodies. `decode-program` now measures only

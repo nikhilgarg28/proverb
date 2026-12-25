@@ -5088,26 +5088,16 @@ fn chapter13_checks_generic_addresses_passed_to_accessors() {
 #[test]
 fn chapter13_checks_generic_growth_before_choosing_a_profile() {
     let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/gen-recursion");
-    // RFC 0124 is not built yet: the accepted examples in the gap list are
-    // still rejected as growing, and growth through `drop` is not seen.
-    let gaps = include_str!("chapter13_positive_gaps.txt");
     let w = Workspace::new();
     for file in fs::read_dir(cases).unwrap() {
         let path = file.unwrap().path();
         if path.extension().is_none_or(|ext| ext != "prvb") {
             continue;
         }
-        let name = path.file_name().unwrap().to_string_lossy();
-        let gap = format!("gen-recursion/{name} ");
-        let rejected = if name.ends_with(".reject.prvb") {
-            name != "drop-grows.reject.prvb"
-        } else {
-            gaps.lines().any(|line| line.starts_with(&gap))
-        };
         w.write("main.prvb", fs::read(&path).unwrap());
         for profile in ["dev", "release"] {
             let out = w.run(&["check", "--profile", profile, "main.prvb"]);
-            if rejected {
+            if path.to_string_lossy().ends_with(".reject.prvb") {
                 assert_eq!(
                     out.status.code(),
                     Some(1),
@@ -6448,6 +6438,29 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
     assert!(total >= 4);
     assert_reuse(&run(&["--jitter"]), "jitter-object", total, 0);
     run(&[]);
+}
+
+/// An array or a slice whose elements are their own models.
+#[test]
+fn slices_of_bools_are_lent_and_read() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bool_elements\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/bool-elements.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 #[cfg(feature = "jitter")]
@@ -8862,36 +8875,13 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         "report",
     ]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    // A monomorphic client starts from the shipped graph. The first
-    // unreachable generic must invalidate that result even on a live edit.
-    w.write(
-        "src/lib.prvb",
-        "#[test] fn report() -> Result<(),u32> { Err(7u32) }",
-    );
-    let (events, done) = request();
-    assert!(
-        events
-            .iter()
-            .any(|e| e["event"] == "finished" && e["code"] == 7)
-    );
-    let stages = done["stages"].as_array().unwrap();
-    assert_eq!(
-        revision_counts(stages, "finite-instantiation"),
-        [(1, 0), (1, 0)]
-    );
-    assert_eq!(
-        stages
-            .iter()
-            .filter(|s| s["stage"] == "verify-growth")
-            .count(),
-        2
-    );
+    // The program without its tests, then with them. Each keeps its own
+    // instances, and an error leaves nothing to keep.
     for (arg, code, expected) in [
-        ("Wrap { v: x }", 0, None),
-        ("x", 1, Some((0, 1))),
-        ("x", 2, Some((1, 0))),
+        ("x", 1, Some([(0, 1), (0, 1)])),
+        ("x", 2, Some([(1, 0), (1, 0)])),
         ("Wrap { v: x }", 3, None),
-        ("x", 4, Some((1, 0))),
+        ("x", 4, Some([(0, 1), (1, 0)])),
     ] {
         w.write(
             "src/lib.prvb",
@@ -8907,16 +8897,16 @@ fn chapter13_live_growth_checks_unreachable_generic_body_edits() {
         let stages = done["stages"].as_array().unwrap();
         let counts = revision_counts(stages, "finite-instantiation");
         let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
-        if let Some(pair) = expected {
+        if let Some(expected) = expected {
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], code);
-            assert_eq!(counts, [pair, (1, 0)]);
+            assert_eq!(counts, expected);
             assert_eq!(
                 stages
                     .iter()
                     .filter(|s| s["stage"] == "verify-growth")
                     .count(),
-                1 + pair.0 as usize
+                expected.iter().filter(|kept| kept.0 == 1).count()
             );
         } else {
             assert!(reports.is_empty(), "{events:?}");
@@ -8947,11 +8937,11 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
         // Keep the accessor and its type arguments fixed across the
         // bad edit. Only the callback introduces the growing cycle.
         for (ty, callback, code, expected) in [
-            ("T", "deep", 41, Some((0, 1))),
-            ("T", "deep", 42, Some((1, 0))),
-            ("Wrap<T>", "other", 43, Some((0, 1))),
+            ("T", "deep", 41, Some([(0, 1), (0, 1)])),
+            ("T", "deep", 42, Some([(1, 0), (1, 0)])),
+            ("Wrap<T>", "other", 43, Some([(0, 1), (0, 1)])),
             ("Wrap<T>", "deep", 43, None),
-            ("Wrap<T>", "other", 44, Some((1, 0))),
+            ("Wrap<T>", "other", 44, Some([(0, 1), (1, 0)])),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -8971,10 +8961,10 @@ fn chapter13_live_growth_tracks_the_callback_but_ignores_literal_edits() {
             let stages = done["stages"].as_array().unwrap();
             let counts = revision_counts(stages, "finite-instantiation");
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
-            if let Some(pair) = expected {
+            if let Some(expected) = expected {
                 assert_eq!(reports.len(), 1, "{events:?}");
                 assert_eq!(reports[0]["code"], code);
-                assert_eq!(counts, [pair, (1, 0)]);
+                assert_eq!(counts, expected);
             } else {
                 assert!(reports.is_empty(), "{events:?}");
                 assert!(events.iter().any(|e| e["code"] == "P0237"), "{events:?}");
@@ -9757,13 +9747,10 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
-    for (extra, expected) in [
-        ("", (1, 0)),
-        ("#[cfg(test)] fn deep<T>(x: T) -> u32 { 0 }", (0, 1)),
-        (
-            "#[cfg(test)] fn deep<T>(x: T) -> u32 { deep(Wrap { v: x }) }",
-            (0, 1),
-        ),
+    for extra in [
+        "",
+        "#[cfg(test)] fn deep<T>(x: T) -> u32 { 0 }",
+        "#[cfg(test)] fn deep<T>(x: T) -> u32 { deep(Wrap { v: x }) }",
     ] {
         w.write(
             "src/lib.prvb",
@@ -9775,12 +9762,13 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        assert_eq!(counts, [(0, 1), expected], "{log}");
+        // The tests are functions too, and are followed after the others.
+        assert_eq!(counts, [(0, 1), (0, 1)], "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
             assert!(out.status.success(), "{log}");
-            assert_eq!(log.contains("verify-growth"), expected.0 == 1, "{log}");
+            assert!(log.contains("verify-growth"), "{log}");
         }
     }
 }

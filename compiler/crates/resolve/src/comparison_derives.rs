@@ -157,25 +157,55 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             suffix.splice(&item);
             generated.push((start, suffix.text_len(), at, what));
         };
+        // Std's names that a derived item uses, each under its alias.
+        let std_name = |name: &str| Tokens::ident(format!("{prefix}{name}"));
+        let (model_of, refute) = (std_name("ModelOf"), std_name("refute"));
+        let use_model_of = || quote!("use std::logical::ModelOf as" [model_of] ";");
+        if direct
+            .iter()
+            .map(|d| d.0)
+            .chain(model.iter().map(|m| m.0))
+            .any(|relation| input.refutes(relation))
+        {
+            imports.insert("refute", quote!("use std::logical::refute as" [refute] ";"));
+        }
+        // `eq` may compare numbers where the relation it decides is the
+        // one derived here, which computes from the variants.
+        let (number, read, compare) = (std_name("number"), std_name("read"), std_name("compare"));
+        let renumber = std_name("renumber");
+        let numbers = template::Numbers {
+            number: &number,
+            read: &read,
+            compare: &compare,
+            renumber: &renumber,
+            model_of: &model_of,
+        };
+        let numbered = input.numbered()
+            && (direct.iter().map(|d| d.0))
+                .chain(model.iter().map(|m| m.0))
+                .any(|relation| relation == "logic.partial_equiv");
         let first = direct
             .first()
             .map(|d| d.3)
             .or_else(|| model.first().map(|m| m.1));
-        // the law proofs open `PartialEquiv`'s relation by its path
-        let partial_equiv = world
-            .lang_item("logic.partial_equiv")
-            .map(|id| import(world, id, &prefix, &mut imports))
-            .unwrap_or_default();
         for (relation, path, id, at) in direct {
             let what = format!(
                 "the `{}` implementation derived for `{name}`",
                 world.item(id).name
             );
             let laws = template::Laws {
-                partial_equiv: &partial_equiv,
+                refute: &refute,
                 model_of: None,
             };
-            let item = input.expand(relation, &path, &receiver, &path, &laws);
+            let numbers = (numbered && relation == "cmp.partial_eq").then_some(&numbers);
+            if numbers.is_some() {
+                imports.insert(
+                    "renumber",
+                    quote!("use std::logical::renumber as" [renumber] ";"),
+                );
+                imports.entry("model").or_insert_with(use_model_of);
+            }
+            let item = input.expand(relation, &path, &receiver, &path, &laws, numbers);
             generate(&mut suffix, item, at, what);
         }
         for (relation, at) in model {
@@ -183,10 +213,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 continue;
             };
             let path = import(world, trait_id, &prefix, &mut imports);
-            let model_of = Tokens::ident(format!("{prefix}ModelOf"));
-            imports
-                .entry("model")
-                .or_insert_with(|| quote!("use std::logical::ModelOf as" [model_of] ";"));
+            imports.entry("model").or_insert_with(use_model_of);
             let target = quote!([model_of] "<" [receiver] ">");
             let bound = if !input.generic() {
                 Tokens::default()
@@ -205,10 +232,10 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                 world.item(trait_id).name
             );
             let laws = template::Laws {
-                partial_equiv: &partial_equiv,
+                refute: &refute,
                 model_of: Some(&model_of),
             };
-            let item = input.expand(relation, &path, &target, &bound, &laws);
+            let item = input.expand(relation, &path, &target, &bound, &laws, None);
             generate(&mut suffix, item, at, what);
         }
         let start = output.text_len();
