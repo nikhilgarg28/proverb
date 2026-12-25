@@ -927,15 +927,20 @@ pub enum Stmt {
         binds: Vec<String>,
         rest: Box<Stmt>,
     },
-    /// `asm A [x, ..]; s` (`asm.code`): asm code for the architecture `A`
-    /// starts, where each local `x` is a register.
+    /// `asm A [x, ..] new [y, ..]; s` (`asm.code`): asm code for the
+    /// architecture `A` starts, where each local `x` or `y` is a register.
+    /// An `x` is an input, which has a value (`asm.input`). Nothing is known
+    /// of what a `y` holds, which has none (`asm.reg`).
     Asm {
         arch: String,
-        registers: Vec<String>,
+        inputs: Vec<String>,
+        new: Vec<String>,
         rest: Box<Stmt>,
     },
-    /// `end asm; s`.
+    /// `end asm [x, ..]; s`: the block's registers `x` are gone. The others
+    /// keep what they hold for the code after the block (`asm.block`).
     EndAsm {
+        gone: Vec<String>,
         rest: Box<Stmt>,
     },
     /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
@@ -1219,6 +1224,9 @@ pub struct Instruction {
 pub struct Register {
     pub arch: String,
     pub name: String,
+    /// A flag, which goes neither into a block nor out of it (`asm.input`,
+    /// `asm.block`).
+    pub flag: bool,
 }
 
 /// A binary arithmetic or bitwise operation.

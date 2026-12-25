@@ -779,7 +779,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
   -- the registers of a block are locals like any others
-  | .asm _ _ s | .endAsm s => exec P fr s
+  | .asm _ _ _ s | .endAsm _ s => exec P fr s
   | .enter v f x _ _ s => do
     let some (g, types, evs, indices) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"

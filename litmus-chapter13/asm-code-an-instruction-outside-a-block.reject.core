@@ -25,6 +25,10 @@ struct Rcx {  }
 
 #[plain]
 #[copy]
+struct Carry {  }
+
+#[plain]
+#[copy]
 struct X0 {  }
 
 enum Opt { None, Some(bool) }
@@ -82,11 +86,9 @@ fn plainfn() -> (result: val ());
 fn main() -> (result: val bool) {
     var unit: ();
     var rax: Reg<Rax, bool>;
-    rax := Reg<Rax, bool>::Empty();
     var rcx: Reg<Rcx, bool>;
-    rcx := Reg<Rcx, bool>::Empty();
+    var cf: Reg<Carry, bool>;
     var x0: Reg<X0, bool>;
-    x0 := Reg<X0, bool>::Empty();
     unit := nop();
     clear unit;
     return (true)

@@ -3908,8 +3908,9 @@ def unionCases : List TraitCase :=
 
 /-- `struct Rax {}`, which names a register, and its like. -/
 def registerDecls : List StructDecl :=
-  [("Rax", "x86_64", "rax"), ("Rcx", "x86_64", "rcx"), ("X0", "aarch64", "x0")].map fun (name, arch, reg) =>
-    { name, fields := [], plain := true, copy := true, register := some { arch, name := reg } }
+  [("Rax", "x86_64", "rax", false), ("Rcx", "x86_64", "rcx", false), ("Carry", "x86_64", "carry", true),
+    ("X0", "aarch64", "x0", false)].map fun (name, arch, reg, flag) =>
+    { name, fields := [], plain := true, copy := true, register := some { arch, name := reg, flag } }
 
 /-- `union Reg<R, T> { Empty, Full(T) }`, whose values are in the register
 that `R` names. -/
@@ -3936,66 +3937,87 @@ def asmFns : List (String × Sig) :=
    ("nop", on "x86_64" "nop" {}), ("nopa", on "aarch64" "nop" {}), ("plainfn", {})]
 
 def asmCases : List TraitCase :=
-  let rax := Arg.mut (Tm := KTm) (LT := KTy) (loc "rax")
-  let rcx := Arg.mut (Tm := KTm) (LT := KTy) (loc "rcx")
   let nTy (r : String) : Ty := .named r [] [] []
   let bool (b : Bool) : Arg KTm KTy := .val (.const (.bool b))
   let call (g : String) (types : List Ty) (args : List (Arg KTm KTy)) (needs : List (LArg KTm KTy))
       (binds : List String) (rest : S) : S :=
     .assign (loc "unit") (.call { callee := .fn g, types } args needs binds []) (.clear (loc "unit") rest)
   let nop (rest : S) := call "nop" [] [] [] [] rest
-  let empty (x r : String) (rest : S) : S := .var x (reg r) (.assign (loc x) (.variant (reg r) "Empty" [] []) rest)
-  -- the block's registers, empty, and a place for what a call returns
-  let start (rest : S) : S := .var "unit" (.tuple []) (empty "rax" "Rax" (empty "rcx" "Rcx" (empty "x0" "X0" rest)))
-  let block (body : S → S) : S := start (.asm "x86_64" ["rax", "rcx"] (body (.endAsm (retBool true))))
-  let readRax (h : String) : S := .select (loc "rax") "Full" (v h)
-    (.ret (.copy (.field (.payload (loc "rax") "Full") "0")) [])
+  let reg_ (x r : String) (rest : S) : S := .var x (reg r) rest
+  let full (r : String) (b : Bool) : RVal KTm KTy := .variant (reg r) "Full" [.const (.bool b)] []
+  -- the registers, which hold nothing yet, and a place for what a call returns
+  let start (rest : S) : S := .var "unit" (.tuple []) (reg_ "rax" "Rax" (reg_ "rcx" "Rcx" (reg_ "cf" "Carry"
+    (reg_ "x0" "X0" rest))))
+  let done : S := retBool true
+  -- a block of `rax`, `rcx` and the flag, which keeps nothing
+  let open_ (rest : S) : S := .asm "x86_64" [] ["rax", "rcx", "cf"] rest
+  let close (rest : S) : S := .endAsm ["rax", "rcx", "cf"] rest
+  let block (body : S → S) : S := start (open_ (body (close done)))
+  let payload (x : String) : Place KTm KTy := .field (.payload (loc x) "Full") "0"
+  let readRax (h : String) : S := .select (loc "rax") "Full" (v h) (.ret (.copy (payload "rax")) [])
+  let set (x r : String) (h : String) (rest : S) : S :=
+    call "set" [nTy r] [.mut (loc x), bool true] [] [h] rest
+  let flip (x r : String) (h g : String) (rest : S) : S :=
+    call "flip" [nTy r] [.mut (loc x)] [.term (v h)] [g] rest
   let case_ (name : String) (body : S) (expect : String) : TraitCase :=
     { name, enums := [regDecl], structs := registerDecls, sig := { ret := .owned .bool }, body, expect
       fns := [("pair_get", pairGetSig)] ++ asmFns }
   [ case_ "a register set, changed in a block and read after it"
-      (start (.asm "x86_64" ["rax"] (call "set" [nTy "Rax"] [rax, bool true] [] ["h"]
-        (call "flip" [nTy "Rax"] [rax] [.term (v "h")] ["g"] (.endAsm (readRax "g")))))) "ok",
+      (start (open_ (set "rax" "Rax" "h" (flip "rax" "Rax" "h" "g" (.endAsm ["rcx", "cf"] (readRax "g")))))) "ok",
+    case_ "a register that goes in with a value"
+      (start (.assign (loc "rax") (full "Rax" true) (.asm "x86_64" ["rax"] []
+        (nop (.endAsm [] (retBool true)))))) "ok",
     case_ "what one register holds as the operand for another"
-      (block fun s => call "set" [nTy "Rcx"] [rcx, bool true] [] ["h"]
-        (.select (loc "rcx") "Full" (v "h")
-          (call "set" [nTy "Rax"] [rax, .val (.copy (.field (.payload (loc "rcx") "Full") "0"))] [] ["g"] s))) "ok",
+      (block fun s => set "rcx" "Rcx" "h" (.select (loc "rcx") "Full" (v "h")
+        (call "set" [nTy "Rax"] [.mut (loc "rax"), .val (.copy (payload "rcx"))] [] ["g"] s))) "ok",
+    case_ "a flag set and used in a block"
+      (block fun s => set "cf" "Carry" "h" (nop (flip "cf" "Carry" "h" "g" s))) "ok",
+    case_ "two blocks, one after the other" (block fun s => nop (close (open_ (nop s)))) "ok",
     case_ "an instruction that needs a value, on a register that holds none"
-      (block fun s => call "set" [nTy "Rcx"] [rcx, bool true] [] ["h"]
-        (call "flip" [nTy "Rax"] [rax] [.term (v "h")] ["g"] s)) "core.check.call",
+      (block fun s => set "rcx" "Rcx" "h" (flip "rax" "Rax" "h" "g" s)) "core.check.call",
     case_ "a register read with no value in it"
-      (start (.asm "x86_64" ["rax"] (nop (.endAsm
-        (.ret (.copy (.field (.payload (loc "rax") "Full") "0")) []))))) "core.check.select",
-    case_ "two blocks, one after the other" (block fun s => nop (.endAsm (.asm "x86_64" ["rcx"] (nop s)))) "ok",
-    case_ "an instruction outside a block" (start (nop (retBool true))) "asm.instr",
-    case_ "an instruction after the end of its block" (block fun s => nop (.endAsm (nop (.asm "x86_64" [] s))))
-      "asm.instr",
+      (start (open_ (nop (.endAsm ["rcx", "cf"] (.ret (.copy (payload "rax")) []))))) "core.check.select",
+    case_ "a register read after a block that does not keep it"
+      (start (open_ (set "rax" "Rax" "h" (close (readRax "h"))))) "core.check.select",
+    case_ "a fact about a register from one block used in the next"
+      (block fun s => set "rax" "Rax" "h" (close (open_ (flip "rax" "Rax" "h" "g" s)))) "core.check.call",
+    case_ "an input that holds nothing" (start (.asm "x86_64" ["rax"] [] (.endAsm [] done))) "asm.input",
+    case_ "a register with a value that is no input" (start (.assign (loc "rax") (full "Rax" true)
+      (.asm "x86_64" [] ["rax"] (.endAsm [] done)))) "asm.reg",
+    case_ "a flag as an input" (start (.assign (loc "cf") (full "Carry" true)
+      (.asm "x86_64" ["cf"] [] (.endAsm ["cf"] done)))) "asm.input",
+    case_ "a flag kept after its block" (start (open_ (set "cf" "Carry" "h" (.endAsm ["rax", "rcx"] done)))) "asm.block",
+    case_ "a block that ends a local that is not its register"
+      (start (.asm "x86_64" [] ["rax"] (.endAsm ["rcx"] done))) "asm.block",
+    case_ "a register's name declared again in its block"
+      (block fun s => .endE "rax" (.var "rax" .bool (call "set" [nTy "Rcx"] [.mut (loc "rcx"), bool true] [] ["h"] s)))
+      "asm.reg",
+    case_ "an instruction outside a block" (start (nop done)) "asm.instr",
+    case_ "an instruction after the end of its block" (block fun s => nop (close (nop (open_ s)))) "asm.instr",
     case_ "an instruction of another architecture" (block fun s => call "nopa" [] [] [] [] s) "asm.instr",
     case_ "the address of an instruction" (start (.var "p" (.fnPtr [] [] (.tuple []))
-      (.assign (loc "p") (.use (.fnAddr "nop" [] [])) (retBool true)))) "asm.instr",
+      (.assign (loc "p") (.use (.fnAddr "nop" [] [])) done))) "asm.instr",
     case_ "an ordinary call in a block" (block fun s => call "plainfn" [] [] [] [] s) "asm.code",
     case_ "a value computed in a block" (block fun s => .var "b" .bool
       (.assign (loc "b") (.use (.const (.bool true))) s)) "asm.code",
     case_ "a register written with an assignment in a block" (block fun s => .clear (loc "rax")
-      (.assign (loc "rax") (.variant (reg "Rax") "Full" [.const (.bool true)] []) s)) "asm.code",
+      (.assign (loc "rax") (full "Rax" true) s)) "asm.code",
     case_ "a branch in a block" (block fun s => .case (.const (.bool true)) "h" [("true", none, s), ("false", none, s)])
       "asm.code",
-    case_ "a return out of a block" (start (.asm "x86_64" ["rax"] (nop (retBool true)))) "asm.block",
-    case_ "a jump out of a block" (start (.join "J" [] [] (retBool true)
-      (.asm "x86_64" ["rax"] (nop (.jump "J" []))))) "asm.block",
-    case_ "a block in a block" (block fun s => .asm "x86_64" [] (.endAsm s)) "asm.code",
-    case_ "the end of a block with no start" (start (.endAsm (retBool true))) "asm.block",
+    case_ "a return out of a block" (start (open_ (nop done))) "asm.block",
+    case_ "a jump out of a block" (start (.join "J" [] [] done (open_ (nop (.jump "J" []))))) "asm.block",
+    case_ "a block in a block" (block fun s => .asm "x86_64" [] [] (.endAsm [] s)) "asm.code",
+    case_ "the end of a block with no start" (start (.endAsm [] done)) "asm.block",
     case_ "a register the block does not list"
-      (start (.asm "x86_64" ["rcx"] (call "set" [nTy "Rax"] [rax, bool true] [] ["h"] (.endAsm (retBool true)))))
+      (start (.assign (loc "rax") (full "Rax" true) (.asm "x86_64" [] ["rcx"] (set "rax" "Rax" "h" (.endAsm ["rcx"] done)))))
       "asm.operand",
-    case_ "a register of another architecture listed" (start (.asm "x86_64" ["x0"] (.endAsm (retBool true)))) "asm.reg",
-    case_ "a local that is no register listed" (start (.asm "x86_64" ["unit"] (.endAsm (retBool true)))) "asm.reg",
-    case_ "two locals for one register" (start (empty "again" "Rax"
-      (.asm "x86_64" ["rax", "again"] (.endAsm (retBool true))))) "asm.reg",
+    case_ "a register of another architecture listed" (start (.asm "x86_64" [] ["x0"] (.endAsm [] done))) "asm.reg",
+    case_ "a local that is no register listed" (start (.asm "x86_64" [] ["unit"] (.endAsm [] done))) "asm.reg",
+    case_ "two locals for one register" (start (reg_ "again" "Rax"
+      (.asm "x86_64" [] ["rax", "again"] (.endAsm [] done)))) "asm.reg",
     case_ "an ordinary local as an operand" (start (.var "b" .bool (.assign (loc "b") (.use (.const (.bool true)))
-      (.asm "x86_64" ["rax"] (call "set" [nTy "Rax"] [rax, .val (.copy (loc "b"))] [] ["h"]
-        (.endAsm (retBool true))))))) "asm.operand",
-    { case_ "an instruction with a body" (retBool true) "asm.instr" with
+      (open_ (call "set" [nTy "Rax"] [.mut (loc "rax"), .val (.copy (loc "b"))] [] ["h"] (close done)))))) "asm.operand",
+    { case_ "an instruction with a body" done "asm.instr" with
       bodies := [("pair_get", pairGetBody), ("nop", retUnit [])] } ]
 
 /-- Each case as a program of its own: its function is `main`, after the

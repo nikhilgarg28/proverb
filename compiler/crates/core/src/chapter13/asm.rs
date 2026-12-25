@@ -1,5 +1,6 @@
 //! Asm code (`asm.code`, `asm.instr`, RFC 0121): what may stand between
-//! `asm A [x, ..]` and `end asm`, and that an instruction is called nowhere
+//! `asm A [..] new [..]` and
+//! `end asm [..]`, and that an instruction is called nowhere
 //! else. A port of `asmFault` of `lean/Proverb/CoreSpec/Asm.lean`.
 //!
 //! What instructions need and give are their signatures, and a register is an
@@ -39,19 +40,29 @@ pub(super) fn instruction_sig(sig: &FnSig, body: bool) -> Chk<()> {
     Ok(())
 }
 
-/// The block around a statement: its architecture and its registers.
+/// The block around a statement: its architecture, and its registers in the
+/// two lists that its start gives.
 #[derive(Clone, Copy)]
 struct Block<'s> {
     arch: &'s str,
-    registers: &'s [String],
+    inputs: &'s [String],
+    new: &'s [String],
 }
 
-impl Block<'_> {
+impl<'s> Block<'s> {
+    fn registers(&self) -> impl Iterator<Item = &'s String> {
+        self.inputs.iter().chain(self.new)
+    }
+
+    fn contains(&self, x: &String) -> bool {
+        self.registers().any(|y| y == x)
+    }
+
     /// An operand of an instruction names a register of the block, whole, or
     /// reads what it holds, or is a constant (`asm.operand`): none of these
     /// runs anything.
     fn operand(&self, a: &Arg) -> bool {
-        let register = |x: &String| self.registers.contains(x);
+        let register = |x: &String| self.contains(x);
         match a {
             Arg::Mut {
                 p: Place::Loc { x },
@@ -99,17 +110,21 @@ impl<'s> Walk<'_, '_, 's> {
         self.k.register(self.st, (*ty)?)
     }
 
-    /// `asm arch [xs..]`: each is a register of the architecture, and no two
-    /// are one register (`asm.reg`).
-    fn start(&mut self, arch: &str, xs: &[String]) -> Chk<()> {
+    fn is_flag(&mut self, x: &str) -> bool {
+        self.register(x).is_some_and(|r| r.flag)
+    }
+
+    /// `asm arch [xs..] new [ys..]`: each is a register of the architecture,
+    /// no two are one register (`asm.reg`), and no input is a flag.
+    fn start(&mut self, b: Block<'s>) -> Chk<()> {
         let mut names = vec![];
-        for x in xs {
+        for x in b.registers() {
             match self.register(x) {
-                Some(r) if r.arch == arch => names.push(r.name.clone()),
+                Some(r) if r.arch == b.arch => names.push(r.name.clone()),
                 _ => {
                     return fault(
                         Rule::AsmReg,
-                        format!("a block lists a local that is not a register of {arch}"),
+                        format!("a block lists a local that is not a register of {}", b.arch),
                     );
                 }
             }
@@ -117,6 +132,26 @@ impl<'s> Walk<'_, '_, 's> {
         names.sort_unstable();
         if names.windows(2).any(|w| w[0] == w[1]) {
             return fault(Rule::AsmReg, "a block lists one register twice");
+        }
+        if b.inputs.iter().any(|x| self.is_flag(x)) {
+            return fault(Rule::AsmInput, "a flag is an input of a block");
+        }
+        Ok(())
+    }
+
+    /// `end asm [gone..]`, which keeps no flag.
+    fn finish(&mut self, block: Option<Block<'s>>, gone: &[String]) -> Chk<()> {
+        let Some(b) = block else {
+            return fault(Rule::AsmBlock, "the end of asm code outside it");
+        };
+        if !gone.iter().all(|x| b.contains(x)) {
+            return fault(
+                Rule::AsmBlock,
+                "a block ends a local that is not one of its registers",
+            );
+        }
+        if b.registers().any(|x| !gone.contains(x) && self.is_flag(x)) {
+            return fault(Rule::AsmBlock, "a flag leaves a block");
         }
         Ok(())
     }
@@ -193,17 +228,17 @@ impl<'s> Walk<'_, '_, 's> {
             s = match s {
                 Stmt::Asm {
                     arch,
-                    registers,
+                    inputs,
+                    new,
                     rest,
                 } => {
-                    self.start(arch, registers)?;
-                    block = Some(Block { arch, registers });
+                    let b = Block { arch, inputs, new };
+                    self.start(b)?;
+                    block = Some(b);
                     rest
                 }
-                Stmt::EndAsm { rest } => {
-                    if block.is_none() {
-                        return fault(Rule::AsmBlock, "the end of asm code outside it");
-                    }
+                Stmt::EndAsm { gone, rest } => {
+                    self.finish(block, gone)?;
                     block = None;
                     rest
                 }
@@ -212,6 +247,9 @@ impl<'s> Walk<'_, '_, 's> {
                     rest
                 }
                 Stmt::EndE { x, rest } => {
+                    if block.is_some_and(|b| b.contains(x)) {
+                        return fault(Rule::AsmReg, "a register of a block ends in it");
+                    }
                     self.declared.push((x, None));
                     rest
                 }

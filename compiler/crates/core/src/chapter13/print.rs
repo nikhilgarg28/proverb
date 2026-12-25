@@ -724,10 +724,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
             }
             Stmt::Asm {
                 arch,
-                registers,
+                inputs,
+                new,
                 rest,
-            } => (format!("asm {arch} [{}];", registers.join(", ")), rest),
-            Stmt::EndAsm { rest } => ("end asm;".to_string(), rest),
+            } => (
+                format!(
+                    "asm {arch} [{}] new [{}];",
+                    inputs.join(", "),
+                    new.join(", ")
+                ),
+                rest,
+            ),
+            Stmt::EndAsm { gone, rest } => (format!("end asm [{}];", gone.join(", ")), rest),
             Stmt::Select { p, v, proof, rest } => (
                 format!("select {} as {v} using {};", place(st, p), term(st, proof)),
                 rest,

@@ -361,11 +361,14 @@ inductive Stmt (Tm LT : Type) where
   /-- `enter v := f(&x) -> (key, facts..); s`: enters the scope the hold `x`
   holds (`core.check.enter`). -/
   | enter (v : String) (f : Target Tm LT) (x : String) (key : String) (facts : List String) (rest : Stmt Tm LT)
-  /-- `asm A [x, ..]; s` (`asm.code`): asm code for the architecture `A`
-  starts, where each local `x` is a register. -/
-  | asm (arch : String) (registers : List String) (rest : Stmt Tm LT)
-  /-- `end asm; s` -/
-  | endAsm (rest : Stmt Tm LT)
+  /-- `asm A [x, ..] new [y, ..]; s` (`asm.code`): asm code for the
+  architecture `A` starts, where each local `x` or `y` is a register. An `x`
+  is an input, which has a value (`asm.input`). Nothing is known of what a
+  `y` holds, which has none (`asm.reg`). -/
+  | asm (arch : String) (inputs new : List String) (rest : Stmt Tm LT)
+  /-- `end asm [x, ..]; s`: the block's registers `x` are gone. The others
+  keep what they hold for the code after the block (`asm.block`). -/
+  | endAsm (gone : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter
 (`core.syntax.functions`). Permissions are ordinary parameters (RFC 0080). -/
@@ -505,6 +508,9 @@ structure Instruction where
 structure Register where
   arch : String
   name : String
+  /-- A flag, which goes neither into a block nor out of it (`asm.input`,
+  `asm.block`). -/
+  flag : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`

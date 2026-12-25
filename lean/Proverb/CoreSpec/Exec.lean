@@ -1870,7 +1870,27 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
           else h' } s
   -- what may stand in asm code, and where a block may start and end, is
   -- `asmFault`'s to say
-  | .asm _ _ s | .endAsm s => inRest <| checkStmt sig J S s
+  | .asm _ xs ys s => do
+    need (xs.all fun x => (S.lookup x).any fun l => l.content matches .whole _)
+      (err "asm.input" "an input of a block has no value")
+    need (decide ys.Nodup) (err "asm.reg" "a block lists one register twice")
+    let ls ← ys.mapM fun y => do
+      let some l := S.lookup y | throw (err "core.ctx" s!"no local {y}")
+      need (l.access == .owned && l.content matches .moved)
+        (err "asm.reg" "a register that is no input of a block has a value before it")
+      pure l
+    let ws ← freshNames K S ys.length
+    let S1 ← writesAll K D O (S.addLogic ((ws.zip ls).map fun e => (e.1, K.snap e.2.ty)))
+      ((ys.zip ws).map fun e => ({ root := .loc e.1 }, K.var e.2))
+    inRest <| checkStmt sig J S1 s
+  | .endAsm gone s => do
+    let S1 ← gone.foldlM (init := S) fun S x => do
+      let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
+      need (l.access == .owned && discardable O l.ty l.content)
+        (err "asm.block" "a register that ends with a block is not plain")
+      need (canWrite K S { root := .loc x }) (err "core.check.hold" "a register that ends with a block is held")
+      writes K D O S { root := .loc x } .moved
+    inRest <| checkStmt sig J S1 s
 termination_by s => sizeOf s
 
 /-- `ErasedSig`. -/
@@ -1904,7 +1924,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
 
 /-- `ErasedBody`. -/
 partial def erasedBody : Stmt Tm LT → Chk Unit
-  | .asm .. | .endAsm _ => throw (err "fn.erase.body" "asm code in an erased body")
+  | .asm .. | .endAsm .. => throw (err "fn.erase.body" "asm code in an erased body")
   | .var x T s => do
     need (O.erasable T) (err "fn.erase.body" s!"the local {x} has a runtime type")
     erasedBody s

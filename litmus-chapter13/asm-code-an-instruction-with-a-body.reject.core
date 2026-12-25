@@ -25,6 +25,10 @@ struct Rcx {  }
 
 #[plain]
 #[copy]
+struct Carry {  }
+
+#[plain]
+#[copy]
 struct X0 {  }
 
 enum Opt { None, Some(bool) }

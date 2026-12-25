@@ -270,8 +270,9 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
-  | .asm arch xs s => line ("asm " ++ arch ++ " [" ++ commas xs ++ "];") s
-  | .endAsm s => line "end asm;" s
+  | .asm arch xs ys s =>
+    line ("asm " ++ arch ++ " [" ++ commas xs ++ "] new [" ++ commas ys ++ "];") s
+  | .endAsm gone s => line ("end asm [" ++ commas gone ++ "];") s
   | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++

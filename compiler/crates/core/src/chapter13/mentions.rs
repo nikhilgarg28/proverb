@@ -178,7 +178,20 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Asm { rest, .. } | Stmt::EndAsm { rest } => rest,
+                Stmt::Asm {
+                    inputs, new, rest, ..
+                } => {
+                    if inputs.iter().chain(new).any(|x| p.var(x)) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::EndAsm { gone, rest } => {
+                    if gone.iter().any(|x| p.var(x)) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Bind { x, p: q, rest } => {
                     if p.var(x) || q.mentions(p) {
                         return true;

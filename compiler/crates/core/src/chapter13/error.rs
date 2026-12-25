@@ -13,6 +13,8 @@ pub enum Rule {
     AsmBlock,
     #[serde(rename = "asm.code")]
     AsmCode,
+    #[serde(rename = "asm.input")]
+    AsmInput,
     #[serde(rename = "asm.instr")]
     AsmInstr,
     #[serde(rename = "asm.operand")]
@@ -225,6 +227,7 @@ impl Rule {
             Rule::ElabHole => "elab.hole",
             Rule::AsmBlock => "asm.block",
             Rule::AsmCode => "asm.code",
+            Rule::AsmInput => "asm.input",
             Rule::AsmInstr => "asm.instr",
             Rule::AsmOperand => "asm.operand",
             Rule::AsmReg => "asm.reg",

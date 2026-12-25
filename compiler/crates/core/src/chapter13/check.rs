@@ -4714,9 +4714,64 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(!s.holds_on(x), Rule::CheckEnd, "a hold is in force on {x}");
                 Ok(Some((s.remove_local(x), rest)))
             }
-            // a register is an ordinary local: what may stand in asm code is
-            // `asm::asm_code`'s to say
-            Stmt::Asm { rest, .. } | Stmt::EndAsm { rest } => Ok(Some((s, rest))),
+            // what may stand in asm code, and where a block may start and
+            // end, is `asm::asm_code`'s to say
+            Stmt::Asm {
+                inputs, new, rest, ..
+            } => {
+                need!(
+                    inputs.iter().all(|x| s
+                        .lookup(x)
+                        .is_some_and(|l| matches!(l.content, Content::Whole(_)))),
+                    Rule::AsmInput,
+                    "an input of a block has no value"
+                );
+                let mut fresh = vec![];
+                for (y, w) in new.iter().zip(self.fresh_names(&s, new.len())?) {
+                    let Some(l) = s.lookup(y) else {
+                        fail!(Rule::Ctx, "no local {y}")
+                    };
+                    need!(
+                        l.access == Access::Owned && matches!(l.content, Content::Moved),
+                        Rule::AsmReg,
+                        "a register that is no input of a block has a value before it"
+                    );
+                    let ty = k.snap(self.st, &l.ty);
+                    fresh.push((y, w, ty));
+                }
+                let mut s1 = s.add_logic(fresh.iter().map(|(_, w, ty)| (w.clone(), ty.clone())));
+                for (y, w, _) in &fresh {
+                    let value = mk::var(self.st, w);
+                    s1 = self.writes(
+                        s1,
+                        &RPlace::root(Root::Loc((*y).clone())),
+                        Content::Whole(value),
+                    )?;
+                }
+                Ok(Some((s1, rest)))
+            }
+            Stmt::EndAsm { gone, rest } => {
+                let mut s = s;
+                for x in gone {
+                    let Some(l) = s.lookup(x).cloned() else {
+                        fail!(Rule::Ctx, "no local {x}")
+                    };
+                    need!(
+                        l.access == Access::Owned,
+                        Rule::AsmBlock,
+                        "a register that ends with a block is not plain"
+                    );
+                    self.let_go(&l.ty, &l.content, Rule::AsmBlock, x)?;
+                    let place = RPlace::root(Root::Loc(x.clone()));
+                    need!(
+                        self.can_write(&s, &place),
+                        Rule::CheckHold,
+                        "a register that ends with a block is held"
+                    );
+                    s = self.writes(s, &place, Content::Moved)?;
+                }
+                Ok(Some((s, rest)))
+            }
             Stmt::Clear { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 need!(

@@ -686,7 +686,7 @@ partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
-  | .asm _ _ s | .endAsm s => s.callees
+  | .asm _ _ _ s | .endAsm _ s => s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
   | .holdCall _ f _ _ _ _ s => f.callee :: s.callees
@@ -705,7 +705,7 @@ declarations answer for as for its own type parameters (`Decls`,
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .asm _ _ s | .endAsm s
+  | .asm _ _ _ s | .endAsm _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -1182,10 +1182,23 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
                         own := if exclusive then some { root := .loc x } else none }
             else h' } s →
       Checks J S (.enter v f x key facts s)
-  /-- `asm.code`: a register is an ordinary place, so a block changes
-  nothing here. What may stand in it is `asmFault`. -/
-  | asm {J S arch xs s} : Checks J S s → Checks J S (.asm arch xs s)
-  | endAsm {J S s} : Checks J S s → Checks J S (.endAsm s)
+  /-- `asm.input`, `asm.reg`: an input has a value, and each other register
+  of the block holds something that nothing is known of. What may stand in
+  a block is `asmFault`. -/
+  | asm {J S S1 arch xs ys s} {ws : List (String × String)} :
+      (∀ x ∈ xs, ∃ l t, S.lookup x = some l ∧ l.content = .whole t) →
+      ys.Nodup → (∀ y ∈ ys, ∃ l, S.lookup y = some l ∧ l.access = .owned ∧ l.content = .moved) →
+      ws.map Prod.fst = ys → (ws.map Prod.snd).Nodup → (∀ w ∈ ws, S.fresh w.2) →
+      WritesAll K D
+        (S.addLogic (ws.filterMap fun w => (S.lookup w.1).map fun l => (w.2, K.snap l.ty)))
+        (ws.map fun w => ({ root := .loc w.1 }, K.var w.2)) S1 →
+      Checks J S1 s → Checks J S (.asm arch xs ys s)
+  /-- `asm.block`: a register that is gone holds no value. -/
+  | endAsmNil {J S s} : Checks J S s → Checks J S (.endAsm [] s)
+  | endAsm {J S S1 x l gone s} :
+      S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →
+      S.canWrite K { root := .loc x } → Writes K D S { root := .loc x } .moved S1 →
+      Checks J S1 (.endAsm gone s) → Checks J S (.endAsm (x :: gone) s)
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`

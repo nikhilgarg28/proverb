@@ -50,7 +50,7 @@ fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
         | S::Select { rest, .. }
         | S::SelectVal { rest, .. }
         | S::Asm { rest, .. }
-        | S::EndAsm { rest }
+        | S::EndAsm { rest, .. }
         | S::OpenAny { body: rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }

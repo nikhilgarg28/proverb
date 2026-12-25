@@ -3,9 +3,9 @@ import Proverb.CoreSpec.Context
 /-!
 # Asm code (`asm.code`, `asm.instr`, RFC 0121)
 
-`asm A [x, ..]; s` starts a block of asm code and `end asm; s` ends it. The
-locals `x..` are registers of the architecture `A`: a value of a register's
-type is in that register between the two statements.
+`asm A [x, ..] new [y, ..]; s` starts a block of asm code and `end asm [..]; s`
+ends it. The locals `x..` and `y..` are registers of the architecture `A`: a
+value of a register's type is in that register between the two statements.
 
 What the instructions need and give is their signatures, and a register is
 an ordinary place, so the rules of `Checks` hold in a block as they do
@@ -41,16 +41,31 @@ def declare (D : Decls Tm LT) (A : AsmScope) (x : String) (T : CTy Tm LT) : AsmS
 def forget (A : AsmScope) (x : String) : AsmScope :=
   { A with registers := A.registers.filter (·.1 != x) }
 
-/-- `asm arch [xs..]`: each is a register of the architecture, and no two
-are one register (`asm.reg`). -/
-def start (A : AsmScope) (arch : String) (xs : List String) : AsmFault :=
-  let rs : List (Option Register) := xs.map fun x => A.registers.lookup x
+/-- `x` is a flag. -/
+def isFlag (A : AsmScope) (x : String) : Bool :=
+  (A.registers.lookup x).any (·.flag)
+
+/-- `asm arch [xs..] new [ys..]`: each is a register of the architecture,
+no two are one register (`asm.reg`), and no input is a flag. -/
+def start (A : AsmScope) (arch : String) (xs ys : List String) : AsmFault :=
+  let rs : List (Option Register) := (xs ++ ys).map fun x => A.registers.lookup x
   if A.block.isSome then some ("asm.code", "asm code in asm code")
   else if !(rs.all fun r => r.any (·.arch == arch)) then
     some ("asm.reg", s!"a block lists a local that is not a register of {arch}")
   else if !decide (rs.map (·.map Register.name)).Nodup then
     some ("asm.reg", "a block lists one register twice")
+  else if xs.any A.isFlag then some ("asm.input", "a flag is an input of a block")
   else none
+
+/-- `end asm [gone..]`, which keeps no flag. -/
+def finish (A : AsmScope) (gone : List String) : AsmFault :=
+  match A.block with
+  | none => some ("asm.block", "the end of asm code outside it")
+  | some (_, regs) =>
+    if !gone.all regs.contains then some ("asm.block", "a block ends a local that is not one of its registers")
+    else if regs.any fun x => A.isFlag x && !gone.contains x then
+      some ("asm.block", "a flag leaves a block")
+    else none
 
 end AsmScope
 
@@ -100,13 +115,14 @@ calls of instructions and what runs nothing: declarations, logical code,
 borrows, and what opens and closes a place. Control leaves a block only at
 its end (`asm.block`). -/
 def asmFault (D : Decls Tm LT) (A : AsmScope) : Stmt Tm LT → AsmFault
-  | .asm arch xs s => (A.start arch xs).or (asmFault D { A with block := some (arch, xs) } s)
-  | .endAsm s =>
-    if A.block.isNone then some ("asm.block", "the end of asm code outside it")
-    else asmFault D { A with block := none } s
+  | .asm arch xs ys s =>
+    (A.start arch xs ys).or (asmFault D { A with block := some (arch, xs ++ ys) } s)
+  | .endAsm gone s => (A.finish gone).or (asmFault D { A with block := none } s)
   | .assign _ r s => (rvalFault D A r).or (asmFault D A s)
   | .var x T s => asmFault D (A.declare D x T) s
-  | .endE x s => asmFault D (A.forget x) s
+  | .endE x s =>
+    (if A.block.any (·.2.contains x) then some ("asm.reg", "a register of a block ends in it") else none).or
+      (asmFault D (A.forget x) s)
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ s | .clear _ s | .hold _ _ _ _ s => asmFault D A s
   -- a release may run a scope's `exit` or give an accessor's place back

@@ -37,3 +37,12 @@ contracts and the step from a checked block to machine code, which RFC 0121 alre
 
 - 2026-12-25: opened with the build of asm blocks in the core. The build goes on with A.
 - 2026-12-25: the owner chose A, on a decision card.
+- 2026-12-25: refined while planning the lowering, within the owner's
+  choice. As first written, the start listed registers and the end listed
+  nothing, so a flag, or a register that was no input, could carry a value
+  across a block's border, which `asm.input`, `asm.reg` and `asm.block`
+  rule out. Now `asm A [xs] new [ys]` says which registers are inputs, and
+  nothing is known of what the others hold; `end asm [gone]` says which
+  registers hold nothing after the block. A flag is never an input and is
+  always gone. This is also what the lowering needs: the inputs, outputs
+  and changed registers of the block.

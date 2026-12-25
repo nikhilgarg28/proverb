@@ -210,7 +210,7 @@ pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
                 | Stmt::Select { rest, .. }
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::Asm { rest, .. }
-                | Stmt::EndAsm { rest }
+                | Stmt::EndAsm { rest, .. }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
                 | Stmt::Bind { rest, .. }
