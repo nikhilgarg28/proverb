@@ -60,6 +60,10 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   can't tell the elements of two slices apart. The function keeps the pair in a
   slot of its own: erasure never returns the address of the pair
   (`Cx::descriptor`). A foreign function takes the address of the pair.
+- A parameter borrowed by `&mut` is also `writable`, except a slice. A value
+  comes back to the place in any case (`values.modes.meaning`), so LLVM may
+  write there where the body doesn't. A loop that counts through a borrow only
+  for some elements then keeps the count in a register and uses SIMD.
 - Every element of a borrowed slice parameter is `dereferenceable`, so that a
   search may load several elements before it knows that it needs them all.
   Only a function that runs a loop, or calls one that does, says so. Inlined

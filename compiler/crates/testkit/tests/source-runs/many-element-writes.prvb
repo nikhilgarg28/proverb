@@ -1,0 +1,76 @@
+//~ exit 42
+// Each write leaves a fact about the element it read, whose value has the
+// writes before it inside. No index here needs one, so what is checked does
+// not grow with them.
+fn at_known_indices(o: &mut [u32; 48]) {
+    o[0] = o[0].wrapping_add(o[1]);
+    o[1] = o[1].wrapping_add(o[2]);
+    o[2] = o[2].wrapping_add(o[3]);
+    o[3] = o[3].wrapping_add(o[4]);
+    o[4] = o[4].wrapping_add(o[5]);
+    o[5] = o[5].wrapping_add(o[6]);
+    o[6] = o[6].wrapping_add(o[7]);
+    o[7] = o[7].wrapping_add(o[8]);
+    o[8] = o[8].wrapping_add(o[9]);
+    o[9] = o[9].wrapping_add(o[10]);
+    o[10] = o[10].wrapping_add(o[11]);
+    o[11] = o[11].wrapping_add(o[12]);
+    o[12] = o[12].wrapping_add(o[13]);
+    o[13] = o[13].wrapping_add(o[14]);
+    o[14] = o[14].wrapping_add(o[15]);
+    o[15] = o[15].wrapping_add(o[16]);
+    o[16] = o[16].wrapping_add(o[17]);
+    o[17] = o[17].wrapping_add(o[18]);
+    o[18] = o[18].wrapping_add(o[19]);
+    o[19] = o[19].wrapping_add(o[20]);
+    o[20] = o[20].wrapping_add(o[21]);
+    o[21] = o[21].wrapping_add(o[22]);
+    o[22] = o[22].wrapping_add(o[23]);
+    o[23] = o[23].wrapping_add(o[24]);
+    o[24] = o[24].wrapping_add(o[25]);
+    o[25] = o[25].wrapping_add(o[26]);
+    o[26] = o[26].wrapping_add(o[27]);
+    o[27] = o[27].wrapping_add(o[28]);
+    o[28] = o[28].wrapping_add(o[29]);
+    o[29] = o[29].wrapping_add(o[30]);
+    o[30] = o[30].wrapping_add(o[31]);
+    o[31] = o[31].wrapping_add(o[32]);
+    o[32] = o[32].wrapping_add(o[33]);
+    o[33] = o[33].wrapping_add(o[34]);
+    o[34] = o[34].wrapping_add(o[35]);
+    o[35] = o[35].wrapping_add(o[36]);
+    o[36] = o[36].wrapping_add(o[37]);
+    o[37] = o[37].wrapping_add(o[38]);
+    o[38] = o[38].wrapping_add(o[39]);
+    o[39] = o[39].wrapping_add(o[40]);
+    o[40] = o[40].wrapping_add(o[41]);
+    o[41] = o[41].wrapping_add(o[42]);
+    o[42] = o[42].wrapping_add(o[43]);
+    o[43] = o[43].wrapping_add(o[44]);
+    o[44] = o[44].wrapping_add(o[45]);
+    o[45] = o[45].wrapping_add(o[46]);
+    o[46] = o[46].wrapping_add(o[47]);
+    o[47] = o[47].wrapping_add(o[0]);
+}
+
+fn at_offsets(o: &mut [u32; 48], i: usize, s: u32) needs(@(i < 41)) {
+    o[i + 0] = o[i + 0].wrapping_add(s);
+    o[i + 1] = o[i + 1].wrapping_add(s);
+    o[i + 2] = o[i + 2].wrapping_add(s);
+    o[i + 3] = o[i + 3].wrapping_add(s);
+    o[i + 4] = o[i + 4].wrapping_add(s);
+    o[i + 5] = o[i + 5].wrapping_add(s);
+    o[i + 6] = o[i + 6].wrapping_add(s);
+    o[i + 7] = o[i + 7].wrapping_add(s);
+}
+
+fn main() -> u32 {
+    let mut o = [1u32; 48];
+    // each is 2, and the last, which reads the first after its write, is 3
+    at_known_indices(&mut o);
+    at_offsets(&mut o, 40, 7);
+    // 2 + 7 and 3 + 7
+    let sum = o[40].wrapping_add(o[47]);
+    // the first is as it was, 2
+    sum.wrapping_mul(o[0]).wrapping_add(4)
+}

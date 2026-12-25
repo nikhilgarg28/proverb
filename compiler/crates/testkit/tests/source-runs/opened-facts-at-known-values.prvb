@@ -1,0 +1,31 @@
+//~ exit 42
+enum Shape { Dot, Line(u64), Box(u64, u64) }
+
+// `matches!` binds the value it is about; the equation gives that value.
+fn long(s: &Shape, n: u64) -> (r: u64)
+    needs(@(matches!(s, Shape::Line(k) if k > 3)), @(s === Shape::Line(n)))
+    gives(@(r > 0))
+{
+    n - 3
+}
+
+fn never(s: Shape) -> u64 needs(@(matches!(s, Shape::Line(_k))), @(Shape::Dot === s)) {
+    prove!(false);
+    0
+}
+
+// The arm of one match states another, about a value that is known too.
+fn inside(s: &Shape, t: &Shape, n: u64)
+    needs(
+        @(match s { Shape::Line(k) => matches!(t, Shape::Box(w, h) if w + h === k), _ => true }),
+        @(s === Shape::Line(9)),
+        @(t === Shape::Box(4, n)),
+    )
+{
+    prove!(n === 5);
+}
+
+fn main() -> u32 {
+    inside(&Shape::Line(9), &Shape::Box(4, 5), 5);
+    if long(&Shape::Line(5), 5) == 2 { 42 } else { 1 }
+}
