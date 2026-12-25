@@ -1,0 +1,18 @@
+//~ question: Can a page of 0 bytes be handed out as a block?
+//~ spec: mem.block.uninit
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut NONE: MemBlock<0, 4096> = MemBlock::UNINIT;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some((_a, p, cell, _at)) = NONE.acquire() else { abort() };
+    let (q, block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0901]: the block has no bytes
+    let (p, cell, _back) = MemBlock::from_raw(q, block);
+    NONE.release(p, cell);
+    42
+}
+//~ if-run: `_raw` proves that the location is aligned to 4096, but a type of size 0 may be at any address

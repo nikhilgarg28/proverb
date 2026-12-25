@@ -1,0 +1,15 @@
+//~ question: Can a page be handed out as a block smaller than its storage?
+//~ spec: mem.block.raw
+//~ rfc: 0128
+
+use std::mem::MemBlock;
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut PAGE: MemBlock<10, 16> = MemBlock::UNINIT;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some((_a, p, cell, _at)) = PAGE.acquire() else { abort() };
+    let (_q, _block, _raw) = MemBlock::into_raw(p, cell); //~ error[P0312]: a MemBlock<10, 16> takes 16 bytes
+    42
+}

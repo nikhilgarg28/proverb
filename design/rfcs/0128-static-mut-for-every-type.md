@@ -1,12 +1,12 @@
 # RFC 0128: `static mut` for every type
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/static-mut-for-every-type.md
 - **Supersedes:** none
 
 ## Summary
 
-Every `static mut` works one way. `acquire` hands out a pointer to the
+Every `static mut`, of any type a static may have, works one way. `acquire` hands out a pointer to the
 storage and a linear value, the right to it; `release` takes both back. The
 right to a `static mut NAME: T` is a `StaticCell<T, a>`, and the storage
 always holds a valid `T`. A page for an allocator is a `static mut` that
@@ -26,9 +26,15 @@ No example of this RFC has run. A fresh adversarial review of the first draft
 found two holes, both fixed: `from_raw` did not ask for the exact size, and
 the text did not say what the snapshots of the two types contain. That draft
 named a static by an `AllocId` and ran functions in initializers. The owner
-questioned both on 2026-12-25, and this text has neither. It has not been
-reviewed since. A `MemBlock` without its proof was tried in std: std builds, and
-the two arena programs that start on one give the same results.
+questioned both on 2026-12-25, and this text has neither. A second
+fresh review read the result and found one hole: a `MemBlock` of 0 bytes was
+said to be aligned to `ALIGN`, though a type of size 0 has alignment 1. It also
+found nine gaps. The text answers all of them, and the answers have not been
+reviewed.
+
+A `MemBlock` without its proof was tried in std: std checks, and the two arena
+programs that start on one give the same results. The refusal to build one of 0
+bytes was not part of that trial.
 
 ## Motivation
 
@@ -122,8 +128,13 @@ nothing, and `gives` has no way to say so. And a cell knows the value in its
 storage, so two cells of one type are not interchangeable, which every entry
 of `gives` must be (`Fungible`).
 
-`T` is any type a static may have, so it is `Discard` (`static.class`). The
-value left in the storage when the program ends is not dropped.
+`T` is any type a static may have, so it is `Discard` (`static.class`), and
+the value left in the storage when the program ends is not dropped. An arena or
+another linear value is therefore kept by its holder, not in a static.
+
+At run time a `StaticMut<T>` is the storage and a flag, side by side, and
+`&COUNT` points to the pair. That is how one function works on every static of
+a type. A program has one thread, so the flag is a plain one.
 
 ### A page
 
@@ -132,7 +143,7 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
     pub fn into_raw<a: Loc>(p: Ptr<Self>, cell: StaticCell<Self, a>) -> (
         q: Ptr<u8>,
         block: Fresh<a, N, ALIGN, INLINE>,
-        raw: @(q.loc() === a && aligned(a, ALIGN) && is_pow2(ALIGN)),
+        raw: @(q.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
     )
         needs(@(p.loc() === a), @(layout_size<Self>() === N));
 
@@ -164,8 +175,8 @@ shows that its location is one's. It goes back by `into_raw`, and the `using`
 block takes its bytes at its end.
 
 A static's alignment comes from the program loader, and old loaders align to
-a page at most. So a static is aligned to at most 4096 (`static.mut.align`),
-until a target states more.
+a page at most. So a static of any kind is aligned to at most 4096
+(`static.align`), until a target states more.
 
 A program that wants the page only for one block can write
 `using<b> cell.get_mut(p) as q { .. }` and needs neither function. They are
@@ -181,6 +192,7 @@ directly. `Option<T>` can, starting as `None`.
 A page's value is a constant of `MemBlock`:
 
 ```
+#[derive(Literal)]
 struct MemBlock<const N: usize, const ALIGN: usize> { bytes: Slot<[u8; N]> }
 
 impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
@@ -188,15 +200,26 @@ impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
 }
 ```
 
-Today a `MemBlock` also holds a proof that `N` is positive and `ALIGN` a power
-of two, and `new()` asks for it. No constant for every `N` and `ALIGN` could
-have such a proof, so it goes:
+A constant's type is `Literal` (RFC 0052), which no union is today. `Slot` is
+one, so a union may now declare `Literal` as a struct does, if all its payloads
+are. The variant of a constant is written in its initializer, so its value is
+known in full; bytes that the variant does not use are left unwritten.
 
-- `ALIGN`: a program with a `MemBlock` whose alignment is not a power of two
-  is not built (`layout.repr.align`). So whoever is lent the bytes may be told
-  that it is one, as they are told today that the bytes are aligned.
-- `N`: whoever needs a positive size proves it. With a number in the type the
-  proof is found without being written.
+Today a `MemBlock` also holds a proof that `N` is positive and `ALIGN` a power
+of two, which `new()` asks for. No constant for every `N` and `ALIGN` could have
+such a proof, so the field goes. Generic code that borrows a block still learns
+both facts, now from the trusted step that hands out the bytes:
+
+- `ALIGN`: a program with a `MemBlock` whose alignment is not a power of two is
+  not built (`layout.repr.align`, RFC 0111).
+- `N`: a type of size 0 has alignment 1, whatever its `align` says
+  (`types.zero-size`). So handing out the bytes of a `MemBlock<0, 4096>` would
+  claim an alignment it does not have. The compiler knows `N` where it compiles
+  that step, and refuses the program.
+
+`new()` keeps its two needs, so a local block with a bad size or alignment is an
+error where it is written, also in a library that is only checked. For a static
+the error comes when the program is built.
 
 Unwritten bytes take no room in the executable. Nothing about a value in a
 `static mut` reaches a proof: `acquire` cannot say what an earlier holder
@@ -209,12 +232,12 @@ is accepted, a static can use it, and nothing here changes.
 
 | Rule | Examples |
 |---|---|
-| `static.mut.handle` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/any-static.accept.prvb`, `litmus/static-mut-cell/held-gives-none.accept.prvb`, `litmus/static-mut-cell/other-static.reject.prvb`, `litmus/static-mut-cell/foreign-block.reject.prvb`, `litmus/static-mut-cell/without-globals.reject.prvb` |
+| `static.mut.handle` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/any-static.accept.prvb`, `litmus/static-mut-cell/held-gives-none.accept.prvb`, `litmus/static-mut-cell/same-location.accept.prvb`, `litmus/static-mut-cell/other-static.reject.prvb`, `litmus/static-mut-cell/foreign-block.reject.prvb`, `litmus/static-mut-cell/without-globals.reject.prvb` |
 | `static.mut.cell` | `litmus/static-mut-cell/counter.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/not-released.reject.prvb`, `litmus/static-mut-cell/initial-value.reject.prvb` |
-| `static.mut.init` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/unset.accept.prvb`, `litmus/static-mut-cell/initializer-calls.reject.prvb` |
-| `static.mut.align` | `litmus/static-mut-cell/aligned-past-the-limit.reject.prvb` |
-| `mem.block.uninit` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb` |
-| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb` |
+| `static.mut.init` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/unset.accept.prvb`, `litmus/static-mut-cell/initializer-calls.reject.prvb`, `litmus/static-mut-cell/linear.reject.prvb` |
+| `static.align` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/aligned-past-the-limit.reject.prvb`, `litmus/static-mut-cell/static-past-the-limit.reject.prvb` |
+| `mem.block.uninit` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-lent.accept.prvb`, `litmus/static-mut-cell/page-positive.accept.prvb`, `litmus/static-mut-cell/page-empty.reject.prvb`, `litmus/static-mut-cell/page-empty-lent.reject.prvb` |
+| `mem.block.raw` | `litmus/static-mut-cell/page.accept.prvb`, `litmus/static-mut-cell/page-aligned.accept.prvb`, `litmus/static-mut-cell/page-unaligned.reject.prvb`, `litmus/static-mut-cell/page-size.reject.prvb`, `litmus/static-mut-cell/page-padded.reject.prvb` |
 
 ## Rules revised when built
 
@@ -224,12 +247,17 @@ is accepted, a static can use it, and nothing here changes.
 | `static.mut.acquire`, `static.mut.release` | Replaced by `static.mut.handle`. |
 | `static.mut.model` | `StaticMut<T>` is the library cell it describes, with the compiler as its body. |
 | `static.mut.globals` | "What `acquire` gives is an ordinary memory permission" reads "is a `StaticCell`". Who needs `&Globals` does not change. |
-| `mem.block` | A `MemBlock` holds no proof. Entering one says that `a` is aligned to `ALIGN` and that `ALIGN` is a power of two, and no longer that `N` is positive. |
-| `env.fresh`, `mach.model` | Every live block is tagged by exactly one Corp, held by exactly one `Fresh`, or the storage of a `static mut`. The storage is with the static, or out as exactly one `StaticCell`, or, after `into_raw`, held by its `Fresh`. |
+| `mem.block` | A `MemBlock` holds no proof about `N` and `ALIGN`. What entering one says does not change; it now rests on `mem.block.uninit`. |
+| `types.class.literal` (RFC 0052) | A union may declare `Literal` as a struct or enum does: every payload has it. "a union" leaves the list of types without it. |
+| `const.expr` | The list of literals gains union literals. A `const` in an `impl` with parameters is one constant for each instance. |
+| `static.class` (RFC 0052) | A `static mut` still needs only `Discard`. The reason given, that "no handle to it is ever formed", reads "no `Static` handle", since `&NAME` is a `&StaticMut<T>`. |
+| `env.fresh`, `mach.model` | Every live block is tagged by exactly one Corp, held by exactly one `Fresh`, held by exactly one `StaticCell`, or with its static. `into_raw` and `from_raw` move a block between a cell and a `Fresh`, also one that a `using` block has lent. While a `using` block lends the bytes of a page through `get_mut`, the cell is borrowed and the `Fresh` holds them. |
+| `assumed.target` (TRUST.md) | Adds that the loader aligns a static to what the target states (`static.align`). |
 | `core.ctx.own`, `core.ghost.homes` | A `static mut` that has not been acquired is the home of its `StaticCell`, in place of a `PointsTo`. The storage of a `StaticCell` is the home of what its value holds. |
 | `core.dyn.static`, `core.sound.trusted`, `trust.base` | "the permission" of a `static mut` reads "the `StaticCell`". |
 | `X.acquire()` in chapter 14 | A call of a `StaticMut` method like any other; the row goes. |
-| `core.check.static-mut` | A `static mut X: T` declares a constant of type `StaticMut<T>` and the storage for a `T`. The core checks its initializer as a constant term. |
+| `core.check.static-mut` | A `static mut X: T` declares a place of type `StaticMut<T>`, which can only be borrowed with `&`; "It is not a place" goes. The core checks its initializer as a constant term. |
+| `Slot<T>` and `Once<T>` in chapter 12 | The row no longer says "replacing `static mut`". |
 
 The examples of the old rules, `litmus/static-mut/static-mut-acquire.accept.prvb`,
 `static-mut-initial-value.reject.prvb` and `static-mut-not-released.reject.prvb`,
@@ -249,8 +277,8 @@ P0200.
 | Erasure and runtime behavior | A static is its storage and one flag. `StaticCell`, `into_raw` and `from_raw` have no run-time form. |
 | Modules, compilation and caching | A static's initial bytes depend on its initializer and the constants it names. A change to them rebuilds the static and no proof. |
 | C interoperability | None. No C declaration takes a `Fresh` whose origin is `INLINE` (`env.fresh`), so C is never handed a static page to free. |
-| Diagnostics | Existing codes: P0224, P0311, P0312, and P0901 for an initializer that calls a function and a static aligned to too much. |
-| Trust model and Lean model | Trusted: `acquire`, `release`, `get`, `get_mut`, `into_raw` and `from_raw`, in place of `trusted.statics`. `enter_inline` also states that `ALIGN` is a power of two, which `MemBlock` proved before. The Lean model gains the static's storage and flag. |
+| Diagnostics | Existing codes: P0227, P0311, P0312, and P0901 for a program that is not built: a static aligned to too much, or the bytes of an empty block handed out. New: P0330, an initializer that is not a constant expression. |
+| Trust model and Lean model | Trusted: `acquire`, `release`, `get`, `get_mut`, `into_raw` and `from_raw`, in place of `trusted.statics`. `enter_inline` and `into_raw` also state that `N` is positive and `ALIGN` a power of two, which `MemBlock` proved before; compiling either refuses an `N` of 0, as compiling the type refuses a bad `ALIGN`. The Lean model gains the static's storage and flag. |
 
 ## Alternatives
 
@@ -284,7 +312,7 @@ a linear value and whose lock is a flag.
 
 ## Unresolved questions
 
-The owner's choices left are S4 to S9 of the
+The owner's choices left are S4 to S8 and S10 of the
 [issue](../../issues/static-mut-for-every-type.md), each with a
 recommendation, which this text follows.
 

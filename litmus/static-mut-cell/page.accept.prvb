@@ -1,5 +1,5 @@
 //~ question: Can the Heap keep a static page, and does the static take it back?
-//~ spec: mem.block.raw, static.mut.init, static.mut.align, mem.block.uninit
+//~ spec: mem.block.raw, static.mut.init, static.align, mem.block.uninit
 //~ rfc: 0128
 
 use std::alloc::Raw;

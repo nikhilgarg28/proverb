@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** building `static mut`; an arena whose first page is static
-- **Rules:** `static.mut.handle`, `static.mut.cell`, `static.mut.init`, `static.mut.align`, `mem.block.uninit`, `mem.block.raw`
+- **Rules:** `static.mut.handle`, `static.mut.cell`, `static.mut.init`, `static.align`, `mem.block.uninit`, `mem.block.raw`
 
 ## Question
 
@@ -22,8 +22,9 @@ page for an allocator is a `static mut` that holds a `MemBlock`.
 | S5 | What the name of a static stands for | A value of the std type `StaticMut<T>`, so a function can take any static by reference |
 | S6 | Whether `release` needs `&Globals` | No, as `static.mut.globals` says today |
 | S7 | Which types have `into_raw` and `from_raw` | Only `MemBlock`. For another type `from_raw` would need a proof that the bytes are a valid value |
-| S8 | The largest alignment of a `static mut` | 4096, which every loader honours, until a target states more |
-| S9 | How a page starts | **Decided 2026-12-25 05:55Z:** like every other static, from a literal or a constant of its type. A type without one cannot be in a `static mut`. Recommended for `MemBlock`: a constant `UNINIT`, which takes the proof out of the type |
+| S8 | The largest alignment of a static, of either kind | 4096, which every loader honours, until a target states more |
+| S9 | How a page starts | **Decided 2026-12-25 05:55Z:** like every other static, from a literal or a constant of its type. A type without one cannot be in a `static mut`. For `MemBlock` a constant `UNINIT`, which takes the proof out of the type (agreed 06:09Z) |
+| S10 | How `MemBlock` can be the type of a constant | A union may declare `Literal` (RFC 0052, accepted, says none has it), if every payload has it. The other way, constants of types that are not `Literal`, would change an accepted refusal (P0262) |
 
 ## Log
 
@@ -43,3 +44,10 @@ signatures type check with stand-in bodies: a counter, a page through
 `into_raw` and back, and a page lent to a `using` block pass; releasing to
 another static and a page of 10 bytes aligned to 16 are refused.
 A static starts from a constant of its type, as the owner said at 05:55Z.
+
+### 2026-12-25, second review
+The owner agreed to the revised design at 06:09Z. A fresh review of the text
+found one hole and nine gaps. Fixed: handing out the bytes of a `MemBlock` of 0
+bytes is refused when the program is built, since such a block has alignment 1;
+`MemBlock` may be the type of a constant (S10); the rules now state who holds a
+block, what `&NAME` points to, `Discard`, and the alignment of every static.

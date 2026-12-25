@@ -4,4 +4,4 @@
 
 fn first() -> u32 { 1 }
 
-static mut COUNT: u32 = first(); //~ error[P0901]: an initializer is a constant expression, which calls no function
+static mut COUNT: u32 = first(); //~ error[P0330]: an initializer is a constant expression, which calls no function

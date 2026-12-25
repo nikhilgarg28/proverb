@@ -1,0 +1,20 @@
+//~ question: Do two acquisitions of one static mut give the same location?
+//~ spec: static.mut.handle
+//~ rfc: 0128
+
+use std::ops::abort;
+use std::perm::{Abort, Globals};
+
+static mut COUNT: u32 = 42;
+
+fn main() -> u32 needs(Globals, Abort) {
+    let Some((a, p, cell, _at)) = COUNT.acquire() else { abort() };
+    COUNT.release(p, cell);
+    let Some((b, p, cell, _again)) = COUNT.acquire() else { abort() };
+    let _same: @(a === b) = _;
+    let n = cell.get(p);
+    COUNT.release(p, cell);
+    n
+}
+
+//~ run: main() => 42
