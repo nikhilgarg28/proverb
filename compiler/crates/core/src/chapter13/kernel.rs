@@ -6419,9 +6419,10 @@ impl<'p> Kernel<'p> {
         if !proverb_store::terms::grown(&tele.lineage, &lineage) {
             // what the store's new lineage keeps of the old keeps its id
             let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            let memo = Memo::default();
             for (_, ids) in &mut tele.ids {
                 ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-                ids.memo = ids.memo.beside();
+                ids.memo = memo.beside();
             }
         }
         tele.lineage = lineage;
@@ -8410,6 +8411,28 @@ mod graph_tests {
         for body in 0..3 {
             let st = &mut Store::over_sealed(lib.clone());
             assert_eq!(k.check(st, &l, &h, &l[1].1), Ok(()), "body {body}");
+        }
+    }
+
+    /// The same for terms of the library's that name no variable, whatever
+    /// the context: what they were lowered to went with the first body.
+    #[test]
+    fn a_library_term_is_lowered_again_for_the_next_body() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        // the snapshot types of three tuples
+        let [a, b, c] = [("Nat", "Bool"), ("Bool", "Nat"), ("Nat", "Nat")].map(|(x, y)| {
+            let parts = [x, y].map(|t| {
+                let t = mk::c(&mut lib, t, &[]);
+                mk::scalar(&mut lib, t)
+            });
+            let s = positional(&mut lib, "", parts.to_vec());
+            mk::shape_ty(&mut lib, s)
+        });
+        let lib = std::sync::Arc::new(lib);
+        for (first, then) in [(a, b), (b, a), (c, b), (a, c)] {
+            let st = &mut Store::over_sealed(lib.clone());
+            assert!(!k.same(st, &[], &first, &then));
         }
     }
 
