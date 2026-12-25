@@ -7,9 +7,9 @@
 //! that matters to it.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, mk};
+use proverb_core::chapter13::terms::{ShapeView, Terms, View, mk};
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Id, Store};
+use proverb_store::terms::{Id, Store, Sym};
 
 pub(super) use c::Tm;
 
@@ -619,6 +619,28 @@ pub(super) fn plain_parts(st: &Store, t: Tm) -> Vec<Tm> {
         View::App { f, a } => vec![f, a],
         View::Lam { domain, body } | View::Pi { domain, body } => vec![domain, body],
         _ => vec![],
+    }
+}
+
+/// The field `f` of the value `t`, read through the updates and record values
+/// that write it.
+pub(super) fn field(st: &mut Store, t: Tm, f: Sym) -> Tm {
+    let mut of = t;
+    loop {
+        match st.tm_view(of) {
+            View::SetField { f: g, v, .. } if g == f => return v,
+            View::SetField { t, .. } => of = t,
+            View::Record { s, values } => {
+                if let ShapeView::Record { fields, .. } = st.shape_view(s)
+                    && let Some(i) = st.parts_items(fields).iter().position(|(g, _)| *g == f)
+                    && let Some(&v) = st.tms_items(values).get(i)
+                {
+                    return v;
+                }
+                return st.tm(View::Field { t: of, f });
+            }
+            _ => return st.tm(View::Field { t: of, f }),
+        }
     }
 }
 
