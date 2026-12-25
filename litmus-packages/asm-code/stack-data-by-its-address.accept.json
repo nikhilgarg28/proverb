@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may an instruction reach stack data by an address in a register?",
+  "spec": [
+    "asm.mem.address",
+    "asm.stack"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{lea, mov_mem};\nfn f(x: u64) -> (r: u64)\n    gives(@(r === x))\n{\n    asm x86_64 [rcx = x] {\n        let mut s: u64;\n        lea(&mut rdi, s);\n        mov_mem(rdi.mem(&mut s), rcx);\n        s\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

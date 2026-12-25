@@ -2923,7 +2923,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::concrete());
     }
-    use proverb_core::generics::chapter13::InstanceUse;
+    use proverb_core::generics::instances::InstanceUse;
     // The built-in tuple scope's body is in no table.
     let uses = match (cx.body_slot(name), cx.fn_id(name)) {
         (Some(slot), _) => cx.p.bodies.uses(slot),
@@ -2941,6 +2941,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // A function pointer carries no type records. Its address must
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+        InstanceUse::TraitValue(..) => {}
     });
     if concrete {
         return Some(Requirement::concrete());

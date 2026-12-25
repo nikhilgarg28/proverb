@@ -8,6 +8,7 @@ use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_core::chapter13::check::FunctionPositions;
+use proverb_core::generics::instances::Instances;
 use proverb_erase::chapter13::{Checked13, Erasure, LibraryInstances};
 use proverb_resolve::Resolved;
 use proverb_resolve::organization::FileInput;
@@ -836,7 +837,7 @@ struct Loader<'a> {
     inputs: Vec<PathBuf>,
     /// Shared only across adjacent loads. A live target keeps its own
     /// successful graph inputs even if a sibling has different generics.
-    growth: Option<proverb_core::generics::chapter13::GrowthSession>,
+    instances: Option<Instances>,
 }
 
 impl Loader<'_> {
@@ -859,7 +860,7 @@ impl Loader<'_> {
             &mut self.inputs,
             Some(package),
             live.map(|session| (Some(self.flags), &mut session.target(&key).frontend)),
-            self.growth.as_mut(),
+            self.instances.as_mut(),
             pipeline::Consumer::TestRunner,
         )?;
         Ok(Target::new(loaded, Some(key), options.clone()))
@@ -963,7 +964,7 @@ impl Loader<'_> {
                 &mut self.inputs,
                 Some(package),
                 Some((Some(flags), frontend)),
-                self.growth.as_mut(),
+                self.instances.as_mut(),
                 pipeline::Consumer::TestRunner,
             )?;
             Ok((loaded, key))
@@ -1044,7 +1045,7 @@ fn run_targets(
         resolution: &resolution,
         flags,
         inputs: Vec::new(),
-        growth: (production.len() + targets.len() > 1).then(Default::default),
+        instances: (production.len() + targets.len() > 1).then(Default::default),
     };
     let mut checked = None;
     let mut pending = vec![];

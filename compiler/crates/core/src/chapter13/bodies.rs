@@ -10,8 +10,8 @@
 use super::check::BodyFills;
 use super::ids::Ids;
 use super::terms::{self, Packed};
-use super::{Shape, Stmt, Tm, exact, exactly};
-use crate::generics::chapter13::{InstanceUse, SavedUse, instance_uses};
+use super::{Shape, Stmt, Target, Tm, Ty, exact, exactly};
+use crate::generics::instances::{Ask, InstanceUse, asks};
 use crate::layered::LayeredVec;
 use proverb_store::{
     Bytes,
@@ -22,6 +22,34 @@ use std::{
     ops::{Deref, Range},
     sync::{Arc, OnceLock},
 };
+
+/// An [`InstanceUse`] stored beside its body.
+#[derive(Serialize, Deserialize)]
+pub enum SavedUse {
+    Call(Target),
+    Address(String, Vec<Ty>),
+    TraitValue(Ty, Vec<Ty>),
+}
+
+impl From<InstanceUse<'_>> for SavedUse {
+    fn from(request: InstanceUse<'_>) -> Self {
+        match request {
+            InstanceUse::Call(t) => Self::Call(t.clone()),
+            InstanceUse::Address(g, types) => Self::Address(g.to_owned(), types.to_vec()),
+            InstanceUse::TraitValue(t, types) => Self::TraitValue(t.clone(), types.to_vec()),
+        }
+    }
+}
+
+impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
+    fn from(request: &'a SavedUse) -> Self {
+        match request {
+            SavedUse::Call(t) => Self::Call(t),
+            SavedUse::Address(g, types) => Self::Address(g, types),
+            SavedUse::TraitValue(t, types) => Self::TraitValue(t, types),
+        }
+    }
+}
 
 /// A body with its name. Elaboration, the program and what a check knows of
 /// the program before it hold the same ones.
@@ -118,14 +146,18 @@ pub enum Uses<'a> {
 impl Uses<'_> {
     /// In the order of a walk of the body.
     pub fn visit<'s>(&'s self, mut visit: impl FnMut(InstanceUse<'s>)) {
+        self.asks(|ask| {
+            if let Ask::Needs(used) = ask {
+                visit(used);
+            }
+        })
+    }
+
+    /// The same as [`asks`] of the body.
+    pub(crate) fn asks<'s>(&'s self, mut visit: impl FnMut(Ask<'s>)) {
         match self {
-            Self::Saved(uses) => uses.iter().for_each(|used| {
-                visit(match used {
-                    SavedUse::Call(t) => InstanceUse::Call(t),
-                    SavedUse::Address(n, ts) => InstanceUse::Address(n, ts),
-                })
-            }),
-            Self::Of(body) => instance_uses(body, |used, _| visit(used)),
+            Self::Saved(uses) => uses.iter().for_each(|used| visit(Ask::Needs(used.into()))),
+            Self::Of(body) => asks(body, |ask, _| visit(ask)),
         }
     }
 }
@@ -416,10 +448,6 @@ impl Bodies {
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
         exactly(|| self.0.client_changes(&other.0))
     }
-    pub(crate) fn layers(&self) -> (&Arc<Vec<Row>>, impl Iterator<Item = BodyRow<'_>>) {
-        let (base, clients) = self.0.layers();
-        (base, clients.map(BodyRow))
-    }
     pub(crate) fn after(self, base: &Self) -> Self {
         Self(self.0.after(&base.0))
     }
@@ -443,6 +471,18 @@ impl Bodies {
                 None => Uses::Of(self.read(i)),
             },
         }
+    }
+    /// This table with no more than the library's rows.
+    pub(crate) fn library(&self) -> Self {
+        Self(self.0.frozen_prefix())
+    }
+    /// Whether both have the same library, by identity.
+    pub(crate) fn same_library(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self.0.layers().0, other.0.layers().0)
+    }
+    /// How many rows the library has.
+    pub(crate) fn library_len(&self) -> usize {
+        self.0.layers().0.len()
     }
     pub fn image_work(&self) -> (usize, usize) {
         let mut work = (0, 0);
@@ -507,12 +547,18 @@ impl Bodies {
         let mut out = postcard::to_allocvec(&self.len())?;
         for row in self.iter() {
             let stmt = &*row.read();
-            // What admission looks at is always read in full.
-            let projection = row.inert().then(|| {
+            // What admission looks at is always read in full, and so is a
+            // body that takes a trait value apart: what it needs then is
+            // not all that is read of it.
+            let mut whole = !row.inert();
+            let mut imports = vec![];
+            asks(stmt, |ask, _| match ask {
+                Ask::Opens { .. } => whole = true,
+                Ask::Needs(request) => imports.push(request.into()),
+            });
+            let projection = (!whole).then(|| {
                 let mut ids = References::default();
                 stmt.clone().ids(&mut ids);
-                let mut imports = vec![];
-                instance_uses(stmt, |u, _| imports.push(u.into()));
                 (ids, imports)
             });
             let bytes = postcard::to_allocvec(stmt)?;
