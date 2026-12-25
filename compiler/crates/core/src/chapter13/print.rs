@@ -400,6 +400,7 @@ fn datum(d: &Datum) -> String {
         Datum::Variant { v, xs } => format!("{v}({})", all(xs)),
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
+        Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
     }
 }
 

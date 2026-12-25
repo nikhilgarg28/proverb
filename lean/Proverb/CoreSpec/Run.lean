@@ -984,6 +984,7 @@ partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List 
     let .array U (.lit n) := T | stuck "a static of a type that is not an array"
     let cs ← datumCells P U x
     return (List.replicate n cs).flatten
+  | .within _ x => datumCells P T x
 
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=

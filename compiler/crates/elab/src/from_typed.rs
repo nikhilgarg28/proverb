@@ -6459,7 +6459,16 @@ impl Types<'_> {
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
-                c::Datum::Fields { xs }
+                let data = c::Datum::Fields { xs };
+                // the constant that builds a sealed struct is of its module:
+                // type checking has seen that its fields are visible there
+                match &declared.sealed {
+                    Some(m) => c::Datum::Within {
+                        m: m.clone(),
+                        x: Box::new(data),
+                    },
+                    None => data,
+                }
             }
             K::Variant { variant, fields } => c::Datum::Variant {
                 v: variant.clone(),

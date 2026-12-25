@@ -480,6 +480,12 @@ pub enum Datum {
     Repeated {
         x: Box<Datum>,
     },
+    /// Data written in the module `m`, as a constant of that module is: it
+    /// builds the sealed structs of `m` (`core.check.sealed`).
+    Within {
+        m: String,
+        x: Box<Datum>,
+    },
 }
 
 impl Datum {

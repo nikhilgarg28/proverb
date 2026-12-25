@@ -4311,15 +4311,16 @@ def memberBounds (P : Program) (f : Target KTm KTy) : Bool := Option.getD (dflt 
     (reqs.zip es).all fun ((u, b), e) => checkEvidence P e u b
 
 /-- The value of `d` at the closed type `T`, or why it is none
-(`core.check.static`). Data has no logical part, and is of no sealed struct,
-whose values only its module makes. -/
-partial def datumValue (P : Program) (T : Ty) (d : Datum) : Except String KTm := do
+(`core.check.static`). Data has no logical part, and builds a sealed struct
+only where it is written in that struct's module, `m`. -/
+partial def datumValue (P : Program) (T : Ty) (d : Datum) (m : Option String := none) :
+    Except String KTm := do
   let T := normTy P T
   let K := logic P
   let each (Us : List Ty) (xs : List Datum) : Except String (List KTm) := do
     if Us.length != xs.length then throw "the initializer has another number of parts than its type"
     if Us.any (·.isLogical) then throw "the initializer's type has a logical part"
-    (Us.zip xs).mapM fun (U, x) => datumValue P U x
+    (Us.zip xs).mapM fun (U, x) => datumValue P U x m
   match d with
   | .const c => do
     let U ← (constTy c : Chk Ty).mapError (·.detail)
@@ -4327,7 +4328,7 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) : Except String KTm :=
     return K.const c
   | .fields xs => do
     let some fs := fieldsOf P T | throw "the initializer has another type"
-    if isSealedFrom P T none then throw "the initializer builds a sealed struct"
+    if isSealedFrom P T m then throw "the initializer builds a sealed struct"
     let ts ← each (fs.map (·.2)) xs
     return if T matches .tuple .. then K.tuple T ts else K.struct T ((fs.map (·.1)).zip ts)
   | .variant v xs => do
@@ -4342,7 +4343,8 @@ partial def datumValue (P : Program) (T : Ty) (d : Datum) : Except String KTm :=
     return K.array U (← each (List.replicate n U) xs)
   | .repeated x => do
     let .array U n@(.lit _) := T | throw "the initializer has another type"
-    return K.repeated U (← datumValue P U x) n
+    return K.repeated U (← datumValue P U x m) n
+  | .within m x => datumValue P T x (some m)
 
 /-- The value of the immutable static `d`, which `check` has found to have
 one. -/

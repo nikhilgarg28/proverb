@@ -7644,12 +7644,14 @@ impl<'p> Kernel<'p> {
 
     /// The value of `d` at the closed type `t`, or why it is none
     /// (`core.check.static`, `Kernel.datumValue`). Data has no logical part,
-    /// and is of no sealed struct, whose values only its module makes.
+    /// and builds a sealed struct only where it is written in that struct's
+    /// module, `module`.
     pub(super) fn datum(
         &self,
         st: &mut Store,
         t: &Ty,
         d: &super::Datum,
+        module: Option<&str>,
     ) -> Result<Tm, &'static str> {
         use super::Datum;
         const OTHER: &str = "the initializer has another type";
@@ -7661,7 +7663,7 @@ impl<'p> Kernel<'p> {
             if us.iter().any(|u| matches!(u, Ty::Logical { .. })) {
                 return Err("the initializer's type has a logical part");
             }
-            us.iter().zip(xs).map(|(u, x)| self.datum(st, u, x)).collect()
+            us.iter().zip(xs).map(|(u, x)| self.datum(st, u, x, module)).collect()
         };
         match d {
             Datum::Const { c } => {
@@ -7673,7 +7675,7 @@ impl<'p> Kernel<'p> {
             }
             Datum::Fields { xs } => {
                 let fs = self.fields_of(st, &t).ok_or(OTHER)?;
-                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, None) {
+                if matches!(t, Ty::Named { .. }) && !self.destructible(&t, module) {
                     return Err("the initializer builds a sealed struct");
                 }
                 let (names, us): (Vec<_>, Vec<_>) = fs.into_iter().unzip();
@@ -7715,7 +7717,7 @@ impl<'p> Kernel<'p> {
                 }
                 let ts = xs
                     .iter()
-                    .map(|x| self.datum(st, elem, x))
+                    .map(|x| self.datum(st, elem, x, module))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(self.array(st, elem, &ts))
             }
@@ -7727,9 +7729,10 @@ impl<'p> Kernel<'p> {
                 else {
                     return Err(OTHER);
                 };
-                let x = self.datum(st, elem, x)?;
+                let x = self.datum(st, elem, x, module)?;
                 Ok(self.repeated(st, elem, &x, len))
             }
+            Datum::Within { m, x } => self.datum(st, &t, x, Some(m)),
         }
     }
 
@@ -7738,7 +7741,7 @@ impl<'p> Kernel<'p> {
     pub(super) fn static_value(&self, st: &mut Store, d: &super::StaticDecl) -> Tm {
         if !d.mutable {
             return self
-                .datum(st, &d.ty, &d.init)
+                .datum(st, &d.ty, &d.init, None)
                 .unwrap_or_else(|why| mk::unrepresented(st, why));
         }
         let value = self

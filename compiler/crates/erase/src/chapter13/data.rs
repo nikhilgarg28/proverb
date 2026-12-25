@@ -66,6 +66,7 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
         Ok(())
     };
     match (d, t) {
+        (c::Datum::Within { x, .. }, _) => datum(cx, t, x, out)?,
         (c::Datum::Const { c }, _) => out.init.push(body::constant(c)?),
         (c::Datum::Fields { xs }, Ty::Tuple { elems, .. }) => each(elems, xs, out)?,
         (c::Datum::Fields { xs }, _) => {

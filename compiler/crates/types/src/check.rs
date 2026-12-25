@@ -28,7 +28,6 @@ use crate::ty::{
     Store, Ty, Types,
 };
 pub(crate) use by::operation;
-pub(crate) use patterns::{ConstValue, associated_value, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
@@ -965,7 +964,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             ..FnResult::default()
         };
     }
-    // a logical constant's body is its initializer (`const.logical`)
+    // a constant's body is its initializer (`const.logical`)
     let written = if decl.kind() == K::ConstItem {
         decl.children()
             .skip_while(|c| c.kind() != K::Eq)
@@ -1021,6 +1020,11 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         let mut result = fcx.finish();
         result.logical = result.body.take();
         return result;
+    }
+    if decl.kind() == K::ConstItem {
+        let ty = fcx.f.ret;
+        fcx.check(body, Some(&Exp { ty, why }));
+        return fcx.finish();
     }
     if let Some(t) = exit_tail(body) {
         fcx.return_tails.push(t.index());
@@ -1375,10 +1379,9 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     let decl = cx.reader.node(item.file, item.node);
     let scope = item_scope(item, ty);
     let mut fcx = Fcx::new(cx, &scope);
-    if let Some(init) = decl
-        .children()
-        .skip_while(|c| c.kind() != K::Eq)
-        .find(|c| !c.is_token())
+    // a constant that is a function was checked as its body
+    if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
+        && let Some(init) = crate::constants::initializer(decl)
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
     }
@@ -1389,7 +1392,34 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
             item.name_span,
             "the value would never be consumed",
         ));
+    } else if decl.child(K::Mut).is_none() {
+        // the value of a `static mut` may change (`static.mut`)
+        fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
+    fcx.finish().diags
+}
+
+/// The initializer of constant `k` of the implementation `id`, checked in
+/// the scope of the implementation's parameters (`items.impl.const`).
+pub(crate) fn check_associated_constant(
+    cx: &Cx<'_>,
+    id: ImplId,
+    k: usize,
+) -> Vec<(FileId, Diagnostic)> {
+    let imp = &cx.sigs.impls[id.0 as usize];
+    let crate::items::ConstSig { name, node, ty, .. } = &imp.consts[k];
+    let decl = cx.reader.node(imp.file, *node);
+    let span = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
+    let mut scope = impl_scope(cx, id, name.clone(), *node, span, *ty);
+    scope.logic = false;
+    let mut fcx = Fcx::new(cx, &scope);
+    // one that is a function was checked as its body
+    if imp.consts[k].function.is_none()
+        && let Some(init) = crate::constants::initializer(decl)
+    {
+        fcx.check(init, Some(&Exp { ty: *ty, why: None }));
+    }
+    fcx.literal_type(*ty, "constant", span);
     fcx.finish().diags
 }
 
@@ -8048,13 +8078,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.calls.push((n.index(), fid, Vec::new()));
                         self.cx.sigs.fns[fid.0 as usize].ret
                     }
-                    ItemKind::Const | ItemKind::Static => self
-                        .cx
-                        .sigs
-                        .values
-                        .get(&id)
-                        .copied()
-                        .unwrap_or_else(|| self.unknown()),
+                    ItemKind::Const | ItemKind::Static => {
+                        if item.kind == ItemKind::Const
+                            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+                        {
+                            self.calls.push((n.index(), fid, Vec::new()));
+                        }
+                        let ty = self.cx.sigs.values.get(&id).copied();
+                        ty.unwrap_or_else(|| self.unknown())
+                    }
                     // a function's address (`gen.any.fn-address`): its
                     // type arguments mention no type a destructure introduced
                     ItemKind::Fn => {
@@ -8137,18 +8169,113 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
                 {
                     self.mk(Kind::Nat)
-                } else if let Some((imp, k)) =
-                    crate::items::path_const(&self.cx.reader, self.cx.sigs, self.file, n)
-                {
-                    // a constant is of the type it is declared with
-                    self.cx.sigs.impls[imp.0 as usize].consts[k].2
                 } else {
-                    self.unknown()
+                    self.associated_constant(n, last)
                 }
             }
             Some(Def::Unresolved) | Some(Def::Module(_)) => self.error_ty(),
             None => self.unknown(),
         }
+    }
+
+    /// The type of a constant or of a static that is not `static mut` is
+    /// `Literal` (`const.item`, `static.class`, P0262).
+    fn literal_type(&mut self, ty: Ty, what: &str, name: Span) {
+        if crate::literal(&mut self.tys, self.cx.sigs, ty) != Some(false) {
+            return;
+        }
+        let shown = self.show(ty);
+        let mut d = Diagnostic::new(
+            codes::NOT_LITERAL,
+            format!("the type of a {what} must be `Literal`, and `{shown}` is not"),
+            name,
+            format!("this {what} is of type `{shown}`"),
+        );
+        if let Kind::Adt(id, _) = self.kind(ty)
+            && let Some(adt) = self.cx.sigs.adts.get(&id)
+            && !adt.literal
+        {
+            d = d.help(format!(
+                "write `#[derive(Literal)]` on the declaration of `{}`, if each of its parts can be written out",
+                adt.name
+            ));
+        }
+        self.report(d);
+    }
+
+    /// The type of `Type::NAME`: the type the constant is declared with, in
+    /// the implementation for the type's arguments here.
+    fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
+        let sigs = self.cx.sigs;
+        let named =
+            crate::items::path_consts(&self.cx.reader, sigs, self.file, path, self.f.owner);
+        let names = segments(path);
+        let written = match names.as_slice() {
+            [.., qualifier, _] => match self.cx.reader.def(self.file, qualifier.index()) {
+                Some(Def::SelfType) => self.f.self_ty,
+                Some(Def::Item(id)) if !named.is_empty() => self.qualifier_type(path, id),
+                _ => None,
+            },
+            _ => None,
+        };
+        // the implementations for the arguments written; the coherence of
+        // inherent members leaves one
+        let fits: Vec<(ImplId, usize)> = match written {
+            Some(actual) if named.len() > 1 => named
+                .iter()
+                .copied()
+                .filter(|(imp, _)| self.may_be_of(*imp, actual))
+                .collect(),
+            _ => named.clone(),
+        };
+        let [(imp, k)] = fits.as_slice() else {
+            if !named.is_empty() && fits.is_empty() {
+                return self.no_constant(path, last);
+            }
+            return self.unknown();
+        };
+        let owner = &sigs.impls[imp.0 as usize];
+        let constant = &owner.consts[*k];
+        let decl = self.cx.reader.node(owner.file, constant.node);
+        let vis = self.cx.reader.unrecorded().world.visibility_of(owner.file, decl);
+        if !self.visible(vis, owner.file) {
+            self.report(Diagnostic::new(
+                codes::MEMBER_NOT_VISIBLE,
+                format!("the constant `{}` is not visible here", constant.name),
+                last.span(),
+                "used outside its visibility",
+            ));
+        }
+        match constant.function {
+            Some(fid) => {
+                if let Some(actual) = written
+                    && !self.may_be_of(*imp, actual)
+                {
+                    return self.no_constant(path, last);
+                }
+                self.call_selected_on(path, fid, None, last, &[], None, written)
+            }
+            None => constant.ty,
+        }
+    }
+
+    fn no_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
+        let name = last.text(self.text);
+        self.report(Diagnostic::new(
+            codes::NO_MEMBER,
+            format!("the constant `{name}` is declared for other arguments of this type"),
+            path.span(),
+            "not declared for these arguments",
+        ));
+        self.error_ty()
+    }
+
+    /// Whether the implementation `imp` may be the one of a type `actual`:
+    /// whether the two types agree for some arguments.
+    fn may_be_of(&mut self, imp: ImplId, actual: Ty) -> bool {
+        let actual = self.zonk(actual);
+        let own = self.cx.sigs.impls[imp.0 as usize].self_ty;
+        crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, own, actual)
     }
 
     fn not_a_value(&mut self, at: Node<'r>, message: String) {

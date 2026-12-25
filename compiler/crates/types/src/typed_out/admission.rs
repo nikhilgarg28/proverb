@@ -2,7 +2,8 @@
 //! signature. Check these before export, while the declaration sites,
 //! selected callees and source spans are still available.
 use super::*;
-use proverb_syntax::{Code, Diagnostic};
+use crate::constants::NoValue;
+use proverb_syntax::{Code, Diagnostic, Span};
 
 pub fn declaration_errors(
     resolved: &Resolved,
@@ -139,28 +140,67 @@ pub fn declaration_errors(
                 .is_some_and(|f| checked.sigs.fns[f.0 as usize].logic)
         })
         .peekable();
-    if values.peek().is_some() {
-        let foreign = crate::foreign::Values::new(&checked.sigs);
-        let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
-        for (&id, _) in values {
-            let item = world.item(id);
-            let diagnostics = crate::check::check_initializer(&cx, id);
+    let sigs = &checked.sigs;
+    let mut associated = sigs
+        .impls
+        .iter()
+        .enumerate()
+        .filter(|(_, imp)| !world.beside_std(imp.file))
+        .flat_map(|(i, imp)| (0..imp.consts.len()).map(move |k| (crate::ImplId(i as u32), k)))
+        .peekable();
+    if values.peek().is_some() || associated.peek().is_some() {
+        let foreign = crate::foreign::Values::new(sigs);
+        let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
+        let mut settle = |file, name, diagnostics: Vec<(FileId, Diagnostic)>, value| {
             if diagnostics.iter().all(|(_, d)| d.is_warning())
-                && crate::check::literal_initializer(&cx.reader, id).is_none()
+                && let Err(why) = value
             {
-                errors.push((
-                    item.file,
-                    Diagnostic::new(
-                        Code(300),
-                        "the compiler cannot yet emit this initializer",
-                        item.name_span,
-                        "only constants and statics initialized by literals or literal constants are supported",
-                    ),
-                ));
+                errors.push(no_value(file, name, why));
             }
             errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
+        };
+        for (&id, _) in values {
+            let item = world.item(id);
+            let value = crate::constants::item_value(&cx.reader, sigs, id);
+            let found = crate::check::check_initializer(&cx, id);
+            settle(item.file, item.name_span, found, value.map(drop));
+        }
+        for (id, k) in associated {
+            let imp = &sigs.impls[id.0 as usize];
+            let decl = cx.reader.node(imp.file, imp.consts[k].node);
+            let name = decl
+                .child(proverb_syntax::Kind::Ident)
+                .map_or(decl.span(), |n| n.span());
+            let value = crate::constants::associated_value(&cx.reader, sigs, id, k);
+            let found = crate::check::check_associated_constant(&cx, id, k);
+            settle(imp.file, name, found, value.map(drop));
         }
     }
     errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
     errors
+}
+
+/// Why the constant or static named at `name` has no value.
+fn no_value(file: FileId, name: Span, why: NoValue) -> (FileId, Diagnostic) {
+    match why {
+        NoValue::NotConstant(file, at, what) => (
+            file,
+            Diagnostic::new(
+                crate::codes::NOT_CONSTANT,
+                format!("{what} is not a constant expression"),
+                at,
+                "this has a value only while the program runs",
+            )
+            .note("a constant or a static starts from literals, other constants, and tuples, arrays, structs and enums of them"),
+        ),
+        NoValue::Unsupported => (
+            file,
+            Diagnostic::new(
+                Code(300),
+                "the compiler cannot yet emit this initializer",
+                name,
+                "only literals, other constants, and tuples, arrays, structs and enums of them are supported",
+            ),
+        ),
+    }
 }

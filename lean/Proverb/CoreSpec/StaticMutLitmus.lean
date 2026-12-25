@@ -234,6 +234,9 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "data of a sealed struct" (ret 0) "core.check.static"
     (structs := [staticMutDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
     (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
+  (case_ "data of a sealed struct that another module writes" (ret 0) "core.check.static"
+    (structs := [staticMutDecl, turnDecl, heldDecl, { limitsDecl with «sealed» := some "std" }])
+    (statics := [shared_ "LIMITS" limits (.within "stdlib" tenToTwenty)]), none),
   (case_ "data with a logical part" (ret 0) "core.check.static"
     (structs := [staticMutDecl, turnDecl, heldDecl,
       { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat))] }])

@@ -1765,6 +1765,7 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
     return .variant i (← each (vs[i]!).2 xs)
   | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
   | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
+  | .within _ x, _ => datumInit T x
   | _, _ => throw (unsupported "an array of a type that is not one")
 
 /-- A pointer `off` bytes past the address in local `l`, of type `*rt`. -/

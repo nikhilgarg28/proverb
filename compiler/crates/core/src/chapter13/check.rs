@@ -8390,7 +8390,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         if !k.discard(st, 64, &ty) {
             return Err(refuse("its value would never be consumed"));
         }
-        k.datum(st, &ty, &d.init).map_err(refuse)?;
+        k.datum(st, &ty, &d.init, None).map_err(refuse)?;
     }
     Ok(())
 }

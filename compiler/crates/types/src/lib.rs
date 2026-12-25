@@ -11,6 +11,7 @@ mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod constants;
 mod count;
 mod defaults;
 mod exposure;
@@ -1551,6 +1552,97 @@ pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> 
     }
 }
 
+/// Whether the values of a type can be written out in full
+/// (`types.class.literal`). `None`: not known here, as for a type
+/// parameter.
+pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool> {
+    let all = |store: &mut _, ts: Vec<Ty>| {
+        ts.into_iter()
+            .map(|t| literal(store, sigs, t))
+            .try_fold(true, |all, c| c.map(|c| all && c))
+    };
+    match store.kind(t) {
+        Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Tuple(l) => {
+            let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
+            all(store, parts)
+        }
+        Kind::Array(e, _) => literal(store, sigs, e),
+        Kind::Adt(id, args) => {
+            let adt = sigs.adts.get(&id)?;
+            if !adt.literal {
+                return Some(false);
+            }
+            let args: Vec<Ty> = (0..store.len(args)).map(|k| store.at(args, k)).collect();
+            let fields = adt.fields.iter().map(|f| f.ty);
+            let parts = fields
+                .chain(adt.variants.iter().flat_map(|v| v.payload.iter().copied()))
+                .map(|t| store.subst(t, &args))
+                .collect();
+            all(store, parts)
+        }
+        Kind::Param(_) | Kind::Associated(..) => None,
+        Kind::Unknown | Kind::Error | Kind::Var(_) => None,
+        _ => Some(false),
+    }
+}
+
+/// What `#[derive(Literal)]` requires of a declaration
+/// (`types.class.literal`, P0260).
+fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    if !adt.literal {
+        return out;
+    }
+    let mut refuse = |message: String, span: Span, label: String| {
+        out.push((
+            adt.file,
+            Diagnostic::new(codes::LITERAL_FIELD, message, span, label)
+                .also(adt.class_span, "declared `Literal` here")
+                .note("the values of a `Literal` type are written out when the program is compiled"),
+        ));
+    };
+    let whole = if adt.logical {
+        Some("is a logical type, which has no value in the compiled program")
+    } else if adt.not_discard {
+        Some("is also declared `!Discard`")
+    } else if sigs.drop_impl(adt.item).is_some() {
+        Some("also implements `Drop`, which would never run for a constant")
+    } else {
+        None
+    };
+    if let Some(why) = whole {
+        refuse(
+            format!("`{}` is declared `Literal`, and {why}", adt.name),
+            adt.class_span,
+            "this type has no constants".into(),
+        );
+        return out;
+    }
+    let fields = adt
+        .fields
+        .iter()
+        .map(|f| ("field", &f.name, f.span, f.ty, f.logical));
+    let payloads = adt.variants.iter().flat_map(|v| {
+        let part = move |t: &Ty| ("variant", &v.name, v.span, *t, false);
+        v.payload.iter().map(part)
+    });
+    for (what, name, span, ty, logical) in fields.chain(payloads) {
+        if logical || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
+            let shown = show(reader, sigs, &adt.generics, ty);
+            refuse(
+                format!(
+                    "`{}` is declared `Literal`, and its {what} `{name}` is `{shown}`, which is not",
+                    adt.name
+                ),
+                span,
+                format!("this {what} cannot be written out"),
+            );
+        }
+    }
+    out
+}
+
 /// Whether a type has no runtime representation (`types.class.phantom`):
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
 /// such types, a logical declaration or one that derives `Phantom`.
@@ -1734,6 +1826,7 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     adts.sort_by_key(|a| a.item.0);
     for adt in adts {
         out.extend(phantom_parts(reader, sigs, adt));
+        out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
         // discard the temporary. Even proof fields would need evidence.
         if adt.ambient

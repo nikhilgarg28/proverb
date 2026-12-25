@@ -177,6 +177,7 @@ partial def datum : Datum → String
   | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
+  | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
 partial def place : Place KTm KTy → String

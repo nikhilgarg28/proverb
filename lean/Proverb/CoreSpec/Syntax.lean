@@ -172,6 +172,9 @@ inductive Datum where
   | array (xs : List Datum)
   /-- An array of one value at every index. -/
   | repeated (x : Datum)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : Datum)
   deriving Repr, Inhabited
 
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
