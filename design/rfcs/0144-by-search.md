@@ -51,6 +51,10 @@ parameter or a local named `search` comes first, as with every prelude name.
 | `logic.prove.strategy` | `litmus-packages/proof-strategies/by-search.accept.json`, `litmus-packages/proof-strategies/by-search-opens-nothing.reject.json` |
 | `logic.strategy.steps` | `litmus-packages/proof-strategies/by-search-in-an-operation.accept.json`, `litmus-packages/proof-strategies/by-search-opens-nothing.reject.json` |
 | `mod.prelude` | `litmus-packages/proof-strategies/search-of-ones-own.accept.json` |
+| `logic.strategy.erase` | `litmus-packages/proof-strategies/proof-is-used-like-any-other.accept.json`, `litmus-packages/proof-strategies/strategy-as-a-proof.reject.json` |
+
+The text of `logic.strategy.erase` does not change. It is listed because the
+prelude's amended row stands in the section after it.
 
 ## Interactions
 
