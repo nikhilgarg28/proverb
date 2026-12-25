@@ -433,6 +433,22 @@ structure FnSig where
   equalities : Array Equality := #[]
   deriving Inhabited
 
+/-- A constant declared in an implementation of a type (`const.assoc`). -/
+structure InherentConst where
+  /-- the type's name, resolved -/
+  base : RDef
+  name : String
+  /-- the type the implementation is for -/
+  head : Ty
+  ty : Ty
+  generics : Array Generic
+  file : Nat
+  node : Nat
+  vis : Nat
+  /-- how many functions were collected by the end of its implementation -/
+  after : Nat
+  deriving Inhabited
+
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
@@ -483,8 +499,8 @@ structure World where
   intIfaceMethods : Std.HashMap String (Array Nat) := {}
   /-- constants and statics -/
   values : Std.HashMap String Ty
-  /-- Inherent constants of closed implementations, by resolved receiver. -/
-  inherentConsts : Array (RDef × String × Ty) := #[]
+  /-- the constants of implementations of types, in order -/
+  inherentConsts : Array InherentConst := #[]
   /-- declarations by key, for what is neither of these -/
   kinds : Std.HashMap String String
   deriving Inhabited
@@ -2125,14 +2141,17 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             if let some last := (segments f i).1.back? then
               w := { w with ifaces := w.ifaces.insert k ((w.ifaces[k]?.getD #[]).push (f.text last)) }
         let some l := f.child n "ItemList" | continue
+        let mut constants : Array InherentConst := #[]
         for m in f.nodes l do
-          if f.kind m == "ConstItem" && !iface && gens.isEmpty then
+          if f.kind m == "ConstItem" && !iface then
             let some head := selfNode | continue
             let some tok := (segments f head).1.back? | continue
             let some base := tf.names[tok]? | continue
             let some name := f.child m "Ident" | continue
             let some ty := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
-            w := {w with inherentConsts := w.inherentConsts.push (base,f.text name,readTy w sc ty)}
+            constants := constants.push {
+              base, name := f.text name, head := selfTy, ty := readTy w { sc with selfTy := some selfTy } ty,
+              generics := gens, file := fi, node := m, vis := visibility f m, after := 0 }
           if f.kind m != "FnItem" then continue
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
@@ -2174,6 +2193,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               w := { w with intIfaceMethods := w.intIfaceMethods.insert name ((w.intIfaceMethods[name]?.getD #[]).push id) }
             else
               w := { w with intMethods := w.intMethods.insert name ((w.intMethods[name]?.getD #[]).push id) }
+        w := { w with inherentConsts :=
+          w.inherentConsts ++ constants.map ({ · with after := w.fns.size }) }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue
         for m in f.nodes l do

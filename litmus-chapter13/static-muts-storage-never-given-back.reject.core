@@ -23,6 +23,10 @@ struct Turn<; k> {  }
 #[linear]
 struct Held<; k> {  }
 
+#[plain]
+#[copy]
+struct Limits { low: u8, high: u8 }
+
 enum Opt { None, Some(bool) }
 
 #[plain]
@@ -104,6 +108,10 @@ fn acquire<T>(self: &StaticMut<T>) -> (result: val Maybe<(Ptr<T>, Held<; self.ke
 
 fn same<; x: Nat, y: Nat>(; same: Eq.{1} Nat x y) -> (result: val ());
 
+fn known(x: u8; is: Eq.{1} (PSigma.{1, 0} Nat u8.fits) x @0ee91c26) -> (result: val u8) {
+    return (copy x)
+}
+
 #[intrinsic(load)]
 fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);
 
@@ -127,3 +135,8 @@ fn main() -> (result: val u8) {
         }
     }
 }
+
+@9b1b4ca2 := fun _: Nat.le 20 (Nat.add 20 #0) => Nat.le.step 20 (Nat.add 20 #1) #0
+@c7663101 := fun _: Nat => @9b1b4ca2
+@d6314aca := Nat.rec.{0} (fun _: Nat => Nat.le 20 (Nat.add 20 #0)) (Nat.le.refl 20) @c7663101 235
+@0ee91c26 := PSigma.mk.{1, 0} Nat u8.fits 20 @d6314aca

@@ -3024,8 +3024,13 @@ def slotOf (P : Program) (S : Ty) : Option Ty := do
 static's key, a logical number, its storage, a `Slot<T>`, and the mark that
 says whether the storage is held, a `Slot<bool>`. -/
 def staticMutOf (P : Program) (S : Ty) : Option Ty := do
-  let [(_, .logical (.ty key)), (_, storage), (_, mark)] ← fieldsOf P S | none
-  guard (key == c "Nat" && slotOf P mark == some .bool)
+  -- the declaration tells most structs apart, before the fields are read at
+  -- the type's arguments
+  let .named n .. := S | none
+  let [(_, .logical (.ty key)), _, _] := (← P.structs.find? (·.name == n)).fields | none
+  guard (key == c "Nat")
+  let [_, (_, storage), (_, mark)] ← fieldsOf P S | none
+  guard (slotOf P mark == some .bool)
   slotOf P storage
 
 /-- The value of a `static mut`: its key, a storage and a mark of which the
