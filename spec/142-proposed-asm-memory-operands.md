@@ -1,8 +1,8 @@
 # 142. Proposed: memory operands of asm code in the core (RFC 0142)
 
-**Every rule in this chapter is proposed by
-[RFC 0142](../design/rfcs/0142-memory-operands-of-asm-code-in-the-core.md). None is accepted or on
-main.** [Chapter 121](121-proposed-asm-code.md) says what an operand in memory means in source, and
+**Every rule in this chapter is from
+[RFC 0142](../design/rfcs/0142-memory-operands-of-asm-code-in-the-core.md), which the owner accepted on
+2026-12-25. It is not implemented on main yet.** [Chapter 121](121-proposed-asm-code.md) says what an operand in memory means in source, and
 [chapter 140](140-proposed-asm-core.md) how the core writes asm code. This chapter adds the operands
 that are places in the function's own frame: a variable, stack data, a parameter by value, and the
 parts of these.

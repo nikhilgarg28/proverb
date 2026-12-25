@@ -1,7 +1,8 @@
 # Memory operands of asm code in the core
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0142 on a decision card, 2026-12-25
 - **Blocks:** the build of `asm.operand`, `asm.operand.memory` and `asm.mem.right`
 - **Rules:** `core.asm.mem`, `core.asm.mem.code`, `core.asm.mem.exact`, `asm.operand`, `asm.operand.memory`, `asm.mem.right`
 
@@ -36,3 +37,4 @@ What it leaves for later, in this order:
   C build of an example that one refuses, which is corrected, and valid blocks that the compiler
   refused: in a branch or a loop, with a variable that one way into a label writes, and with a part of
   a variable of a generic type in a development build. Those are fixed in the build.
+- 2026-12-25: the owner accepted the RFC on a decision card.
