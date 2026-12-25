@@ -591,13 +591,6 @@ pub fn is_closure_generic(name: &str) -> bool {
     name.starts_with("$Closure")
 }
 
-/// Whether an argument is the places that a closure parameter was called
-/// with, passed on by the function that has the parameter.
-pub fn is_closure_places(argument: &str) -> bool {
-    let place = argument.trim_start_matches('&').trim_start();
-    place.starts_with("$Shared")
-}
-
 /// Lower a closure parameter to a callable interface shared by declarations,
 /// overrides and forwarding functions. The anonymous binder is a token that
 /// cannot be spelled by source programs. Its origin survives token splicing.

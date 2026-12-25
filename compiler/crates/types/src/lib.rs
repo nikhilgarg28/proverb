@@ -2323,29 +2323,35 @@ pub fn implied_places(
     sigs: &Sigs,
     f: &FnSig,
     args: &[proverb_syntax::Node<'_>],
-    text: &str,
+    text: &proverb_syntax::SourceText,
 ) -> Vec<usize> {
-    use proverb_syntax::{Kind as K, expansion::is_closure_places};
     let mut implied = Vec::new();
-    if args.len() >= f.params.len() {
-        return implied;
-    }
     let mut position = 0;
-    for (i, arg) in args.iter().enumerate() {
+    for (i, &arg) in args.iter().enumerate() {
         let closure = takes_closure(sigs, f, position);
         position += 1;
-        let next = args.get(i + 1);
-        let alone = match arg.kind() {
-            K::ClosureExpr => true,
-            K::PathExpr => !next.is_some_and(|n| is_closure_places(n.text(text))),
-            _ => false,
-        };
-        if closure && alone {
+        if closure
+            && !args
+                .get(i + 1)
+                .is_some_and(|&next| is_added(text, arg, next))
+        {
             implied.extend([position, position + 1]);
             position += 2;
         }
     }
     implied
+}
+
+/// Whether expansion has added an argument, such as the places that a
+/// closure borrows. It has no place of its own in the program: it stands
+/// inside the argument before it.
+pub(crate) fn is_added(
+    text: &proverb_syntax::SourceText,
+    before: proverb_syntax::Node<'_>,
+    arg: proverb_syntax::Node<'_>,
+) -> bool {
+    text.map()
+        .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
 }
 
 /// What a callback passed at `position` of `f` is called with by `method`,

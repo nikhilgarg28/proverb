@@ -365,7 +365,7 @@ struct Loans {
 }
 
 /// The integer literal that a captured binding holds, with its type. The
-/// closure takes it instead of a loan, and knows its value. Nothing else may
+/// closure takes it from here, and so knows its value. Nothing else may
 /// use a binding that can change.
 fn literal(
     round: Round<'_>,
@@ -659,13 +659,14 @@ fn callback(
         if borrowed && borrows {
             let local = enclosing.locals.get(&entry.declaration)?;
             let token = tree.node(entry.token);
-            let name = capture_name(token, src, &prefix);
+            let mut name = capture_name(token, src, &prefix);
             let exclusive = entry.mode == captures::Mode::Exclusive;
             if !exclusive
                 && let Some(value) = literal(round, owner, enclosing, closure, entry.declaration)
             {
                 bindings.splice(&quote!("let" [name] ":" [value] ";"));
-                continue;
+                let at = token.index() - closure.index();
+                name = Tokens::ident(format!("_{prefix}Literal{at}"));
             }
             let ty = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
             let place = Tokens::capture(token, src);

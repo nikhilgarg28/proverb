@@ -639,6 +639,10 @@ struct Fcx<'c, 'r> {
     /// the explicit parameters of calls that take their defaults if the
     /// body's inference leaves them unfixed (`gen.param.default.call`)
     call_defaults: Vec<CallDefault>,
+    /// the places that closures borrow, for which a call could not tell the
+    /// type yet: the argument, its type and what the closure's interface
+    /// says it is
+    closure_places: Vec<(Node<'r>, Ty, Ty)>,
     /// what an expression's type took from a default, said by a
     /// diagnostic about it
     default_notes: FastMap<u32, String>,
@@ -1106,6 +1110,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             normalizations: FastMap::default(),
             filled: f.filled.clone(),
             call_defaults: Vec::new(),
+            closure_places: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
             hypotheses: Vec::new(),
@@ -2187,22 +2192,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// How many of a call's arguments expansion has added, such as the
-    /// places that a closure borrows. They have no place of their own in the
-    /// program: each stands where the argument before it does, or the `(`.
+    /// How many of a call's arguments expansion has added. One that stands
+    /// first in its list is shown where the `(` is, or before that.
     fn added_arguments(&self, call: Node<'r>, args: &[Node<'r>]) -> usize {
-        let map = self.cx.reader.text(self.file).map();
-        let Some((map, list)) = map.zip(call.child(K::Args)) else {
-            return 0;
-        };
-        let mut last = map.shown(list.span()).start;
-        let mut added = 0;
-        for arg in args {
-            let at = map.shown(arg.span()).start;
-            added += usize::from(at <= last);
-            last = last.max(at);
-        }
-        added
+        let list = self.text.map().zip(call.child(K::Args));
+        let first = list.zip(args.first()).is_some_and(|((map, list), arg)| {
+            map.shown(arg.span()).start <= map.shown(list.span()).start
+        });
+        let pairs = args.windows(2);
+        let later = pairs.filter(|p| crate::is_added(self.text, p[0], p[1]));
+        usize::from(first) + later.count()
     }
 
     fn show_zonked(&self, t: Ty) -> String {
@@ -3913,6 +3912,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn finish(mut self) -> FnResult {
+        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
+            let expected = Exp {
+                ty: expected,
+                why: None,
+            };
+            self.expect(argument, ty, Some(&expected));
+        }
         self.take_call_defaults(None);
         // a number of logical code that nothing fixed is a `Nat`, or an
         // `Int` if it is negative
@@ -9796,19 +9802,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // The interface of a closure fixes the types of the places it
         // borrows, and any other argument can be a part of that interface.
         let mut arguments = args.iter().zip(&params).enumerate().collect::<Vec<_>>();
-        if implied.is_empty() {
-            let closures = (0..f.params.len()).filter(|&i| takes_closure(self.cx.sigs, f, i));
-            let places = closures.flat_map(|i| [first + i + 1, first + i + 2]);
-            let places = places.collect::<Vec<_>>();
-            if !places.is_empty() {
-                arguments.sort_by_key(|(pos, _)| places.contains(pos));
-            }
+        let written = (0..f.params.len()).filter(|i| !implied.contains(i));
+        let places = written.enumerate().filter(|&(_, i)| {
+            let closure = |back| {
+                i.checked_sub(back)
+                    .is_some_and(|i| takes_closure(sigs, f, i))
+            };
+            closure(1) || closure(2)
+        });
+        let places: Vec<usize> = places.map(|(i, _)| first + i).collect();
+        if !places.is_empty() {
+            arguments.sort_by_key(|(pos, _)| places.contains(pos));
         }
         for (pos, (&argument, &(name, mode, formal, span, file))) in arguments {
             let slot = self.array_length_slot(f, formal, &targs);
             let mut ty = self.tys.subst(formal, &targs);
             if pos >= first {
                 ty = self.tys.subst_values(ty, &values);
+            }
+            // A type that only what follows the call fixes can stand in the
+            // way of that interface.
+            let known = self.resolved_type(ty);
+            if places.contains(&pos) && matches!(self.tys.kind(known), Kind::Associated(..)) {
+                let expected = std::mem::replace(&mut ty, self.fresh(VarKind::Any));
+                self.closure_places.push((argument, ty, expected));
             }
             if slot.is_some()
                 && let Kind::Array(elem, _) = self.tys.kind(ty)
