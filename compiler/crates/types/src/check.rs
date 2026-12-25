@@ -5383,12 +5383,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
-        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
-        // (`logic.prop.match.proof`)
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest; without
+        // witnesses it only names proofs (`logic.prop.match.let`)
         if n.children().any(|c| {
             c.kind() == K::LetStmt
                 && c.children()
-                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+                    .any(|p| is_pattern(p.kind()) && self.takes_witness(p))
         }) {
             let tail = n.children().filter(|c| !c.is_token()).last();
             self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
