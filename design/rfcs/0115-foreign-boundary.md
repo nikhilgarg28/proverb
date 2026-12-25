@@ -833,7 +833,7 @@ words: `mod.use.c`, `mod.use.reserved`, `text.lit.bare`, `syntax.lex.names`, `sy
 `fn.pointer.from`, `fn.pointer.extern`, `gen.any.construct`, `core.any.construct`,
 `elab.capture.environment`, `core.check.generic`,
 `core.check.fn-address`, `erase.phantom`, `fn.entry.roots`, `test.permissions`,
-`mach.model`, `static.mut.globals`, `pkg.native.providers` and `core.check.foreign`. They keep their text until the owner decides.
+`mach.model`, `env.birth`, `static.mut.globals`, `pkg.native.providers` and `core.check.foreign`. They keep their text until the owner decides.
 
 ## Decided examples this changes
 
