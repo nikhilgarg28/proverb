@@ -2055,6 +2055,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if tf.src.kind n == "StructItem" &&
               (tf.src.child n "Ident").map tf.src.text == some (spec.src.text tok) then
             w := {w with structSpecs := w.structSpecs.insert (fi,n) (si,d)}
+            -- names mean the struct in the implementation, the mark is here
+            if let some item := spec.src.langAttr d then
+              w := {w with lang := w.lang.insert item (keyOf tf n)}
   -- the structs, enums and unions, with placeholders so that types refer
   -- to one another
   for fi in [0:files.size] do
