@@ -1,0 +1,44 @@
+// A struct or enum over a number, `const N: usize`: which numbers a type
+// can be given, and what the head of an implementation can say.
+
+struct Buf<const N: usize> { b: [u8; N] }
+struct Pair<const N: usize, const M: usize> { a: Buf<N>, b: Buf<M> }
+struct Named<T, const N: usize = 4> { x: T, b: [u8; N] }
+
+const SIZE: usize = 1 << 4;
+
+trait Name { fn name(&self) -> usize; }
+
+// every number at once
+impl<const N: usize> Buf<N> { fn cap(&self) -> usize { N } }
+impl<const N: usize> Name for Buf<N> { fn name(&self) -> usize { N } }
+impl<const A: usize, const B: usize> Pair<A, B> { fn swap(&self) -> usize { A } }
+impl<T, const N: usize> Name for Named<T, N> { fn name(&self) -> usize { N } }
+
+fn same(a: Buf<16>) -> Buf<SIZE> { a }
+fn also(a: Buf<{SIZE * 2 - 16}>) -> Buf<{0x10}> { a }
+fn default(a: Named<bool>) -> Named<bool, 4> { a }
+fn passed<const K: usize>(a: Buf<K>) -> Buf<{K}> { a }
+
+// two numbers, two types
+fn other(a: Buf<5>) -> Buf<4> { a }
+fn unknown<const K: usize, const L: usize>(a: Buf<K>) -> Buf<L> { a }
+fn length<const K: usize>() -> [u8; K] { [0; 5] }
+
+// no type is computed from a const parameter
+fn grown<const K: usize>(a: Buf<K>) -> Buf<{K + 1}> { a }
+struct Twice<const N: usize> { b: [u8; N * 2] }
+
+// what is no `usize`
+fn truth(_a: Buf<{true}>) {}
+fn below(_a: Buf<{3 - 4}>) {}
+fn by_zero(_a: Buf<{SIZE / 0}>) {}
+fn too_far(_a: Buf<{1 << 64}>) {}
+fn none(_a: Buf) {}
+fn two(_a: Buf<1, 2>) {}
+
+// an implementation is for every number
+impl Buf<4> { fn four(&self) {} }
+impl Name for Pair<4, 5> { fn name(&self) -> usize { 0 } }
+impl<const N: usize> Name for Named<Buf<N>, N> { fn name(&self) -> usize { N } }
+impl<const N: usize> Pair<N, N> { fn both(&self) {} }
