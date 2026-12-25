@@ -136,7 +136,7 @@ their own ledger (`mem.alloc.ledger`).
 ### Memory of the program's own (`mem.block`)
 
 C is not the only source of a block. A value is memory too, and an arena may
-want one as its first page: in the current frame, or in a static.
+want one as its first page.
 
 **A value.** `MemBlock` is uninitialized storage that lies in the value
 itself: in the function's frame for a local, on the heap for a field of a
@@ -189,23 +189,10 @@ A frame larger than a page must touch each of its pages in order
 (`mem.block`), so that it reaches the guard page and does not
 pass over it.
 
-**A static.** A static page is the same type in a `static mut`, with no type
-of its own:
-
-```
-static mut POOL: MemBlock<{1 << 20}, 4096> = MemBlock::new();
-```
-
-`acquire` and `release` are then those of every `static mut`. A `using` block
-over the acquired value lends its bytes as above. A page that is kept for
-the whole run cannot be lent by a block, so its owner exchanges the
-permission for the value for a `Fresh` over its bytes, and back before it
-releases the static.
-
-This RFC does not state those operations. RFC 0128 does, with the permission
-that `acquire` gives for a `static mut` of any type. Until it is accepted and
-built, an arena's first page is a mem block, memory from C or a block of
-another allocator.
+**A static.** This RFC says nothing about static memory, except that a
+static's bytes get no type of their own. RFC 0128 states `static mut` and how
+an arena starts on a static page. Until it is accepted and built, an arena's
+first page is a mem block, memory from C or a block of another allocator.
 
 ### Adoption (`corp.adopt`)
 
