@@ -86,10 +86,28 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
 }
 
-/// LLVM's text for `source` in a build of the given kind, with `kernel` kept
-/// as an export, whose arguments LLVM knows nothing about.
+/// [`llvm_text`] of `kernel` alone.
 fn llvm_kernel(source: &str, optimize: bool) -> String {
-    let mut ir = erase(source);
+    llvm_text(source, &["kernel"], optimize)
+}
+
+/// LLVM's text for the named functions of `source` and what they call, in a
+/// build of the given kind. `kernel` must be one of them, and is kept as an
+/// export, whose arguments LLVM knows nothing about. A development build
+/// keeps every function it is given, so the standard library's would
+/// otherwise be in the text too.
+fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
+    let target = Target::host();
+    let mut ir = checked::with_program(source, target, |checked, main| {
+        let module = main.strip_suffix("main").unwrap();
+        let roots: Vec<String> = roots.iter().map(|f| format!("{module}{f}")).collect();
+        let roots = checked.roots(roots.iter().map(String::as_str)).unwrap();
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&roots, 1)
+            .unwrap()
+    })
+    .unwrap();
     let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
     kernel.unwrap().linkage = Linkage::Export("kernel".into());
     let native = proverb_backend_llvm::NativeOptions {
@@ -102,7 +120,8 @@ fn llvm_kernel(source: &str, optimize: bool) -> String {
 }
 
 /// The backend tells LLVM that a borrowed place is exclusive for the call.
-/// Core is what makes it so: no other argument may overlap the place.
+/// Core is what makes it so: no other argument may overlap the place. A copy of
+/// that place is no overlap, because the callee gets a pointer to the copy.
 #[test]
 fn llvm_borrows_are_exclusive_as_core_checks() {
     let source = |call: &str| {
@@ -135,12 +154,24 @@ pub fn main() -> u32 {{ kernel(7) }}"
         "{set}"
     );
 
-    for call in ["set(q, &p, &mut q)", "set(p, &q, &mut q)"] {
-        let target = Target::host();
-        let rejected = checked::with_program(&source(call), target, |_, _| ());
-        let error = format!("{:?}", rejected.unwrap_err());
-        assert!(error.contains("two places overlap"), "{call}: {error}");
-    }
+    let text = llvm_kernel(&source("set(q, &p, &mut q)"), false);
+    let call = text
+        .lines()
+        .find(|l| l.contains(" = call i32 @") && l.contains("(ptr %") && l.contains("readonly"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let passed: Vec<&str> = call
+        .split(['(', ')', ',', ' '])
+        .filter(|word| word.starts_with('%'))
+        .skip(1)
+        .collect();
+    let [old, from, to] = passed[..] else {
+        panic!("{call}")
+    };
+    assert!(old != to && from != to, "{call}");
+
+    let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
+    let error = format!("{:?}", rejected.unwrap_err());
+    assert!(error.contains("two places overlap"), "{error}");
 }
 
 /// A borrowed slice can be read in full, so a search may load elements after
@@ -267,12 +298,13 @@ fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
         ("i32", "@(0 <= n && n <= 4096)", None),
     ] {
         // `limited` is never called, so no value has to meet its `needs`.
-        let text = llvm_kernel(
+        let text = llvm_text(
             &format!(
                 "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
 pub fn kernel(n: u32) -> u32 {{ n }}
 pub fn main() -> u32 {{ kernel(7) }}"
             ),
+            &["kernel", "limited"],
             false,
         );
         let found: Vec<&str> = text

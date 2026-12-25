@@ -25,6 +25,8 @@ pub enum Param {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Term {
+    /// the length of an array type
+    Length(u64),
     Var(Param),
     /// A lending scope's key, of an opaque logical type.
     Scope(u32, ItemId),
@@ -58,7 +60,7 @@ pub enum Ty {
     /// a primitive type: a kind that holds no other type
     Atom(Kind),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, u64),
+    Array(Box<Ty>, Term),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),
@@ -71,7 +73,7 @@ pub enum Head {
     Data(Data, usize),
     Atom(Kind),
     Ptr,
-    Array(u64),
+    Array,
     Slice,
     FnPtr(usize),
     ExternFn(usize),
@@ -85,7 +87,7 @@ impl Ty {
             Ty::Apply(data, args, _) => Head::Data(*data, args.len()),
             Ty::Atom(kind) => Head::Atom(*kind),
             Ty::Ptr(_) => Head::Ptr,
-            Ty::Array(_, n) => Head::Array(*n),
+            Ty::Array(..) => Head::Array,
             Ty::Slice(_) => Head::Slice,
             Ty::FnPtr(params, _) => Head::FnPtr(params.len()),
             Ty::ExternFn(params, _) => Head::ExternFn(params.len()),

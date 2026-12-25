@@ -66,7 +66,7 @@ struct Builder<'a, 'r, S> {
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
     for (index, p) in ps.iter().enumerate() {
-        if p.kind == GenericKind::Logical {
+        if matches!(p.kind, GenericKind::Logical | GenericKind::Const) {
             continue;
         }
         if p.kind != GenericKind::Type {
@@ -270,7 +270,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => model::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, Some(n)) => model::Ty::Array(
+                Box::new(self.encode(t, trait_scope)?),
+                match n {
+                    crate::ArrayLen::Lit(n) => model::Term::Length(n),
+                    crate::ArrayLen::Param(i) => model::Term::Var(parameter(trait_scope, i)),
+                },
+            ),
             Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -604,7 +610,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .generics
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| p.kind == GenericKind::Logical)
+                .filter(|(_, p)| matches!(p.kind, GenericKind::Logical | GenericKind::Const))
                 .map(|(i, _)| parameter(false, i as u32))
                 .collect();
             let app = imp
@@ -781,6 +787,7 @@ fn decode_index(
         model::Term::Var(model::Param::Member(decl)) => Ok(store.mk(Kind::LocalTerm(*decl))),
         model::Term::Var(model::Param::Numeral(n)) => Ok(store.mk(Kind::Numeral(*n))),
         model::Term::Var(p) => decode(store, sigs, &model::Ty::Param(*p), trait_scope),
+        model::Term::Length(_) => Err("an array length is not an opaque index".into()),
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
         model::Term::Part(i, key) => {
             let key = decode_index(store, sigs, key, trait_scope)?;
@@ -811,7 +818,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 return Err("unknown source parameter".into());
             }
         }),
-        model::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        model::Ty::Array(t, n) => {
+            let size = match n {
+                model::Term::Length(n) => crate::ArrayLen::Lit(*n),
+                model::Term::Var(_) => {
+                    let index = decode_index(store, sigs, n, trait_scope)?;
+                    let Kind::Param(i) = store.kind(index) else {
+                        return Err("invalid length binder".into());
+                    };
+                    crate::ArrayLen::Param(i)
+                }
+                _ => return Err("invalid array length".into()),
+            };
+            Kind::Array(decode(store, sigs, t, trait_scope)?, Some(size))
+        }
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
@@ -1256,7 +1276,7 @@ pub(crate) fn extend_method_bounds(
 }
 
 /// The most requirements a closure over `where` clauses collects.
-const CLOSURE_LIMIT: usize = 256;
+pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
@@ -1278,15 +1298,7 @@ fn close_bounds(
             .chain(bound.arguments.iter().copied())
             .collect();
         for parent in &tr.bounds {
-            let candidate = TraitApplication {
-                interface: parent.interface,
-                receiver: store.subst(parent.receiver, &arguments),
-                arguments: parent
-                    .arguments
-                    .iter()
-                    .map(|&t| store.subst(t, &arguments))
-                    .collect(),
-            };
+            let candidate = parent.instantiate(store, &arguments);
             if !available.contains(&candidate) {
                 available.push(candidate);
             }
@@ -1320,18 +1332,31 @@ pub(crate) fn fungible_projection(
             .any(|b| b.receiver == projection && reader.is_lang(b.interface, "fungible"))
 }
 
-/// The full solver checks inherited bounds first, in the same environment.
+/// Check assumptions before collecting concrete implementations. The
+/// implicit Model bound on a parameter and a declared supertrait do not
+/// depend on the validity of unrelated implementations in the client.
 pub(crate) fn qualified_evidence(
     reader: &Reader<'_>,
     sigs: &Sigs,
-    store: &impl Store,
+    store: &mut impl Store,
     scope: &FnSig,
     goal: &TraitApplication,
     select_impl: bool,
 ) -> Result<bool> {
+    let mut available = scope.bounds.clone();
+    if !available.is_empty() {
+        extend_method_bounds(reader, sigs, store, &mut available)?;
+        if available.contains(goal) {
+            return Ok(true);
+        }
+    }
     let mut builder = Builder::new(reader, sigs, store);
     let context = builder.function_scope(scope, &scope.bounds)?;
-    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    let application = builder.application(goal, scope.trait_owner.is_some())?;
+    if context.bounds.contains(&application) {
+        return Ok(true);
+    }
+    let goal = application;
     let mut env = Environment::new(builder.finish()?, &context);
     Ok(if select_impl {
         env.evidence(&goal).is_ok()

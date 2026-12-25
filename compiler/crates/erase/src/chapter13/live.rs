@@ -163,7 +163,7 @@ fn store_independent(ty: &c::Ty) -> bool {
             indices, evidence, ..
         } => !indices.is_empty() || !evidence.0.iter().all(evidence_independent),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
-        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. }),
+        Ty::Array { len, .. } => matches!(len, c::Len::Param { .. } | c::Len::Word { .. }),
         Ty::Int { .. }
         | Ty::Bool
         | Ty::Char

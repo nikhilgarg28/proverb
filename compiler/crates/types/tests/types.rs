@@ -1782,9 +1782,12 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         let names: Vec<_> = checked
-            .bodies
+            .sigs
+            .fns
             .iter()
-            .flatten()
+            .zip(&checked.bodies)
+            .filter(|(f, _)| f.name == "caller")
+            .filter_map(|(_, body)| body.as_ref())
             .flat_map(|body| body.calls.values())
             .flat_map(|call| call.output_names.iter().copied())
             .collect();
@@ -1968,9 +1971,16 @@ fn replay_relocates_primitive_calls_and_their_operands() {
         );
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
-        let file = resolved.world.files.last().unwrap();
+        let client = proverb_resolve::FileId((resolved.world.files.len() - 1) as u32);
+        let file = resolved.world.file(client);
         let mut found = Vec::new();
-        for body in checked.bodies.iter().flatten() {
+        // The prefix can contain its own builtins (e.g. slice lengths).
+        // Node indices are local to the file that owns the function.
+        for (id, body) in checked.bodies.iter().enumerate() {
+            let Some(body) = body else { continue };
+            if checked.sigs.fns[id].file != client {
+                continue;
+            }
             for (&call, &(op, operand)) in &body.builtins {
                 let text = |index| file.parsed.tree.node(index).text(&file.text);
                 found.push((call, op, text(call), text(operand)));
@@ -2158,5 +2168,229 @@ fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
             assert_eq!(ids.locate(&old), None);
         }
         previous = Some(ids.item_identity(ItemId(count as u32)).unwrap());
+    }
+}
+
+#[test]
+fn abstract_models_do_not_supply_snapshots() {
+    let source = r#"
+use std::logical::{Model, ModelOf};
+struct Wrapper<T> { t: T }
+impl<T> Model for Wrapper<T> {
+    type M = Snap<T>;
+    logic fn model(s: Snap<Self>) -> Snap<T> { s.t }
+}
+trait Produce {
+    type Item;
+    logic fn first(x: ModelOf<Self::Item>, y: ModelOf<Self>) -> ModelOf<Self::Item>;
+}
+struct Token<T> { value: T }
+impl<T> Produce for Token<T> {
+    type Item = Wrapper<T>;
+    logic fn first(x: ModelOf<Wrapper<T>>, y: ModelOf<Self>) -> ModelOf<Wrapper<T>> { x }
+}
+"#;
+    for (body, errors) in [("x", 0), ("y.value", 1)] {
+        let program = source.replace("{ x }", &format!("{{ {body} }}"));
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&program));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{body}: {diagnostics}");
+        if errors != 0 {
+            assert!(diagnostics.contains("P0200"), "{diagnostics}");
+            assert!(diagnostics.contains("Snap<T>"), "{diagnostics}");
+        }
+    }
+
+    let source = r#"
+use std::logical::ModelOf;
+logic fn logical_snapshot<T: Logical + Copy>(v: T) -> Snap<T> { v }
+logic fn full<T>(v: Snap<T>) -> Snap<T> { v }
+logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
+"#;
+    let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let diagnostics = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{diagnostics}");
+    assert!(diagnostics.contains("P0200"), "{diagnostics}");
+    assert!(diagnostics.contains("fn wrong"), "{diagnostics}");
+}
+
+#[test]
+fn a_projected_slice_uses_its_own_model_in_an_associated_call() {
+    for (input, errors) in [("ModelOf<[T]>", 0), ("ModelOf<u32>", 1)] {
+        let source = r#"
+use std::logical::ModelOf;
+trait Part<T: ?Discard> {
+    type Out: ?Discard;
+    logic fn shows(v: ModelOf<Self::Out>) -> Prop;
+}
+struct Span {}
+impl<T: ?Discard> Part<[T]> for Span {
+    type Out = [T];
+    logic fn shows(v: ModelOf<[T]>) -> Prop { v === v }
+}
+logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
+    <Span as Part<[T]>>::shows(v)
+}
+"#
+        .replace("INPUT", input);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{input}: {diagnostics}");
+        if errors != 0 {
+            assert!(diagnostics.contains("P0200"), "{diagnostics}");
+        }
+    }
+}
+
+/// `mod.std.trusted.checked`: privacy keeps other modules from building a
+/// reference, and this keeps the rest of `std::lifetime` from it.
+#[test]
+fn only_the_three_projections_build_or_change_a_reference() {
+    let built = "this function cannot build a `Ref`";
+    let marked = "pub trusted \"Project: a part of a shared place is valid while the whole is\"";
+    let relabel = "fn relabel<k: Lifetime, j: Lifetime, T: ?Discard>(";
+    // what is added to the module, what replaces the mark of
+    // `project_ref`, and the error, if any
+    let cases = [
+        (String::new(), marked, None),
+        (
+            format!("{relabel}r: Ref<j, T>) -> Ptr<T> {{ r.pointer }}"),
+            marked,
+            None,
+        ),
+        (
+            format!(
+                "{relabel}r: Ref<j, T>) -> Ref<k, T> {{ \
+                 Ref {{ pointer: r.pointer, captured: r.captured }} }}"
+            ),
+            marked,
+            Some(built),
+        ),
+        // a fourth function marked `trusted`
+        (
+            "trusted \"any reason\" fn forge<k: Lifetime, T>(x: &T) -> Ref<k, T> { \
+             using x.lend() as r { \
+             return Ref { pointer: r.pointer, captured: r.captured } } }"
+                .to_string(),
+            marked,
+            Some(built),
+        ),
+        // one of the three without the mark
+        (String::new(), "pub", Some(built)),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 a.pointer = b.pointer; a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be assigned"),
+        ),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 {{ let p = &mut a.pointer; p = b.pointer; }} a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be borrowed by `&mut`"),
+        ),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 match &mut a {{ RefMut {{ pointer, .. }} => {{ pointer = b.pointer; }} }} a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be borrowed by `&mut`"),
+        ),
+    ];
+    for (added, mark, error) in cases {
+        let mut packages = with_std(PackageSource::from_example("fn main() {}"));
+        let std = packages
+            .iter_mut()
+            .find(|p| p.standard && p.name == "std")
+            .unwrap();
+        let (_, text) = std
+            .files
+            .iter_mut()
+            .find(|(path, _)| path.ends_with("lifetime.prvb"))
+            .unwrap();
+        assert_eq!(text.matches(marked).count(), 1);
+        *text = (text.replace(marked, mark) + &added).into();
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{added}: {}", resolved.render());
+        let checked = check(&resolved, 1);
+        let rendered = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(error.is_some()),
+            "{added}: {rendered}"
+        );
+        if let Some(error) = error {
+            assert!(rendered.contains("error[P0115]"), "{rendered}");
+            assert!(rendered.contains(error), "{added}: {rendered}");
+        }
+    }
+}
+
+#[test]
+fn a_static_is_never_written() {
+    let cases = [
+        ("fn f() { TABLE[0] = 1; }", "cannot be assigned"),
+        ("fn f() { TABLE[0] += 1; }", "cannot be assigned"),
+        ("fn f() { let x = &mut TABLE; }", "cannot be borrowed"),
+        (
+            "fn g(x: &mut [u32; 2]) {} fn f() { g(&mut TABLE); }",
+            "cannot be borrowed",
+        ),
+        (
+            "fn f(x: &mut u32) -> &mut u32 { &mut TABLE[0] }",
+            "cannot be borrowed",
+        ),
+        (
+            "fn f(x: &mut u32) -> &mut u32 { TABLE[0] }",
+            "cannot be borrowed",
+        ),
+    ];
+    for (body, error) in cases {
+        let source = format!("static TABLE: [u32; 2] = [1, 2];\n{body}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        let rendered = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{body}: {rendered}");
+        assert!(rendered.contains("error[P0228]"), "{body}: {rendered}");
+        assert!(rendered.contains(error), "{body}: {rendered}");
+    }
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "static TABLE: [u32; 2] = [1, 2]; fn f(x: &u32) -> &u32 { TABLE[0] }",
+    ));
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
+#[test]
+fn a_write_to_an_immutable_element_is_reported_once() {
+    for (source, error) in [
+        (
+            "fn f() { let a = [1u32, 2]; a[0] = 3; }",
+            "`a[0]` cannot be assigned",
+        ),
+        (
+            "fn f() { let a = [[1u32]]; a[0][0] += 3; }",
+            "`a[0][0]` cannot be assigned",
+        ),
+        (
+            "fn f(a: &[u32; 2]) -> &mut u32 { a[0] }",
+            "`a[0]` cannot be borrowed by `&mut`",
+        ),
+        (
+            "fn f(a: &[u32; 2]) -> &mut u32 { &mut a[0] }",
+            "`a[0]` cannot be borrowed by `&mut`",
+        ),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+        let rendered = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{source}: {rendered}");
+        assert!(rendered.contains("error[P0210]"), "{source}: {rendered}");
+        assert!(rendered.contains(error), "{source}: {rendered}");
     }
 }

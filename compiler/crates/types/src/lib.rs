@@ -45,7 +45,9 @@ pub use items::{
 pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use select::{Selected, check_selected, provisional_body};
-pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
+pub use ty::{
+    ArrayLen, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
+};
 
 use crate::ty::FastMap;
 use items::Reader;
@@ -1925,10 +1927,11 @@ impl Checked {
         let exports = |checked: &Self| {
             let trees = checked.exported.iter().flat_map(|trees| trees.iter());
             let tree = |(_, tree): &typed_out::SharedExport| {
-                let tree = tree.as_ref().expect("a program without errors").clone();
-                ((tree.file, tree.node.0), tree)
+                // What the compiler does not support yet has no tree.
+                let tree = tree.as_ref().ok()?.clone();
+                Some(((tree.file, tree.node.0), tree))
             };
-            trees.map(tree).collect::<BTreeMap<_, _>>()
+            trees.filter_map(tree).collect::<BTreeMap<_, _>>()
         };
         let (kept, new) = (exports(self), exports(fresh));
         assert!(kept.keys().eq(new.keys()));
@@ -3103,7 +3106,14 @@ pub(crate) fn show_in(
         Kind::Char => "char".to_string(),
         Kind::Str => "str".to_string(),
         Kind::Tuple(l) => format!("({})", list(l).join(", ")),
-        Kind::Array(e, Some(n)) => format!("[{}; {n}]", show_in(reader, i, generics, e)),
+        Kind::Array(e, Some(ArrayLen::Lit(n))) => {
+            format!("[{}; {n}]", show_in(reader, i, generics, e))
+        }
+        Kind::Array(e, Some(ArrayLen::Param(k))) => format!(
+            "[{}; {}]",
+            show_in(reader, i, generics, e),
+            generics.get(k as usize).map_or("_", |g| g.name.as_str())
+        ),
         Kind::Array(e, None) => format!("[{}; _]", show_in(reader, i, generics, e)),
         Kind::Slice(e) => format!("[{}]", show_in(reader, i, generics, e)),
         Kind::Adt(id, l) => {

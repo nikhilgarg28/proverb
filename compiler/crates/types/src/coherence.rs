@@ -26,7 +26,9 @@ enum Head {
     Str,
     Never,
     Tuple,
-    Array(u64),
+    Array,
+    /// a literal array length, an argument of `Array`
+    Length(u64),
     Slice,
     Nat,
     LogicInt,
@@ -52,7 +54,14 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Str => (Head::Str, vec![]),
         Kind::Never => (Head::Never, vec![]),
         Kind::Tuple(l) => (Head::Tuple, (0..i.len(l)).map(|n| i.at(l, n)).collect()),
-        Kind::Array(t, Some(n)) => (Head::Array(n), vec![t]),
+        Kind::Array(t, Some(n)) => {
+            // a generic length is a variable, as a type parameter is
+            let size = match n {
+                crate::ArrayLen::Lit(n) => Pattern::Node(Head::Length(n), vec![]),
+                crate::ArrayLen::Param(i) => Pattern::Var(i as usize),
+            };
+            return Some(Pattern::Node(Head::Array, vec![pattern(sigs, i, t)?, size]));
+        }
         Kind::Slice(t) => (Head::Slice, vec![t]),
         Kind::Nat => (Head::Nat, vec![]),
         Kind::LogicInt => (Head::LogicInt, vec![]),

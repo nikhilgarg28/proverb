@@ -38,8 +38,11 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
         if self.own.is_empty() && self.gone.is_empty() {
             return;
         }
-        if self.base.is_empty() && self.gone.is_empty() {
+        // On the first freeze the owned entries are already the entire map.
+        // Move them into the shared layer without cloning keys or values.
+        if self.base.is_empty() {
             self.base = Arc::new(std::mem::take(&mut self.own));
+            self.gone.clear();
             return;
         }
         let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -919,6 +922,20 @@ mod tests {
             assert_eq!(own.changed_positions(&other), expected);
             assert_eq!(own.client_changes(&other), Some(expected));
         }
+    }
+
+    #[test]
+    fn first_freeze_moves_entries_and_clones_share_them() {
+        let mut table = LayeredMap::new();
+        table.insert(1, String::from("library"));
+        let original = table.get(&1).unwrap().as_ptr();
+        table.freeze();
+        let mut client = table.clone();
+        assert_eq!(original, client.get(&1).unwrap().as_ptr());
+        client.insert(1, String::from("client"));
+        client.freeze();
+        assert_eq!(client.get(&1).unwrap(), "client");
+        assert_eq!(table.get(&1).unwrap(), "library");
     }
 
     /// Layers make one map: added entries replace the base's, removed ones

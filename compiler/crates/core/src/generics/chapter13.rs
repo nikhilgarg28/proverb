@@ -1,7 +1,9 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
+use crate::chapter13::{
+    Arg, Callee, FnSig, Len, LogicalTy, Operand, Program, RVal, Stmt, Ty, TyParam, erase,
+};
 use crate::chapter13::{Bodies, BodyRow, Impl, Signatures, Target, TraitDecl};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
@@ -10,19 +12,47 @@ use proverb_unify::flow::{Query, growing_edge, variable};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
-    let nested = |t: &Ty| pattern(t, params, side);
+/// What the types on one side of a call are read with.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    types: &'a [TyParam],
+    /// among them the lengths of arrays
+    indices: &'a [(String, LogicalTy)],
+    side: usize,
+    /// how many variables the types have
+    count: usize,
+}
+
+impl Scope<'_> {
+    /// A variable that stands for no parameter.
+    fn unknown(&self, i: usize) -> Pattern {
+        variable(self.count + self.indices.len() + i, self.side)
+    }
+
+    /// A length that is a parameter matches any other.
+    fn length(&self, len: &Len) -> Option<Pattern> {
+        let Some(x) = len.param() else {
+            return Some(Pattern::Constructor(format!("{len:?}"), vec![]));
+        };
+        let i = self.indices.iter().position(|(y, _)| y == x)?;
+        Some(variable(self.count + i, self.side))
+    }
+}
+
+fn pattern(t: &Ty, scope: Scope<'_>) -> Option<Pattern> {
+    let nested = |t: &Ty| pattern(t, scope);
     let all = |ts: &[Ty]| ts.iter().map(nested).collect::<Option<Vec<_>>>();
     let (head, children) = match t {
         Ty::Param { name } => {
-            return params
+            return scope
+                .types
                 .iter()
                 .position(|p| p.name == *name)
-                .map(|i| variable(i, side));
+                .map(|i| variable(i, scope.side));
         }
         Ty::Named { name, args, .. } => (format!("named:{name}"), all(args)?),
         Ty::Tuple { elems, .. } => ("tuple".into(), all(elems)?),
-        Ty::Array { elem, len } => (format!("array:{len:?}"), vec![nested(elem)?]),
+        Ty::Array { elem, len } => ("array".into(), vec![nested(elem)?, scope.length(len)?]),
         Ty::Slice { elem } => ("slice".into(), vec![nested(elem)?]),
         Ty::Ptr { target } => ("ptr".into(), vec![nested(target)?]),
         Ty::FnPtr { modes, params, ret } => {
@@ -417,30 +447,44 @@ pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
                                 types: &[Ty]| {
                     let ps = &src.sig.type_params;
                     let mut unknown = false;
+                    let caller = Scope {
+                        types: ps,
+                        indices: &src.sig.generic,
+                        side: 0,
+                        count: ps.len(),
+                    };
                     let actual: Vec<_> = args
                         .iter()
                         .chain(types)
                         .enumerate()
                         .map(|(i, t)| {
-                            pattern(t, ps, 0).unwrap_or_else(|| {
+                            pattern(t, caller).unwrap_or_else(|| {
                                 unknown = true;
-                                variable(ps.len() + i, 0)
+                                caller.unknown(i)
                             })
                         })
                         .collect();
                     let formal: Vec<_> = match head {
                         None => dst.vars(1).collect(),
-                        Some(imp) => std::iter::once(&imp.ty)
-                            .chain(&imp.args)
-                            .enumerate()
-                            .map(|(i, t)| {
-                                pattern(t, &imp.type_params, 1).unwrap_or_else(|| {
-                                    unknown = true;
-                                    variable(dst.sig.type_params.len() + i, 1)
+                        Some(imp) => {
+                            let member = Scope {
+                                types: &imp.type_params,
+                                indices: &imp.indices,
+                                side: 1,
+                                count: dst.sig.type_params.len(),
+                            };
+                            std::iter::once(&imp.ty)
+                                .chain(&imp.args)
+                                .enumerate()
+                                .map(|(i, t)| {
+                                    pattern(t, member).unwrap_or_else(|| {
+                                        unknown = true;
+                                        member.unknown(i)
+                                    })
                                 })
-                            })
-                            .chain(dst.vars(1).skip(imp.type_params.len()))
-                            .collect(),
+                                .chain(dst.vars(1).skip(imp.type_params.len()))
+                                .collect()
+                        }
                     };
                     if actual.len() != formal.len() {
                         return;
@@ -495,4 +539,61 @@ pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
     });
     let (flows, mut origins): (Vec<_>, Vec<_>) = found.into_iter().flatten().unzip();
     growing_edge(count, &flows).and_then(|i| origins[i].take())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call at `[[T; 2]; 2]` may reach an implementation for `[U; N]`,
+    /// whose `U` is then larger than `T`, and no implementation for
+    /// `[U; 3]`.
+    #[test]
+    fn a_generic_length_matches_every_length() {
+        let param = |name: &str| TyParam {
+            name: name.into(),
+            bounds: vec![],
+            maybe_linear: false,
+            copy: false,
+            phantom: false,
+        };
+        let of = |elem: Ty, len| Ty::Array {
+            elem: Box::new(elem),
+            len,
+        };
+        let var = |name: &str| Ty::Param { name: name.into() };
+        let index = LogicalTy::None;
+        let indices = [("N".to_owned(), index)];
+        let (caller, member) = ([param("T")], [param("U")]);
+        let edges = |len| {
+            let scope = |types, side| Scope {
+                types,
+                indices: &indices,
+                side,
+                count: 1,
+            };
+            let two = || Len::Lit { n: 2 };
+            let actual = of(of(var("T"), two()), two());
+            Query {
+                actual: vec![pattern(&actual, scope(&caller, 0)).unwrap()],
+                formal: vec![pattern(&of(var("U"), len), scope(&member, 1)).unwrap()],
+                callers: 1,
+                callees: 1,
+                unknown: false,
+            }
+            .solve()
+        };
+        let any = [
+            Len::Param { name: "N".into() },
+            Len::Word {
+                name: "N".into(),
+                width: 64,
+            },
+        ];
+        for len in any {
+            assert_eq!(edges(len), [(0, 0, true)]);
+        }
+        assert_eq!(edges(Len::Lit { n: 2 }), [(0, 0, true)]);
+        assert_eq!(edges(Len::Lit { n: 3 }), []);
+    }
 }

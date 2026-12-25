@@ -164,11 +164,9 @@ fn a_test_run_translates_what_its_tests_do_not_reach() {
         w.write(
             "src/lib.prvb",
             format!(
-                "struct P {{ x: u32 }}\n\
-                 trait At {{ fn at(&self) -> &u32; }}\n\
-                 impl At for P {{ fn at(&self) -> &u32 {{ self.x }} }}\n\
-                 fn read<T: At>(p: &T) -> u32 {{ p.at() }}\n\
-                 pub fn unused() -> u32 {{ {unused} }}\n\
+                "pub struct Tail<T> {{ n: u32, xs: [T] }}\n\
+                 fn same<T>(t: &Tail<T>) -> (r: &Tail<T>) {{ t }}\n\
+                 pub fn unused(_t: &Tail<u32>) -> u32 {{ {unused} }}\n\
                  pub fn used() -> u32 {{ 1u32 }}\n\
                  #[test] fn works() -> Result<(), u32> {{\n\
                      if used() == 1u32 {{ Ok(()) }} else {{ Err(1u32) }}\n\
@@ -177,8 +175,8 @@ fn a_test_run_translates_what_its_tests_do_not_reach() {
             ),
         );
     };
-    let refused = "let p = P { x: 1u32 }; read(&p)";
-    let message = "a trait member that returns places, through a bound";
+    let refused = "same(&_t).n";
+    let message = "a place that holds a slice next to other fields";
     let commands: [(&[&str], &str); 5] = [
         (&["works"], "test works ... ok\n"),
         (&["works", "--no-cache"], "test works ... ok\n"),
@@ -5822,6 +5820,51 @@ fn a_bounds_failure_does_not_label_other_accesses() {
     assert!(!rendered.contains("a bounds proof"), "{rendered}");
 }
 
+/// GCC 12 and 13 took the write to change nothing: the slice
+/// iterator is a structure read through a pointer into a call that returns
+/// the element's address (`copied` in the C backend's `emit.rs`).
+#[test]
+fn a_write_through_an_iterated_element_survives_optimization() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::iter::Iterator;
+fn main() -> u32 {
+    let mut data = [1u32, 2, 3];
+    {
+        let view = &mut data[..];
+        using view.lend_mut() as r {
+            let mut it = r.iter_mut();
+            match it.next() {
+                Some(mut item) => { item.deref_mut() = 7; },
+                None => {},
+            }
+        }
+    }
+    data[0]
+}
+",
+    );
+    for backend in ["c", "llvm", "cranelift"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(7),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();
@@ -8256,12 +8299,12 @@ type Count = u32;
 pub logic fn is_five(n: ModelOf<u32>) -> Prop { n === 5u32 }
 logic fn hidden(n: ModelOf<u32>) -> Prop { n === 5u32 }
 trait Size {
-    fn size(&self) -> u32;
-    fn double(&self) -> u32 { self.size().wrapping_mul(2) }
+    fn extent(&self) -> u32;
+    fn double(&self) -> u32 { self.extent().wrapping_mul(2) }
 }
-impl Size for Point { fn size(&self) -> u32 { self.x } }
+impl Size for Point { fn extent(&self) -> u32 { self.x } }
 impl Size for Shape {
-    fn size(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
+    fn extent(&self) -> u32 { match self { Shape::Dot => 1, Shape::Line(n) => n } }
 }
 fn five() -> (n: u32) gives(@(n === 5u32)) { 5 }
 pub fn from_five() -> (n: u32) gives(@(unfold!(is_five(n)))) { five() }
@@ -8269,7 +8312,7 @@ fn count(n: Count) -> Count { n }
 fn total() -> u32 {
     let p = Point { x: 3 };
     let s = Shape::Line(4);
-    p.double().wrapping_add(s.size()).wrapping_add(from_five()).wrapping_add(count(1))
+    p.double().wrapping_add(s.extent()).wrapping_add(from_five()).wrapping_add(count(1))
 }
 fn alone(n: u32) -> u32 { n }
 #[test] fn report() -> Result<(), u32> { Err(alone(total())) }
@@ -8365,12 +8408,12 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
             (
                 &[(
                     "impl Size for Shape",
-                    "impl Size for Count { fn size(&self) -> u32 { 7 } }\nimpl Size for Shape",
+                    "impl Size for Count { fn extent(&self) -> u32 { 7 } }\nimpl Size for Shape",
                 )],
                 Ok(16),
                 Some(2),
             ),
-            (&[("s.size()", "count(1).size()")], Ok(22), Some(1)),
+            (&[("s.extent()", "count(1).extent()")], Ok(22), Some(1)),
             // A proof that rests on a definition whose user has the same text.
             (
                 &[("{ n === 5u32 }\nlogic", "{ 5u32 === n }\nlogic")],
@@ -11727,6 +11770,12 @@ fn derived_laws_are_proved_for_each_shape() {
     }
 }
 
+/// The examples of arrays lent whole (RFC 0106), each checked the same way.
+#[test]
+fn whole_view_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("whole-view", &[]), 23);
+}
+
 /// Strategies over the members of traits and of types. With one arm of
 /// `join` wrong, what follows from it is no longer found, and the error
 /// says what was tried and what was known.
@@ -11768,6 +11817,94 @@ fn strategies_prove_what_a_types_members_say() {
     let line = "below(n, prove!(_) by";
     for part in ["P0312", "`search` could not prove `n < n`", line] {
         assert!(errors.contains(part), "{part}: {errors}");
+    }
+}
+
+/// A strategy reads the fields of run-time structs and of tuples, also of
+/// what a call gives, and its errors write them as the program does.
+#[test]
+fn strategies_read_the_fields_of_values() {
+    let source = include_str!("../../elab/tests/strategy-fields.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"fields\"\n");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let cases: [((&str, &str), &[&str]); 10] = [
+        (
+            ("    s.at.line === 4\n", "    s.at.line === 5\n"),
+            &[
+                "`check` could not prove `s.at.line === 5`",
+                "`s.from === 3 && s.at.line === 4`",
+            ],
+        ),
+        (
+            (
+                "g.open(names!(line_of)).substitute().check()",
+                "g.open(names!(line_of)).check()",
+            ),
+            &["`check` could not prove `same(s).at.line === n`"],
+        ),
+        (
+            ("pair(a, b).1 === b)", "pair(a, b).1 === a)"),
+            &["`check` could not prove `a === a && b === a`"],
+        ),
+        (
+            ("swapped(p) === (p.1, p.0)", "swapped(p) === (3, p.0)"),
+            &["`check` could not prove `(p.1, p.0) === (3, p.0)`"],
+        ),
+        (
+            ("(p.0)(4) === p.1\n", "(p.0)(4) === 1\n"),
+            &["`search` could not prove `(p.0)(4) === 1`"],
+        ),
+        (
+            ("held<T>(h).count === h.count\n", "held<T>(h).count === 1\n"),
+            &["`check` could not prove `h.value === h.value && h.count === 1`"],
+        ),
+        (
+            (
+                "even(e).at.line === n\n) {\n    prove!(_) by |g: Goal| g.open",
+                "even(e).a === n\n) {\n    prove!(_) by |g: Goal| g.open",
+            ),
+            &["`check` could not prove `e.a === n`", "`e.at.line === n`"],
+        ),
+        (
+            (
+                "g.open(names!(line, deep)).check()",
+                "g.open(names!(line)).check()",
+            ),
+            &["`check` could not prove `deep(s) === s.at.line`"],
+        ),
+        (
+            (
+                "g.search(names!(pen_grey, grey))",
+                "g.open(names!(pen_grey)).check()",
+            ),
+            &["`check` could not prove `grey(p.shade) === 0`"],
+        ),
+        (
+            (
+                "_from: @(same(snap!(s)).from ===",
+                "_from: @(same(snap!(s)).at.line ===",
+            ),
+            &[
+                "`check` could not prove `s.at.line === s.from`",
+                "`same(s).at.line === s.at.line`",
+            ],
+        ),
+    ];
+    for ((right, wrong), says) in cases {
+        let wrong = source.replace(right, wrong);
+        assert_ne!(wrong, source);
+        w.write("src/main.prvb", wrong);
+        let out = w.run(&["check"]);
+        let errors = text(&out);
+        assert!(!out.status.success(), "{errors}");
+        for part in says.iter().chain(&["P0312"]) {
+            assert!(errors.contains(part), "{part}: {errors}");
+        }
     }
 }
 
@@ -11819,6 +11956,35 @@ pub fn last(xs: [u32; 4]) -> u32 {
         assert!(!out.status.success(), "{errors}");
         assert!(errors.contains(says), "{says}: {errors}");
         assert!(!errors.contains(['$', '%']), "{errors}");
+    }
+}
+
+/// Arithmetic is shown with the operators that the program writes, and with
+/// the parentheses it needs.
+#[test]
+fn a_strategys_error_writes_arithmetic_as_the_program_does() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sums\"\n");
+    let cases = [
+        ("a: Nat, h: @(2 <= a)", "odd(a - 2)"),
+        ("a: Nat, h: @(2 <= a)", "odd(3 * (a - 2))"),
+        ("a: Nat, b: Nat, h: @(b <= a)", "(a - b) * 2 === b % 3 / 2"),
+        ("a: Nat, b: Nat, h: @(b + 1 <= a)", "a - (b + 1) === b"),
+        ("a: Int, b: Int", "-(a + b) === a / b - a % b"),
+        ("a: Int, b: Int", "!a & (b | -3) === a ^ b"),
+        ("a: Int, n: Nat", "(a >> n) + 1 === a"),
+        ("a: Int, n: Nat", "a + 1 >> n === a"),
+    ];
+    for (params, goal) in cases {
+        let source = format!(
+            "use std::proof::Goal;\nlogic fn odd(n: Nat) -> Prop {{ n % 2 === 1 }}\n\
+             logic fn wrong({params}) -> @({goal}) {{ prove!(_) by |g: Goal| g.check() }}\n"
+        );
+        w.write("src/lib.prvb", source);
+        let errors = text(&w.run(&["check"]));
+        let says = format!("`check` could not prove `{goal}`");
+        assert!(errors.contains(&says), "{says}: {errors}");
     }
 }
 
@@ -12821,6 +12987,45 @@ fn main() -> u32 needs(Abort) {
     }
 }
 "#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// `assert!` in a closure needs the permission `Abort`, not the function
+/// `abort` that it calls.
+#[test]
+fn a_closure_that_asserts_borrows_abort() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"closure_asserts\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-asserts.prvb"),
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// The key of a `using` block, a number and a logical parameter in the type
+/// of what a closure takes or holds.
+#[test]
+fn closures_take_values_of_types_with_logical_arguments() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"indexed_input\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-indexed-parameter.prvb"),
     );
     for backend in backends() {
         for profile in ["dev", "release"] {

@@ -40,21 +40,8 @@ pub enum DataRef<'a> {
 /// A proof-only generic does not prevent object emission. A length
 /// binder used by the ABI does: its declaration has been checked, but
 /// it has no concrete layout until a caller supplies the length.
-fn has_open_length(sig: &c::FnSig) -> bool {
-    if sig.generic.is_empty() {
-        return false;
-    }
-    let open = |ty| {
-        super::ty::any_component(ty, &|u| {
-            matches!(u, c::Ty::Array { len: c::Len::Param { name }, .. }
-                if sig.generic.iter().any(|(x, _)| x == name))
-        })
-    };
-    sig.params.iter().any(|(_, (_, t))| open(t))
-        || match &sig.ret {
-            c::FnResult::Owned { ty } => open(ty),
-            c::FnResult::Places { components } => components.iter().any(|(_, t)| open(t)),
-        }
+pub(super) fn has_open_length(sig: &c::FnSig) -> bool {
+    !super::ty::length_params(sig).is_empty()
 }
 
 impl Instance {
