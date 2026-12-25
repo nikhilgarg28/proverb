@@ -56,6 +56,27 @@ fn array_length(
     if let Some([e, n, x]) = list_of_array(st, xs) {
         return (m == e && is_length(st)).then(|| (n, snd(st, e, n, x)));
     }
+    // A second write may reuse an index bound from before the first.
+    // Peel off the rebuilt snapshot and transport the bound along
+    // the checked length theorem, without assuming that contents agree.
+    if head_const(st, t) == Some("List.length") {
+        let list = args_of(st, xs, "PSigma.fst")
+            .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
+            .map_or(xs, |[_, _, list, _]| list);
+        if let Some([e, old, i, f]) = args_of(st, list, "List.modify")
+            && e == m
+        {
+            let h = tm!(st, ["List.length_modify" m old i f]);
+            return Some((list_len(st, m, old), h));
+        }
+        if let Some([e, old, lo, hi, part]) = args_of(st, list, "List.splice")
+            && e == m
+        {
+            let written = tm!(st, ["List.take" m ["Nat.sub" hi lo] part]);
+            let h = tm!(st, ["List.length_overwrite" m written old lo]);
+            return Some((list_len(st, m, old), h));
+        }
+    }
     // `map f (list of x)`
     let [e, _, _, cons, inner] = args_of(st, xs, "List.rec")?;
     let f = mapped_fn(st, cons)?;

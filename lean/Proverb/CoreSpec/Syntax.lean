@@ -33,9 +33,16 @@ inductive Mode where
 /-- The length of an array type: a literal or a const parameter
 (`core.syntax.types`). -/
 inductive Len where
+  /-- A const usize binder carries the snapshot, including its range proof. -/
+  | word (name : String) (width : Nat)
   | lit (n : Nat)
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
+
+/-- The parameter a length is, if it is one. -/
+def Len.name? : Len → Option String
+  | .word x _ | .param x => some x
+  | .lit _ => none
 
 mutual
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied

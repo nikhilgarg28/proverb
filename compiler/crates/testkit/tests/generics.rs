@@ -278,6 +278,37 @@ fn short_associated_paths_keep_the_unique_declared_application() {
 }
 
 #[test]
+fn standalone_logic_inherits_parameterized_supertraits() {
+    use proverb_testkit::litmus;
+    let source = r#"
+        use std::logical::ModelOf;
+        trait Read<I> {
+            type Item;
+            logic fn read(v: ModelOf<Self>, index: ModelOf<I>) -> ModelOf<Self::Item>;
+        }
+        trait Write<I>: Read<I> {}
+        trait Access<I>: Write<I> {}
+        logic fn observe<T: Access<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> ModelOf<T::Item> {
+            T::read(v, i)
+        }
+        logic fn relay<T: Access<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> ModelOf<T::Item> {
+            observe<T, I>(v, i)
+        }
+        fn main() -> u32 { 42 }
+    "#;
+    accepted(source);
+    accepted(&source.replace("T::Item", "<T as Read<I>>::Item"));
+    accepted(&source.replace("T: Access<I>", "T").replace(
+        "ModelOf<T::Item> {",
+        "ModelOf<T::Item> where T: Access<I> {",
+    ));
+    accepted(&source.replace("T: Access<I>", "T: Access<I> + Read<I>"));
+    // A genuinely distinct application must not be merged with the inherited one.
+    let ambiguous = source.replace("T: Access<I>", "T: Access<I> + Read<bool>");
+    assert!(litmus::report(&ambiguous).all().any(|e| e.code == "P0219"));
+}
+
+#[test]
 fn arguments_on_associated_paths_are_not_silently_erased() {
     for source in [
         "trait Family { type Out; } fn bad<T: Family>(x: T::Out(7)) -> T::Out(8) { x }",
@@ -728,4 +759,36 @@ fn logical_indices_on_explicit_type_arguments_are_not_dropped() {
     assert_eq!(error.code, "P0201", "{}", error.rendered);
     assert_eq!(error.line, Some(2));
     assert!(error.message.contains("does not take arguments"));
+}
+
+#[test]
+fn slice_impl_inherits_the_element_type_from_its_supertrait() {
+    accepted(
+        r#"
+        trait Read<I> { type Output; }
+        trait Write<I>: Read<I> {
+            fn pass(&self, x: <Self as Read<I>>::Output) -> <Self as Read<I>>::Output;
+        }
+        impl<T> Read<usize> for [T] { type Output = T; }
+        impl<T> Write<usize> for [T] {
+            fn pass(&self, x: T) -> <Self as Read<usize>>::Output { x }
+        }
+        fn main() -> u32 {
+            let a = [0u32];
+            <[u32] as Write<usize>>::pass(&a[..], 42u32)
+        }
+        "#,
+    );
+}
+
+#[test]
+fn users_cannot_select_the_std_element_projection() {
+    let source = r#"
+        fn get(a: &[u32], i: usize) -> &u32 needs(@(i < a.len())) {
+            &a.project_element(i)
+        }
+        fn main() -> u32 { 0 }
+    "#;
+    accepted(&source.replace("a.project_element(i)", "a[i]"));
+    assert!(with_program(source, Target::host(), |_, _| ()).is_err());
 }

@@ -264,6 +264,15 @@ pub struct FnAttrs {
     pub lang: Option<String>,
 }
 
+/// The language items of the only functions that build a `Ref` or a `RefMut`
+/// from its fields (`mod.std.trusted.checked`). Type checking holds every
+/// other function to that.
+pub const PROJECTIONS: [&str; 3] = [
+    "lifetime.project_ref",
+    "lifetime.project_mut",
+    "lifetime.split_mut",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
     pub name: String,
@@ -480,7 +489,9 @@ pub struct ImplDecl {
     /// What meets each supertrait with logical members of the implemented
     /// trait at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary takes it too (`core.check.trait`). Those the trait
+    /// declares come first, in its order; one trait may be there at
+    /// several arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
     /// What meets each bound the implemented trait declares on each of its
@@ -787,6 +798,14 @@ pub enum ExprKind {
         end: Option<Box<Expr>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<PrimProof>,
+    },
+    /// A logical update of one element, or a bounded overwrite of
+    /// `start..end`. Both preserve the original sequence length.
+    SequenceWrite {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        end: Option<Box<Expr>>,
+        value: Box<Expr>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.
@@ -1457,6 +1476,7 @@ pub enum IntTy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {
+    Word(String),
     Lit(u64),
     Param(String),
 }

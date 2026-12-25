@@ -55,7 +55,7 @@ def toy : Logic String LTy where
   count _ t := "len " ++ t
   lenOf
     | .lit n => toString n
-    | .param n => n
+    | .param n | .word n _ => n
   elem _ t i _ := t ++ "[" ++ i ++ "]"
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"
@@ -182,7 +182,7 @@ example : FnChecks toy decls mainSig useOnce := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [consumeSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -470,7 +470,7 @@ example : FnChecks toy decls pairSig takeApart := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [sinkSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -567,6 +567,18 @@ def callBoth (us : List String) : Stmt String LTy :=
     (.call { callee := .fn "both" } [.mut (at_ "i" "pi"), .mut (at_ "j" "pj")] [] [] us)
     (.ret (.copy (.loc "r")) []))
 
+/-- An element passed by `&mut` covers no array: it gets the fresh content
+itself. -/
+theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm LT}
+    {S S2 p i h rp x T P t v as ps σ σ2 ws used held}
+    (hp : PlaceOk K D S (.elem p i h) rp T (.whole t)) (hw : S.canWrite K rp)
+    (hT : K.convTy S.logic [] T (K.substTy σ P)) (hv : S.fresh v)
+    (rest : ArgsOk K D (S.addLogic [(v, K.snap T)]) as ps
+      ((σ.bind x t).bind (finalName x) (K.var v)) S2 σ2 ws used held) :
+    ArgsOk K D S (.mut (.elem p i h) :: as) ((x, .mut, P) :: ps) σ S2 σ2 ((rp, K.var v) :: ws)
+      ((rp, .mut) :: used) ((rp, .mut) :: held) :=
+  .mut hp hw hT (.part fun _ _ _ h => nomatch h) hv rest
+
 /-- With the proof that the indices differ, both elements are passed by
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
@@ -581,10 +593,10 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, rfl, IndicesOk.nil, by simp [bothSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨rfl, fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
-      · apply ArgsOk.mut (v := "x'")
+      · apply ArgsOk.mutElem (v := "x'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
             side
@@ -592,7 +604,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
         · side
         · rfl
         · side
-        apply ArgsOk.mut (v := "y'")
+        apply ArgsOk.mutElem (v := "y'")
         · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
           · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
             side
@@ -649,8 +661,8 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl hap =>
   simp [decls] at hf; subst hf
-  cases ha with | «mut» hp1 _ _ _ ha =>
-  cases ha with | «mut» hp2 _ _ _ ha =>
+  cases ha with | «mut» hp1 _ _ _ _ ha =>
+  cases ha with | «mut» hp2 _ _ _ _ ha =>
   cases ha
   cases hl
   obtain ⟨_, _, _, _, _, _, _, hq1, _, ho1, _, rfl, _⟩ := hp1.elem_inv

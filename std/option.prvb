@@ -1,6 +1,6 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
-use std::logical::{False, ModelOf, PartialEquiv, Equiv};
+use std::logical::{False, ModelOf, PartialEquiv, Equiv, TotalOrder};
 use std::proof::Goal;
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 use std::ops::{Branch, Try};
@@ -189,8 +189,15 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
         gives(
             @(
                 match r {
-                    Ordering::Equal => self == other,
-                    _ => !(self == other),
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
                 }
             ),
         )
@@ -203,6 +210,133 @@ impl<T: ?Discard + Ord> Ord for Option<T> {
             Some(a) => match &other {
                 None => Ordering::Greater,
                 Some(b) => a.cmp(&b),
+            },
+        }
+    }
+}
+
+// None precedes every Some. Two present values use the payload order.
+impl<T: ?Discard + Ord> TotalOrder for ModelOf<Option<T>> {
+    logic fn le(a: Self, b: Self) -> Prop {
+        match a {
+            None => true === true,
+            Some(x) => match b {
+                None => False,
+                Some(y) => <ModelOf<T> as TotalOrder>::le(x, y),
+            },
+        }
+    }
+
+    logic fn le_refl(a: Self) -> @(<Self as TotalOrder>::le(a, a)) {
+        match a {
+            None => {
+                let proof: @(true === true) = _;
+                proof
+            },
+            Some(x) => <ModelOf<T> as TotalOrder>::le_refl(x),
+        }
+    }
+
+    logic fn le_decidable(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || !<Self as TotalOrder>::le(a, b)
+    ) {
+        match a {
+            None => {
+                let proof: @((true === true) || !(true === true)) = _;
+                proof
+            },
+            Some(x) => match b {
+                None => {
+                    let deny: @(False ==> False) = |bad| bad;
+                    let proof: @(False || !False) = _;
+                    proof
+                },
+                Some(y) => <ModelOf<T> as TotalOrder>::le_decidable(x, y),
+            },
+        }
+    }
+
+    logic fn le_total(a: Self, b: Self) -> @(
+        <Self as TotalOrder>::le(a, b) || <Self as TotalOrder>::le(b, a)
+    ) {
+        match a {
+            None => match b {
+                None => {
+                    let proof: @((true === true) || (true === true)) = _;
+                    proof
+                },
+                Some(_) => {
+                    let proof: @((true === true) || False) = _;
+                    proof
+                },
+            },
+            Some(x) => match b {
+                None => {
+                    let proof: @(False || (true === true)) = _;
+                    proof
+                },
+                Some(y) => <ModelOf<T> as TotalOrder>::le_total(x, y),
+            },
+        }
+    }
+
+    logic fn le_antisym(
+        a: Self,
+        b: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        ba: @(<Self as TotalOrder>::le(b, a)),
+    ) -> @(a == b) {
+        match a {
+            None => match b {
+                None => {
+                    let proof: @(true === true) = _;
+                    proof
+                },
+                Some(_) => unreachable(ba),
+            },
+            Some(x) => match b {
+                None => unreachable(ab),
+                Some(y) => <ModelOf<T> as TotalOrder>::le_antisym(x, y, ab, ba),
+            },
+        }
+    }
+
+    logic fn le_of_equiv(a: Self, b: Self, eq: @(a == b)) -> @(
+        <Self as TotalOrder>::le(a, b) && <Self as TotalOrder>::le(b, a)
+    ) {
+        match a {
+            None => match b {
+                None => {
+                    let proof: @((true === true) && (true === true)) = _;
+                    proof
+                },
+                Some(_) => unreachable(eq),
+            },
+            Some(x) => match b {
+                None => unreachable(eq),
+                Some(y) => <ModelOf<T> as TotalOrder>::le_of_equiv(x, y, eq),
+            },
+        }
+    }
+
+    logic fn le_trans(
+        a: Self,
+        b: Self,
+        c: Self,
+        ab: @(<Self as TotalOrder>::le(a, b)),
+        bc: @(<Self as TotalOrder>::le(b, c)),
+    ) -> @(<Self as TotalOrder>::le(a, c)) {
+        match a {
+            None => {
+                let proof: @(true === true) = _;
+                proof
+            },
+            Some(x) => match b {
+                None => unreachable(ab),
+                Some(y) => match c {
+                    None => unreachable(bc),
+                    Some(z) => <ModelOf<T> as TotalOrder>::le_trans(x, y, z, ab, bc),
+                },
             },
         }
     }
