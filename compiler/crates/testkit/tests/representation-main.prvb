@@ -1,0 +1,7 @@
+fn main() -> u32 {
+    let history: Nat -> Prop = |n: Nat| n === 42;
+    let packet = Packet { bits: 42u32, history };
+    let live = Live::wrap(packet);
+    let Packet { bits, history: _history } = live.encode();
+    bits
+}
