@@ -124,28 +124,32 @@ become digit(x)          // its contract gives `r < 10`, and `all` gives `small(
 
 | Backend | `inline` | `become` |
 |---|---|---|
-| LLVM | `alwaysinline` on the call, which LLVM 18 did at `-O0` too. It leaves a function that calls itself as a call, so there the compiler makes a copy whose inner calls go to the function | `musttail` with the convention `tailcc` |
+| LLVM | `alwaysinline` on the call, which LLVM 18 did at `-O0` too. It leaves a function that calls itself as a call, so there the compiler makes a copy whose inner calls go to the function | `musttail` with the convention `swifttailcc` |
 | Cranelift | a call | `return_call` with the convention `tail` |
 | C | a second copy of the function, `static inline` and always inlined | all functions that tail calls connect, in either direction, become one C function with a `goto` for each tail call |
 
-With `tailcc`, LLVM 18 made a tail call to a function with ten arguments from one with one, and
-passed a struct of four words, on x86-64 and aarch64, also without optimization. On riscv64 LLVM 18
-knows no `tailcc`, so there a build uses the C backend or is an error. In C, clang asks for equal
-parameters on both sides, and GCC 13 has no such form, so the C backend uses `goto`, which every
-compiler has. The frame of such a C function has room for all its parts, so it is larger, and tail
-calls add nothing to it. A target in another package, `std` included, is compiled into it from its
-checked body.
+RFC 0129 (PR 687) chose `swifttailcc` for both RFCs: four words of a result travel in registers on
+x86-64, where LLVM refuses a `tailcc` tail call whose result has four words. That was compiled and
+not run. With `tailcc`, LLVM 18 made a tail call to a function with ten arguments from one with one,
+and passed a struct of four words, on x86-64 and aarch64, also without optimization. On riscv64 LLVM
+knows neither convention, so there a build uses the C backend or is an error. In C, clang asks for
+equal parameters on both sides, and GCC 13 has no such form, so the C backend uses `goto`, which
+every compiler has. The frame of such a C function has room for all its parts, so it is larger, and
+tail calls add nothing to it. A target in another package, `std` included, is compiled into it from
+its checked body.
 
-A function that makes a tail call, or is reached by one, uses the new convention. Nothing it is
-passed may lie in the frame of the function that makes the call. Today a slice travels as a pointer
-to a pair of address and length that the caller made, so `become sum(&xs[1..])` would leave that
-pointer hanging. All such records of the compiler, and all large arguments, travel by value: as
-plain LLVM values, since LLVM 18 overwrote `byval` arguments that change places in a tail call. A
-large result goes through the pointer that the function was given for its own. A tail call between
-two functions of type `!` works alike. One from a function with a result to one of type `!` is an
-ordinary call, as LLVM wants equal results; such a function cannot make a tail call back, so this
-happens once in a chain at most. Its address, where the program takes it, is that of a small
-function with the usual convention that calls it.
+A function that makes a tail call, or is reached by one, has two entries (RFC 0129). Tail calls go
+to the function itself, which uses the new convention. Ordinary calls, and its address where the
+program takes it, go to a small function in front of it with the usual convention. So a `become`
+that is added to a body does not compile the callers again. Nothing such a function is passed may
+lie in the frame of the function that makes the call. Today a slice travels as a pointer to a pair
+of address and length that the caller made, so `become sum(&xs[1..])` would leave that pointer
+hanging. All such records of the compiler, and all large arguments, travel by value: as plain LLVM
+values, since LLVM 18 overwrote `byval` arguments that change places in a tail call. A large result
+goes through the pointer that the function was given for its own. A tail call between two functions
+of type `!` works alike. One from a function with a result to one of type `!` is an ordinary call,
+as LLVM wants equal results; such a function cannot make a tail call back, so this happens once in a
+chain at most.
 
 ## Rules
 
@@ -176,6 +180,7 @@ same holds for `syntax.lex.contextual`, since both words stay names.
 | Ownership and permissions | `call.become.storage`. A permission that `return f(..)` would leave unused is the same error |
 | Erasure and runtime behavior | The words reach the backends as marks on a call. How deep the stack gets is the only difference that a program can notice |
 | Modules, compilation and caching | A release build of a caller depends on the body of an inlined function. The C backend compiles functions that call each other this way as one unit |
+| Stack traces | A `become` reuses the frame, so a trace shows the current function and the caller of the first one. A [record of recent moves](../../issues/become-trace-record.md) can come later. A development build has a frame for each `inline` call. In a release build only debug information can show it, which the backends do not write yet |
 | C interoperability | No word before a call of a C function. An `extern fn` written in Proverb may make a tail call: C calls the small function in front of it |
 | Diagnostics | Each error names what would have to run or live on, and the way out |
 | Trust model and Lean model | Core has the plain call. That each backend keeps the promise joins `trusted.backend`. The parser and the checks of this chapter get reference models |
@@ -237,4 +242,4 @@ What has run: the C and LLVM programs named above, and today's compiler on 31 of
 with `return` in place of `become` and nothing in place of `inline`. It accepts all but the three
 whose error is not about the words. Not tried: Cranelift's `return_call` in our backend, the C
 backend's form with `goto` for functions with contracts, what either word gains in a real Proverb
-program, and what the convention `tailcc` costs at ordinary calls.
+program, and what the second entry costs at ordinary calls.
