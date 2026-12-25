@@ -22,10 +22,10 @@
 //! and one minor premise per constructor of the block, and an auxiliary
 //! type stays written as `I Ds` with `I`'s own constructors. Mutual types
 //! are not admitted (`types.logical.recursive.mutual` rules them out). A
-//! type with one constructor and no recursive field is admitted too; Lean
-//! treats it as a structure, with eta rules and projections this kernel
-//! does not have, so this kernel accepts fewer conversions on it than
-//! Lean's, never more.
+//! logical type with one constructor and no recursive field is a structure,
+//! as in Lean: a value of it is its constructor at its fields. The constant
+//! `T.proj#i` is field `i` (Lean's `Expr.proj`), what the recursor gives on
+//! a value that is not known to be a constructor's.
 
 use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
@@ -115,6 +115,15 @@ impl Admitted {
         self.prop.is_some()
     }
 
+    /// Whether it is a structure: a logical type with one constructor and no
+    /// recursive field.
+    fn is_structure(&self) -> bool {
+        match &self.ctors[..] {
+            [c] => self.prop.is_none() && c.recursive.iter().all(Option::is_none),
+            _ => false,
+        }
+    }
+
     fn indices(&self) -> &[Term] {
         self.prop.as_deref().unwrap_or_default()
     }
@@ -170,6 +179,50 @@ fn rec_name(t: &str, b: u32) -> String {
     match b {
         0 => format!("{t}.rec"),
         _ => format!("{t}.rec_{b}"),
+    }
+}
+
+/// The projection of field `i` of the structure `t`.
+fn proj_name(t: &str, i: usize) -> String {
+    format!("{t}.proj#{i}")
+}
+
+/// The type `t` of field `i`, under the structure `name`'s `params`
+/// parameters and the fields before it, as one under the parameters and a
+/// value: each field before it is that value's. `depth` counts the binders
+/// inside `t`.
+fn field_of_value(t: &Term, name: &str, params: u32, i: u32, depth: u32) -> Term {
+    let at = |t: &Term, depth: u32| Box::new(field_of_value(t, name, params, i, depth));
+    match t {
+        Term::Bound { index } if *index >= depth => match i.checked_sub(1 + index - depth) {
+            Some(j) => app(
+                at_params(&proj_name(name, j as usize), params, depth + 1),
+                bound(depth),
+            ),
+            None => bound(index - i + 1),
+        },
+        Term::App { r#fn, arg } => Term::App {
+            r#fn: at(r#fn, depth),
+            arg: at(arg, depth),
+        },
+        Term::Lam { domain, body } => Term::Lam {
+            domain: at(domain, depth),
+            body: at(body, depth + 1),
+        },
+        Term::Pi { domain, body } => Term::Pi {
+            domain: at(domain, depth),
+            body: at(body, depth + 1),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => Term::LetE {
+            r#type: at(r#type, depth),
+            value: at(value, depth),
+            body: at(body, depth + 1),
+        },
+        other => other.clone(),
     }
 }
 
@@ -386,7 +439,8 @@ impl Kernel {
     }
 
     /// The inductive type a constant of an admitted inductive belongs to:
-    /// the type itself, one of its constructors, or its recursor.
+    /// the type itself, one of its constructors, its recursor, or a
+    /// structure's projection.
     pub(super) fn inductive_of(&self, n: &str) -> Option<&str> {
         if let Some((name, _)) = self.inductive_types.get_key_value(n) {
             return Some(name);
@@ -394,7 +448,95 @@ impl Kernel {
         if let Some((t, _)) = self.recursor_of(n) {
             return Some(t);
         }
+        if let Some((t, _)) = self.projection_of(n) {
+            return Some(t);
+        }
         self.ctor_of.get(n).map(|(t, _)| t.as_str())
+    }
+
+    /// The structure and the field that `n` is the projection of.
+    fn projection_of(&self, n: &str) -> Option<(&str, usize)> {
+        let (t, i) = n.rsplit_once(".proj#")?;
+        let (t, a) = self.inductives.get_key_value(t)?;
+        let i = i.parse::<usize>().ok()?;
+        let is = a.is_structure() && i < a.ctors[0].fields.len() && proj_name(t, i) == n;
+        is.then_some((t.as_str(), i))
+    }
+
+    /// The fields of `e`, a value of the structure `t` at `params`.
+    fn projections(&mut self, t: &str, params: &[Id], e: Id) -> Vec<Id> {
+        let n = self.inductives[t].ctors[0].fields.len();
+        (0..n)
+            .map(|i| {
+                let get = self.mk_constant(&proj_name(t, i), &[]);
+                let of = self.apps(get, params);
+                self.app(of, e)
+            })
+            .collect()
+    }
+
+    /// Eta for structures: whether `a`, reduced, and `b` are equal because
+    /// `a` is the constructor at the fields of `b`, or the structure has no
+    /// fields; none where `a` is no such value.
+    pub(super) fn structure_eta(
+        &mut self,
+        context: &mut Context,
+        a: Id,
+        b: Id,
+    ) -> Result<Option<bool>> {
+        let (head, args) = self.spine(a);
+        let Node::Constant(c, _) = self.node(head) else {
+            return Ok(None);
+        };
+        let Some((t, _)) = self.ctor_of.get(&*c).cloned() else {
+            return Ok(None);
+        };
+        let s = Arc::clone(&self.inductives[&t]);
+        let n = s.params as usize;
+        if !s.is_structure() || args.len() != n + s.ctors[0].fields.len() {
+            return Ok(None);
+        }
+        let (at, bt) = (self.known_type(context, a)?, self.known_type(context, b)?);
+        if !self.equal(context, at, bt)? {
+            return Ok(Some(false));
+        }
+        for (x, y) in (args[n..].iter()).zip(self.projections(&t, &args[..n], b)) {
+            if !self.equal(context, *x, y)? {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+
+    /// Whether the constant `t` is a structure without fields, all of whose
+    /// values are equal.
+    pub(super) fn is_unit(&self, t: &str) -> bool {
+        (self.inductives.get(t)).is_some_and(|a| a.is_structure() && a.ctors[0].fields.is_empty())
+    }
+
+    /// The projection `name` at a structure's constructor is that field.
+    pub(super) fn reduce_projection(
+        &mut self,
+        context: &mut Context,
+        name: &str,
+        args: &[Id],
+    ) -> Result<Option<Id>> {
+        let Some((t, i)) = self.projection_of(name) else {
+            return Ok(None);
+        };
+        let a = &self.inductives[t];
+        let (n, c) = (a.params as usize, &a.ctors[0]);
+        let (ctor, count) = (c.name.clone(), n + c.fields.len());
+        let Some(&value) = args.get(n) else {
+            return Ok(None);
+        };
+        let value = self.whnf(context, value)?;
+        let (head, fields) = self.spine(value);
+        let made = matches!(self.node(head), Node::Constant(c, _) if *c == ctor);
+        if !made || fields.len() != count {
+            return Ok(None);
+        }
+        Ok(Some(self.apps(fields[n + i], &args[n + 1..])))
     }
 
     /// The admitted type and the block type whose recursor `n` is:
@@ -854,6 +996,20 @@ impl Kernel {
             self.primitive_types.insert(key, id);
             return Ok(Some(id));
         }
+        if let Some((t, i)) = self.projection_of(n) {
+            let key = (n.to_string(), vec![]);
+            if let Some(&id) = self.primitive_types.get(&key) {
+                return Ok(Some(id));
+            }
+            let a = &self.inductives[t];
+            let field = &a.ctors[0].fields[i];
+            let field = field_of_value(field, t, a.params, i as u32, 0);
+            let ty = pi(at_params(t, a.params, 0), field);
+            let ty = (a.param_types.iter().rev()).fold(ty, |b, d| pi(d.clone(), b));
+            let id = self.input(&ty)?;
+            self.primitive_types.insert(key, id);
+            return Ok(Some(id));
+        }
         if let Some((t, b)) = self.recursor_of(n) {
             let u = match levels {
                 [u] if !self.inductives[t].is_prop() => u,
@@ -874,8 +1030,9 @@ impl Kernel {
 
     /// Iota: the recursor of a block type applied to a constructor
     /// application of that type is the constructor's minor premise at its
-    /// fields and the block's recursor at each recursive field. A declared
-    /// proposition's recursor makes a proof, and is left as it is.
+    /// fields and the block's recursor at each recursive field. Any value of
+    /// a structure is a constructor application, at its projections. A
+    /// declared proposition's recursor makes a proof, and is left as it is.
     pub(super) fn reduce_recursor(
         &mut self,
         context: &mut Context,
@@ -900,6 +1057,12 @@ impl Kernel {
         }
         let major = self.whnf(context, args[major_at])?;
         let (ctor, fields) = self.spine(major);
+        let known = |k: &Self, c: Id| matches!(k.node(c), Node::Constant(c, _) if k.ctor_of.contains_key(&*c));
+        if a.is_structure() && !self.preserve_definitions && !known(self, ctor) {
+            let fields = self.projections(&t, &args[..n], major);
+            let out = self.apps(args[n + 1], &fields);
+            return Ok(Some(self.apps(out, &args[major_at + 1..])));
+        }
         let Node::Constant(c, _) = self.node(ctor) else {
             return Ok(None);
         };
@@ -1088,10 +1251,10 @@ mod tests {
         assert!(env.infer(wrong).is_err());
     }
 
-    /// One constructor and no recursive field is a structure: admitted,
-    /// without Lean's eta rules.
+    /// One constructor and no recursive field is a structure, with Lean's
+    /// eta rule; a type that mentions itself has none.
     #[test]
-    fn a_structure_is_admitted() {
+    fn a_structure_is_its_constructor_at_its_fields() {
         let pair = Inductive {
             name: "Pair".into(),
             params: 0,
@@ -1105,7 +1268,36 @@ mod tests {
                 ),
             )],
         };
-        assert!(CheckedLogicEnv::with_inductives(&[pair], vec![]).is_ok());
+        let mut chain = pair.clone();
+        chain.name = "Chain".into();
+        chain.ctors[0] = ctor(
+            "Chain.mk",
+            pi(
+                constant("Chain", vec![]),
+                pi(constant("Nat", vec![]), constant("Chain", vec![])),
+            ),
+        );
+        let mut env = CheckedLogicEnv::with_inductives(&[pair, chain], vec![]).unwrap();
+        // `(x : T) : rec (fun _ => T) (fun a b [ih] => mk a b) x = x`
+        let mut same = |t: &str, first: &str, hypothesis: bool| {
+            let c = |n: String| constant(&n, vec![]);
+            let ty = || constant(t, vec![]);
+            let lam = |domain: Term, body: Term| Term::Lam {
+                domain: Box::new(domain),
+                body: Box::new(body),
+            };
+            let by = u32::from(hypothesis);
+            let made = apps(c(format!("{t}.mk")), [bound(1 + by), bound(by)]);
+            let made = if hypothesis { lam(ty(), made) } else { made };
+            let arm = lam(constant(first, vec![]), lam(constant("Nat", vec![]), made));
+            let rec = constant(&format!("{t}.rec"), vec![1]);
+            let read = apps(rec, [lam(ty(), ty()), arm, bound(0)]);
+            let eq = apps(constant("Eq", vec![1]), [ty(), read, bound(0)]);
+            let refl = apps(constant("Eq.refl", vec![1]), [ty(), bound(0)]);
+            env.check(lam(ty(), refl), pi(ty(), eq)).is_ok()
+        };
+        assert!(same("Pair", "Nat", false));
+        assert!(!same("Chain", "Chain", true));
     }
 
     /// A nested occurrence (the type as an argument of another inductive)

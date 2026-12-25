@@ -103,10 +103,8 @@ fn t_closed(t: &TTm) -> bool {
 fn shape_closed(s: &TShape) -> bool {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_closed(r#type),
-        TShape::Record { fields, .. }
-        | TShape::Enum {
-            variants: fields, ..
-        } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Record { fields, .. } => fields.iter().all(|(_, s)| shape_closed(s)),
+        TShape::Named { args, .. } => args.iter().all(t_closed),
     }
 }
 
@@ -188,7 +186,13 @@ fn t_atom(t: &TTm) -> String {
 fn t_shape(s: &TShape) -> String {
     match s {
         TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_atom(r#type),
-        TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
+        TShape::Record { name, .. } => name.clone(),
+        TShape::Named { name, args } => {
+            format!(
+                "{name}{}",
+                generics(args.iter().map(t_term).collect(), vec![])
+            )
+        }
     }
 }
 
@@ -1139,7 +1143,9 @@ fn struct_decl(st: &Store, s: &StructDecl) -> String {
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
-            s.indices.clone()
+            (s.indices.iter())
+                .map(|(x, a)| format!("{x}: {}", logical_ty(st, a)))
+                .collect()
         ),
         commas(s.fields.iter().map(|(f, t)| format!("{f}: {}", ty(st, t))))
     )

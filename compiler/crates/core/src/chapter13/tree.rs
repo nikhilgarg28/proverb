@@ -809,10 +809,8 @@ impl Shape {
     pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_const(found)),
+            Shape::Named { args, .. } => args.iter().any(|a| a.any_const(found)),
         }
     }
 
@@ -831,12 +829,9 @@ impl Shape {
                     .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(name, x)| (name.clone(), x.put(f)))
-                    .collect(),
+                args: args.iter().map(|a| a.put(f)).collect(),
             },
         }
     }
@@ -844,10 +839,8 @@ impl Shape {
     fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.holes_into(out),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Record { fields, .. } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
+            Shape::Named { args, .. } => args.iter().for_each(|a| a.holes_into(out)),
         }
     }
 }
@@ -868,12 +861,9 @@ impl Shape {
                     .map(|(f, x)| (f.clone(), x.subst(s)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
+                args: args.iter().map(|a| a.subst(s)).collect(),
             },
         }
     }
@@ -896,12 +886,9 @@ impl Shape {
                     .map(|(j, (f, x))| (f.clone(), x.bind_names(names, d + j as u32)))
                     .collect(),
             },
-            Shape::Enum { name, variants } => Shape::Enum {
+            Shape::Named { name, args } => Shape::Named {
                 name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(v, x)| (v.clone(), x.bind_names(names, d)))
-                    .collect(),
+                args: args.iter().map(|a| a.bind_names(names, d)).collect(),
             },
         }
     }
@@ -909,10 +896,8 @@ impl Shape {
     pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Record { fields, .. } => fields.iter().any(|(_, x)| x.any_var(p)),
+            Shape::Named { args, .. } => args.iter().any(|a| a.any_var(p)),
         }
     }
 }

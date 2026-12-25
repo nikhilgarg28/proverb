@@ -158,7 +158,7 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             body[1]["var"]["ty"]["int"]["width"] = json!(width);
             if target == width {
                 let mut st = c::new_store();
-                let p = read(&mut st, p).after(c::prelude());
+                let p = read(&mut st, p).complete_after(&mut st, c::prelude());
                 c::check::check_program(&mut st, &p).unwrap();
             } else {
                 rejected(p, "core.check.assign");
@@ -176,7 +176,7 @@ fn cached_library_requires_its_declarations_and_store() {
     let mut fixture: Value = serde_json::from_str(include_str!(
         "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
     )).unwrap();
-    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    let mut base = read(&mut st, fixture["program"].take()).complete_after(&mut st, c::prelude());
     c::check::check_program(&mut st, &base).unwrap();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
@@ -917,7 +917,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         (json!("client"), false),
     ] {
         p["fns"][main][1]["module"] = caller;
-        let full = read(&mut st, p.clone()).after(c::prelude());
+        let full = read(&mut st, p.clone()).complete_after(&mut st, c::prelude());
         let result = live.check(&mut st, &full, 2);
         if accepted {
             result.unwrap();
@@ -927,7 +927,7 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
         }
     }
     p["structs"][tok]["sealed"] = Value::Null;
-    let full = read(&mut st, p).after(c::prelude());
+    let full = read(&mut st, p).complete_after(&mut st, c::prelude());
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));

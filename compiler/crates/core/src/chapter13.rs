@@ -153,14 +153,17 @@ pub enum ShapeTree {
     Proof {
         prop: Box<TmTree>,
     },
+    /// A tuple's or a variant's payload: its components' snapshots.
     Record {
         name: String,
         fields: Vec<(String, ShapeTree)>,
     },
-    /// An enum: each variant with the record shape of its payload.
-    Enum {
+    /// The snapshot type of the struct, enum or union `name`, which has a
+    /// declaration of its own ([`SnapDecl`]), at the arguments for its
+    /// parameters (`core.check.snapshot.inductive`).
+    Named {
         name: String,
-        variants: Vec<(String, ShapeTree)>,
+        args: Vec<TmTree>,
     },
 }
 
@@ -1474,7 +1477,9 @@ pub struct StructDecl {
     pub c_abi: bool,
     pub name: String,
     pub type_params: Vec<TyParam>,
-    pub indices: Vec<String>,
+    /// Its logical parameters, each with its type over the type parameters
+    /// and those before it.
+    pub indices: Vec<(String, LogicalTy)>,
     pub fields: Vec<(String, Ty)>,
     /// The fields whose types are propositions, which elaboration knows
     /// from the source: a proof field's snapshot is the proof
@@ -1715,6 +1720,12 @@ pub struct Program {
     #[serde(default)]
     pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
     pub definitions: LayeredVec<Definition>,
+    /// The snapshot types of the structs, enums and unions that have one
+    /// (`Kernel.Program.snaps`). `inductives` and `definitions` have what the
+    /// proof kernel admits for each ([`snaps::SnapDecl`]). A program is
+    /// written without either, since they follow from its declarations.
+    #[serde(skip)]
+    pub snaps: LayeredVec<snaps::SnapDecl>,
     pub structs: LayeredVec<StructDecl>,
     pub enums: LayeredVec<EnumDecl>,
     pub traits: LayeredVec<TraitDecl>,
@@ -1784,8 +1795,9 @@ impl Program {
             .filter_map(|(n, fs)| Some((functions.get(n)?.body?.0, fs)))
             .collect();
         drop(functions);
+        let snaps = self.snaps.clone();
         for (slot, fs) in writes {
-            slot.body_mut(&mut self).fill(st, fs);
+            slot.body_mut(&mut self).fill(st, &snaps, fs);
         }
         self
     }
@@ -1850,6 +1862,7 @@ impl Program {
                 .definitions
                 .into_suffix(base.definitions.len())
                 .collect(),
+            snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
             structs: self.structs.into_suffix(base.structs.len()).collect(),
             enums: self.enums.into_suffix(base.enums.len()).collect(),
             traits: self.traits.into_suffix(base.traits.len()).collect(),
@@ -1875,6 +1888,7 @@ impl Program {
     pub fn freeze(&mut self) {
         self.inductives.freeze();
         self.definitions.freeze();
+        self.snaps.freeze();
         self.structs.freeze();
         self.enums.freeze();
         self.traits.freeze();
@@ -1893,6 +1907,7 @@ impl Program {
             || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
             && self.inductives.starts_with(&base.inductives)
             && self.definitions.starts_with(&base.definitions)
+            && self.snaps.starts_with(&base.snaps)
             && self.structs.starts_with(&base.structs)
             && self.enums.starts_with(&base.enums)
             && self.traits.starts_with(&base.traits)
@@ -1925,6 +1940,7 @@ impl Program {
             scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
+            snaps: self.snaps.after(&prelude.snaps),
             structs: self.structs.after(&prelude.structs),
             enums: self.enums.after(&prelude.enums),
             traits: self.traits.after(&prelude.traits),
@@ -1941,6 +1957,20 @@ impl Program {
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
         }
+    }
+}
+
+impl Program {
+    /// [`Self::after`] for a program that nothing has elaborated, such as
+    /// one read from the Lean model's export, which leaves out what follows
+    /// from the declarations: with the snapshot types of its structs and
+    /// enums ([`snaps::with_snapshots`]).
+    pub fn complete_after(
+        self,
+        st: &mut proverb_store::terms::Store,
+        prelude: &Program,
+    ) -> Program {
+        snaps::with_snapshots(st, &self.after(prelude), prelude)
     }
 }
 
@@ -1968,7 +1998,7 @@ impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
     pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
-        let p = self.program.after(prelude);
+        let p = self.program.complete_after(st, prelude);
         match &self.fills {
             Some(fs) => p.filled(st, fs),
             None => p,
@@ -2122,6 +2152,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 pub mod print;
+pub mod snaps;
 pub mod terms;
 pub mod tree;
 pub mod typeid;

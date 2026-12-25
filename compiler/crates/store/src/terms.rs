@@ -88,7 +88,7 @@ pub mod tag {
     // shapes, and a shape's named part
     pub const SHAPE_SCALAR: u32 = 48;
     pub const SHAPE_RECORD: u32 = 49;
-    pub const SHAPE_ENUM: u32 = 50;
+    pub const SHAPE_NAMED: u32 = 50;
     pub const SHAPE_PART: u32 = 51;
     pub const SHAPE_PROOF: u32 = 52;
 }
@@ -166,7 +166,8 @@ fn ops(t: u32) -> Option<[Op; 3]> {
         tag::MODEL => [T, T, Unused],
         tag::HOLE => [Num, Unused, Unused],
         tag::NOW => [Num, Sym, Unused],
-        tag::SHAPE_RECORD | tag::SHAPE_ENUM => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_RECORD => [Sym, Ids(Sort::Part), Unused],
+        tag::SHAPE_NAMED => [Sym, Ids(Sort::Term), Unused],
         tag::SHAPE_PART => [Sym, S, Unused],
         _ => return None,
     })
