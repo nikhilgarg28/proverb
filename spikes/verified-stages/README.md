@@ -136,6 +136,55 @@ opening definitions, taking an `if` apart, and moving facts along equations.
   refused (P0300), so `found` takes `q` as a `Nat` argument.
 - `Some(q) # (proof)` is still refused (P0300).
 
+### A third time: filling a whole table
+
+Written on December 25, on main at `81e16072e`, which can prove things about a
+slice after an element of it is written (RFC 0105).
+[stage/table.prvb](stage/table.prvb) adds `resolve_all`, the shape a real stage
+has: one call fills an output slice with the answer for every use in the
+program, and its `gives` says so for each entry.
+
+```rust
+fn resolve_all(kinds: &[u32], names: &[u32], out: &mut [usize], ks: List<Nat>, ns: List<Nat>)
+    needs(..)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(forall |i: Nat| i < kinds.len() ==> i < final!(out).len()
+            ==> nth(ks, 0, i) === 4 ==> answer(ks, ns, i, final!(out)[i])),
+    )
+```
+
+- It checks in 0.8 s, and nothing is assumed.
+- 13 broken versions are rejected: the seven of before, and six that break the
+  table, such as leaving out the last entry (`stage/broken.py <proverb>
+  table.prvb`).
+- The compiled function agrees with a direct reading of the specification on
+  every program of up to 8 tokens: 2,015,539 tables with 5,240,402 uses
+  ([stage/brute_table.c](stage/brute_table.c)).
+- It calls `resolve` for each use, so it takes quadratic time. A real stage
+  walks the program once with a stack of open blocks. That is not written.
+- Lean has not checked this one: the exporter covers no `&mut` yet.
+- Entries of tokens that are not uses keep what they held. The contract does
+  not say so.
+
+About 110 lines are new. 32 of them are four lemmas that say nothing about
+names, above all that writing one more element keeps what holds of the earlier
+ones (`extend`). They belong in `std`, for every loop that fills a slice.
+
+It ran into five gaps of the compiler, all still there on `81e16072e`:
+
+1. `let p: @(forall ..) = |j, h| ..` in a run-time function can't use a local
+   (P0209 "has not captured"), while assigning the same closure to a variable
+   can. The lemmas `grow` and `all_below` only work around this.
+2. `Some(r - 1)` with `r: Nat` in a logic fn is the internal error P0907.
+   `let j: Nat = r - 1; Some(j)` works.
+3. A stored proof about a slice can't be used after the slice is written:
+   `let o = keep(0, _)` is typed as if it were about the new value (P0200).
+4. `v(Some(j))` in a proposition, with `j: usize` and `v` taking an
+   `Option<Nat>`, is not supported (P0300). `Some(model!(j))` works.
+5. `prove!(forall |j: Nat| j < s.len() ==> s[j] === 7) by |j, h| ..` finds no
+   bound for its own `s[j]` (P0312).
+
 ### B. Lean checks the model and the code
 
 `proverb elab --core` already contains what Lean needs: every proof is a
@@ -286,3 +335,4 @@ python3 rust/corpus.py rust/target/release/to-rust
 
 `stage/brute.c` includes the C of the resolver:
 `proverb build --emit c -o scopes.c stage/scopes.prvb`.
+`stage/brute_table.c` does the same with `table.c` from `stage/table.prvb`.

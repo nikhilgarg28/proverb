@@ -1,6 +1,6 @@
-"""Break the resolver in seven ways and confirm the compiler rejects each.
+"""Break the resolver in several ways and confirm the compiler rejects each.
 
-    python3 broken.py <proverb> [scopes_short.prvb]
+    python3 broken.py <proverb> [scopes_short.prvb | table.prvb]
 """
 import os
 import subprocess
@@ -21,6 +21,15 @@ VERSIONS = {
     "returns the position after the declaration": ("return Some(q);", "return Some(p);"),
     "gives up at the declaration": (FOUND, "            return None;"),
 }
+if FILE == "table.prvb":
+    VERSIONS |= {
+        "stores the position itself": ("            j + 1\n        }\n    }\n}\n\nfn resolve_all", "            j\n        }\n    }\n}\n\nfn resolve_all"),
+        "fills declarations, not uses": ("if kinds[i] == 4 {", "if kinds[i] == 3 {"),
+        "writes every answer to the first entry": ("out[i] = a;", "out[0] = a;"),
+        "never writes": ("            out[i] = a;\n", ""),
+        "leaves out the last entry": ("while i < kinds.len() {", "while i + 1 < kinds.len() {"),
+        "looks up another name": ("resolve(&kinds, &names, i, names[i], ks, ns)", "resolve(&kinds, &names, i, names[0], ks, ns)"),
+    }
 
 
 def run(version):
@@ -30,7 +39,9 @@ def run(version):
         with open(f"{folder}/broken.prvb", "w") as f:
             f.write(WHOLE.replace(old, new))
         check = subprocess.run([sys.argv[1], "check", f"{folder}/broken.prvb"], capture_output=True, text=True, cwd=folder)
-    refused = check.returncode == 1 and "error[P0312]" in check.stderr + check.stdout
+    # P0200: a proof of the wrong statement, which a lemma's result can be
+    said = check.stderr + check.stdout
+    refused = check.returncode == 1 and any(f"error[{c}]" in said for c in ("P0312", "P0200"))
     return name, "rejected" if refused else "NOT REJECTED"
 
 
