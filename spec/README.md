@@ -65,13 +65,18 @@ predate numbered RFCs without changing their status.
 | [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
 | [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
+| [97-proposed-loop-labels](97-proposed-loop-labels.md) | Labels on loops and blocks, `break` and `continue` of an outer loop (RFC 0097, proposed) |
 | [99-proposed-projected-bounds](99-proposed-projected-bounds.md) | Bounds on associated types in implementations (RFC 0099, proposed) |
 | [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, accepted, being built) |
 | [104-proposed-proof-holes](104-proposed-proof-holes.md) | What a proof hole may do by itself (RFC 0104, accepted, being built) |
+| [108-proposed-recursive-types-in-proofs](108-proposed-recursive-types-in-proofs.md) | Snapshots of runtime types that contain themselves (RFC 0108, accepted, not built) |
 | [113-proposed-deciding-propositions](113-proposed-deciding-propositions.md) | Deciders for `decide!`, `DecidableEq`, `#[decidable]` and `classical!` (RFC 0113, accepted, not built) |
+| [123-proposed-closure-lists](123-proposed-closure-lists.md) | Closures list everything they use, by name or by type (RFC 0123, accepted, not built) |
+| [127-proposed-types-in-groups](127-proposed-types-in-groups.md) | Types that contain each other, and logic fns that call each other (RFC 0127, accepted, not built) |
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
-| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFC 0121, accepted, not built) |
+| [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121 and 0130, accepted, not built) |
 | [126-proposed-inline-and-become](126-proposed-inline-and-become.md) | `inline f(..)` and `become f(..)`: promises about how one call is made (RFC 0126, proposed) |
+| [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, not built) |
 
 ## Conventions
 

@@ -30,7 +30,7 @@ use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
 };
-use super::{Equation, Fact, Gives, GoalId, Host, Opening, condition};
+use super::{Defines, Equation, Fact, Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
 const ROUNDS: usize = 12;
@@ -202,8 +202,10 @@ impl Host<'_, '_> {
         for n in names {
             match &*self.gives(*n)? {
                 // a value, `fn empty() -> T`, is opened wherever it stands
-                Gives::Definition { path, arity: 0, .. } => values.push((*n, *path)),
-                Gives::Definition { .. } => opens.push(*n),
+                gives @ Gives::Definition(of, _) if of.arity == 0 => {
+                    values.extend(gives.defines().map(|of| (*n, of.path)));
+                }
+                Gives::Definition(..) => opens.push(*n),
                 Gives::Lemma(rule) => lemmas.push((rule.says, rule.lemma)),
             }
         }
@@ -734,39 +736,20 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
     /// How the definition `name` opens `t`, if it is a call of that.
     fn opens_call(&mut self, name: usize, t: Tm) -> Option<ToOpen> {
         let gives = self.host.gives(name).ok()?;
-        let Gives::Definition {
-            path,
-            arity: takes,
-            opens: Some(opens),
-        } = &*gives
-        else {
-            return None;
-        };
         let st = &*self.host.logic.st;
-        if head(st, t) != *path {
-            return None;
-        }
+        let f = head(st, t);
+        let of = gives.defines().find(|of| of.path == f)?;
+        of.opens?;
         // a call that gives a function may be applied at once
         let mut call = t;
-        for _ in *takes..arity(st, call) {
+        for _ in of.arity..arity(st, call) {
             (call, _) = app(st, call)?;
         }
-        (arity(st, call) == *takes).then_some(ToOpen {
-            call,
-            path: *path,
-            takes: *takes,
-            opens: *opens,
-        })
+        (arity(st, call) == of.arity).then_some(ToOpen { call, of })
     }
 
     fn opened(&mut self, b: &Branch, open: ToOpen) -> Option<Equation> {
-        let ToOpen {
-            call,
-            path,
-            takes,
-            opens,
-        } = open;
-        self.host.opened(&b.l, path, takes, opens, call)
+        self.host.opened(&b.l, open.of, open.call)
     }
 
     /// One round of instances: did it find a new one? A `loose` round takes
@@ -1746,9 +1729,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
 /// A call and the definition that opens it.
 struct ToOpen {
     call: Tm,
-    path: Tm,
-    takes: usize,
-    opens: Opening,
+    of: Defines,
 }
 
 /// `x === t` for a variable `x`. A number only where `t` is a variable or a

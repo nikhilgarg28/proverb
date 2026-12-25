@@ -1,0 +1,17 @@
+{
+  "question": "Is a permission in a loop label's `needs` found by its type at every way in?",
+  "spec": [
+    "ops.label.needs",
+    "fn.contract.find"
+  ],
+  "rfc": "0097",
+  "issue": "issues/loop-labels.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\ntrait Gate {\n    type Key: Fungible;\n    fn turn(&self) needs(Self::Key) gives(Self::Key);\n}\nfn f<T: Gate>(t: &T, n: u32) needs(T::Key) gives(T::Key) {\n    let mut i = 0u32;\n    'next: needs(@(i <= n), T::Key)\n    while i < n gives(T::Key) {\n        t.turn();\n        i = i + 1;\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
+  }
+}
