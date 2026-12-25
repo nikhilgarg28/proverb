@@ -7,7 +7,7 @@ use std::perm::{Abort, Fungible, Heap};
 #[derive(!Discard, Phantom)]
 struct Ticket { }
 impl Fungible for Ticket {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 fn close(t: Ticket) -> u32 { let Ticket { } = t; 1 }
 

@@ -6,7 +6,7 @@ use std::perm::{Abort, Fungible};
 #[derive(!Discard, Phantom)]
 struct Ticket { }
 impl Fungible for Ticket {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 fn stamp(t: Ticket) -> (r: u32) gives(Ticket) { 1 }
