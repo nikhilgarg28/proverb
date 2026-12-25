@@ -28,9 +28,7 @@ use crate::ty::{
     Store, Ty, Types,
 };
 pub(crate) use by::operation;
-pub(crate) use patterns::{
-    ConstValue, Initializer, associated_value, const_value, initializer, literal_initializer,
-};
+pub(crate) use patterns::{ConstValue, associated_value, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};

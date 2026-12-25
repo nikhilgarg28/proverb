@@ -50,20 +50,19 @@ use foundation::mem::Loc;
 use std::ffi::c_void;
 use std::mem::Ptr;
 
-logic fn libc() -> AllocId { AllocId::named(1) }
-const LIBC: AllocId = libc();
+const LIBC: AllocId = AllocId::named(100);
 
 use "stdlib.h" {
     trusted "calloc(3), which this program assumes does not fail"
-    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {libc()}>);
+    fn calloc(count: usize, size: usize) -> (a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>);
     trusted "malloc(3)"
-    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {libc()}>)>;
+    fn malloc(size: usize) -> Option<(a: Loc, p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}>)>;
     trusted "free(3)"
     fn free<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 8, 16, LIBC>);
 }
 
 #[derive(!Discard)]
-struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {libc()}> }
+struct Block<a: Loc> { p: Ptr<c_void>, f: Fresh<a, 8, 16, {AllocId::named(100)}> }
 
 fn at_once() -> u32 { let (_a, p, f) = calloc(1, 8); free(p, f); 2 }
 fn kept_whole() -> u32 { let r = calloc(1, 8); let (_a, p, f) = r; free(p, f); 3 }
