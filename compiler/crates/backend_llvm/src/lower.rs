@@ -341,6 +341,11 @@ impl Lower<'_> {
                     self.store(&ptr, v);
                     args.push(ptr);
                 }
+                Pass::Slice => {
+                    args.push(self.expr(format!("load ptr, ptr {}, align 1", v.v)));
+                    let len = self.offset(&v.v, 8);
+                    args.push(self.expr(format!("load i32, ptr {len}, align 1")));
+                }
                 Pass::Chunks(n) => args.extend(self.chunks(v, *n)),
             }
         }
@@ -399,7 +404,7 @@ impl Lower<'_> {
                     self.ins(format!("ret {{ i64, i64 }} {b}"));
                 }
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack(_) | Pass::Slice => unreachable!(),
         }
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
@@ -1040,7 +1045,17 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                let place = format!("%a{next}");
+                let place = if matches!(pass, Pass::Slice) {
+                    // The descriptor's address stays in this function: erasure
+                    // returns a slice, and what is around one, by value.
+                    self.ins(format!("store ptr %a{next}, ptr {ptr}, align 8"));
+                    let len = self.offset(&ptr, 8);
+                    next += 1;
+                    self.ins(format!("store i32 %a{next}, ptr {len}, align 4"));
+                    ptr
+                } else {
+                    format!("%a{next}")
+                };
                 if self.readable
                     && let Type::Slice(element) = self.p.types[ty.0]
                 {
@@ -1068,7 +1083,7 @@ impl Lower<'_> {
                     }
                     next += n;
                 }
-                Pass::Void => unreachable!(),
+                Pass::Void | Pass::Slice => unreachable!(),
             }
         }
     }
