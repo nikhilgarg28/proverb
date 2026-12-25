@@ -1,0 +1,102 @@
+use std::logical::{TotalOrder, ModelOf};
+use std::cmp::Ordering;
+
+trait Compared: Eq where ModelOf<Self>: TotalOrder {
+    fn compare(&self, other: &Self) -> (o: Ordering)
+        gives(
+            @(
+                match o {
+                    Ordering::Less => <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !<ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other
+                        && <ModelOf<Self> as TotalOrder>::le(self, other)
+                        && <ModelOf<Self> as TotalOrder>::le(other, self),
+                    Ordering::Greater => <ModelOf<Self> as TotalOrder>::le(other, self)
+                        && !<ModelOf<Self> as TotalOrder>::le(self, other)
+                        && !(self == other),
+                }
+            ),
+        );
+}
+
+impl Compared for u8 {
+    fn compare(&self, other: &Self) -> (o: Ordering)
+        gives(
+            @(
+                match o {
+                    Ordering::Less => <Nat as TotalOrder>::le(self, other)
+                        && !<Nat as TotalOrder>::le(other, self)
+                        && !(self == other),
+                    Ordering::Equal => self == other && <Nat as TotalOrder>::le(self, other)
+                        && <Nat as TotalOrder>::le(other, self),
+                    Ordering::Greater => <Nat as TotalOrder>::le(other, self)
+                        && !<Nat as TotalOrder>::le(self, other)
+                        && !(self == other),
+                }
+            ),
+        )
+    {
+        let _dir = Nat::order_le(self, other);
+        let _rev = Nat::order_le(other, self);
+        if self < other {
+
+            Ordering::Less
+        } else if self == other {
+            Ordering::Equal
+        } else {
+
+            Ordering::Greater
+        }
+    }
+}
+
+fn ordered_pair<T: Compared + Model>(x: &T, y: &T) -> (r: bool)
+    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+{
+    match x.compare(&y) {
+        Ordering::Less => true,
+        Ordering::Equal => true,
+        Ordering::Greater => false,
+    }
+}
+
+logic fn signed(a: Int, b: Int, h: @(<Int as TotalOrder>::le(a, b))) -> @(a <= b) {
+    let _defn = Int::order_le(a, b);
+    _
+}
+
+logic fn transitive<T: TotalOrder + Copy>(
+    a: T,
+    b: T,
+    c: T,
+    ab: @(T::le(a, b)),
+    bc: @(T::le(b, c)),
+) -> @(T::le(a, c)) {
+    T::le_trans(a, b, c, ab, bc)
+}
+
+logic fn total<T: TotalOrder + Copy>(a: T, b: T) -> @(T::le(a, b) || T::le(b, a)) {
+    T::le_total(a, b)
+}
+
+logic fn reflexive<T: TotalOrder + Copy>(a: T) -> @(T::le(a, a)) {
+    T::le_refl(a)
+}
+
+logic fn round_trip<T: TotalOrder + Copy>(a: T, b: T, eq: @(a == b)) -> @(T::le(b, a)) {
+    let both = T::le_of_equiv(a, b, eq);
+    _
+}
+
+logic fn same<T: TotalOrder + Copy>(a: T, b: T, ab: @(T::le(a, b)), ba: @(T::le(b, a))) -> @(
+    a == b
+) {
+    let equivalent = T::le_antisym(a, b, ab, ba);
+    _
+}
+
+logic fn ordered(a: Nat, b: Nat, h: @(a <= b)) -> @(<Nat as TotalOrder>::le(a, b)) {
+    let _defn = Nat::order_le(a, b);
+    _
+}

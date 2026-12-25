@@ -658,6 +658,20 @@ impl<'de, T: Clone + Deserialize<'de>> Deserialize<'de> for LayeredVec<T> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn first_freeze_moves_entries_and_clones_share_them() {
+        let mut table = LayeredMap::new();
+        table.insert(1, String::from("library"));
+        let original = table.get(&1).unwrap().as_ptr();
+        table.freeze();
+        let mut client = table.clone();
+        assert_eq!(original, client.get(&1).unwrap().as_ptr());
+        client.insert(1, String::from("client"));
+        client.freeze();
+        assert_eq!(client.get(&1).unwrap(), "client");
+        assert_eq!(table.get(&1).unwrap(), "library");
+    }
+
     /// Layers make one map: added entries replace the base's, removed ones
     /// are gone, and order is by key.
     #[test]

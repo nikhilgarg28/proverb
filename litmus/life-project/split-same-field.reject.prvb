@@ -1,0 +1,42 @@
+//~ question: Is a split that yields the same field twice rejected?
+//~ spec: life.split, fn.accessor.one, core.check.accessor-def
+//~ rfc: 0105
+
+use std::lifetime::{Split};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair<T: ?Discard> {
+    a: T,
+    b: T,
+}
+
+#[derive(Copy)]
+struct Both {}
+
+impl<T: ?Discard> Split<Pair<T>> for Both {
+    type Left = T;
+
+    type Right = T;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair<T>>) -> Prop {
+        0 === 0
+    }
+
+    fn check(self, whole: &Pair<T>) -> (b: bool)
+        gives(@(b === true ==> <Self as Split<Pair<T>>>::ok(self, whole)))
+    {
+        let holds: @(0 === 0) = _;
+        let e = prove!(
+            <Self as Split<Pair<T>>>::ok(self, whole) === unfold!(<Self as Split<Pair<T>>>::ok(self, whole))
+        );
+        let ok: @(<Self as Split<Pair<T>>>::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
+        true
+    }
+
+    fn split(self, whole: &mut Pair<T>) -> (a: &mut T, b: &mut T)
+        needs(@(<Self as Split<Pair<T>>>::ok(self, whole)))
+    {
+        (whole.a, whole.a) //~ error[P0307]: an exclusive result overlaps another returned place
+    }
+}
+//~ if-run: two exclusive references would name the same field
