@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1268;
+const CORPUS_SIZE: usize = 1269;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -628,18 +628,19 @@ fn models_of_struct_and_enum_values_reduce() {
     p.inductives.push(Inductive {
         name: "Opt.model".into(),
         params: 1,
-        r#type: pi(s1(), s1()),
+        r#type: pi(s1(), s1()).into(),
         ctors: vec![
             Ctor {
                 name: "Opt.model.None".into(),
-                r#type: pi(s1(), opt_t(Term::Bound { index: 0 })),
+                r#type: pi(s1(), opt_t(Term::Bound { index: 0 })).into(),
             },
             Ctor {
                 name: "Opt.model.Some".into(),
                 r#type: pi(
                     s1(),
                     pi(Term::Bound { index: 0 }, opt_t(Term::Bound { index: 1 })),
-                ),
+                )
+                .into(),
             },
         ],
         after: None,
@@ -647,10 +648,10 @@ fn models_of_struct_and_enum_values_reduce() {
     p.inductives.push(Inductive {
         name: "Pair.model".into(),
         params: 0,
-        r#type: s1(),
+        r#type: s1().into(),
         ctors: vec![Ctor {
             name: "Pair.model.mk".into(),
-            r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
+            r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))).into(),
         }],
         after: None,
     });
@@ -659,10 +660,10 @@ fn models_of_struct_and_enum_values_reduce() {
     p.inductives.push(Inductive {
         name: "Grid.model".into(),
         params: 0,
-        r#type: s1(),
+        r#type: s1().into(),
         ctors: vec![Ctor {
             name: "Grid.model.mk".into(),
-            r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")),
+            r#type: pi(kapp(kc("List"), kc("Pair.model")), kc("Grid.model")).into(),
         }],
         after: None,
     });

@@ -1,6 +1,6 @@
 # RFC 0142: Memory operands of asm code in the core
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/asm-memory-core.md
 - **Supersedes:** none
 
