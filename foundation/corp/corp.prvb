@@ -377,20 +377,19 @@ pub logic fn exchanges_from<K: Corp>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-// Who hands out a block and takes it back (`mem.alloc.id`). `named` gives
-// different ones different names; what a name stands for is the business of
-// the allocator that uses it.
+// Who hands out a block and takes it back (`mem.alloc.id`). An allocator is
+// named by a type, so no two crates name the same one by accident.
 #[derive(Logical, Copy)]
 pub struct AllocId {
-    key: Nat,
+    key: TypeId,
 }
 
 impl AllocId {
     // A C function takes back a block only for an allocator that a constant
     // names this way (`env.fresh`).
-    #[attr(Lang { item: "mem.alloc_id.named" })]
-    pub logic fn named(key: Nat) -> AllocId {
-        AllocId { key }
+    #[attr(Lang { item: "mem.alloc_id.of" })]
+    pub logic fn of<T: ?Discard + Typed>() -> AllocId {
+        AllocId { key: typeid<T>() }
     }
 }
 

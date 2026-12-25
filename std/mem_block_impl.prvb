@@ -9,8 +9,11 @@ struct MemBlock<const N: usize, const ALIGN: usize> {
     fits: @(N > 0 && is_pow2(ALIGN)),
 }
 
+// No allocator: the type that names a mem block's own bytes.
+struct Inline {}
+
 logic fn origin() -> AllocId {
-    AllocId::named(1)
+    AllocId::of<Inline>()
 }
 
 impl<const N: usize, const ALIGN: usize> MemBlock<N, ALIGN> {
