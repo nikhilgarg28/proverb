@@ -500,10 +500,14 @@ pub(super) fn stated(
 
 /// The decider of `a === b` that the trait `path` declares, from its
 /// interface: `same` with the two halves of `decides`.
-pub(super) fn equality(path: &str, interface: &Interface) -> Option<Vec<(String, Tm, Tm)>> {
+pub(super) fn equality(
+    env: &super::Env,
+    path: &str,
+    interface: &Interface,
+) -> Option<Vec<(String, Tm, Tm)>> {
     let (ty, w, a, b) = ("$type", "$witness", "$a", "$b");
     let member = |name: &str| {
-        let f = project_interface(interface, name, &[var(ty)], var(w))?;
+        let f = project_interface(env, interface, name, &[var(ty)], var(w))?;
         Some(apps(f, [var(a), var(b)]))
     };
     let value = member("same")?;

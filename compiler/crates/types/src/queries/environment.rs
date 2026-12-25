@@ -17,6 +17,8 @@ pub struct Scope {
 pub struct Classes {
     pub copy: bool,
     pub discard: bool,
+    /// Dropping it runs nothing (`values.drop.union`).
+    pub plain: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -167,6 +169,68 @@ impl<'p> Environment<'p> {
         }
         candidates
     }
+    /// Whether trait `name` requires `wanted` of its receiver, through
+    /// its supertraits.
+    fn requires(&self, name: &str, wanted: &str, depth: usize) -> bool {
+        if name == wanted {
+            return true;
+        }
+        depth < 32
+            && self
+                .program
+                .interfaces()
+                .find(|d| d.name == name)
+                .is_some_and(|d| {
+                    d.bounds
+                        .iter()
+                        .any(|b| self.requires(&b.name, wanted, depth + 1))
+                })
+    }
+    fn typed_evidence(&mut self, scope: &Scope, a: &TraitApplication) -> Result<Evidence<'p>> {
+        let parts: Vec<Ty> = match &a.receiver {
+            Ty::Bool | Ty::Unit | Ty::Number(_) => vec![],
+            Ty::Ptr(t) | Ty::Slice(t) => vec![(**t).clone()],
+            Ty::Array(t, n) => vec![(**t).clone(), (**n).clone()],
+            Ty::Apply(name, types, indices) => {
+                let indexed = self
+                    .program
+                    .structure(name)
+                    .is_some_and(|d| !d.indices.is_empty());
+                if !indices.is_empty() || indexed || name == super::ARROW {
+                    return Err(format!("{}: {name} has no type key", a.name));
+                }
+                types.clone()
+            }
+            // a parameter by a bound whose trait requires `Typed`
+            // (`Corp: Typed`); the direct bound was looked for already
+            Ty::Param(_) | Ty::Assoc(..) => {
+                let implied = scope
+                    .bounds
+                    .iter()
+                    .filter(|b| b.receiver == a.receiver)
+                    .any(|b| self.requires(&b.name, &a.name, 0));
+                return if implied {
+                    Ok(Evidence::Bound)
+                } else {
+                    Err(format!(
+                        "{}: the parameter is not known to have a type key",
+                        a.name
+                    ))
+                };
+            }
+            _ => return Err(format!("{}: the receiver has no type key", a.name)),
+        };
+        for t in parts {
+            let part = TraitApplication {
+                name: a.name.clone(),
+                receiver: t,
+                types: vec![],
+                indices: vec![],
+            };
+            self.evidence(scope, &part)?;
+        }
+        Ok(Evidence::Bound)
+    }
     pub fn bound_evidence(&self, scope: &Scope, goal: &TraitApplication) -> bool {
         if self.direct_bound_evidence(goal, scope.bounds.clone()) {
             return true;
@@ -255,6 +319,16 @@ impl<'p> Environment<'p> {
             }
             if this.normalized_bound_evidence(scope, &a) {
                 return Ok(Evidence::Bound);
+            }
+            // `Typed` by the type's structure (`logic.typeid`), as the
+            // type checker decides it: no logical indices, no function
+            // pointers, and every type argument `Typed` in turn
+            if this
+                .program
+                .interfaces()
+                .any(|d| d.name == a.name && d.typed)
+            {
+                return this.typed_evidence(scope, &a);
             }
             let (d, m) = matching::select(this.program.candidates(&a), &a)?;
             if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
@@ -355,7 +429,10 @@ impl<'p> Environment<'p> {
                 });
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.normalize(scope, u)?)),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.normalize(scope, u)?), n.clone()),
+            Ty::Array(u, n) => Ty::Array(
+                Box::new(self.normalize(scope, u)?),
+                Box::new(self.normalize(scope, n)?),
+            ),
             Ty::Slice(u) => Ty::Slice(Box::new(self.normalize(scope, u)?)),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter()
@@ -385,6 +462,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: p.copy,
                         discard: p.discard,
+                        plain: p.copy,
                     }
                 }
                 Ty::Assoc(n, _, _, _, member, _) => {
@@ -397,11 +475,18 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: a.copy,
                         discard: a.discard,
+                        plain: a.copy,
                     }
                 }
-                Ty::Bool | Ty::Unit | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => Classes {
+                Ty::Bool
+                | Ty::Unit
+                | Ty::Ptr(_)
+                | Ty::Number(_)
+                | Ty::FnPtr(..)
+                | Ty::ExternFn(..) => Classes {
                     copy: true,
                     discard: true,
+                    plain: true,
                 },
                 Ty::Array(u, _) => this.classes(scope, u)?,
                 Ty::Slice(_) => Classes::default(),
@@ -410,6 +495,7 @@ impl<'p> Environment<'p> {
                         Classes {
                             copy: d.copy,
                             discard: !d.linear,
+                            plain: !d.linear && !d.drops,
                         }
                     } else {
                         return Err(format!("unknown type {n}"));
@@ -425,43 +511,38 @@ impl<'p> Environment<'p> {
                             ..Classes::default()
                         });
                     }
-                    let (parameters, logical, fields, copy, discard, drops) =
-                        if let Some(d) = this.program.structure(n) {
-                            (
-                                &d.parameters,
-                                &d.indices,
-                                d.definition
-                                    .fields
-                                    .iter()
-                                    .map(|(_, t)| t)
-                                    .collect::<Vec<_>>(),
-                                d.definition.copy,
-                                !d.definition.linear,
-                                d.definition.drops,
-                            )
-                        } else {
-                            return Err(format!("unknown generic type {n}"));
-                        };
-                    if parameters.len() != args.len() || logical.len() != indices.len() {
+                    let Some(d) = this.program.structure(n) else {
+                        return Err(format!("unknown generic type {n}"));
+                    };
+                    if d.parameters.len() != args.len() || d.indices.len() != indices.len() {
                         return Err(format!("{n}: wrong generic argument count"));
                     }
                     let subst = Substitution {
-                        types: parameters
+                        types: (d.parameters)
                             .iter()
                             .map(|p| p.name.clone())
                             .zip(args.iter().cloned())
                             .collect(),
-                        indices: logical
+                        indices: (d.indices)
                             .iter()
                             .cloned()
                             .zip(indices.iter().cloned())
                             .collect(),
                     };
-                    let mut c = Classes { copy, discard };
-                    for f in fields {
+                    let d = &d.definition;
+                    let mut c = Classes {
+                        copy: d.copy,
+                        discard: !d.linear,
+                        plain: !d.linear && !d.drops,
+                    };
+                    for (_, f) in &d.fields {
                         let f = this.classes(scope, &subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= drops || f.discard;
+                        c.discard &= d.drops || f.discard;
+                        c.plain &= f.plain;
+                    }
+                    if d.union {
+                        c.discard = c.plain;
                     }
                     c
                 }
@@ -541,7 +622,11 @@ impl<'p> Environment<'p> {
                 }
                 self.evidence(scope, &a)?;
             }
-            Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.well_formed(scope, u)?,
+            Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(scope, u)?,
+            Ty::Array(u, n) => {
+                self.well_formed(scope, u)?;
+                self.well_formed(scope, n)?;
+            }
             Ty::FnPtr(ps, r) => {
                 for (_, t) in ps {
                     self.well_formed(scope, t)?;
@@ -559,7 +644,7 @@ impl<'p> Environment<'p> {
                     return Err(format!("unknown type {n}"));
                 }
             }
-            Ty::Bool | Ty::Unit => {}
+            Ty::Bool | Ty::Unit | Ty::Number(_) => {}
         }
         Ok(())
     }

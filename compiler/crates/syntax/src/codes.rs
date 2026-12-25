@@ -24,6 +24,8 @@ pub const UNKNOWN_ATTRIBUTE: Code = Code(20);
 pub const PROOF_ENDS: Code = Code(21);
 pub const BINDING_PLACE: Code = Code(22);
 pub const SIGNATURE_GATE: Code = Code(23);
+/// A `repr` that does not fit its declaration (`layout.repr.align`).
+pub const REPR: Code = Code(296);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -49,4 +51,5 @@ pub const ALL: &[Code] = &[
     PROOF_ENDS,
     BINDING_PLACE,
     SIGNATURE_GATE,
+    REPR,
 ];

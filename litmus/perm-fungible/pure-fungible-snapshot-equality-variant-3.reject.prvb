@@ -1,5 +1,5 @@
-//~ question: Does a pure fungible implementation prove that snapshots are equal, and is it rejected when `Snap<Self>` is written as `&Self`?
-//~ spec: perm.fungible, types.logical.snapshot
+//~ question: Does an implementation of Fungible for a logical type prove its law from the type's own logical proof, and is it rejected when the first `&Self` is written as `Snap<Self>`?
+//~ spec: perm.fungible, perm.fungible.held
 //~ rfc: 0080
 
 use std::perm::Fungible;
@@ -7,24 +7,25 @@ use std::perm::Fungible;
 #[derive(Logical, Copy)]
 enum Marker { Only }
 
-impl Fungible for Marker {
-    logic fn same(a: &Self, b: Snap<Self>) -> @(snap!(a) === b) { //~ error[P0202]: `same` takes `a` by `&` here, and by value in `Fungible`
+impl Marker {
+    logic fn unique(a: Marker, b: Marker) -> @(a === b) {
         match a { Marker::Only => match b { Marker::Only => _ } }
     }
 }
 
-logic fn compare<T: Logical + Copy + Fungible>(a: Snap<T>, b: Snap<T>)
-    -> @(a === b)
-{
-    T::same(a, b)
+impl Fungible for Marker {
+    fn same(a: Snap<Self>, b: &Self) -> @(a === snap!(b)) { //~ error[P0202]: `same` takes `a` by value here, and by `&` in `Fungible`
+        Marker::unique(a, snap!(b))
+    }
 }
 
-logic fn witness(m: Marker) -> @(m === m) {
-    let known = <Marker as Fungible>::same(snap!(m), snap!(m));
-    compare<Marker>(snap!(m), snap!(m))
+fn compare<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
+    T::same(&a, &b)
 }
 
-fn main() -> u32 {
-    prove(Marker::Only === Marker::Only) by witness(Marker::Only);
-    42
+fn witness(m: &Marker) -> @(snap!(m) === snap!(m)) {
+    let known = <Marker as Fungible>::same(&m, &m);
+    compare<Marker>(&m, &m)
 }
+
+fn main() -> u32 { 42 }

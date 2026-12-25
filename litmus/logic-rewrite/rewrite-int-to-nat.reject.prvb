@@ -1,0 +1,10 @@
+//~ question: Does a rewrite of an `Int` term to a `Nat` one compare the facts at `Int`, so that a `Nat` goal is not proved by it?
+//~ spec: logic.rewrite
+
+logic fn back(k: Nat, n: Nat, d: @(n !== 0), s: @((k + 1) * ((n - 1) + 1) === k * ((n - 1) + 1) + ((n - 1) + 1))) -> @((k + 1) * n === k * n + n) { //~ error[P0312]: a proof in this definition does not prove the proposition it is passed for
+    let e: @((n - 1) + 1 === n) = _;
+    rewrite (n - 1) + 1 => n by e;
+    s
+}
+
+fn main() {}
